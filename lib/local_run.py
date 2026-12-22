@@ -1549,7 +1549,8 @@ def launch_tmp(store, run, real=True):
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
     those of its parent, the path, and the generation token prepare left in it (a file of the directory, mode 600, a random value). A launch takes the pathname
     only when the entry opens, without following a link, as that directory: a directory owned by the lead with mode 0700 (what prepare made it with), the same
-    inode in the same parent, and holding the same token, read from the descriptor it opened. The inode alone is not enough: a filesystem can give the inode of
+    inode in the same parent (on btrfs with a changed device number, when store.work_remounted shows it is the same directory), and holding the same token,
+    read from the descriptor it opened. The inode alone is not enough: a filesystem can give the inode of
     a removed directory to a new one of the same owner and mode, and only prepare's directory has the token. A TMP that is missing, was replaced by another
     directory or a link, whose owner or mode differs or whose token is gone, changed or not a plain file of the lead is never given to a runtime as writable
     (TMPDIR of child_env, the writable root of a sandbox). A member that writes the token file can only make its own run refuse.
@@ -1600,6 +1601,12 @@ def launch_tmp(store, run, real=True):
             fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
                  % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
         store._validate_work(work)                       # the record is well formed and names a path prepare could have made (a link was named above)
+        fs = item.get("fs")
+        if now["inode"][0] != item["inode"][0] or fs and fs[:2] != A.fs_identity(dfd)[:2]:   # the same directory only when its file system was mounted again
+            try:
+                store.work_remounted(work, store.show()["prepared"])
+            except A.Refuse as e:
+                fail("the TMP of the run (%s) is not given to a runtime as writable; re-prepare: %s" % (path, e))
         if now != {k: item[k] for k in ("path", "inode", "parent")}:
             fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
         want = item.get("generation")

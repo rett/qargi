@@ -399,13 +399,13 @@ class PrepareAndVerify(Integration):
 
     def test_a_run_prepared_before_tmp_evidence_was_taken_at_creation_still_launches(self):
         """A run prepared before prepare read TMP's identity in the step that makes it: initialization read the identity of the
-        directory it found (Store._work_identity) and wrote the token then. Its record has the fields a record of today has, and
+        directory it found (Store._work_identity) and wrote the token then. Its record has the fields a record of today has but fs, and
         both launch checks (the build of the plan and the one directly before the member starts) take it."""
         self.prepare()
         path = Path(self.store.path) / 'work.json'
         work = json.loads(path.read_text())
         tmp = work['tmp']['path']
-        self.assertEqual(set(work['tmp']), {'path', 'inode', 'parent', 'generation'})
+        self.assertEqual(set(work['tmp']), {'path', 'inode', 'parent', 'generation', 'fs'})
         os.unlink(os.path.join(tmp, A.TMP_TOKEN))
         earlier = A.Store._work_identity(tmp)                    # what initialization recorded then
         fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
@@ -1323,6 +1323,21 @@ class Cleanup(Integration):
                 self.assertRegex(out, 'parent (ownership mismatch|missing)')
                 self.assertTrue((old / tomb.name).is_dir())
                 self.assertTrue(self.run.exists())
+
+    def test_clean_says_what_differs_when_a_device_number_changed_and_removes_nothing(self):
+        self.prepare()
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        del work['run']['fs']                                     # a record from before the identity, made since this host started
+        for field in ('inode', 'parent'):
+            work['run'][field][0] += 1000
+        path.write_text(json.dumps(work))
+        kept = self.bytes_tree(self.run), path.read_bytes()
+        for args in ((), ('--discard',)):
+            out = self.cmd('local', 'clean', self.run, *args, ok=False)
+            self.assertRegex(out, 'work cleanup ownership mismatch: %s is not shown to be the recorded directory: its device number changed.*'
+                                  'left as it is.*run the command again' % self.run)
+            self.assertEqual(kept, (self.bytes_tree(self.run), path.read_bytes()))
 
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
         self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
