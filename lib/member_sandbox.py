@@ -680,7 +680,16 @@ def check_prepared_run(row):
         raise ValueError("TMP does not match the registry")
 
 
+def _terminal(stream):
+    fd = 1 if stream is None else stream if isinstance(stream, int) else stream.fileno()
+    return fd >= 0 and os.isatty(fd)
+
+
 def _launch(box, command, stdout, stderr, timeout=None):
+    # bwrap --dev binds a terminal on its standard output at /dev/console. The
+    # helper refuses that mount. Name the cause first, and keep that backstop.
+    if box.modes["dev"] == "full" and _terminal(stdout):
+        raise Refused("standard output is a terminal, which the sandbox would show as /dev/console; send the output to a pipe or a file")
     with ExitStack() as stack:
         box.hold_directories(stack)
         # A registered directory can appear during the wait. Take the masks
@@ -775,7 +784,10 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=Fals
             if require_policy:
                 raise Refused("cannot establish member sandbox policy") from None
             return False, "cannot establish member sandbox policy"
-        return False, str(e)
+        why = str(e)
+        if "/dev/tty" in why or "devpts" in why:
+            why += "; the member sandbox needs /dev/tty on this host and a devpts mount in its user namespace"
+        return False, why
 
 
 def checkout_problems():

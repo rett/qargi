@@ -2371,6 +2371,15 @@ class Invocation(Scratch):
 
 
 class Live(Scratch):
+    def setUp(self):
+        super().setUp()
+        if os.isatty(1):                                 # a terminal on standard output is refused: these tests are about the rest of the view
+            sink = self.enterContext(open(os.devnull, "wb"))
+            saved = os.dup(1)
+            self.addCleanup(os.close, saved)
+            self.addCleanup(os.dup2, saved, 1)
+            os.dup2(sink.fileno(), 1)
+
     def check_installed_command(self, shape, modes):
         self.require_box(shape)
         command, link = self.installed_command()
@@ -2496,7 +2505,8 @@ assert sys.stdin.read() == "prompt"
         for role in ("write", "read-only"):
             self.row["class"] = role
             probe = put(self.out / "probe.py", LIVE_TEST)
-            params = {"paths": list(map(str, targets)), "pid": os.getpid(), "socket": name, "record": self.row}
+            params = {"paths": list(map(str, targets)), "pid": os.getpid(), "socket": name, "record": self.row,
+                      "pts": os.stat("/dev/pts").st_dev}
             put(self.out / "inputs", json.dumps(params))
             self.assertEqual(M.run(self.row, 'python3 -I "$OUT/probe.py"'), 0)
             self.assertTrue(probe.exists())
@@ -2506,6 +2516,20 @@ assert sys.stdin.read() == "prompt"
         self.assertEqual(M.run(self.row, 'exec 9>"$OUT/lock"; flock 9 || exit 1; sleep 120 &'), 0)
         with (self.out / "lock").open() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_per_call_refuses_a_terminal_on_standard_output(self):
+        # bwrap --dev would bind that terminal at /dev/console. The launcher names the cause, and the helper refuses the mount without it.
+        self.require_box("per_call")
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        for early in (True, False):
+            said = io.StringIO()
+            with (mock.patch.object(M, "_terminal", M._terminal if early else lambda stream: False),
+                  contextlib.redirect_stderr(said)):
+                self.assertEqual(M.run(self.row, 'touch "$OUT/ran"', stdout=slave, stderr=subprocess.DEVNULL), 125)
+            self.assertIn("standard output is a terminal" if early else "/dev/console", said.getvalue())
+            self.assertFalse((self.out / "ran").exists())
 
 
 LIVE_TEST = r'''
@@ -2519,6 +2543,7 @@ assert "PRIVATE_CANARY" not in env
 assert Path.cwd() == clone
 # Terminals of its own: none of the host's shows, there is no controlling one, and a new pair works.
 assert os.listdir("/dev/pts") == ["ptmx"] and not Path("/dev/console").exists()
+assert os.stat("/dev/pts").st_dev != params["pts"]
 try:
     os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))
 except OSError as e:
