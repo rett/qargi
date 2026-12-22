@@ -92,8 +92,11 @@ class Shipped(Tree):
         self.assertEqual(P.validate2(verified(PLATFORM), "claude-platform"), [])
 
     def test_the_catalog_keeps_the_ids_and_the_aliases_both_runtimes_pass(self):
+        self.assertEqual(CATALOG["version"], "2026-12-22")
+        for row in CATALOG["tiers"].values():
+            self.assertIsNone(row["verified_on"])
         self.assertEqual({t: v["model"] for t, v in CATALOG["tiers"].items()},
-                         {"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-5", "deep": "claude-opus-5-5", "frontier": "claude-fable-5-2"})
+                         {"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-6", "deep": "claude-opus-5-6", "frontier": "claude-fable-5-2"})
         self.assertEqual({t: v["alias"] for t, v in CATALOG["tiers"].items()}, {"fast": "haiku", "balanced": "sonnet", "deep": "opus", "frontier": "fable"})
         self.assertEqual((CODE["family"], CODE["models"]), ("claude", {"catalog": "claude", "use": "alias"}))
         self.assertEqual((PLATFORM["family"], PLATFORM["models"]), ("claude", {"catalog": "claude", "use": "id"}))
@@ -2121,6 +2124,14 @@ class ShippedClaude(unittest.TestCase):
                 self.assertEqual({t: P.model_for(m, t) for t in P.TIERS}, {t: r["alias"] if use == "alias" else r["model"] for t, r in cat["tiers"].items()})
                 self.assertEqual((m["pattern"], m["effort"]), (cat["pattern"], cat["effort"]))
 
+    def test_previous_sonnet_and_opus_ids_still_match_both_runtimes_without_a_tier(self):
+        for name, _, _ in self.RUNTIMES:
+            m = P.models_of(name)
+            for previous in ("claude-sonnet-5-5", "claude-opus-5-5"):
+                with self.subTest(runtime=name, model=previous):
+                    self.assertRegex(previous, m["pattern"])
+                    self.assertNotIn(previous, [r["model"] for r in m["tiers"].values()])
+
     def test_the_frontier_tier_is_claude_fable_5_2_as_an_alias_in_session_and_as_an_id_in_the_cloud(self):
         passed = {"claude-code": "fable", "claude-platform": "claude-fable-5-2"}
         for name, _, _ in self.RUNTIMES:
@@ -2140,6 +2151,10 @@ class ShippedClaude(unittest.TestCase):
             with self.subTest(tier):
                 self.assertEqual(P.transcript_window(tr, row["model"])[1], "model", "%s: no entry of the table names %s" % (tier, row["model"]))
         self.assertEqual(P.transcript_window(tr, tiers["frontier"]["model"]), (1000000, "model"))
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6"):
+            self.assertIn((model, 1000000), tr["windows"])
+            self.assertEqual(P.transcript_window(tr, model), (1000000, "model"))
+            self.assertEqual(P.transcript_window(tr, model + "0"), (200000, "assumed"))
 
     def test_claude_code_has_the_notes_the_skills_point_at_and_claude_platform_the_two_directories(self):
         notes = P.definition("claude-code")["notes"]
@@ -5076,11 +5091,11 @@ class ProjectConsumers(ExtensionBase):
         self.assertEqual(self.run_p("adapter-run", "claude-platform", "cloud", "dispatch-local", "--check")[0], 3)
         rc, out, err = self.run_p("adapter-run", "claude-platform", "cloud", "resolve", data=json.dumps({"surface": "cloud", "tier": "balanced", "effort": None, "profile": "build"}))
         self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["model"], "claude-sonnet-5-5")
+        self.assertEqual(json.loads(out)["model"], "claude-sonnet-5-6")
 
     def test_model_prints_the_id_of_a_tier_for_a_surface(self):
         rc, out, _ = self.run_p("model", "claude-platform", "cloud", "balanced")
-        self.assertEqual((rc, out.strip()), (0, "claude-sonnet-5-5"))
+        self.assertEqual((rc, out.strip()), (0, "claude-sonnet-5-6"))
         self.assertEqual(self.run_p("model", "claude", "cloud", "balanced")[0], 1)           # the family is not a runtime
         self.assertEqual(self.run_p("model", "plaincli", "local", "deep")[1].strip(), "my-model")
         self.assertEqual(self.run_p("model", "plaincli", "cloud", "deep")[0], 1)

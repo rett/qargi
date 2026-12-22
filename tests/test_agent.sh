@@ -25,7 +25,7 @@ out=$($DA agent add forge --project pbase --roles build,test 2>&1) && [ -f "$A/f
 ---
 name: forge
 description: "A qargi member for one task at a time (roles: build, test). Works in its own clone and returns patches or a report. Dispatched only by /qargi-task or /qargi-team; never pushes."
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 tools: Bash, Read, Edit, Write, Grep, Glob, Monitor, TaskStop, ToolSearch, Skill
 hooks:
@@ -47,13 +47,13 @@ cmp -s "$T/forge.golden" "$C/forge.md" && ok "the copy in config is the same tex
 ! grep -qi 'claude' agents/member.json agents/member.body.md && ok "the neutral definition names no runtime" || no "the neutral definition names a runtime"
 # the same member as the adapter's template renders it (the form before renderers): equal once the optional quotes of a value are set aside
 norm() { sed -E 's/^( *(- )?[A-Za-z]+: )"(.*)"$/\1\3/'; }
-old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-5",effort:"high"}' | "$PWD/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
+old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-6",effort:"high"}' | "$PWD/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
 cmp -s <(norm <<<"$old") <(norm < "$A/forge.md") && ok "and it says what the file of the earlier form said (only the quoting of values differs)" || no "old vs new: $(diff <(norm <<<"$old") <(norm < "$A/forge.md") | head -5)"
 h=$(sha256sum < "$A/forge.md" | cut -d' ' -f1)
 jq -e --arg h "$h" --arg f "$A/forge.md" '.projects.pbase.forge | .provider == "claude-code" and .surface == "local" and .file == $f and .render.path == "forge.md" and .render.hash == $h and (.render.inputs_hash | test("^[0-9a-f]{64}$"))' "$T/c/agents.json" >/dev/null \
   && ok "the record keeps the runtime, the surface, the path, the hash of the file and the hash of what it was made from" || no "record: $(jq -c .projects.pbase.forge "$T/c/agents.json")"
 $DA agent list | grep -q "forge .*forge.md$" && ok "list shows no state for a current member" || no "list current: $($DA agent list | head -2)"
-grep -q '^name: forge$' "$A/forge.md" && grep -q 'build, test' "$A/forge.md" && grep -q '^model: claude-sonnet-5-5$' "$A/forge.md" && grep -q '^effort: high$' "$A/forge.md" && ok "it carries the name, abilities and model" || no "rendered: $(head -5 "$A/forge.md")"
+grep -q '^name: forge$' "$A/forge.md" && grep -q 'build, test' "$A/forge.md" && grep -q '^model: claude-sonnet-5-6$' "$A/forge.md" && grep -q '^effort: high$' "$A/forge.md" && ok "it carries the name, abilities and model" || no "rendered: $(head -5 "$A/forge.md")"
 grep -q 'matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.\*"' "$A/forge.md" && grep -q 'command: qargi __guard$' "$A/forge.md" && ok "the guard covers Bash, Monitor, the edit tools and every MCP tool" || no "hook"
 ! grep -q 'mcp__[a-z]' "$A/forge.md" && ok "a member whose roles have no tool pack has no MCP tool" || no "an MCP tool with no tool pack: $(grep -n mcp__ "$A/forge.md")"
 grep -q 'onFailure: block$' "$A/forge.md" && grep -q '^ *timeout: [0-9]' "$A/forge.md" && ok "the guard hook blocks when it fails or times out" || no "hook failure setting"
@@ -370,7 +370,7 @@ out=$($DA agent for build 2>&1); rc=$?
 $DA agent add worker --project pbase --roles build,write,test >/dev/null 2>&1
 [ "$($DA agent for build)" = "worker sonnet high build" ] && [ "$($DA agent for test)" = "worker sonnet low test" ] && [ "$($DA agent for write)" = "worker sonnet medium write" ] && ok "for: one line, MEMBER MODEL EFFORT PROFILE, from the base member" || no "worker: $($DA agent for build)"
 jq -e . <<<"$($DA agent for build --json)" >/dev/null && $DA agent for build --json | jq -e '.member == "worker" and (has("legacy") | not) and (has("member_scope") | not) and .role == "build" and .class == "write" and .profile == "build" and .profile_source == "shipped" and .base == "worker"
-  and .tier == "balanced" and .model == "sonnet" and .model_id == "claude-sonnet-5-5" and .effort == "high" and .opt_in == false and (.purpose | length > 0)' >/dev/null && ok "for --json: the whole answer" || no "json: $($DA agent for build --json)"
+  and .tier == "balanced" and .model == "sonnet" and .model_id == "claude-sonnet-5-6" and .effort == "high" and .opt_in == false and (.purpose | length > 0)' >/dev/null && ok "for --json: the whole answer" || no "json: $($DA agent for build --json)"
 $DA agent for tw --json | jq -e '.member == "worker" and .profile == "build" and .profile_source == "class-fallback" and .class == "write"' >/dev/null && ok "a custom write role with no profile uses the build row" || no "custom write: $($DA agent for tw --json 2>&1)"
 $DA agent for ro >/dev/null 2>&1 && no "a read-only role resolved with no read-only member" || ok "a read-only role never resolves to a write member"
 $DA agent add judge --project pbase --roles review >/dev/null 2>&1
@@ -399,7 +399,7 @@ jq '.projects.pbase.reviewer.roles = ["review"]' "$T/c/agents.json" > "$T/a.json
 # a project's profiles
 jq -n --arg p "$T/repo" '{schema:1,project:"alpha",repo:{url:"https://github.com/example/alpha",path:$p,long_lived:["main"]},
   roles:{build:{base:"main",push:{mode:"none"},model:"claude-haiku-5-5",effort:"low"}},
-  profiles:{wrong:{base:"worker",abilities:["review"]}, nobase:{base:"nosuch"}, pm:{base:"worker",model:"claude-opus-5-5"},
+  profiles:{wrong:{base:"worker",abilities:["review"]}, nobase:{base:"nosuch"}, pm:{base:"worker",model:"claude-opus-5-5"}, current:{base:"worker",model:"claude-opus-5-6"},
     odd:{base:"worker",model:"claude-odd-9"}, scout:{base:"reviewer",tier:"fast",effort:"medium",purpose:"looks around"},
     auditor:{effort:"high"}, junk:7, bad:{base:[],tier:3}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/alpha.json"
 # the members of alpha: `agent for` resolves the members of the project asked for, and of no other
@@ -409,7 +409,8 @@ e=$($DA agent for build --profile wrong --project alpha 2>&1); rc=$?
 $DA agent for review --profile wrong --project alpha >/dev/null 2>&1; [ $? = 2 ] && ok "whatever the role" || no "wrong, review"
 e=$($DA agent for build --profile nobase --project alpha 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'nosuch' <<<"$e"; } && ok "a project profile with an unknown base is refused" || no "nobase: rc=$rc $e"
-[ "$($DA agent for build --profile pm --project alpha)" = "worker opus medium pm" ] && $DA agent for build --profile pm --project alpha --json | jq -e '.model == "opus" and .model_id == "claude-opus-5-5" and .profile_source == "project"' >/dev/null && ok "a full model id in a project profile maps to its alias" || no "pm: $($DA agent for build --profile pm --project alpha 2>&1)"
+[ "$($DA agent for build --profile current --project alpha)" = "worker opus medium current" ] && $DA agent for build --profile current --project alpha --json | jq -e '.model == "opus" and .model_id == "claude-opus-5-6" and .profile_source == "project"' >/dev/null && ok "a full model id in a project profile maps to its alias" || no "current: $($DA agent for build --profile current --project alpha 2>&1)"
+[ "$($DA agent for build --profile pm --project alpha)" = "worker - medium pm" ] && $DA agent for build --profile pm --project alpha --json | jq -e '.model == null and .model_id == "claude-opus-5-5" and .profile_source == "project"' >/dev/null && ok "the previous Opus ID stays explicit without an alias" || no "pm: $($DA agent for build --profile pm --project alpha 2>&1)"
 out=$($DA agent for build --profile odd --project alpha 2>$T/err); [ "$out" = "worker - medium odd" ] && grep -q "claude-odd-9" "$T/err" && grep -qi 'definition' "$T/err" && ok "a model id with no alias prints - and warns that the member's definition applies" || no "odd: $out / $(cat "$T/err")"
 $DA agent for build --profile odd --project alpha --json 2>/dev/null | jq -e '.model == null and .model_id == "claude-odd-9"' >/dev/null && ok "--json: model null, the id kept" || no "odd json"
 [ "$($DA agent for review --profile scout --project alpha)" = "reviewer haiku medium scout" ] && ok "a project-only profile" || no "scout"

@@ -36,19 +36,19 @@ jq -e '.tiers.frontier | .model == "claude-fable-5-2" and .alias == "fable"' "$P
 [ "$(find "$PROV" -maxdepth 1 -name '*.json' -printf '%f\n' | LC_ALL=C sort)" = "$(printf 'adapter-schema.json\nclaude-code.json\nclaude-platform.json\ncodex.json\nschema-2.json')" ] && ok "claude-code, claude-platform and codex are the provider files (beside the schemas, which describe them)" || no "providers: $(ls "$PROV")"
 
 mline() { grep -c "^$2: $3\$" "$A/$1.md"; }
-$DA agent add b1 --project pbase --roles build >/dev/null 2>&1 && [ "$(mline b1 model claude-sonnet-5-5)" = 1 ] && [ "$(mline b1 effort high)" = 1 ] && ok "add: build gets the table's model and effort" || no "build default: $(head -5 "$A/b1.md")"
-$DA agent add r1 --project pbase --roles review >/dev/null 2>&1 && [ "$(mline r1 model claude-opus-5-5)" = 1 ] && [ "$(mline r1 effort high)" = 1 ] && ok "add: review gets the review row" || no "review default"
+$DA agent add b1 --project pbase --roles build >/dev/null 2>&1 && [ "$(mline b1 model claude-sonnet-5-6)" = 1 ] && [ "$(mline b1 effort high)" = 1 ] && ok "add: build gets the table's model and effort" || no "build default: $(head -5 "$A/b1.md")"
+$DA agent add r1 --project pbase --roles review >/dev/null 2>&1 && [ "$(mline r1 model claude-opus-5-6)" = 1 ] && [ "$(mline r1 effort high)" = 1 ] && ok "add: review gets the review row" || no "review default"
 $DA agent add t1 --project pbase --roles test,build >/dev/null 2>&1 && [ "$(mline t1 effort low)" = 1 ] && ok "add: the first listed ability decides" || no "first ability"
 ! grep -q '{{' "$A/b1.md" && sed -n 1,3p "$A/b1.md" | grep -q '^---$' && ! grep -q '^$' <(sed -n '1,/^hooks:/p' "$A/b1.md") && ok "no placeholder and no blank frontmatter line" || no "frontmatter"
-jq -e '.projects.pbase.b1 | .model == "claude-sonnet-5-5" and .effort == "high"' "$T/c/agents.json" >/dev/null && ok "the registry records them" || no "registry"
+jq -e '.projects.pbase.b1 | .model == "claude-sonnet-5-6" and .effort == "high"' "$T/c/agents.json" >/dev/null && ok "the registry records them" || no "registry"
 
 # a custom role falls back to its class
 for pair in "tw:write" "ro:read-only"; do
   r=${pair%%:*}; c=${pair##*:}; mkdir -p "$T/c/roles/$r"
   jq -n --arg c "$c" '{class:$c}' > "$T/c/roles/$r/role.json"; echo "the $r role" > "$T/c/roles/$r/ROLE.md"
 done
-$DA agent add cw --project pbase --roles tw >/dev/null 2>&1 && [ "$(mline cw model claude-sonnet-5-5)" = 1 ] && [ "$(mline cw effort high)" = 1 ] && ok "a custom write role falls back to the build row" || no "custom write: $($DA agent add cw2 --project pbase --roles tw 2>&1)"
-$DA agent add cr --project pbase --roles ro >/dev/null 2>&1 && [ "$(mline cr model claude-opus-5-5)" = 1 ] && [ "$(mline cr effort high)" = 1 ] && ok "a custom read-only role falls back to the review row" || no "custom read-only"
+$DA agent add cw --project pbase --roles tw >/dev/null 2>&1 && [ "$(mline cw model claude-sonnet-5-6)" = 1 ] && [ "$(mline cw effort high)" = 1 ] && ok "a custom write role falls back to the build row" || no "custom write: $($DA agent add cw2 --project pbase --roles tw 2>&1)"
+$DA agent add cr --project pbase --roles ro >/dev/null 2>&1 && [ "$(mline cr model claude-opus-5-6)" = 1 ] && [ "$(mline cr effort high)" = 1 ] && ok "a custom read-only role falls back to the review row" || no "custom read-only"
 
 # explicit values win
 $DA agent add ex --project pbase --roles review --model claude-haiku-5-5 --effort max >/dev/null 2>&1 && [ "$(mline ex model claude-haiku-5-5)" = 1 ] && [ "$(mline ex effort max)" = 1 ] && ok "explicit --model and --effort win" || no "explicit"
@@ -62,7 +62,7 @@ jq -n --arg p "$T/repo" '{schema:1,project:"alpha",repo:{url:"https://github.com
   lead:{model:"claude-opus-5-5",effort:"high"},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/alpha.json"
 PA=$T/repo/.claude/agents
 $DA agent add pb --roles build --project alpha >/dev/null 2>&1 && grep -q '^model: claude-opus-5-5$' "$PA/pb.md" && grep -q '^effort: xhigh$' "$PA/pb.md" && ok "add --project: the project's answers win" || no "project override: $(head -5 "$PA/pb.md")"
-$DA agent add pt --roles test --project alpha >/dev/null 2>&1 && grep -q '^model: claude-sonnet-5-5$' "$PA/pt.md" && grep -q '^effort: low$' "$PA/pt.md" && ok "a role the project does not answer uses the table" || no "project fallback"
+$DA agent add pt --roles test --project alpha >/dev/null 2>&1 && grep -q '^model: claude-sonnet-5-6$' "$PA/pt.md" && grep -q '^effort: low$' "$PA/pt.md" && ok "a role the project does not answer uses the table" || no "project fallback"
 $DA agent add pe --roles build --project alpha --model claude-haiku-5-5 >/dev/null 2>&1 && grep -q '^model: claude-haiku-5-5$' "$PA/pe.md" && grep -q '^effort: xhigh$' "$PA/pe.md" && ok "explicit model, project effort" || no "mixed"
 
 # refresh keeps the effort
@@ -76,7 +76,7 @@ $DA agent refresh old >/dev/null 2>&1; [ -f "$A/old.md" ] && grep -q '^model: so
 # agent models
 $DA agent add rs --project pbase --roles review --model claude-fable-5-2 --effort high >/dev/null 2>&1
 out=$($DA agent models 2>&1)
-grep -E '^ *review ' <<<"$out" | grep -q 'deep -> opus -> claude-opus-5-5/high' && grep -E '^ *build ' <<<"$out" | grep -q 'balanced -> sonnet -> claude-sonnet-5-5/high' && ok "models: tier, alias, id and effort per profile" || no "tier text: $out"
+grep -E '^ *review ' <<<"$out" | grep -q 'deep -> opus -> claude-opus-5-6/high' && grep -E '^ *build ' <<<"$out" | grep -q 'balanced -> sonnet -> claude-sonnet-5-6/high' && ok "models: tier, alias, id and effort per profile" || no "tier text: $out"
 grep -q 'provider: claude-code' <<<"$out" && ok "models: the active provider" || no "provider line"
 grep -E '^ *(worker|reviewer) ' <<<"$out" | grep -q 'write' && grep -E '^ *reviewer ' <<<"$out" | grep -q 'read-only' && ok "models: the bases come first, with their class" || no "bases text: $out"
 [ "$(grep -n -E '^bases' <<<"$out" | cut -d: -f1)" -lt "$(grep -n -E '^profiles' <<<"$out" | cut -d: -f1)" ] && [ "$(grep -n -E '^profiles' <<<"$out" | cut -d: -f1)" -lt "$(grep -n -E '^members' <<<"$out" | cut -d: -f1)" ] && ok "models: bases, profiles, then members" || no "section order"
@@ -84,8 +84,8 @@ grep -q 'offer frontier (claude-fable-5-2) for a hard task: only when asked' <<<
 grep -E '^ *researcher ' <<<"$out" | grep -q 'opt-in' && ! grep -E '^ *(auditor|advisor|review) ' <<<"$out" | grep -q 'opt-in' && ok "models: only the researcher is marked opt-in" || no "opt-in text"
 grep -E '^ *lead ' <<<"$out" | grep -q 'never dispatched' && ok "models: the lead is shown, never dispatched" || no "lead row"
 grep -E '^ *rs ' <<<"$out" | grep -q 'frontier model outside the researcher' && ! grep -E '^ *b1 ' <<<"$out" | grep -q frontier && ok "models: a member on the frontier model is flagged" || no "frontier flag: $out"
-{ grep -q 'lead.*claude-sonnet-5-5/medium' <<<"$out" && grep -q 'auditor.*fast -> haiku -> claude-haiku-5-5/low' <<<"$out" && grep -q 'test.*claude-sonnet-5-5/low' <<<"$out"; } && ok "models: the lead and profile rows" || no "models text: $out"
-grep -E '^ *b1 ' <<<"$out" | grep -q 'claude-sonnet-5-5/high' && ok "models: members with model and effort" || no "members: $out"
+{ grep -q 'lead.*claude-sonnet-5-6/medium' <<<"$out" && grep -q 'auditor.*fast -> haiku -> claude-haiku-5-5/low' <<<"$out" && grep -q 'test.*claude-sonnet-5-6/low' <<<"$out"; } && ok "models: the lead and profile rows" || no "models text: $out"
+grep -E '^ *b1 ' <<<"$out" | grep -q 'claude-sonnet-5-6/high' && ok "models: members with model and effort" || no "members: $out"
 ! grep -q 'override\|project' <<<"$out" && ok "models: no project source without a project" || no "override shown"
 j=$($DA agent models --json 2>&1)
 jq -e 'keys == ["aliases","bases","effort_control","escalate","members","profiles","provider","warnings"] and .warnings == (.warnings | arrays) and .profiles.lead.base == null and .profiles.researcher.opt_in == true and .profiles.auditor.model == "haiku" and .profiles.auditor.model_id == "claude-haiku-5-5"
@@ -93,13 +93,17 @@ jq -e 'keys == ["aliases","bases","effort_control","escalate","members","profile
 
 # a project's profiles and its old role answers
 jq '.profiles = {build:{model:"claude-opus-5-5",effort:"xhigh"}, scout:{base:"reviewer",tier:"fast"}, auditor:{tier:"deep"}, "Bad Name":{base:"worker"}, broken:"x", worse:{base:7,tier:[],model:{},effort:"turbo"}}' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
+$DA agent models --project alpha --json | jq -e '.profiles.build | .model == null and .model_id == "claude-opus-5-5" and .effort == "xhigh" and .source == "project"' >/dev/null \
+  && ok "the previous Opus ID remains explicit without an alias" || no "previous Opus profile"
+deep=$(jq -er .tiers.deep.model "$PROV/catalogs/claude.json")
+jq --arg id "$deep" '.profiles.build.model = $id' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
 out=$($DA agent models --project alpha 2>&1)
 j=$($DA agent models --project alpha --json 2>&1)
-jq -e '.profiles.build | .model == "opus" and .model_id == "claude-opus-5-5" and .effort == "xhigh" and .tier == "deep" and .source == "project" and .base == "worker"' <<<"$j" >/dev/null && ok "a project entry merges key by key over the shipped profile; a full id maps to its alias" || no "merge: $j"
+jq -e --arg id "$deep" '.profiles.build | .model == "opus" and .model_id == $id and .effort == "xhigh" and .tier == "deep" and .source == "project" and .base == "worker"' <<<"$j" >/dev/null && ok "a project entry merges key by key over the shipped profile; a full id maps to its alias" || no "merge: $j"
 jq -e '.profiles.scout | .base == "reviewer" and .model == "haiku" and .source == "project" and .opt_in == false' <<<"$j" >/dev/null && ok "a project-only profile with a tier" || no "scout: $j"
 jq -e '.profiles.auditor | .model == "opus" and .effort == "low" and .purpose != ""' <<<"$j" >/dev/null && ok "a tier in the entry replaces the shipped tier, the rest stays" || no "auditor merge"
 jq -e '(.profiles | has("Bad Name") | not) and (.profiles | has("broken") | not) and (.profiles.worse.refused != null)' <<<"$j" >/dev/null && ok "malformed entries are ignored and never crash" || no "malformed: $j"
-jq -e '.profiles.review.model == "haiku" and .profiles.review.effort == "low" and .profiles.review.source == "project" and .profiles.review.via_roles == true and .profiles.lead.model == "opus" and .profiles.lead.effort == "high" and .profiles.test.source == "shipped"' <<<"$j" >/dev/null && ok "a role answer (roles.<R>.model/effort, lead) still sets the profile named after the role" || no "legacy roles: $j"
+jq -e '.profiles.review.model == "haiku" and .profiles.review.effort == "low" and .profiles.review.source == "project" and .profiles.review.via_roles == true and .profiles.lead.model == null and .profiles.lead.model_id == "claude-opus-5-5" and .profiles.lead.effort == "high" and .profiles.test.source == "shipped"' <<<"$j" >/dev/null && ok "a role answer (roles.<R>.model/effort, lead) still sets the profile named after the role" || no "legacy roles: $j"
 grep -E '^ *build ' <<<"$out" | grep -q 'project' && grep -E '^ *test ' <<<"$out" | grep -q 'shipped' && ok "models --project: the source of each row" || no "source text: $out"
 [ -z "$(git -C "$T/repo" status --porcelain)" ] && ok "models is read-only" || no "models wrote"
 jq '.profiles = "nonsense"' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"

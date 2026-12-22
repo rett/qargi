@@ -55,7 +55,7 @@ nx_collect() { # PREFIX: what nx_launch started, each with the exit status of it
   for label in "agent for build" "agent for build --json" "agent for review" "agent for review --json" "agent for --profile worker-fast" "agent for --profile reviewer-deep" \
                "agent models" "agent models --json"; do
     i=$((i + 1)); echo "--- $label"; res "$1-$i"; echo "exit $(rc_of "$1-$i")"
-  done
+  done | sed '/[ |]$/s/$/|/'  # preserve padding visibly in the golden files, escaping a literal final bar too
 }
 nx_request() { # PROJECT RUNTIME: the prepared request of a build and of a review run, the digests of the shipped definitions masked
   local pair
@@ -230,14 +230,14 @@ out=$(res cmdtwo1); out2=$(res cmdtwo2); out3=$(res cmdtwo3)
 # --- agent models: a RUNTIME column and each profile resolved in its own runtime, on the same condition
 out=$(res mtwo)
 { grep -q "^runtimes: claude-code (the project's own), fakecx, fakeins\$" <<<"$out" \
-  && grep -E '^ *build ' <<<"$out" | grep -q 'claude-code *balanced -> sonnet -> claude-sonnet-5-5' \
+  && grep -E '^ *build ' <<<"$out" | grep -q 'claude-code *balanced -> sonnet -> claude-sonnet-5-6' \
   && grep -E '^ *cx-build ' <<<"$out" | grep -q 'fakecx *gpt-6.1-terra/high' \
   && grep -E '^ *cx-review ' <<<"$out" | grep -q 'fakecx *gpt-6.1-sol/medium' \
   && grep -E '^ *cx-pin ' <<<"$out" | grep -q 'fakecx .*! refused: .*model claude-haiku-5-5 is not in the catalog of fakecx' \
   && grep -E '^ *gone ' <<<"$out" | grep -q 'nosuch .*! refused: the runtime nosuch is not enabled for this project' \
   && grep -E '^ *unusable ' <<<"$out" | grep -q 'fakeins .*! refused: the runtime fakeins cannot be used' \
   && grep -E '^ *pin-gpt ' <<<"$out" | grep -q 'claude-code .*! refused: .*model gpt-6-luna is not in the catalog of claude-code' \
-  && grep -E '^ *worker ' <<<"$out" | grep -q 'claude-sonnet-5-5/high'; } && ok models-runtime-column || no "models text: $out"
+  && grep -E '^ *worker ' <<<"$out" | grep -q 'claude-sonnet-5-6/high'; } && ok models-runtime-column || no "models text: $out"
 out=$(res mtwojson)
 jq -e '.runtimes == {primary: "claude-code", extra: ["fakecx", "fakeins"]} and .profiles["cx-build"].runtime == "fakecx" and .profiles["cx-build"].selected == "gpt-6.1-terra" and .profiles["cx-build"].mode == "command"
   and .profiles.build.runtime == "claude-code" and .profiles.build.model == "sonnet" and .profiles.gone.runtime == "nosuch" and (.profiles.gone.refused | test("not enabled"))

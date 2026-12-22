@@ -69,7 +69,7 @@ mkdir -p "$T/c/roles/tw"; echo '{"class":"write"}' > "$T/c/roles/tw/role.json"; 
 . lib/lib.sh
 n_creates() { ls "$FAKE"/body.*.json 2>/dev/null | wc -l; }
 trk() { jq -r --arg s "$1" ".[\$s] | ($2)" "$T/s/sessions.json"; }
-S=claude-sonnet-5-5; H=claude-haiku-5-5
+S=claude-sonnet-5-6; H=claude-haiku-5-5
 
 # --- the body of a worker session, from the dry run (alpha has a credential)
 body=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role build --asked "start the build base" 2>"$T/err"); rc=$?

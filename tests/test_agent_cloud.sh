@@ -58,10 +58,10 @@ cl() { "$1" agent for "${@:2}" --surface cloud 2>&1; }       # tool, role [optio
 cj() { "$1" agent for "${@:2}" --surface cloud --json 2>/dev/null; }
 
 # --- the verified provider: the base instance wins
-[ "$(cl "$YES" build --project alpha)" = "alpha-worker $S high build" ] && ok "verified: the worker base, the profile's model id and effort" || no "worker: $(cl "$YES" build --project alpha)"
-cj "$YES" build --project alpha | jq -e '.instance == "alpha-worker" and .base == "worker" and (has("legacy") | not) and .model == "claude-sonnet-5-5" and .effort == "high" and .profile == "build" and .class == "write"' >/dev/null && ok "--json: instance, base, model, effort, profile, class (no legacy)" || no "json: $(cj "$YES" build --project alpha)"
-[ "$(cl "$YES" test --project alpha)" = "alpha-worker $S low test" ] && [ "$(cl "$YES" write --project alpha)" = "alpha-worker $S medium write" ] && ok "every write profile maps to the worker" || no "test/write: $(cl "$YES" test --project alpha)"
-[ "$(cl "$YES" review --project alpha)" = "alpha-reviewer $O high review" ] && [ "$(cl "$YES" review --profile auditor --project alpha)" = "alpha-reviewer $H low auditor" ] && [ "$(cl "$YES" review --profile advisor --project alpha)" = "alpha-reviewer $O high advisor" ] && ok "reviewer profiles map to the reviewer base, each with its own model" || no "reviewer: $(cl "$YES" review --profile auditor --project alpha)"
+[ "$(cl "$YES" build --project alpha)" = "alpha-worker claude-sonnet-5-6 high build" ] && ok "verified: the worker base, the profile's model id and effort" || no "worker: $(cl "$YES" build --project alpha)"
+cj "$YES" build --project alpha | jq -e '.instance == "alpha-worker" and .base == "worker" and (has("legacy") | not) and .model == "claude-sonnet-5-6" and .effort == "high" and .profile == "build" and .class == "write"' >/dev/null && ok "--json: instance, base, model, effort, profile, class (no legacy)" || no "json: $(cj "$YES" build --project alpha)"
+[ "$(cl "$YES" test --project alpha)" = "alpha-worker claude-sonnet-5-6 low test" ] && [ "$(cl "$YES" write --project alpha)" = "alpha-worker claude-sonnet-5-6 medium write" ] && ok "every write profile maps to the worker" || no "test/write: $(cl "$YES" test --project alpha)"
+[ "$(cl "$YES" review --project alpha)" = "alpha-reviewer claude-opus-5-6 high review" ] && [ "$(cl "$YES" review --profile auditor --project alpha)" = "alpha-reviewer $H low auditor" ] && [ "$(cl "$YES" review --profile advisor --project alpha)" = "alpha-reviewer claude-opus-5-6 high advisor" ] && ok "reviewer profiles map to the reviewer base, each with its own model" || no "reviewer: $(cl "$YES" review --profile auditor --project alpha)"
 cj "$YES" review --project alpha | jq -e '.instance == "alpha-reviewer" and .base == "reviewer" and .class == "read-only"' >/dev/null && ok "the reviewer base is read-only" || no "reviewer json"
 e=$("$YES" agent for build --profile review --surface cloud --project alpha 2>&1 >/dev/null); rc=$?
 { [ $rc = 2 ] && grep -q 'review' <<<"$e"; } && ok "build with the review profile: exit 2, with the reason" || no "class refusal: rc=$rc $e"
@@ -89,7 +89,7 @@ e=$("$SHIP" agent for test --surface cloud --project beta 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'beta-worker' <<<"$e" && grep -q 'registered' <<<"$e" && ! grep -q '^beta-test' <<<"$e"; } && ok "a project with only role instances: exit 1 naming the base it expects, no role instance chosen" || no "beta test: rc=$rc $e"
 e=$("$SHIP" agent for build --surface cloud --project gamma 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'gamma-worker' <<<"$e" && grep -q 'per_dispatch_model_override' <<<"$e"; } && ok "only an unusable base registered: exit 2 saying why" || no "gamma: rc=$rc $e"
-[ "$(cl "$YES" build --project gamma)" = "gamma-worker $S high build" ] && ok "the same base is used once the capability is verified" || no "gamma yes"
+[ "$(cl "$YES" build --project gamma)" = "gamma-worker claude-sonnet-5-6 high build" ] && ok "the same base is used once the capability is verified" || no "gamma yes"
 e=$("$YES" agent for build --profile pm --surface cloud --project alpha 2>&1); [ "$e" = "alpha-worker $O medium pm" ] && ok "verified: a profile with another model runs on the base (nothing to degrade to)" || no "pm yes: $e"
 
 # --- effort: asked, so its override must be verified too

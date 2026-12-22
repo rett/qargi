@@ -50,15 +50,15 @@ bases (logical, by guard class; command dispatch needs no member registration)
   reviewer   read-only  review
 profiles (provider: codex, command mode; base, selected model id or alias, requested effort level, source)
   lead        -         -                      default  shipped  never dispatched
-  build       worker    gpt-6.1-terra          high     shipped  
-  write       worker    gpt-6.1-terra          medium   shipped  
-  test        worker    gpt-6.1-terra          low      shipped  
-  review      reviewer  gpt-6.1-sol            high     shipped  
-  auditor     reviewer  gpt-6-luna             low      shipped  
-  advisor     reviewer  gpt-6.1-sol            high     shipped  
+  build       worker    gpt-6.1-terra          high     shipped  |
+  write       worker    gpt-6.1-terra          medium   shipped  |
+  test        worker    gpt-6.1-terra          low      shipped  |
+  review      reviewer  gpt-6.1-sol            high     shipped  |
+  auditor     reviewer  gpt-6-luna             low      shipped  |
+  advisor     reviewer  gpt-6.1-sol            high     shipped  |
   researcher  reviewer  gpt-6-astra            high     shipped  opt-in
-  worker-fast worker    gpt-6-luna             low      project  
-  reviewer-deep reviewer  gpt-6.1-sol            high     project  
+  worker-fast worker    gpt-6-luna             low      project  |
+  reviewer-deep reviewer  gpt-6.1-sol            high     project  |
   offer frontier (gpt-6-astra) for a hard task: only when asked
 exit 0
 --- agent models --json
