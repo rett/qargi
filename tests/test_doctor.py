@@ -1143,7 +1143,8 @@ class MemberSandbox(Base):
                     self.assertIsNotNone(row)
                     self.assertEqual(row["status"], "fail")
                     self.assertTrue(row["detail"].startswith("project app: %s.%s %s. No member of any project" % (group, key, problem)), row)
-                    self.assertTrue(row["fix"][0].startswith("fix: qargi project set app %s.%s DIR" % (group, key)), row)
+                    reach = "make the path reachable again, or " if problem.startswith("cannot be resolved") else ""
+                    self.assertTrue(row["fix"][0].startswith("fix: %sqargi project set app %s.%s DIR" % (reach, group, key)), row)
                     self.assertNotIn(path, json.dumps(row))
         self.assertEqual(self.checkout_row("app"), row)
 
@@ -1184,11 +1185,48 @@ class MemberSandbox(Base):
                 self.assertNotIn(self.t, json.dumps(row))
                 self.assertNotIn(repo, json.dumps(row))
 
+    def test_an_answer_setup_refuses_names_the_project_and_the_setting(self):
+        for path, problem in (("relative", "is not an absolute path"), ("/", "is the filesystem root")):
+            for group, key in (("repo", "path"), ("worktrees", "root")):
+                with self.subTest(path=path, group=group):
+                    self.project(**{group: {key: path}})
+                    row = self.checkout_row("app")
+                    self.assertIsNotNone(row)
+                    self.assertEqual(row["status"], "fail")
+                    self.assertTrue(row["detail"].startswith("project app: %s.%s %s. No member of any project" % (group, key, problem)), row)
+                    self.assertEqual(row["fix"][0].split(" DIR")[0], "fix: qargi project set app %s.%s" % (group, key))
+                    self.assertNotIn('"%s"' % path, json.dumps(row))
+        self.project(repo={"path": "relative"}, worktrees={"root": "/etc/passwd"})
+        row = self.checkout_row()  # the one that setup refuses first does not hide the other
+        self.assertTrue(row["detail"].startswith("project app: repo.path is not an absolute path; project app: worktrees.root is not a directory. "), row)
+
+    def test_the_fix_for_a_path_that_cannot_be_resolved_offers_to_make_it_reachable(self):
+        unset = " (or, for the default place, qargi project unset app worktrees.root)"
+        self.project(repo={"path": "/etc/passwd/below"}, worktrees={"root": "/etc/passwd"})
+        self.assertEqual(self.checkout_row()["fix"], ["fix: make the path reachable again, or qargi project set app repo.path DIR",
+                                                       "fix: qargi project set app worktrees.root DIR" + unset])
+        self.project(worktrees={"root": "/etc/passwd/below"})
+        self.assertEqual(self.checkout_row()["fix"], ["fix: make the path reachable again, or qargi project set app worktrees.root DIR" + unset])
+
+    def test_the_fix_for_a_run_repository_fits_what_is_wrong_with_it(self):
+        run, tmp, state = (os.path.join(self.t, n) for n in ("qargi.abcdef", "tmp", "state"))
+        for d in (run, tmp, state):
+            os.mkdir(d)
+        self.env["QARGI_STATE"] = state
+        self.enterContext(mock.patch.dict(os.environ, QARGI_STATE=state))
+        self.project()
+        tail = " again at the path the run was prepared from, or prepare a new run"
+        for repo, fix in (("/etc/passwd", "fix: make the repository a directory" + tail), ("/etc/passwd/below", "fix: make the repository reachable" + tail)):
+            with self.subTest(repo=repo):
+                with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+                    f.write(json.dumps({"run": run, "tmpdir": tmp, "project": "app", "class": "write", "repo": repo}) + "\n")
+                self.assertEqual(self.checkout_row()["fix"], [fix])
+
     def test_checkouts_that_cannot_be_read_are_unknown(self):
-        self.project(repo={"path": "relative"})
+        self.project(repo={"path": ["not", "a", "string"]}, worktrees="not a section")
         row = self.checkout_row("app")
         self.assertIsNotNone(row)
-        self.assertEqual((row["status"], row["detail"]), ("unknown", "not checked: invalid checkout directory"))
+        self.assertEqual((row["status"], row["detail"]), ("unknown", "not checked: invalid checkout settings"))
         with open(os.path.join(os.environ["QARGI_CONF"], "projects", "app.json"), "w") as f:
             f.write("{")
         row = self.checkout_row()

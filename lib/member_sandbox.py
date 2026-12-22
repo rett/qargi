@@ -175,9 +175,10 @@ def _directory(path):
     return path
 
 
-def _registered(conf):
+def _registered(conf, invalid=None):
     """The answers and the (project, setting, path) of every registered checkout.
-    An unreadable answer could name a checkout outside any hidden area."""
+    An unreadable answer could name a checkout outside any hidden area. A checkout that is no absolute path is refused, or, when
+    invalid is a list, put there as (project, setting) and left out, for the lead's listing."""
     directory = Path(conf, "projects")
     answers, checkouts = {}, []
     if directory.exists():
@@ -199,7 +200,10 @@ def _registered(conf):
                 if value is None or value == "":
                     continue
                 if not isinstance(value, str) or not os.path.isabs(os.path.expanduser(value)):
-                    raise Refused("invalid checkout directory")
+                    if invalid is None:
+                        raise Refused("invalid checkout directory")
+                    invalid.append((file.stem, name))
+                    continue
                 checkouts.append((file.stem, name, os.path.expanduser(value)))
     return answers, checkouts
 
@@ -776,15 +780,23 @@ def probe(shape=None, runtime_sandbox=None, *, nested=False, require_policy=Fals
 
 def checkout_problems():
     """The registered checkouts that stop sandbox setup, for the lead: (project, setting, problem) for one that stops every member and
-    (run id, problem) for the repository of an open run, which stops that run. Setup makes the same checks on the same paths. No path is returned."""
+    (run id, problem) for the repository of an open run, which stops that run. Setup makes the same checks on the same paths, under the masks
+    it would use: those of the registered checkouts and, for a run, its own repository. No path is returned."""
     roots = _roots("")
-    _, registered = _registered(roots["CONF"])
-    _, masks, _ = _masked(roots, _modes("per_call", None), _path_forms(path for _, _, path in registered))
+    invalid = []
+    _, registered = _registered(roots["CONF"], invalid)
+    # Setup refuses a relative path, and the filesystem root, before it looks at a mask, and no mask can be built with them. They are
+    # named here, with the setting that holds them.
+    refused = [(p, s, "is not an absolute path") for p, s in invalid]
+    refused += [(p, s, "is the filesystem root") for p, s, path in registered if "/" in _path_forms([path])]
+    registered = [r for r in registered if not any(r[:2] == f[:2] for f in refused)]
+    modes, checkouts = _modes("per_call", None), _path_forms(path for _, _, path in registered)
+    _, masks, _ = _masked(roots, modes, checkouts)
 
-    def problem(path):
+    def problem(path, masks=masks):
         return next(filter(None, (_mask_problem(p, masks) for p in _path_forms([path]))), None)
 
-    projects = [(project, setting, why) for project, setting, path in registered if (why := problem(path))]
+    projects = sorted(refused + [(project, setting, why) for project, setting, path in registered if (why := problem(path))])
     runs = []
     for row, _ in paths_doc.sandbox_registries([paths.state()])[1].values():
         repo = row.get("repo")
@@ -795,7 +807,13 @@ def checkout_problems():
             _directory(row.get("tmpdir"))
         except Refused:
             continue
-        if why := problem(repo):
+        if not problem(repo):
+            continue
+        try:  # setup masks the run's own repository too, so a directory outside the shared masks may be hidden by that
+            own = _masked(roots, modes, checkouts, repo)[1]
+        except Refused:
+            own = masks
+        if why := problem(repo, own):
             runs.append((os.path.basename(row["run"]), why))
     return projects, runs
 

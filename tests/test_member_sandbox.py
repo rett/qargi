@@ -832,6 +832,35 @@ class Policy(Scratch):
         with self.assertRaisesRegex(M.Refused, "^cannot hide a registered checkout: it " + problem + "$"):
             M.view(self.row, "per_call")
 
+    def test_checkout_problems_skip_a_run_repository_no_project_registers(self):
+        # Setup adds the run's own repository to the masks, so a healthy directory outside the shared masks starts.
+        self.outside_hidden_roots()
+        repo = self.root / "earlier"
+        repo.mkdir()
+        row = self.row | {"repo": str(repo)}
+        put(self.registry, json.dumps(row) + "\n")
+        M.view(row, "per_call")
+        self.assertEqual(M.checkout_problems(), ([], []))
+        put(self.registry, json.dumps(self.row | {"repo": "/"}) + "\n")  # setup refuses the root, so the row stays
+        with self.assertRaises(M.Refused):
+            M.view(self.row | {"repo": "/"}, "per_call")
+        self.assertEqual(M.checkout_problems(), ([], [("qargi.abcdef", "is a directory the sandbox cannot hide")]))
+
+    def test_checkout_problems_name_an_answer_setup_refuses_before_any_mask(self):
+        self.outside_hidden_roots()
+        project = self.conf / "projects/q.json"
+        (self.root / "to-root").symlink_to("/")
+        for path, problem in (("relative", "is not an absolute path"), ("/", "is the filesystem root"), (str(self.root / "to-root"), "is the filesystem root")):
+            for group, key in (("repo", "path"), ("worktrees", "root")):
+                with self.subTest(path=path, group=group):
+                    put(project, json.dumps({group: {key: path}}))
+                    self.assertEqual(M.checkout_problems(), ([("q", group + "." + key, problem)], []))
+                    with self.assertRaises(M.Refused) as error:  # the member's sentence has no project and no setting
+                        M.view(self.row, "per_call")
+                    self.assertNotRegex(str(error.exception), "repo|worktrees|/")
+        put(project, json.dumps({"repo": {"path": "relative"}, "worktrees": {"root": "/"}}))
+        self.assertEqual(M.checkout_problems(), ([("q", "repo.path", "is not an absolute path"), ("q", "worktrees.root", "is the filesystem root")], []))
+
     def test_a_refused_login_or_reserved_path_has_its_own_sentence(self):
         self.outside_hidden_roots()
         site = put(self.root / "site", "visible")
