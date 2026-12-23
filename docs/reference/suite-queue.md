@@ -92,7 +92,7 @@ The holder first, then the waiters in the order they will be served. The status 
 
 ## Lead side only
 
-`qargi suite` is the lead's under the current member guard, as `qargi backlog graph` and `qargi history` are: a member is refused the verb, `lib/suite.sh` and `lib/suite_queue.py` of the tool in any use, and a write into the `suite-queue/` directory of the state (reading stays allowed). A coordinator (a session with a label) may run `suite status`; `suite run` and `suite serve` take a slot and are not in its list.
+`qargi suite` is the lead's under the current member guard, as `qargi backlog graph` and `qargi history` are: a member is refused the verb, `lib/suite.sh`, `lib/suite_queue.py`, `lib/suite_serve.sh` and `lib/suite_remote.py` of the tool in any use, and a write into the `suite-queue/` directory of the state (reading stays allowed). A coordinator (a session with a label) may run `suite status`; `suite run` and `suite serve` take a slot and are not in its list.
 
 ## What it does not do
 

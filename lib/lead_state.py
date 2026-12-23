@@ -115,6 +115,7 @@ NOT_CARRIED = (
     ("state", "marshal/{P}.remote", "the stamp of this machine's last fetch of the marshal's refs: the new seat fetches again (qargi marshal enable empties its cache)"),
     ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
     ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
+    ("state", "suite-remote", "the whole-suite runs this machine made for other hosts and their signed results (qargi suite serve): each host has taken what it asked for"),
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),
     ("state", "scrub_ok", "the scrub marks of runs taken in on this machine"),

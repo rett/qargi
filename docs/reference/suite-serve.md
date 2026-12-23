@@ -12,7 +12,7 @@ The run is the one `qargi feature verify` makes: the same loader of the project,
 - `qargi` on the `PATH` of a command that `ssh` starts without a terminal, and there the same locale and the same tools first on that `PATH` as the asking host has, as far as the doctor's lines and the tests depend on them;
 - processes that outlive an ssh session (`KillUserProcesses` of logind), and temporary files and a runtime directory that do too: `qargi doctor` reports `remove-ipc`, and a user with lingering keeps `/run/user/UID` after the last session ends. The run uses that directory when the session names none, so that a test that needs it is not left out here.
 
-Only the lead's side has the verb: in a member run it is refused with exit 2.
+Only the lead's side has the verb: in a member run it is refused with exit 2, and the member guard refuses the verb, its scripts and a write below `suite-remote/`.
 
 A caller of the verb runs code as the user of this host, because it chooses the commit whose suite runs. Give the ssh key that may call it to nobody you would not give a shell.
 

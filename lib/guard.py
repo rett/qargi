@@ -169,8 +169,9 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     the pure reader, python3 lib/run_plan.py, stays open as lib/backlog_graph.py does);
     `qargi history` (it reads the history of the whole-suite runs and the review reports of the lead and writes nothing, but the command is the lead's under the current policy,
     as backlog graph is; also through lib/history.py and lib/history_write.py, which append to the history);
-    `qargi suite` (run takes the slot of the queue of the whole-suite runs and runs a command in it, status reads the queue; both are the lead's under the current policy,
-    as backlog graph is; also through lib/suite.sh and lib/suite_queue.py, which take and read the slot);
+    `qargi suite` (run takes the slot of the queue of the whole-suite runs and runs a command in it, status reads the queue, serve runs the suite for another host and signs
+    the result with the lead's key; all are the lead's under the current policy, as backlog graph is; also through lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and
+    lib/suite_remote.py, the scripts behind them);
   - a write under the features/ directory of the state ($QARGI_STATE, else <root>/state, and ~/.qargi/state), where the
     marshal keeps one record per open feature (and, beside them, the `.observed-<project>.json` clock cache of the shared-refs
     backend): decided like the other protected roots, reading stays allowed;
@@ -182,8 +183,9 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     `qargi review apply` skips the scrub for a series recorded there: found and decided like features/, reading stays allowed;
   - a write under the finish-intent/ and apply/ directories of the state, where the finishing verbs of a feature and a release keep the record a re-run
     completes from after a death, and `qargi review apply` keeps the record of the apply it is making: found and decided like scrub_ok/, reading stays allowed;
-  - a write under the history/, suite-logs/ and suite-queue/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
-    runs and the review reports and the logs of the runs that history cites, and where the queue of the whole-suite runs keeps its lock, its holder and its waiters:
+  - a write under the history/, suite-logs/, suite-queue/ and suite-remote/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
+    runs and the review reports and the logs of the runs that history cites, where the queue of the whole-suite runs keeps its lock, its holder and its waiters, and where
+    `qargi suite serve` keeps the runs it makes for other hosts and their signed results:
     found and decided like scrub_ok/, reading stays allowed;
   - a write under the handoff/ and busy/ directories of the state, where `marshal handoff --write` records when the note was written and
     feature verify and release verify record the whole-suite run in progress: `qargi lead compact-check` reads them. Found and decided
@@ -577,7 +579,7 @@ SKILL_VERBS = {"new", "import", "seal", "remove", "unlink", "link", "enable", "d
 SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marshal.sh", "feature.sh", "provider.py", "provider.sh",
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
-           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py",
+           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "review.sh", "transfer.py",
            "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py",
            "medium.py", "generator.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
@@ -589,7 +591,7 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
 # qargi review, transfer.py is qargi export and import and medium.py is qargi medium (its judge verbs are the lead's), read as AREA VERB)
-OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
+OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
 # artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 # render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
@@ -5012,10 +5014,11 @@ def scrub_ok_roots(P=None, home=None):
 
 
 def history_roots(P=None, home=None):
-    """The history/, suite-logs/ and suite-queue/ directories of the state: the history of the whole-suite runs and of the review reports (STATE/history/PROJECT.jsonl), the
-    logs of the runs it cites, and the lock, the holder and the waiters of the queue of the whole-suite runs. They are the lead's evidence (`qargi history`) and the lead's slot
-    (`qargi suite status`), so a member must not plant or change a line, a log or a waiter."""
-    return state_sub("history", P, home) | state_sub("suite-logs", P, home) | state_sub("suite-queue", P, home)
+    """The history/, suite-logs/, suite-queue/ and suite-remote/ directories of the state: the history of the whole-suite runs and of the review reports
+    (STATE/history/PROJECT.jsonl), the logs of the runs it cites, the lock, the holder and the waiters of the queue of the whole-suite runs, and the runs made for other hosts with
+    their requests and signed results (`qargi suite serve`). They are the lead's evidence (`qargi history`) and the lead's slot (`qargi suite status`), so a member must not plant or
+    change a line, a log, a waiter, a request or a result."""
+    return state_sub("history", P, home) | state_sub("suite-logs", P, home) | state_sub("suite-queue", P, home) | state_sub("suite-remote", P, home)
 
 
 def resume_roots(P=None, home=None):
@@ -5122,7 +5125,7 @@ def refusal_text(what, dest, root):
                          "recorded there); a member does not write it" % (what, dest, root))
     if root in history_roots():
         return OwnReason("%s on %s would change %s, the lead's history of the whole-suite runs and the review reports, the logs of the runs (qargi history cites them as evidence), "
-                         "or the queue of the whole-suite runs (qargi suite status reads it); a member does not write it" % (what, dest, root))
+                         "the queue of the whole-suite runs (qargi suite status reads it) or the runs made for other hosts (qargi suite serve); a member does not write it" % (what, dest, root))
     if root in resume_roots():
         return OwnReason("%s on %s would change %s, the lead's record of a finishing verb or of an apply that a re-run completes from (finish-intent/ and apply/); "
                          "a member does not write it" % (what, dest, root))
@@ -8613,7 +8616,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["skill", "unaccept" if "unaccept" in words[:2] else "accept"]
     if name in ("history.py", "history_write.py"):       # the script behind the verb and the one that appends to it: any use is the verb
         words = ["history"] + words
-    if name in ("suite.sh", "suite_queue.py"):           # the script behind the verb and the one that takes the slot of the queue: any use is the verb
+    if name in ("suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py"):   # the script behind the verb, the one that takes the slot and the two of suite serve: any use is the verb
         words = ["suite"] + words
     if name == "marshal_handoff.py":
         words = ["marshal", "handoff"] + words
@@ -8690,8 +8693,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi history is a read-only query reserved for the lead under the current CLI policy (the history of the whole-suite runs and the review reports is the lead's evidence); "
                          "report in your task output what you need from it")
     if area == "suite":
-        # qargi suite run takes the slot of the queue of the whole-suite runs of the lead's user and runs a command in it, and status reads the queue; lib/suite.sh and lib/suite_queue.py
-        # are the scripts behind them. A member's own checks run in its clone and never wait in the lead's queue.
+        # qargi suite run takes the slot of the queue of the whole-suite runs of the lead's user and runs a command in it, status reads the queue, and serve runs the suite for another
+        # host and signs with the lead's key; lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and lib/suite_remote.py are the scripts behind them. A member's own checks run in its clone and never wait in the lead's queue.
         return OwnReason("qargi suite %s is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs); "
                          "run the checks that cover your change yourself, and report in your task output what you need from the queue" % (verb or "(no verb)"))
     if area == "upstream" and verb not in UPSTREAM_OPEN:
