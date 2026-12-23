@@ -4,13 +4,14 @@
 # plain way. The cache key holds the package list, so a changed list is a cold cache. A package the runner image already has is
 # not downloaded, so there is nothing to cache for it. Every list also gets the gitleaks release required by qargi secret-scan.
 # Cache only its tarball and check the digest on every run.
+# The tests run bubblewrap in unprivileged user namespaces, which Ubuntu 24.04 restricts, so the action allows them for every job that uses it.
 name: tools
-description: Install jq, shellcheck and PyYAML from apt and gitleaks from its pinned release
+description: Install jq, shellcheck, PyYAML and bubblewrap from apt and gitleaks from its pinned release, and allow unprivileged user namespaces
 
 inputs:
   packages:
     description: The apt packages to install, separated by spaces
-    default: jq python3-yaml shellcheck
+    default: jq python3-yaml shellcheck bubblewrap
 
 runs:
   using: composite
@@ -38,6 +39,18 @@ runs:
         fi
         jq --version
         shellcheck --version | sed -n 2p
+    - name: Allow unprivileged user namespaces for bubblewrap
+      shell: bash
+      run: |
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+          sudo sysctl -w kernel.unprivileged_userns_clone=1
+        fi
+        # Fails here when bubblewrap cannot make a view. The table explains a sandbox that refuses a mount.
+        bwrap --version
+        echo "::group::The mount table of a plain bubblewrap view"
+        bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc cat /proc/self/mountinfo
+        echo "::endgroup::"
     - name: Check the gitleaks release against the secret scan
       id: release
       shell: bash
