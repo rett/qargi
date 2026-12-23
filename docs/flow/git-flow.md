@@ -292,7 +292,8 @@ refusal changes nothing.
    With `outside` checks every reported one must have passed, because no workflow says which of them are required. A failed or cancelled one makes the
    state `failing`, one that has not ended `pending`, and a skipped, neutral or unknown one `rejected`. They refuse whatever words are given, also
    while the other service is down. When the released commit has a workflow file, the state is never `outside`: that workflow has
-   to prove the release, and checks of another service that passed do not replace it.
+   to prove the release, and checks of another service that passed do not replace it. Only files in the directory itself
+   count: a `.github` or `.github/workflows` that is a symbolic link counts as no workflow.
 
    `gh pr checks` lists one check for each name, the one that started last, so it can leave out a failed or running check
    of another app. For `outside` finish therefore also reads GitHub's combined state of the released commit, which

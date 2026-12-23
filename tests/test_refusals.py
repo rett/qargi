@@ -842,6 +842,12 @@ class TheShellHelpers(unittest.TestCase):
         git("add", "-A")
         git("commit", "-q", "--no-gpg-sign", "-m", "a workflow")
         workflow = git("rev-parse", "HEAD")
+        # A directory that is a symbolic link holds no workflow, as git-flow.md says.
+        os.rename(os.path.join(repo, ".github", "workflows"), os.path.join(repo, "wf"))
+        os.symlink("../wf", os.path.join(repo, ".github", "workflows"))
+        git("add", "-A")
+        git("commit", "-q", "--no-gpg-sign", "-m", "a link to a directory")
+        linked = git("rev-parse", "HEAD")
         # The commit that is released decides, never one that a replace ref puts in its place.
         git("replace", workflow, bare)
 
@@ -865,6 +871,7 @@ class TheShellHelpers(unittest.TestCase):
         for body in (one, two % "pass"):
             self.assertEqual(state(bare, body), "outside")
             self.assertEqual(state(bare, body, api="1"), "outside", "whether Actions answers does not matter without a workflow")
+            self.assertEqual(state(linked, body), "outside")
             self.assertEqual(state(workflow, body), "rejected run")
             self.assertEqual(state(workflow, body, api="1"), "unreadable")
             self.assertEqual(state("c" * 40, body), "rejected run", "a tree that cannot be read is not one without a workflow")
