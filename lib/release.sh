@@ -1523,10 +1523,13 @@ pr_target() {
 # without filtering out a second PR into another base. The list holds the pull
 # requests of forks too: the decoder leaves them out, refuses two of this
 # repository, and refuses a list that fills the limit as truncated.
+# pr_find HEAD PREFIX PREVIOUS, after a push that moved the branch from PREVIOUS:
+# a PR whose only difference is that it still shows PREVIOUS gives the state
+# behind, with its number in PR_LAG. PR_NUM stays empty, so it is no match.
 pr_find() {
   local rows answer
   pr_target "${2:-}"
-  PR_NUM='' PR_WHY='' PR_SCOPE="$PR_TARGET $1 unavailable"
+  PR_NUM='' PR_LAG='' PR_WHY='' PR_SCOPE="$PR_TARGET $1 unavailable"
   case $PR_REPO in unsupported-*) PR_STATE=unsupported; return;; esac
   command -v "$GH" >/dev/null 2>&1 || { PR_STATE=nogh PR_WHY="gh is not installed"; return; }
   if ! rows=$(ghq -R "$PR_REPO" pr list --head "$BR" --state open --limit 101 \
@@ -1535,12 +1538,15 @@ pr_find() {
     else PR_STATE=unchecked PR_WHY="pull request lookup failed"; fi
     return
   fi
-  answer=$(python3 -I "$PR_TOOL" identify "$PR_REPO" "$PR_BASE" "$BR" "$1" <<<"$rows") || {
+  answer=$(python3 -I "$PR_TOOL" identify "$PR_REPO" "$PR_BASE" "$BR" "$1" "${3:-}" <<<"$rows") || {
     if [ "$?" = 1 ]; then PR_STATE=invalid PR_WHY=${answer:-"invalid pull request response"}
     else PR_STATE=error PR_WHY="pull request decoder failed"; fi
     return
   }
-  if [ "$answer" = nopr ]; then PR_STATE=nopr PR_SCOPE="$PR_TARGET $1 none"; return; fi
+  case $answer in
+    nopr) PR_STATE=nopr PR_SCOPE="$PR_TARGET $1 none"; return;;
+    behind\ *) PR_STATE=behind PR_LAG=${answer#behind } PR_WHY="wrong pull request head commit"; return;;
+  esac
   PR_STATE=found PR_NUM=$answer PR_SCOPE="$PR_TARGET $1 #$answer"
 }
 # A push may advance an existing PR from the live remote head. Never
@@ -1580,12 +1586,23 @@ pr_lookup_required() {
   [ "$PR_STATE" != nogh ] || fail "pushed $BR, but gh is not installed: open the pull request into master yourself"
   [ "$PR_STATE" != unchecked ] || fail "pushed $BR, but pull request lookup failed: no pull request was verified; check it and plan the push again"
 }
+# pr_after_push NUMBER PREVIOUS: the PR that was open before the push (empty when
+# none was) and the head origin had then. GitHub updates a PR shortly after it
+# takes the push. Look again, for 15 seconds at most, only while this same PR
+# still shows PREVIOUS. Any other difference refuses at once.
 pr_after_push() {
-  local old=$1 url target=$PR_TARGET
+  local old=$1 previous=${2:-} url target=$PR_TARGET pause
   pr_lookup_required
-  pr_find "$h" "pushed $BR, but "
+  for pause in 1 2 3 4 5 ''; do
+    pr_find "$h" "pushed $BR, but " "${old:+$previous}"
+    [ -n "$pause" ] && [ "$PR_STATE" = behind ] && [ "$PR_LAG" = "$old" ] || break
+    sleep "$pause"
+  done
   [ "$PR_TARGET" = "$target" ] || pr_identity_refuse after-push "pushed $BR, but the pull request target changed"
   pr_lookup_required
+  if [ "$PR_STATE" = behind ] && [ "$PR_LAG" = "$old" ]; then
+    pr_identity_refuse after-push "pushed $BR, but GitHub still reports pull request #$old at ${previous:0:12}, its head before the push. Nothing else about it changed. Once GitHub shows ${h:0:12}, $([ -n "${CUT:-}" ] && echo "run this again: qargi release push $VER${HOTFIX:+ --hotfix} --plan $PLAN_ARG" || echo "plan the push again: qargi release push $VER${HOTFIX:+ --hotfix}")"
+  fi
   if [ "$PR_STATE" = unsupported ]; then echo "pushed $BR; open the pull request into $PR_BASE yourself"; return; fi
   if [ -n "$old" ]; then
     [ "$PR_NUM" = "$old" ] || pr_identity_refuse after-push "pushed $BR, but the identity of pull request #$old changed (${PR_WHY:-$PR_STATE})"
@@ -1969,7 +1986,7 @@ cut_push_why() {
 # fields of that code besides the verb) and CW_TEXT (what is particular: the heads, the sentence step_gate adds to the refusal). It reads what the verb has at that point:
 # h and second (push, finish), tc (site).
 cut_why() {
-  local s=$1 tok=$2 need='' p anchor
+  local s=$1 tok=$2 need='' p anchor scope
   CW_CODE='' CW_ARGS=() CW_TEXT='' CW_FIX=''
   case $s in push) need=start;; finish) need="start$(jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null && echo ' push')";; site) need=finish;; esac
   for p in $need; do
@@ -1989,7 +2006,13 @@ cut_why() {
       return 0
     fi
     if [ "$s" = finish ] || [ -n "$(cut_get '.done.push // empty')" ]; then
-      if [ "$PR_SCOPE" != "$(cut_get '.done.push.pr_scope // empty')" ]; then
+      scope=$(cut_get '.done.push.pr_scope // empty')
+      # A push under this cut that moved origin and then could not confirm the PR left its head in .sent (cut_sent). Its retry takes the recorded PR at that head, while
+      # origin is still there. No other head and no other number is taken.
+      if [ "$s" = push ] && [ -n "$RTIP" ] && [ "$RTIP" = "$(cut_get '.sent.head // empty')" ]; then
+        case $scope in "$PR_TARGET "*" #"*) scope="$PR_TARGET $RTIP #${scope##*#}";; esac
+      fi
+      if [ "$PR_SCOPE" != "$scope" ]; then
         CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the pull request identity differs from the push recorded by the cut"
         return 0
       fi
@@ -2097,10 +2120,19 @@ cut_done() {
   [ -z "$CUT" ] || via="cut"
   # seq counts the steps of the record, so what came last is told without the clock (two steps can fall in one second); own_plan, for a push under its own plan, is that plan's token
   # shellcheck disable=SC2016  # a jq program
-  json_update "$CUTREC" '.done[$s] = ({at: $t, via: $v, head: $h, commit: $c, seq: ((([.done[] | (.seq // 0)] | max) // 0) + 1)} + (if $o == "" then {} else {own_plan: $o} end) + (if $s == "push" then {pr_scope: $pr} else {} end))' \
+  json_update "$CUTREC" '.done[$s] = ({at: $t, via: $v, head: $h, commit: $c, seq: ((([.done[] | (.seq // 0)] | max) // 0) + 1)} + (if $o == "" then {} else {own_plan: $o} end) + (if $s == "push" then {pr_scope: $pr} else {} end)) | if $s == "push" then del(.sent) else . end' \
     --arg s "$1" --arg t "$(now)" --arg v "$via" --arg h "${2:-}" --arg c "${3:-}" --arg o "${4:-}" --arg pr "$PR_SCOPE" \
     || echo "note: could not record the step $1 in the cut record $CUTREC" >&2
   audit_log "release:cut-step" "$PROJ $VER $1 via $via plan $(cut_get .token)"
+}
+# cut_sent HEAD: records that a push under the cut moved the branch on origin to HEAD, before the pull request is confirmed. The step is not done yet. The record lets a
+# retry under the cut go on from this head (cut_why), and cut_done drops it once a push is confirmed.
+cut_sent() {
+  dry_stop cut_sent
+  [ -n "$CUT" ] || return 0
+  # shellcheck disable=SC2016  # a jq program
+  json_update "$CUTREC" '.sent = {head: $h, at: $t}' --arg h "$1" --arg t "$(now)" \
+    || echo "note: could not record the pushed head in the cut record $CUTREC" >&2
 }
 # cut_next: the next step of the recorded cut, as a command
 cut_next() {
@@ -3204,8 +3236,9 @@ case $verb in
     if [ "$PS_STATE" = updated ] && [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/$BR" "$PS_OLD" "$PS_NEW" "$KIND:push" "$PJ_URL" ''
     elif [ "$PS_STATE" = updated ]; then echo "qargi: warning: the push of $BR is not journaled ($PJ_WHY): a run prepared before it will not verify and must be prepared again" >&2
     elif [ "$PS_STATE" != unchanged ]; then echo "qargi: warning: the push of $BR is not journaled ($PS_WHY): a run prepared before it will not verify and must be prepared again" >&2; fi
+    [ "$PS_STATE" != updated ] || [ "$PS_NEW" != "$h" ] || cut_sent "$h"
     audit_log "release:push" "$PROJ $BR"
-    pr_after_push "$old_num"
+    pr_after_push "$old_num" "$RTIP"
     cut_done push "$h" "" "$([ -n "$CUT" ] || echo "$tok")"   # a push under its own plan records its token (own_plan) and re-anchors the cut: a later fix is counted from this head
     echo "when its checks pass: qargi release finish $VER${HOTFIX:+ --hotfix}"
     cut_next;;

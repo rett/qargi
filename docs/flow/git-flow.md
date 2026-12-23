@@ -191,8 +191,13 @@ refusal changes nothing.
    pushed commit. Before opening a new pull request, qargi reads the exact branch ref through the GitHub API
    in the repository named by `repo.url`, which may differ from the push destination. If the ref cannot be
    confirmed at the pushed commit, qargi opens no pull request and leaves the cut's push step incomplete.
-   After creation it confirms the new pull request's number and head commit. If confirmation fails, the branch may
-   already be on origin. Check the pull request and plan the push again. If the lookup command fails, the plan
+   After creation it confirms the new pull request's number and head commit. GitHub can show the old head for a
+   moment after a push. While the same open pull request shows the head from before the push and nothing else about
+   it changed, qargi looks again for up to 15 seconds. Any other difference refuses at once. If confirmation fails,
+   the branch may already be on origin. Check the pull request and plan the push again. Under a cut, run the same
+   command again instead: the cut records the head it pushed, and its token covers a retry with the same pull request
+   while origin is still at that head. A head that the cut did not push needs the push's own plan.
+   If the lookup command fails, the plan
    warns that it can push only the branch. Applying that plan while lookup still fails runs the usual push gates,
    pushes the branch, then exits with a failure because the pull request could not be verified. A successful lookup
    requires a new plan. A cut never authorizes a branch-only push. Use the push's own plan and approval

@@ -222,6 +222,36 @@ git -C "$R" update-ref refs/heads/master "$(git -C "$R" commit-tree -p master -m
 out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "does not cover finish" <<<"$out" && grep -q "master is at" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && grep -q '^qargi-refusal/1 {"code":"cut-branch-moved","exit":1,"verb":"release finish"' <<<"$out" && ok "master moved since the plan: finish under the cut is refused with cut-branch-moved, nothing is tagged" || no "finish after master moved: rc=$rc $out"
 
+# right after a push GitHub can still report the pull request at its old head (the file pr.lag of the fixture). The push waits a short time for that one difference (sleep is a
+# fake that notes its seconds). When the wait ends first, the push has failed, and the same command goes on from the head this cut pushed, and from no other head or number
+mkdir -p "$T/naps"; printf '#!/bin/sh\necho "$1" >> "%s/naps.log"\n' "$T" > "$T/naps/sleep"; chmod +x "$T/naps/sleep"
+lagpush() { : > "$T/naps.log"; out=$(PATH=$T/naps:$PATH $REL push 0.2.0 --plan "$ct" 2>&1); rc=$?; }
+lagfix() { echo "- $1" >> "$w/CHANGELOG.md"; git -C "$w" commit -q -a -m "$1"; git -C "$R" rev-parse release/0.2.0; }
+lagget() { jq -r "$1" "$T/s/release/lag-0.2.0.cut.json"; }
+tip() { git -C "$O" rev-parse refs/heads/release/0.2.0; }
+mk lag with-origin
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$ct" >/dev/null 2>&1; $REL push 0.2.0 --plan "$ct" >/dev/null 2>&1; h0=$(tip)
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p')
+h1=$(lagfix first); echo "$h0 2" > "$T/pr.lag"; lagpush
+[ "$rc" = 0 ] && grep -q "updated PR #1" <<<"$out" && [ "$(paste -sd' ' "$T/naps.log")" = "1 2" ] && [ "$(lagget .done.push.head)" = "$h1" ] && [ "$(lagget '.sent // "none"')" = none ] \
+  && ok "a push waits while GitHub still reports the old head, then confirms the new one" || no "short lag: rc=$rc $(cat "$T/naps.log") $out"
+h2=$(lagfix second); echo "$h1 99" > "$T/pr.lag"; lagpush
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-identity".*"detail":"phase=after-push"' <<<"$out" && grep -q "still reports pull request #1 at ${h1:0:12}.*release push 0.2.0 --plan $ct" <<<"$out" && [ "$(tip)" = "$h2" ] \
+  && awk '{ s += $1 } END { exit !(s > 0 && s <= 15) }' "$T/naps.log" && [ "$(lagget .done.push.head)" = "$h1" ] && ok "the wait is bounded: the push fails, says the branch was pushed and names the retry" || no "long lag: rc=$rc $(cat "$T/naps.log") $out"
+lagpush
+[ "$rc" = 1 ] && grep -q '"detail":"phase=before-push"' <<<"$out" && [ ! -s "$T/naps.log" ] && ok "a retry before GitHub has caught up is refused before the push, without a wait" || no "early retry: rc=$rc $out"
+rm "$T/pr.lag"
+out=$(PR_TEST_NUM=9 $REL push 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(lagget .done.push.head)" = "$h1" ] && ok "a retry does not take another pull request at the pushed head" || no "retry, other number: rc=$rc $out"
+lagpush
+[ "$rc" = 0 ] && [ "$(lagget .done.push.head)" = "$h2" ] && [[ $(lagget .done.push.pr_scope) == *" $h2 #1" ]] && [ "$(lagget .done.push.via)" = cut ] && [ "$(lagget '.sent // "none"')" = none ] \
+  && ok "a retry under the same cut goes on from the head this cut pushed" || no "retry: rc=$rc $out"
+h3=$(lagfix third); echo "$h2 99" > "$T/pr.lag"; lagpush; rm "$T/pr.lag"
+h4=$(lagfix fourth); git -C "$w" push -q origin release/0.2.0; lagpush
+[ "$rc" = 1 ] && [ "$h3" != "$h4" ] && [ "$(lagget .sent.head)" = "$h3" ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(lagget .done.push.head)" = "$h2" ] \
+  && ok "a head on origin that this cut did not push is refused, though it pushed the one before" || no "foreign head: rc=$rc $out"
+
 # --- the approval of the cut is bound to the lead that recorded it (the marshal's identity: QARGI_LEAD, else user@host). Another lead is refused every
 # step under it, before anything moves, and is told the remedy; a step by its own plan and approval is not bound. Defence in depth only: QARGI_LEAD is
 # not authenticated.

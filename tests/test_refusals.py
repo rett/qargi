@@ -480,6 +480,50 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
                                      ("release-pr-identity", "release push", "phase=after-push"))
 
+    def test_after_push_waits_only_while_the_old_head_is_the_one_difference(self):
+        was, new = "b" * 40, "a" * 40
+
+        def rows(*heads, **fields):
+            return [dict(dict(number=7, url="https://github.com/acme/demo/pull/7", state="OPEN", baseRefName="master",
+                              headRefName="release/1.0.0", headRefOid=head, isCrossRepository=False,
+                              headRepository=dict(name="demo"), headRepositoryOwner=dict(login="acme")), **fields)
+                    for head in heads]
+
+        other = dict(number=8, url="https://github.com/acme/demo/pull/8")
+        cases = [
+            ("seen at once", [rows(new)], 0, 0),
+            ("seen late", [rows(was), rows(was), rows(new)], 0, 2),
+            ("never seen", [rows(was)] * 9, 1, 5),
+            ("a third head", [rows("c" * 40), rows(new)], 1, 0),
+            ("another number", [rows(was, **other), rows(new)], 1, 0),
+            ("another base", [rows(was, baseRefName="develop"), rows(new)], 1, 0),
+            ("another branch", [rows(was, headRefName="release/2.0.0"), rows(new)], 1, 0),
+            ("closed", [rows(was, state="CLOSED"), rows(new)], 1, 0),
+            ("two", [rows(was, new), rows(new)], 1, 0),
+            ("gone", [[], rows(new)], 1, 0),
+            ("retargeted late", [rows(was), rows(new, baseRefName="develop"), rows(new)], 1, 1),
+            ("replaced late", [rows(was), rows(new, **other), rows(new)], 1, 1),
+        ]
+        for name, answers, status, naps in cases:
+            with self.subTest(name):
+                rc, out, err = self.release_helper('''
+                    verb=push VER=1.0.0 HOTFIX='' CUT='' GH=true PR_STATE=found PR_TARGET="$PR_REPO $PR_BASE $BR" naps=0
+                    trap 'echo "naps=$naps"' EXIT
+                    pr_target() { :; }
+                    sleep() { naps=$((naps + 1)); }
+                    ghq() { sed -n "$((naps + 1))p" <<<"$ANSWERS"; }
+                    pr_after_push 7 "$WAS"
+                ''', ANSWERS="\n".join(map(json.dumps, answers)), WAS=was)
+                self.assertEqual((rc, out.splitlines()[-1]), (status, f"naps={naps}"), err)
+                if status:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-identity", "phase=after-push"))
+                    self.assertIn("pushed release/1.0.0, but", err)
+                    self.assertEqual("still reports" in err, name == "never seen")
+                    self.assertNotIn("updated PR", out)
+                else:
+                    self.assertIn("updated PR #7", out)
+
     def test_hosted_ref_status_pairs(self):
         # Exercise the pipeline with errexit enabled. A failed producer
         # takes precedence, including SIGPIPE and simultaneous failures.

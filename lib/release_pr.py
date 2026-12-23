@@ -94,8 +94,12 @@ def from_fork(row, owner, name):
             and (lower("headRepositoryOwner", "login"), lower("headRepository", "name")) != (owner, name))
 
 
-def identify(rows, repo, base, branch, head):
-    """List by head only. Never choose among different targets of this repository."""
+def identify(rows, repo, base, branch, head, previous=""):
+    """List by head only. Never choose among different targets of this repository.
+
+    With PREVIOUS, the head before a push, a pull request that still shows it and
+    is right in everything else is `behind NUMBER`. That is not a match.
+    """
     if not isinstance(rows, list):
         raise ValueError("invalid pull request list")
     if len(rows) > PR_ROWS:
@@ -128,7 +132,11 @@ def identify(rows, repo, base, branch, head):
         raise ValueError(f"wrong pull request base (expected {base})")
     if pr.get("headRefName") != branch:
         raise ValueError("wrong pull request head branch")
-    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head) or pr.get("headRefOid") != head:
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head):
+        raise ValueError("wrong pull request head commit")
+    if pr.get("headRefOid") != head:
+        if previous and pr.get("headRefOid") == previous:
+            return f"behind {number}"
         raise ValueError("wrong pull request head commit")
     return str(number)
 

@@ -114,6 +114,11 @@ case $4 in
       echo '[]'
       exit
     fi
+    # The file pr.lag holds "HEAD COUNT". Once origin has left HEAD, the pull request stays at it for COUNT more lookups.
+    if [ -s "$T/pr.lag" ]; then
+      read -r old n < "$T/pr.lag"
+      if [ "$sha" != "$old" ] && [ "$n" -gt 0 ]; then echo "$old $((n - 1))" > "$T/pr.lag"; sha=$old; fi
+    fi
     jq -nc --arg repo "$repo" --arg branch "$6" --arg sha "$sha" --arg base "${PR_TEST_BASE:-master}" --argjson n "$num" '
       ($repo | split("/")) as $parts |
       [{number:$n,url:("https://" + $repo + "/pull/" + ($n|tostring)),state:"OPEN",baseRefName:$base,
