@@ -130,7 +130,7 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   words before the first removal (`begun`) and a last one when it is done (`removed`), and touches the repository only through the member files the plan lists: no branch,
   no checkout, no git operation that changes anything. The marshal records, the audit log, the project's memory, the rendered
   packs and member render under `~/.qargi/state`, and the stored plans stay; the plan lists the files of the marshal that are there
-  (the switch file of a project on the local backend, the allowed signers) as `stays:` lines. A removal that fails part way (a file that cannot be removed) leaves what was already
+  (the switch file of a project on the local backend, the allowed signers, the signers of the whole-suite runs) as `stays:` lines. A removal that fails part way (a file that cannot be removed) leaves what was already
   removed removed and the stored answers in place, writes an audit line that says after how many members it stopped, and exits 1; a new
   plan lists what is left, and the apply of it finishes. A hold that appears between the plan and the apply refuses the apply as it
   refuses the plan. The token covers the project, the hash of the answers
