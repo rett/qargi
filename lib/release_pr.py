@@ -147,17 +147,28 @@ def read_checks(text, rc):
     `unreadable` (or exit 1) is only for output that tells nothing. Output that
     shows a failed or pending check is never that, even when it is cut off or
     mixed with other text, and neither are rows with a result we do not know.
+    Exit status 8 of gh says that checks are pending, whatever the text is.
     """
     try:
         rows = evidence(text)
     except (ValueError, RecursionError):
         if re.search(r'"bucket"\s*:\s*"(?:fail|cancel|pending)"', text):
-            return "rejected"
+            return rejected("the check list shows a failed or pending check, but it is cut off or mixed with other text")
+        if rc == "8":
+            return rejected(PENDING + "its output is no check list")
         raise
     try:
         return checks(rows, rc)
-    except ValueError:
-        return "rejected"
+    except ValueError as exc:
+        return rejected(exc)
+
+
+PENDING = "gh says that checks are pending (exit 8), but "
+
+
+def rejected(why, passed=0, failed=0, pending=0):
+    """The first line of a rejection. The reason follows the counts."""
+    return f"rejected {passed} {failed} {pending} {why}"
 
 
 def checks(rows, rc):
@@ -168,34 +179,38 @@ def checks(rows, rc):
     """
     # gh can exit 1 for failed checks and 8 for pending checks.
     if not isinstance(rows, list) or not rows:
-        return {"0": "nochecks", "8": "rejected"}.get(rc, "unreadable")
+        return {"0": "nochecks", "8": rejected(PENDING + "lists none")}.get(rc, "unreadable")
     counts = {"pass": 0, "fail": 0, "pending": 0, "skipped": 0}
     lines = []
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("name"), str):
-            raise ValueError("invalid check")
+            raise ValueError("the check list has a row that is no check with a name")
         name = " ".join(row["name"].split())
+        if not name or not name.isprintable():
+            raise ValueError("the check list has a check without a readable name")
         bucket = row.get("bucket")
-        state = {"cancel": "fail", "skipping": "skipped"}.get(bucket, bucket)
-        if not name or not name.isprintable() or state not in counts:
-            raise ValueError("unknown check result")
+        state = {"cancel": "fail", "skipping": "skipped"}.get(bucket, bucket) if isinstance(bucket, str) else None
+        if state not in counts:
+            raise ValueError(f'the check "{name}" has a result that qargi does not know')
         counts[state] += 1
         lines.append(f"{name}: {state}")
     # Other failures of gh can leave complete rows on stdout. They cannot prove
     # a pass, but a failed or pending row among them was read.
+    tally = counts["pass"], counts["fail"], counts["pending"]
     if rc not in ("0", "1", "8"):
-        return "rejected" if counts["fail"] or counts["pending"] else "unreadable"
+        return rejected("the check list shows a failed or pending check", *tally) if counts["fail"] or counts["pending"] else "unreadable"
+    misfit = f"the exit status {rc} of gh does not fit the checks it lists"
     if (rc == "8" and counts["fail"]) or (rc == "1" and counts["pending"] and not counts["fail"]):
-        return "rejected"
+        return rejected(misfit, *tally)
     if counts["fail"]:
         verdict = "failing"
     elif counts["pending"] or rc == "8":
         verdict = "pending"
     elif rc != "0" or not counts["pass"]:
-        verdict = "rejected"
+        return "\n".join([rejected(misfit if rc != "0" else "no check of the pull request passed", *tally), *lines])
     else:
         verdict = "candidate"  # The check list cannot establish run provenance.
-    return "\n".join([f"{verdict} {counts['pass']} {counts['fail']} {counts['pending']}", *lines])
+    return "\n".join(["%s %d %d %d" % (verdict, *tally), *lines])
 
 
 def page(doc, key):

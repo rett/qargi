@@ -1751,15 +1751,16 @@ github_run_proven() {
 # The state is rejected when what was read is no evidence of a pass, unreadable when
 # there was nothing to read. PRC_RUN marks run evidence that the decoder rejected.
 github_checks() {
-  local out rc=0 result
+  local out rc=0 result why
   out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket,link </dev/null 2>&1) || rc=$?
   if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
-    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
+    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND why <<<"$result"
     if [[ $result == *$'\n'* ]]; then PRC_LINES=${result#*$'\n'}; fi
     case $PRC_STATE in
       rejected|unreadable)
         [ "$rc" = 0 ] || PRC_ERROR="gh pr checks failed (exit $rc)"
-        PRC_WHY=${PRC_ERROR:-"no check of the pull request passed"};;
+        PRC_WHY=${why:-$PRC_ERROR}
+        [ -z "$why" ] || [ -z "$PRC_ERROR" ] || PRC_WHY+=" ($PRC_ERROR)";;
       nochecks) pr_nochecks;;
       candidate)
         if github_run_proven "$out"; then PRC_STATE=pass
@@ -1775,7 +1776,7 @@ github_checks() {
     case $out in
       *"no checks reported"*) pr_nochecks;;
       *"auth login"*|*"not logged in"*|*"authentication"*) PRC_STATE=noauth;;
-      *) PRC_STATE=unreadable PRC_WHY="no valid check results";;
+      *) PRC_STATE=unreadable PRC_WHY="no valid check results (gh pr checks exit $rc)";;
     esac
     [ "$rc" = 0 ] || [ "$PRC_STATE" = nochecks ] || [ "$PRC_STATE" = noci ] || PRC_ERROR="gh pr checks failed (exit $rc)"
   fi

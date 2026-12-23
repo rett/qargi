@@ -730,9 +730,33 @@ class TheShellHelpers(unittest.TestCase):
                 ("not signed in", "1", 1), ("[" + row % "pass" + ",{", "0", 1), ("[" + row % "pass" + "]", "1", "rejected"), ("[]", "8", "rejected"),
                 ("[" + row % "skipping" + "]", "0", "rejected"), ("[" + row % "unheard-of" + "]", "0", "rejected"), ("[" + row % "unheard-of" + "]", "2", "rejected"),
                 ("[" + row % "fail" + "]", "124", "rejected"), ("[" + row % "pending" + "]", "255", "rejected"), ("[" + row % "cancel" + ",{", "0", "rejected"),
-                ("a notice\n[" + row % "fail" + "]", "1", "rejected"), ('[{"name":"a","bucket":"pass","bucket":"fail"}]', "0", "rejected")):
+                ("a notice\n[" + row % "fail" + "]", "1", "rejected"), ('[{"name":"a","bucket":"pass","bucket":"fail"}]', "0", "rejected"),
+                ("a notice", "8", "rejected"), ("", "8", "rejected"), ("[" + row % "pass" + ",{", "8", "rejected"), ("no checks reported on the branch", "8", "rejected"),
+                ('[{"name":"a","bucket":["pass"]}]', "0", "rejected"), ('[{"name":"a"}]', "0", "rejected"), ('[{"bucket":"pass"}]', "0", "rejected"), ("[1]", "0", "rejected")):
             with self.subTest(text=text, rc=rc):
                 self.assertEqual(verdict(text, rc), want)
+
+    def test_a_rejected_check_list_gives_its_own_reason(self):
+        row = '{"name":"unit tests","bucket":"%s"}'
+        for text, rc, want in (
+                ("[" + row % "skipping" + "]", "0", "no check of the pull request passed"),
+                ("[" + row % "unheard-of" + "]", "0", 'the check "unit tests" has a result that qargi does not know'),
+                ("[" + row % "fail" + ",{", "0", "the check list shows a failed or pending check, but it is cut off or mixed with other text"),
+                ("[1]", "0", "the check list has a row that is no check with a name"), ('[{"name":" ","bucket":"pass"}]', "0", "the check list has a check without a readable name"),
+                ("a notice", "8", "gh says that checks are pending (exit 8), but its output is no check list (gh pr checks failed (exit 8))"),
+                ("[]", "8", "gh says that checks are pending (exit 8), but lists none (gh pr checks failed (exit 8))"),
+                ("[" + row % "pass" + "]", "1", "the exit status 1 of gh does not fit the checks it lists (gh pr checks failed (exit 1))"),
+                ("[" + row % "fail" + "]", "8", "the exit status 8 of gh does not fit the checks it lists (gh pr checks failed (exit 8))"),
+                ("[" + row % "pending" + "]", "124", "the check list shows a failed or pending check (gh pr checks failed (exit 124))")):
+            with self.subTest(text=text, rc=rc):
+                got = self.release_helper('PR_NUM=1 PRC_ERROR=""; ghq() { printf "%s" "$BODY"; return "$STATUS"; }; github_checks; echo "$PRC_STATE: $PRC_WHY"', BODY=text, STATUS=rc)
+                self.assertEqual(got, (0, f"rejected: {want}\n", ""))
+
+    def test_an_unreadable_answer_names_the_exit_status_of_gh(self):
+        for rc in ("0", "1", "4"):
+            with self.subTest(rc=rc):
+                got = self.release_helper('PR_NUM=1 PRC_ERROR=""; ghq() { echo "a notice"; return "$STATUS"; }; github_checks; echo "$PRC_STATE: $PRC_WHY"', STATUS=rc)
+                self.assertEqual(got, (0, f"unreadable: no valid check results (gh pr checks exit {rc})\n", ""))
 
     def test_no_checks_reported_is_read_from_the_released_commit(self):
         repo = tempfile.mkdtemp(prefix="release-ci.")

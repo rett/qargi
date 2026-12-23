@@ -276,7 +276,7 @@ refusal changes nothing.
    | State of the checks | What it means | With words and the local pass |
    |---|---|---|
    | `failing`, `pending` | a check failed or has not ended | refused |
-   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, gh failed although its rows show a failed or pending check | refused |
+   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
    | `nochecks` | none is reported, and the released commit has a file `.github/workflows/*.yml` or `*.yaml` | refused |
    | `nopr` | there is no pull request; `release push` opens one | refused |
    | `nogh`, `noauth` | gh is missing or not signed in | goes on |

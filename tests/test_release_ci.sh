@@ -406,6 +406,7 @@ rejected|0|[{"name":"build","bucket":"unheard-of"}]
 rejected|0|[{"name":"build","bucket":"fail"},{"name":
 rejected by exit|124|[{"name":"build","bucket":"fail"}]
 rejected by exit|1|a notice [{"name":"build","bucket":"pending"}]
+rejected by exit|8|a notice
 READ
 touch "$T/nopr"
 out=$($REL finish 0.2.0 --ignore-checks "the docs job is known to be slow" 2>&1); rc=$?
