@@ -22,6 +22,8 @@ As a library (import history; standard library and lib/jsonkind.py only, no recu
   keep_logs(project, state=None, keep=KEEP_LOGS)
                                         removes the logs the cap leaves out, never the log of the latest pass of a branch
   figures(entries, since=None)          the figures of `stats`, one dict of the kind qargi-history-stats, worked out from the entries alone
+  expected(entries, command, env_id)    (seconds, approximate): how long the next run of this command identity is expected to take (the queue of the whole-suite
+                                        runs shows it, lib/suite_queue.py); (None, False) when no pass says
 
 Command line: `qargi history` is lib/history.py (read: the list and show); lib/history_write.py is what the verbs of lib/gitflow.sh and lib/review.sh call to append.
   history.py [--project P] [--kind suite|review] [--head SHA] [--limit N] [--json]
@@ -64,6 +66,7 @@ HEX_RE = re.compile(r"^[0-9a-f]{4,64}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 LOAD_RE = re.compile(r"^[0-9]+\.[0-9]+$")
 TIME_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:T([0-9]{2}):([0-9]{2}):([0-9]{2})Z)?$")
+EXPECT_PASSES = 3                     # the passes whose median is the expected length of a run
 TEXT_NAMES = 10                       # the names `stats` prints in text (all of them in JSON)
 TEXT_HEADS = 10                       # the heads with several interruptions `stats` prints in text
 TEXT_COMMAND = 60                     # the characters of a command `stats` prints in text (the whole command is in JSON)
@@ -450,6 +453,22 @@ def rank(values, pct):
 def seconds_of(e):
     v = e.get("seconds")
     return v if whole(v) else None
+
+
+def expected(entries, command, env_id):
+    """(seconds, approximate) of the next run of this command and environment id (None or empty: verify.environment is off): the median of the seconds of the last
+    EXPECT_PASSES passes with that identity; with fewer of them the median of the last passes of the project under any identity, as many as there are up to
+    EXPECT_PASSES, and approximate is True. (None, False) when the project has no pass with whole seconds. Each id counts once, as in the figures."""
+    passes, seen = [], set()
+    for e in entries:
+        if e.get("entry_kind") != "suite" or e["id"] in seen:
+            continue
+        seen.add(e["id"])
+        if e.get("result") == "pass" and seconds_of(e) is not None and seconds_of(e) >= 0:
+            passes.append(e)
+    same = [e for e in passes if key_of(e, ("command", "environment_id")) == (command, env_id or None)]
+    near = len(same) < EXPECT_PASSES
+    return rank([seconds_of(e) for e in (passes if near else same)[-EXPECT_PASSES:]], 50), near and bool(passes)
 
 
 def key_of(e, fields):

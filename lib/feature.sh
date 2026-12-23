@@ -725,9 +725,10 @@ case $verb in
     worktree "$h"
     hold_begin "$NAME_ARG"   # the lease is kept while the run waits its turn, too
     other_runs_warning
-    squeue_acquire "feature verify" "$NAME_ARG" "$h" "$QUEUE_WAIT"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
+    squeue_acquire "feature verify" "$NAME_ARG" "$h" "$QUEUE_WAIT" --command="$TESTCMD" --env-id="${SUITE_ENV_ID:-}"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
     suite_env_claim_now   # the waiver is used here, after the worktree and the slot and before the log (a refusal above spends nothing)
     echo "running the whole suite on $BR at $(g rev-parse --short "$BR"): $TESTCMD"
+    squeue_expect_line
     [ -z "$SUITE_ENV" ] || echo "verify.environment: on (id $SUITE_ENV_ID): the suite starts through the launcher$([ -z "$ENV_WAIVE" ] || echo ", waiving $ENV_WAIVE")"
     gates_note
     t0=$SECONDS   # after the wait: the seconds of the record are the suite's

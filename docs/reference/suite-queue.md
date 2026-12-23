@@ -5,7 +5,7 @@ Running two whole suites at once can cause timeouts. For the same user on the sa
 - `qargi feature verify` and `qargi release verify` take the slot just before the suite starts. After the suite ends, they read the available outputs (log, gate list and launcher reports), then release the slot before finishing the command. A project without declared gates need not produce a gate list. On both commands, `--queue-wait SECONDS` bounds the wait for the slot (`suite-queue-busy` at the limit).
 - `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs.
 
-`qargi suite status [--json]` shows who holds the slot and who waits. Checks a member runs in its clone stay outside the queue (see [Lead side only](#lead-side-only)).
+`qargi suite status [--json]` shows who holds the slot, who waits, and when each is expected to end or start (see [Expected ends and starts](#expected-ends-and-starts)). Checks a member runs in its clone stay outside the queue (see [Lead side only](#lead-side-only)).
 
 ## Where it is
 
@@ -23,15 +23,17 @@ A nonempty `QARGI_STATE` names the state directory. Otherwise, a nonempty `QARGI
 - **A kernel lock.** The shell of the run opens `lock` and keeps the descriptor only while the suite runs and the verb reads what it left; `lib/suite_queue.py` takes the `flock` on that descriptor and exits, and the lock stays with the shell's open file description. A lock held by the kernel cannot be left behind: it is freed when the last process that has the descriptor ends, however it ends.
 - **Who has the descriptor.** The shell of the verb and the subshell that waits for the suite. What the suite starts never has it (it is closed for the suite, and a program that is started with `exec` keeps no copy), so a daemon that a test leaves behind cannot keep the slot. A verb that is killed while its suite runs therefore leaves the slot taken until that suite has ended, and not a moment longer: the suite is still on the machine. Nothing is ever held for the whole verb (the lease, the busy mark and the worktree are, the slot is not), and the lease renewer of a feature verify, which is started first, never has the descriptor.
 - **First in, first out.** A run that wants the slot writes a waiter file (its pid, the start token of that process, the project, the verb, the name, the commit and the time it came, in nanoseconds) and only the first of the live waiters tries the lock; the others look again. So the order is the order of arrival and not whoever polls first. A waiter file of a process that is gone (or of a pid that was given to another process: the start token, field 22 of `/proc/PID/stat`, differs) is ignored and removed by the next waiter. This is the shape of the lane of a sign-in (`qargi local list --lanes`), which `lib/suite_queue.py` reuses for the start token, the atomic write and the reading of `/proc/locks`; the lane has no order, this queue has.
-- **The record of the holder** is written, atomically (a new file renamed over the name), once the lock is held, and removed before it is let go: `pid` (the shell of the verb) and its start token, `project`, `verb`, `name`, `head` and `started`. A record whose process is gone names nobody: `status` reads the lock from `/proc/locks`, so the record of a killed holder is not shown. Where `/proc/locks` cannot say (the device it names cannot be compared with `stat`'s, as on btrfs, or it cannot be read), the lock file is probed with a non-blocking exclusive `flock` on a descriptor of its own, which is let go and closed at once; a refusal of it means held. Where the device can be compared (ext4, tmpfs) `/proc/locks` decides, also when it has no entry (it lists a lock of a process outside the pid namespace too), and no lock is taken. The probe is never kept, does not follow a link and does not block on a FIFO put in the place of the lock file (anything but a regular file is refused). A run that takes the slot uses a descriptor of its own and, when the probe was there at that moment, tries again three times, 20 milliseconds apart, also at the end of its `--queue-wait` (also `0`), before it is refused as `suite-queue-busy`; the refusal is therefore never the probe's. `qargi local run --wait N` (N above 0) makes the same tries at the end of its bound before it refuses as `lane-busy` (`--wait 0` tries once). The state is `unknown` only when the lock file cannot be opened. Every field read from these files is cut to plain characters before it is printed.
+- **The record of the holder** is written, atomically (a new file renamed over the name), once the lock is held, and removed before it is let go: `pid` (the shell of the verb) and its start token, `project`, `verb`, `name`, `head` and `started`, and the expected length when it is known ([below](#expected-ends-and-starts)). A record whose process is gone names nobody: `status` reads the lock from `/proc/locks`, so the record of a killed holder is not shown. Where `/proc/locks` cannot say (the device it names cannot be compared with `stat`'s, as on btrfs, or it cannot be read), the lock file is probed with a non-blocking exclusive `flock` on a descriptor of its own, which is let go and closed at once; a refusal of it means held. Where the device can be compared (ext4, tmpfs) `/proc/locks` decides, also when it has no entry (it lists a lock of a process outside the pid namespace too), and no lock is taken. The probe is never kept, does not follow a link and does not block on a FIFO put in the place of the lock file (anything but a regular file is refused). A run that takes the slot uses a descriptor of its own and, when the probe was there at that moment, tries again three times, 20 milliseconds apart, also at the end of its `--queue-wait` (also `0`), before it is refused as `suite-queue-busy`; the refusal is therefore never the probe's. `qargi local run --wait N` (N above 0) makes the same tries at the end of its bound before it refuses as `lane-busy` (`--wait 0` tries once). The state is `unknown` only when the lock file cannot be opened. Every field read from these files is cut to plain characters before it is printed.
 
 ## What a waiting run prints
 
 One line on standard error, again only when the holder or the place changes (no spinner):
 
 ```
-qargi: suite queue: position 2, holder is app feature verify dots (running 4m)
+qargi: suite queue: position 2, holder is app feature verify dots (running 4m), starts about 14:32
 ```
+
+The last part is the expected start of the run that waits ([below](#expected-ends-and-starts)), in local time; it is left out when it is not known, and a line is not printed again because the estimate changed.
 
 `position 1` is the run that is served next. **A hand-over is not a line.** When a holder lets go, its record is removed a moment before its shell closes the descriptor, and a new holder has the lock a moment before it writes its record, so for a few milliseconds the lock is held and no record names anybody. A waiting run does not print that: with no record at all (not even one of a holder that was killed) it says nothing until it has seen the same answer for one second (`GRACE` in `lib/suite_queue.py`, read from the clock of the wait; polls are 0.2 s apart), and a record that appears before then ends the doubt, the line that names the new holder being the one that is printed. The order of the release stays (record first, descriptor second): closing first would let a successor write its record between the check of the pid and start token and the removal, which would then remove the successor's record for as long as it runs. A holder that is still not recorded after the second is printed as `holder is not recorded`. A run whose bound runs out inside that second is refused without the line; the refusal names the holder or says `unknown`. When the verb of the holder has been killed but its suite still runs, the line says so (`whose verb is gone (its suite still holds the slot)`). The verify verbs keep the lease of the feature and their busy mark while they wait (so with `verify.environment` on, a second verify of the same name is refused while the first waits, as while it runs), and they let the slot go only after they have read the log, the gate list and the reports of the launcher of the run, which are named by the feature or the version: the next run of that name rewrites them as soon as it has the slot. A busy mark, a `tests/run.sh` below the shell of a run in the queue, is no longer warned about as an unexplained busy run: the queue names it.
 
@@ -39,24 +41,52 @@ qargi: suite queue: position 2, holder is app feature verify dots (running 4m)
 
 The wait is **not** part of the seconds of the suite. `feature verify` and `release verify` start the clock of their record when the slot is taken, and the entry they add to the [history](history.md) has the whole seconds waited, rounded up, as `queue_wait_s` (0 for a run that did not wait).
 
+## Expected ends and starts
+
+So that work can be planned around a run, the queue says how long a run is expected to take. **The figure is advice.** No order, bound, lock or dropped record depends on it or on a clock: a holder past its expected end keeps the slot, and a short run does not pass a long one.
+
+**The length of a run** is worked out once, by the verb that enters the queue, before it is in line, and is kept in its own record (`expected_s`, whole seconds, and `expected_approx`):
+
+- `feature verify` and `release verify` read the [history](history.md) of the project, as `qargi history` does. The length is the median of the seconds of the last three passes with the same command and the same `verify.environment` id.
+- With fewer than three such passes, it is the median of the last three passes of the project under any command (or of as many as there are; of two, the lower), and it is **approximate**.
+- With no pass at all, or a history that cannot be read, it is **unknown**. The run goes on all the same.
+- `suite run --expect MINUTES` states the length of a command run by hand. Without `--expect` it is unknown.
+
+A record without the fields reads as unknown: that is also what a record of an older version of qargi says, and an older version ignores the fields.
+
+**The times** are added up by the reader. The holder ends at its start plus its length. The first waiter starts when the holder ends, and each next one when the one before it has started and taken its length; with the slot free, the first starts now. In text they are local times (`HH:MM`, with the date when they are a day or more away):
+
+- `~` marks an approximate length and every time that builds on it.
+- `?` is a time that is not known. After a run of unknown length every later start is `?`; so are all of them when the holder is not recorded.
+- A holder past its expected end says by how many minutes (rounded up): `ends about 14:05, 7 min past`. The waiters then count from now, marked `~`.
+
+They are shown here:
+
+- `qargi suite status`, in the column `EXPECTED`.
+- The line of a waiting run (above).
+- `feature verify` and `release verify`, which print the expected length when they have the slot: `expected length: 12 min (the median of the last three passes of this command)`, or the same with `~`, or `unknown`. Lengths are whole minutes, rounded up.
+- `qargi local run`, which prints one note on standard error when the slot is held as it starts: `a whole-suite run holds this host until about 14:05: checks of this member run beside it`. It never waits or refuses because of it.
+
 ## `--queue-wait SECONDS`
 
 `qargi feature verify NAME` and `qargi release verify VERSION` take `--queue-wait SECONDS`, a whole number. Without it the wait has no bound. At the bound the run is **refused** as the catalogue code `suite-queue-busy` ([refusals](refusals.md#suite-queue-busy); exit 1), which names the holder and the seconds waited. The refusal comes before anything is run, claimed or written: no history entry, no record of the branch, no log, no attempt counted, no waiver of `verify.environment` spent, and no file of the run left in the queue. `--queue-wait 0` refuses at once when the slot is not free, and also when it is free and another run is ahead of this one.
 
-## `qargi suite run -- COMMAND [ARGS...]`
+## `qargi suite run [--expect MINUTES] -- COMMAND [ARGS...]`
 
-Takes a slot (waiting its turn, with no bound), runs COMMAND with its standard input, output and error as they are, lets the slot go and exits with the status of COMMAND (127 or 126 when it cannot be run). What follows `--` is the command's own, a `--json` or a `--help` of it included; `suite run` takes no option of its own. It records **nothing in the history**: that is for `feature verify` and `release verify`, which say what was verified, and a command that qargi does not know is not evidence of anything. The queue shows it as the verb `suite run`, named by the command and, when it is a word and not an option, its first argument (`bash run.sh`), never the rest of the line.
+Takes a slot (waiting its turn, with no bound), runs COMMAND with its standard input, output and error as they are, lets the slot go and exits with the status of COMMAND (127 or 126 when it cannot be run). What follows `--` is the command's own, a `--json` or a `--help` of it included. The one option of `suite run` stands before the `--`: `--expect MINUTES`, a whole number from 1 to 1440, says how long COMMAND is expected to take ([above](#expected-ends-and-starts)); it stops nothing when the time is over. It records **nothing in the history**: that is for `feature verify` and `release verify`, which say what was verified, and a command that qargi does not know is not evidence of anything. The queue shows it as the verb `suite run`, named by the command and, when it is a word and not an option, its first argument (`bash run.sh`), never the rest of the line.
 
 ## `qargi suite status [--json]`
 
 ```
 suite queue: held
-POSITION  PROJECT  VERB            NAME    HEAD      AGE  PID
-holder    app      feature verify  dots    9f3c1a07  4m   20311
-1         app      release verify  0.3.10  4be2d6c0  2m   20418
+POSITION  PROJECT  VERB            NAME    HEAD      AGE  PID    EXPECTED
+holder    app      feature verify  dots    9f3c1a07  4m   20311  ends about 14:32
+1         app      release verify  0.3.10  4be2d6c0  2m   20418  starts about 14:32
+2         -        suite run       make    -         1m   20502  starts about ~14:58
+3         app      feature verify  lines   77ab01fe  9s   20533  ?
 ```
 
-The holder first, then the waiters in the order they will be served. The status is a snapshot, so it says `holder not recorded` when that is what it sees; for a moment during a hand-over between two runs that is normal (see [What a waiting run prints](#what-a-waiting-run-prints)) and a second look names the new holder. It only reads: no lock is kept (the probe above is the one moment a lock is taken), nothing is removed, no process is signalled. With `--json` it prints one document of the draft kind `qargi-suite-queue` (`qargi help json qargi-suite-queue`): `state` (`free`, `held` or `unknown`), `holder` (null when nobody holds the slot, or when the lock is held and its record is missing or names a process that is gone) and `waiting` (each with its `position`, `pid`, `project`, `verb`, `name`, `head` and `waiting_seconds`). The document is checked against its registry file before it is printed; exit 0 after a complete document, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file (nothing is printed). [JSON output](json-output.md#draft-kinds) says what a draft is.
+The holder first, then the waiters in the order they will be served. The status is a snapshot, so it says `holder not recorded` when that is what it sees; for a moment during a hand-over between two runs that is normal (see [What a waiting run prints](#what-a-waiting-run-prints)) and a second look names the new holder. It only reads: no lock is kept (the probe above is the one moment a lock is taken), nothing is removed, no process is signalled. With `--json` it prints one document of the draft kind `qargi-suite-queue` (`qargi help json qargi-suite-queue`): `state` (`free`, `held` or `unknown`), `holder` (null when nobody holds the slot, or when the lock is held and its record is missing or names a process that is gone) and `waiting` (each with its `position`, `pid`, `project`, `verb`, `name`, `head` and `waiting_seconds`). The [expected times](#expected-ends-and-starts) are fields too. Both have `expected_seconds` (the length, null when unknown) and `expected_approximate` (a boolean); the holder has `ends_at` (UTC) and `overdue_seconds` (0 before that time), a waiter `starts_at` (UTC) and `starts_approximate`. A time that is not known is null and its boolean false. The document is checked against its registry file before it is printed; exit 0 after a complete document, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file (nothing is printed). [JSON output](json-output.md#draft-kinds) says what a draft is.
 
 ## Lead side only
 
@@ -67,4 +97,4 @@ The holder first, then the waiters in the order they will be served. The status 
 - **Moving a run forward is not offered.** The order is the order of arrival; there is no priority, no jumping the line and no `--first`. A run that should not wait is stopped and run later.
 - It is not a gate and decides nothing about a verdict: the record of the branch and the history say what ran, never the queue.
 - It is one queue for each user and state directory on one host. It does not span hosts or users (another user's suite, and a `tests/run.sh` that is run by hand outside the queue, are still only warned about), and it does not queue the checks a member runs in its clone.
-- It does not stop a suite that is running, and it does not time one out.
+- It does not stop a suite that is running, and it does not time one out, also when it is past its expected end.

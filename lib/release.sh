@@ -2780,9 +2780,10 @@ case $verb in
     ci_scan "$WT"
     [ -z "$STRICT" ] || [ "$CI_UNMATCHED" = 0 ] || die "--strict: $CI_UNMATCHED CI job(s) match no declared gate name ($([ -n "${GATES:-}" ] && echo 'named above' || echo 'no gate is declared')); nothing was run. Declare a gate of the job's name or id, or run it without --strict"
     other_runs_warning
-    squeue_acquire "release verify" "$VER" "$h" "$QUEUE_WAIT"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
+    squeue_acquire "release verify" "$VER" "$h" "$QUEUE_WAIT" --command="$TESTCMD" --env-id="${SUITE_ENV_ID:-}"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
     suite_env_claim_now   # the waiver is used here, once nothing can refuse the run any more (a --strict or a --queue-wait refusal above spends nothing)
     echo "running the whole suite on $on at $(g rev-parse --short "$on"): $TESTCMD"
+    squeue_expect_line
     [ -z "$SUITE_ENV" ] || echo "verify.environment: on (id $SUITE_ENV_ID): the suite starts through the launcher$([ -z "$ENV_WAIVE" ] || echo ", waiving $ENV_WAIVE")"
     gates_note
     t0=$SECONDS   # after the wait: the seconds of the record are the suite's

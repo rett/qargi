@@ -95,6 +95,6 @@ With `--json` the verb prints one document of the draft kind `qargi-history-stat
 
 ## What it does not do
 
-- It is not a gate and not a cache: a verify never reads it, and it does not say whether a branch may merge or be released.
+- It is not a gate and not a cache: no verdict comes from it, and it does not say whether a branch may merge or be released. A verify reads it for one thing, the [expected length](suite-queue.md#expected-ends-and-starts) it shows, which decides nothing.
 - It does not store the text of a report, a log's content in the file, or anything a secret scanner would look for: a log is a file of its own, as the last-run log always was.
 - It is not pruned: only the logs are capped. The file grows by one line for each run; remove it by hand if it is not wanted (the next run starts a new one).

@@ -1,5 +1,6 @@
 ### feature verify f
 running the whole suite on feature/f at SHA: echo suite-ran; touch TMP/ran
+expected length: unknown (no pass of app in the history that can be read)
 suite-ran
 full suite: pass at SHA
 rc=0
@@ -15,6 +16,7 @@ files also changed by another open feature: none
 rc=0
 ### release verify 0.2.0
 running the whole suite on develop at SHA: echo suite-ran; touch TMP/ran
+expected length: ~1 min (approximate: the last passes of app under any command)
 suite-ran
 full suite: pass at SHA
 rc=0
@@ -40,6 +42,7 @@ rc=0
 }
 ### feature verify f
 running the whole suite on feature/f at SHA: echo before-fail; exit 3
+expected length: ~1 min (approximate: the last passes of app under any command)
 before-fail
 full suite: fail at SHA
 no failing test name in the output; its last lines:
@@ -58,6 +61,7 @@ files also changed by another open feature: none
 rc=0
 ### release verify 0.2.0
 running the whole suite on develop at SHA: echo before-fail; exit 3
+expected length: ~1 min (approximate: the last passes of app under any command)
 before-fail
 full suite: fail at SHA
 no failing test name in the output; its last lines:
