@@ -7,7 +7,7 @@ import os
 # hermetic removes QARGI_*, this test-only switch included.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import io, json, re, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
+import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +36,75 @@ MANY_ORPHANS = """for i in $(seq 200); do (true &); done
 n=0; while grep -qs ') Z ' /proc/[0-9]*/stat; do n=$((n + 1)); test $n -lt 100 || exit 9; sleep 0.05; done
 for i in $(seq 100); do (sleep 0.0$((i % 10)) >/dev/null 2>&1 &); done
 """
+
+
+class Held(threading.Thread):
+    """Holds a process that a sandboxed command left behind on its way out, as a debugger on the host can: killed, but with its files and locks
+    still open. script(d) is the command: it takes the lock d/lock, leaves a process that holds it, and ends when that one is traced. The process
+    is let go secs seconds after the kill, or by let_go(). Also of tests/test_member_sandbox.py."""
+
+    def __init__(self, d, secs=None):
+        super().__init__(daemon=True)
+        self.d, self.secs, self.go, self.error = str(d), secs, threading.Event(), None
+        self.nap = "4300.%d" % int.from_bytes(os.urandom(4), "big")                                # this test's own among all of the host
+        self.script = ('exec 9>"%s/lock"; flock 9 || exit 1; sleep %s </dev/null >/dev/null 2>&1 &\n'
+                       'n=0; while test ! -e "%s/traced"; do n=$((n + 1)); test $n -lt 600 || exit 1; sleep 0.05; done') % (self.d, self.nap, self.d)
+        self.start()
+
+    def find(self):
+        for n in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/cmdline" % n, "rb") as f:
+                    if f.read() == b"sleep\0%s\0" % self.nap.encode():
+                        return int(n)
+            except OSError:
+                pass
+
+    def run(self):
+        ptrace = ctypes.CDLL(None, use_errno=True).ptrace
+        ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+        end = time.monotonic() + 30
+        while not (pid := self.find()):
+            if time.monotonic() > end:
+                self.error = "the process did not start"
+                return
+            time.sleep(0.02)
+        if ptrace(0x4206, pid, None, 0x40):                                                        # PTRACE_SEIZE, PTRACE_O_TRACEEXIT
+            self.error = "a process cannot be traced on this host: " + os.strerror(ctypes.get_errno())
+        with open(os.path.join(self.d, "traced"), "w"):
+            pass
+        if not self.error:
+            os.waitpid(pid, 0x40000000)                                                            # __WALL: the stop at its exit
+            self.go.wait(self.secs)
+            ptrace(17, pid, None, None)                                                            # PTRACE_DETACH
+
+    def let_go(self, test):
+        """-> whether the lock was free when the call returned."""
+        free = lock_free(self.d)
+        self.go.set()
+        self.join(60)
+        if self.error and "traced" in self.error and not REQUIRE:
+            test.skipTest(self.error)
+        test.assertEqual((self.error, self.is_alive()), (None, False))
+        return free
+
+
+def lock_free(d):
+    with open(os.path.join(d, "lock")) as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def one_second_for_the_dead(helper_command=G.helper_command):
+    """The helper with a deadline of one second for what it killed."""
+    def command(*args, **kwargs):
+        *head, source = helper_command(*args, **kwargs)
+        assert source.count("time.monotonic() + %d\n" % G.GONE_SECS) == 1
+        return [*head, source.replace("time.monotonic() + %d\n" % G.GONE_SECS, "time.monotonic() + 1\n")]
+    return mock.patch.object(G, "helper_command", command)
 
 
 def prof(binds=(), passed=(), sets=(), pid="p", network="loopback", unshare=("ipc", "net", "pid"), expose=None):
@@ -579,6 +648,28 @@ class EngineModes(unittest.TestCase):
                 start.return_value.pid = 42
                 exec(run, scope)
                 self.assertEqual((scope["code"], fake.wait.call_count), (code, 4))
+
+    def test_the_wait_for_what_was_killed_sleeps_and_ends(self):
+        source = G.helper_command("python3")[-1]
+        wait = source[source.index("signal.pthread_sigmask"):source.index('say({"phase": "done"')]
+        for ends, naps in (([ChildProcessError], 0), ([(50, 9), (51, 9), ChildProcessError], 0), ([(50, 9), (0, 0), (51, 9), (0, 0), ChildProcessError], 2),
+                           (None, 300)):                                                          # None: a child that never ends
+            fake, clock = mock.Mock(), [100.0]
+            fake._exit.side_effect = SystemExit
+            fake.waitpid.side_effect = ends
+            fake.waitpid.return_value = (0, 0)
+            sig = mock.Mock(SIGCHLD=signal.SIGCHLD)
+            sig.sigtimedwait.side_effect = lambda _, secs: clock.__setitem__(0, clock[0] + secs)
+            scope = {"os": fake, "signal": sig, "time": mock.Mock(monotonic=lambda: clock[0])}
+            with self.subTest(ends=ends):
+                if ends is None:
+                    self.assertRaises(SystemExit, exec, wait, scope)
+                    fake._exit.assert_called_once_with(1)
+                    self.assertAlmostEqual(clock[0], 100 + G.GONE_SECS)
+                else:
+                    exec(wait, scope)
+                    fake._exit.assert_not_called()
+                self.assertAlmostEqual(sig.sigtimedwait.call_count, naps, delta=1 if ends is None else 0)
 
 
 class ViewArgv(unittest.TestCase):
@@ -1225,6 +1316,46 @@ class Live(StepBase):
         r = self.step("sleep 4204.5 </dev/null >/dev/null 2>&1 & exit 5")
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("exit", 5, True))
         self.assertFalse(alive("sleep 4204.5"))
+
+    def test_a_step_ends_only_when_what_it_left_is_gone(self):
+        home = os.path.join(self.priv, "home")
+        held = Held(home, 1)
+        r = self.step(held.script)
+        self.assertTrue(held.let_go(self), "the step returned while a process of it still held a lock")
+        self.assertEqual(r, {"reason": "left-processes", "exit": 0, "left": True, "detail": ""})
+
+    def test_a_process_that_does_not_go_away_is_an_error_after_a_bounded_wait(self):
+        held = Held(os.path.join(self.priv, "home"))
+        with one_second_for_the_dead():
+            start = time.monotonic()
+            r = self.step(held.script)
+            secs = time.monotonic() - start
+        self.assertFalse(held.let_go(self))
+        self.assertEqual(r, {"reason": "error", "exit": None, "left": False, "detail": "the helper did not report the step's end"})
+        self.assertIn("a process that was left behind is still there", self.logtext)
+        self.assertTrue(1 <= secs < 30, secs)
+
+    def test_every_kind_of_leftover_is_gone_when_the_step_ends(self):
+        lock = os.path.join(self.priv, "home", "lock")
+        clone, leave = {"x86_64": (56, 60), "aarch64": (220, 93)}.get(os.uname().machine, (None, None))
+        if not clone:
+            self.skipTest("the numbers of the system calls are not known for this machine")
+        start = ("import ctypes, fcntl, os, signal, sys, threading, time\nlibc = ctypes.CDLL(None)\nf = open(sys.argv[1], 'w')\n"
+                 "fcntl.flock(f, fcntl.LOCK_EX)\nr, w = os.pipe()\nif os.fork():\n    os.read(r, 1)\n    os._exit(0)\n")
+        for name, code in (
+                ("stopped", "os.write(w, b'x')\nos.kill(os.getpid(), signal.SIGSTOP)\n"),
+                ("forks", "os.write(w, b'x')\nwhile True:\n    if os.fork():\n        os._exit(0)\n"),
+                # A clone that sends its parent no signal at its end; the raw system call, as fork() always asks for SIGCHLD.
+                ("no signal", "if libc.syscall(%d, 0, 0, 0, 0, 0):\n    os._exit(0)\nos.write(w, b'x')\ntime.sleep(4206.5)\n" % clone),
+                ("zombies", "for _ in range(50):\n    os.fork() or os._exit(0)\nos.write(w, b'x')\ntime.sleep(4207.5)\n"),
+                ("leader gone", "threading.Thread(target=lambda: (time.sleep(0.2), os.write(w, b'x'), time.sleep(4208.5))).start()\n"
+                                "libc.syscall(%d, 0)\n" % leave)):
+            with self.subTest(name):
+                with open(os.path.join(self.pins, "left.py"), "w") as f:
+                    f.write(start + code)
+                r = self.step('exec python3 "$GATE_PINS/left.py" "%s"' % lock)
+                self.assertTrue(lock_free(os.path.dirname(lock)))
+                self.assertEqual(r, {"reason": "left-processes", "exit": 0, "left": True, "detail": ""}, self.logtext)
 
     def test_an_orphan_that_ended_is_gone_while_the_step_runs(self):
         self.assertEqual(self.step(ENDED_ORPHAN), {"reason": None, "exit": 0, "left": False, "detail": ""})

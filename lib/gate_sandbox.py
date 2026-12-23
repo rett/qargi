@@ -49,9 +49,13 @@ another mount read-write. The helper passes such a mount over only when a mount 
 area) lies on its root or on the root of a mount above it, and no process of the view holds anything under there; every other one is refused by
 name. A mount that came from the host does not count as a cover: the host can unmount it while the step runs. It then runs the step's shell with
 the allowlisted environment, waits for it and collects each orphan that ends meanwhile, finds whether any process of the namespace remains
-(its own children, and a scan of /proc), kills every process of the namespace, and reports on a private descriptor: one line when contained,
-one when done. No contained line is no-containment; a contained line with no done line (the helper was killed) is error. When the helper exits, bwrap's init exits and the kernel kills
-whatever is left in the namespace. bwrap runs with --die-with-parent, so the sandbox dies with the gate (the signal follows the death of the
+(its own children, and a scan of /proc), kills every process of the namespace, waits until each is gone, and reports on a private descriptor: one
+line when contained, one when done. A killed process keeps its locks, ports and open files until it has ended, so the done line means that nothing
+of the step holds any of them. The wait takes at most GONE_SECS: a process that is still there then (in an uninterruptible sleep, for example) is
+named in the step's log and the helper ends without a done line. No contained line is no-containment; a contained line with no done line (that
+deadline, or the helper was killed) is error. bwrap returns when the helper ends and waits for no other process. Its init dies with it and the
+kernel kills whatever is left in the namespace, so after an error a process of the step can be there for a moment longer, or for as long as it
+cannot be killed. bwrap runs with --die-with-parent, so the sandbox dies with the gate (the signal follows the death of the
 thread that started bwrap: start it from the gate's main thread), and with --new-session, so a step has no controlling terminal to push input
 into. The minimal /dev has no tty and no pts: without devpts bwrap needs no intermediate namespace where the caller is root, and the one user
 namespace maps the caller's uid to itself. Nested user namespaces are disabled (--disable-userns, bwrap 0.8 or newer), so a step cannot gain
@@ -104,6 +108,7 @@ DEFAULT_BYTES = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"default","networ
 
 SYSTEM_PATH = "/usr/bin:/bin"        # where bwrap and the helper's python3 are looked for; the caller's PATH never counts
 PROBE_SECS = 30                      # a probe that does not answer in this time failed
+GONE_SECS = 30                       # how long the helper waits for what it killed to be gone; past it the step is an error
 REPORT_MAX = 65536                   # the helper's report is a few hundred bytes; more is an error
 WHY_MAX = 1024                       # what is kept of the reason in a refusal, which can name several mounts
 DEV_NODES = ("full", "null", "random", "urandom", "zero")
@@ -657,7 +662,7 @@ def bwrap_argv(bwrap, profile, view, command, *, expect=None):
 
 # The helper source is itself an argv element. Share the checks, keeping the gate's literal command unchanged.
 _HELPER_START = r'''
-import ctypes, fcntl, json, os, re, signal, socket, struct, sys
+import ctypes, fcntl, json, os, re, signal, socket, struct, sys, time
 REPORT, SPEC = int(sys.argv[1]), int(sys.argv[2])
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)   # ignored, it would leave no child to wait for
 def say(obj):
@@ -931,18 +936,28 @@ try:
     os.kill(-1, signal.SIGKILL)
 except ProcessLookupError:
     pass
-for _ in range(1000):
+# A killed process keeps its files, locks and ports until it has ended. This process is the child subreaper: a process is handed to it before the
+# parent of that process can be collected. So no child left means that no process is left. A child that is still there at the deadline (in an
+# uninterruptible sleep, or held by a debugger on the host) ends the helper without a done line, which is an error and never a pass.
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCHLD])      # kept for sigtimedwait, so an end between the two calls is not missed
+end = time.monotonic() + $wait
+while True:
     try:
-        if os.waitpid(-1, os.WNOHANG)[0] == 0:
-            break
+        if os.waitpid(-1, os.WNOHANG)[0]:
+            continue
     except ChildProcessError:
         break
+    rest = end - time.monotonic()
+    if rest <= 0:
+        os.write(2, b"sandbox: a process that was left behind is still there $wait seconds after SIGKILL\n")
+        os._exit(1)
+    signal.sigtimedwait([signal.SIGCHLD], min(rest, 0.1))
 say({"phase": "done", "exit": code, "left": bool(left)})
 os._exit(0)
 ''')
 
 HELPER = (_HELPER_START + _CHECK_NAMESPACES + _CHECK_USERNS + _CHECK_ROOT + _CHECK_LOOPBACK
-          + _HELPER_END.substitute(stdin="subprocess.DEVNULL"))
+          + _HELPER_END.substitute(wait=GONE_SECS, stdin="subprocess.DEVNULL"))
 
 _CHECK_OPTIONAL_NAMESPACES = r'''host_net = exp.get("net", "private") == "host"
 for name, host in sorted(exp["ns"].items()):
@@ -959,7 +974,7 @@ if host_net and "net" not in exp["ns"]:
 _OPTIONAL_HELPER = (_HELPER_START + _CHECK_OPTIONAL_NAMESPACES
                     + 'if exp.get("userns") != "nested-allowed":\n' + indent(_CHECK_USERNS, "    ")
                     + _CHECK_ROOT + 'if not host_net:\n' + indent(_CHECK_LOOPBACK, "    ")
-                    + _HELPER_END.substitute(stdin='None if exp.get("stdin", "null") == "inherit" else subprocess.DEVNULL'))
+                    + _HELPER_END.substitute(wait=GONE_SECS, stdin='None if exp.get("stdin", "null") == "inherit" else subprocess.DEVNULL'))
 
 
 def find_bwrap():
