@@ -36,6 +36,8 @@ rstart() {
 # The stub reads the pushed commit from the bare origin. A test may change
 # one field, replace a PR or retarget it while the CLI reads the checks.
 export PR_FIXTURE=$T PR_API=$PWD/tests/fixtures/release/gh
+PR_DOC=$PWD/docs/flow/git-flow.md
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, lead helpers would add refusals of their own
 cat > "$T/gh" <<'G'
 #!/usr/bin/env bash
 T=$PR_FIXTURE
@@ -55,15 +57,16 @@ case "$*" in
     echo https://github.com/acme/relci/pull/1;;
   *"pr list"*)
     [ "$2" = github.com/acme/relci ] && [ "$5" = --head ] && [ "$7" = --state ] && [ "$8" = open ] || exit 1
-    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 2 --json' ] &&
+    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 101 --json' ] &&
       [ "${12}" = number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner ] || exit 1
-    if [ -f "$T/nopr" ] || [ "$(cat "$T/pr.branch" 2>/dev/null)" != "$6" ]; then echo '[]'; exit; fi
+    forks=$(cat "$T/forks" 2>/dev/null) || forks='[]'
+    if [ -f "$T/nopr" ] || [ "$(cat "$T/pr.branch" 2>/dev/null)" != "$6" ]; then echo "$forks"; exit; fi
     sha=$(git -C "${PR_TEST_HOST:-$T/origin.git}" rev-parse --verify "refs/heads/$6") || exit 1
-    jq -nc --argjson n "$(cat "$T/pr.num")" --arg br "$6" --arg sha "$sha" --arg mode "$(cat "$T/mode" 2>/dev/null)" '
+    jq -nc --argjson forks "$forks" --argjson n "$(cat "$T/pr.num")" --arg br "$6" --arg sha "$sha" --arg mode "$(cat "$T/mode" 2>/dev/null)" '
       {number:$n,url:("https://github.com/acme/relci/pull/" + ($n|tostring)),state:"OPEN",baseRefName:"master",
        headRefName:$br,headRefOid:$sha,isCrossRepository:false,headRepository:{name:"relci"},headRepositoryOwner:{login:"acme"}}
       | if $mode=="base" then .baseRefName="develop"
-        elif $mode=="fork" then .isCrossRepository=true | .headRepositoryOwner.login="other"
+        elif $mode=="cross" then .isCrossRepository=true
         elif $mode=="owner" then .headRepositoryOwner.login="other"
         elif $mode=="source" then .headRepository.name="other"
         elif $mode=="partial" then .baseRefName="develop"
@@ -73,7 +76,8 @@ case "$*" in
         elif $mode=="closed" then .state="CLOSED"
         elif $mode=="missing" then del(.headRepository)
         else . end
-      | if $mode=="two" then [., (.number=9 | .url="https://github.com/acme/relci/pull/9")] else [.] end' || exit 1
+      | if $mode=="two" then [., (.number=9 | .url="https://github.com/acme/relci/pull/9")] else [.] end
+      | . + $forks' || exit 1
     [ "$(cat "$T/mode" 2>/dev/null)" != partial ];;
   *"pr checks"*)
     [ "$2" = github.com/acme/relci ] && [ "$5" = "$(cat "$T/pr.num")" ] && [ "$6 $7" = '--json name,bucket,link' ] || exit 1
@@ -86,6 +90,13 @@ G
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 green='[{"name":"build","bucket":"pass","link":"https://github.com/acme/relci/actions/runs/81/job/91"}]'
 setchecks() { printf '%s\n' "$2" > "$T/checks.out"; echo "$1" > "$T/checks.rc"; }
+# forks N: N pull requests into master from forks whose branch has the release branch's name and head. The last fork is deleted.
+forks() {
+  jq -nc --argjson n "$1" --arg sha "$(git -C "$R" rev-parse release/0.2.0)" '
+    [range($n) | {number:(100+.),url:"https://github.com/acme/relci/pull/\(100+.)",state:"OPEN",baseRefName:"master",
+      headRefName:"release/0.2.0",headRefOid:$sha,isCrossRepository:true,headRepository:{name:"relci"},headRepositoryOwner:{login:"fork\(.)"}}]
+    | if $n > 1 then .[-1] += {headRepository:null,headRepositoryOwner:null} else . end' > "$T/forks"
+}
 R=$T/relci; git init -q -b master "$R"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a change\n' > "$R/CHANGELOG.md"
 git -C "$R" add -A
@@ -144,8 +155,11 @@ for mode in missing stale failed malformed failed-malformed; do
     ok "no PR creation on a $mode hosted ref lookup" || no "host $mode: rc=$rc $out $(cat "$T/gh.log")"
 done
 : > "$T/gh.log"; rm -f "$T/pr.num"
+# Anyone can open a pull request from a fork whose branch has this name. It neither blocks the push nor stands in for the release's own.
+forks 2
 t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && grep -q "pushed release/0.2.0 and opened: https://github.com/acme/relci/pull/1" <<<"$out" && ok "the first push opens the pull request" || no "first push: rc=$rc $out"
+[ $rc = 0 ] && grep -q "pushed release/0.2.0 and opened: https://github.com/acme/relci/pull/1" <<<"$out" && ok "the first push opens the pull request beside those of forks" || no "first push: rc=$rc $out"
+rm "$T/forks"
 echo 7 > "$T/pr.num"
 fi
 
@@ -184,8 +198,13 @@ out=$($REL push 0.2.0 --plan "$other" --approved go 2>&1); rc=$?
 rm "$T/nopr" "$T/refuse"
 setchecks 0 "$green"
 : > "$T/gh.log"
-for mode in base fork owner source repo branch sha closed missing partial two; do
+for mode in base cross owner source repo branch sha closed missing partial two two-beside-forks truncated; do
   echo "$mode" > "$T/mode"
+  case $mode in
+    two-beside-forks) echo two > "$T/mode"; forks 3;;
+    truncated) rm "$T/mode"; forks 100;;   # with the release's own, one row more than may be read
+    *) rm -f "$T/forks";;
+  esac
   out=$($REL finish 0.2.0 --ignore-checks "manual review" 2>&1); rc=$?
   if [ "$mode" = partial ]; then
     grep -q 'partial pull request response' <<<"$out" && ! grep -q '^qargi-refusal/1 ' <<<"$out"
@@ -195,6 +214,8 @@ for mode in base fork owner source repo branch sha closed missing partial two; d
     [ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "pull request identity refused" <<<"$out" \
     && ok "finish refuses green checks with mismatched or ambiguous identity ($mode)" || no "identity $mode: rc=$rc $out"
 done
+grep -q "list may be incomplete" <<<"$out" && ok "a truncated list is refused as such" || no "truncated: $out"
+rm "$T/forks"; echo two > "$T/mode"
 out=$($REL status 0.2.0 2>&1)
 grep -q "ambiguous pull requests" <<<"$out" && ! grep -q "all passed" <<<"$out" && ! grep -q "pr checks" "$T/gh.log" \
   && ok "status warns and no checks are read for an unproven PR" || no "ambiguous: $out"
@@ -212,12 +233,44 @@ done
 echo 8 > "$T/pr.num"; rm "$T/mode"
 out=$($REL status 0.2.0 2>&1)
 grep -q 'all passed' <<<"$out" && ok "the matching release run and its job pass" || no "run: $out"
-for mode in target base head number fork push pending missing newer untrusted unrelated attempt failed partial \
+# Forks' pull requests and runs beside the release's own change nothing. Alone they are no evidence.
+forks 99
+for mode in fork-newer fork-title fork-deleted two-pages; do
+  out=$(PR_TEST_RUN=$mode $REL status 0.2.0 2>&1)
+  grep -q 'all passed' <<<"$out" && grep -q '^pull request scope: .* #8$' <<<"$out" \
+    && ok "a fork's pull request and run cannot block the release ($mode)" || no "$mode: $out"
+done
+out=$(PR_TEST_RUN=fork-newer $REL finish 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "finish plans beside a fork's pull request and newer run" || no "finish beside forks: rc=$rc $out"
+touch "$T/nopr"; forks 1
+out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
+grep -q "warning: no pull request for release/0.2.0" <<<"$out" && ! grep -q 'all passed' <<<"$out" && [ -n "$t" ] &&
+  out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=nopr" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "a fork's pull request at the release head is no release pull request" || no "fork alone: rc=$rc $out"
+rm "$T/nopr" "$T/forks"
+for mode in fork-only fork-mixed own-second short-page repeated-page many target base head number fork push pending missing newer untrusted unrelated attempt failed partial \
             absent ambiguous event-number event-head static no-url wrong-url retarget; do
   out=$(PR_TEST_RUN=$mode $REL status 0.2.0 2>&1)
   grep -q 'CI run or required jobs not verified' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
     && ok "status withholds green for $mode run evidence" || no "$mode: $out"
 done
+# The decoder's reason reaches the person, with what a workflow must have.
+RUN_LINE=$(sed -n 's/^   \(run-name: .*\)/\1/p' "$PR_DOC")
+[ -n "$RUN_LINE" ] || no "the documentation has no run-name line"
+while IFS='|' read -r mode why; do
+  out=$(PR_TEST_RUN=$mode $REL status 0.2.0 2>&1)
+  grep -F 'warning: CI run or required jobs not verified' <<<"$out" | grep -F "$why" | grep -Fq docs/flow/git-flow.md \
+    && ok "status says why $mode run evidence is rejected" || no "$mode reason: $out"
+done <<'WHY'
+none|no workflow run of this commit has the name "qargi release PR
+target|no workflow run of this commit has the name "qargi release PR
+static|the workflow does not have the documented run-name line exactly once
+untrusted|the workflow does not have exactly one "# qargi-release-checks:" line
+missing|the run does not name exactly one pull request
+unrelated|the required job "build" is not in the run exactly once
+pending|no successful run for this release
+WHY
 # A complete jobs response followed by a command failure and a successful
 # read of rejected evidence both block the plan. Only the latter is a refusal.
 release_refs() {
@@ -225,12 +278,14 @@ release_refs() {
     git -C "$T/origin.git" for-each-ref refs/heads refs/tags
 }
 before=$(release_refs) || no "read release refs"
-for mode in target head number unrelated missing no-url partial; do
+for mode in none target head number unrelated missing no-url static untrusted partial; do
   out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
   if [ "$mode" = partial ]; then
-    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out"
+    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out" && ! grep -q 'run-name:' <<<"$out"
   else
-    pr_refusal release-pr-checks finish "phase=plan checks=unverified"
+    pr_refusal release-pr-checks finish "phase=plan checks=unverified" &&
+      more=$(grep '^  more: ' <<<"$out") && grep -Fq "$RUN_LINE" <<<"$more" && grep -Fq '# qargi-release-checks: ["JOB", ...]' <<<"$more" &&
+      grep -Fq docs/flow/git-flow.md <<<"$more" && grep -Fq 'release fix 0.2.0' <<<"$more" && grep -Fq -- '--ignore-checks' <<<"$more"
   fi &&
     [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(release_refs)" = "$before" ] \
     && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"
@@ -291,6 +346,12 @@ setans '.repo.url="https://example.net/acme/relci.git"'
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" 2>&1); rc=$?; t=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t" ] && grep -q "no pull request adapter" <<<"$out" && ! grep -Eq 'pr (list|checks|create)' "$T/gh.log" \
   && ! grep -q '^api ' "$T/gh.log" && ok "another forge gets no GitHub checks and can plan a scoped override" || no "other forge: rc=$rc $out"
+new=$(git -C "$R" commit-tree -p release/0.2.0 -m forge 'release/0.2.0^{tree}') && was=$(git -C "$R" rev-parse release/0.2.0) && git -C "$WTP" merge -q --ff-only "$new" || no "a commit for the push to another forge"
+: > "$T/gh.log"
+out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out"); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$T/origin.git" rev-parse release/0.2.0)" = "$new" ] && [ ! -s "$T/gh.log" ] && grep -q "open the pull request into master yourself" <<<"$out" \
+  && grep -Fq 'qargi release finish 0.2.0 --ignore-checks "WORDS"' <<<"$out" && ok "a push to another forge moves the branch, asks nothing of GitHub and names the next steps" || no "push to another forge: rc=$rc $out"
+git -C "$WTP" reset -q --hard "$was" && git -C "$T/origin.git" update-ref refs/heads/release/0.2.0 "$was" && git -C "$R" fetch -q origin || no "undo the push to another forge"
 setans '.repo.url="https://example.net/acme/other.git"'
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
@@ -470,5 +531,5 @@ out=$($REL finish 0.2.2 --plan "$t" --approved go 2>&1); rc=$?
   && [ -f "$rec" ] && ! git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.2 >/dev/null \
   && ok "signed resume refuses a replacement PR even with recorded override words" || no "resume: rc=$rc $out"
 fi
-rm -rf "$T"
+cd / && rm -rf "$T"
 exit $fail

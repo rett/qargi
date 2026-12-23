@@ -16,6 +16,10 @@ TITLE = "qargi release PR {0} into {1} at {2}"
 RUN_NAME = ("${{ github.event_name == 'pull_request' && format('" + TITLE + "', "
             "github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}")
 
+PR_ROWS = 100    # pr_find asks for one more, so a longer list shows as such
+RUN_PAGE = 100   # the longest page of runs GitHub gives
+RUN_PAGES = 10   # GitHub serves at most 1000 runs of a filtered list
+
 
 def repository(url):
     """Pin the host too. Never turn a local path or another forge into github.com."""
@@ -48,6 +52,17 @@ def evidence(text):
     return json.loads(text, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
 
 
+def pages(text):
+    """The responses of one paged read, each as strict as evidence()."""
+    decoder = json.JSONDecoder(object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+    docs, text = [], text.strip()
+    while text:
+        doc, end = decoder.raw_decode(text)
+        docs.append(doc)
+        text = text[end:].lstrip()
+    return docs
+
+
 def github_ref(stream, repo, branch, head):
     """Check both resource URLs in case the API followed a repository redirect."""
     doc = evidence(stream.read())
@@ -63,10 +78,34 @@ def github_ref(stream, repo, branch, head):
             raise ValueError("wrong ref or commit URL")
 
 
-def identify(rows, repo, base, branch, head):
-    """List by head only, with room for two. Never choose among different targets."""
+def from_fork(row, owner, name):
+    """The list matches a branch name alone, so any fork can add a row to it.
+
+    Leave a row out only when it is marked as another repository's and its head
+    repository is another one (or null, a deleted fork). A row that contradicts
+    itself stays and refuses.
+    """
+    def lower(key, part):
+        value = row.get(key)
+        value = value.get(part) if isinstance(value, dict) else None
+        return value.lower() if isinstance(value, str) else None
+
+    return (isinstance(row, dict) and row.get("isCrossRepository") is True
+            and (lower("headRepositoryOwner", "login"), lower("headRepository", "name")) != (owner, name))
+
+
+def identify(rows, repo, base, branch, head, previous=""):
+    """List by head only. Never choose among different targets of this repository.
+
+    With PREVIOUS, the head before a push, a pull request that still shows it and
+    is right in everything else is `behind NUMBER`. That is not a match.
+    """
     if not isinstance(rows, list):
         raise ValueError("invalid pull request list")
+    if len(rows) > PR_ROWS:
+        raise ValueError(f"more than {PR_ROWS} open pull requests from branches of this name, so the list may be incomplete")
+    _, owner, name = repo.split("/")
+    rows = [row for row in rows if not from_fork(row, owner, name)]
     if not rows:
         return "nopr"
     if len(rows) != 1:
@@ -80,7 +119,6 @@ def identify(rows, repo, base, branch, head):
     url = pr.get("url")
     if not isinstance(url, str) or not url.isascii() or url.lower() != f"https://{repo}/pull/{number}":
         raise ValueError("wrong pull request repository or number")
-    _, owner, name = repo.split("/")
     source = pr.get("headRepository")
     account = pr.get("headRepositoryOwner")
     if (pr.get("isCrossRepository") is not False or
@@ -94,7 +132,11 @@ def identify(rows, repo, base, branch, head):
         raise ValueError(f"wrong pull request base (expected {base})")
     if pr.get("headRefName") != branch:
         raise ValueError("wrong pull request head branch")
-    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head) or pr.get("headRefOid") != head:
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head):
+        raise ValueError("wrong pull request head commit")
+    if pr.get("headRefOid") != head:
+        if previous and pr.get("headRefOid") == previous:
+            return f"behind {number}"
         raise ValueError("wrong pull request head commit")
     return str(number)
 
@@ -146,15 +188,46 @@ def positive(value):
     return value
 
 
-def github_run(doc, repo, base, branch, head, number):
+def run_rows(docs):
+    """Every run of the head from its pages. A run that starts between two reads
+    shifts the rows, which shows as another total or as a run listed twice.
+    """
+    total = docs[0]["total_count"] if docs else -1
+    if type(total) is not int or not 0 <= total <= RUN_PAGE * RUN_PAGES:
+        raise ValueError("incomplete response")
+    rows = []
+    for doc in docs:
+        part = doc["workflow_runs"]
+        if (doc["total_count"] != total or not isinstance(part, list) or not all(isinstance(row, dict) for row in part)
+                or len(part) != min(RUN_PAGE, total - len(rows))):
+            raise ValueError("incomplete response")
+        rows += part
+    if len(rows) != total or len({positive(row["id"]) for row in rows}) != total:
+        raise ValueError("incomplete response")
+    return rows
+
+
+def fork_run(run):
+    """A run for a fork's pull request at the same commit. It is no evidence for
+    the release, nor does it supersede the release's run. The head repository is
+    null once the fork is deleted. A run whose id and name disagree stays.
+    """
+    here, source = run["repository"], run["head_repository"]
+    return source is None or (positive(source["id"]) != positive(here["id"])
+                              and source["full_name"].lower() != here["full_name"].lower())
+
+
+def github_run(docs, repo, base, branch, head, number):
     """The association can reflect a later edit. Also require the event-time title.
 
     Never search past a newer run of the workflow for this head, including a
-    rerun in progress. The API response must fit in one bounded page.
+    rerun in progress. Runs of forks do not count either way.
     """
-    runs = page(doc, "workflow_runs")
+    runs = [r for r in run_rows(docs) if not fork_run(r)]
     title = TITLE.format(number, base, head)
     candidates = [r for r in runs if r.get("display_title") == title]
+    if not candidates:
+        raise ValueError(f'no workflow run of this commit has the name "{title}"')
     run = max(candidates, key=lambda r: positive(r["run_number"]))
     workflow = positive(run["workflow_id"])
     path = run["path"]
@@ -165,8 +238,9 @@ def github_run(doc, repo, base, branch, head, number):
         raise ValueError("ambiguous or superseded run")
     # The event title and the API association are independent requirements.
     # An empty association (for example after closure) proves nothing.
-    if run["event"] != "pull_request" or not isinstance(run.get("pull_requests"), list):
-        raise ValueError("missing pull request association")
+    if (run["event"] != "pull_request" or not isinstance(run.get("pull_requests"), list)
+            or len(run["pull_requests"]) != 1):
+        raise ValueError("the run does not name exactly one pull request")
     pr, = run["pull_requests"]
     for source in (run["repository"], run["head_repository"]):
         if not source["full_name"].isascii() or "github.com/" + source["full_name"].lower() != repo:
@@ -200,10 +274,11 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
     # Require the event expression even when a hard-coded title would match.
     # This deliberately supports one plain, top-level line, not arbitrary YAML.
     lines = contents.splitlines()
-    run_name, = [line for line in lines if re.match(r"""^['"]?run-name['"]?\s*:""", line)]
-    if run_name != "run-name: " + RUN_NAME:
-        raise ValueError("workflow does not record the release event")
-    declaration, = [line.partition(":")[2] for line in lines if line.startswith("# qargi-release-checks:")]
+    if [line for line in lines if re.match(r"""^['"]?run-name['"]?\s*:""", line)] != ["run-name: " + RUN_NAME]:
+        raise ValueError("the workflow does not have the documented run-name line exactly once")
+    declarations = [line.partition(":")[2] for line in lines if line.startswith("# qargi-release-checks:")]
+    if len(declarations) != 1:
+        raise ValueError('the workflow does not have exactly one "# qargi-release-checks:" line')
     jobs = []
     for job in page(doc, "jobs"):
         if (positive(job["run_id"]) != int(run) or positive(job["run_attempt"]) != int(attempt)
@@ -214,7 +289,11 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
             raise ValueError("missing or conflicting job link")
         jobs.append(Job(job["name"], link, job["status"] == "completed" and job["conclusion"] == "success"))
     rows = [Job(c["name"], job_link(c.get("link"), repo, run), c["bucket"] == "pass") for c in checks_doc]
-    require_success(evidence(declaration), jobs, rows)
+    try:
+        required = evidence(declarations[0])
+    except json.JSONDecodeError:
+        raise ValueError('the "# qargi-release-checks:" line of the workflow is not a JSON list') from None
+    require_success(required, jobs, rows)
 
 
 if __name__ == "__main__":
@@ -228,8 +307,10 @@ if __name__ == "__main__":
             print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
             print(checks(evidence(sys.stdin.read()), *args))
+        elif op == "run-name":
+            print("run-name: " + RUN_NAME)
         elif op == "github-run":
-            print(github_run(evidence(sys.stdin.read()), *args))
+            print(github_run(pages(sys.stdin.read()), *args))
         elif op == "github-jobs":
             with open(3) as source, open(4) as rows:
                 github_jobs(evidence(sys.stdin.read()), evidence(source.read()), evidence(rows.read()), *args)

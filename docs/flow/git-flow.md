@@ -184,17 +184,26 @@ refusal changes nothing.
    audit log line. `qargi release push VERSION` opens the pull
    request into master so CI runs on the commit to be released. For a GitHub.com project, the repository comes from
    `repo.url`. Both push and `release fix VERSION --push` look for a single open pull request from the release or
-   hotfix branch in that repository into master. An existing pull request must point at the live origin branch tip
+   hotfix branch in that repository into master. Pull requests from forks are left out, even when the fork's branch
+   has the same name. Two pull requests from the repository's own branch refuse, whatever their targets, and so does
+   a list of more than 100, which may be incomplete. An existing pull request must point at the live origin branch tip
    before the push. The plan binds its number and that tip. After the push, qargi confirms the same number at the
    pushed commit. Before opening a new pull request, qargi reads the exact branch ref through the GitHub API
    in the repository named by `repo.url`, which may differ from the push destination. If the ref cannot be
    confirmed at the pushed commit, qargi opens no pull request and leaves the cut's push step incomplete.
-   After creation it confirms the new pull request's number and head commit. If confirmation fails, the branch may
-   already be on origin. Check the pull request and plan the push again. If the lookup command fails, the plan
+   After creation it confirms the new pull request's number and head commit. GitHub can show the old head for a
+   moment after a push. While the same open pull request shows the head from before the push and nothing else about
+   it changed, qargi looks again for up to 15 seconds. Any other difference refuses at once. If confirmation fails,
+   the branch may already be on origin. Check the pull request and plan the push again. Under a cut, run the same
+   command again instead: the cut records the head it pushed, and its token covers a retry with the same pull request
+   while origin is still at that head. A head that the cut did not push needs the push's own plan.
+   If the lookup command fails, the plan
    warns that it can push only the branch. Applying that plan while lookup still fails runs the usual push gates,
    pushes the branch, then exits with a failure because the pull request could not be verified. A successful lookup
    requires a new plan. A cut never authorizes a branch-only push. Use the push's own plan and approval
-   when lookup is unavailable or the forge is unsupported. Push checks the approved addresses again after
+   when lookup is unavailable or the forge is unsupported. For a repository outside GitHub.com the plan
+   of the cut and its next steps say so. Open the pull request yourself after that push. The cut then goes
+   on to `release finish VERSION --ignore-checks "WORDS" --plan TOKEN`, with the cut's token. Push checks the approved addresses again after
    the last lookup. Ambiguous or conflicting identities stop the push before it moves the branch.
    `qargi release finish VERSION`
    merges the release branch into master (`--no-ff`) and tags that merge commit, then merges the tagged master commit into develop
@@ -258,7 +267,8 @@ refusal changes nothing.
    while one fails or is pending, unless `--ignore-checks "<your words>"`.
 
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
-   A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
+   Another repository or base, a different branch or commit, or multiple open matches cannot qualify. A fork's
+   pull request neither qualifies nor counts as a match, so a branch with only a fork's pull request has none.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
    same before sending or retrying its push. Final confirmation requires successful reads of the exact
@@ -271,7 +281,9 @@ refusal changes nothing.
    A changed identity requires a new approval. A separately approved push updates the recorded
    identity but leaves the cut's approved target in place.
    Before preparation, `release push` and `release status` point to a separate finish plan if
-   they cannot confirm both the approved target and the identity recorded by the push. Once prepared,
+   they cannot confirm both the approved target and the identity recorded by the push. When the branch has
+   commits that the cut's last push did not send, `release status` names that push instead, with the cut's
+   token only if the cut covers it, and the refusal of the finish plan says to push. Once prepared,
    follow the signing or recovery instructions. The cut token cannot approve the signed push.
    Once the push has reached origin,
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
@@ -284,6 +296,8 @@ refusal changes nothing.
    for the new pull request. A failed or ambiguous lookup cannot establish a replacement and leaves the
    preparation and request in place. If the branch or origin is missing, or status is inspecting
    the other branch kind, status withholds signing and push instructions for a remote preparation.
+   If the branch moved after the preparation, pushed or not, status names the separate plan that gives
+   the preparation up.
    A finish prepared without origin can still proceed locally at the prepared head.
 
    A built-in evidence adapter must establish the release repository, branch, head, review number and target
@@ -299,8 +313,13 @@ refusal changes nothing.
    without a query or fragment. A missing, empty or ambiguous PR association leaves CI unverified even
    when the title matches. The adapter rejects duplicate JSON fields and nonstandard constants
    (`NaN`, `Infinity`, `-Infinity`) throughout responses and job declarations. Missing or conflicting evidence,
-   an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
-   every required job need a fresh complete run or the explicit override.
+   an incomplete answer (over 1000 runs for that head, pages that do not add up to the total, or over 100 jobs in
+   the attempt), and partial reruns without every required job need a fresh complete run or the explicit override.
+
+   A run for a fork's pull request at the same commit is no evidence and does not supersede the release's run.
+   A later run of the same workflow for another pull request of this repository does. GitHub CLI reads checks by
+   commit, so once a fork's run at the release head has started jobs, their results can replace the release's in
+   the check list. The checks then do not pass until the release pull request runs again.
 
    When CI blocks `release finish`, a `release-pr-checks` refusal identifies the phase and the
    observed check state. GitHub CLI can report failed checks with exit 1 and pending checks with
@@ -308,9 +327,13 @@ refusal changes nothing.
    gives a plain error even if the command printed results before it failed. The same pull request
    identity and owner override rules apply.
 
-   To opt in, one reviewed workflow under `.github/workflows/` records the event in its run name and declares
-   its required job names in one comment at the release commit. For example, a workflow with a job named
-   `build` can use the following lines.
+   Every project on GitHub.com that finishes releases with its CI has to add two lines to one reviewed
+   workflow under `.github/workflows/`. The workflow records the event in its run name and declares its
+   required job names in one comment at the release commit. Without them the checks stay `unverified`
+   however green they are, and waiting does not change that. `release status` and the refusal of
+   `release finish` give the reason, and the refusal shows both lines. For an open release add them on the
+   release branch (`release fix VERSION`), push and wait for the new run. For example, a workflow with a
+   job named `build` can use the following lines.
 
    ```yaml
    # qargi-release-checks: ["build"]

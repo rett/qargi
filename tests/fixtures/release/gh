@@ -36,9 +36,11 @@ if [ "$1" = api ]; then
   mode=${PR_TEST_RUN:-good}
   while read -r branch; do
     sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$branch") || continue
-    case $4 in
-      "$api/actions/runs?event=pull_request&head_sha=$sha&per_page=100")
-        jq -nc --arg mode "$mode" --arg repo "$slug" --arg sha "$sha" --arg branch "$branch" --argjson n "$num" '
+    runs="$api/actions/runs?event=pull_request&head_sha=$sha&per_page=100" page=1
+    if [[ $4 == "$runs&page="* ]]; then page=${4##*=}; fi
+    case ${4%"&page=$page"} in
+      "$runs")
+        jq -nc --argjson page "$page" --arg mode "$mode" --arg repo "$slug" --arg sha "$sha" --arg branch "$branch" --argjson n "$num" '
           {id:81, workflow_id:22, run_number:7, run_attempt:2, path:".github/workflows/build.yaml",
            event:"pull_request", status:"completed", conclusion:"success", head_sha:$sha, head_branch:$branch,
            display_title:("qargi release PR \($n) into master at " + $sha),
@@ -59,8 +61,22 @@ if [ "$1" = api ]; then
             else . end
           | if $mode=="newer" then [., (.run_number+=1 | .status="queued" | .id+=1)]
             elif $mode=="retarget" then [., (.run_number+=1 | .id+=1 | .display_title |= sub("master"; "develop"))]
+            elif $mode=="own-second" then [(.run_number+=1 | .id+=1 | .display_title |= sub("PR [0-9]+"; "PR 99")), .]
+            elif $mode=="fork-only" then [.head_repository={id:9,full_name:"other/fork"}]
+            elif $mode=="fork-mixed" then [., (.run_number+=1 | .id+=1 | .head_repository.id=9)]
+            elif $mode=="fork-title" then [(.run_number+=1 | .id+=1 | .head_repository={id:9,full_name:"other/fork"}), .]
+            elif $mode=="fork-deleted" then [(.run_number+=1 | .id+=1 | .head_repository=null | .display_title="deleted"), .]
+            elif $mode=="fork-newer" then [(.run_number+=1 | .id+=1 | .head_repository={id:9,full_name:"other/fork"} | .status="queued"
+              | .pull_requests=[] | .display_title |= sub("PR [0-9]+"; "PR 99")), .]
+            elif any($mode; .=="two-pages" or .=="short-page" or .=="repeated-page" or .=="many") then . as $run |
+              [range(if $mode=="many" then 1001 else 120 end) as $i | $run
+               | .run_number+=(200-$i) | .id+=(200-$i) | .head_repository={id:(9+$i),full_name:"other/fork\($i)"}] + [$run]
             else [.] end
-          | {total_count:length,workflow_runs:.}'
+          | if $mode=="none" then [] else . end
+          | length as $n
+          | .[100*($page-1):100*$page]
+          | if $mode=="short-page" and $page==2 then .[1:] elif $mode=="repeated-page" and $page==2 then .[-2]=.[-1] else . end
+          | {total_count:$n,workflow_runs:.}'
         exit;;
       "$api/contents/.github/workflows/build.yaml?ref=$sha")
         event="run-name: \${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}"
@@ -93,11 +109,16 @@ case $4 in
     echo "https://$repo/pull/$num";;
   list)
     [ "$5" = --head ] && [ "$7" = --state ] && [ "$8" = open ] || exit 1
-    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 2 --json' ] &&
+    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 101 --json' ] &&
       [ "${12}" = number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner ] || exit 1
     if ! grep -qxF "$6" "$pr" 2>/dev/null || ! sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$6"); then
       echo '[]'
       exit
+    fi
+    # The file pr.lag holds "HEAD COUNT". Once origin has left HEAD, the pull request stays at it for COUNT more lookups.
+    if [ -s "$T/pr.lag" ]; then
+      read -r old n < "$T/pr.lag"
+      if [ "$sha" != "$old" ] && [ "$n" -gt 0 ]; then echo "$old $((n - 1))" > "$T/pr.lag"; sha=$old; fi
     fi
     jq -nc --arg repo "$repo" --arg branch "$6" --arg sha "$sha" --arg base "${PR_TEST_BASE:-master}" --argjson n "$num" '
       ($repo | split("/")) as $parts |

@@ -449,7 +449,7 @@
       "status": "live",
       "fields": {"verb": "verb", "phase": "enum:plan,apply,resume,final", "checks": "label"},
       "message": "release finish lacks passing pull request checks ({checks})",
-      "next": {"lead": "check release status, resolve the CI problem and plan the finish again", "host": "check release status, resolve the CI problem and plan the finish again"}
+      "next": {"lead": "check release status, resolve the CI problem and plan the finish again. With unverified checks the workflow may lack the two lines that docs/flow/git-flow.md asks for", "host": "check release status, resolve the CI problem and plan the finish again. With unverified checks the workflow may lack the two lines that docs/flow/git-flow.md asks for"}
     },
     "push-recovery-destination": {
       "rule": "Recovery must check the destination of the attempted release push",

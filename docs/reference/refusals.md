@@ -1833,7 +1833,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `verb` (verb), `phase` (enum:plan,apply,resume,final), `checks` (label).
 - Message: `release finish lacks passing pull request checks ({checks})`
-- Next, for a lead: check release status, resolve the CI problem and plan the finish again
+- Next, for a lead: check release status, resolve the CI problem and plan the finish again. With unverified checks the workflow may lack the two lines that docs/flow/git-flow.md asks for
 
 ### push-recovery-destination
 
