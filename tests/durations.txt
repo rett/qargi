@@ -275,3 +275,4 @@
 1 python3 tests/test_owner_signers_status.py
 14 python3 tests/test_sign_check.py
 18 python3 tests/test_bytecode.py
+25 bash tests/test_journal_steps.sh

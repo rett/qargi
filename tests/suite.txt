@@ -156,6 +156,8 @@ full | par | 700 | 63 | bash tests/test_local.sh refs | lib/local.sh lib/local_l
 full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
 full | par | 800 | 78 | bash tests/test_local.sh saved | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
 full | par | 300 | 24 | bash tests/test_local_concurrency.sh | lib/local.sh lib/lib.sh
+# journal_steps (lib/local.sh) against the function it replaced, over 801 changes of generated journals. Measured 25s beside other work (load 9), not on the reference machine; budget ceil(25 * 1.1).
+full | par | 300 | 28 | bash tests/test_journal_steps.sh | lib/local.sh
 fast | par | 300 | 2 | bash tests/test_keep_inventory.sh | lib/local.sh lib/lib.sh lib/keep_files.py
 fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 # Local list and clean over many runs (the work done once for all of them, the legacy run's one line, clean --applied --legacy): 50 checks over eight synthetic runs measured 24 s in a member run (not the reference machine); recorded 24 s, budget ceil(24 * 1.10) = 27 s.
