@@ -18,7 +18,8 @@ RUN_NAME = ("${{ github.event_name == 'pull_request' && format('" + TITLE + "', 
 
 PR_ROWS = 100    # pr_find asks for one more, so a longer list shows as such
 RUN_PAGE = 100   # the longest page of runs GitHub gives
-RUN_PAGES = 10   # GitHub serves at most 1000 runs of a filtered list
+RUN_PAGES = 10
+JOB_PAGE = 100   # the jobs of a run are read in one page of this length, so a run of more jobs cannot be proven   # GitHub serves at most 1000 runs of a filtered list
 
 
 def repository(url):
@@ -141,42 +142,137 @@ def identify(rows, repo, base, branch, head, previous=""):
     return str(number)
 
 
+def read_checks(text, rc):
+    """The verdict of what `gh pr checks` printed.
+
+    `unreadable` (or exit 1) is only for output that tells nothing. Output that
+    shows a failed or pending check is never that, even when it is cut off or
+    mixed with other text, and neither are rows with a result we do not know.
+    Exit status 8 of gh says that checks are pending, whatever the text is.
+    """
+    try:
+        rows = evidence(text)
+    except (ValueError, RecursionError):
+        if re.search(r'"bucket"\s*:\s*"(?:fail|cancel|pending)"', text):
+            return rejected("the check list shows a failed or pending check, but it is cut off or mixed with other text")
+        if rc == "8":
+            return rejected(PENDING + "its output is no check list")
+        raise
+    try:
+        return checks(rows, rc)
+    except ValueError as exc:
+        return rejected(exc)
+
+
+PENDING = "gh says that checks are pending (exit 8), but "
+
+
+def rejected(why, passed=0, failed=0, pending=0):
+    """The first line of a rejection. The reason follows the counts."""
+    return f"rejected {passed} {failed} {pending} {why}"
+
+
 def checks(rows, rc):
-    """Require explicit check results. A successful command alone proves nothing."""
-    # gh can exit 1 for failed checks and 8 for pending checks. Other
-    # failures can leave complete rows on stdout. Discard those rows.
-    if rc not in ("0", "1", "8"):
-        return "unverified"
+    """Require explicit check results. A successful command alone proves nothing.
+
+    Two verdicts tell apart what is not passed: `rejected` was read and is no
+    evidence of a pass, `unreadable` gave nothing to read.
+    """
+    # gh can exit 1 for failed checks and 8 for pending checks.
     if not isinstance(rows, list) or not rows:
-        return "nochecks" if rc == "0" else "unchecked"
+        return {"0": "nochecks", "8": rejected(PENDING + "lists none")}.get(rc, "unreadable")
     counts = {"pass": 0, "fail": 0, "pending": 0, "skipped": 0}
     lines = []
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("name"), str):
-            raise ValueError("invalid check")
+            raise ValueError("the check list has a row that is no check with a name")
         name = " ".join(row["name"].split())
+        if not name or not name.isprintable():
+            raise ValueError("the check list has a check without a readable name")
         bucket = row.get("bucket")
-        state = {"cancel": "fail", "skipping": "skipped"}.get(bucket, bucket)
-        if not name or not name.isprintable() or state not in counts:
-            raise ValueError("unknown check result")
+        state = {"cancel": "fail", "skipping": "skipped"}.get(bucket, bucket) if isinstance(bucket, str) else None
+        if state not in counts:
+            raise ValueError(f'the check "{name}" has a result that qargi does not know')
         counts[state] += 1
         lines.append(f"{name}: {state}")
+    # Other failures of gh can leave complete rows on stdout. They cannot prove
+    # a pass, but a failed or pending row among them was read.
+    tally = counts["pass"], counts["fail"], counts["pending"]
+    if rc not in ("0", "1", "8"):
+        return rejected("the check list shows a failed or pending check", *tally) if counts["fail"] or counts["pending"] else "unreadable"
+    misfit = f"the exit status {rc} of gh does not fit the checks it lists"
     if (rc == "8" and counts["fail"]) or (rc == "1" and counts["pending"] and not counts["fail"]):
-        return "unverified"
+        return rejected(misfit, *tally)
     if counts["fail"]:
         verdict = "failing"
     elif counts["pending"] or rc == "8":
         verdict = "pending"
     elif rc != "0" or not counts["pass"]:
-        verdict = "unchecked"
+        return "\n".join([rejected(misfit if rc != "0" else "no check of the pull request passed", *tally), *lines])
     else:
         verdict = "candidate"  # The check list cannot establish run provenance.
-    return "\n".join([f"{verdict} {counts['pass']} {counts['fail']} {counts['pending']}", *lines])
+    return "\n".join(["%s %d %d %d" % (verdict, *tally), *lines])
+
+
+def outside(rows):
+    """Rows that checks() found to be a candidate, on a head without a workflow.
+
+    Nothing declares which checks are required there, so a skipped or neutral
+    one is no pass.
+    """
+    for row in rows:
+        if row["bucket"] != "pass":
+            raise ValueError(f'the check "{" ".join(row["name"].split())}" did not pass, and without a workflow every reported check must')
+
+
+# The results of GitHub (CheckRunState and StatusState) that are no pass, as gh sorts them.
+FAILED = {"ACTION_REQUIRED", "CANCELLED", "ERROR", "FAILURE", "STARTUP_FAILURE", "TIMED_OUT"}
+PENDING_STATES = {"EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "STALE", "WAITING"}
+
+
+def combined(text, rc, head, listed):
+    """The verdict of GitHub's combined state of one commit, for a head without a workflow.
+
+    `gh pr checks` keeps one row for each name, the check that started last, so
+    a failed or running check of another app can be missing in its list. The
+    combined state counts those of every app. LISTED is the number of rows gh gave.
+    """
+    if rc != "0":
+        if re.search(r'"statusCheckRollup"\s*:\s*\{\s*"state"\s*:\s*"(?!SUCCESS")', text):
+            return rejected("the combined state of the commit is no pass, and its answer is incomplete")
+        return f"unreadable 0 0 0 the lookup of the combined state of the commit failed (exit {rc})"
+    commit = evidence(text)["data"]["repository"]["object"]
+    rollup = commit["statusCheckRollup"]
+    contexts = rollup["contexts"]
+    counts = {}
+    for row in contexts["checkRunCountsByState"] + contexts["statusContextCountsByState"]:
+        state, count = row["state"], row["count"]
+        if type(count) is not int or count < 0:
+            raise ValueError("invalid count")
+        if count:
+            counts[state] = counts.get(state, 0) + count
+    for state in (rollup["state"], *counts):
+        if not re.fullmatch(r"[A-Z_]+", state):
+            raise ValueError("invalid state")
+    total = sum(counts.values())
+    if commit["oid"] != head or type(contexts["totalCount"]) is not int or total != contexts["totalCount"] or total < int(listed):
+        raise ValueError("the combined state of the commit does not cover every listed check")
+    passed = counts.get("SUCCESS", 0)
+    failed = sum(n for state, n in counts.items() if state in FAILED)
+    pending = sum(n for state, n in counts.items() if state in PENDING_STATES)
+    if rollup["state"] == "SUCCESS" and passed == total:
+        return f"outside {passed} 0 0"
+    why = (f"GitHub's combined state of the commit is {rollup['state']}, with the results "
+           + ", ".join(f"{n} {state}" for state, n in sorted(counts.items()))
+           + ". The list of gh pr checks has only the last of the checks with one name")
+    if failed or pending:
+        return f"{'failing' if failed else 'pending'} {passed} {failed} {pending} {why}"
+    return rejected(why, passed)
 
 
 def page(doc, key):
     rows = doc[key]
-    if (not isinstance(rows, list) or not 1 <= len(rows) <= 100 or type(doc["total_count"]) is not int
+    if (not isinstance(rows, list) or not 1 <= len(rows) <= JOB_PAGE or type(doc["total_count"]) is not int
             or len(rows) != doc["total_count"] or not all(isinstance(row, dict) for row in rows)):
         raise ValueError("incomplete response")
     return rows
@@ -306,7 +402,11 @@ if __name__ == "__main__":
         elif op == "identify":
             print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
-            print(checks(evidence(sys.stdin.read()), *args))
+            print(read_checks(sys.stdin.read(), *args))
+        elif op == "outside":
+            outside(evidence(sys.stdin.read()))
+        elif op == "combined":
+            print(combined(sys.stdin.read(), *args))
         elif op == "run-name":
             print("run-name: " + RUN_NAME)
         elif op == "github-run":

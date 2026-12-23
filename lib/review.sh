@@ -320,9 +320,9 @@ if [ "$verb" = check ]; then
     [ "$LC_SCHEMA" != true ] || lc product-matches "$CLASS_RUN" >/dev/null || exit 3
     marshal_touch_run "$CLASS_RUN"   # renew only after the lead's authoritative class validation
     # the runtime the run was prepared for, from the lead's registry line only (never from a file of the run directory, which a member can write): printed for a run of a
-    # project that had extra runtimes at prepare, and not for one prepared before. The model is the one asked for: no runtime reports which model answered, so the line says
+    # project that had extra runtimes at prepare (reg_extras), and for no other. The model is the one asked for: no runtime reports which model answered, so the line says
     # "requested at prepare", and "override verified" when the runtime's per-dispatch model override is (never "confirmed").
-    rt=$(reg_get "$CLASS_RUN" runtime)
+    rt=''; ! reg_extras "$CLASS_RUN" || rt=$(reg_get "$CLASS_RUN" runtime)
     if [ -n "$rt" ]; then
       md=$(reg_get "$CLASS_RUN" model); mc=''
       if [ -n "$md" ]; then
@@ -346,7 +346,7 @@ if [ "$verb" = check ]; then
       else hsha=$(awk -v b="refs/heads/$(reg_get "$CLASS_RUN" base)" '$1=="local" && $2==b {print $3}' "$CLASS_RUN/refs.before" 2>/dev/null | head -n 1); fi
       if [ -n "$hproj" ]; then
         python3 -I "$(dirname "$0")/history_write.py" review --project "$hproj" --run "${CLASS_RUN##*/}" --slug "$(reg_get "$CLASS_RUN" slug)" --facts "$HFACTS" \
-          --base="$(reg_get "$CLASS_RUN" base)" --base-sha="$hsha" --role="$(reg_get "$CLASS_RUN" ability)" --class="$RCLASS" --runtime="$(reg_get "$CLASS_RUN" runtime)" \
+          --base="$(reg_get "$CLASS_RUN" base)" --base-sha="$hsha" --role="$(reg_get "$CLASS_RUN" ability)" --class="$RCLASS" --profile="$(reg_get "$CLASS_RUN" profile)" --runtime="$(reg_get "$CLASS_RUN" runtime)" \
           --model="$(reg_get "$CLASS_RUN" model)" || true
       fi
     fi
@@ -492,14 +492,7 @@ if scope in ([], ["none"]):
     stop("the task block of the run records no SCOPE (review check then takes the member's own scope[]): there is nothing to widen", 4)
 for r in json.loads(recs or "[]"):
     scope += [p for p in (r.get("added") or []) if isinstance(p, str) and p not in scope]
-def in_scope(path, sc):                                                      # as review_check.py in_scope
-    import fnmatch
-    for s in sc:
-        s = s[2:] if s.startswith("./") else s
-        if any(c in s for c in "*?["):
-            if fnmatch.fnmatchcase(path, s): return True
-        elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"): return True
-    return False
+from scope_match import in_scope                                             # the matcher of review_check.py
 import guard
 try:
     held = [tuple(c) for c in guard.resource_dirs()[0]]

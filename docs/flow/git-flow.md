@@ -112,7 +112,10 @@ refusal changes nothing.
    NAME` (the one whole-suite run per feature), then `qargi feature finish NAME`, the only merge into
    develop. `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
-   failed one ends with the failing tests and the path of the log. Whole-suite runs of one user never overlap on a host: before its suite
+   failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run
+   the suite again on the same head: qargi does not refuse it and asks for no new commit. A changed head needs its affected checks
+   and a review of the new head. `feature finish` needs a passing run at the current head, and so does a release that needs a run of
+   its own (`qargi release verify`). Whole-suite runs of one user never overlap on a host: before its suite
    starts `verify` (and `release verify`) waits its turn in a first-in, first-out queue, prints one line naming the holder and its place when
    they change, and records the wait as `queue_wait_s` in the history (it is not in the seconds of the suite); `--queue-wait SECONDS` bounds
    the wait and refuses at the bound with `suite-queue-busy` (see the [queue reference](../reference/suite-queue.md); `qargi suite run -- COMMAND` puts a suite run by hand in the same queue).
@@ -127,6 +130,10 @@ refusal changes nothing.
    `verify` runs the gates in order; the CI workflow of the scaffold makes each gate its own job and the jobs run in parallel. A feature-tier
    gate's job runs on every pull request; a release-tier gate's job runs only on a pull request from a `release/` or `hotfix/` branch (and
    when the workflow is started by hand), as only `release verify` runs that gate.
+   The workflow of the scaffold holds the two lines that the release check on GitHub.com reads (see the release steps below): its `run-name`
+   line, and a `# qargi-release-checks:` line that lists the job `test`, or, with gates, the name of every gate as JSON on one line (ASCII only,
+   so a quote, a backslash or a letter outside ASCII in a name is escaped and the line reads back as the name of the job). The renderer
+   refuses more than 100 gates, as a release reads one page of 100 jobs of a run.
    A feature gate whose check a release gate runs as well (a release gate that builds and tests everything, say) may carry
    `"covered_by": "NAME"`, NAME being a release-tier gate (`project set` and `project validate` refuse any other name). `feature verify` still
    runs the gate; `release verify` lists it as `covered by NAME` and does not run it, and its result in the record and the `gates:` line is
@@ -203,7 +210,7 @@ refusal changes nothing.
    requires a new plan. A cut never authorizes a branch-only push. Use the push's own plan and approval
    when lookup is unavailable or the forge is unsupported. For a repository outside GitHub.com the plan
    of the cut and its next steps say so. Open the pull request yourself after that push. The cut then goes
-   on to `release finish VERSION --ignore-checks "WORDS" --plan TOKEN`, with the cut's token. Push checks the approved addresses again after
+   on to `release verify VERSION` at the pushed head and `release finish VERSION --ignore-checks "WORDS" --plan TOKEN`, with the cut's token. Push checks the approved addresses again after
    the last lookup. Ambiguous or conflicting identities stop the push before it moves the branch.
    `qargi release finish VERSION`
    merges the release branch into master (`--no-ff`) and tags that merge commit, then merges the tagged master commit into develop
@@ -251,8 +258,8 @@ refusal changes nothing.
    the workflow, `.github/proof.py` and `.github/proof-commands.txt` come from the pushed checkout, so write access to develop is the
    authority over all three and over what a listed command runs; review of a change to them is the guard, not this check. What bounds
    the claim is the release pull request into master, which always runs the whole suite. In the normal online `release finish` those
-   checks gate the release; the two documented exceptions are `--ignore-checks "<the owner's words>"` and a repository with no origin,
-   where `release verify` stands in. A false claim therefore costs a late finding, a test that fails only in CI shows up at the release
+   checks gate the release; the documented exceptions are checks that cannot be read or that nothing can prove (the states that go on in the
+   table below), with `--ignore-checks "<the owner's words>"`, and a repository with no origin. In all of them `release verify` at the released head stands in. A false claim therefore costs a late finding, a test that fails only in CI shows up at the release
    pull request, possibly mixed with other features; the develop commits in between carry a fast-tier verdict only.
    Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
@@ -264,14 +271,55 @@ refusal changes nothing.
    `applied` file of its directory is removed, and a re-run after a death finishes or redoes the apply. `release status` and `release
    verify` work as for features. `release status` shows the checks of the pull request and, after the finish, what
    is left (tag on origin, GitHub release, assets, signatures); `release finish` lists the checks and refuses
-   while one fails or is pending, unless `--ignore-checks "<your words>"`.
+   while they have not passed.
+
+   `--ignore-checks "<your words>"` passes over checks only when they cannot be read, or when all of them passed on a
+   head without a workflow, and only with a recorded passing `release verify VERSION` at exactly the head that is released. One rule decides at the plan, the apply, the
+   final confirmation and the resume of a signed finish:
+
+   | State of the checks | What it means | With words and the local pass |
+   |---|---|---|
+   | `failing`, `pending` | a check failed or has not ended | refused |
+   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, a check was skipped although the released commit has no workflow, the combined state of such a commit does not cover its checks, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
+   | `nochecks` | none is reported, and the released commit has a file `.github/workflows/*.yml` or `*.yaml` | refused |
+   | `nopr` | there is no pull request; `release push` opens one | refused |
+   | `nogh`, `noauth` | gh is missing or not signed in | goes on |
+   | `unreadable` | a lookup or its decoder failed | goes on |
+   | `unsupported` | the repository is not on GitHub.com | goes on |
+   | `noci` | none is reported, and the released commit has no such workflow file, so there is nothing to read | goes on |
+   | `outside` | on GitHub.com at least one check is reported and every one passed, and the released commit has no such workflow file, so they come from another CI service or an app and qargi cannot prove them | goes on |
+
+   With `outside` checks every reported one must have passed, because no workflow says which of them are required. A failed or cancelled one makes the
+   state `failing`, one that has not ended `pending`, and a skipped, neutral or unknown one `rejected`. They refuse whatever words are given, also
+   while the other service is down. When the released commit has a workflow file, the state is never `outside`: that workflow has
+   to prove the release, and checks of another service that passed do not replace it. Only files in the directory itself
+   count: a `.github` or `.github/workflows` that is a symbolic link counts as no workflow.
+
+   `gh pr checks` lists one check for each name, the one that started last, so it can leave out a failed or running check
+   of another app. For `outside` finish therefore also reads GitHub's combined state of the released commit, which
+   counts the newest run of each check of every app (not the runs of GitHub Actions that belong to no push or pull request), and requires that each one passed. A failed one there makes the state `failing`, one that has not ended `pending` and any
+   other result `rejected`. When that lookup fails, the state is `unreadable`, or `rejected` when its output shows
+   a state that is no pass. One limit stays: when one app reports a check of the same name again for the commit, GitHub
+   counts only its newest run, as for a check that was run again.
+
+   The words count only for the state they were given for. The plan token binds that state with its reason, and the
+   record of a prepared finish keeps it. Words given for one state or reason, or while the checks passed, do
+   not cover another one later: plan again. Under a cut the state is the one that the call reads first. The merge into
+   master must also have the tree of the tested head. It has another one when master holds changes that the
+   branch lacks: merge master into the branch, push and verify again.
+
+   A release may remove workflow files, as a project that gives its CI up does. finish does not refuse that. For each
+   workflow file that master has and the released head does not, the plan prints a line `warning: master has the
+   workflow FILE, and the released head SHA does not`, and the apply, the final confirmation and the resume print it
+   again. In a state that words can cover, the reason names the same files, so the plan token binds
+   them, the record of a prepared finish keeps them, and the audit line has them beside the words.
 
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
    Another repository or base, a different branch or commit, or multiple open matches cannot qualify. A fork's
    pull request neither qualifies nor counts as a match, so a branch with only a fork's pull request has none.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
-   same before sending or retrying its push. Final confirmation requires successful reads of the exact
+   same before sending or retrying its push, and the words of the preparation hold there only for the state recorded with them. Final confirmation requires successful reads of the exact
    release head both locally and on origin, even with `--ignore-checks`. The local branch under
    `refs/heads/` must point directly to the approved commit. A tag or symbolic ref cannot stand
    in for it. A missing or changed branch gives a `release-pr-identity` refusal.
@@ -310,11 +358,11 @@ refusal changes nothing.
    recorded when the event fired. The run must have completed successfully. Each required job must have
    succeeded in that attempt and match a passing check by name and job link. The Actions job's `html_url`
    and the check's `link` must identify the same `https://github.com/OWNER/REPO/actions/runs/RUN/job/JOB`
-   without a query or fragment. A missing, empty or ambiguous PR association leaves CI unverified even
+   without a query or fragment. With a missing, empty or ambiguous PR association the evidence is rejected even
    when the title matches. The adapter rejects duplicate JSON fields and nonstandard constants
    (`NaN`, `Infinity`, `-Infinity`) throughout responses and job declarations. Missing or conflicting evidence,
    an incomplete answer (over 1000 runs for that head, pages that do not add up to the total, or over 100 jobs in
-   the attempt), and partial reruns without every required job need a fresh complete run or the explicit override.
+   the attempt), and partial reruns without every required job need a fresh complete run. The override does not cover them.
 
    A run for a fork's pull request at the same commit is no evidence and does not supersede the release's run.
    A later run of the same workflow for another pull request of this repository does. GitHub CLI reads checks by
@@ -324,16 +372,16 @@ refusal changes nothing.
    When CI blocks `release finish`, a `release-pr-checks` refusal identifies the phase and the
    observed check state. GitHub CLI can report failed checks with exit 1 and pending checks with
    exit 8. A command error, a failed Actions or workflow lookup, or an unexpected decoder exit
-   gives a plain error even if the command printed results before it failed. The same pull request
-   identity and owner override rules apply.
+   gives a plain error even if the command printed results before it failed. When those results show a
+   failed or pending check, the state is `rejected` and no words pass over it. The same pull request identity rules apply.
 
-   Every project on GitHub.com that finishes releases with its CI has to add two lines to one reviewed
-   workflow under `.github/workflows/`. The workflow records the event in its run name and declares its
-   required job names in one comment at the release commit. Without them the checks stay `unverified`
+   Every project on GitHub.com that has a workflow and finishes releases with its CI has to add two lines to one reviewed
+   workflow under `.github/workflows/`. A project without a workflow, whose tests run only on another service, needs none: see `outside` above. The workflow records the event in its run name and declares its
+   required job names in one comment at the release commit. Without them the checks are `rejected`
    however green they are, and waiting does not change that. `release status` and the refusal of
    `release finish` give the reason, and the refusal shows both lines. For an open release add them on the
    release branch (`release fix VERSION`), push and wait for the new run. For example, a workflow with a
-   job named `build` can use the following lines.
+   job named `build` can use the following lines. The workflow that `project new` and `project adopt` write already has both, for its job `test` or the job of each declared gate.
 
    ```yaml
    # qargi-release-checks: ["build"]
@@ -348,10 +396,9 @@ refusal changes nothing.
    event expressions and what the jobs execute. This repository declares all five shards and `result`
    and schedules CI on pull request edits, including a change of base.
 
-   A missing pull request, unreadable checks or no passing results require explicit `--ignore-checks` words to
-   finish with an origin. For repositories outside GitHub.com, push the branch and manage the review on the
-   project's forge. The same explicit override applies there. The audit log records the scope and reason when
-   checks were ignored. The override cannot transfer to a different pull request or resolve conflicting identities.
+   For repositories outside GitHub.com, push the branch and manage the review on the project's forge. qargi cannot read
+   the checks there, so finish needs `release verify VERSION` to pass at the pushed head and explicit `--ignore-checks`
+   words. The audit log records the words, the scope and the reason when checks were ignored. The override cannot transfer to a different pull request or resolve conflicting identities.
    Without origin, the local whole-suite requirement still applies.
 
    The optional answer `release.finish_check` (a command
@@ -472,7 +519,7 @@ refusal changes nothing.
    is run with its own plan and approval (a fix committed after `start` that changes a path outside `fix_paths`, below, is pushed
    that way, with `release fix --push`); the cut
    records that and goes on from the new state. `finish` is still the push and tag gate: the approval words are the owner's, and
-   `--ignore-checks "<words>"` at the call is recorded as before. `release plan VERSION` again, and `release status`, show which
+   `--ignore-checks "<words>"` at the call is recorded; it covers only the states that go on in the table above, with a passing `release verify` at the head. `release plan VERSION` again, and `release status`, show which
    steps ran. `--again` discards the record. When finish is next, reopening the plan points to
    `qargi release status VERSION` (add `--hotfix` for a hotfix) for current pull request and signing
    instructions. If the cut was approved without a push and the repository still has no origin,

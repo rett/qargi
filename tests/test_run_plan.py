@@ -5,6 +5,7 @@ The fixture plans are in tests/fixtures/run-plan/. Run: python3 tests/test_run_p
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import ast
 import copy
+import itertools
 import json
 import os
 import re
@@ -23,6 +24,7 @@ sys.path.insert(0, LIB)
 import done_words as D  # noqa: E402
 import jsonkind as K  # noqa: E402
 import run_plan as RP  # noqa: E402
+import scope_match as SM  # noqa: E402
 
 
 def slurp(path, mode="rb"):
@@ -295,9 +297,14 @@ class Overlap(unittest.TestCase):
     def test_the_decision_on_scope_pairs(self):
         yes = [("lib", "lib/a.py"), ("lib/a.py", "lib/a.py"), ("lib/*.py", "lib/a.py"), ("lib/a*.py", "lib/*b.py"), ("**", "x/y"), ("docs/**/*.md", "docs/ref/a.md"),
                ("docs/**/*.md", "docs/a.md"), ("tests/**", "tests"), (".", "lib/a.py"), ("./lib/", "lib/a.py"), ("a/*/c", "a/b/c"), ("lib/[ab].py", "lib/a.py"),
-               ("lib/{a}.py", "lib/c.py"), ("lib/a.py/", "lib/a.py/x"), ("a/b", "a"), ("*/x", "y/x"), ("*", "lib"), ("**/*.py", "lib/x.sh"), ("lib/a?c.py", "lib/a*.py")]
-        no = [("lib/a.py", "lib/b.py"), ("lib/*.py", "lib/*.sh"), ("lib", "docs"), ("lib/[ab].py", "lib/c.py"), ("lib/[!a].py", "lib/a.py"), ("a/*/c", "a/b/d"), ("docs/**/*.md", "tests/x.md"),
-              ("x*", "y*"), ("lib/a?.py", "lib/b?.py"), ("a/b/c", "a/b/d/e"), ("lib/x", "lib/xy"), ("*.py", "*.sh"), ("a*", "b*/x"), ("lib/*.py", "lib/x.sh/y.py")]
+               ("lib/a.py/", "lib/a.py/x"), ("a/b", "a"), ("*/x", "y/x"), ("*", "lib"), ("**/*.py", "lib/x.sh"), ("lib/a?c.py", "lib/a*.py"),
+               # the matcher of review check reads a glob over the whole path: a `*`, a `?` and a negated class match a `/` as well
+               ("lib/*.py", "lib/sub/a.py"), ("lib/*.py", "lib/sub"), ("lib/*.py", "lib/sub/*.py"), ("lib/*.py", "lib/*/deep/a*.py"), ("lib/*.py", "lib/x.sh/y.py"), ("a/*/c", "a/b/d"),
+               ("lib/*.py", "lib/run.sh"), ("lib?a.py", "lib/a.py"), ("lib[!x]a.py", "lib/a.py"), ("*.md", "docs/ref/a.md"), ("lib/{a}.py", "lib/{a}.py"), ("lib/[^a].py", "lib/a.py")]
+        no = [("lib/a.py", "lib/b.py"), ("lib/*.py", "lib/*.sh"), ("lib", "docs"), ("lib/[ab].py", "lib/c.py"), ("lib/[!a].py", "lib/a.py"), ("docs/**/*.md", "tests/x.md"),
+              ("x*", "y*"), ("lib/a?.py", "lib/b?.py"), ("a/b/c", "a/b/d/e"), ("lib/x", "lib/xy"), ("*.py", "*.sh"), ("a*", "b*/x"), ("lib/*.py", "lib/sub/*.sh"),
+              # what the matcher has no special meaning for is decided as it decides it
+              ("lib/{a}.py", "lib/c.py"), ("lib/\\*.py", "lib/x.py"), ("lib/[!a].py", "lib/{x}.py"), ("lib/[^a].py", "lib/b.py"), ("lib/[[:alpha:]].py", "lib/b.py")]
         for a, b in yes:
             with self.subTest(a=a, b=b):
                 self.assertTrue(RP.scopes_overlap(RP.scope_entry(a), RP.scope_entry(b)))
@@ -308,10 +315,30 @@ class Overlap(unittest.TestCase):
                 self.assertFalse(RP.scopes_overlap(RP.scope_entry(b), RP.scope_entry(a)))
 
     def test_a_pattern_that_cannot_be_decided_is_an_overlap(self):
-        for a, b in (("lib/\\*.py", "lib/x.py"), ("lib/[!a].py", "lib/{x}.py"), ("lib/*a*", "lib/*b*"), ("lib/[^a].py", "lib/b.py"),
-                     ("lib/[[:alpha:]].py", "lib/b.py"), ("lib/[[:digit:]].py", "lib/b.py"), ("lib/[a[.-.]]x", "lib/-x")):
-            with self.subTest(a=a, b=b):
+        big = "*a" * 1500                          # more positions than the search looks at
+        for a, b in (("lib/*a*", "lib/*b*"), ("lib/[ab].py", "lib/[cd].py"), ("lib/[a].py", "lib/?.py"), (big + "*b*", big + "*c*")):
+            with self.subTest(a=a[:20], b=b[:20]):
                 self.assertTrue(RP.scopes_overlap(RP.scope_entry(a), RP.scope_entry(b)))
+
+    def test_a_member_whose_glob_takes_the_path_of_an_unordered_node_is_a_finding(self):
+        plan_of = lambda one, two: RP.check_bytes(dump(make(node("a", scope=[one]), node("b", scope=[two]))))
+        for one, two in (("lib/*.py", "lib/sub/a.py"), ("lib/*.py", "lib/sub/*.py")):
+            with self.subTest(one=one, two=two):
+                f = finding(plan_of(one, two), "scope-overlap-unordered")
+                self.assertEqual((f["nodes"], f["patterns"], f["severity"]), (["a", "b"], [one, two], "error"))
+        self.assertTrue(plan_of("lib/*.py", "lib/sub/*.sh")["valid"])
+
+    def test_the_plan_never_calls_two_entries_disjoint_that_the_matcher_lets_meet(self):
+        # every entry of up to three parts against every path of up to six characters: the answer is the matcher's, both ways
+        parts = ("a", "b", "/", "*", "?", "[ab]")
+        entries = ["".join(p) for n in (1, 2, 3) for p in itertools.product(parts, repeat=n)]
+        entries = [e for e in entries if not e.startswith("/") and not e.endswith("/") and "//" not in e]
+        paths = ["".join(p) for n in range(1, 7) for p in itertools.product("ab/", repeat=n)]
+        takes = {e: frozenset(p for p in paths if SM.in_scope(p, [e])) for e in entries}
+        for x, a in enumerate(entries):
+            for b in entries[x:]:
+                self.assertEqual(SM.can_meet(a, b), bool(takes[a] & takes[b]), (a, b))
+                self.assertEqual(SM.can_meet(a, b), SM.can_meet(b, a), (a, b))
 
 
 class Done(unittest.TestCase):

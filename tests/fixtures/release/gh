@@ -21,6 +21,17 @@ repo=$(jq -r '.repo.url | sub("^https://"; "") | sub("[.]git$"; "") | ascii_down
 origin=${PR_TEST_HOST:-$(git -C "$(jq -r .repo.path "$answers")" remote get-url origin)}
 pr=${PR_TEST_FILE:-$T/$QARGI_PROJECT.pr}
 num=${PR_TEST_NUM:-1}
+if [ "$1 $4" = "api graphql" ]; then
+  # GitHub's combined state of one commit. The file pr.combined holds "EXIT RESULT...", one result for each check. Without it one check passed.
+  [ "$#" = 12 ] && [ "$2 $3" = '--hostname github.com' ] && [[ $6 == query=*statusCheckRollup* ]] && [ "$8/${10}" = "owner=$(cut -d/ -f2 <<<"$repo")/name=$(cut -d/ -f3 <<<"$repo")" ] || exit 1
+  read -r rc states < <(cat "$T/pr.combined" 2>/dev/null || echo 0 SUCCESS)
+  if [ -f "$T/pr.combined.next" ]; then mv "$T/pr.combined.next" "$T/pr.combined"; fi   # the answer from the next read on
+  jq -nc --arg oid "${12#oid=}" --arg states "$states" '($states | split(" ")) as $s | {data:{repository:{object:{oid:$oid,statusCheckRollup:{
+    state:(if any($s[]; .=="FAILURE") then "FAILURE" elif any($s[]; .=="IN_PROGRESS") then "PENDING" else "SUCCESS" end),
+    contexts:{totalCount:($s|length), statusContextCountsByState:[{state:"SUCCESS",count:0}],
+      checkRunCountsByState:([{state:"FAILURE",count:0}] + ($s | group_by(.) | map({state:.[0],count:length})))}}}}}}'
+  exit "$rc"
+fi
 if [ "$1" = api ]; then
   [ "$#" = 4 ] && [ "$2 $3" = '--hostname github.com' ] || exit 1
   slug=${repo#github.com/}
@@ -130,6 +141,8 @@ case $4 in
       echo '[{"name":"ci","bucket":"fail"}]'
       exit 1
     fi
+    # PR_TEST_CHECKS is "STATUS TEXT", an answer that holds no check list.
+    if [ -n "${PR_TEST_CHECKS:-}" ]; then echo "${PR_TEST_CHECKS#* }"; exit "${PR_TEST_CHECKS%% *}"; fi
     if [ -e "$T/fail-next" ]; then mv "$T/fail-next" "$T/checks-fail"; fi
     jq -nc --arg repo "$repo" '[{name:"build",bucket:"pass",link:("https://"+$repo+"/actions/runs/81/job/91")}]';;
   *) exit 1;;

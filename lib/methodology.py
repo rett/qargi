@@ -23,7 +23,11 @@ The optional parameter gates is the project's declared gates (lib/gates.py) as o
 may hold, each marker alone on its line: {{#gates}} ... {{/gates}} (the lines between are kept when gates are declared), {{^gates}} ... {{/gates}}
 (kept when none are), and {{#gate}} ... {{/gate}} (repeated for each gate, the feature tier first, in the order declared, with {{gate_id}} (gate1,
 gate2, ...), {{gate_name}}, {{gate_name_quoted}} (a YAML single-quoted scalar: the name in quotes, a quote doubled, no escape, so the CI scan of lib/gates.py reads it), {{gate_tier}}, {{gate_command}} and, for markdown, {{gate_name_code}} and {{gate_command_code}} (the text as an inline code span, in a
-fence of backticks longer than any run in it, so a backtick in a gate cannot end the span) filled in). Without gates the
+fence of backticks longer than any run in it, so a backtick in a gate cannot end the span) filled in). {{gate_names_json}}, anywhere in a
+template, is the names of all the declared gates as one line of JSON (a list of strings, in the order of the loop, ASCII only, so
+a quote, a backslash or a letter outside ASCII is escaped and the line reads back as the same names): it is what the release check of a
+GitHub workflow declares as its required jobs (lib/release_pr.py reads one page of at most RELEASE_JOBS jobs of a run, so more gates than that are refused where this
+placeholder is used). Without gates the
 output is the template's {{^gates}} part, which is what it was before gates existed. A parameter may carry a
 "pattern" (a regular expression the whole value must match). A scaffold entry may say "env": "section" (the file holds the
 Development environment section) or "targets" (the file holds the bootstrap and doctor targets of a task runner): project attach
@@ -37,6 +41,7 @@ import json, os, re, sys, datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402
 import gates as G  # noqa: E402
+import release_pr as RP  # noqa: E402
 
 NAME = re.compile(r"^[a-z][a-z0-9]{0,23}$")
 FLOWS = ("gitflow", "plain")
@@ -44,6 +49,8 @@ FLOW_KEYS = ("feature", "release", "hotfix", "tag")   # the branch patterns a pl
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
 # the placeholders of a template's {{#gate}} loop, filled for each declared gate; they are not parameters
 GATE_VARS = ("gate_id", "gate_name", "gate_name_quoted", "gate_name_code", "gate_tier", "gate_command", "gate_command_code")
+RELEASE_JOBS = RP.JOB_PAGE   # the most jobs of one workflow run that the release check reads (one page)
+GATES_VARS = ("gate_names_json",)   # the placeholder filled from all the declared gates, anywhere in a template; it is no parameter either
 GATES_IF = re.compile(r"^\{\{([#^])gates\}\}\n(.*?)^\{\{/gates\}\}(?:\n|\Z)", re.M | re.S)
 GATE_LOOP = re.compile(r"^\{\{#gate\}\}\n(.*?)^\{\{/gate\}\}(?:\n|\Z)", re.M | re.S)
 
@@ -156,7 +163,7 @@ def problems(name):
             bad.append("%s: scaffold/%s is missing" % (name, src))
             continue
         for ph in set(PLACEHOLDER.findall(open(p, encoding="utf-8").read())):
-            if ph not in params and ph not in GATE_VARS:
+            if ph not in params and ph not in GATE_VARS and ph not in GATES_VARS:
                 bad.append("%s: scaffold/%s uses {{%s}}, which params does not declare" % (name, src, ph))
     if "work" in m:
         wk = m["work"]
@@ -239,7 +246,9 @@ def render(name, given):
         text = open(os.path.join(d, "scaffold", item["src"]), encoding="utf-8").read()
         # the declared gates choose the template's parts first, then the parameters fill in, and the gates' own text goes in last and once
         text = GATES_IF.sub(lambda mo: mo.group(2) if (mo.group(1) == "#") == bool(gates) else "", text)
-        text = PLACEHOLDER.sub(lambda mo: params[mo.group(1)] if mo.group(1) in params else mo.group(0), text)
+        # one pass for the parameters and the list of gate names, so no value is read for a placeholder again
+        names = gate_names_json(gates) if "{{gate_names_json}}" in text else ""
+        text = PLACEHOLDER.sub(lambda mo: params[mo.group(1)] if mo.group(1) in params else names if mo.group(1) == "gate_names_json" else mo.group(0), text)
         text = GATE_LOOP.sub(lambda mo: "".join(gate_text(mo.group(1), i, g) for i, g in enumerate(gates, 1)), text)
         out.append({"dest": item["dest"], "content": text})
     return out
@@ -258,6 +267,15 @@ def declared_gates(value):
     if bad:
         raise SystemExit("qargi: --param gates=...: " + "; ".join(bad))
     return G.select(data or [], list(G.TIERS))
+
+
+def gate_names_json(gates):
+    """The names of the gates, in the order given, as one line of JSON for a template's {{gate_names_json}}: a list of strings, ASCII only
+    (json.dumps escapes a quote, a backslash and any character outside ASCII), so it reads back, by json.loads, as the names themselves, which are
+    the names of the CI jobs (the template names each job after its gate). Exits when there are more gates than a release check reads."""
+    if len(gates) > RELEASE_JOBS:
+        raise SystemExit("qargi: --param gates=...: %d gates; a workflow run of more than %d jobs cannot be read by the release check (one job for each gate)" % (len(gates), RELEASE_JOBS))
+    return json.dumps([g["name"] for g in gates])
 
 
 def code_span(text):

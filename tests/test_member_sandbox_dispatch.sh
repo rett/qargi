@@ -92,7 +92,7 @@ if grep -Fq SANDBOX=strong "$T/o"; then exit 1; fi
 # One per-call probe exercises the namespace helper and then the member view.
 test "$(wc -l < "$T/pass/calls")" = 2
 run=$(sed -n 's/^RUN=//p' "$T/o")
-jq -es 'all(.[]; .in_session_runtime == "claude-code" and (has("runtime") or has("command_request") | not))' "$QARGI_STATE/local-runs.jsonl" >/dev/null
+jq -es 'all(.[]; .in_session_runtime == "claude-code" and .runtime == "claude-code" and (has("model_confirmed") or has("command_request") | not))' "$QARGI_STATE/local-runs.jsonl" >/dev/null
 grep -Fxq "BOX: $DA __box $run <<'QARGI_BOX'" "$run/task.md"
 "$DA" agent for review > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"

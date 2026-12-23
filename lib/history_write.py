@@ -3,7 +3,7 @@
 
   history_write.py suite  --project P --verb V --name N --branch B --head H --tree T --command=C [--env-id=E] --result R --started S --seconds N
                           [--queue-wait-s N] [--load-start X] [--log FILE] [--gates FILE] [--names FILE|-]
-  history_write.py review --project P --run ID --slug S --facts FILE [--base B] [--base-sha H] [--role R] [--class C] [--runtime=R] [--model=M]
+  history_write.py review --project P --run ID --slug S --facts FILE [--base B] [--base-sha H] [--role R] [--class C] [--profile=P] [--runtime=R] [--model=M]
 
 An option whose value may start with a hyphen is written with `=`. The entry is built here (lib/history.py), checked against its registry file and
 appended; the log of a suite run is kept and the logs over the cap are removed. Exit status: 0, or 1 with a line on standard error when nothing could be
@@ -45,6 +45,7 @@ def write_main(argv):
     r.add_argument("--base-sha", default="")
     r.add_argument("--role", default="")
     r.add_argument("--class", dest="cls", default="")
+    r.add_argument("--profile", default="")
     r.add_argument("--runtime", default="")
     r.add_argument("--model", default="")
     a = p.parse_args(argv)

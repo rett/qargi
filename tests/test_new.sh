@@ -27,7 +27,10 @@ out=$($DA project new acme --dir "$D" --param test_command="make check" --deploy
 [ "$(git -C "$D" branch --show-current)" = develop ] && git -C "$D" rev-parse -q --verify master >/dev/null && ok "master and develop exist and work starts on develop" || no "branches: $(git -C "$D" branch -a)"
 [ "$(git -C "$D" log --oneline | wc -l)" = 1 ] && [ -z "$(git -C "$D" status --porcelain)" ] && ok "one first commit and a clean tree" || no "history"
 grep -q 'run: make check' "$D/.github/workflows/test.yml" && grep -qx '0.1.0' "$D/VERSION" && ok "the parameters are filled in" || no "params"
-grep -rqiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' "$D" --exclude-dir=.git && no "the project mentions qargi" || ok "nothing in the project mentions qargi"
+# the one mention: the two lines of the CI workflow that the release check of a GitHub repository reads
+grep -rhiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' "$D" --exclude-dir=.git | grep -vE '^(# qargi-release-checks: \["test"\]|run-name: .*qargi release PR \{0\} into \{1\} at \{2\})' | grep -q . && no "the project mentions qargi" || ok "nothing in the project mentions qargi but the two lines of the release check"
+[ "$(grep -c '^# qargi-release-checks: ' "$D/.github/workflows/test.yml")" = 1 ] && [ "$(grep -c '^run-name: ' "$D/.github/workflows/test.yml")" = 1 ] && grep -qxF "$(python3 -I lib/release_pr.py run-name)" "$D/.github/workflows/test.yml" \
+  && ok "the new project's workflow has the release-checks line and the run-name line that a release on GitHub reads" || no "release lines: $(grep -n 'qargi\|run-name' "$D/.github/workflows/test.yml")"
 [ "$(head -1 "$D/CLAUDE.md")" = "@AGENTS.md" ] && grep -qx '## Development environment' "$D/AGENTS.md" && grep -q '`make bootstrap`' "$D/AGENTS.md" && grep -q '`make -n bootstrap`' "$D/AGENTS.md" \
   && grep -q '`make doctor`' "$D/AGENTS.md" && grep -q '`make check`' "$D/AGENTS.md" && ok "CLAUDE.md imports AGENTS.md, which has the Development environment section with the project's commands" || no "AGENTS.md: $(cat "$D/AGENTS.md")"
 dout=$(make -C "$D" doctor 2>&1); drc=$?
@@ -54,6 +57,7 @@ GJ='[{"name":"lint","command":"make lint","tier":"feature"},{"name":"pack","comm
 out=$($DA project new gw --dir "$T/gw" --url https://github.com/acme/gw --param "gates=$GJ" 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA project new gw --dir "$T/gw" --url https://github.com/acme/gw --param "gates=$GJ" --plan "$tok" --approved go >/dev/null 2>&1 \
   && grep -qx '  gate2:' "$T/gw/.github/workflows/test.yml" \
+  && grep -qx '# qargi-release-checks: \["lint", "pack"\]' "$T/gw/.github/workflows/test.yml" && grep -qxF "$(python3 -I lib/release_pr.py run-name)" "$T/gw/.github/workflows/test.yml" \
   && jq -e --argjson g "$GJ" '.gates == $g' "$T/c/projects/gw.json" >/dev/null && $DA project validate gw >/dev/null 2>&1 \
   && ok "project new --param gates stores the gates in the answers, as the files name them" || no "gates not stored: $(jq -c .gates "$T/c/projects/gw.json" 2>&1)"
 [ -z "$(python3 lib/gates.py scan "$T/c/projects/gw.json" "$T/gw")" ] && ok "the CI scan reads the stored gates and finds every job of the new project matched" || no "scan: $(python3 lib/gates.py scan "$T/c/projects/gw.json" "$T/gw")"

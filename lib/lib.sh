@@ -173,7 +173,7 @@ _US=$'\x1f'
 _REG_SIG=''
 _REG_FIELDS='. as $o | [keys_unsorted[] | select((($o[.] | type) == "string") and ((contains("=") or contains("\t") or startswith("!") or startswith("#")) | not))
     | if ($o[.] | (contains("\\") or contains("\t") or contains("\n") or contains("\r"))) then "!" + . else . + "=" + $o[.] end]
-  + (if has("lifecycle") then ["#lifecycle"] else [] end)
+  + (if has("lifecycle") then ["#lifecycle"] else [] end) + (if has("model_confirmed") then ["#extras"] else [] end)
   + (if ($o.answers | type) == "object" then (($o.answers | tojson) as $a | if ($a | (contains("\\") or contains("\t") or contains("\n") or contains("\r"))) then ["!@answers"] else ["@answers=" + $a] end) else [] end)'
 reg_load() {
   local f=$DA_STATE/local-runs.jsonl r line rr i prog sig=''
@@ -291,6 +291,14 @@ reg_legacy() {
   [ -n "${LRUNS[$rr]+x}" ] || return 1
   _reg_fill "$rr"
   [ -z "${LRF[$rr$_US#lifecycle]+x}" ]
+}
+# reg_extras DIR: 0 when the project of the run had extra runtimes at prepare: prepare writes model_confirmed for those runs only (runtime and model it writes for every run)
+reg_extras() {
+  local rr
+  reg_rp rr "$1" || return 1
+  [ -n "${LRUNS[$rr]+x}" ] || return 1
+  _reg_fill "$rr"
+  [ -n "${LRF[$rr$_US#extras]+x}" ]
 }
 # reg_mark DIR KEY VALUE -> sets KEY to VALUE (a string) in the registry's line for the run DIR, in place, under the registry's lock (the one
 # prepare appends under), mode 600 kept; a run the registry does not name is left alone, and a failure is not the caller's (the mark is a

@@ -3,10 +3,18 @@
 # .github/workflows/release.yml and .github/workflows/owner-trust.yml, each step's own text executed as the runner runs it (bash -eo
 # pipefail) with the values the workflow passes.
 #   signers-check  OWNER_SIGNERS reaches the scripts as data: written to a fresh file under RUNNER_TEMP, never run; missing, empty,
-#                  invalid (grammar, a CR line end) or without a key of the fixed principal: refused, also when nothing is to verify
+#                  invalid (grammar, a CR line end) or without a key of the fixed principal: refused, also when nothing is to verify,
+#                  but for a missing or empty one in a project with no owner key yet
+#   no owner key   both variables blank, no .check-record entry anywhere in the history and no signed release tag: owner-trust passes and
+#                  says that it verified nothing, by the trusted script and, when the trusted revision has none, by the step's own text;
+#                  each case of a set variable, an entry (removed, merged, root, empty, not a directory), a signed release tag and an
+#                  unreadable history is refused by both
 #   tag            verify-owner-tag.sh resolves the tag once and verifies that tag object with the trusted checkout's lib/owner_sig.py
 #                  (a software key, an sk key with touch and PIN; refused: lightweight, unsigned, another key, an sk signature without
 #                  the PIN flag, no such tag); the ids it pins are the original objects even under a replace ref
+#   unsigned tag   in a project with no owner key yet an annotated release tag is accepted unsigned, said plainly, and pinned; refused:
+#                  lightweight, another name, a tag of a tag, any signature block, a .check-record entry in its history, another signed
+#                  release tag, a shallow clone, and an unsigned tag once OWNER_SIGNERS is set
 #   bootstrap      verify-owner-bootstrap.sh finds every commit that establishes .check-record/ (also behind a merge, and again after
 #                  a removal) and verifies exactly it with the trusted reference verifier in policy mode; unsigned, another key or more
 #                  than the trust files: refused; no transition: nothing to verify; the subject's own verifier and replace refs change
@@ -16,7 +24,7 @@
 #                  refuses its bootstrap unless pinned; a pinned one stays valid, also under a replace ref; a second transition by the
 #                  retired key after the pin is refused; a signed transition that is not pinned verifies with a notice naming the id
 #   workflows      permissions (none at the top, read for the verifying jobs, write only for publish), pinned checkouts without
-#                  credentials, no expression in any script text, OWNER_SIGNERS (and in owner-trust OWNER_BOOTSTRAP) through a step's
+#                  credentials, no expression in any script text, OWNER_SIGNERS (and OWNER_BOOTSTRAP) through a step's
 #                  env only, the same jobs on every event,
 #                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh)
 # Offline: the real git, ssh-keygen and python3 (PyYAML for the workflow parts: skipped outside CI without it, a failure in CI).
@@ -170,15 +178,23 @@ vb() {
 }
 vb "$SIGNERS" "$B0"
 [ $rc = 0 ] && grep -q "no bootstrap transition: .check-record/ is not in the history of $B0" "$T/o" && ok "a history without .check-record/ has nothing to verify" || no "none: rc=$rc $(o)"
-vb "<unset>" "$B0"
-[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is missing" "$T/o" && ok "a missing OWNER_SIGNERS is refused also with nothing to verify" || no "none unset: rc=$rc $(o)"
-vb "" "$B0"
-[ $rc = 1 ] && grep -q "signers-check: the variable OWNER_SIGNERS is empty" "$T/o" && ok "an empty OWNER_SIGNERS is refused also with nothing to verify" || no "none empty: rc=$rc $(o)"
+# a trusted checkout of the tests' own, so that a .check-record/ of this repository does not decide these cases
+TR=$T/tr; mkdir -p "$TR"; ln -s "$ROOT/lib" "$ROOT/tests" "$ROOT/.github" "$TR/"
+NOTICE="::notice title=Nothing was verified::OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet. Setting OWNER_SIGNERS ends this state."
+vb "<unset>" "$B0" "$B" "$TR"
+[ $rc = 0 ] && [ "$(sed 1d "$T/o" | grep -c '')" = 2 ] && grep -q "^nothing was verified: .*no .check-record/ in the history of $B0" "$T/o" && grep -qxF "$NOTICE" "$T/o" && ok "a missing OWNER_SIGNERS passes while nothing needs a signature, with a line and a notice that say so" || no "none unset: rc=$rc $(o)"
+vb "" "$B0" "$B" "$TR"
+[ $rc = 0 ] && grep -q "^nothing was verified: " "$T/o" && ok "an empty OWNER_SIGNERS passes too while nothing needs a signature" || no "none empty: rc=$rc $(o)"
 vb "x y z" "$B0"
 [ $rc = 1 ] && grep -q "signers-check: OWNER_SIGNERS is not a valid owner signers file" "$T/o" && ok "an invalid OWNER_SIGNERS is refused also with nothing to verify" || no "none invalid: rc=$rc $(o)"
 
 trust; bcommit owner "the trust set"; B1=$(git -C "$B" rev-parse HEAD)
 echo two >> "$B/README"; git -C "$B" commit -q -am more; B2=$(git -C "$B" rev-parse HEAD)
+for s in "<unset>" ""; do
+  vb "$s" "$B2" "$B" "$TR"
+  [ $rc = 1 ] && grep -q "OWNER_SIGNERS must be set: .check-record/ is in the history of $B2" "$T/o" && grep -q "signers-check: the variable OWNER_SIGNERS is" "$T/o" \
+    && ok "OWNER_SIGNERS '$s' is refused once the history has a transition" || no "transition, signers '$s': rc=$rc $(o)"
+done
 vb "$SIGNERS" "$B2"
 [ $rc = 0 ] && grep -q "^bootstrap transition $B1: bootstrap accepted signer=$P policy=qargi-owner type=ssh-ed25519" "$T/o" \
   && grep -q "owner bootstrap verified: 1 transition(s) in the history of $B2" "$T/o" && grep -q "^trusted verifier: $ROOT at " "$T/o" \
@@ -385,10 +401,10 @@ vs = {s.get("name"): s for s in v["steps"]}
 check(vs["The trusted verifier (master)"]["with"]["ref"] == "refs/heads/master" and vs["The trusted verifier (master)"]["with"]["path"] == "trusted",
       "release.yml: the verifier is master's checkout")
 check(vs["The tag"]["with"]["path"] == "subject" and vs["The tag"]["with"]["fetch-depth"] == 0, "release.yml: the tag is checked out apart, with its history")
-check(vs["The owner signed the tag"].get("id") == "owner" and "--output \"$GITHUB_OUTPUT\"" in vs["The owner signed the tag"]["run"],
+check(vs["The owner's signature on the tag"].get("id") == "owner" and "--output \"$GITHUB_OUTPUT\"" in vs["The owner's signature on the tag"]["run"],
       "release.yml: the verifying step writes the pinned ids")
 check(v["outputs"] == {"tag-object": "${{ steps.owner.outputs.tag-object }}", "commit": "${{ steps.owner.outputs.commit }}"}, "release.yml: verify passes on the pinned ids")
-check([s.get("name") for s in v["steps"]].index("The tag is on master") > [s.get("name") for s in v["steps"]].index("The owner signed the tag")
+check([s.get("name") for s in v["steps"]].index("The tag is on master") > [s.get("name") for s in v["steps"]].index("The owner's signature on the tag")
       and vs["The tag is on master"]["env"] == {"COMMIT": "${{ steps.owner.outputs.commit }}"}, "release.yml: the master check takes the pinned commit")
 check(p["needs"] == "verify" and p["env"] == {"TAG_OBJECT": "${{ needs.verify.outputs.tag-object }}", "COMMIT": "${{ needs.verify.outputs.commit }}"},
       "release.yml: publish waits for verify and takes its pinned ids")
@@ -398,17 +414,25 @@ tok = [(j, s.get("name")) for d in (rel, own) for j, jd in d["jobs"].items() for
 check(tok == [("publish", "Publish")] and "github.token" not in str(p.get("env")), "release.yml: only the Publish step holds the token")
 bh = [s for d in own["jobs"].values() for s in d["steps"] if "OWNER_BOOTSTRAP" in s.get("env", {})]
 check(len(bh) == 1 and bh[0]["env"]["OWNER_BOOTSTRAP"] == "${{ vars.OWNER_BOOTSTRAP }}" and otext.count("vars.OWNER_BOOTSTRAP") == 1
-      and "OWNER_SIGNERS" in bh[0]["env"] and "OWNER_BOOTSTRAP" not in bh[0]["run"] and "OWNER_BOOTSTRAP" not in own.get("env", {})
+      and "OWNER_SIGNERS" in bh[0]["env"] and "OWNER_BOOTSTRAP" not in own.get("env", {})
       and not any("OWNER_BOOTSTRAP" in d.get("env", {}) for d in own["jobs"].values()),
       "owner-trust.yml: OWNER_BOOTSTRAP reaches the verifying step, through its env, and nothing else")
-check("OWNER_BOOTSTRAP" not in rtext, "release.yml does not read OWNER_BOOTSTRAP")
+check(all(re.findall(r"\$\{?%s\b.*" % n, bh[0]["run"]) == [e] for n, e in (
+          ("OWNER_SIGNERS", '${OWNER_SIGNERS:-}${OWNER_BOOTSTRAP:-}" != *[!$\' \\t\\n\']* ]] || refuse "OWNER_SIGNERS or OWNER_BOOTSTRAP is set"'),
+          ("OWNER_BOOTSTRAP", '${OWNER_BOOTSTRAP:-}" != *[!$\' \\t\\n\']* ]] || refuse "OWNER_SIGNERS or OWNER_BOOTSTRAP is set"'))),
+      "owner-trust.yml: the step's own text reads the two variables once, only to see that they are blank")
+check("subject/" not in bh[0]["run"], "owner-trust.yml: the step runs no file of the commit under test")
+rs = [s for d in rel["jobs"].values() for s in d["steps"] if "OWNER_BOOTSTRAP" in s.get("env", {})]
+check([s.get("name") for s in rs] == ["The owner's signature on the tag"] and rs[0]["env"]["OWNER_BOOTSTRAP"] == "${{ vars.OWNER_BOOTSTRAP }}"
+      and rtext.count("vars.OWNER_BOOTSTRAP") == 1 and not any("OWNER_BOOTSTRAP" in d.get("env", {}) for d in (rel, *rel["jobs"].values())),
+      "release.yml: OWNER_BOOTSTRAP reaches the verifying step, through its env, and nothing else")
 ob = {s.get("name"): s for s in own["jobs"]["bootstrap"]["steps"]}
 tr = ob["The trusted revision"]["with"]
 check(tr["path"] == "trusted" and all(w in tr["ref"] for w in ("github.event.pull_request.base.sha", "github.event.before", "'refs/heads/master'")),
       "owner-trust.yml: the trusted revision is the base, the branch before the push, or master")
 su = ob["The commit under test"]["with"]
-check(su["path"] == "subject" and su["fetch-depth"] == 0 and su["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
-      and ob["The owner signed the bootstrap transition"]["env"]["SUBJECT"] == su["ref"], "owner-trust.yml: the commit under test is checked out whole and verified by its id")
+check(su["path"] == "subject" and su["fetch-depth"] == 0 and su["fetch-tags"] is True and su["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+      and ob["The owner signed the bootstrap transition"]["env"]["SUBJECT"] == su["ref"], "owner-trust.yml: the commit under test is checked out whole, with the tags, and verified by its id")
 PY
 cat "$T/o"; grep -q '^FAIL' "$T/o" && fail=1
 grep -c '^ok' "$T/o" | grep -qv '^0$' || no "the workflow checks did not run: $(o)"
@@ -431,7 +455,7 @@ step release.yml verify "The tag looks like a release"
 run_step "$T" TAG="0.1.0; touch $T/pwned5"
 [ $rc = 1 ] && grep -q "not a release tag" "$T/o" && [ ! -e "$T/pwned5" ] && ok "release.yml: a name that is not a release tag stops the run" || no "tag name step: rc=$rc $(o)"
 W=$T/ws; mkdir -p "$W"; ln -s "$ROOT" "$W/trusted"; git clone -q "$R" "$W/subject"
-step release.yml verify "The owner signed the tag"
+step release.yml verify "The owner's signature on the tag"
 : > "$T/ghout"
 run_step "$W" TAG=0.1.0 OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/ghout"
 [ $rc = 0 ] && [ "$(cat "$T/ghout")" = "tag-object=$TO
@@ -487,7 +511,7 @@ rm -f "$T/gh.release"; touch "$T/gh.fail"; pubrun
 [ $rc = 1 ] && grep -q "cannot read tag 0.1.0" "$T/o" && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a tag that cannot be read is not published" || no "unreadable: rc=$rc $(o)"
 rm -f "$T/gh.fail"
 
-# owner-trust.yml: the step runs the trusted revision's script, and fails when that revision has none
+# owner-trust.yml: the step runs the trusted revision's script, and fails when that revision has none and there is something to verify
 W2=$T/ws2; mkdir -p "$W2"; ln -s "$ROOT" "$W2/trusted"; git clone -q "$B" "$W2/subject"
 step owner-trust.yml bootstrap "The owner signed the bootstrap transition"
 run_step "$W2" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
@@ -501,6 +525,109 @@ run_step "$W2" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" OWNER_BOOTSTRAP="" RUNNER_
 W3=$T/ws3; mkdir -p "$W3"; git init -q "$W3/trusted"; git -C "$W3/trusted" commit -q --allow-empty -m old; ln -s "$W2/subject" "$W3/subject"
 run_step "$W3" SUBJECT="$B2" OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt"
 [ $rc = 1 ] && grep -q "has no .github/scripts/verify-owner-bootstrap.sh: the bootstrap transition cannot be verified" "$T/o" && ok "owner-trust.yml: a trusted revision without the verifier fails the step" || no "no trusted script: rc=$rc $(o)"
+
+# --- no owner key yet: the rule as the trusted script applies it (WN) and as the step applies it when the trusted revision has none (WO)
+N=$T/nokey; git init -q -b master "$N"
+nc() { git -C "$N" commit -q --allow-empty -m "$1" && git -C "$N" rev-parse HEAD; }     # nc MESSAGE: commit the index, print the id
+entry() { mkdir -p "$N/.check-record"; echo x > "$N/.check-record/envs"; git -C "$N" add .check-record; }
+unentry() { git -C "$N" rm -q -r --cached .check-record; rm -rf "$N/.check-record"; }
+echo one > "$N/README"; git -C "$N" add README; N0=$(nc zero); N1=$(nc one)
+git -C "$N" tag -a -m "qargi 0.1.0" 0.1.0 "$N0"; git -C "$N" tag 0.1.1 "$N0"
+git -C "$N" -c gpg.format=ssh -c "user.signingkey=$T/keys/stranger" tag -s -m "not a release" note "$N0"
+entry; E_TIP=$(nc add); unentry; E_GONE=$(nc drop)                                                  # at the tip; removed later
+E_MERGE=$(git -C "$N" commit-tree -p "$N1" -p "$E_GONE" -m merge "$N1^{tree}")                      # behind a merge that never shows it
+E_EVIL=$(git -C "$N" commit-tree -p "$N1" -p "$N0" -m evil "$E_TIP^{tree}"); E_EVIL=$(git -C "$N" commit-tree -p "$E_EVIL" -m drop "$N1^{tree}")  # added by a merge itself
+E_ROOT=$(git -C "$N" commit-tree -m root "$E_TIP^{tree}"); E_ROOT=$(git -C "$N" commit-tree -p "$E_ROOT" -m drop "$N1^{tree}")   # in a root commit
+odd() { local t; t=$(printf '%s\t.check-record\n' "$1" | git -C "$N" mktree --missing) && git -C "$N" commit-tree -p "$N1" -m odd "$t"; }
+E_EMPTY=$(odd "040000 tree $(git -C "$N" hash-object -w -t tree /dev/null)"); E_LINK=$(odd "160000 commit $N0"); E_FILE=$(odd "100644 blob $(git -C "$N" rev-parse "$N0:README")")
+git -C "$N" checkout -q -B master "$N1"
+WN=$T/wn WO=$T/wo; mkdir -p "$WN" "$WO"; ln -s "$TR" "$WN/trusted"; ln -s "$W3/trusted" "$WO/trusted"
+# nokey WHY WHAT REPO COMMIT [VAR=VALUE...]: the step on COMMIT of REPO with both trusted revisions; WHY is pass, or the extended regular
+# expression of the reason both refusals give
+nokey() {
+  local why=$1 what=$2 repo=$3 c=$4 w good=1; shift 4
+  for w in "$WN" "$WO"; do
+    ln -sfn "$repo" "$w/subject"
+    run_step "$w" "${NR[@]:1}" SUBJECT="$c" RUNNER_TEMP="$T/rt" "$@"
+    if [ "$why" = pass ]; then
+      [ $rc = 0 ] && [ "$(grep -v '^trusted verifier: ' "$T/o")" = "nothing was verified: OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet (no .check-record/ in the history of $c, no signed release tag)"$'\n'"$NOTICE" ]
+    else
+      [ $rc != 0 ] && ! grep -q "nothing was verified" "$T/o" && grep -Eq "$why" "$T/o" \
+        && { [ "$w" = "$WN" ] || grep -q "has no .github/scripts/verify-owner-bootstrap.sh: the bootstrap transition cannot be verified (" "$T/o"; }
+    fi || { good=0; no "no owner key yet, $what (${w##*/}): rc=$rc $(o)"; }
+  done
+  [ $good = 0 ] || if [ "$why" = pass ]; then ok "no owner key yet: $what: passes and says it verified nothing"; else ok "no owner key yet: $what: refused"; fi
+}
+nokey pass "the variables unset" "$N" "$N1"
+nokey pass "the variables empty or blank" "$N" "$N1" OWNER_SIGNERS="" OWNER_BOOTSTRAP=$' \n\t\n'
+nokey "not a valid owner signers file|OWNER_BOOTSTRAP is set" "an invalid OWNER_SIGNERS" "$N" "$N1" OWNER_SIGNERS=x
+nokey "signers-check: .*OWNER_SIGNERS is missing|OWNER_BOOTSTRAP is set" "a pin without signers" "$N" "$N1" OWNER_BOOTSTRAP="$N0"
+nokey "signers-check: .*OWNER_SIGNERS is missing|OWNER_BOOTSTRAP is set" "an OWNER_BOOTSTRAP that is a lone CR" "$N" "$N1" OWNER_BOOTSTRAP=$'\r'
+for e in "$E_TIP:at the tip" "$E_GONE:removed later" "$E_MERGE:behind a merge that does not show it" "$E_EVIL:added by a merge itself, then removed" \
+         "$E_ROOT:in a root commit" "$E_EMPTY:that is an empty tree" "$E_LINK:that is a gitlink" "$E_FILE:that is a file"; do
+  nokey "[.]check-record/ is in the history" "a .check-record entry ${e#*:}" "$N" "${e%%:*}"
+done
+# a gitlink entry that a .gitmodules of the change marks ignore = all: git reads that file in the work tree of the commit under test
+H=$T/nhidden; git clone -q "$N" "$H"
+git -C "$H" update-index --add --cacheinfo "160000,$N0,.check-record"; git -C "$H" commit -q -m "add the gitlink"
+printf '[submodule "x"]\n\tpath = .check-record\n\turl = ./x\n\tignore = all\n' > "$H/.gitmodules"; git -C "$H" add .gitmodules; git -C "$H" commit -q -m "hide it"
+H_TIP=$(git -C "$H" rev-parse HEAD); git -C "$H" tag -a -m "qargi 0.4.0" 0.4.0
+[ -z "$(git -C "$H" diff-tree --name-only "$H_TIP~2" "$H_TIP" -- .check-record)" ] || no "the .gitmodules does not hide the gitlink from a plain diff-tree"
+nokey "[.]check-record/ is in the history" "a .check-record gitlink hidden by .gitmodules, at the tip" "$H" "$H_TIP"
+git -C "$H" rm -q --cached .check-record; git -C "$H" commit -q -m "remove the gitlink"; H_GONE=$(git -C "$H" rev-parse HEAD); git -C "$H" tag -a -m "qargi 0.4.1" 0.4.1
+nokey "[.]check-record/ is in the history" "a .check-record gitlink hidden by .gitmodules, removed later" "$H" "$H_GONE"
+# a replace ref that shows the commit with the entry as one without it
+NR=(env -u GIT_NO_REPLACE_OBJECTS)
+env -u GIT_NO_REPLACE_OBJECTS git -C "$N" replace -f "$E_TIP" "$N1"
+nokey "[.]check-record/ is in the history" "an entry hidden by a replace ref" "$N" "$E_TIP"
+env -u GIT_NO_REPLACE_OBJECTS git -C "$N" replace -d "$E_TIP" >/dev/null
+NR=(env)
+git clone -q --depth 1 --no-local "$N" "$T/nshallow" 2>/dev/null; nokey "is a shallow clone|is not whole" "a shallow history" "$T/nshallow" "$(git -C "$T/nshallow" rev-parse HEAD)"
+git clone -q "$N" "$T/ngraft"; echo "$N1" > "$T/ngraft/.git/info/grafts"; nokey "has a grafts file" "a grafts file" "$T/ngraft" "$N1"
+git clone -q --no-local "$N" "$T/nbroken"; git -C "$T/nbroken" unpack-objects -q < <(mv "$T/nbroken"/.git/objects/pack/*.pack "$T/n.pack"; rm -f "$T/nbroken"/.git/objects/pack/*; cat "$T/n.pack")
+x=$(git -C "$N" rev-parse "$N0^{tree}"); rm -f "$T/nbroken/.git/objects/${x:0:2}/${x:2}"; nokey "cannot read the history|history under test cannot be read" "a history with a missing tree" "$T/nbroken" "$N1"
+nokey "is not a commit of|history under test cannot be read" "a commit that is not there" "$N" "$ZERO64"
+mkdir "$TR/.check-record" "$W3/trusted/.check-record"; nokey "trusted revision has [.]check-record/" "a trusted revision with .check-record/" "$N" "$N1"; rmdir "$TR/.check-record" "$W3/trusted/.check-record"
+ln -s nowhere "$TR/.check-record"; ln -s nowhere "$W3/trusted/.check-record"; nokey "trusted revision has [.]check-record/" "a trusted revision whose .check-record is a dangling link" "$N" "$N1"
+rm "$TR/.check-record" "$W3/trusted/.check-record"
+git clone -q "$N" "$T/nsigned"; git -C "$T/nsigned" -c gpg.format=ssh -c "user.signingkey=$T/keys/owner" tag -s -m "qargi 0.2.0" 0.2.0 "$N0"
+nokey "a release tag is signed" "a signed release tag" "$T/nsigned" "$N1"
+
+# --- no owner key yet: release.yml's step on the release tags of the same repositories (N: 0.1.0 annotated and unsigned, 0.1.1 lightweight)
+step release.yml verify "The owner's signature on the tag"
+# untag TAG REPO [VAR=VALUE...]: the step on TAG of REPO; rc, output in $T/o, the pins in $T/pins
+untag() {
+  local t=$1 r=$2; shift 2; : > "$T/pins"; ln -sfn "$r" "$WN/subject"
+  run_step "$WN" TAG="$t" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/pins" "$@"
+}
+# untag_no WHY WHAT TAG REPO [VAR=VALUE...]: refused with the reason WHY (a fixed string), nothing pinned
+untag_no() {
+  local why=$1 what=$2; shift 2; untag "$@"
+  [ $rc != 0 ] && grep -qF -- "$why" "$T/o" && ! grep -q UNSIGNED "$T/o" && [ ! -s "$T/pins" ] && ok "release.yml, no owner key yet: $what: refused" || no "unsigned release, $what: rc=$rc $(o) $(cat "$T/pins")"
+}
+NT=$(git -C "$N" rev-parse refs/tags/0.1.0)
+for s in "" $' \n\t'; do
+  untag 0.1.0 "$N" OWNER_SIGNERS="$s"
+  [ $rc = 0 ] && [ "$(cat "$T/o")" = "tag 0.1.0 is UNSIGNED and was not verified: OWNER_SIGNERS is not set and nothing shows an owner key in use (no .check-record/ in its history, no signed release tag); object=$NT commit=$N0"$'\n'"::warning title=Unsigned release tag::Tag 0.1.0 is unsigned and was not verified. OWNER_SIGNERS is not set, and nothing shows an owner key in use." ] \
+    && [ "$(cat "$T/pins")" = "tag-object=$NT
+commit=$N0" ] && ok "release.yml, no owner key yet: an annotated unsigned tag is accepted (OWNER_SIGNERS $(printf %q "$s")), said to be unsigned and not verified, and pinned" || no "unsigned release: rc=$rc $(o) $(cat "$T/pins")"
+done
+untag_no "the tag is not signed" "an unsigned tag with OWNER_SIGNERS set" 0.1.0 "$N" OWNER_SIGNERS="$SIGNERS"
+untag_no "signers-check" "an unsigned tag with an invalid OWNER_SIGNERS" 0.1.0 "$N" OWNER_SIGNERS=x
+untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a pin without signers" 0.1.0 "$N" OWNER_BOOTSTRAP="$N0"
+untag_no "is a commit, not an annotated tag object" "a lightweight tag" 0.1.1 "$N"
+git -C "$N" update-ref refs/tags/0.3.0 "$NT"; untag_no "is not a plain annotated tag named 0.3.0" "a tag object with another name" 0.3.0 "$N"
+git -C "$N" -c advice.nestedTag=false tag -a -m nested 0.3.1 "$NT"; untag_no "is not a plain annotated tag named 0.3.1" "a tag of a tag" 0.3.1 "$N"
+git -C "$N" tag -a -m $'qargi 0.3.2\n\n-----BEGIN OTHER SIGNATURE-----\nx' 0.3.2 "$N0"; untag_no "holds a signature block" "a tag with a signature block of another kind" 0.3.2 "$N"
+git -C "$N" tag -a -m "qargi 0.3.3" 0.3.3 "$E_GONE"; untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $E_GONE" "a .check-record entry in the tag's history, removed later" 0.3.3 "$N"
+untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $H_TIP" "a .check-record gitlink hidden by .gitmodules" 0.4.0 "$H"
+untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $H_GONE" "a .check-record gitlink hidden by .gitmodules, removed later" 0.4.1 "$H"
+untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "an unsigned tag beside a signed release tag" 0.1.0 "$T/nsigned"
+untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "a signed tag" 0.2.0 "$T/nsigned"
+untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a signed tag, OWNER_SIGNERS unset" 0.2.0 "$T/nsigned"
+mkdir "$TR/.check-record"; untag_no "OWNER_SIGNERS must be set: the trusted revision has .check-record/" "a .check-record/ on master" 0.1.0 "$N"; rmdir "$TR/.check-record"
+ln -s nowhere "$TR/.check-record"; untag_no "OWNER_SIGNERS must be set: the trusted revision has .check-record/" "a .check-record on master that is a dangling link" 0.1.0 "$N"; rm "$TR/.check-record"
+git -C "$T/nshallow" tag -a -m "qargi 0.1.0" -f 0.1.0 HEAD >/dev/null; untag_no "is a shallow clone" "a shallow clone" 0.1.0 "$T/nshallow"
 
 rm -rf "$T"
 exit $fail
