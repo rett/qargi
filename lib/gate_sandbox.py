@@ -45,9 +45,9 @@ capability set empty, no_new_privs set, exactly the caller's uid and gid mapped 
 the profile unshares) not the gate's, the network namespace never the gate's and holding only `lo`, up, no nested user namespace possible, `/`
 read-only, a tmpfs at each hidden area (/run and /var/run included), each expose path a read-only mount, no read-write mount but the view's
 writable parts (so every submount of / is read-only too). It then runs the step's shell with
-the allowlisted environment, waits for it, finds whether any process of the namespace remains (its own children, and a scan of /proc), kills
-every process of the namespace, and reports on a private descriptor: one line when contained, one when done. No contained line is
-no-containment; a contained line with no done line (the helper was killed) is error. When the helper exits, bwrap's init exits and the kernel kills
+the allowlisted environment, waits for it and collects each orphan that ends meanwhile, finds whether any process of the namespace remains
+(its own children, and a scan of /proc), kills every process of the namespace, and reports on a private descriptor: one line when contained,
+one when done. No contained line is no-containment; a contained line with no done line (the helper was killed) is error. When the helper exits, bwrap's init exits and the kernel kills
 whatever is left in the namespace. bwrap runs with --die-with-parent, so the sandbox dies with the gate (the signal follows the death of the
 thread that started bwrap: start it from the gate's main thread), and with --new-session, so a step has no controlling terminal to push input
 into. The minimal /dev has no tty and no pts: without devpts bwrap needs no intermediate namespace where the caller is root, and the one user
@@ -768,7 +768,11 @@ if spec["argv"] is not None:
         os.write(2, ("gate: the step's shell cannot be started: %s\n" % (e.strerror or e.__class__.__name__)).encode("ascii", "replace"))
         code = 127 if isinstance(e, FileNotFoundError) else 126
     else:
-        code = p.wait()
+        # An orphan is a child of this process: collect each as it ends, or it stays a zombie for the rest of the step.
+        cpid = 0
+        while cpid != p.pid:
+            cpid, st = os.wait()
+        code = os.waitstatus_to_exitcode(st)
         if code < 0:
             code = 128 - code
 left = []

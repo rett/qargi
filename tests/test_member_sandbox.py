@@ -24,6 +24,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 import member_sandbox as M
+from test_gate_sandbox import ENDED_ORPHAN, MANY_ORPHANS
 
 PROCESS = {"net": "host", "userns": "nested", "dev": "full"}
 PRIVATE = {"net": "private", "userns": "disabled", "dev": "minimal"}
@@ -2516,6 +2517,14 @@ assert sys.stdin.read() == "prompt"
         self.assertEqual(M.run(self.row, 'exec 9>"$OUT/lock"; flock 9 || exit 1; sleep 120 &'), 0)
         with (self.out / "lock").open() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_orphans_are_collected_while_the_call_runs(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS), ("process", PRIVATE)):
+            self.require_box(shape)
+            for script, code in ((ENDED_ORPHAN, 0), (MANY_ORPHANS + "exit 7", 7), (MANY_ORPHANS + "kill -KILL $$", 137),
+                                 (MANY_ORPHANS + "kill -TERM $$", 143)):
+                with self.subTest(shape=shape, modes=modes, script=script):
+                    self.assertEqual(M.run(self.row, ["/bin/bash", "-c", script] if modes else script, shape, modes), code)
 
     def test_per_call_refuses_a_terminal_on_standard_output(self):
         # bwrap --dev would bind that terminal at /dev/console. The launcher names the cause, and the helper refuses the mount without it.
