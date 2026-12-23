@@ -80,6 +80,25 @@ grep -q '^OK (skipped=2)$' <<<"$out" && ! grep -qF 'skipped=2' "$rep" && ok "the
 : > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_[bz]\.'); rc=$?
 [ "$rc" = 1 ] && [ "$(cat "$rep")" = "sh tests/test_z.sh${TAB}skip: before it failed"$'\n'end ] && ok "a failed run, and a serial step, are reported the same way" || no "failed run (rc=$rc): $(cat "$rep") / $out"
 
+# the conformance runners print a count of their own: it names no case and changes with the number of cases, so it is no line, and the cases it counts are
+cat > "$S/tests/test_b.sh" <<'EOF'
+#!/bin/sh
+echo "skip T24: caller is not root"
+echo "# 25 ok, 1 skipped, 0 not ok"
+echo "# sandbox skips (2): Z01 T07"
+echo "skip [-] the adapter cases 1 to 10: codex has no adapter"
+echo "conformance: codex: 1 ok, 4 FAIL, 1 skip"
+echo "ok   conformance: a line that says 1 skip and more"
+EOF
+: > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_b\.')
+cat > "$T/want.b" <<EOF
+sh tests/test_b.sh${TAB}skip T24: caller is not root
+sh tests/test_b.sh${TAB}skip [-] the adapter cases 1 to 10: codex has no adapter
+sh tests/test_b.sh${TAB}ok   conformance: a line that says 1 skip and more
+end
+EOF
+cmp -s "$rep" "$T/want.b" && grep -q '^conformance: codex: 1 ok, 4 FAIL, 1 skip$' <<<"$out" && ok "the counts of the conformance runners are in the log and are no lines of the report; the cases they skip are" || no "conformance counts: $(cat "$rep") / $out"
+
 # a path below the directory of the run is another one in every run: two runs of the same case give the same line
 cat > "$S/tests/test_b.sh" <<'EOF'
 #!/bin/sh

@@ -364,15 +364,18 @@ keep_log() {   # keep_log K: copies the log of a failed step where it stays afte
 }
 # merge_skips K: the skips of a finished step go to the report of the run: the step's own report (unittest's skips), then the lines of its log that hold the
 # word skip. The count unittest prints, `OK (skipped=N)`, is left out when the N cases are in the step's own report: it names no case, and a host that
-# skips fewer cases would print a line that no other run has. For the same reason a path below the run's own directory, whose name is new in every run, is
-# written as TMP. Control characters are dropped, so that a line stays one line.
+# skips fewer cases would print a line that no other run has. The counts of the conformance runners (SKIP_COUNTS), which print a line of its own for every
+# case they skip, stay out for the same reason, and so does the name of the run's own directory, new in every run: a path below it is written as TMP. Control
+# characters are dropped, so that a line stays one line.
+# SKIP_COUNTS: `# 25 ok, 1 skipped, 0 not ok` and `# sandbox skips (1): Z01` (tests/conformance/check-record/run.sh), `conformance: codex: 5 ok, 0 FAIL, 2 skip` (lib/conformance/run.sh)
+SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
 skips_cut=0
 merge_skips() {
   [ -n "$SKIPS" ] || return 0
   local own=$WORK/out/$1.skips n
   n=$(wc -l < "$own") && {
     cat "$own"
-    LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)"
+    LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)|$SKIP_COUNTS"
   } | LC_ALL=C tr -d '\000-\010\013-\037\177' | STEP=${s_cmd[${it_step[$1]}]} DIR=$WORK awk '{
     line = ""
     while ((at = index($0, ENVIRON["DIR"])) > 0) {
