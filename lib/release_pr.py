@@ -18,7 +18,8 @@ RUN_NAME = ("${{ github.event_name == 'pull_request' && format('" + TITLE + "', 
 
 PR_ROWS = 100    # pr_find asks for one more, so a longer list shows as such
 RUN_PAGE = 100   # the longest page of runs GitHub gives
-RUN_PAGES = 10   # GitHub serves at most 1000 runs of a filtered list
+RUN_PAGES = 10
+JOB_PAGE = 100   # the jobs of a run are read in one page of this length, so a run of more jobs cannot be proven   # GitHub serves at most 1000 runs of a filtered list
 
 
 def repository(url):
@@ -215,7 +216,7 @@ def checks(rows, rc):
 
 def page(doc, key):
     rows = doc[key]
-    if (not isinstance(rows, list) or not 1 <= len(rows) <= 100 or type(doc["total_count"]) is not int
+    if (not isinstance(rows, list) or not 1 <= len(rows) <= JOB_PAGE or type(doc["total_count"]) is not int
             or len(rows) != doc["total_count"] or not all(isinstance(row, dict) for row in rows)):
         raise ValueError("incomplete response")
     return rows
