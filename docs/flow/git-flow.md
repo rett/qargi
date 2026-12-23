@@ -177,8 +177,9 @@ refusal changes nothing.
    the same head is never carried. A feature head with a replace ref is refused (`finish-head-replaced`, exit 1), and whether the feature
    holds develop is read with replace objects off. `feature finish` refuses a merge whose tree (read with replace objects off) is not
    the tree the whole-suite run tested: the tree of the feature head and the tree the record holds must agree (`finish-tree-unverified`,
-   exit 1, before any ref moves). A record with no tree was written before records held one, and is held to its head alone; a new
-   `feature verify` never writes one, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
+   exit 1, before any ref moves). A record with no tree was written before records held one; it shows no tree the suite ran on, so it
+   is refused too (`finish-suite-unproven`): run `qargi feature verify NAME` again. A new `feature verify` never writes such a
+   record, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
    by the same command, which runs these gates again, whatever steps the finish had done, before any step that is left (develop moving,
    its record, the deletion of the branch here and on origin). Origin's develop is asked with `git ls-remote` and never fetched, so no ref
    changes before the token and the gates. `--expect-tree TREE` on `feature merge` and `feature finish` (the full id, 40 or 64 hex
