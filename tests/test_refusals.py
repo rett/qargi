@@ -198,6 +198,38 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual([c for c, e in codes.items() if e["class"] == "seat-push"], ["push-remote-unreachable"])
         self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
 
+    def test_the_two_release_pr_codes_refuse_a_phase_outside_their_lists(self):
+        """The catalogue lists the phases of release-pr-identity and release-pr-checks as enums; a phase outside the list is a defect of the caller
+        (renderer and command line), never a refusal that names a phase no verb has. The state of the checks is a label, a form and no list."""
+        codes = real()["codes"]
+        listed = {"release-pr-identity": ["before-push", "after-push", "plan", "apply", "resume", "final"],
+                  "release-pr-checks": ["plan", "apply", "resume", "final"]}
+        for code, phases in listed.items():
+            fields = codes[code]["fields"]
+            self.assertEqual((fields["verb"], fields["phase"]), ("verb", "enum:" + ",".join(phases)))
+            outside = [p for p in ("before-push", "after-push", "plan", "apply", "resume", "final") if p not in phases]
+            outside += ["later", "Final", "", "final,plan", "plan\n", " plan"]
+            for phase in phases:
+                with self.subTest(code=code, phase=phase):
+                    text, rc = R.render(real(), code, [("verb", "release finish"), ("phase", phase)], project="acme")
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(json.loads(text.split("\n")[0].split(" ", 1)[1])["detail"], "phase=" + phase)
+            for phase in outside:
+                with self.subTest(code=code, outside=phase), self.assertRaises(R.Defect):
+                    R.render(real(), code, [("verb", "release finish"), ("phase", phase)])
+                r = subprocess.run(PY + [os.path.join(LIB, "refusal.py"), "refuse", code, "phase=" + phase], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   universal_newlines=True)
+                self.assertEqual((r.returncode, r.stdout), (70, ""), r.stderr)
+                self.assertTrue(r.stderr.startswith("qargi: defect: "), r.stderr)
+        self.assertEqual(codes["release-pr-checks"]["fields"]["checks"], "label", "the state of the checks is no list: only its form is checked")
+        for state in ("failing", "pending", "unverified", "unchecked"):
+            text, rc = R.render(real(), "release-pr-checks", [("verb", "release finish"), ("phase", "final"), ("checks", state)])
+            self.assertEqual(rc, 1)
+            self.assertIn("(" + state + ")", text)
+        for state in ("Failing", "", "not a label", "failing,pending"):
+            with self.subTest(checks=state), self.assertRaises(R.Defect):
+                R.render(real(), "release-pr-checks", [("verb", "release finish"), ("phase", "final"), ("checks", state)])
+
     def test_runtime_lookup_exits_3(self):
         codes = real()["codes"]
         self.assertEqual(R.CLASS_EXITS["runtime-lookup"], 3)
