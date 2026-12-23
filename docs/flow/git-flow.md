@@ -201,7 +201,9 @@ refusal changes nothing.
    warns that it can push only the branch. Applying that plan while lookup still fails runs the usual push gates,
    pushes the branch, then exits with a failure because the pull request could not be verified. A successful lookup
    requires a new plan. A cut never authorizes a branch-only push. Use the push's own plan and approval
-   when lookup is unavailable or the forge is unsupported. Push checks the approved addresses again after
+   when lookup is unavailable or the forge is unsupported. For a repository outside GitHub.com the plan
+   of the cut and its next steps say so. Open the pull request yourself after that push. The cut then goes
+   on to `release finish VERSION --ignore-checks "WORDS" --plan TOKEN`, with the cut's token. Push checks the approved addresses again after
    the last lookup. Ambiguous or conflicting identities stop the push before it moves the branch.
    `qargi release finish VERSION`
    merges the release branch into master (`--no-ff`) and tags that merge commit, then merges the tagged master commit into develop

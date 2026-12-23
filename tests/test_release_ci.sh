@@ -346,6 +346,12 @@ setans '.repo.url="https://example.net/acme/relci.git"'
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" 2>&1); rc=$?; t=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t" ] && grep -q "no pull request adapter" <<<"$out" && ! grep -Eq 'pr (list|checks|create)' "$T/gh.log" \
   && ! grep -q '^api ' "$T/gh.log" && ok "another forge gets no GitHub checks and can plan a scoped override" || no "other forge: rc=$rc $out"
+new=$(git -C "$R" commit-tree -p release/0.2.0 -m forge 'release/0.2.0^{tree}') && was=$(git -C "$R" rev-parse release/0.2.0) && git -C "$WTP" merge -q --ff-only "$new" || no "a commit for the push to another forge"
+: > "$T/gh.log"
+out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out"); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$T/origin.git" rev-parse release/0.2.0)" = "$new" ] && [ ! -s "$T/gh.log" ] && grep -q "open the pull request into master yourself" <<<"$out" \
+  && grep -Fq 'qargi release finish 0.2.0 --ignore-checks "WORDS"' <<<"$out" && ok "a push to another forge moves the branch, asks nothing of GitHub and names the next steps" || no "push to another forge: rc=$rc $out"
+git -C "$WTP" reset -q --hard "$was" && git -C "$T/origin.git" update-ref refs/heads/release/0.2.0 "$was" && git -C "$R" fetch -q origin || no "undo the push to another forge"
 setans '.repo.url="https://example.net/acme/other.git"'
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \

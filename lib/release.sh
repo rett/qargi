@@ -2144,6 +2144,8 @@ cut_sent() {
   json_update "$CUTREC" '.sent = {head: $h, at: $t}' --arg h "$1" --arg t "$(now)" \
     || echo "note: could not record the pushed head in the cut record $CUTREC" >&2
 }
+# cut_forge: the cut pushes to a repository without a pull request adapter, so cut_why never lets it stand in for the push
+cut_forge() { [[ $(cut_get '.pr_target // empty') == unsupported-* ]]; }
 # cut_next: the next step of the recorded cut, as a command
 cut_next() {
   local n tk kind current=''
@@ -2178,12 +2180,19 @@ cut_next() {
     fi
     # A push under its own plan updates the scope but leaves the cut's target fixed.
     if jq -e '.done.push != null' "$CUTREC" >/dev/null &&
-       { [ "${PR_STATE:-}" != found ] || [ "${PRC_STATE:-}" = invalid ] ||
+       { { [ "${PR_STATE:-}" != found ] && [ "${PR_STATE:-}" != unsupported ]; } || [ "${PRC_STATE:-}" = invalid ] ||
          [ -z "$PR_TARGET" ] || [ "$PR_TARGET" != "$(cut_get '.pr_target // empty')" ] ||
          [ -z "$PR_SCOPE" ] || [ "$PR_SCOPE" != "$(cut_get '.done.push.pr_scope // empty')" ]; }; then
       echo "warning: cannot confirm the pull request recorded by the cut. Review a separate finish plan."
       return 0
     fi
+    if cut_forge; then
+      echo "next in the cut $tk, once the review and the checks on your forge are done: qargi release finish $VER${HOTFIX:+ --hotfix} --ignore-checks \"WORDS\" --plan $tk (WORDS are your own, on the review and the checks: qargi cannot read them there)"
+      return 0
+    fi
+  fi
+  if [ "$n" = push ] && cut_forge; then
+    echo "next: qargi release push $VER${HOTFIX:+ --hotfix} (with its own plan and approval: the repository is not on GitHub.com, so the token of the cut $tk does not cover the push). Then open the pull request into master yourself"; return 0
   fi
   if [ "$n" = site ] && [ "$(cut_get '.site_push // false')" != true ]; then
     echo "next: qargi release site $VER (with its own plan: the cut $tk was approved without the push of the site branch, so its token does not cover it)"; return 0
@@ -2240,7 +2249,9 @@ fix_record() {
   fix_scan "$anchor" "$h"
   if [ "${#FIX_OUT[@]}" = 0 ]; then
     cut_done fix "$h"
-    echo "inside the cut: ${#FIX_COMMITS[@]} commit$([ "${#FIX_COMMITS[@]}" = 1 ] || echo s) since ${anchor:0:7} change only the paths the cut's plan named: push goes on under its approval (qargi release push $VER${HOTFIX:+ --hotfix} --plan $(cut_get .token))"
+    echo "inside the cut: ${#FIX_COMMITS[@]} commit$([ "${#FIX_COMMITS[@]}" = 1 ] || echo s) since ${anchor:0:7} change only the paths the cut's plan named: $(
+      if cut_forge; then echo "the repository is not on GitHub.com, so push takes its own plan (qargi release push $VER${HOTFIX:+ --hotfix})"
+      else echo "push goes on under its approval (qargi release push $VER${HOTFIX:+ --hotfix} --plan $(cut_get .token))"; fi)"
   else
     echo "outside the cut: push will take its own plan (the cut records nothing of these commits; $(IFS=' '; echo "${FIX_OUT[*]}") change a path the cut's plan did not name)"
     notice cut-fix-outside verb="release fix" commits="$(IFS=,; echo "${FIX_OUT[*]}")"
@@ -2256,7 +2267,8 @@ push_since_cut() {
   if [ -z "$FIX_ON" ]; then echo "warning: $BR is at ${h:0:7}, which does not follow ${anchor:0:7}, where the cut $(cut_get .token) left it, on the branch's own line: it was reset or rewritten, so the cut does not cover this push"; return 0; fi
   echo "commits on $BR since the cut $(cut_get .token) last stood at ${anchor:0:7}: ${#FIX_COMMITS[@]}"
   for c in "${FIX_COMMITS[@]}"; do echo "  $(g log -1 --format='%h %s' "$c")"; done | head -n 30
-  if [ "${#FIX_OUT[@]}" = 0 ]; then echo "  all of them change only the paths the cut's plan named: the push goes on under the cut's approval (--plan $(cut_get .token)); this plan covers them too"
+  if [ "${#FIX_OUT[@]}" = 0 ] && cut_forge; then echo "  all of them change only the paths the cut's plan named, but the repository is not on GitHub.com: the cut does not cover this push, which takes this plan and the owner's own approval"
+  elif [ "${#FIX_OUT[@]}" = 0 ]; then echo "  all of them change only the paths the cut's plan named: the push goes on under the cut's approval (--plan $(cut_get .token)); this plan covers them too"
   else echo "  outside the cut's paths: ${FIX_OUT[*]}: the cut does not cover this push; this plan lists every commit above and takes the owner's own approval"; fi
 }
 cut_load
@@ -2954,7 +2966,11 @@ case $verb in
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import jsonplan; print(jsonplan.plan_text(sys.stdin.read(), sys.argv[2]))' \
       "$(dirname "$(readlink -f "$0")")" "$stok" <<<"$sout" | sed 's/^/     /'
     n=2
-    if [ -n "$haspush" ]; then
+    if [ -n "$haspush" ] && [[ $PR_REPO == unsupported-* ]]; then
+      echo "$n. push: push $BR to origin (a branch that shares no history with master is joined first). The repository is not on GitHub.com, so qargi opens and checks no pull request, and this approval does not cover the push: it takes its own plan and approval (qargi release push $VER${HOTFIX:+ --hotfix}). Then open the pull request into master yourself. The cut goes on from there: qargi release finish $VER${HOTFIX:+ --hotfix} --ignore-checks \"WORDS\" --plan TOKEN, with the cut's token and your own words on the review and the checks, which qargi cannot read"
+      echo "   pull request target: $PR_TARGET (the push records the head for finish)"
+      echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
+    elif [ -n "$haspush" ]; then
       echo "$n. push: push $BR to origin and open the pull request into master, so CI runs on the commit that will be released (a branch that shares no history with master is joined first). The cut covers the branch as start leaves it, and a fix that changes only these paths goes on under this approval: $fixl (docs/ and the manual pages are outside: a manual page is generated from the code). A commit that changes any other path is pushed with the push's own plan (release fix VER --push), shown and approved on its own, and the cut goes on from there. qargi release fix $VER --record journals the commits and says which of the two applies."
       echo "   pull request target: $PR_TARGET (the push records the open pull request number and head for finish). A branch-only push needs its own approval."
       echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
@@ -3250,7 +3266,8 @@ case $verb in
     audit_log "release:push" "$PROJ $BR"
     pr_after_push "$old_num" "$RTIP"
     cut_done push "$h" "" "$([ -n "$CUT" ] || echo "$tok")"   # a push under its own plan records its token (own_plan) and re-anchors the cut: a later fix is counted from this head
-    echo "when its checks pass: qargi release finish $VER${HOTFIX:+ --hotfix}"
+    if [ "$PR_STATE" = unsupported ]; then echo "when the review and the checks on your forge are done: qargi release finish $VER${HOTFIX:+ --hotfix} --ignore-checks \"WORDS\" (your own words: qargi cannot read the checks there)"
+    else echo "when its checks pass: qargi release finish $VER${HOTFIX:+ --hotfix}"; fi
     cut_next;;
   finish)
     # a lock file of the tag (one a finish killed while it held the tag left, say) is named before anything is read or dropped: the drop of a stale record deletes the tag

@@ -252,6 +252,39 @@ h4=$(lagfix fourth); git -C "$w" push -q origin release/0.2.0; lagpush
 [ "$rc" = 1 ] && [ "$h3" != "$h4" ] && [ "$(lagget .sent.head)" = "$h3" ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(lagget .done.push.head)" = "$h2" ] \
   && ok "a head on origin that this cut did not push is refused, though it pushed the one before" || no "foreign head: rc=$rc $out"
 
+# a project on another forge: the cut's approval does not cover the push there, so the plan and every next step name a command that works, and the cut goes on from
+# the push's own plan to a finish with the owner's words on the checks
+mk forge with-origin
+jq '.repo.url="https://forge.example.net/acme/x"' "$T/c/projects/forge.json" > "$T/ans" && mv "$T/ans" "$T/c/projects/forge.json"
+fgdone() { jq -r '.done | keys | join(",")' "$T/s/release/forge-0.2.0.cut.json"; }
+touch "$T/gh.log"; calls=$(wc -l < "$T/gh.log")
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out")
+grep '^2\. push: ' <<<"$out" | grep -q "takes its own plan and approval (qargi release push 0.2.0).*open the pull request.*yourself" && ! grep '^2\. push: ' <<<"$out" | grep -q "goes on under this approval" \
+  && grep -Fq 'qargi release finish 0.2.0 --ignore-checks "WORDS" --plan TOKEN' <<<"$out" && ok "another forge: the plan of the cut says that the push takes its own plan, and how finish goes on" || no "forge plan: $out"
+$REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1
+out=$($REL start 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "^next: qargi release push 0.2.0 (with its own plan" <<<"$out" && ! grep -q "release push 0.2.0 --plan $ct" <<<"$out" && ok "another forge: start names the push without the cut's token" || no "forge start: rc=$rc $out"
+out=$($REL push 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"cut-not-covering","exit":1,"verb":"release push",.*"detail":"step=push"' <<<"$out" && [ -z "$(git -C "$R" ls-remote origin refs/heads/release/0.2.0)" ] && [ "$(fgdone)" = start ] \
+  && ok "another forge: the cut's token does not push" || no "forge push under the cut: rc=$rc $out"
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); echo "- inside" >> "$w/CHANGELOG.md"; git -C "$w" commit -q -a -m "inside the cut"
+out=$($REL push 0.2.0 2>&1); grep -q "change only the paths the cut's plan named, but" <<<"$out" && ! grep -q "goes on under the cut's approval" <<<"$out" \
+  && ok "another forge: the plan of the push does not send a fix to the cut's token" || no "forge push plan with a fix: $out"
+out=$($REL fix 0.2.0 --record 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "^inside the cut: .*push takes its own plan (qargi release push 0.2.0)" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "another forge: a recorded fix names the push's own plan too" || no "forge fix --record: rc=$rc $out"
+t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved "push it" 2>&1); rc=$?
+next="qargi release finish 0.2.0 --ignore-checks \"WORDS\" --plan $ct"
+[ "$rc" = 0 ] && [ "$(git -C "$O" rev-parse refs/heads/release/0.2.0)" = "$(git -C "$R" rev-parse release/0.2.0)" ] && grep -q "open the pull request into master yourself" <<<"$out" && grep -Fq "$next" <<<"$out" && [ "$(fgdone)" = fix,push,start ] \
+  && ok "another forge: the push's own plan pushes the branch and names the finish that can work" || no "forge own push: rc=$rc $out"
+out=$($REL status 0.2.0 2>&1); grep -Fq "$next" <<<"$out" && ! grep -q "cannot confirm the pull request" <<<"$out" && ok "another forge: status names the same finish" || no "forge status: $out"
+m0=$(git -C "$O" rev-parse master)
+out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-checks".*"detail":"phase=apply checks=unsupported"' <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "another forge: finish without words on the checks is refused" || no "forge finish without words: rc=$rc $out"
+out=$($REL finish 0.2.0 --ignore-checks "reviewed on the forge" --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(git -C "$O" rev-parse -q --verify refs/tags/0.2.0)" ] && [ "$(fgdone)" = finish,fix,push,start ] && grep '"verb":"release:finish"' "$T/s/audit.log" | tail -1 | grep -q "reviewed on the forge" \
+  && [ "$(wc -l < "$T/gh.log")" = "$calls" ] && ok "another forge: the command the cut named finishes the release, and GitHub was never asked" || no "forge finish: rc=$rc $out"
+
 # --- the approval of the cut is bound to the lead that recorded it (the marshal's identity: QARGI_LEAD, else user@host). Another lead is refused every
 # step under it, before anything moves, and is told the remedy; a step by its own plan and approval is not bound. Defence in depth only: QARGI_LEAD is
 # not authenticated.
