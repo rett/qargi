@@ -12,6 +12,9 @@ T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+# the checks run from the scratch directory, not the checkout: a checkout inside a run directory (the clone of a member) makes every check here a member's,
+# whose review check leaves no history entry (marshal_refs.in_member_run reads the current directory)
+cd "$T" || exit 1
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
 # Prepare probes the sandbox even though these runs only exercise reporting and the guard.

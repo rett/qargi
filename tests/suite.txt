@@ -373,6 +373,8 @@ fast | par | 300 | 4 | bash tests/test_readonly_init.sh | lib/lib.sh
 fast | par | 300 | 1 | python3 tests/test_seat_contract.py | docs/reference/lead-seat.md tests/test_seat_contract.py
 # Refusal catalogue: 55 tests measured 5.0s in a member run (not the reference machine); recorded 5s, budget ceil(5 * 1.10) = 6s.
 fast | par | 300 | 6 | python3 tests/test_refusals.py | lib/refusals.json lib/refusal.py lib/*.sh docs/reference/refusals.md docs/reference/lead-seat.md tests/refusal-sites.txt
+# The GitHub evidence adapter of the release verbs (lib/release_pr.py) as a unit: repository() and the verdict of checks(): 11 tests measured 0.45s, 0.56s in a member run (not the reference machine); recorded 1s, budget 1s (the least a step has).
+fast | par | 300 | 1 | python3 tests/test_release_pr.py | lib/release_pr.py lib/release_evidence.py tests/test_release_pr.py
 # The JSON kinds (lib/kinds, tests/fixtures/json), measured by a member on this host (not the reference machine): the validator 2.0s, the static lint 0.3s and its self-test 5.0s, the help verb 2.7s; budgets ceil(2.0 * 1.10) = 3s, 1s, ceil(5.0 * 1.10) = 6s and ceil(2.7 * 1.10) = 3s.
 fast | par | 300 | 3 | python3 tests/test_jsonkind.py | lib/jsonkind.py lib/kinds/*
 # The draft kinds qargi-paths (a full example document, the rules a validator cannot say, each field rule broken once) and qargi-lead-state (an example

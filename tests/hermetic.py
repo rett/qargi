@@ -92,10 +92,12 @@ if __name__ == "__main__":
     native_stop(sys.argv[2])
     raise SystemExit(0)
 
-for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_"))]:
+for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TEST_"))]:
     del os.environ[_k]
-# the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one
-for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX"):
+# the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one;
+# and the variables the release tests' stubs read (tests/fixtures/release/gh, tests/test_release_tag_sign.sh), as in tests/hermetic.sh
+for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
+           "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE"):
     os.environ.pop(_k, None)
 # A TMPDIR that is gone (removed under the test) is not replaced by another directory: tempfile would quietly fall back to /tmp,
 # outside the temporary root the caller gave the test. The test does not run (the same rule as tests/hermetic.sh).

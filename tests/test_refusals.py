@@ -198,6 +198,38 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual([c for c, e in codes.items() if e["class"] == "seat-push"], ["push-remote-unreachable"])
         self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
 
+    def test_the_two_release_pr_codes_refuse_a_phase_outside_their_lists(self):
+        """The catalogue lists the phases of release-pr-identity and release-pr-checks as enums; a phase outside the list is a defect of the caller
+        (renderer and command line), never a refusal that names a phase no verb has. The state of the checks is a label, a form and no list."""
+        codes = real()["codes"]
+        listed = {"release-pr-identity": ["before-push", "after-push", "plan", "apply", "resume", "final"],
+                  "release-pr-checks": ["plan", "apply", "resume", "final"]}
+        for code, phases in listed.items():
+            fields = codes[code]["fields"]
+            self.assertEqual((fields["verb"], fields["phase"]), ("verb", "enum:" + ",".join(phases)))
+            outside = [p for p in ("before-push", "after-push", "plan", "apply", "resume", "final") if p not in phases]
+            outside += ["later", "Final", "", "final,plan", "plan\n", " plan"]
+            for phase in phases:
+                with self.subTest(code=code, phase=phase):
+                    text, rc = R.render(real(), code, [("verb", "release finish"), ("phase", phase)], project="acme")
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(json.loads(text.split("\n")[0].split(" ", 1)[1])["detail"], "phase=" + phase)
+            for phase in outside:
+                with self.subTest(code=code, outside=phase), self.assertRaises(R.Defect):
+                    R.render(real(), code, [("verb", "release finish"), ("phase", phase)])
+                r = subprocess.run(PY + [os.path.join(LIB, "refusal.py"), "refuse", code, "phase=" + phase], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   universal_newlines=True)
+                self.assertEqual((r.returncode, r.stdout), (70, ""), r.stderr)
+                self.assertTrue(r.stderr.startswith("qargi: defect: "), r.stderr)
+        self.assertEqual(codes["release-pr-checks"]["fields"]["checks"], "label", "the state of the checks is no list: only its form is checked")
+        for state in ("failing", "pending", "unverified", "unchecked"):
+            text, rc = R.render(real(), "release-pr-checks", [("verb", "release finish"), ("phase", "final"), ("checks", state)])
+            self.assertEqual(rc, 1)
+            self.assertIn("(" + state + ")", text)
+        for state in ("Failing", "", "not a label", "failing,pending"):
+            with self.subTest(checks=state), self.assertRaises(R.Defect):
+                R.render(real(), "release-pr-checks", [("verb", "release finish"), ("phase", "final"), ("checks", state)])
+
     def test_runtime_lookup_exits_3(self):
         codes = real()["codes"]
         self.assertEqual(R.CLASS_EXITS["runtime-lookup"], 3)
@@ -441,10 +473,12 @@ class Rendering(unittest.TestCase):
 
 
 def sh(script, **env):
-    """Runs a bash script that has sourced lib/lib.sh, in the scratch home of the test; (status, standard output, standard error)."""
+    """Runs a bash script that has sourced lib/lib.sh, in the scratch home of the test and from the scratch temporary directory (never the
+    checkout, which may lie inside a member's run directory: a plan record is refused there, member-lead-verb); (status, standard output,
+    standard error)."""
     e = dict(os.environ, **env)
     r = subprocess.run(["bash", "-c", 'set -u; . "$1/lib.sh"; shift; ' + script, "bash", LIB], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       universal_newlines=True, env=e)
+                       universal_newlines=True, env=e, cwd=tempfile.gettempdir())
     return r.returncode, r.stdout, r.stderr
 
 
@@ -762,6 +796,75 @@ class TheShellHelpers(unittest.TestCase):
         self.assertIn("lookup failed", err)
         self.assertIn("nothing was pushed", err)
         self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_a_failed_second_lookup_after_the_push_is_a_plain_error_that_says_what_was_pushed(self):
+        # pr_after_push looks the pull request up again once the branch is on origin. A lookup that fails then is no refusal of the catalogue
+        # (no contract line, exit 1): the push happened, and the line says so and what to do about the pull request.
+        script = '''
+            verb=push VER=1.0.0 HOTFIX='' CUT='' GH=${GHPATH:-true} PR_STATE=nopr PR_TARGET="$PR_REPO $PR_BASE $BR"
+            pr_target() { :; }
+            ghq() { printf '%s' "$ROWS"; return "$STATUS"; }
+            pr_after_push ""
+        '''
+        for name, ghpath, rows, status, want in (
+                ("the lookup fails and says nothing", "", "", 1,
+                 "pushed release/1.0.0, but pull request lookup failed: no pull request was verified; check it and plan the push again"),
+                ("the lookup fails after part of an answer", "", "[", 1,
+                 "pushed release/1.0.0, but partial pull request response: no pull request was verified"),
+                ("gh is gone after the push", "/nonexistent/gh", "[]", 0,
+                 "pushed release/1.0.0, but gh is not installed: open the pull request into master yourself")):
+            with self.subTest(name):
+                rc, out, err = self.release_helper(script, GHPATH=ghpath, ROWS=rows, STATUS=str(status))
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertEqual(err.strip(), "qargi: " + want)
+                self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_a_pull_request_that_changed_during_the_finish_says_nothing_was_pushed_and_never_the_owners_words(self):
+        # The owner's words (--approved) are what the plan was approved in, kept in the record of the finish. A refusal of the finish names the phase and
+        # the evidence, not the words, in the contract line and in the human lines. (--ignore-checks has its own text, which an override echoes.)
+        words = "the owner approved this in these words 7f3a"
+        script = '''
+            verb=finish IGNORE_CHECKS='' PR_SCOPE=confirmed APPROVED=$WORDS
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_checks() { PR_STATE=found PR_WHY='' PRC_STATE=$CHECKS PR_SCOPE=$SCOPE; }
+            pr_confirm_finish
+        '''
+        for name, checks, scope, want, detail in (
+                ("another pull request", "pass", "replacement", "the pull request identity changed during finish: nothing was pushed", "phase=final"),
+                ("failing checks", "failing", "confirmed", "pull request checks are failing at final confirmation: nothing was pushed", "phase=final checks=failing")):
+            with self.subTest(name):
+                rc, out, err = self.release_helper(script, WORDS=words, CHECKS=checks, SCOPE=scope)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(want, err)
+                self.assertEqual(contract(err)["detail"], detail)
+                self.assertNotIn(words, err)
+
+    def test_a_prepared_finish_whose_pull_request_cannot_be_confirmed_keeps_the_preparation_and_the_signature_request(self):
+        words = "the owner approved this in these words 7f3a"
+        script = '''
+            verb=finish TS_STATE=$TSSTATE TS_STALE='' PR_SCOPE=prepared APPROVED=$WORDS
+            source <(sed -n '/^ts_pr_scope() {/,/^}/p' "$QARGI_TOOL/lib/release.sh")
+            pr_checks() { PR_STATE=$STATE PR_WHY="$WHY" PRC_STATE=invalid PRC_WHY="$WHY"; }
+            ts_pr_scope checks
+        '''
+        for name, tsstate, state, why, want, refusal in (
+                ("a replaced pull request", "prepared", "found", "pull request identity changed while reading checks",
+                 "cannot confirm the prepared pull request identity (pull request identity changed while reading checks): the preparation and any signature request are kept", True),
+                ("a lookup that failed", "prepared", "unchecked", "pull request lookup failed",
+                 "cannot confirm the prepared pull request identity (pull request lookup failed): nothing was pushed, the preparation and any signature request or signed tag are kept", False),
+                ("a preparation that is not prepared any more", "signed", "found", "x",
+                 "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept", True)):
+            with self.subTest(name):
+                rc, out, err = self.release_helper(script, TSSTATE=tsstate, STATE=state, WHY=why, WORDS=words)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(want, err)
+                self.assertNotIn(words, err)
+                if refusal:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]), ("release-pr-identity", "release finish", "phase=resume"))
+                else:
+                    self.assertNotIn("qargi-refusal/1 ", err)
 
     def test_bulk_keeps_leading_and_later_records_separate(self):
         script = """
