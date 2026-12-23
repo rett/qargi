@@ -584,6 +584,8 @@ git clone -q --no-local "$N" "$T/nbroken"; git -C "$T/nbroken" unpack-objects -q
 x=$(git -C "$N" rev-parse "$N0^{tree}"); rm -f "$T/nbroken/.git/objects/${x:0:2}/${x:2}"; nokey "cannot read the history|history under test cannot be read" "a history with a missing tree" "$T/nbroken" "$N1"
 nokey "is not a commit of|history under test cannot be read" "a commit that is not there" "$N" "$ZERO64"
 mkdir "$TR/.check-record" "$W3/trusted/.check-record"; nokey "trusted revision has [.]check-record/" "a trusted revision with .check-record/" "$N" "$N1"; rmdir "$TR/.check-record" "$W3/trusted/.check-record"
+ln -s nowhere "$TR/.check-record"; ln -s nowhere "$W3/trusted/.check-record"; nokey "trusted revision has [.]check-record/" "a trusted revision whose .check-record is a dangling link" "$N" "$N1"
+rm "$TR/.check-record" "$W3/trusted/.check-record"
 git clone -q "$N" "$T/nsigned"; git -C "$T/nsigned" -c gpg.format=ssh -c "user.signingkey=$T/keys/owner" tag -s -m "qargi 0.2.0" 0.2.0 "$N0"
 nokey "a release tag is signed" "a signed release tag" "$T/nsigned" "$N1"
 
@@ -619,6 +621,7 @@ untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "an unsign
 untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "a signed tag" 0.2.0 "$T/nsigned"
 untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a signed tag, OWNER_SIGNERS unset" 0.2.0 "$T/nsigned"
 mkdir "$TR/.check-record"; untag_no "OWNER_SIGNERS must be set: the trusted revision has .check-record/" "a .check-record/ on master" 0.1.0 "$N"; rmdir "$TR/.check-record"
+ln -s nowhere "$TR/.check-record"; untag_no "OWNER_SIGNERS must be set: the trusted revision has .check-record/" "a .check-record on master that is a dangling link" 0.1.0 "$N"; rm "$TR/.check-record"
 git -C "$T/nshallow" tag -a -m "qargi 0.1.0" -f 0.1.0 HEAD >/dev/null; untag_no "is a shallow clone" "a shallow clone" 0.1.0 "$T/nshallow"
 
 rm -rf "$T"

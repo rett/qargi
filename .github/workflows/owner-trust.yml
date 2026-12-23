@@ -81,7 +81,7 @@ jobs:
           [ ! -s "$grafts" ] || refuse "the repository under test has a grafts file"
           found=$(subject rev-list "$SUBJECT" | subject diff-tree --stdin --root -m --no-commit-id --name-only --ignore-submodules=none -- .check-record) || refuse "the history under test cannot be read"
           [ -z "$found" ] || refuse ".check-record/ is in the history"
-          [ ! -e trusted/.check-record ] || refuse "the trusted revision has .check-record/"
+          { [ ! -e trusted/.check-record ] && [ ! -L trusted/.check-record ]; } || refuse "the trusted revision has .check-record/"
           signed=$(subject for-each-ref --format='%(if)%(contents:signature)%(then)%(refname:strip=2)%(end)' 'refs/tags/[0-9]*.[0-9]*.[0-9]*') || refuse "the release tags cannot be read"
           [ -z "$signed" ] || refuse "a release tag is signed"
           echo "nothing was verified: OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet (no .check-record/ in the history of $SUBJECT, no signed release tag)"

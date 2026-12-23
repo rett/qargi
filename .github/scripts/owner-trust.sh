@@ -143,7 +143,7 @@ ot_no_owner_key() {
   signed=$(ot_git for-each-ref --format='%(if)%(contents:signature)%(then)%(refname:strip=2)%(end)' 'refs/tags/[0-9]*.[0-9]*.[0-9]*') ||
     ot_die 2 "cannot read the release tags of $OT_REPO"
   if [ -n "$found" ]; then found=".check-record/ is in the history of $1"
-  elif [ -e "$OT_VERIFIER/.check-record" ]; then found="the trusted revision has .check-record/"
+  elif [ -e "$OT_VERIFIER/.check-record" ] || [ -L "$OT_VERIFIER/.check-record" ]; then found="the trusted revision has .check-record/"
   elif [ -n "$signed" ]; then found="a release tag is signed (${signed##*$'\n'})"
   else return 0; fi
   echo "$OT_NAME: OWNER_SIGNERS must be set: $found" >&2
