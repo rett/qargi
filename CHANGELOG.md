@@ -235,7 +235,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi feature finish` keeps distinct registered RUN names visible through aliases. Finish and `qargi lead compact-check` refuse ambiguous registry JSON, including duplicate keys.
 - `qargi local clean` accepts relative and trailing-slash state paths again and checks legacy saved directories for overlaps under their absolute names.
 - Recovery of an interrupted legacy save now leaves the retired copy in place if another registered RUN or TMP occupies either name, including during stale cleanup and `--discard`.
-- The README and queue reference now explain which whole-suite runs share a slot across projects, how qargi locates the lock and when each command releases it.
 - Legacy `qargi local clean` can remove a saved copy at an absolute path after deleting the working directory it started in.
 - Legacy `qargi local verify` preserves the previous save and its report pin when publishing a replacement would move or remove another registered RUN or TMP.
 - Legacy saves and recovery now refuse to move or replace the run's own live directory or registered TMP. Using `STATE/runs` as scratch could previously cause verification to delete the clone.
