@@ -4,7 +4,8 @@
 # search for git, jq and python3 and the shell's own variables, and every test would then have to rebuild it): no ANTHROPIC_* or QARGI_*
 # variable gets through, nor the variables a session of the first runtime sets for the commands it starts (CLAUDE_CONFIG_DIR, its sign-in
 # and settings; CLAUDE_CODE_SHELL and CLAUDE_CODE_SHELL_PREFIX, the shell and the wrapper of its commands; CLAUDE_ENV_FILE, a file its
-# hooks append to); HOME, TMPDIR, qargi's config and state are fresh directories under one temporary directory (HERMETIC); the
+# hooks append to; and the variables the release tests' stubs read, which a test gives to one command: PR_TEST_*, DIE_BEFORE, DIE_AFTER, DIE_ARM,
+# DIE_FLAG, LOSE_PUSH and TIP_OUTAGE, so a caller that has one set does not bend a stub that was given none); HOME, TMPDIR, qargi's config and state are fresh directories under one temporary directory (HERMETIC); the
 # first program on PATH named after a runtime's client (ant, claude, codex, grok, gemini and each runtime and command word of
 # lib/providers/*.json) is a native stop in HERMETIC/stop, right after HERMETIC/bin, made by tests/hermetic.py (read it there): it prints
 # that the real tool is not available and exits 127, so a test that did not bring its own fake cannot reach the real tools, not even through
@@ -22,8 +23,8 @@
 # A test stops when mktemp fails (exit status 1, or 143 when the call is inside $(...)): the directory it makes its files in is gone
 # (TMPDIR removed under it, as logind does to /dev/shm when the user's last session ends and RemoveIPC is on). Without the stop,
 # T=$(mktemp -d) and w=$(mktemp -d "$T/w.XXXXXX") come back empty and the test goes on in /, in $HOME or in the checkout it runs from.
-for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done
-unset _v CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE
+for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*|PR_TEST_*) unset "$_v";; esac; done
+unset _v CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE
 mktemp() {
   command mktemp "$@" && return 0
   printf 'hermetic test: mktemp %s failed (TMPDIR=%s): the test stops before it works outside its temporary directory\n' "$*" "${TMPDIR:-unset}" >&2

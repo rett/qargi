@@ -75,11 +75,13 @@ printf 'home=%s tmp=%s tz=%s lang=%s umask=%s gcg=%s nosys=%s branch=%s py=%s%s 
   "\$GIT_CONFIG_GLOBAL" "\$GIT_CONFIG_NOSYSTEM" "\$(git config init.defaultBranch)" "\$PYTHONNOUSERSITE" "\$PYTHONDONTWRITEBYTECODE" "\$TERM"
 printf 'leak=%s%s%s%s%s\n' "\${GIT_DIR-} " "\${SSH_AUTH_SOCK-} " "\${PYTHONPATH-} " "\${QARGI_PROJECT-}" "\${ANTHROPIC_API_KEY-}"
 printf 'session=%s%s%s%s\n' "\${CLAUDE_CONFIG_DIR-}" "\${CLAUDE_CODE_SHELL-}" "\${CLAUDE_CODE_SHELL_PREFIX-}" "\${CLAUDE_ENV_FILE-}"
+printf 'stubs=%s%s%s%s%s%s%s%s\n' "\${PR_TEST_NUM-}" "\${PR_TEST_RUN-}" "\${DIE_BEFORE-}" "\${DIE_AFTER-}" "\${DIE_ARM-}" "\${DIE_FLAG-}" "\${LOSE_PUSH-}" "\${TIP_OUTAGE-}"
 printf 'root=%s\n' "\$HERMETIC"
 EOF
 mkdir -p "$T/outer"
 out=$(cd "$T/outer" && env TMPDIR="$T/outer" GIT_DIR=/nowhere SSH_AUTH_SOCK=/nowhere PYTHONPATH=/nowhere ANTHROPIC_API_KEY=k QARGI_PROJECT=leaky TZ=Asia/Tokyo LC_ALL=de_DE.UTF-8 \
-  CLAUDE_CONFIG_DIR=/nowhere/config CLAUDE_CODE_SHELL=/nowhere/sh CLAUDE_CODE_SHELL_PREFIX=/nowhere/prefix CLAUDE_ENV_FILE=/nowhere/env bash "$T/env.sh" 2>&1)
+  CLAUDE_CONFIG_DIR=/nowhere/config CLAUDE_CODE_SHELL=/nowhere/sh CLAUDE_CODE_SHELL_PREFIX=/nowhere/prefix CLAUDE_ENV_FILE=/nowhere/env \
+  PR_TEST_NUM=9 PR_TEST_RUN=bad DIE_BEFORE=a DIE_AFTER=b DIE_ARM=c DIE_FLAG=/nowhere/flag LOSE_PUSH=/nowhere/lost TIP_OUTAGE=1 bash "$T/env.sh" 2>&1)
 root=$(sed -n 's/^root=//p' <<<"$out")
 case $root in "$T"/outer/*) in_outer=1;; *) in_outer=;; esac
 grep -q "^home=$root/home tmp=$root/tmp tz=UTC lang=C\.UTF-8 umask=0022 gcg=/dev/null nosys=1 branch=master py=11 term=dumb\$" <<<"$out" \
@@ -87,6 +89,8 @@ grep -q "^home=$root/home tmp=$root/tmp tz=UTC lang=C\.UTF-8 umask=0022 gcg=/dev
 grep -q '^leak= *$' <<<"$out" && ok "the environment: GIT_DIR, SSH_AUTH_SOCK, PYTHONPATH and the caller's ANTHROPIC_* do not get through" || no "leaks: $out"
 grep -qx 'session=' <<<"$out" && ok "the environment: the variables a runtime's session sets (CLAUDE_CONFIG_DIR, CLAUDE_CODE_SHELL, CLAUDE_CODE_SHELL_PREFIX, CLAUDE_ENV_FILE) do not get through" \
   || no "session variables: $out"
+grep -qx 'stubs=' <<<"$out" && ok "the environment: the variables the release tests' stubs read (PR_TEST_*, DIE_BEFORE, DIE_AFTER, DIE_ARM, DIE_FLAG, LOSE_PUSH, TIP_OUTAGE) do not get through" \
+  || no "stub variables: $out"
 [ -n "$in_outer" ] && [ ! -e "$root" ] && [ -z "$(ls -A "$T/outer")" ] && ok "the directory of the test is made in the caller's TMPDIR and gone when the test ends, which is left empty" || no "root $root: $(ls -A "$T/outer")"
 
 # 6. the python tests have the same environment, and what tempfile makes goes into their directory
@@ -98,6 +102,11 @@ print(os.path.dirname(d) == os.path.join(hermetic.ROOT, "tmp"), os.environ["TZ"]
       "GIT_DIR" in os.environ, "PYTHONPATH" in os.environ, os.environ["PYTHONDONTWRITEBYTECODE"], os.environ["TERM"], os.environ["HOME"].startswith(hermetic.ROOT))' "$SRC/tests" 2>&1)
 [ "$out" = "True UTC C.UTF-8 0o22 /dev/null False False 1 dumb True" ] && ok "hermetic.py: the same environment, and tempfile works in the test's own directory" || no "hermetic.py environment: $out"
 [ -z "$(ls -A "$T/outer")" ] && ok "hermetic.py: nothing is left in the caller's TMPDIR" || no "hermetic.py left: $(ls -A "$T/outer")"
+out=$(cd / && env TMPDIR="$T/outer" PR_TEST_NUM=9 PR_TEST_RUN=bad DIE_BEFORE=a DIE_AFTER=b DIE_ARM=c DIE_FLAG=/nowhere/flag LOSE_PUSH=/nowhere/lost TIP_OUTAGE=1 python3 -I -c '
+import sys, os
+sys.path.insert(0, sys.argv[1]); import hermetic
+print(sorted(k for k in os.environ if k.startswith(("PR_TEST_", "DIE_")) or k in ("LOSE_PUSH", "TIP_OUTAGE")))' "$SRC/tests" 2>&1)
+[ "$out" = "[]" ] && ok "hermetic.py: the variables the release tests' stubs read do not get through either" || no "hermetic.py stub variables: $out"
 
 # 6b. the native stops: the first program on PATH named after a runtime's client is a native program of HERMETIC/stop, right after HERMETIC/bin,
 # that says the real tool is not available and exits 127. A local run's ladder passes over a script first on PATH and follows a plain launcher
