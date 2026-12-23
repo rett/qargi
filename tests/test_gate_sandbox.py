@@ -890,7 +890,7 @@ class MountTable(unittest.TestCase):
 
 # Runs as root of a user namespace of its own, with its own mounts and /proc: makes one layout in the directory D, then runs the helper's check.
 HOLDERS = r"""
-import json, os, re, signal, subprocess, sys
+import json, os, re, shutil, signal, subprocess, sys
 source, D, case = sys.argv[1:]
 def mount(*args):
     subprocess.run(["mount", *args], check=True)
@@ -935,11 +935,13 @@ else:
         r, w = os.pipe()
         child = os.fork()
         if child == 0:
-            os.chroot(low)
-            os.chdir("/")
+            os.chroot(low)                        # its working directory stays outside
             os.write(w, b"x")
             signal.pause()
         os.read(r, 1)
+    elif case == "exe":
+        shutil.copy(shutil.which("sleep"), low + "/sleep")
+        child = subprocess.Popen([low + "/sleep", "60"]).pid
     if case == "host":                            # a mount of the host's own, which it can take away again
         mount("-t", "tmpfs", "-o", "ro", "U", low)
     else:
@@ -1032,7 +1034,7 @@ class MountHolders(unittest.TestCase):
         self.assertEqual((said, under), (None, [d + "/\\udcff low (tmpfs)"]))
 
     def test_a_mount_that_a_process_holds_is_refused(self):
-        for name, place in (("descriptor", "/low"), ("cwd", "/low"), ("root", "/low"), ("ancestor", "/low/sub")):
+        for name, place in (("descriptor", "/low"), ("cwd", "/low"), ("root", "/low"), ("exe", "/low"), ("ancestor", "/low/sub")):
             with self.subTest(name):
                 d, said, _ = self.case(name)
                 self.assertEqual(said, d + place + " (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
