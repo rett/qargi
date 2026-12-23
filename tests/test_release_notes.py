@@ -114,10 +114,20 @@ class Shortened(Base):
         st, out = self.fit(text, 900, "--repo-url", "https://user:secret@example.test/acme/widget?x=1#y", "--tag", "v1.2.3", "--file", "NEWS.md")
         self.assertIn("[NEWS.md at v1.2.3](https://example.test/acme/widget/blob/v1.2.3/NEWS.md)", out)
         self.assertNotIn("secret", out)
-        for bad in ("http://example.test/a/b", "https://example.test/onlyone", "ssh://git@example.test/a/b", "git@example.test:a/b.git"):
+        # an address that is no https://SERVER/OWNER/REPO costs only the link: under the limit it is not read, over it the notes name the file
+        # and the tag, with a warning
+        for bad in ("http://example.test/a/b", "https://example.test/onlyone", "ssh://git@example.test/a/b", "git@example.test:a/b.git",
+                    "https://example.test:x/a/b", "https://example.test:99999/a/b", "https://[::1/a/b"):
+            st, out = self.fit(text, len(text), "--repo-url", bad)
+            self.assertEqual((st[0], out), ("whole", text), bad)
             r = self.run_rn("fit", self.write("b.md", text), os.path.join(self.d, "b.out"), "--version", "1", "--limit", "900", "--repo-url", bad)
-            self.assertEqual(r.returncode, 2, bad)
-            self.assertFalse(os.path.exists(os.path.join(self.d, "b.out")))
+            self.assertEqual(r.returncode, 0, (bad, r.stderr))
+            self.assertIn("--repo-url is not https://SERVER/OWNER/REPO", r.stderr)
+            with open(os.path.join(self.d, "b.out"), encoding="utf-8") as f:
+                got = f.read()
+            self.assertIn("The full list is the section 1 of `CHANGELOG.md` at the tag 1.", got)
+            self.assertNotIn("](", got)
+            self.assertLessEqual(len(got), 900)
 
     def test_action_entries_first_whole_and_once(self):
         text = self.section()

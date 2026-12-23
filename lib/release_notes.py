@@ -11,7 +11,8 @@ tag whose tree lacks this file) and `qargi release publish` (lib/release.sh) bot
       "whole LIMIT CHARS". Over it OUT is shortened and the line is "shortened LIMIT CHARS ORIGINAL SHOWN HIDDEN TOTAL" (characters out
       and in, entries shown, not shown and in all):
         - a paragraph that says the list is shortened and where the full list is: the section V of NAME (default CHANGELOG.md) at the tag T
-          (default V), a link URL/blob/T/NAME when --repo-url (https://SERVER/OWNER/REPO) is given, else the file's name and the tag;
+          (default V), a link URL/blob/T/NAME when --repo-url is an address https://SERVER/OWNER/REPO, else the file's name and the tag
+          (an address that is not one is dropped with a warning on standard error; at or under the limit it is not read);
         - every entry that begins with "**Action" (an entry that asks the reader to act), whole, under a heading of its own;
         - the section's headings and other entries in their order, cut after the last whole entry that fits; a heading with no entry left
           under it is left out;
@@ -143,6 +144,20 @@ def fit(text, version, tag, url, name, limit):
     return out, shown, total - shown, total
 
 
+def base(raw):
+    """The address as https://SERVER[:PORT]/OWNER/REPO, or "" when it is not one: no user, password, query or fragment of it reaches the
+    notes."""
+    try:
+        u = urllib.parse.urlsplit(raw)
+        port = u.port
+    except ValueError:
+        return ""
+    path = re.sub(r"\.git$", "", u.path.rstrip("/"))
+    if u.scheme != "https" or not u.hostname or not re.fullmatch(r"(/[^\s/]+){2,}", path):
+        return ""
+    return "https://%s%s%s" % (u.hostname, ":%d" % port if port else "", path)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="release_notes.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -161,21 +176,15 @@ def main(argv):
     if a.cmd == "size":
         print("%d %d" % (len(read(a.file)[1]), a.limit))
         return 0
-    url = ""
-    if a.repo_url:
-        # the address as https://SERVER/OWNER/REPO: no user, password, query or fragment of it reaches the notes
-        u = urllib.parse.urlsplit(a.repo_url)
-        path = re.sub(r"\.git$", "", u.path.rstrip("/"))
-        if u.scheme != "https" or not u.hostname or not re.fullmatch(r"(/[^\s/]+){2,}", path):
-            print("release_notes.py: --repo-url is not https://SERVER/OWNER/REPO", file=sys.stderr)
-            return 2
-        url = "https://%s%s%s" % (u.hostname, ":%d" % u.port if u.port else "", path)
     data, text = read(a.inp)
-    if len(text) <= a.limit:
+    if len(text) <= a.limit:   # whatever the address: it is only read for the link of shortened notes
         with open(a.out, "wb") as w:
             w.write(data)
         print("whole %d %d" % (a.limit, len(text)))
         return 0
+    url = base(a.repo_url) if a.repo_url else ""
+    if a.repo_url and not url:
+        print("release_notes.py: --repo-url is not https://SERVER/OWNER/REPO: the notes name the file and the tag instead of a link", file=sys.stderr)
     try:
         out, shown, hidden, total = fit(text, a.version, a.tag or a.version, url, a.file, a.limit)
     except ValueError as e:

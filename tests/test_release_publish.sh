@@ -137,6 +137,19 @@ mode missing; out=$(QARGI_PROJECT=rellong $REL publish 0.5.0 2>&1); rc=$?
 mode missing; out=$(QARGI_PROJECT=rellong $REL publish 0.5.0 --notes-file AT.md 2>&1); t=$(tok <<<"$out"); rm -f "$T/notes.copy"
 QARGI_PROJECT=rellong $REL publish 0.5.0 --notes-file AT.md --plan "$t" --approved go >/dev/null 2>&1
 [ -n "$t" ] && grep -q "^notes (the file AT.md):" <<<"$out" && cmp -s "$T/notes.copy" "$R4/AT.md" && ok "a notes file of exactly the limit in characters (twice as many bytes) is sent as it is" || no "notes file at the limit: $(head -c 600 <<<"$out")"
+# an https repo.url that is no SERVER/OWNER/REPO address (one path segment, a port that is not a number) costs only the link: notes under
+# the limit are sent as they are, a long section names the file and the tag instead
+for u in https://github.com:x/acme/relpub https://github.com/relpub; do
+  jq -n --arg p "$R" --arg u "$u" '{schema:1, project:"relodd", methodology:"gitflow", repo:{url:$u, path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/relodd.json"
+  mode missing; out=$(QARGI_PROJECT=relodd $REL publish 0.1.0 2>&1); rc=$?
+  [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^notes (the 0.1.0 section of CHANGELOG.md at the tag):" <<<"$out" && grep -q "^  | - first thing" <<<"$out" \
+    && ok "repo.url $u: notes under the limit are planned as they are" || no "odd url $u: rc=$rc $out"
+  jq -n --arg p "$R4" --arg u "$u" '{schema:1, project:"relodd", methodology:"gitflow", repo:{url:$u, path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/relodd.json"
+  mode missing; out=$(QARGI_PROJECT=relodd $REL publish 0.5.0 2>&1); rc=$?
+  [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "shortened to [0-9]* of its $full characters" <<<"$out" && grep -qF "  | This list is shortened" <<<"$out" \
+    && grep -qF "The full list is the section 0.5.0 of \`CHANGELOG.md\` at the tag 0.5.0." <<<"$out" && ! grep -qF "](" <<<"$out" \
+    && ok "repo.url $u: a long section is shortened with the file and the tag instead of a link" || no "odd url long $u: rc=$rc $(head -c 1500 <<<"$out")"
+done
 
 # --- publish: assets in the same create call, a notes file, and the signature gate
 ROOT=$PWD; cd "$T" || exit 1   # the lead works outside any run directory (inside one, release sign is refused as a member's)
