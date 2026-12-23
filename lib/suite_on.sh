@@ -92,6 +92,12 @@ on_known() {
     on_history | jq -r '.entries[] | select(.result != "interrupted") | .ended // empty'
   } | LC_ALL=C sort | tail -n 1
 }
+# on_held FILE JQ -> the digest of a document: the one in the record of the branch or in the answer; empty when there is none
+on_held() { local d; d=$(jq -r "$2 // empty" "$1" 2>/dev/null) || d=''; [ -z "$d" ] || sha256sum <<<"$d" | cut -c1-64; }
+# on_recorded AT -> whether every run of the commit that is known here to have ended at AT is one of the host that answers
+on_recorded() {
+  on_history | jq -e --arg w "$(on_a .principal)" --arg a "$1" '[.entries[] | select(.result != "interrupted" and .ended == $a) | .host] | length > 0 and all(. == $w)' >/dev/null 2>&1
+}
 on_history() { python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind suite --head "$h" --limit 1000 --json </dev/null 2>/dev/null; }
 # on_start true|false -> asks for a run of the commit, with true also when a result of it is stored there. The answer is ON_TMP/answer.json: started, running, done or
 # refused, or, when the answer of the request was lost, the answer to one more question
@@ -189,8 +195,10 @@ on_collect() {
 
 # verify_on -> the verb, from the head h of the branch on; its status is 0 only for a pass that counts
 verify_on() {
-  local first next state at known known0='' why started='' void='' fails starts=0 doctor old mine
+  local first next state at known known0='' why started='' void='' fails starts=0 doctor old mine held0 doc
   ON_SIGNERS=$DA_STATE/marshal/$PROJ.suite-signers
+  # what this host knows before it asks: a result that becomes known here while the verb waits was taken by another call of it
+  known0=$(on_known) held0=$(on_held "$(rec "$BR")" .remote.document)
   # a pass at the head is enough while it counts; --again asks for one more run all the same
   if [ -z "$AGAIN" ] && [ "$(verified "$BR")" = "$h pass" ]; then
     if remote_record_ok "$(cat "$(rec "$BR")")"; then
@@ -246,7 +254,7 @@ verify_on() {
         # the newest run decides: a stored result is taken only when it ended after every run of the commit that is known here. The run that this verb started is newer than
         # all that was known at the start, whatever the two clocks say: the signed text of its document holds the nonce of that request, so no other result passes for it
         at=$(on_a '.at // ""') known=$(on_known)
-        old='' mine=''
+        old='' mine='' doc=$(on_held "$ON_TMP/answer.json" .document)
         ! jq -e --slurpfile f "$ON_TMP/first.json" '.document == $f[0].document' "$ON_TMP/answer.json" >/dev/null || old=1
         [ -z "$ON_NONCE" ] || [ "$(on_a .nonce)" != "$ON_NONCE" ] || mine=1
         if [ -n "$started" ] && [ -n "$old" ]; then
@@ -254,8 +262,10 @@ verify_on() {
           return 1
         elif [ -n "$AGAIN" ] && [ -z "$started" ] && [ -n "$old" ]; then why="a result is stored there (${at:-no time}) and --again asks for a new run"
         elif [ -z "$at" ] || [ -z "$known" ] || [[ $at > $known ]] || { [ -n "$mine" ] && [ "$known" = "$known0" ]; } || { [ -n "$void" ] && [ "$at" = "$known" ]; }; then on_collect; return
-        elif [ -n "$started" ]; then
-          echo "$ON_DEST: the result there ($at) is not taken: $([ -n "$mine" ] || echo "it is not the one of the run that was started, and ")it is not newer than the last run of ${h:0:7} known here ($known), which decides. The first time is of the clock there and the other may be of the clock here: keep both set. qargi feature status $NAME_ARG shows the runs; the same command asks for a run there again; qargi feature verify $NAME_ARG runs the suite here"
+        # another call that waited for the same run has taken it since: this one shows it too, and nothing runs again
+        elif { [ "$doc" != "$held0" ] && [ "$doc" = "$(on_held "$(rec "$BR")" .remote.document)" ]; } || { [ "$at" = "$known" ] && [ "$known" != "$known0" ] && on_recorded "$at"; }; then on_collect; return
+        elif [ -n "$started$ON_SEEN" ]; then
+          echo "$ON_DEST: the result there ($at) is not taken: $([ -z "$started" ] || [ -n "$mine" ] || echo "it is not the one of the run that was started, and ")it is not newer than the last run of ${h:0:7} known here ($known), which decides. The first time is of the clock there and the other may be of the clock here: keep both set. qargi feature status $NAME_ARG shows the runs; the same command asks for a run there again; qargi feature verify $NAME_ARG runs the suite here"
           return 1
         elif [ "$at" = "$known" ]; then why="the result stored there ($at) is the one already shown here: running again"
         else why="the result stored there ($at) is older than the last run of this commit here ($known): running again"; fi;;
@@ -266,7 +276,7 @@ verify_on() {
     if [ "$state" != queued ] && [ "$state" != running ]; then
       [ -z "$why" ] || echo "$ON_DEST: $why"
       starts=$((starts + 1)); [ "$starts" -le 5 ] || fail "$ON_DEST was asked 5 times to run ${h:0:7} and no run of it was seen: look at qargi suite status there. Nothing is recorded"
-      known0=$(on_known)
+      known0=$(on_known) held0=$(on_held "$(rec "$BR")" .remote.document) void=''
       on_start "$(if [ "$state" = "done" ]; then echo true; else echo false; fi)"
       case $(on_a .answer) in started) started=1;; refused) on_refused;; esac   # any other answer: there is a run of the commit, or one has just ended. The next question says which
       on_sleep "$first"

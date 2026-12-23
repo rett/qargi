@@ -208,6 +208,28 @@ python3 -I -c 'import os, signal, sys; os.setsid(); signal.signal(signal.SIGINT,
 wait_until 'grep -q "running the whole suite" "$T/o1"' 30; kill -INT -- "-$bg1"; wait "$bg1"; rc=$?
 { [ "$rc" = 130 ] && [ ! -e "$(rec)" ] && tidy_a=$(find "$SA" -maxdepth 1 -name '.verify-on.*') && [ -z "$tidy_a" ] && [ "$(count runs)" = 1 ]; } && ok "an interrupt ends the wait with 130 and leaves the run there" || no "interrupt rc=$rc: $(cat "$T/o1") $(ls -A "$SA")"
 rm "$CTL/hold"; on; { [ "$rc" = 0 ] && [ "$(count runs)" = 1 ] && [ "$(jq -r .result "$(rec)")" = pass ]; } && ok "the same command takes its result later" || no "after the interrupt rc=$rc: $(out)"
+# two calls wait for one run: starter asked for it and joined found it there. The one that is not named first is stopped until the first has ended, so the order is no race
+# two FIRST [STATUS]: r1 and r2 are the statuses of the first and of the other; FAR=1: this host knows of a local fail an hour ahead of the clock of the run
+own() { python3 -I -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' $F verify names --on build-b >"$T/$1" 2>&1 & }
+two() {
+  local s j a b
+  clean_a; clean_b; clean_ctl
+  if [ -n "${FAR:-}" ]; then echo 3 > "$CTL/rc"; run $F verify names; sed -i "s/\"ended\":\"[^\"]*\"/\"ended\":\"$(date -u -d '+1 hour' +%FT%TZ)\"/" "$SA/history/app.jsonl"; clean_ctl; fi
+  touch "$CTL/hold"; [ -z "${2:-}" ] || echo "$2" > "$CTL/rc"
+  own starter; s=$!; wait_until 'grep -q "running the whole suite" "$T/starter"' 30
+  own joined; j=$!; wait_until 'grep -q "running the whole suite" "$T/joined"' 30
+  if [ "$1" = starter ]; then a=$s b=$j; else a=$j b=$s; fi
+  kill -STOP -- "-$b"; rm -f "$CTL/hold"; wait "$a"; r1=$?; kill -CONT -- "-$b"; wait "$b"; r2=$?
+}
+both() { echo "$r1/$r2 runs $(count runs) history $(hist length) record $(jq -r .result "$(rec)") $(cat "$T/starter" "$T/joined")"; }
+for first in starter joined; do
+  two "$first"; { [ "$r1$r2" = 00 ] && [ "$(count runs)" = 1 ] && [ "$(sends)" = 1 ] && hist -e 'length == 1' >/dev/null && [ "$(jq -r .result "$(rec)")" = pass ] && [ "$(cat "$T/starter" "$T/joined" | grep -c '^counts for')" = 2 ]; } \
+    && ok "two calls wait for one run and both take its pass ($first first)" || no "two calls, $first first: $(both)"
+  two "$first" 3; { [ "$r1$r2" = 11 ] && [ "$(count runs)" = 1 ] && [ "$(sends)" = 1 ] && hist -e 'length == 1' >/dev/null && [ "$(cat "$T/starter" "$T/joined" | grep -c 'full suite: fail at')" = 2 ]; } \
+    && ok "and both show its fail, and nothing runs again ($first first)" || no "two calls and a fail, $first first: $(both)"
+done
+FAR=1 two starter; { [ "$r1$r2" = 00 ] && [ "$(count runs)" = 1 ] && [ "$(jq -r .result "$(rec)")" = pass ]; } && ok "with a clock there that is behind, the call that started the run takes it, and then the other" || no "clock behind, starter first: $(both)"
+FAR=1 two joined; { [ "$r1$r2" = 10 ] && [ "$(count runs)" = 1 ] && grep -q 'is not taken: it is not newer than the last run' "$T/joined"; } && ok "a call that did not start it goes by the times, and starts no other run" || no "clock behind, joined first: $(both)"
 clean_a; clean_b; clean_ctl; echo "echo 'ok: other 1' > $CTL/tool" > "$CTL/at.sh"   # both sides read CTL/tool: it changes after the doctor of this side ran
 AT='bundle create' on
 { refused remote-verify-differs doctor && saw 'there "ok: other 1"' && [ "$(count runs)" = 0 ] && [ ! -e "$(rec)" ] && [ ! -e "$SA/history" ]; } && ok "another line of the doctor there ends the run before the suite, and the value is named" || no "doctor rc=$rc: $(out)"
