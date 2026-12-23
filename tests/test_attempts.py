@@ -5088,11 +5088,13 @@ class CleanupOutputs(_OutcomeCase):
                 shutil.rmtree(self.root / "shm.gone")
 
     def test_a_directory_a_cleanup_does_not_find_after_a_reboot_is_named_once(self):
-        """Nothing is deleted for a RUN that was renamed by hand, and clean says so; in the same boot it finishes without a word, as ever."""
-        for point in ("before", "source"):
+        """Nothing is deleted for a RUN that was renamed by hand, and clean says so; in the same boot it finishes without a word, as ever.
+
+        An ordinary clean also reads the product after it looked for the directories, and that must not lose the note."""
+        for point in ("ordinary", "before", "source"):
             for rebooted in (True, False):
                 with self.subTest(point=point, rebooted=rebooted), self.locked():
-                    record = self.stopped_clean("source") if point == "source" else self.remounted_run(legacy=False)
+                    record = self.stopped_clean("source") if point == "source" else self.remounted_run(legacy=False, **{"class": "write"})
                     if record and rebooted:
                         self.reboot(record, legacy=False)
                     if not rebooted:
@@ -5104,7 +5106,7 @@ class CleanupOutputs(_OutcomeCase):
                             self.store.clean_outputs()                  # a read names nothing
                             self.assertEqual(stderr.getvalue(), "")
                         else:
-                            self.store.clean_begin(discard=True)
+                            self.store.clean_begin(discard=point == "before")
                         self.finish()
                     said = "note: %s was not found after this host started again" % self.run
                     self.assertEqual((stderr.getvalue().count("\n"), said in stderr.getvalue()), (1, True) if rebooted else (0, False))
