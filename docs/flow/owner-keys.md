@@ -9,6 +9,7 @@ The owner's keys sign what qargi must not do alone: the release tag, the release
 - [Signing a release tag](#signing-a-release-tag)
 - [Signing the release files](#signing-the-release-files)
 - [The repository variable OWNER_SIGNERS](#the-repository-variable-owner_signers)
+- [Before the first key](#before-the-first-key)
 - [Pinning the bootstrap commit](#pinning-the-bootstrap-commit)
 - [Retiring a key](#retiring-a-key)
 - [Losing the keys](#losing-the-keys)
@@ -105,13 +106,30 @@ Which files carry the owner's signature: the files of the signed list. The archi
 
 ## The repository variable OWNER_SIGNERS
 
-The `release` and `owner-trust` workflows verify the owner's signatures against the repository variable `OWNER_SIGNERS`, which holds the text of the signers file (public keys, not a secret). Set it before the first push of a signed tag, or both workflows fail with `signers-check` on every event. A missing, empty or invalid value fails; so does a value that lists no key of `qargi-owner` for the namespace `git`.
+The `release` and `owner-trust` workflows verify the owner's signatures against the repository variable `OWNER_SIGNERS`, which holds the text of the signers file (public keys, not a secret). Set it before the first push of a signed tag, or that tag and every later run fail with `signers-check`. An invalid value fails; so does a value that lists no key of `qargi-owner` for the namespace `git`. A missing or empty one fails too, except [before the first key](#before-the-first-key).
 
 - `release` runs on a pushed release tag (and by hand): it publishes the GitHub release only for an annotated tag signed by a listed key, whose commit is on master.
 - `owner-trust` runs on pushes and pull requests to master and develop (and by hand): the commit that first adds `.check-record/` must be signed by a listed key, or pinned by its id in the second variable, `OWNER_BOOTSTRAP` ([below](#pinning-the-bootstrap-commit)).
 - Both read the verifier from a trusted revision (master or the base), never from the change under test.
 
 These checks are advisory. They stop a mistake (an unsigned tag, a tag signed by another key), not someone who can already write a tag or a protected branch or edit the workflows; the tag ruleset and the branch rules are the control over who writes. Only the repository's admins can edit the variable. `qargi owner signers status` does not read it: compare by hand, for example the digest on the workflow's `signers-check: ok` line with the digest of the status.
+
+## Before the first key
+
+A project whose owner has no key yet has nothing to verify, and both workflows then pass without verifying anything. This holds only while all of these are true:
+
+- `OWNER_SIGNERS` and `OWNER_BOOTSTRAP` are unset or blank. `release` does not read `OWNER_BOOTSTRAP`.
+- No commit in the whole history of the commit under test, or of the tag, has a `.check-record` entry, also not one removed later. The trusted revision has none either.
+- No release tag of the repository is signed. A signed one shows that the owner has a key, so an unset `OWNER_SIGNERS` is then a mistake or tampering, and both workflows fail.
+
+What each does in this state:
+
+- `owner-trust` passes with one line, `nothing was verified: ...`. While the trusted revision has no `.github/scripts/verify-owner-bootstrap.sh` (master before the first release that contains it) the step in the workflow file applies the same rule itself; anything to verify, or a variable that is set, fails there. So set the variables only when master has the script, or the next pull request into master fails.
+- `release` publishes an annotated tag without a signature, and its run says `tag VERSION is UNSIGNED and was not verified`. The tag must still be on master's history, and a lightweight or moved tag is refused.
+
+The state is weaker than the rest of this page. Nothing shows that the owner made a release: anyone who can push a tag of a commit on master gets it published, and only the tag ruleset and the branch rules stand in the way. An admin who has a key but forgot the variable is not told so until the first signed tag or `.check-record/` commit. The GitHub release itself does not say that its tag is unsigned; the workflow's run does.
+
+Setting `OWNER_SIGNERS` ends the state: from then on every release tag must carry the owner's signature, and `owner-trust` checks the value on every run. After the first signed release tag or the first `.check-record/` commit it cannot come back by clearing the variable. Releases published unsigned stay as they are.
 
 ## Pinning the bootstrap commit
 
