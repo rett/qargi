@@ -184,7 +184,9 @@ refusal changes nothing.
    audit log line. `qargi release push VERSION` opens the pull
    request into master so CI runs on the commit to be released. For a GitHub.com project, the repository comes from
    `repo.url`. Both push and `release fix VERSION --push` look for a single open pull request from the release or
-   hotfix branch in that repository into master. An existing pull request must point at the live origin branch tip
+   hotfix branch in that repository into master. Pull requests from forks are left out, even when the fork's branch
+   has the same name. Two pull requests from the repository's own branch refuse, whatever their targets, and so does
+   a list of more than 100, which may be incomplete. An existing pull request must point at the live origin branch tip
    before the push. The plan binds its number and that tip. After the push, qargi confirms the same number at the
    pushed commit. Before opening a new pull request, qargi reads the exact branch ref through the GitHub API
    in the repository named by `repo.url`, which may differ from the push destination. If the ref cannot be
@@ -258,7 +260,8 @@ refusal changes nothing.
    while one fails or is pending, unless `--ignore-checks "<your words>"`.
 
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
-   A fork, another repository or base, a different branch or commit, or multiple open matches cannot qualify.
+   Another repository or base, a different branch or commit, or multiple open matches cannot qualify. A fork's
+   pull request neither qualifies nor counts as a match, so a branch with only a fork's pull request has none.
    The finish token covers the repository, base, branch, full commit ID and pull request number. Apply checks them
    again with fresh check results after local work and before preparing or tagging. Signed finish does the
    same before sending or retrying its push. Final confirmation requires successful reads of the exact
@@ -299,8 +302,13 @@ refusal changes nothing.
    without a query or fragment. A missing, empty or ambiguous PR association leaves CI unverified even
    when the title matches. The adapter rejects duplicate JSON fields and nonstandard constants
    (`NaN`, `Infinity`, `-Infinity`) throughout responses and job declarations. Missing or conflicting evidence,
-   an incomplete page (over 100 runs for that head or 100 jobs in the attempt), and partial reruns without
-   every required job need a fresh complete run or the explicit override.
+   an incomplete answer (over 1000 runs for that head, pages that do not add up to the total, or over 100 jobs in
+   the attempt), and partial reruns without every required job need a fresh complete run or the explicit override.
+
+   A run for a fork's pull request at the same commit is no evidence and does not supersede the release's run.
+   A later run of the same workflow for another pull request of this repository does. GitHub CLI reads checks by
+   commit, so once a fork's run at the release head has started jobs, their results can replace the release's in
+   the check list. The checks then do not pass until the release pull request runs again.
 
    When CI blocks `release finish`, a `release-pr-checks` refusal identifies the phase and the
    observed check state. GitHub CLI can report failed checks with exit 1 and pending checks with

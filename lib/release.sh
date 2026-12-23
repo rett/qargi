@@ -1520,14 +1520,16 @@ pr_target() {
   PR_TARGET="$PR_REPO $PR_BASE $BR"
 }
 # pr_find HEAD: bind a unique open PR to the expected commit. Query by branch
-# without filtering out a second PR into another base. Two rows already refuse.
+# without filtering out a second PR into another base. The list holds the pull
+# requests of forks too: the decoder leaves them out, refuses two of this
+# repository, and refuses a list that fills the limit as truncated.
 pr_find() {
   local rows answer
   pr_target "${2:-}"
   PR_NUM='' PR_WHY='' PR_SCOPE="$PR_TARGET $1 unavailable"
   case $PR_REPO in unsupported-*) PR_STATE=unsupported; return;; esac
   command -v "$GH" >/dev/null 2>&1 || { PR_STATE=nogh PR_WHY="gh is not installed"; return; }
-  if ! rows=$(ghq -R "$PR_REPO" pr list --head "$BR" --state open --limit 2 \
+  if ! rows=$(ghq -R "$PR_REPO" pr list --head "$BR" --state open --limit 101 \
       --json number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner </dev/null 2>/dev/null); then
     if [ -n "$rows" ]; then PR_STATE=error PR_WHY="partial pull request response"
     else PR_STATE=unchecked PR_WHY="pull request lookup failed"; fi
@@ -1634,8 +1636,16 @@ pr_confirm_finish() {
 # Only decoder exit 1 means rejected evidence. A failed API read can
 # leave a complete response, so stop before decoding it.
 github_run_proven() {
-  local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs
-  runs=$(ghq api --hostname github.com "$api/actions/runs?event=pull_request&head_sha=$h&per_page=100" </dev/null 2>/dev/null) || return 2
+  local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs total page
+  local list="$api/actions/runs?event=pull_request&head_sha=$h&per_page=100"
+  runs=$(ghq api --hostname github.com "$list" </dev/null 2>/dev/null) || return 2
+  # Forks can add runs of the same commit. Read every page of up to 1000 runs,
+  # the most GitHub serves. The decoder refuses a larger total and pages that
+  # do not add up to it.
+  total=$(jq -r '.total_count | numbers | if . > 1000 then 0 else floor end' <<<"$runs" 2>/dev/null) || total=0
+  for ((page = 2; (page - 1) * 100 < ${total:-0}; page++)); do
+    runs+=$'\n'$(ghq api --hostname github.com "$list&page=$page" </dev/null 2>/dev/null) || return 2
+  done
   selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || return
   read -r run attempt path <<<"$selected" || return 2
   workflow=$(ghq api --hostname github.com "$api/contents/$path?ref=$h" </dev/null 2>/dev/null) || return 2
