@@ -29,7 +29,8 @@
   ```
 
 - Pushing the tag publishes the GitHub release: `.github/workflows/release.yml` takes the version's section of `CHANGELOG.md` as the notes and attaches the
-  source archive of the tag and its checksum. Only a tag on `master`'s history counts, and an existing release is left alone. A tag pushed before the
+  source archive of the tag and its checksum. Only an annotated tag on `master`'s history counts, signed by the owner once the owner
+  has a key ([Before the first key](docs/flow/owner-keys.md#before-the-first-key)), and an existing release is left alone. A tag pushed before the
   workflow existed is published by running the workflow by hand with that tag.
 - Tags are the bare version number, for example `0.1.0`.
 

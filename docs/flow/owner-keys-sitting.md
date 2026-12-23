@@ -81,7 +81,7 @@ gh workflow run owner-trust.yml --repo OWNER/REPO
 gh run list --workflow owner-trust.yml --repo OWNER/REPO --limit 1
 ```
 
-The run fails with `signers-check` if the variable is missing or invalid, and while master does not yet hold the workflow's scripts.
+The run fails with `signers-check` if the variable is invalid, and it fails while master does not yet hold the workflow's scripts: set the variable after the release that brings them. If it passes with `nothing was verified`, the variable is not set ([Before the first key](owner-keys.md#before-the-first-key)).
 
 After the first green run that verifies the bootstrap commit (the commit that first adds `.check-record/`), pin that commit so that it stays valid when a key is retired. The run's summary has a notice, `Pin the owner bootstrap`, and its log a line `unpinned: bootstrap transition ID ...`; check that ID is the bootstrap you signed ([how](owner-keys.md#after-a-suspected-compromise)), then:
 
