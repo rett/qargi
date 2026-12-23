@@ -120,6 +120,7 @@
 39 bash tests/test_check_record_conformance.sh N
 216 bash tests/test_taskblock.sh
 54 bash tests/test_release_checks.sh
+17 bash tests/test_release_local_pass.sh
 76 bash tests/test_marshal_flow.sh
 95 bash tests/test_release_unrelated.sh
 41 bash tests/test_release_assets.sh

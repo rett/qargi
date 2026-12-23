@@ -58,7 +58,7 @@ What bounds it:
 
 - The plan of `feature finish` names the key that signed the pass, and the finish still needs the owner's words.
 - The finish gives no proof line, so CI runs the whole suite of the merge.
-- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until a whole-suite run of this host has passed at the head of develop (`qargi release verify VERSION`, or the finish of a later feature whose run was made here).
+- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until a whole-suite run of this host has passed at the head of develop (`qargi release verify VERSION`, or the finish of a later feature whose run was made here). The release verbs check this themselves: where one needs the pass of this host (`release start` on develop, `release finish` without origin or with `--ignore-checks`), a record with `remote` does not count, and the refusal says that the run was made on another host and names `qargi release verify VERSION`.
 - Removing the line (`qargi marshal signers remove --suite`) ends what its passes count for: `feature finish` verifies the signature again.
 
 ## What the host needs

@@ -26,6 +26,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The temporary checkout of a verify is removed also when the suite or a doctor command left read-only directories in it; before, such a checkout stayed in the state directory without a word. One that cannot be removed is named in a warning.
+- Where a release verb needs the whole-suite pass of this host (`release start` on develop, `release finish` without origin or with `--ignore-checks`), a record of a run on another host (one with the member `remote`, which `feature verify --on` writes for `feature finish` alone) no longer counts: the verb refuses and changes nothing, and the refusal says that the run was made on another host and names `qargi release verify VERSION`. Only feature branches get such a record, so no release took one; the rule is now enforced by the release verbs themselves. `feature finish` takes it as before.
 - The help of `feature finish` said that a record with no tree "is held to its head alone"; the code refuses such a record (`finish-suite-unproven`, exit 1: verify again), and the help now says so. The note on declared gates in the help of the verify verbs says that gates are best declared cheapest first, since a run stops at the first failed gate, and that a new order is another identity of the gates, so the runs made in the old order are stale.
 
 ### Security
