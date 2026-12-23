@@ -258,8 +258,8 @@ refusal changes nothing.
    the workflow, `.github/proof.py` and `.github/proof-commands.txt` come from the pushed checkout, so write access to develop is the
    authority over all three and over what a listed command runs; review of a change to them is the guard, not this check. What bounds
    the claim is the release pull request into master, which always runs the whole suite. In the normal online `release finish` those
-   checks gate the release; the two documented exceptions are checks that cannot be read, with `--ignore-checks "<the owner's words>"`, and a
-   repository with no origin. In both `release verify` at the released head stands in. A false claim therefore costs a late finding, a test that fails only in CI shows up at the release
+   checks gate the release; the documented exceptions are checks that cannot be read or that nothing can prove (the states that go on in the
+   table below), with `--ignore-checks "<the owner's words>"`, and a repository with no origin. In all of them `release verify` at the released head stands in. A false claim therefore costs a late finding, a test that fails only in CI shows up at the release
    pull request, possibly mixed with other features; the develop commits in between carry a fast-tier verdict only.
    Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
@@ -273,31 +273,37 @@ refusal changes nothing.
    is left (tag on origin, GitHub release, assets, signatures); `release finish` lists the checks and refuses
    while they have not passed.
 
-   `--ignore-checks "<your words>"` passes over checks only when they cannot be read, and only with a recorded
-   passing `release verify VERSION` at exactly the head that is released. One rule decides at the plan, the apply, the
+   `--ignore-checks "<your words>"` passes over checks only when they cannot be read, or when all of them passed on a
+   head without a workflow, and only with a recorded passing `release verify VERSION` at exactly the head that is released. One rule decides at the plan, the apply, the
    final confirmation and the resume of a signed finish:
 
    | State of the checks | What it means | With words and the local pass |
    |---|---|---|
    | `failing`, `pending` | a check failed or has not ended | refused |
-   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
+   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, a check was skipped although the released commit has no workflow, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
    | `nochecks` | none is reported, and the released commit has a file `.github/workflows/*.yml` or `*.yaml` | refused |
    | `nopr` | there is no pull request; `release push` opens one | refused |
    | `nogh`, `noauth` | gh is missing or not signed in | goes on |
    | `unreadable` | a lookup or its decoder failed | goes on |
    | `unsupported` | the repository is not on GitHub.com | goes on |
    | `noci` | none is reported, and the released commit has no such workflow file, so there is nothing to read | goes on |
+   | `outside` | on GitHub.com at least one check is reported and every one passed, and the released commit has no such workflow file, so they come from another CI service or an app and qargi cannot prove them | goes on |
+
+   With `outside` checks every reported one must have passed, because no workflow says which of them are required. A failed or cancelled one makes the
+   state `failing`, one that has not ended `pending`, and a skipped, neutral or unknown one `rejected`. They refuse whatever words are given, also
+   while the other service is down. When the released commit has a workflow file, the state is never `outside`: that workflow has
+   to prove the release, and checks of another service that passed do not replace it.
 
    The words count only for the state they were given for. The plan token binds that state with its reason, and the
-   record of a prepared finish keeps it. Words given while the checks passed, or could not be read for one reason, do
-   not cover another state later: plan again. Under a cut the state is the one that the call reads first. The merge into
+   record of a prepared finish keeps it. Words given for one state or reason, or while the checks passed, do
+   not cover another one later: plan again. Under a cut the state is the one that the call reads first. The merge into
    master must also have the tree of the tested head. It has another one when master holds changes that the
    branch lacks: merge master into the branch, push and verify again.
 
    A release may remove workflow files, as a project that gives its CI up does. finish does not refuse that. For each
    workflow file that master has and the released head does not, the plan prints a line `warning: master has the
    workflow FILE, and the released head SHA does not`, and the apply, the final confirmation and the resume print it
-   again. When the checks cannot be read, the reason of their state names the same files, so the plan token binds
+   again. In a state that words can cover, the reason names the same files, so the plan token binds
    them, the record of a prepared finish keeps them, and the audit line has them beside the words.
 
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
@@ -361,8 +367,8 @@ refusal changes nothing.
    gives a plain error even if the command printed results before it failed. When those results show a
    failed or pending check, the state is `rejected` and no words pass over it. The same pull request identity rules apply.
 
-   Every project on GitHub.com that finishes releases with its CI has to add two lines to one reviewed
-   workflow under `.github/workflows/`. The workflow records the event in its run name and declares its
+   Every project on GitHub.com that has a workflow and finishes releases with its CI has to add two lines to one reviewed
+   workflow under `.github/workflows/`. A project without a workflow, whose tests run only on another service, needs none: see `outside` above. The workflow records the event in its run name and declares its
    required job names in one comment at the release commit. Without them the checks are `rejected`
    however green they are, and waiting does not change that. `release status` and the refusal of
    `release finish` give the reason, and the refusal shows both lines. For an open release add them on the
@@ -505,7 +511,7 @@ refusal changes nothing.
    is run with its own plan and approval (a fix committed after `start` that changes a path outside `fix_paths`, below, is pushed
    that way, with `release fix --push`); the cut
    records that and goes on from the new state. `finish` is still the push and tag gate: the approval words are the owner's, and
-   `--ignore-checks "<words>"` at the call is recorded; it covers only checks that cannot be read, with a passing `release verify` at the head. `release plan VERSION` again, and `release status`, show which
+   `--ignore-checks "<words>"` at the call is recorded; it covers only the states that go on in the table above, with a passing `release verify` at the head. `release plan VERSION` again, and `release status`, show which
    steps ran. `--again` discards the record. When finish is next, reopening the plan points to
    `qargi release status VERSION` (add `--hotfix` for a hotfix) for current pull request and signing
    instructions. If the cut was approved without a push and the repository still has no origin,

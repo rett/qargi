@@ -214,6 +214,17 @@ def checks(rows, rc):
     return "\n".join(["%s %d %d %d" % (verdict, *tally), *lines])
 
 
+def outside(rows):
+    """Rows that checks() found to be a candidate, on a head without a workflow.
+
+    Nothing declares which checks are required there, so a skipped or neutral
+    one is no pass.
+    """
+    for row in rows:
+        if row["bucket"] != "pass":
+            raise ValueError(f'the check "{" ".join(row["name"].split())}" did not pass, and without a workflow every reported check must')
+
+
 def page(doc, key):
     rows = doc[key]
     if (not isinstance(rows, list) or not 1 <= len(rows) <= JOB_PAGE or type(doc["total_count"]) is not int
@@ -347,6 +358,8 @@ if __name__ == "__main__":
             print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
             print(read_checks(sys.stdin.read(), *args))
+        elif op == "outside":
+            outside(evidence(sys.stdin.read()))
         elif op == "run-name":
             print("run-name: " + RUN_NAME)
         elif op == "github-run":
