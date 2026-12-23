@@ -107,8 +107,60 @@ concurrent_round() { # own|shared -> ten prepares at once, ten verifies at once,
     || no "concurrent $mode registry after clean: $na lines; $(grep "$mode-" "$REG")"
   rm -rf "$scr/qargi.zzzzzz" "$rt/qargi-run.zzzzzz"
 }
+# A removal keeps the registry locked until its last file is gone. A prepare that meets it waits, says for what, and loses nothing. The slow removal ends when
+# that note is there (or the prepare has given up), so each case takes as long as a prepare waits before it speaks: they run beside the rounds, with a state of their own.
+NOTE='waiting for the registry lock .* a cleanup \(qargi local clean\) in progress'
+slow_removal() { # DIR NOTE -> remove DIR/victim under the guard every cleanup uses, slowly
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  QARGI_STATE=$1/s bash -c '. "$1/lib/lib.sh"; D=$2; NOTE=$3
+    slow() {
+      : > "$D/held"
+      for _ in $(seq 300); do if grep -Eq "$NOTE" "$D/err" || [ -e "$D/rc" ]; then break; fi; sleep 0.2; done
+      if [ -s "$D/s/local-runs.jsonl" ]; then echo registered; else echo none; fi > "$D/seen"
+      rm -rf -- "$1"
+    }
+    guard_removal "" slow "$D/victim"' slow "$PWD" "$1" "$2"
+}
+slow_case() { # early|late -> one prepare against one slow removal, which starts before the prepare or directly before the run is registered
+  local d=$T/slow-$1 path=$PATH
+  mkdir -p "$d/s" "$d/scr" "$d/rt" "$d/victim" "$d/shim"; : > "$d/err"; : > "$d/victim/file"
+  if [ "$1" = early ]; then
+    slow_removal "$d" "$NOTE" &
+    until [ -e "$d/held" ]; do sleep 0.1; done
+  else
+    declare -f slow_removal > "$d/removal"
+    # shellcheck disable=SC2016  # expanded by the shim
+    printf '#!/usr/bin/env bash\nPATH=%q\npython3 "$@"; rc=$?\ncase "$*" in *"attempts.py init "*) . %q; cd %q; slow_removal %q %q >/dev/null 2>&1 & until [ -e %q ]; do sleep 0.1; done;; esac\nexit $rc\n' \
+      "$PATH" "$d/removal" "$PWD" "$d" "$NOTE" "$d/held" > "$d/shim/python3"
+    chmod +x "$d/shim/python3"; path=$d/shim:$PATH
+  fi
+  PATH=$path QARGI_STATE=$d/s QARGI_RUN_TMP=$d/rt ./bin/qargi local prepare --repo "$T/r" --base main --slug "slow-$1" --scratch "$d/scr" > "$d/out" 2>> "$d/err"
+  echo $? > "$d/rc"
+  wait
+}
+slow_check() { # early|late
+  local d=$T/slow-$1 r
+  r=$(sed -n '1,/^$/s/^RUN=//p' "$d/out")
+  { [ "$(cat "$d/rc")" = 0 ] && [ -n "$r" ] && [ -d "$r/clone" ] && [ "$(jq -r .run "$d/s/local-runs.jsonl")" = "$r" ] && [ "$(grep -Ec "$NOTE" "$d/err")" = 1 ]; } \
+    && ok "a prepare that meets a slow removal ($1) waits, names the cleanup once and registers its run" || no "slow removal, $1: rc=$(cat "$d/rc") $(cat "$d/err")"
+  { [ "$(cat "$d/seen")" = none ] && [ ! -e "$d/victim" ]; } && ok "and nothing was registered before that removal ended" || no "slow removal, $1: seen=$(cat "$d/seen")"
+}
+slow_case early & slow_early=$!
+slow_case late & slow_late=$!
 concurrent_round own
 concurrent_round shared
+wait "$slow_early" "$slow_late"
+slow_check early
+slow_check late
+# a registry lock that never comes free ends the prepare with the reason, at either place it is taken: what it made is gone and the registry has its old bytes
+cp "$REG" "$T/reg.before"; mkdir -p "$T/lockshim"
+for mode in s x; do
+  scr=$T/busy-$mode; mkdir -p "$scr" "$scr.rt"
+  printf '#!/bin/sh\ncase " $* " in " -%s -w "*" 9 ") exit 1;; esac\nexec %s "$@"\n' "$mode" "$(command -v flock)" > "$T/lockshim/flock"; chmod +x "$T/lockshim/flock"
+  o=$(PATH=$T/lockshim:$PATH QARGI_RUN_TMP=$scr.rt ./bin/qargi local prepare --repo "$T/r" --base main --slug "busy-$mode" --scratch "$scr" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -Eq "$NOTE" <<<"$o" && grep -q "the registry lock .* is still held" <<<"$o" && [ -z "$(ls -A "$scr")$(ls -A "$scr.rt")" ] && cmp -s "$T/reg.before" "$REG"; } \
+    && ok "a registry lock that stays held (flock -$mode) ends the prepare with the reason and leaves nothing" || no "busy registry lock -$mode: rc=$rc [$(ls -A "$scr")] [$(ls -A "$scr.rt")] $o"
+done
 # the registry's lock is opened for appending and checked when the run's line is added: a lock that became a hard link of another file after the
 # lifecycle's own check of it (planted here by a python3 on PATH, right after lc init) ends the prepare (exit 1), that file keeps its bytes and the
 # registry gains no line

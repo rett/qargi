@@ -24,6 +24,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 import member_sandbox as M
+from test_gate_sandbox import ENDED_ORPHAN, MANY_ORPHANS
 
 PROCESS = {"net": "host", "userns": "nested", "dev": "full"}
 PRIVATE = {"net": "private", "userns": "disabled", "dev": "minimal"}
@@ -1826,6 +1827,30 @@ class Policy(Scratch):
                     f"{scratch}/../{run.name}/tmp", f"{scratch}/tmp/", f"{scratch}/tmp/."):
             invalid(row | {"tmpdir": bad})
 
+    def test_historical_scratch_with_a_report_pin(self):
+        """Verifying a legacy report adds report_scan_sha256 to its row, which stays there after cleanup."""
+        self.outside_hidden_roots()
+        parent = self.root / "history"
+        parent.mkdir()
+        row = dict(run=f"{parent}//qargi.Abc123", tmpdir=f"{parent}//qargi-run.Def456", slug="sample", ability="review",
+                   profile="", lead=None, base="develop", started="2025-01-01T00:00:00Z", verified="2025-01-01T01:00:00Z",
+                   cleaned="2025-01-02T00:00:00Z", repo=str(self.repo), project="p", answers={}, report_scan_sha256="0a" * 32)
+        row["class"] = "read-only"
+
+        def register(record):
+            put(self.registry, json.dumps(self.row) + "\n" + json.dumps(record) + "\n")
+
+        register(row)
+        parents = [str(self.run_dir.parent), str(parent)]
+        self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+        self.assertIn(str(parent), M._expect(M.view(self.row, "per_call"))["tmpfs"])
+        unclassed = {k: v for k, v in row.items() if k != "class"}
+        for record in (row | {"class": "write"}, unclassed, row | {"lifecycle": 1, "tmpdir": f"{parent}/qargi-run.Def456/", "run": f"{parent}/qargi.Abc123"},
+                       *(row | {"report_scan_sha256": pin} for pin in (None, 1, "", "0A" * 32, "0a" * 31, "0a" * 32 + "\n", "0a" * 33))):
+            register(record)
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                M.paths_doc.sandbox_run_roots(self.row["run"])
+
     def test_missing_or_invalid_registered_tmp_fails_closed(self):
         run = self.root / "history" / "gone"
         row = dict(run=str(run), slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")
@@ -2516,6 +2541,14 @@ assert sys.stdin.read() == "prompt"
         self.assertEqual(M.run(self.row, 'exec 9>"$OUT/lock"; flock 9 || exit 1; sleep 120 &'), 0)
         with (self.out / "lock").open() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_orphans_are_collected_while_the_call_runs(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS), ("process", PRIVATE)):
+            self.require_box(shape)
+            for script, code in ((ENDED_ORPHAN, 0), (MANY_ORPHANS + "exit 7", 7), (MANY_ORPHANS + "kill -KILL $$", 137),
+                                 (MANY_ORPHANS + "kill -TERM $$", 143)):
+                with self.subTest(shape=shape, modes=modes, script=script):
+                    self.assertEqual(M.run(self.row, ["/bin/bash", "-c", script] if modes else script, shape, modes), code)
 
     def test_per_call_refuses_a_terminal_on_standard_output(self):
         # bwrap --dev would bind that terminal at /dev/console. The launcher names the cause, and the helper refuses the mount without it.

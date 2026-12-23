@@ -13,8 +13,15 @@
 # after the release is created). Offline: a bare repository is the origin, gh is a fake (its api answers the tag of the origin, or $T/pubtag). The owner's key is a software test key; the owner's terminal, key
 # tool and trust are injected by function argument (tests/owner_sig_harness.py): a python3 first on PATH runs lib/release_sign.py's sign-tag and
 # verify-tag through a driver that calls its main() with them (no variable of qargi relocates or loosens anything).
-# Run: tests/test_release_tag_sign.sh
+# Run: tests/test_release_tag_sign.sh [recovery|requests|all]
 set -u
+# Both parts start with the same fresh repository and keys. With no argument
+# the blocks run in version order, sharing a single fixture as before.
+shopt -u nocasematch  # Selector validation must be case-sensitive like part().
+PARTS="recovery requests"
+PART=${1-all}
+[[ $# -le 1 && $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_release_tag_sign.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -28,10 +35,9 @@ mkdir -p "$HOME" "$T/c/projects" "$T/bin" "$T/standin"
 O=$T/origin.git
 cat > "$T/bin/gh" <<G
 #!/usr/bin/env bash
+case "\$*" in *"pr "*|"api --hostname github.com "*) exec bash "$TOOL/tests/fixtures/release/gh" "\$@";; esac
 echo "\$*" >> "$T/gh.log"
 case "\$*" in
-  *"pr create"*) echo https://example.net/acme/app/pull/1;;
-  *"pr checks"*) if [ -e "$T/checks-fail" ]; then printf 'ci\tfail\t1m\thttps://example.net/c\n'; exit 1; fi; printf 'ci\tpass\t1m\thttps://example.net/c\n';;
   *"release view"*) [ -e "$T/released-\$5" ] && exit 0; echo "release not found" >&2; exit 1;;
   *"release create"*) : > "$T/released-\$5"; [ ! -e "$T/swap-after-create" ] || cp "$T/swap-after-create" "$T/pubtag"; echo "https://example.net/acme/app/releases/tag/\$5";;
   "api repos/acme/app/git/ref/tags/"*)
@@ -48,6 +54,9 @@ G
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
+if [[ ${TIP_OUTAGE:-} == 1 && $* == *" ls-remote origin refs/heads/release/0.2.0" ]]; then
+  exit 128
+fi
 if [ -n "${DIE_BEFORE:-}" ] && [ ! -e "${DIE_FLAG:-/nonexistent}" ]; then
   case " $* " in *"$DIE_BEFORE"*) : > "$DIE_FLAG"; kill -9 "$PPID"; exit 137;; esac
 fi
@@ -113,25 +122,68 @@ PS() { (cd "$R" && "$DA" plan show "$@"); }
 REL() { (cd "$R" && "$DA" release "$@"); }
 rev() { git -C "$1" rev-parse -q --verify "$2" 2>/dev/null || echo none; }
 commit_on() { # BRANCH FILE: one commit on BRANCH, made in a temporary worktree
-  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$2" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "add $2"; git -C "$R" worktree remove --force "$w"
+  local w rc=0
+  w=$(mktemp -d "$T/w.XXXXXX") && git -C "$R" worktree add -q "$w" "$1" || return 1
+  echo "$2" > "$w/$2" && git -C "$w" add -A && git -C "$w" commit -q -m "add $2" || rc=$?
+  git -C "$R" worktree remove --force "$w" || return 1
+  return "$rc"
 }
-rstart() { local t; t=$(REL start "$@" 2>&1 | tok); [ -n "$t" ] && REL start "$@" --plan "$t" --approved go >/dev/null 2>&1; }
-rpush() { local t; t=$(REL push "$@" | tok); REL push "$@" --plan "$t" --approved go >/dev/null 2>&1; }
+setup() {
+  local log
+  log=$("$@" 2>&1) || { no "(setup) $*: rc=$? $log"; exit 1; }
+}
+apply_plan() {
+  local plan t
+  plan=$(REL "$@" 2>&1) && t=$(tok <<<"$plan") && [ -n "$t" ] || { printf '%s\n' "$plan"; return 1; }
+  REL "$@" --plan "$t" --approved go
+}
+rstart() { setup apply_plan start "$@"; }
+rpush() { setup apply_plan push "$@"; }
 rec() { printf '%s/s/finish-intent/app-%s.json' "$T" "$1"; }   # KIND-VERSION -> the record
 state() { jq -r '.state' "$(rec "$1")" 2>/dev/null || echo none; }
+finish_refusal() {
+  sed -n 's/^qargi-refusal\/1 //p' <<<"$out" |
+    jq -se --arg code "$1" --arg detail "$2" \
+      'length == 1 and (.[0] | .code == $code and .exit == 1 and .verb == "release finish" and .detail == $detail)' >/dev/null
+}
 prepare() { # VERSION [ARGS]: the preparation plan of finish and its apply, which stops awaiting the signature (exit 4)
   local v=$1; shift; local t; t=$(REL finish "$v" "$@" | tok); [ -n "$t" ] || return 1
   REL finish "$v" "$@" --plan "$t" --approved "prepare it" >/dev/null 2>&1; [ $? = 4 ]
 }
 sign() { REL sign-tag "$@" --key "$T/keys/owner"; }
+unconfirmed_status() {
+  local out
+  out=$(REL status "$1" 2>&1) && grep -q "^tag_sign: $2. The preparation is kept" <<<"$out" &&
+    ! grep -Eq "awaits the owner's signature|sign-tag|--signature|--request|--key|plan of the push|abandon|next in the cut|--plan" <<<"$out" &&
+    ok "status keeps the $2 preparation without instructions: $3" || no "$3: $out"
+}
+moved_status() { # VERSION STATE LABEL: once the branch moved, status leads to the plan that gives the preparation up, and to nothing that signs or pushes it
+  local out plan
+  out=$(REL status "$1" 2>&1) && plan=$(REL finish "$1" 2>&1)
+  grep -q "^tag_sign: $2. release/$1 moved after the preparation.*Run qargi release finish $1 .*separate plan to abandon" <<<"$out" &&
+    ! grep -Eq "awaits the owner's signature|sign-tag|--signature|--request|--key|plan of the push|Resolve the pull request|next in the cut|--plan" <<<"$out" &&
+    grep -q "what it was prepared from moved" <<<"$plan" && [ -n "$(tok <<<"$plan")" ] && [ "$(state "release-$1")" = "$2" ] &&
+    ok "status names the plan to abandon the $2 preparation: $3" || no "$3: $out / $plan"
+}
+branch_moves() { # VERSION STATE: the same with a fix that is not pushed and with a pushed one; the branch is put back
+  local ref=refs/heads/release/$1 was new
+  was=$(rev "$R" "$ref") && new=$(git -C "$R" commit-tree -p "$was" -m fix "$was^{tree}") && git -C "$R" update-ref "$ref" "$new" || { no "(setup) move $ref"; return; }
+  moved_status "$1" "$2" "a fix that is not pushed"
+  if git -C "$R" remote get-url origin >/dev/null 2>&1; then
+    git -C "$R" push -q origin "$ref"; moved_status "$1" "$2" "a pushed fix"
+    git -C "$R" push -q --force origin "$was:$ref"; git -C "$R" fetch -q origin
+  fi
+  git -C "$R" update-ref "$ref" "$was"
+}
 resume() { # VERSION [ARGS]: the plan of the push and its apply
   local v=$1; shift; local t; t=$(REL finish "$v" "$@" | tok); [ -n "$t" ] || return 1
   REL finish "$v" "$@" --plan "$t" --approved "push it"
 }
 
+if part recovery; then
 # --- a release: prepared, signed, then pushed under the push's own plan
-REL verify 0.2.0 >/dev/null 2>&1; commit_on develop dev-a.txt; REL verify 0.2.0 >/dev/null 2>&1
-rstart 0.2.0 --date 2026-01-02 && rpush 0.2.0 || no "(setup) start and push of 0.2.0"
+setup REL verify 0.2.0; setup commit_on develop dev-a.txt; setup REL verify 0.2.0
+rstart 0.2.0 --date 2026-01-02; rpush 0.2.0
 m0=$(rev "$R" master); d0=$(rev "$R" develop); h=$(rev "$R" release/0.2.0); om0=$(rev "$O" refs/heads/master); od0=$(rev "$O" refs/heads/develop)
 out=$(REL finish 0.2.0 2>&1); rc=$?; t1=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t1" ] && grep -q "tag: signed by the owner (release.tag_sign, principal owner@test.invalid, application ssh:app-owner)" <<<"$out" && grep -q "stops (exit 4) before anything is tagged, moved or pushed" <<<"$out" \
@@ -195,9 +247,45 @@ grep -q "$UNPROT" <<<"$sout" && ok "sign-tag says that the owner signers file is
 out=$(REL finish 0.2.0 --plan "$t1" --approved "push it" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"plan-stale"' <<<"$out" && grep -q "is the token of the preparation" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "the preparation token is refused for the push: nothing pushed" || no "preparation token for the push: rc=$rc $out"
+for change in PR_TEST_BASE=develop PR_TEST_NUM=9; do
+  out=$(export "${change?}"; REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+  # A confirmed replacement has its own abandonment plan. The old token
+  # is stale there, while a wrong base blocks resume outright.
+  case $change in
+    PR_TEST_BASE=*) finish_refusal release-pr-identity phase=resume;;
+    PR_TEST_NUM=*) grep -q '"code":"plan-stale"' <<<"$out";;
+  esac &&
+    [ $rc = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
+    && ok "signed resume refuses a changed PR ($change) and keeps the preparation" || no "PR identity: rc=$rc $out"
+done
+for mode in target head number unrelated; do
+  out=$(PR_TEST_RUN=$mode REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+  [ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=resume checks=unverified" && grep -q 'are unverified now' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
+    && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "signed push refuses $mode run evidence" || no "$mode: $out"
+done
+out=$(TIP_OUTAGE=1 REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+[ "$rc" = 1 ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" &&
+  grep -Fq "cannot confirm release/0.2.0 at $h here and on origin: nothing was pushed" <<<"$out" &&
+  [ "$(state release-0.2.0)" = signed ] && [ "$(rev "$R" refs/tags/0.2.0)" = "$tg" ] &&
+  [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(rev "$O" master)" = "$om0" ] &&
+  ok "an unavailable final branch read keeps the signed finish" || no "tip outage: rc=$rc $out"
+: > "$T/fail-next"
+out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+[ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=final checks=failing" && grep -q 'failing at final confirmation' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
+  && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "a late failure stops the signed push" || no "late failure: $out"
 : > "$T/checks-fail"; out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?; rm -f "$T/checks-fail"
-[ $rc = 1 ] && grep -q "are failing now (they passed when the finish was prepared): nothing was pushed" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
+[ $rc = 1 ] && finish_refusal release-pr-checks "phase=resume checks=failing" && grep -q "are failing now (they passed when the finish was prepared): nothing was pushed" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "checks of the pull request that fail across the pause refuse the push" || no "changed checks: rc=$rc $out"
+printf '#!/bin/sh\nexit 1\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+rm "$O/hooks/pre-receive"
+[ "$rc" = 1 ] && [ "$(state release-0.2.0)" = push-attempted ] && [ "$(rev "$O" refs/tags/0.2.0)" = none ] \
+  && ok "a rejected push leaves a retry" || no "rejected push: $out"
+: > "$T/fail-next"
+out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
+rm -f "$T/checks-fail"
+[ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=final checks=failing" && grep -q 'failing at final confirmation' <<<"$out" && [ "$(state release-0.2.0)" = push-attempted ] \
+  && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "a late failure stops a signed retry" || no "late retry: $out"
 out=$(LOSE_PUSH=$T/lost REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
 [ $rc = 1 ] && [ -e "$T/lost" ] && grep -q "reported a failure, and origin may hold it anyway" <<<"$out" && [ "$(state release-0.2.0)" = push-attempted ] \
   && [ "$(rev "$O" refs/heads/master)" = "$nm" ] && [ "$(rev "$O" refs/heads/develop)" = "$ns" ] && [ "$(rev "$O" refs/tags/0.2.0)" = "$tg" ] && [ "$(rev "$R" master)" = "$m0" ] \
@@ -205,6 +293,13 @@ out=$(LOSE_PUSH=$T/lost REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1)
 out=$(REL status 0.2.0 2>&1); o2=$(REL publish 0.2.0 2>&1); rc=$?
 grep -q "^tag_sign: push attempted: the atomic push of 0.2.0 was sent and its outcome is not known here" <<<"$out" && [ $rc = 1 ] && grep -q "is past an attempted push" <<<"$o2" \
   && ok "status: push attempted; publish waits for the finish" || no "status push-attempted: $out / rc=$rc $o2"
+mv "$T/app.pr" "$T/closed.pr"
+git -C "$R" config remote.origin.pushurl "$T/elsewhere.git"
+out=$(REL finish 0.2.0 2>&1); rc=$?
+git -C "$R" config --unset remote.origin.pushurl
+[ "$rc" = 1 ] && finish_refusal push-recovery-destination "" && grep -q 'recorded destination' <<<"$out" && [ "$(state release-0.2.0)" = push-attempted ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" refs/tags/0.2.0)" = "$tg" ] && [ "$(rev "$O" refs/tags/0.2.0)" = "$tg" ] \
+  && ok "only the attempted destination can establish recovery" || no "changed destination: $out"
 out=$(REL finish 0.2.0 2>&1); rc=$?; t3=$(tok <<<"$out")
 [ $rc = 0 ] && [ "$t3" = "$t2" ] && grep -q "push: done already: .* holds master, develop and the tag at the new ids (asked just now)" <<<"$out" && [ "$(rev "$R" master)" = "$m0" ] \
   && ok "finish asks the push address first: the push is done, and the plan of what is left has the same token" || no "observe after a lost answer: rc=$rc $out"
@@ -213,6 +308,7 @@ out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
   && [ "$(rev "$R" refs/qargi/pending/0.2.0/master)" = none ] && [ "$(rev "$R" refs/qargi/pending/0.2.0/second)" = none ] && [ "$(jq -r '.receipts.finish.object_id' "$rcp")" = "$tg" ] \
   && grep -q '"verb":"release:finish"' "$T/s/audit.log" && grep -q '"verb":"release:sign-tag"' "$T/s/audit.log" \
   && ok "the same plan completes: master, develop and the tag here, the branch deleted, the pending refs and the record gone, the receipt kept" || no "complete: rc=$rc $out"
+mv "$T/closed.pr" "$T/app.pr"
 out=$(REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "no branch release/0.2.0" <<<"$out" && [ ! -e "$(rec release-0.2.0)" ] && [ "$(rev "$R" refs/tags/0.2.0)" = "$tg" ] && ok "finish of a completed release is refused and changes nothing" || no "finish again: rc=$rc $out"
 out=$(REL status 0.2.0 2>&1)
@@ -252,7 +348,7 @@ out=$(REL status 0.2.0 2>&1)
 grep -qF "tag_sign: the tag 0.2.0 ($tg) verifies by its id as the owner's signed tag" <<<"$out" && ok "(setup) the key listed again: the tag verifies" || no "status after restore: $out"
 
 # --- a death between a record and its ref, then after the push; a foreign tag
-commit_on develop dev-b.txt; REL verify 0.3.0 >/dev/null 2>&1; rstart 0.3.0 --date 2026-01-03 --allow-empty-notes && rpush 0.3.0 || no "(setup) 0.3.0"
+setup commit_on develop dev-b.txt; setup REL verify 0.3.0; rstart 0.3.0 --date 2026-01-03 --allow-empty-notes; rpush 0.3.0
 t=$(REL finish 0.3.0 | tok)
 DIE_BEFORE="update-ref refs/qargi/pending/0.3.0/master" DIE_FLAG=$T/die-a REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ $rc != 4 ] && [ -e "$T/die-a" ] && [ "$(state release-0.3.0)" = prepared ] && [ "$(rev "$R" refs/qargi/pending/0.3.0/master)" = none ] && ok "(setup) a finish died between the record and the pending refs" || no "death before the pending ref: rc=$rc"
@@ -295,8 +391,8 @@ out=$(PUB 0.3.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/swap-after-cre
   && ok "a tag replaced at the publication repository while the release is created is said, and no publish receipt is written" || no "swap after create: rc=$rc $out"
 rm -f "$R/NOTES.md"
 
-# --- an uncertain push, two push addresses, a stale preparation and its plan
-commit_on develop dev-c.txt; REL verify 0.4.0 >/dev/null 2>&1; rstart 0.4.0 --date 2026-01-04 --allow-empty-notes && rpush 0.4.0 || no "(setup) 0.4.0"
+# --- an uncertain push and two push addresses
+setup commit_on develop dev-c.txt; setup REL verify 0.4.0; rstart 0.4.0 --date 2026-01-04 --allow-empty-notes; rpush 0.4.0
 git -C "$R" remote set-url --add --push origin "$O"; git -C "$R" remote set-url --add --push origin "$T/other.git"
 out=$(REL finish 0.4.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "refused \\[push-dest-multiple\\]" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "with two push addresses the plan is refused (one receiving repository)" || no "two push addresses: rc=$rc $out"
@@ -321,11 +417,14 @@ out=$(REL publish 0.4.0 2>&1); rc=$?; o2=$(REL status 0.4.0 2>&1)
   && grep -qF "warning: tag_sign: the tag 0.4.0 ($other) is not the owner's signed tag" <<<"$o2" \
   && ok "a local tag replaced by another annotated tag of the same commit: publish refuses (tag-foreign), status warns" || no "replaced local tag: rc=$rc $out / $o2"
 git -C "$R" update-ref refs/tags/0.4.0 "$tg"
+fi
 
-commit_on develop dev-d.txt; REL verify 0.5.0 >/dev/null 2>&1; rstart 0.5.0 --date 2026-01-05 --allow-empty-notes && rpush 0.5.0 || no "(setup) 0.5.0"
+if part requests; then
+# --- a stale preparation, its abandonment and a replacement PR
+setup commit_on develop dev-d.txt; setup REL verify 0.5.0; rstart 0.5.0 --date 2026-01-05 --allow-empty-notes; rpush 0.5.0
 prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 || no "(setup) prepare and sign 0.5.0"
 tg=$(rev "$R" refs/tags/0.5.0); nm=$(jq -r '.refs[0].new' "$(rec release-0.5.0)")
-commit_on develop dev-e.txt
+setup commit_on develop dev-e.txt
 out=$(REL finish 0.5.0 2>&1); rc=$?; ts=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$ts" ] && grep -q "what it was prepared from moved:" <<<"$out" && grep -q "develop is at" <<<"$out" && grep -q "the signed tag object $tg was never pushed" <<<"$out" && [ "$(state release-0.5.0)" = signed ] \
   && ok "a second target that moved after the signature: the plan gives the preparation up and says the signed tag was never pushed" || no "stale plan: rc=$rc $out"
@@ -336,18 +435,96 @@ git -C "$R" tag -d 0.5.0 >/dev/null
 out=$(REL finish 0.5.0 2>&1); ts=$(tok <<<"$out"); out=$(REL finish 0.5.0 --plan "$ts" --approved "give it up" 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$(rec release-0.5.0)" ] && [ "$(rev "$R" refs/qargi/pending/0.5.0/master)" = none ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] && [ "$(rev "$O" refs/tags/0.5.0)" = none ] \
   && grep -q '"verb":"release:finish-drop"' "$T/s/audit.log" && ok "the plan applied removes the pending refs and the record by exact id; nothing reached origin" || no "stale drop: rc=$rc $out"
-REL verify 0.5.0 >/dev/null 2>&1; rpush 0.5.0
-prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 && resume 0.5.0 >/dev/null 2>&1 && [ "$(rev "$O" "refs/tags/0.5.0^{commit}")" = "$(rev "$R" master)" ] && ok "prepared again and signed again, the release goes out" || no "0.5.0 again"
+setup REL verify 0.5.0; rpush 0.5.0
+prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 || no "(setup) sign before replacing the PR"
+before=$(rev "$R" master); branch=$(rev "$R" release/0.5.0); second=$(rev "$R" develop)
+old=$(REL finish 0.5.0 | tok)
+export PR_TEST_NUM=9
+out=$(REL finish 0.5.0 --plan "$old" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'plan-stale' <<<"$out" && [ "$(state release-0.5.0)" = signed ] \
+  && [ "$(rev "$O" refs/tags/0.5.0)" = none ] && ok "replacement invalidates signed approval" || no "replacement: $out"
+out=$(REL finish 0.5.0 2>&1); drop=$(tok <<<"$out")
+[ -n "$drop" ] && [ "$drop" != "$old" ] && grep -q 'identity changed since preparation.*#1 to .*#9' <<<"$out" \
+  && ok "abandonment names the replacement" || no "drop plan: $out"
+out=$(PR_TEST_NUM=10 REL finish 0.5.0 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 1 ] && [ "$(state release-0.5.0)" = signed ] && ok "drop binds the replacement" || no "changed again: $out"
+out=$(REL finish 0.5.0 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(state release-0.5.0)" = none ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] \
+  && [ "$(rev "$R" refs/qargi/pending/0.5.0/master)" = none ] && [ "$(rev "$R" refs/qargi/pending/0.5.0/second)" = none ] \
+  && [ "$(rev "$R" master)" = "$before" ] && [ "$(rev "$R" develop)" = "$second" ] && [ "$(rev "$R" release/0.5.0)" = "$branch" ] \
+  && [ "$(rev "$O" refs/tags/0.5.0)" = none ] && ok "abandon only the stale preparation" || no "drop: $out"
+prepare 0.5.0 --ignore-checks "manual signed review" && sign 0.5.0 >/dev/null 2>&1 || no "(setup) prepare and sign again"
+fresh=$(REL finish 0.5.0 | tok)
+: > "$T/fail-next"
+out=$(REL finish 0.5.0 --plan "$fresh" --approved go 2>&1); rc=$?
+rm -f "$T/checks-fail"
+[ "$rc" = 0 ] && [ "$(rev "$O" "refs/tags/0.5.0^{commit}")" = "$(rev "$R" master)" ] \
+  && grep -qF "checks ignored: manual signed review (scope: github.com/acme/app master release/0.5.0 $branch #9)" "$T/s/audit.log" \
+  && ok "prepared and signed again, the release records a late override on the new scope" || no "0.5.0 again: $out"
+unset PR_TEST_NUM
 
 # --- under the approved cut: the preparation runs under it, the push of the signed tag does not
-commit_on develop dev-f.txt; REL verify 0.6.0 >/dev/null 2>&1
+setup commit_on develop dev-f.txt; setup REL verify 0.6.0
 cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"
 grep -q "the owner then signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and the push of the signed tag" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
   && ok "the plan of the cut names only --request then --signature FILE with owner.signing request" || no "cut plan hint under request: $out"
 out=$(REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes 2>&1); ct=$(tok <<<"$out")
 grep -q "release.tag_sign: the cut's approval covers finish up to its preparation" <<<"$out" && ok "the plan of the cut says it covers the preparation, not the push of the signed tag" || no "cut plan: $out"
-REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it" >/dev/null 2>&1; REL start 0.6.0 --plan "$ct" >/dev/null 2>&1; REL push 0.6.0 --plan "$ct" >/dev/null 2>&1
+setup REL plan 0.6.0 --date 2026-01-06 --allow-empty-notes --plan "$ct" --approved "ship it"
+out=$(REL plan 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release start 0.6.0 --plan $ct" <<<"$out" &&
+  ok "reopening the cut still offers start" || no "reopen before start: $out"
+setup REL start 0.6.0 --plan "$ct"
+out=$(REL plan 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release push 0.6.0 --plan $ct" <<<"$out" &&
+  ok "reopening the cut still offers push" || no "reopen before push: $out"
+out=$(PR_TEST_REF_RC=1 REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'pushed release/0.6.0, but could not confirm' <<<"$out" &&
+  grep -q 'no pull request was created' <<<"$out" && ! grep -q 'pr create .*--head release/0.6.0 ' "$T/gh.log" &&
+  [ "$(rev "$O" refs/heads/release/0.6.0)" = "$(rev "$R" release/0.6.0)" ] &&
+  jq -e '.done.push == null' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
+  ok "failed hosted ref lookup leaves the cut push incomplete" || no "cut ref: rc=$rc $out"
+out=$(REL push 0.6.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "push under the cut offers finish on the approved target" || no "cut push: rc=$rc $out"
+reopen_finish() {
+  local report
+  report=$(REL plan 0.6.0 2>&1) && grep -qxF '  finish: pending' <<<"$report" &&
+    grep -qF 'qargi release status 0.6.0' <<<"$report" && ! grep -Eq 'next in the cut|--plan' <<<"$report" &&
+    ok "reopening the cut points to status for $1" || no "reopen for $1: $report"
+}
+PR_TEST_NUM=9 reopen_finish "a replacement PR"
+out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
+o2=$(QARGI_GH=false REL status 0.6.0 2>&1); rc2=$?
+[ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q '^pull request scope: .* #9$' <<<"$out" &&
+  grep -q 'pull request recorded by the cut.*separate finish plan' <<<"$out" &&
+  grep -q 'pull request recorded by the cut.*separate finish plan' <<<"$o2" &&
+  ! grep -Eq 'next in the cut|--plan' <<<"$out$o2" &&
+  ok "a replacement or unavailable PR withholds the cut token before preparation" || no "cut status: $out / $o2"
+out=$(REL status 0.6.0 2>&1)
+grep -qF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "the original PR still permits the cut's finish instruction" || no "original cut status: $out"
+out=$(PR_TEST_NUM=9 REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && grep -q "pull request identity differs" <<<"$out" && [ "$(state release-0.6.0)" = none ] \
+  && ok "the cut binds finish to the PR recorded by push" || no "cut PR changed: rc=$rc $out"
+# A separately approved push can record a matching PR at a different target.
+jq '.repo.url = "https://github.com/acme/other"' "$T/app.pre" > "$T/c/projects/app.json"
+out=$(apply_plan push 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
+  ok "a separate push to another target withholds the cut token" || no "retargeted push: rc=$rc $out"
+scope="github.com/acme/other master release/0.6.0 $(rev "$R" release/0.6.0) #1"
+out=$(REL status 0.6.0 2>&1) &&
+  jq -e --arg scope "$scope" '.pr_target == "github.com/acme/app master release/0.6.0" and
+    .done.push.via == "own" and .done.push.pr_scope == $scope' "$T/s/release/app-0.6.0.cut.json" >/dev/null &&
+  grep -qxF "pull request scope: $scope" <<<"$out" && grep -q 'pull request checks of release/0.6.0: all passed' <<<"$out" &&
+  grep -q 'separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
+  ok "matching the latest push alone cannot authorize a cut retry at another target" || no "changed cut target: $out"
+reopen_finish "a different target"
+cp "$T/app.pre" "$T/c/projects/app.json"
+out=$(apply_plan push 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "a separate push back to the approved target offers finish" || no "restored push: rc=$rc $out"
+out=$(REL status 0.6.0 2>&1) && grep -qF "next in the cut $ct: qargi release finish 0.6.0 --plan $ct" <<<"$out" &&
+  ok "a separate push to the approved target restores the finish instruction" || no "restored cut target: $out"
 cp "$T/c/projects/app.json" "$T/app.pre"; jq '.owner.signing = "request"' "$T/app.pre" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
 out=$(REL finish 0.6.0 2>&1); cp "$T/app.pre" "$T/c/projects/app.json"; out2=$(REL finish 0.6.0 2>&1)
 grep -q "the owner signs the tag on their signing machine (qargi release sign-tag 0.6.0 --request, then --signature FILE), and finish then shows the plan of the push" <<<"$out" && ! grep -q -- "--key" <<<"$out" \
@@ -355,24 +532,57 @@ grep -q "the owner signs the tag on their signing machine (qargi release sign-ta
   && ok "the plan of finish names only --request then --signature FILE with owner.signing request, and --key FILE without it" || no "finish plan hint: $out / $out2"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 4 ] && [ "$(state release-0.6.0)" = prepared ] && ok "finish under the cut prepares (exit 4)" || no "finish under the cut: rc=$rc $out"
+reopen_finish "a prepared tag"
+git -C "$R" remote rename origin saved
+unconfirmed_status 0.6.0 prepared "origin missing under the cut"
+git -C "$R" remote rename saved origin
+out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'identity changed since preparation' <<<"$out" &&
+  grep -q 'tag_sign: prepared.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
+  ! grep -Eq "awaits the owner's signature|sign-tag|next in the cut|--plan" <<<"$out" &&
+  ok "status offers only a separate abandonment plan for a replaced PR under the cut" || no "prepared status: $out"
+branch_moves 0.6.0 prepared
 sign 0.6.0 >/dev/null 2>&1
+git -C "$R" branch -m release/0.6.0 saved
+unconfirmed_status 0.6.0 signed "branch missing under the cut"
+git -C "$R" branch -m saved release/0.6.0
+branch_moves 0.6.0 signed
+out=$(REL status 0.6.0 2>&1)
+grep -q 'plan of the push' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
+  ok "a signed push needs its own plan even on the original PR" || no "signed cut status: $out"
+reopen_finish "a signed tag"
+out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'tag_sign: signed.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
+  ! grep -Eq 'plan of the push|next in the cut|--plan' <<<"$out" &&
+  ok "status withholds signed push and cut retries after replacement" || no "signed status: $out"
 out=$(REL finish 0.6.0 --plan "$ct" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(rev "$O" refs/tags/0.6.0)" = none ] && [ "$(state release-0.6.0)" = signed ] && ok "the cut's token is refused for the push of the signed tag (cut-not-covering)" || no "cut token for the push: rc=$rc $out"
 resume 0.6.0 >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.0^{commit}")" = "$(rev "$R" master)" ] && [ "$(jq -r '.done.finish != null' "$T/s/release/app-0.6.0.cut.json")" = true ] && ok "its own plan and the owner's words push it, and the cut records finish" || no "push after the cut: rc=$rc"
+out=$(REL plan 0.6.0 2>&1) && grep -qF "the cut $ct of 0.6.0 is complete" <<<"$out" &&
+  ok "reopening the finished cut still reports completion" || no "reopen after finish: $out"
+fi
 
+if part recovery; then
 # --- a hotfix (into develop: no release is open)
-REL verify 0.6.1 >/dev/null 2>&1; rstart 0.6.1 --hotfix --date 2026-01-07 --allow-empty-notes || no "(setup) hotfix start"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" hotfix/0.6.1; echo fix > "$w/fix.txt"
+setup REL verify 0.6.1; rstart 0.6.1 --hotfix --date 2026-01-07 --allow-empty-notes
+w=$(mktemp -d "$T/w.XXXXXX") || exit 1
+setup git -C "$R" worktree add -q "$w" hotfix/0.6.1
+echo fix > "$w/fix.txt"
 awk 'index($0, "## [0.6.1]") == 1 { print; print ""; print "- the fix"; next } { print }' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
 git -C "$w" add -A; git -C "$w" commit -q -m fix; git -C "$R" worktree remove --force "$w"
-rpush 0.6.1 --hotfix || no "(setup) hotfix push"
+rpush 0.6.1 --hotfix
 prepare 0.6.1 --hotfix && [ "$(state hotfix-0.6.1)" = prepared ] && ok "a hotfix prepares under the same machine" || no "hotfix prepare"
+unconfirmed_status 0.6.1 prepared "hotfix inspected without --hotfix"
+out=$(REL status 0.6.1 --hotfix 2>&1)
+grep -q 'sign-tag 0.6.1 --hotfix' <<<"$out" && ok "status confirms the hotfix with --hotfix" || no "hotfix status: $out"
 out=$(sign 0.6.1 --hotfix 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(state hotfix-0.6.1)" = signed ] && ok "sign-tag --hotfix signs it" || no "hotfix sign: rc=$rc $out"
 out=$(resume 0.6.1 --hotfix 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.1^{commit}")" = "$(rev "$R" master)" ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" master)" ] && [ ! -e "$(rec hotfix-0.6.1)" ] && ok "and finish --hotfix pushes it; develop takes the tagged master commit" || no "hotfix push: rc=$rc $out"
+fi
 
+if part requests; then
 # --- signed on the owner's signing machine, from a request: --request writes the payload and the request file and moves nothing; the owner signs the payload
 # file alone with ssh-keygen -Y sign, in another directory, with no qargi code; --signature takes that signature in and makes the same signed transition as --key
 LAPTOP=$T/laptop; mkdir -p "$LAPTOP"
@@ -386,8 +596,42 @@ snap() { # VERSION -> every ref here and at origin, HEAD, and the record of the 
 }
 SIG() { REL sign-tag "$1" --signature "$2"; }
 nosign() { [ "$(state release-0.6.5)" = prepared ] && [ "$(rev "$R" refs/tags/0.6.5)" = none ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] && [ "$(rev "$R" master)" = "$m0" ]; }
-commit_on develop dev-r.txt; REL verify 0.6.5 >/dev/null 2>&1; rstart 0.6.5 --date 2026-01-07 --allow-empty-notes && rpush 0.6.5 && prepare 0.6.5 || no "(setup) prepare 0.6.5"
+setup commit_on develop dev-r.txt; setup REL verify 0.6.5; rstart 0.6.5 --date 2026-01-07 --allow-empty-notes; rpush 0.6.5; setup prepare 0.6.5
 RD=$T/s/sign-requests/app-0.6.5-tag; PF=$RD/app-0.6.5.tag
+# A signature request must stay with the PR that was prepared.
+REL sign-tag 0.6.5 --request >/dev/null 2>&1 && pending_sig=$(lsign "$PF") || no "(setup) outstanding request"
+before=$(snap 0.6.5)
+cp "$(rec release-0.6.5)" "$T/request.record"; cp "$PF.request" "$T/request.kept"
+git -C "$R" remote rename origin saved
+unconfirmed_status 0.6.5 prepared "origin missing with an open request"
+git -C "$R" remote rename saved origin
+git -C "$R" branch -m release/0.6.5 saved
+unconfirmed_status 0.6.5 prepared "branch missing with an open request"
+git -C "$R" branch -m saved release/0.6.5
+out=$(PR_TEST_NUM=9 REL status 0.6.5 2>&1); rc=$?
+o2=$(QARGI_GH=false REL status 0.6.5 2>&1); rc2=$?
+[ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q 'separate plan to abandon' <<<"$out" &&
+  grep -q 'preparation is kept' <<<"$o2" && ! grep -q 'abandon' <<<"$o2" &&
+  ! grep -Eq 'sign-tag|--signature|--request|--key' <<<"$out$o2" &&
+  ok "status suppresses stale signing instructions and an outage offers no abandonment" || no "request status: $out / $o2"
+out=$(PR_TEST_NUM=9 SIG 0.6.5 "$pending_sig" 2>&1); rc=$?
+o2=$(PR_TEST_NUM=9 REL sign-tag 0.6.5 --request --renew 2>&1); rc2=$?
+o3=$(PR_TEST_NUM=9 sign 0.6.5 2>&1); rc3=$?
+[ "$rc" = 1 ] && [ "$rc2" = 1 ] && [ "$rc3" = 1 ] && grep -Fq '[sign-request-stale]' <<<"$out" &&
+  [ "$(grep -c 'identity changed since preparation.*#1 to .*#9' <<<"$out$o2$o3")" = 3 ] &&
+  [ "$(snap 0.6.5)" = "$before" ] && cmp -s "$PF.request" "$T/request.kept" && cmp -s "$(rec release-0.6.5)" "$T/request.record" &&
+  ok "a replacement stops signature acceptance, request renewal and key signing" || no "replacement: $out / $o2 / $o3"
+out=$(PR_TEST_NUM=9 REL finish 0.6.5 2>&1); drop=$(tok <<<"$out")
+out=$(QARGI_GH=false REL finish 0.6.5 --plan "$drop" --approved drop 2>&1); rc=$?
+[ -n "$drop" ] && [ "$rc" = 1 ] && ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'cannot confirm the prepared pull request identity' <<<"$out" &&
+  cmp -s "$PF.request" "$T/request.kept" && cmp -s "$(rec release-0.6.5)" "$T/request.record" &&
+  ok "an outage cannot consume the abandonment plan or request" || no "outage: $out"
+out=$(PR_TEST_NUM=9 REL finish 0.6.5 --plan "$drop" --approved drop 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$RD" ] && [ ! -e "$(rec release-0.6.5)" ] &&
+  [ "$(rev "$R" refs/qargi/pending/0.6.5/master)" = none ] && [ "$(rev "$R" refs/qargi/pending/0.6.5/second)" = none ] &&
+  [ "$(rev "$R" refs/tags/0.6.5)" = none ] && [ "$(rev "$O" refs/tags/0.6.5)" = none ] &&
+  ok "approved abandonment removes the outstanding request and pending refs" || no "abandon: $out"
+prepare 0.6.5 || no "(setup) prepare 0.6.5 again"
 m0=$(rev "$R" master); h=$(rev "$R" release/0.6.5); nm=$(jq -r '.refs[0].new' "$(rec release-0.6.5)"); ns=$(jq -r '.refs[1].new' "$(rec release-0.6.5)")
 out=$(REL sign-tag 0.6.5 --key "$T/keys/owner" --request 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --request --signature "$T/x.sig" 2>&1); rc2=$?
 o3=$(REL sign-tag 0.6.5 --renew 2>&1); rc3=$?; o4=$(REL finish 0.6.5 --request 2>&1); rc4=$?
@@ -454,11 +698,11 @@ out=$(REL sign-tag 0.6.5 --request 2>&1); rc=$?; t2=$(jq -r '.request.tagger' "$
   && ok "an expired request is replaced by --request without --renew (a later tagger time)" || no "replace expired: rc=$rc $out"
 cp "$T/rec.kept" "$(rec release-0.6.5)"; cp "$T/pf.1" "$PF"; cp "$T/pfr.1" "$PF.request"
 # what the preparation was made of moved: the release head, master, a pending ref
-commit_on release/0.6.5 late.txt
+setup commit_on release/0.6.5 late.txt
 out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; o2=$(REL sign-tag 0.6.5 --request 2>&1); rc2=$?; git -C "$R" update-ref refs/heads/release/0.6.5 "$h"
 [ $rc = 1 ] && grep -q "refused \\[sign-request-stale\\]" <<<"$out" && grep -q "release/0.6.5 is at .* not at the head" <<<"$out" && grep -q "the signature is not used" <<<"$out" && nosign \
   && [ $rc2 = 1 ] && grep -q "No request was written" <<<"$o2" && cmp -s "$PF" "$T/pf.1" && ok "the release head moved: --signature is sign-request-stale, --request writes nothing" || no "stale head: rc=$rc $out / rc=$rc2 $o2"
-commit_on master late.txt
+setup commit_on master late.txt
 out=$(SIG 0.6.5 "$old" 2>&1); rc=$?; git -C "$R" update-ref refs/heads/master "$m0"
 [ $rc = 1 ] && grep -q "refused \\[sign-request-stale\\]" <<<"$out" && grep -q "master is at .* not at ${m0:0:12}" <<<"$out" && nosign && ok "master moved: sign-request-stale" || no "stale master: rc=$rc $out"
 git -C "$R" update-ref -d refs/qargi/pending/0.6.5/second
@@ -517,15 +761,25 @@ out=$(resume 0.6.5 2>&1); rc=$?
   && ok "finish after --signature pushes as before: master, develop and the signed tag at origin; the record and the request directory gone" || no "push after --signature: rc=$rc $out"
 out=$(SIG 0.6.5 "$new" 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(rev "$O" refs/tags/0.6.5)" = "$tg" ] && ok "--signature after the finish is refused" || no "signature after finish: rc=$rc $out"
+fi
 
+if part recovery; then
+# Keep the local releases with 0.2.0. The final checks compare that signed
+# tag with the unsigned 0.8.0 made here after removing origin.
 # --- no origin: the push is the local moves
-git -C "$R" remote remove origin
-commit_on develop dev-g.txt; REL verify 0.7.0 >/dev/null 2>&1; rstart 0.7.0 --date 2026-01-08 --allow-empty-notes || no "(setup) 0.7.0"
-REL verify 0.7.0 >/dev/null 2>&1
+setup git -C "$R" remote remove origin
+setup commit_on develop dev-g.txt; setup REL verify 0.7.0; rstart 0.7.0 --date 2026-01-08 --allow-empty-notes
+setup REL verify 0.7.0
 out=$(REL finish 0.7.0 2>&1); t=$(tok <<<"$out")
 grep -q "push: no" <<<"$out" && prepare 0.7.0 && ok "without origin finish prepares too" || no "no origin prepare: $out"
+branch_moves 0.7.0 prepared
+out=$(REL status 0.7.0 2>&1)
+grep -q 'sign-tag 0.7.0' <<<"$out" && ok "a local preparation still offers signing" || no "local prepared: $out"
 out=$(sign 0.7.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "no push: the repository has no origin" <<<"$out" && ok "sign-tag shows that nothing is pushed" || no "no origin sign: rc=$rc $out"
+out=$(REL status 0.7.0 2>&1)
+grep -q 'finish 0.7.0 to review the local moves' <<<"$out" && ! grep -q 'plan of the push' <<<"$out" &&
+  ok "a signed local release needs only local moves" || no "local signed: $out"
 out=$(REL finish 0.7.0 2>&1); grep -q "push: no, master and develop move here" <<<"$out" || no "no origin resume plan: $out"
 nm=$(jq -r '.refs[0].new' "$(rec release-0.7.0)")
 out=$(resume 0.7.0 2>&1); rc=$?
@@ -534,7 +788,7 @@ out=$(resume 0.7.0 2>&1); rc=$?
 
 # --- release.tag_sign false: one finish, as before (nothing awaits a signature)
 jq '.release.tag_sign = false' "$T/c/projects/app.json" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"
-commit_on develop dev-h.txt; REL verify 0.8.0 >/dev/null 2>&1; rstart 0.8.0 --date 2026-01-09 --allow-empty-notes; REL verify 0.8.0 >/dev/null 2>&1
+setup commit_on develop dev-h.txt; setup REL verify 0.8.0; rstart 0.8.0 --date 2026-01-09 --allow-empty-notes; setup REL verify 0.8.0
 out=$(REL finish 0.8.0 2>&1); t=$(tok <<<"$out")
 ! grep -q "signed by the owner" <<<"$out" && out=$(REL finish 0.8.0 --plan "$t" --approved go 2>&1) && [ "$(git -C "$R" cat-file -t "$(rev "$R" refs/tags/0.8.0)")" = tag ] && [ ! -e "$(rec release-0.8.0)" ] \
   && ok "with release.tag_sign false finish tags and finishes in one step" || no "tag_sign false: $out"
@@ -551,6 +805,7 @@ ok "publish, assets and site of a tag that is not the owner's signed tag are ref
 out=$(REL site 0.2.0 2>&1); rc=$?; o2=$(REL assets 0.2.0 2>&1); rc2=$?
 [ $rc = 1 ] && ! grep -q "does not verify" <<<"$out" && grep -q "no branch gh-pages" <<<"$out" && [ $rc2 = 0 ] && grep -q "building the release files of app 0.2.0" <<<"$o2" \
   && ok "the owner's signed tag passes: site goes on to its own checks, assets builds" || no "site and assets of the owner's tag: rc=$rc $out / rc=$rc2 $o2"
+fi
 
 shellcheck -x -S warning tests/test_release_tag_sign.sh && ok "shellcheck clean" || no "shellcheck"
 exit $fail

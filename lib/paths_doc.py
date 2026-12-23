@@ -406,7 +406,12 @@ def _cleaned_tmp(row):
             return False
     if "scope_widened" in row and (row.get("class") != "write" or not _scope_records(row["scope_widened"])):
         return False
-    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened"}
+    # Verifying a legacy report pins its accepted scan (save_run in local.sh). A lifecycle run keeps that in its private record.
+    if "report_scan_sha256" in row:
+        pin = row["report_scan_sha256"]
+        if lifecycle or row.get("class") != "read-only" or not isinstance(pin, str) or not re.fullmatch("[0-9a-f]{64}", pin):
+            return False
+    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened", "report_scan_sha256"}
     if lifecycle:
         if not _parents_without_links(run) or not _parents_without_links(tmp):
             return False

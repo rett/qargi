@@ -17,7 +17,7 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_LEAD=lead GIT_AUTHOR_
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin"
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs below would be refused as a member's
 REL="$DA release"; F="$DA feature"; B="$DA branch"
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 PLANS=$T/s/plans
 # plan_show ARGS: qargi plan show, always through bin/qargi (the route to lib/plan.py is part of what is tested)
 plan_show() { "$DA" plan show "$@"; }
@@ -92,14 +92,14 @@ $REL plan 0.2.0 --date 2026-03-04 --dry-run >"$T/do" 2>&1; dt=$(tok < "$T/do")
 [ ! -e "$PLANS/$dt.json" ] && ok "release plan --dry-run keeps no record of its own" || no "release plan dry run: $dt"
 $REL plan 0.2.0 --date 2026-03-04 >"$T/do" 2>&1; ct=$(tok < "$T/do")
 [ -n "$ct" ] || no "(setup) release plan: $(cat "$T/do")"
-chk "$ct" "release plan" "rel:0.2.0" "project:name kind:label version:name date:label keep:label allow-empty:label branch:ref base:ref head:sha master:sha second:ref steps:label start-plan:sha fix-paths:path push-dest:name"
+chk "$ct" "release plan" "rel:0.2.0" "project:name kind:label version:name date:label keep:label allow-empty:label branch:ref base:ref head:sha master:sha second:ref steps:label start-plan:sha fix-paths:path push-dest:name pull-request:name"
 st=$(jq -r '.lines[] | select(.label == "start-plan") | .value' "$PLANS/$ct.json")
 chk "$st" "release start" "rel:0.2.0" "project:name kind:label branch:ref base:ref head:sha version:name date:label files:path" "release start (planned by the cut)"
 [ "$(jq -r '[.lines[] | select(.label == "files") | .value] | join(",")' "$PLANS/$st.json")" = "CHANGELOG.md,VERSION" ] && ok "the files of the start are one entry each" || no "start files: $(jq -c '.lines' "$PLANS/$st.json")"
 $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1; $REL start 0.2.0 --plan "$ct" >/dev/null 2>&1
 git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null || no "(setup) the cut did not start the release: $($REL status 0.2.0 2>&1)"
 pt=$($REL push 0.2.0 | tok)
-chk "$pt" "release push" "rel:0.2.0" "project:name branch:ref head:sha push-dest:name"
+chk "$pt" "release push" "rel:0.2.0" "project:name branch:ref head:sha push-dest:name pull-request:name"
 git -C "$R" push -q origin release/0.2.0 2>/dev/null
 mkproj relj
 $REL verify 0.3.0 >/dev/null 2>&1
