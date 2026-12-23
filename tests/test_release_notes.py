@@ -5,7 +5,7 @@ with the count of what is not shown; characters, not bytes; the edge cases (an e
 it, a limit that cannot hold the notice); a section of a custom released-heading template; random sections never over the limit.
 Offline; a scratch home. Run: python3 tests/test_release_notes.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import os, random, re, subprocess, sys, tempfile, unittest
+import importlib.util, os, random, re, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RN = os.path.join(ROOT, "lib", "release_notes.py")
@@ -170,6 +170,40 @@ class Shortened(Base):
         self.assertNotIn("y" * 10, out)
         self.assertIn("2 of 2 entries are not shown here, 1 of them asking the reader to act:", out)
         self.assertLessEqual(len(out), 1000)
+
+    def test_every_entry_shown_and_the_rest_left_out_fills_the_page(self):
+        # every entry fits but the prose of a trailing heading does not: the last line is then the one without counts, longer than the
+        # counted one. A body that fills the room to the character still leaves the notes at or under the limit: swept over the size of the
+        # last entry (in process, so that one case of each is exact), and through the command at the real limit
+        spec = importlib.util.spec_from_file_location("release_notes", RN)
+        rn = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rn)
+
+        def section(n, size, last, prose):
+            return "### Fixed\n" + "".join("- entry %d %s\n" % (i, "x" * (size + (last if i == n - 1 else 0))) for i in range(n)) \
+                   + "### Notes\nThe notes of this release.\n" + "p" * prose + "\n"
+        full = 0
+        for limit, n, size, prose in ((552, 1, 0, 600), (1000, 1, 0, 1000), (1400, 3, 100, 1000)):
+            for url in ("", URL):
+                for last in range(limit):
+                    text = section(n, size, last, prose)
+                    try:
+                        out, shown, hidden, total = rn.fit(text, "1.0.0", "1.0.0", url, "CHANGELOG.md", limit)
+                    except ValueError:
+                        continue
+                    self.assertLessEqual(len(out), limit, (limit, last, url))
+                    if hidden == 0:
+                        self.assertIn("The rest of the section is not shown here", out)
+                        self.assertNotIn("### Notes", out)
+                        full += len(out) >= limit - 1
+        self.assertGreater(full, 0)   # some case shows every entry, leaves the prose out and fills the page
+        src = self.write("t.md", section(10, 12360, 928, 6000))
+        out = os.path.join(self.d, "t.out")
+        r = self.run_rn("fit", src, out, "--version", "1.0.0", "--repo-url", "https://github.com/o/r")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split()[:2], ["shortened", "125000"])   # the last entry, which filled the page, now waits for the longer line
+        with open(out, encoding="utf-8") as f:
+            self.assertLessEqual(len(f.read()), 125000)
 
     def test_a_limit_that_cannot_hold_the_notice_is_refused(self):
         src = self.write("s.md", self.section())

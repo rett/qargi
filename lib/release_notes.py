@@ -95,10 +95,11 @@ def fit(text, version, tag, url, name, limit):
         among = ", %d of them asking the reader to act" % hidden_actions if hidden_actions else ""
         return "%d of %d entries are not shown here%s: see %s.\n" % (hidden, total, among, where)
 
-    # the frame: the paragraph, the actions' heading, the longest last line there can be (every count at its most digits) and the blank
-    # lines between the parts
-    widest = footer(10 ** len(str(total)) - 1, 10 ** len(str(len(actions))) - 1 if actions else 0)
-    budget = limit - len(intro) - len(widest) - 3 - (len(aheading) if actions else 0)
+    # the frame: the paragraph, the actions' heading, the longest last line there can be and the blank lines between the parts. The last
+    # line is the counted one (every count at its most digits) or, when every entry is shown but text without an entry is left out, the
+    # one without counts: the room kept is that of the longer of the two
+    widest = max(len(footer(10 ** len(str(total)) - 1, 10 ** len(str(len(actions))) - 1 if actions else 0)), len(footer(0, 0)))
+    budget = limit - len(intro) - widest - 3 - (len(aheading) if actions else 0)
     if budget < 0:
         raise ValueError("a limit of %d characters cannot hold the notice of the shortened notes" % limit)
     shown_actions = []
