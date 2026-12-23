@@ -4,7 +4,8 @@ checkout with the real runner and helpers and steps of its own: a python3 that a
 of the tool; an edited source is run as it is now, also with its old size and modification time; a test cannot write to the cache with the rights it
 has, and a step during which the cache changed fails, also when the change was taken back, while the steps after it run without the cache; a file
 that is unreadable, of another python or cut off means a compilation or an error, never other code; a run whose cache cannot be made says so and goes on;
-the two scripts lib/agent.sh knows by their command line are started without the cache;
+the two scripts lib/agent.sh knows by their command line are started without the cache; a module python warns about when it compiles is not cached, so the
+warning is seen; a cache of another user is not used;
 a test started by hand has the plain python3 wrapper. On this checkout: an import of the large modules of lib/ compiles nothing.
 Run: python3 tests/test_bytecode.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -198,6 +199,30 @@ class ByHand(Case):
                 self.assertEqual(self.by_hand(body, c), (0, want))
         put(good)
         self.assertEqual(self.by_hand(body, c), (0, "first\n1"))
+
+    def test_a_module_python_warns_about_is_compiled_at_each_start_and_warns(self):
+        """Python prints a SyntaxWarning only when it compiles: a cached module would keep it from every test that wants an empty standard error."""
+        self.write("lib/probe.py", 'WORD = "first"\nSAME = WORD is "first"\n')
+        body = ('mkdir "$T/tool"; cp -r "$SRC/lib" "$T/tool/lib"; link_bytecode "$T/tool"\nfor d in "$SRC" "$T/tool"; do\n'
+                '  python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)" "$d/lib" 2>"$T/e"; grep -c "probe.py:2: SyntaxWarning" "$T/e"\ndone')
+        self.assertEqual(self.by_hand(body, ""), (0, "first\n1\nfirst\n1"))
+        self.assertEqual(self.by_hand(body, self.cache()), (0, "first\n1\nfirst\n1"))
+
+    def test_a_cache_of_another_user_is_not_used(self):
+        """Its owner could change it. No test can give a directory away, so the answer to the question who owns it is what changes here."""
+        c = self.cache()
+        ask = HEAD.replace('. "$SRC', 'function [ { case $1 in -O) return 1;; esac; builtin [ "$@"; }\n. "$SRC') + 'echo "cache=$HERMETIC_PYC"\n'
+        for head, want in ((HEAD + 'echo "cache=$HERMETIC_PYC"\n', "cache=" + c), (ask, "cache=")):
+            p = subprocess.run(["bash", self.write("tests/test_hand.sh", head)], env=dict(self.env, QARGI_TEST_PYC=c), capture_output=True, text=True)
+            self.assertEqual(p.stdout.strip(), want, p.stderr)
+        for uid, want in (("os.geteuid()", c), ("os.geteuid() + 1", "")):
+            p = subprocess.run([sys.executable, "-B", "-c", "import os, sys; sys.path.insert(0, sys.argv[1]); u = %s; os.geteuid = lambda: u; import hermetic; print(hermetic.PYC)" % uid,
+                                os.path.join(self.src, "tests")], env=dict(self.env, QARGI_TEST_PYC=c), capture_output=True, text=True)
+            self.assertEqual(p.stdout.strip(), want, p.stderr)
+
+    def test_a_name_that_ends_python_when_imported_does_not_end_the_builder(self):
+        self.write("lib/sample.py", "# from unittest.__main__ import main\n")
+        self.assertEqual(self.by_hand((SAY % "$SRC") + "\n" + FROM, self.cache()), (0, "first\n1"))
 
     def test_compileall_writes_beside_the_source_not_into_the_cache(self):
         rc, out = self.by_hand('mkdir "$T/lib"; cp "$SRC/lib/probe.py" "$T/lib"; link_bytecode "$T"; python3 -I -m compileall -q "$T/lib" && ls "$T/lib/__pycache__" | wc -l', self.cache())

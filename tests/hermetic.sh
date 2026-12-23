@@ -44,11 +44,11 @@ python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" \
 # In a suite run it also names the bytecode cache of the run (tests/bytecode.py), through HERMETIC/pyc: a directory of the test's own that links the parts of
 # the cache to the paths python looks for them under (the source's path below the prefix), so that a copy of the tool gets a link of its own (link_bytecode)
 # and nothing is written to the cache, which every test shares. A cache this test could write to is not used (it is not finished, or the user is root, whom
-# no mode stops). compileall is started without it: what it compiles belongs beside the source (install.sh), not in a cache.
+# no mode stops), nor one of another user, who could change it. compileall is started without it: what it compiles belongs beside the source (install.sh), not in a cache.
 # So are lib/prepared_request.py and lib/local_run.py: `agent for` knows them by the command line of the process that asks it (request_lookup of lib/agent.sh,
 # which takes no option but -B and -I before the script), and would answer them as a call from outside a run; what these two start reads the cache.
 HERMETIC_PYC=
-if [ -n "$_pyc" ] && [ -f "$_pyc/roots" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
+if [ -n "$_pyc" ] && [ -f "$_pyc/roots" ] && [ -O "$_pyc" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
 # link_bytecode DIR: python3 finds the compiled modules of DIR/lib, a checkout or a copy of the tool, in the cache; a module of DIR that was edited is
 # compiled from its source (the cache is checked by hash). Does nothing without a cache.
 link_bytecode() {

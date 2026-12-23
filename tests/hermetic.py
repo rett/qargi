@@ -107,8 +107,8 @@ atexit.register(shutil.rmtree, ROOT, True)
 for _d in ("home", "bin", "tmp"):
     os.makedirs(os.path.join(ROOT, _d))
 native_stop(os.path.join(ROOT, "stop"))
-# the bytecode cache of a suite run, read through ROOT/pyc as in tests/hermetic.sh (the reasons are there); "" when there is none, or one this test could write to
-PYC = _pyc if _pyc and os.path.isfile(os.path.join(_pyc, "roots")) and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
+# the bytecode cache of a suite run, read through ROOT/pyc as in tests/hermetic.sh (the reasons are there); "" when there is none, one this test could write to, or one of another user
+PYC = _pyc if _pyc and os.path.isfile(os.path.join(_pyc, "roots")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
 
 
 def link_bytecode(tool):

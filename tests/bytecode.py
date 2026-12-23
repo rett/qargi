@@ -23,6 +23,7 @@ import os
 import py_compile
 import re
 import sys
+import warnings
 
 SOURCES = ("lib", "bin", "tests")
 IMPORT = re.compile(r"\b(?:import|from)\s+([A-Za-z_][\w.]*(?:\s+as\s+\w+)?(?:\s*,\s*[A-Za-z_][\w.]*(?:\s+as\s+\w+)?)*)")
@@ -55,7 +56,7 @@ def host_modules(src):
         for name in imported_names(src):
             try:
                 importlib.import_module(name)
-            except Exception:   # a name that is no module here (from X import Y, a sample in a test): python says so where it is used
+            except (Exception, SystemExit):   # a name that is no module here (from X import Y, a sample in a test), or a program: python says so where it is used
                 continue
     own = os.path.abspath(__file__)
     files = {getattr(getattr(m, "__spec__", None), "origin", None) or getattr(m, "__file__", None) for m in list(sys.modules.values())}
@@ -71,7 +72,9 @@ def compile_one(job):
     source, directory = job
     cached = os.path.join(directory, os.path.basename(importlib.util.cache_from_source(source, optimization="")))
     try:
-        py_compile.compile(source, cfile=cached, dfile=source, doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", SyntaxWarning)   # python warns only when it compiles: a source it warns about is not cached, so every start says it
+            py_compile.compile(source, cfile=cached, dfile=source, doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
     except (py_compile.PyCompileError, OSError, ValueError):   # python compiles that one itself, and says what is wrong with it
         return 0
     return 1
