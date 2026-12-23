@@ -122,7 +122,9 @@ full | par | 300 | 44 | bash tests/test_release_publish.sh | lib/release*.sh lib
 fast | par | 300 | 40 | bash tests/test_release_gh.sh | lib/release*.sh lib/release*.py lib/owner_sig.py tests/owner_sig_harness.py
 # Provisional until the next whole eight-CPU run. Split the old 29s duration
 # into 15s and 14s estimates and the 32s budget evenly across the two parts.
-full | par | 300 | 16 | bash tests/test_release_ci.sh pr | lib/release*.sh lib/release*.py lib/gitflow.sh
+# The pr part took 221 s at a load average of 14 (164 s before the last changes to it), so a busy whole run could reach 300 s: timeout 3 x 221 s,
+# rounded down to 660 s. The budget is unchanged until a whole run on the reference machine records it.
+full | par | 660 | 16 | bash tests/test_release_ci.sh pr | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 16 | bash tests/test_release_ci.sh finish | lib/release*.sh lib/release*.py lib/gitflow.sh
 # Measured 14s alone, three times (the retirement and pin cases added to it); budget ceil(14 * 1.10) = 16s.
 fast | par | 300 | 16 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
@@ -169,7 +171,7 @@ full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_l
 # so the 8 s sandbox run skipped the live per-call test. The live process test passed.
 fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/* tests/test_gate_sandbox.py
 # Per-call box measured 15 s with the live per-call test skipped on the same probe.
-full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py tests/test_member_sandbox.py
+full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py tests/test_member_sandbox.py tests/test_gate_sandbox.py
 # Escape corpus measured 3 s with live containment skipped on the same probe.
 full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/member_policy.py lib/providers/*
 # Dispatch measured 114 s with fake helpers for both sandbox modes.

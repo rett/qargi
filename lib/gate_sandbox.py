@@ -655,6 +655,7 @@ def bwrap_argv(bwrap, profile, view, command, *, expect=None):
 _HELPER_START = r'''
 import ctypes, fcntl, json, os, re, signal, socket, struct, sys
 REPORT, SPEC = int(sys.argv[1]), int(sys.argv[2])
+signal.signal(signal.SIGCHLD, signal.SIG_DFL)   # ignored, it would leave no child to wait for
 def say(obj):
     os.write(REPORT, (json.dumps(obj, sort_keys=True) + "\n").encode("ascii"))
 def refuse(why):
@@ -772,9 +773,8 @@ if spec["argv"] is not None:
         cpid = 0
         while cpid != p.pid:
             cpid, st = os.wait()
-        code = os.waitstatus_to_exitcode(st)
-        if code < 0:
-            code = 128 - code
+        # The exit status, else 128 + the signal that ended it or stopped it (a main process that asked to be traced).
+        code = os.WEXITSTATUS(st) if os.WIFEXITED(st) else 128 + (os.WSTOPSIG(st) if os.WIFSTOPPED(st) else os.WTERMSIG(st))
 left = []
 while True:
     try:
