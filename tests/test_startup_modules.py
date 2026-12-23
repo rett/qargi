@@ -130,6 +130,20 @@ class PyMod(unittest.TestCase):
         got = {n.split(".")[0] for n in self.pycs()}
         self.assertEqual(got & set(self.MODULES), set(self.MODULES), "a module was not imported: its bytecode was not cached")
 
+    def test_the_lifecycle_calls_import_their_module(self):
+        """lc and lc_lock (lib/lib.sh) start lib/attempts.py the same way: they answer as the script did, and leave its compiled form."""
+        def sh(code, *args):
+            return subprocess.run(["bash", "-c", '. "$0/lib/lib.sh"; ' + code, self.tool.t, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                  cwd=self.tool.t, env=self.env())
+        missing = os.path.join(self.tool.t, "qargi.nosuch")
+        for case in ((), ("frob",), ("frob", missing), ("show", missing), ("ready", missing), ("lock-check", missing), ("lock-open", missing), ("saved-copy", "/")):
+            a, b = sh('lc "$@"', *case), self.script("attempts", *case)
+            self.assertEqual((a.returncode, a.stdout, a.stderr), (b.returncode, b.stdout, b.stderr), case)
+            self.assertNotEqual(a.returncode, 0, case)
+        self.assertIn("attempts", [n.split(".")[0] for n in self.pycs()], "the lifecycle module was not imported: its bytecode was not cached")
+        with open(os.path.join(self.tool.lib, "lib.sh")) as f:
+            self.assertEqual(re.findall(r".*python3 .*attempts\.py.*", f.read()), [], "a lifecycle call starts the module as a script")
+
     def test_compiled_by_the_installer_they_run_from_the_bytecode(self):
         """install.sh --user and qargi upgrade compile lib/ (compileall); the modules then load that bytecode and do not compile again."""
         self.tool.compile()

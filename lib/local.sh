@@ -283,10 +283,10 @@ list_application() {
   esac
 }
 
-# jq_exact TEXT -> 0 when jq gives TEXT back byte for byte. jq reads a byte that is not UTF-8 as U+FFFD, so a path or a name with such a byte and one that holds that
+# jq_exact TEXT -> 0 when jq gives TEXT back byte for byte, 1 when it does not, 3 when jq fails. jq reads a byte that is not UTF-8 as U+FFFD, so a path or a name with such a byte and one that holds that
 # character compare equal in a jq expression (and the journal, written by jq, holds the second): a reader of the journal compares only a TEXT that passes, as
 # lib/merged.py compares the bytes
-jq_exact() { [ "$(jq -jn --arg t "$1" '$t' 2>/dev/null; echo x)" = "${1}x" ]; }
+jq_exact() { local r; r=$(jq -jn --arg t "$1" '$t' 2>/dev/null && echo x) || return 3; [ "$r" = "${1}x" ]; }
 
 # rewrite_hint REPO BRANCH PRIVATE-TIP -> advise a same-tree rewrite only
 # when the branch's latest review:apply journal entry matches this run's
@@ -339,8 +339,11 @@ journal_repo() {
   CREPO_KEY=${JOURNAL_KEYS[$CREPO]}
 }
 
-# journal_steps SIDE NAME OLD NEW -> 0 and the verbs, in order, of the lead's ref journal ($DA_STATE/ref-journal.jsonl) that explain the change
-# of the ref NAME from OLD to NEW (a sha, or 40 zeros for absent) since the run began (JSTART, an epoch); SIDE is local (a branch or tag of
+# journal_steps [SIDE NAME OLD NEW]... -> JSTEPS["SIDE NAME"] for each change given that the lead's ref journal ($DA_STATE/ref-journal.jsonl) explains: the
+# verbs, in order. A change with no entry there is explained by nothing. 3, and no entry at all, when the journal or jq could not be read: that is no answer, and
+# the caller must not take it for one. The journal is read once for all changes of a call (at most 250 in one jq, so that the arguments fit a command line); when
+# that one jq fails, each of its changes is asked alone, so that one of them never decides for another, and one that fails alone fails the call. A change is
+# that of the ref NAME from OLD to NEW (a sha, or 40 zeros for absent) since the run began (JSTART, an epoch); SIDE is local (a branch or tag of
 # the repository CREPO) or remote (a ref of its origin; for the run of a repository URL, the lines of that URL, CURLK). NEW must be reachable
 # from OLD by following lines of this repository, side and ref with epoch >= JSTART, each from its old value to its new one. Lines that
 # start elsewhere (an earlier creation made in the same second as the run) are not on the path, and an unjournaled hand anywhere breaks it,
@@ -355,31 +358,56 @@ journal_repo() {
 # git, not the verb's, and the reader of verify is told which is which.
 # A line of the journal that is not JSON (a write that was cut off, an edit by hand) is skipped and the others are read: the one line explains nothing,
 # and compare (the caller) says once that there is one (journal_warn_bad).
-# A repository path, URL key or ref name that jq does not give back byte for byte (jq_exact) is explained by no line: the change is named, as one no verb made.
+# A repository path, URL key (jq_exact) or ref name that jq does not give back byte for byte is explained by no line: the change is named, as one no verb made.
 # Trusted only as far as the state directory is (the guard keeps an agent from writing it; same-user code could).
+declare -gA JSTEPS=()
 journal_steps() {
-  local f=$DA_STATE/ref-journal.jsonl rp out
+  local f=$DA_STATE/ref-journal.jsonl rp i j v alone=0
   local git_why='a commit made on the branch with git; the verb took the branch with it'
-  [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 1
+  local -a all=("$@") q=() a=()
+  JSTEPS=()
+  [ $# -gt 0 ] || return 0
+  [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 0
   # A standalone call can supply just CREPO. An empty CREPO_KEY is already resolved.
   rp=${CREPO_KEY-$(git_common "${CREPO:-}")} || rp=''
-  [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 1
-  jq_exact "$rp" && jq_exact "${CURLK:-}" && jq_exact "$2" || return 1
-  out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" '
-    def mine: if $side == "remote" then .remote == "origin" and (($r != "" and .repo == $r) or ($u != "" and .url == $u))
-              else (has("remote") | not) and $r != "" and .repo == $r end;
-    [ inputs | fromjson? | select(type == "object" and .ref == $n and (.epoch // 0) >= $s and mine and (.old | type) == "string" and (.new | type) == "string") ] as $e
-    | reduce range(0; ($e | length) + 1) as $i ({($o): -1};
-        reduce range(0; $e | length) as $j (.; if has($e[$j].old) and (has($e[$j].new) | not) then .[$e[$j].new] = $j else . end))
-    | select($w != $o and has($w)) | . as $p
-    | [ $w | recurse(if . != $o then $e[$p[.]].old else empty end) | select(. != $o) | $e[$p[.]] ] | reverse
-    | map({l: (if .verb == "ref:rewrite" then "a rewrite (qargi ref record --rewrite: " + ((.why // "") | tostring) + ")" else "qargi " + ((.verb // "?") | tostring | sub(":"; " ")) end),
-           g: (if .why == $g and (((.verb // "") | tostring | startswith("ref:")) | not) then 1 else 0 end)})
-    | reduce .[] as $v ([]; (map(.l) | index($v.l)) as $k | if $k == null then . + [$v] else .[$k].g += $v.g end)
-    | map(.l + (if .g > 0 then " (\(.g) commit" + (if .g == 1 then "" else "s" end) + " made with git, taken by the verb)" else "" end))
-    | join(", ")' "$f" 2>/dev/null) || { [ "$?" = 4 ] && return 1; return 3; }
-  [ -n "$out" ] || return 1
-  printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\011\013-\037\177'   # the reason is the lead's text: no control or escape byte reaches the terminal
+  [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 0
+  jq_exact "$rp" && jq_exact "${CURLK:-}" || { [ "$?" = 1 ] && return 0; return 3; }
+  for ((i = 0; i < ${#all[@]}; i += ${#q[@]})); do
+    q=("${all[@]:i:$((i < alone ? 4 : 1000))}")
+    # for each change its name, as jq has it, and its verbs without control and escape bytes (the reason is the lead's text: none reaches the terminal), "" for
+    # none, each ended by a NUL; then the exit status of jq. The journal is an argument of jq, not its standard input: a read error of its standard input is no
+    # failure to jq
+    a=()
+    mapfile -d '' -t a < <(jq -nRj --arg r "$rp" --arg u "${CURLK:-}" --arg g "$git_why" --argjson s "$JSTART" '
+      def mine($side): if $side == "remote" then .remote == "origin" and (($r != "" and .repo == $r) or ($u != "" and .url == $u))
+                       else (has("remote") | not) and $r != "" and .repo == $r end;
+      def steps($e; $o; $w):
+        reduce range(0; ($e | length) + 1) as $i ({($o): -1};
+          reduce range(0; $e | length) as $j (.; if has($e[$j].old) and (has($e[$j].new) | not) then .[$e[$j].new] = $j else . end))
+        | select($w != $o and has($w)) | . as $p
+        | [ $w | recurse(if . != $o then $e[$p[.]].old else empty end) | select(. != $o) | $e[$p[.]] ] | reverse
+        | map({l: (if .verb == "ref:rewrite" then "a rewrite (qargi ref record --rewrite: " + ((.why // "") | tostring) + ")" else "qargi " + ((.verb // "?") | tostring | sub(":"; " ")) end),
+               g: (if .why == $g and (((.verb // "") | tostring | startswith("ref:")) | not) then 1 else 0 end)})
+        | reduce .[] as $v ([]; (map(.l) | index($v.l)) as $k | if $k == null then . + [$v] else .[$k].g += $v.g end)
+        | map(.l + (if .g > 0 then " (\(.g) commit" + (if .g == 1 then "" else "s" end) + " made with git, taken by the verb)" else "" end))
+        | join(", ") | explode | map(select(. == 10 or (. > 31 and . != 127))) | implode;
+      $ARGS.positional as $q
+      | (reduce range(1; $q | length; 4) as $i ({}; .[$q[$i]] = true)) as $want
+      | ([ inputs | fromjson? | select(type == "object" and (.ref | type) == "string" and $want[.ref] and (.epoch // 0) >= $s and (.old | type) == "string" and (.new | type) == "string") ]
+         | reduce group_by(.ref)[] as $l ({}; .[$l[0].ref] = $l)) as $lines   # the lines of a ref stay in the order of the journal
+      | range(0; $q | length; 4) as $i
+      | [ ($lines[$q[$i + 1]] // [])[] | select(mine($q[$i])) ] as $e
+      | $q[$i + 1], "\u0000", (steps($e; $q[$i + 2]; $q[$i + 3]) // ""), "\u0000"' "$f" --args -- "${q[@]}" 2>/dev/null; printf '%s\0' "$?") || { JSTEPS=(); return 3; }
+    if [ "${#a[@]}" != $((${#q[@]} / 2 + 1)) ] || [ "${a[${#a[@]} - 1]}" != 0 ]; then
+      [ "${#q[@]}" -gt 4 ] || { JSTEPS=(); return 3; }   # one change alone: the journal or jq cannot be read, and nothing is explained
+      alone=$((i + ${#q[@]})); q=(); continue   # the same changes again, one at a time
+    fi
+    for ((j = 0; j < ${#q[@]}; j += 4)); do
+      v=${a[j / 2 + 1]}
+      while [[ $v == *$'\n' ]]; do v=${v%$'\n'}; done
+      [ -z "$v" ] || [ "${a[j / 2]}" != "${q[j + 1]}" ] || JSTEPS["${q[j]} ${q[j + 1]}"]=$v
+    done
+  done
 }
 
 # Undo publication after a failed registry write. Leave the failed copy in
@@ -1347,6 +1375,7 @@ compare() {
   local repo=$1 ref=$2 aft=$3 strict=${4:-} acc=${5:-/dev/null} bad=0 k kind name old new steps park='' dev tgt short a b c uo='' un='' hasr=''
   local zero=0000000000000000000000000000000000000000 why=" (not in the lead's ref journal)"
   local -A O=() N=() ACC=()
+  local -a asked=() names=()
   local ownf='' pat='' obase=() oans='' plainm=''   # oans: the answers of the run (run_answers), read once; plainm: the one long-lived branch of a plain project
   local before after keys bases
   before=$(drop_tool_refs < "$ref") && after=$(drop_tool_refs < "$aft") || return 3
@@ -1360,7 +1389,7 @@ compare() {
     hasr=${ORC[$repo]}
   fi
   dev=${N["local refs/heads/develop"]:-}
-  journal_warn_bad "$DA_STATE/ref-journal.jsonl"   # once: journal_steps, called for each change, skips such a line without a word
+  journal_warn_bad "$DA_STATE/ref-journal.jsonl"   # once: journal_steps skips such a line without a word
   if owned_declared; then
     ownf=1; oans=$(run_answers) && bases=$(owned_bases) || return 3
     [ -z "$bases" ] || mapfile -t obase <<<"$bases" || return 3
@@ -1369,7 +1398,16 @@ compare() {
   allowed() { case $1 in refs/heads/develop|refs/heads/master|refs/heads/agent/*|refs/heads/feature/*|refs/heads/release/*|refs/heads/hotfix/*) return 0;; esac; [ -z "$plainm" ] || [ "$1" != "refs/heads/$plainm" ] || return 0; return 1; }
   shortref() { case $1 in refs/heads/*) echo "${1#refs/heads/}";; refs/tags/*) echo "tag ${1#refs/tags/}";; *) echo "$1";; esac; }
   keys=$(set -o pipefail; printf '%s\n' "${!O[@]}" "${!N[@]}" | LC_ALL=C sort -u) || return 3
-  while read -r k; do
+  mapfile -t names <<<"$keys" || return 3
+  # the changed branches and tags, asked of the lead's ref journal in one call; a journal that cannot be read explains nothing and is no answer
+  for k in "${names[@]}"; do
+    [ -n "$k" ] || continue
+    name=${k#* }; old=${O[$k]:-}; new=${N[$k]:-}
+    [ "$old" != "$new" ] || continue
+    case $name in *'^{}') ;; refs/heads/?*|refs/tags/?*) asked+=("${k%% *}" "$name" "${old:-$zero}" "${new:-$zero}");; esac
+  done
+  journal_steps ${asked[@]+"${asked[@]}"} || return 3
+  for k in "${names[@]}"; do
     [ -n "$k" ] || continue
     kind=${k%% *}; name=${k#* }; old=${O[$k]:-}; new=${N[$k]:-}
     [ "$old" != "$new" ] || continue
@@ -1379,7 +1417,8 @@ compare() {
     case $name in
       *'^{}') if [ "$kind" = remote ] && [ -n "${ACC["remote ${name%'^{}'}"]:-}" ]; then ACC[$k]=1; continue; fi;;
       refs/heads/?*|refs/tags/?*)
-        if steps=$(journal_steps "$kind" "$name" "${old:-$zero}" "${new:-$zero}"); then ACC[$k]=1; echo "$short $a by $steps" >> "$acc" || return 3; continue; else [ "$?" = 1 ] || return 3; fi;;
+        steps=${JSTEPS[$k]:-}
+        if [ -n "$steps" ]; then ACC[$k]=1; echo "$short $a by $steps" >> "$acc" || return 3; continue; fi;;
     esac
     if [ "$kind" = local ] && [[ $name == refs/heads/worktree-bridge-?* ]]; then
       if bridge_ref "$repo" "$name" "$old" "$new"; then
@@ -1441,7 +1480,7 @@ compare() {
       remote:*) echo "ref of origin $a: $name ${old:-(none)} -> ${new:-(none)}$why";;
     esac || return 3
     bad=1
-  done <<<"$keys" || return 3
+  done
   [ "$bad" = 0 ] || return 2
 }
 
