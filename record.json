@@ -4,19 +4,14 @@
  "goal": "Private pseudo-terminals in the per-call member sandbox, and per-project tool settings proven by a real project's tests",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-22T20:02:20Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-22T23:42:24Z",
- "finished_at": null,
+ "finished_at": "2026-12-23T00:10:54Z",
  "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
  "record": 2,
- "rev": 6,
- "updated_at": "2026-12-22T23:42:24Z",
+ "rev": 7,
+ "updated_at": "2026-12-23T00:10:54Z",
  "feature": "member-box-terminals",
  "project": "qargi"
 }
