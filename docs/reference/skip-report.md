@@ -37,6 +37,7 @@ The record of the run (`$STATE/releases/PROJECT-BRANCH.json`) gets a member `ski
 
 - With declared gates each line starts with the name of its gate and a colon (`unit: test_acl: setfacl is not installed`). One gate without a report means that the record has no `skips`. A gate that did not run, because an earlier one failed or another gate covers it, has no report to leave: the `skips` of a failed run are those of the gates that ran.
 - `"skips": []` says that every case ran. No `skips` says that this is not known.
+- `feature status` (for a run at the head) and the plan of `feature finish` print how many cases the run left out: `cases not run: 2 (the suite's own report)`.
 - `feature finish` carries the record, with its `skips`, to develop.
 - The files of the last run of a name stay in `$STATE/suite-logs/PROJECT.feature-NAME.skips/` (`PROJECT.release-VERSION.skips/`), beside its log: `suite` for the test command, `gate-000`, `gate-001` and so on for the gates in the order declared. The next run of that name replaces them.
 - Under [verify.environment](verify-environment.md) the launcher sets `SUITE_SKIPS` whatever the declaration says, and lists it in the readback.

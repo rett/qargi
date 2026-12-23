@@ -723,8 +723,9 @@ case $verb in
     g log --format='  %h %s' "develop..$BR" | head -20
     v=$(verified "$BR"); ran=${v%% *}
     if [ -z "$v" ]; then echo "full suite: not run on this branch"; echo "  next: qargi feature verify $NAME_ARG"
-    elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head"; gates_line "$BR"
+    elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head"; gates_line "$BR"; skips_line "$BR"
     else echo "full suite: ${v##* } at an older head ($(g rev-parse --short "$ran" 2>/dev/null || echo "$ran"))"; stale_why "$BR" "$ran"; echo "  next: qargi feature verify $NAME_ARG"; fi
+    suite_history_line "$h"
     suite_env_status "$BR" "qargi feature verify $NAME_ARG"
     remote_report "$BR"; remote_report develop
     wt_outside_report
@@ -845,6 +846,7 @@ case $verb in
     [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
     remote_report develop; remote_report "$BR"
     suite_env_waived_line "$BR"
+    skips_line "$BR"; suite_history_line "$h"   # shown, never a refusal: the newest whole pass of the head is what counts
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks

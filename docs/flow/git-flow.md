@@ -143,7 +143,8 @@ refusal changes nothing.
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
    A suite may name the cases it did not run, in the file that `SUITE_SKIPS` names; the record of the run then holds them as `skips`. See
-   [Skip report](../reference/skip-report.md).
+   [Skip report](../reference/skip-report.md). `feature status` and the plan of `feature finish` print how many they are, and the earlier runs of
+   the head from the [history](../reference/history.md) (a fail before the pass, say); neither refuses anything.
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
    the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, which the `verify.environment` launcher sets in every environment it builds,
    after the declaration, and lists in its readback; a `verify.environment` that sets it to another value or passes it is overridden, and the

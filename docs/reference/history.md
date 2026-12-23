@@ -63,6 +63,14 @@ With `--json` the verb prints one document of the draft kind `qargi-history` (`p
 
 Lead only under the current member guard, as `qargi backlog graph` is.
 
+`qargi feature status` and the plan of `qargi feature finish` print the runs of the head of the feature from the history, when there is more to say than the record of the branch, which holds the last run only:
+
+```
+  runs of this head, oldest first: fail (ran 2026-11-27T08:40:11Z; took 398s), pass (ran 2026-11-27T09:07:10Z; took 412s)
+```
+
+At most the newest ten are listed (`the newest 10 of 14`). A run of another host says `on HOST`, and a run of another command or `verify.environment` than the current one says `another command or environment`. A single pass or fail of this host gets no line. The line is for the reader: a pass after a fail of the same commit counts as before, and nothing is refused because of it.
+
 ## The figures
 
 ```

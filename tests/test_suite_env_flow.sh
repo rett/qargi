@@ -67,6 +67,7 @@ offscen() {
   echo "### records"; jq -S 'del(.at, .seconds)' "$FREC" "$DREC"
   echo "### state"; (cd "$T/s" && find . -mindepth 1 -maxdepth 2 | sort | grep -v -e '^./audit' -e '^./ref-journal' -e '^./marshal' -e '^./locks' -e '^./leases')
 }
+# The line `runs of this head` of feature status (the history again) is new too.
 offnorm() { sed -e '/^  lead: /d' -e "s#$T#TMP#g" -e 's/[0-9a-f]\{7,40\}/SHA/g' -e 's/ran [0-9TZ:-]*/ran AT/g' -e 's/took [0-9][0-9]*s/took Ns/g' -e 's/([0-9][0-9]*s)/(Ns)/g'; }
 if [ -n "${OFF_GOLDEN_WRITE:-}" ]; then offscen 2>&1 | offnorm > "$OFF_GOLDEN_WRITE"; [ -z "${OFF_GOLDEN_ONLY:-}" ] || exit 0; fi
 if [ -z "${OFF_GOLDEN_ONLY:-}" ]; then

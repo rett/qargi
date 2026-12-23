@@ -1154,6 +1154,23 @@ gates_line() {
   l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  gates: $l"
 }
+# skips_line BRANCH -> "  cases not run: N ..." from the last record of BRANCH, when it holds `skips` (suite_skips); nothing for a run with no complete skip report
+skips_line() {
+  local f n; f=$(rec "$1"); [ -f "$f" ] || return 0
+  n=$(jq -r 'if (.skips | type) == "array" then .skips | length else empty end' "$f" 2>/dev/null) || return 0
+  [ -z "$n" ] || echo "  cases not run: $n (the suite's own report)"
+}
+# suite_history_line HEAD -> "  runs of this head, oldest first: fail (ran AT; took Ns), pass (...)": the whole-suite runs of the commit HEAD that the history holds
+# (lib/history.py), the newest ten. The record of a branch holds the last run only, so a fail before a pass of the same commit is seen here and nowhere else. It is shown
+# and refuses nothing. A run of another host names it, and one of another command or verify.environment says so. A single pass or fail of this host is the run the record
+# shows, so it gets no line; a history that cannot be read gets the message of history.py on standard error.
+suite_history_line() {
+  python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind suite --head "$1" --limit 10 --json </dev/null | jq -r --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" '
+    .matched as $m | (.entries | reverse) as $r
+    | if $m == 0 or ($m == 1 and ($r[0] | (.result == "pass" or .result == "fail") and (has("host") | not))) then empty
+      else "  runs of this head, \(if $m > ($r | length) then "the newest \($r | length) of \($m)" else "oldest first" end): "
+        + ($r | map("\(.result) (\(if .host then "on \(.host); " else "" end)\(if .command == $c and (.environment_id // "") == $e then "" else "another command or environment; " end)ran \(.started); took \(.seconds)s)") | join(", ")) end' || true
+}
 # proof_line BRANCH HEAD -> PROOF_LINE and PROOF_WHY (called directly, never in $( ): a subshell would lose them). The proof line of `feature finish` (docs/flow/git-flow.md,
 # .github/proof.py reads it in CI): one line of ASCII, at most 400 bytes, what the verify record of BRANCH says of its head, as a claim and no proof:
 #   [qargi-proof] v1 tree TREE head HEAD result pass at YYYYMMDDTHHMMSSZ seconds N qargi VERSION run command|gates suite SHA256 env 16HEX|none

@@ -2,12 +2,13 @@
 # The skip report of a whole-suite run (docs/reference/skip-report.md): every suite command, the test command or each declared gate, gets an empty file of its
 # own in SUITE_SKIPS, and the record of the run holds the cases it did not run (`skips`) only when every report ends with a line `end`; a suite that knows nothing
 # of it passes and is recorded as before. The record of develop also gives the skip reference, one file for each identity.
+# feature status and the plan of feature finish print the count of the skips and the earlier runs of the head from the history.
 # Run: tests/test_skip_report.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; SE=$PWD/lib/suite_env.py
+T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; SE=$PWD/lib/suite_env.py HW=$PWD/lib/history_write.py
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
@@ -26,6 +27,7 @@ FREC=$T/s/releases/app-feature_f.json
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
 setgates() { jq --argjson g "$1" '.gates = $g' "$P" > "$P.new" && mv "$P.new" "$P"; }
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
+saw() { out | grep -qE -- "$1"; }
 # commit BRANCH NAME: a commit on the branch that adds the file NAME
 commit() {
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" "$1"
@@ -112,5 +114,27 @@ all=$(refs | xargs cat)
 setrel 'echo end >> "$SUITE_SKIPS"; exit 3'; run $DA release verify 0.2.0; r1=$rc
 setrel 'echo "no signer" >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0
 { [ "$r1" = 1 ] && [ "$rc" = 0 ] && [ "$(refs | xargs cat)" = "$all" ] && [ "$(refs | wc -l)" = 2 ]; } && ok "a fail and a pass without a complete report write no reference" || no "no reference r1=$r1 rc=$rc: $(refs)"
+
+# --- 7. status and the finish plan: the count of the skips, and the runs of the head from the history
+jq 'del(.release.test_command)' "$P" > "$P.new" && mv "$P.new" "$P"
+setcmd "printf 'no acl\nno group\nend\n' >> \"\$SUITE_SKIPS\"; test -e $T/good"
+$F start g >/dev/null 2>&1; commit feature/g two
+run $F verify g; r1=$rc; run $F status g
+{ [ "$r1" = 1 ] && saw '^full suite: fail at this head$' && saw "^  cases not run: 2 \(the suite's own report\)$" && ! saw 'runs of this head'; } && ok "status prints the count, and no history line for the one run the record shows" || no "one run r1=$r1: $(out)"
+touch "$T/good"; run $F verify g; r1=$rc; at='ran [0-9TZ:-]+; took [0-9]+s'
+run $F status g
+{ [ "$r1" = 0 ] && saw '^full suite: pass at this head$' && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$"; } && ok "status prints a fail and the pass after it, at one commit" || no "fail then pass r1=$r1: $(out)"
+run $F finish g
+{ [ "$rc" = 0 ] && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$" && saw "^  cases not run: 2 \(the suite's own report\)$" && [ -n "$(tokof)" ]; } && ok "the finish plan prints both, and refuses nothing" || no "plan rc=$rc: $(out)"
+# runs of another host, of another command, and more than ten: written as the verbs write them
+h=$(git -C "$R" rev-parse feature/g); tree=$(git -C "$R" rev-parse 'feature/g^{tree}')
+entry() { python3 -I "$HW" suite --project app --verb "feature verify" --name g --branch feature/g --head "$h" --tree "$tree" --started 2026-12-01T10:00:00Z --seconds 9 "$@"; }
+entry --command="$(jq -r .test_command "$P")" --result pass --host second.example; entry --command=other --result interrupted
+run $F status g
+saw ", pass \(on second.example; ran 2026-12-01T10:00:00Z; took 9s\), interrupted \(another command or environment; ran 2026-12-01T10:00:00Z; took 9s\)$" && ok "a run of another host names it, and a run of another command says so" || no "host: $(out)"
+for _ in 1 2 3 4 5 6 7 8 9; do entry --command=other --result pass; done
+run $F status g
+saw '^  runs of this head, the newest 10 of 13: interrupted \(' && ok "a long list is cut to the newest ten and says so" || no "cut: $(out)"
+run finish g; { [ "$rc" = 0 ] && [ "$(jq -r .sha "$DREC")" = "$(git -C "$R" rev-parse develop)" ]; } && ok "the finish goes on: the newest whole pass of the commit counts" || no "finish g rc=$rc: $(out)"
 
 exit "$fail"
