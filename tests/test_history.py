@@ -1011,6 +1011,43 @@ class Stats(Base):
         self.assertIn("Printed by: qargi history stats --json on stdout.", out)
 
 
+class Expected(unittest.TestCase):
+    """The expected length of the next run (H.expected), which the queue of the whole-suite runs shows: medians worked out by hand."""
+
+    def runs(self, *rows):
+        """Entries in file order from (seconds, command, environment id[, result])."""
+        return [sfx(i + 1, "a", 1, 1, r[3] if len(r) > 3 else "pass", "2026-12-01T10:00:00Z", r[0], cmd=r[1], env=r[2]) for i, r in enumerate(rows)]
+
+    def test_the_median_of_the_last_three_passes_of_the_identity(self):
+        es = self.runs((9000, "make", None), (600, "make", None), (5, "make", None, "fail"), (900, "make", None), (7, "other", None), (8, "make", "e1"), (300, "make", None),
+                       (6, "make", None, "interrupted"))
+        # the last three passes of (make, off) are 600, 900 and 300: the first (9000), the fail, the interrupted run, the other command and the other environment are not in it
+        self.assertEqual(H.expected(es, "make", None), (600, False))
+        self.assertEqual(H.expected(es, "make", ""), (600, False), "the shell says off with an empty id")
+
+    def test_fewer_than_three_passes_take_the_last_passes_of_any_identity_and_are_approximate(self):
+        es = self.runs((100, "make", None), (700, "other", None), (50, "other", None, "fail"), (200, "make", "e1"), (400, "make", None))
+        self.assertEqual(H.expected(es, "make", None), (400, True))         # two passes of the identity (100, 400): the last three of all are 700, 200, 400
+        self.assertEqual(H.expected(es, "make", "e1"), (400, True))         # one pass under that environment
+        self.assertEqual(H.expected(es, "new", None), (400, True))          # none
+        self.assertEqual(H.expected(es[:2], "new", None), (100, True))      # two passes in all: the lower of the two
+        self.assertEqual(H.expected(es[:1], "make", None), (100, True))     # one
+
+    def test_no_pass_is_unknown_and_not_approximate(self):
+        self.assertEqual(H.expected([], "make", None), (None, False))
+        self.assertEqual(H.expected(self.runs((5, "make", None, "fail"), (6, "make", None, "interrupted")), "make", None), (None, False))
+
+    def test_an_id_counts_once_and_a_pass_without_whole_seconds_does_not(self):
+        es = self.runs((100, "make", None), (200, "make", None), (300, "make", None))
+        self.assertEqual(H.expected(es + [es[0], es[0]], "make", None), (200, False))
+        for odd in (None, "9", True, -1, 1.5):
+            self.assertEqual(H.expected(es + [dict(es[0], id="f" * 16, seconds=odd)], "make", None), (200, False), odd)
+        old = [dict(e) for e in es]
+        for e in old:
+            del e["environment_id"]                                          # an entry that does not say its environment has no identity: it is a pass of the project
+        self.assertEqual(H.expected(old, "make", None), (200, True))
+
+
 class Kinds(unittest.TestCase):
     def test_the_two_kinds_are_registered_drafts_of_schema_1(self):
         for k, verb in (("qargi-history-entry", "history show ID --json"), ("qargi-history", "history --json"), ("qargi-history-stats", "history stats --json")):

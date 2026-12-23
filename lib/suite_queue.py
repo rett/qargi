@@ -10,9 +10,10 @@ a moment longer. The slot is a kernel lock (flock) on a file of the state direct
                             it ends. That is the shell and the subshell that waits for the suite; what the suite starts (an exec) never has the descriptor, so a
                             daemon a test leaves behind cannot keep the slot. A verb that is killed while its suite runs leaves the slot taken until that suite ends.
   holder.json               the record of the holder, written atomically (a new file renamed over it) once the lock is held and removed before it is let go:
-                            {schema, pid, start, project, verb, name, head, started}. `start` is the process start token (field 22 of /proc/PID/stat), so a pid that was
+                            {schema, pid, start, project, verb, name, head, started} and, when the length of the run is known, {expected_s, expected_approx}.
+                            `start` is the process start token (field 22 of /proc/PID/stat), so a pid that was
                             reused is not taken for the holder; pid is the shell that holds the descriptor. A record whose process is gone is ignored.
-  wait.PID.START            one for each run that waits: {schema, pid, start, project, verb, name, head, enqueued (ns)}; removed when the wait ends. The order of
+  wait.PID.START            one for each run that waits: {schema, pid, start, project, verb, name, head, enqueued (ns)} and the same two of the length; removed when the wait ends. The order of
                             the waiters is the order of `enqueued`; a file of a process that is gone is ignored and removed by the next waiter. Only the first of the live
                             waiters tries the flock, which is what makes the order first in, first out and not whoever polls first.
 
@@ -24,11 +25,18 @@ is the one that is printed. The order of release() stays (record, then descripto
 the start token and the unlink, and the unlink would remove the successor's record for as long as it runs. `qargi suite status` is a snapshot and says "holder not recorded"
 when that is what it sees.
 
+The expected length of a run (expected_s, whole seconds; expected_approx, true when it is a guess from other runs) is advice for a reader. The verb that enters the queue
+works it out once, before it is in line: from the history of the project (lib/history.py expected(); a history that cannot be read makes it unknown) or from
+`suite run --expect`. forecast() adds the lengths up to the times that `status` and the line of the wait show. Nothing here decides from
+a length or from such a time who gets the slot, when a wait ends or whether a record is dropped. A record without the fields (an older version wrote it, or
+nothing is known) reads as unknown.
+
 The shape is that of lib/lane.py (a record of the holder, waiter files, a start token to tell a reused pid), which this module uses for those parts. The files sit in a
 directory only their user can write, but every field read from them is cut to plain characters before it is printed or compared.
 
   suite_queue.py prepare --state DIR                    make the directory and the lock file; print the directory
   suite_queue.py acquire --state DIR --fd N --owner PID --project P --verb V --name N [--head H] [--bound SECONDS] [--result FILE] [--poll S]
+                         [--expect-minutes M | --command TEXT [--env-id ID]]
                                                         wait in line and take the flock on the descriptor N (an inherited descriptor of the lock file: the lock belongs to
                                                         the open file description, so it stays held by the process that owns the descriptor after this one exits), then
                                                         write the record of the holder. OWNER is the pid of that process: the waiter file and the record carry it, and
@@ -38,7 +46,9 @@ directory only their user can write, but every field read from them is cut to pl
                                                         nothing was taken or left behind), 3 (the owner is gone), 5 (the holder is a parent of the owner: the run was
                                                         started from inside the suite that holds the slot, and would wait for itself for ever; nothing was taken or left behind),
                                                         1 (an error), 2 (a wrong call). RESULT gets `status=ok|busy|reentry`, `waited=SECONDS` (whole seconds, rounded up, 0 when
-                                                        it did not have to wait; rounded down for busy) and, for busy and reentry, `holder=TEXT`.
+                                                        it did not have to wait; rounded down for busy), `expected=TEXT` (the expected length: `12 min`, `~12 min` or `unknown`) and,
+                                                        for busy and reentry, `holder=TEXT`. The expected length is M minutes, or what the history of P says of the command TEXT
+                                                        under the environment id ID, else unknown
   suite_queue.py release --state DIR --owner PID        remove the record of the holder and the waiter file of OWNER (the shell then closes its descriptor)
   suite_queue.py status --state DIR [--json]            the slot, its holder and the waiters in the order of the queue; with --json one document of the draft kind
                                                         qargi-suite-queue. Read-only: no lock is kept, nothing is removed, no process is signalled. Whether the lock is held is read from
@@ -53,6 +63,7 @@ Exit status of status: 0 after a document or the text, 1 for a queue that cannot
 (nothing is printed). Moving a run forward in the queue is not offered.
 """
 import argparse
+import calendar
 import errno
 import fcntl
 import json
@@ -80,6 +91,10 @@ EX_REENTRY = 5
 RETRIES = 3         # more tries of the flock, PAUSE apart, before a run whose bound has run out is refused: a probe of `suite status` holds the lock for a moment only
 PAUSE = 0.02
 GRACE = 1.0         # seconds a waiter sees "held, no record of the holder" (or "free, no record") before it prints a line for it: a hand-over passes in milliseconds
+MAX_EXPECT = 30 * 86400     # an expected length above this is no length of a suite: it reads as unknown
+MAX_MINUTES = 1440  # the longest length `suite run --expect` takes (lib/suite.sh says it too)
+MAX_TIME = 253402214400     # a time from the last day of the year 9999 on is not written: it is unknown
+UTC = "%Y-%m-%dT%H:%M:%SZ"
 NOTHING = object()   # describe() was given no record to go by: it reads one
 TEXT = re.compile(r"[^A-Za-z0-9._:@+/ -]")
 HEAD = re.compile(r"^[0-9a-f]{7,64}$")
@@ -154,11 +169,28 @@ def ancestors(pid):
     return out
 
 
-def info(project, verb, name, head):
-    """What a run says of itself: the project (a name, or empty), the verb, the name of the feature, version or command, and the commit (hex, or empty)."""
+def info(project, verb, name, head, expect=(None, False)):
+    """What a run says of itself: the project (a name, or empty), the verb, the name of the feature, version or command, and the commit (hex, or empty). `expect` is
+    its expected length, (seconds, approximate); an unknown one (None) adds no field."""
     head = head if isinstance(head, str) and HEAD.match(head) else ""
     project = project if isinstance(project, str) and PROJECT.match(project) else ""
-    return {"project": project, "verb": text(verb, 40), "name": text(name, 80), "head": head}
+    out = {"project": project, "verb": text(verb, 40), "name": text(name, 80), "head": head}
+    if expect[0] is not None:
+        out.update(expected_s=expect[0], expected_approx=bool(expect[1]))
+    return out
+
+
+def expected_of(state, project, command, env_id):
+    """(seconds, approximate) of a run of the command under the environment id, from the history of the project; (None, False) when there is no pass or the history
+    cannot be read. It is advice: whatever goes wrong here, the run goes on without it."""
+    try:
+        import history as H
+        if not stat.S_ISREG(os.lstat(H.history_path(project, state)).st_mode):         # a FIFO in its place would block the run that asks
+            return None, False
+        seconds, near = H.expected(H.read(project, state, warn=False)[0], command, env_id)
+    except Exception:
+        return None, False
+    return (None, False) if whole(seconds, MAX_EXPECT) is None else (seconds, near)
 
 
 def _write(path, doc):
@@ -171,7 +203,9 @@ def _clean(doc, extra):
     if not pid or not isinstance(start, str) or not re.fullmatch(r"[0-9]{1,24}", start):
         return None
     out = {"pid": pid, "start": start, "project": text(doc.get("project"), 24), "verb": text(doc.get("verb"), 40), "name": text(doc.get("name"), 80),
-           "head": doc.get("head") if isinstance(doc.get("head"), str) and HEAD.match(doc["head"]) else ""}
+           "head": doc.get("head") if isinstance(doc.get("head"), str) and HEAD.match(doc["head"]) else "",
+           "expected": whole(doc.get("expected_s"), MAX_EXPECT)}
+    out["approx"] = out["expected"] is not None and doc.get("expected_approx") is not False     # a length that does not say how it was found is a guess
     out.update(extra)
     return out
 
@@ -238,6 +272,43 @@ def age_text(seconds):
     return L.age_text(seconds)
 
 
+def minutes(seconds):
+    """Whole minutes, rounded up, at least 1: a length and a delay are said in minutes."""
+    return max(int(math.ceil(seconds / 60.0)), 1)
+
+
+def length_text(seconds, near):
+    return "unknown" if seconds is None else "%s%d min" % ("~" if near else "", minutes(seconds))
+
+
+def clock_text(when, near, now):
+    """The local time HH:MM of `when`, with ~ before it when it is approximate; the date is said too when it is a day or more away from now."""
+    return ("~" if near else "") + time.strftime("%H:%M" if abs(when - now) < 86400 else "%Y-%m-%d %H:%M", time.localtime(when))
+
+
+def forecast(held, rec, ws, now):
+    """(end of the holder, [(start, approximate) of each run of ws]) in seconds since the epoch, None for a time that is not known. `held` is the state of the slot
+    (lock_held), `rec` the record of the live holder or None, `ws` the waiters in the order of the queue. Each start is the end of the holder with the lengths of the
+    waiters before it added; a free slot is taken now. A time that builds on an approximate length is approximate, and after an unknown length every time is
+    unknown. A holder past its expected end is expected to end now, at the earliest: what follows from that is approximate. For a reader only."""
+    now = int(now)
+    end, at, near = None, None, False
+    if rec:
+        if rec["started"] is not None and rec["expected"] is not None and rec["started"] + rec["expected"] < MAX_TIME:
+            end = rec["started"] + rec["expected"]
+            at, near = max(end, now), rec["approx"] or end < now
+    elif held is False:
+        at = now
+    starts = []
+    for w in ws:
+        starts.append((at, near and at is not None))
+        if rec and (w["pid"], w["start"]) == (rec["pid"], rec["start"]):
+            continue                                    # it has just taken the slot and its waiter file is not removed yet: its length is counted already
+        at = None if at is None or w["expected"] is None or at + w["expected"] >= MAX_TIME else at + w["expected"]
+        near = near or w["approx"]
+    return end, starts
+
+
 def lock_held(d):
     """True or False (the flock on the lock file is held, or is not: read from /proc/locks, and where that cannot decide probed for a moment with a flock that is let
     go at once, lib/lane.py held()), or None when that cannot be told (the lock file cannot be opened)."""
@@ -245,23 +316,25 @@ def lock_held(d):
     return None if h is None or h == L.UNKNOWN else bool(h)
 
 
-def describe(d, ahead, now=None, raw=NOTHING):
-    """The one line of the wait: the holder and the position. `raw` is the record of the holder as read_holder() gave it (None for none) when the caller read it
+def describe(d, ahead, now=None, raw=NOTHING, ws=()):
+    """The one line of the wait: the holder, the position and, when it is known, the expected start of the run at the place `ahead` of `ws` (the waiters). `raw` is the record of the holder as read_holder() gave it (None for none) when the caller read it
     already: the line then says what the caller decided on, not what a second read finds."""
     now = now or time.time()
     gone = read_holder(d) if raw is NOTHING else raw
     rec = gone if gone and L.alive(gone["pid"], gone["start"]) else None
+    held = True if rec else lock_held(d)
     if rec and rec["started"] is not None:
         who_ = "holder is %s (running %s)" % (holder_text(rec), age_text(now - rec["started"]))
     elif rec:
         who_ = "holder is %s" % holder_text(rec)
-    elif (held := lock_held(d)) and gone:
+    elif held and gone:
         who_ = "holder is %s, whose verb is gone (its suite still holds the slot)" % holder_text(gone)
     elif held:
         who_ = "holder is not recorded"
     else:
         who_ = "no holder, the run ahead takes the slot"
-    return "qargi: suite queue: position %d, %s" % (ahead + 1, who_)
+    start, near = (forecast(held, rec, ws, now)[1][ahead:] or [(None, False)])[0]
+    return "qargi: suite queue: position %d, %s%s" % (ahead + 1, who_, "" if start is None else ", starts about " + clock_text(start, near, now))
 
 
 def try_flock(fd, again=0, pause=PAUSE):
@@ -280,10 +353,11 @@ def try_flock(fd, again=0, pause=PAUSE):
     return False
 
 
-def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monotonic, parents=None):
+def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monotonic, parents=None, wall=time.time):
     """Waits in line and takes the flock on fd for the process `owner`. Returns (status, waited seconds, holder text): status is ok, busy (the bound ran out),
     gone (the owner died) or reentry (the holder is a parent of the owner: a whole-suite run started from inside the suite that holds the slot would wait for
-    itself for ever; `parents` are the pids to look for, by default the ancestors of the owner). The waiter file is removed whatever way this ends."""
+    itself for ever; `parents` are the pids to look for, by default the ancestors of the owner). The waiter file is removed whatever way this ends.
+    `wall` is the clock of the times the line of the wait says, and of nothing else."""
     err = err if err is not None else sys.stderr
     me = who(owner)
     if me is None:
@@ -333,7 +407,7 @@ def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monot
             # no record at all (not even one of a holder that was killed) is what a hand-over looks like for a moment: it gets a line only when it lasts
             unsettled = raw is None
             if key != shown and (not unsettled or clock() - since >= GRACE):
-                print(describe(d, ahead, raw=raw), file=err)
+                print(describe(d, ahead, wall(), raw, ws), file=err)
                 err.flush()
                 shown = key
             elapsed = clock() - t0
@@ -382,25 +456,48 @@ def status_data(state, now=None):
         word = "held"
     else:
         word = "held" if rec else "unknown"
+    ws = waiters(d)
+    end, starts = forecast(held, rec, ws, now)
     holder = None
     if rec:
         holder = {"pid": rec["pid"], "project": rec["project"] or None, "verb": rec["verb"], "name": rec["name"], "head": rec["head"] or None,
-                  "age_seconds": max(int(now - rec["started"]), 0) if rec["started"] is not None else 0}
+                  "age_seconds": max(int(now - rec["started"]), 0) if rec["started"] is not None else 0,
+                  "expected_seconds": rec["expected"], "expected_approximate": rec["approx"], "ends_at": utc_text(end),
+                  "overdue_seconds": None if end is None else max(int(now - end), 0)}
     waiting = [{"position": i + 1, "pid": w["pid"], "project": w["project"] or None, "verb": w["verb"], "name": w["name"], "head": w["head"] or None,
-                "waiting_seconds": max(int(now - w["enqueued"] / 1e9), 0)} for i, w in enumerate(waiters(d))]
+                "waiting_seconds": max(int(now - w["enqueued"] / 1e9), 0), "expected_seconds": w["expected"], "expected_approximate": w["approx"],
+                "starts_at": utc_text(starts[i][0]), "starts_approximate": starts[i][1]} for i, w in enumerate(ws)]
     return {"schema": SCHEMA, "kind": KIND, "state": word, "holder": holder, "waiting": waiting}
 
 
-def status_text(doc):
+def utc_text(when):
+    return None if when is None else time.strftime(UTC, time.gmtime(when))
+
+
+def time_text(utc, near, now):
+    """clock_text of a UTC time of the document."""
+    return clock_text(calendar.timegm(time.strptime(utc, UTC)), near, now)
+
+
+def ends_text(h, now):
+    """`ends about HH:MM` of the holder of a document, with the minutes it is past that time, or `?`."""
+    if h["ends_at"] is None:
+        return "?"
+    return "ends about " + time_text(h["ends_at"], h["expected_approximate"], now) + (", %d min past" % minutes(h["overdue_seconds"]) if h["overdue_seconds"] else "")
+
+
+def status_text(doc, now=None):
+    now = now or time.time()
     word = doc["state"]
     if doc["holder"] is None and not doc["waiting"]:
         return "suite queue: %s; nothing waits\n" % ("free" if word == "free" else word + ", holder not recorded")
-    rows = [("POSITION", "PROJECT", "VERB", "NAME", "HEAD", "AGE", "PID")]
+    rows = [("POSITION", "PROJECT", "VERB", "NAME", "HEAD", "AGE", "PID", "EXPECTED")]
     h = doc["holder"]
     if h:
-        rows.append(("holder", h["project"] or "-", h["verb"] or "-", h["name"] or "-", (h["head"] or "-")[:8], age_text(h["age_seconds"]), str(h["pid"])))
+        rows.append(("holder", h["project"] or "-", h["verb"] or "-", h["name"] or "-", (h["head"] or "-")[:8], age_text(h["age_seconds"]), str(h["pid"]), ends_text(h, now)))
     for w in doc["waiting"]:
-        rows.append((str(w["position"]), w["project"] or "-", w["verb"] or "-", w["name"] or "-", (w["head"] or "-")[:8], age_text(w["waiting_seconds"]), str(w["pid"])))
+        rows.append((str(w["position"]), w["project"] or "-", w["verb"] or "-", w["name"] or "-", (w["head"] or "-")[:8], age_text(w["waiting_seconds"]), str(w["pid"]),
+                     "?" if w["starts_at"] is None else "starts about " + time_text(w["starts_at"], w["starts_approximate"], now)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     head = "suite queue: %s%s" % (word, "" if h else ", holder not recorded")
     return head + "\n" + "\n".join("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows) + "\n"
@@ -445,11 +542,16 @@ def acquire_main(a):
         d = queue_dir(a.state)
         if not stat.S_ISREG(os.fstat(a.fd).st_mode):
             raise QueueError("descriptor %d is not the lock file" % a.fd)
-        status, waited, holder = acquire(d, a.fd, a.owner, info(a.project, a.verb, a.name, a.head), a.bound, poll=a.poll)
+        expect = (None, False)
+        if a.expect_minutes is not None:
+            expect = (a.expect_minutes * 60, False)
+        elif a.command is not None:
+            expect = expected_of(a.state, a.project, a.command, a.env_id)
+        status, waited, holder = acquire(d, a.fd, a.owner, info(a.project, a.verb, a.name, a.head, expect), a.bound, poll=a.poll)
     except (QueueError, OSError) as e:
         print("qargi: suite queue: %s" % (getattr(e, "strerror", None) or e), file=sys.stderr)
         return 1
-    lines = ["status=%s" % status, "waited=%d" % waited]
+    lines = ["status=%s" % status, "waited=%d" % waited, "expected=%s" % length_text(*expect)]
     if status in ("busy", "reentry"):
         lines.append("holder=%s" % holder)
     if a.result:
@@ -477,6 +579,9 @@ def main(argv):
     s.add_argument("--bound", type=float, default=None)
     s.add_argument("--result", default="")
     s.add_argument("--poll", type=float, default=POLL)
+    s.add_argument("--expect-minutes", type=int, default=None)
+    s.add_argument("--command", default=None)
+    s.add_argument("--env-id", default="")
     s = sub.add_parser("release")
     s.add_argument("--state", required=True)
     s.add_argument("--owner", type=int, required=True)
@@ -494,6 +599,8 @@ def main(argv):
         if a.what == "acquire":
             if a.bound is not None and a.bound < 0 or a.poll <= 0:
                 p.error("--bound is 0 or more seconds and --poll more than 0")
+            if a.expect_minutes is not None and not 1 <= a.expect_minutes <= MAX_MINUTES:
+                p.error("--expect-minutes is a whole number from 1 to %d" % MAX_MINUTES)
             return acquire_main(a)
         if a.what == "release":
             release(queue_dir(a.state), a.owner)

@@ -228,6 +228,10 @@ wait_until 'started 1' "$QW" && ok "the first verify's suite is running" || no "
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qb > "$T/qb.out" 2>&1 & pb=$!
 on_line() { grep -q '^qargi: suite queue: position 1, holder is app feature verify qa (running ' "$T/qb.out"; }
 wait_until on_line "$QW" && ok "a second verify, started while the first's suite runs, waits and prints the holder and its place" || no "no queue line: $(cat "$T/qb.out")"
+# no run of this command has passed yet, and others of the project have: the length is a guess, and so is every time that builds on it (lib/history.py expected)
+{ grep -Eq '^expected length: ~[0-9]+ min \(approximate: the last passes of app under any command\)$' "$T/qa.out" && grep -Eq '\(running [^)]*\), starts about ~[0-2][0-9]:[0-5][0-9]$' "$T/qb.out" \
+    && qstatus | jq -e '(.holder.expected_seconds | type) == "number" and .holder.expected_approximate and (.holder.ends_at | type) == "string" and .waiting[0].starts_approximate and (.waiting[0].starts_at | type) == "string"' >/dev/null; } \
+  && ok "the holder says its expected length when it has the slot, the waiting run its expected start, and the status has both, marked approximate" || no "expected times: $(cat "$T/qa.out" "$T/qb.out") $(qstatus)"
 wait_until 'waited_for 4' "$QW" && ok "it has waited four seconds by the queue's clock" || no "no waiter: $(qstatus)"
 [ "$(cat "$T/s/busy/app.verify.qb.pid" 2>/dev/null)" = "$pb" ] && ok "its busy mark stands while it waits (a second verify of this name is seen, a compact is not safe)" || no "no busy mark of the waiting verify: $(ls "$T/s/busy" 2>&1)"
 doc=$(qstatus)
@@ -267,7 +271,8 @@ $F verify qd --queue-wait 2>/dev/null; r1=$?; $F verify qd --queue-wait soon >/d
 [ "$r1$r2$r3$r4" = 2222 ] && ok "--queue-wait needs a whole number and belongs to the two verify verbs (exit 2)" || no "usage errors: $r1 $r2 $r3 $r4"
 touch "$T/go"; reap "$pc"
 [ "$rc_" = 0 ] && ok "the holder went on to pass" || no "holder rc=$rc_: $(cat "$T/qc.out")"
-$F verify qd >/dev/null 2>&1
+out=$($F verify qd 2>&1)
+grep -Eq '^expected length: [0-9]+ min \(the median of the last three passes of this command\)$' <<<"$out" && ok "after three passes of the command its expected length is their median, not marked" || no "expected length after three passes: $out"
 [ "$(hq '[.[] | select(.name == "qd")] | map(.attempt) | join(",")')" = 1 ] && ok "the refused run counted no attempt: the one that ran is attempt 1" || no "attempts of qd: $(hq '[.[] | select(.name == "qd")]')"
 # a waiter that is killed leaves nothing in the way; a holder that is killed leaves no stale lock, but its suite is still running, so the slot stays taken until that suite ends
 rm -f "$T/starts" "$T/go"
