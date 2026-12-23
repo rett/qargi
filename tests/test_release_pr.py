@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """lib/release_pr.py, the GitHub evidence adapter of the release verbs, as a unit: repository() (which URLs name which github.com repository, and
-which are no repository of the adapter) and checks() (the verdict of a `gh pr checks` answer from its rows and its exit status). The shell that
+which are no repository of the adapter) and checks() (the verdict of a `gh pr checks` answer from its rows and its exit status: a rejection, which was read and is no evidence of a pass, gives its
+counts and its reason; `unreadable` gave nothing to read). The shell that
 calls them is tested through the release tests; this file asserts what the two functions return and what the command line prints.
 Offline; no project; no gh. Run: python3 tests/test_release_pr.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -70,36 +71,40 @@ class TheChecks(unittest.TestCase):
 
     def test_the_verdict_from_the_rows_and_the_exit_status_of_gh(self):
         for name, rows, rc, want in (
-                ("pass, and gh exited 1", [row("a", "pass")], "1", "unchecked 1 0 0\na: pass"),
+                ("pass, and gh exited 1", [row("a", "pass")], "1", "rejected 1 0 0 the exit status 1 of gh does not fit the checks it lists\na: pass"),
                 ("pass and fail, and gh exited 1", [row("a", "pass"), row("b", "fail")], "1", "failing 1 1 0\na: pass\nb: fail"),
                 ("pass and cancel, and gh exited 1: a cancel is a failure", [row("a", "pass"), row("b", "cancel")], "1", "failing 1 1 0\na: pass\nb: fail"),
-                ("skipping alone", [row("a", "skipping")], "0", "unchecked 0 0 0\na: skipped"),
+                ("skipping alone", [row("a", "skipping")], "0", "rejected 0 0 0 no check of the pull request passed\na: skipped"),
                 ("pass and pending, and gh exited 0", [row("a", "pass"), row("b", "pending")], "0", "pending 1 0 1\na: pass\nb: pending"),
                 ("pass and skipping, and gh exited 0", [row("a", "pass"), row("b", "skipping")], "0", "candidate 1 0 0\na: pass\nb: skipped"),
                 ("pass, and gh exited 0", [row("a", "pass")], "0", "candidate 1 0 0\na: pass"),
                 ("pass, and gh exited 8: pending checks it did not list", [row("a", "pass")], "8", "pending 1 0 0\na: pass"),
                 ("pass and pending, and gh exited 8", [row("a", "pass"), row("b", "pending")], "8", "pending 1 0 1\na: pass\nb: pending"),
-                ("pass and skipping, and gh exited 1", [row("a", "pass"), row("b", "skipping")], "1", "unchecked 1 0 0\na: pass\nb: skipped"),
+                ("pass and skipping, and gh exited 1", [row("a", "pass"), row("b", "skipping")], "1", "rejected 1 0 0 the exit status 1 of gh does not fit the checks it lists\na: pass\nb: skipped"),
                 ("fail, and gh exited 0", [row("a", "fail")], "0", "failing 0 1 0\na: fail"),
                 ("fail and pending, and gh exited 1", [row("a", "fail"), row("b", "pending")], "1", "failing 0 1 1\na: fail\nb: pending")):
             with self.subTest(name):
                 self.assertEqual(P.checks(rows, rc), want)
 
-    def test_an_exit_status_that_does_not_fit_the_rows_is_unverified(self):
-        for name, rows, rc in (
-                ("an exit status that is not 0, 1 or 8", [row("a", "pass")], "2"),
-                ("an exit status that is empty", [row("a", "pass")], ""),
-                ("gh exited 8 with a failing row", [row("a", "pass"), row("b", "fail")], "8"),
-                ("gh exited 1 with a pending row and no failing one", [row("a", "pass"), row("b", "pending")], "1"),
-                ("the rows are complete but gh exited 124", [row("a", "pass")], "124")):
+    def test_an_exit_status_that_does_not_fit_the_rows_is_unreadable_or_rejected(self):
+        for name, rows, rc, want in (
+                ("an exit status that is not 0, 1 or 8", [row("a", "pass")], "2", "unreadable"),
+                ("an exit status that is empty", [row("a", "pass")], "", "unreadable"),
+                ("the rows are complete but gh exited 124", [row("a", "pass")], "124", "unreadable"),
+                ("gh exited 124 with a failing row: it was read", [row("a", "pass"), row("b", "fail")], "124",
+                 "rejected 1 1 0 the check list shows a failed or pending check"),
+                ("gh exited 8 with a failing row", [row("a", "pass"), row("b", "fail")], "8", "rejected 1 1 0 the exit status 8 of gh does not fit the checks it lists"),
+                ("gh exited 1 with a pending row and no failing one", [row("a", "pass"), row("b", "pending")], "1",
+                 "rejected 1 0 1 the exit status 1 of gh does not fit the checks it lists")):
             with self.subTest(name):
-                self.assertEqual(P.checks(rows, rc), "unverified")
+                self.assertEqual(P.checks(rows, rc), want)
 
-    def test_no_rows_are_nochecks_when_gh_succeeded_and_unchecked_when_it_did_not(self):
+    def test_no_rows_are_nochecks_when_gh_succeeded_rejected_when_it_said_pending_and_unreadable_else(self):
         for rows in ([], None, {}, "none"):
             with self.subTest(rows=rows):
-                self.assertEqual((P.checks(rows, "0"), P.checks(rows, "1"), P.checks(rows, "8")), ("nochecks", "unchecked", "unchecked"))
-                self.assertEqual(P.checks(rows, "2"), "unverified")
+                self.assertEqual((P.checks(rows, "0"), P.checks(rows, "1"), P.checks(rows, "8")),
+                                 ("nochecks", "unreadable", "rejected 0 0 0 gh says that checks are pending (exit 8), but lists none"))
+                self.assertEqual(P.checks(rows, "2"), "unreadable")
 
     def test_a_row_that_is_not_a_check_is_an_error(self):
         for name, rows in (("a bucket that is not known", [row("a", "weird")]), ("no bucket", [{"name": "a"}]), ("no name", [{"bucket": "pass"}]),
@@ -119,9 +124,16 @@ class TheChecks(unittest.TestCase):
         r = run('[{"name":"a","bucket":"pass"},{"name":"b","bucket":"skipping"}]', "0")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "candidate 1 0 0\na: pass\nb: skipped\n", ""))
         r = run('[{"name":"a","bucket":"weird"}]', "0")
-        self.assertEqual((r.returncode, r.stdout), (1, "unknown check result\n"))
-        r = run('[{"name":"a","bucket":"pass","bucket":"fail"}]', "0")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'rejected 0 0 0 the check "a" has a result that qargi does not know\n', ""),
+                         "a row with a result that is not known was read: a rejection with its reason, not an error")
+        r = run('[{"name":"a","bucket":"pass","bucket":"pass"}]', "0")
         self.assertEqual((r.returncode, r.stdout), (1, "duplicate response field\n"), "an object with a field twice is no evidence")
+        r = run('[{"name":"a","bucket":"pass","bucket":"fail"}]', "0")
+        self.assertEqual((r.returncode, r.stdout),
+                         (0, "rejected 0 0 0 the check list shows a failed or pending check, but it is cut off or mixed with other text\n"),
+                         "an answer that is no evidence but shows a failed check is a rejection, never unreadable")
+        r = run("not json", "8")
+        self.assertEqual((r.returncode, r.stdout), (0, "rejected 0 0 0 gh says that checks are pending (exit 8), but its output is no check list\n"))
         r = run("[NaN]", "0")
         self.assertEqual((r.returncode, r.stdout), (1, "invalid JSON constant\n"))
         r = run("not json", "0")

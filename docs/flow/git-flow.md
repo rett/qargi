@@ -111,9 +111,8 @@ refusal changes nothing.
 3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
    sign-off of exactly that head (a review run; its verdict is advice), `qargi feature verify NAME` (the one whole-suite run per
    feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
-   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. After a failed run,
-   commit the fix, rerun the failed checks, get the sign-off for the fix and verify again; a failed head is not run again without a
-   new commit. qargi does not check this order: `feature finish` asks for the passing run and not for a sign-off.
+   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
+   this order: `feature finish` asks for the passing run and not for a sign-off.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run

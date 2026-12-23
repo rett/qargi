@@ -16,7 +16,7 @@ The order is close, sync, sign-off, verify, finish. The review comes first becau
 3. Dispatch it with a full task block: TASK "review this diff for the risk", the paths of the brief and the diff, `--done 'qargi review check ../out --lead'` (run from the clone).
 4. Take it in with `qargi review check OUT --lead`, read its verdict, and close the run with `qargi local clean`.
 
-The verdict is advice only: it neither passes a failed check nor fails a passing one. Quote it verbatim in the finish's audited `--approved` words. Fix what you accept now, before the run: a new commit is a new head, which needs its covering checks and a sign-off of the fix (the same recipe with the diff since the head signed off).
+The verdict is advice only: it neither passes a failed check nor fails a passing one. Quote it verbatim in the message that asks the owner for the finish, never in `--approved`: that field holds only the owner's own words. Fix what you accept now, before the run: a new commit is a new head, which needs its covering checks and a sign-off of the fix (the same recipe with the diff since the head signed off).
 
 ## Before the run
 
@@ -26,5 +26,5 @@ The verdict is advice only: it neither passes a failed check nor fails a passing
 ## After the run
 
 - **Pass**: `qargi feature finish NAME` at once. Another merge into develop in between costs you a sync, a sign-off and a run.
-- **Fail**: the verify names the failing tests and the log. Commit the fix (a task, taken in like any other), rerun the failed checks alone, get the sign-off for the fix, then verify again. Never run a failed head again without a new commit; when a check failed by chance or under load, that commit repairs the check.
+- **Fail**: the verify names the failing tests and the log. Look at the failure first; you may run the same head again. A fix (a task, taken in like any other) is a changed head: it needs its affected checks and a review of the new head, then verify again. The finish needs a passing run at the current head.
 - **Refused before the suite started** (`suite-queue-busy`, a `verify.environment` part): no run took place. Clear the cause and verify the same head.
