@@ -162,7 +162,7 @@ full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_l
 # so the 8 s sandbox run skipped the live per-call test. The live process test passed.
 fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/*
 # Per-call box measured 15 s with the live per-call test skipped on the same probe.
-full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py tests/test_member_sandbox.py
+full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py lib/review.sh lib/review_check.py lib/report_scan.py tests/test_member_sandbox.py
 # Escape corpus measured 3 s with live containment skipped on the same probe.
 full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/member_policy.py lib/providers/*
 # Dispatch measured 114 s with fake helpers for both sandbox modes.

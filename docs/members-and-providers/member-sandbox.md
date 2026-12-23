@@ -128,6 +128,8 @@ Before sign-in refresh or an attempt, a strong command launch checks the runtime
 
 For a review whose CARD allows scratch writes, copy CLONE into a fresh directory under TMP. Apply patches and run writing checks **in that copy only**. Leave the original clone untouched. Use the file-writing tool for the report and manifest in OUT. Shell redirection of report text can trigger command checks on the prose. Follow the contract's reporting fallback if the tool refuses. Writers use Git to produce patches and the bundle, and the file tool for written results.
 
+The lead's private record of the run is masked in the box. A member's own `qargi review check` therefore checks the report and manifest against the files it can see and prints `binding to the lead's record: not checked`. That note is no failure. The lead's check compares the product with the private record.
+
 For a final-message review such as Codex, write nothing, even in TMP or OUT. Read patches as text, report checks that need writes or the unpublished output as unrun, and quote the recorded secret scan as directed. qargi publishes the final report and generates the review manifest. A Codex **writer** still produces the patches, bundle, log, series and manifest. Its last message replaces OUT/report.md.
 
 ## Process settings
