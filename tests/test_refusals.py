@@ -441,10 +441,12 @@ class Rendering(unittest.TestCase):
 
 
 def sh(script, **env):
-    """Runs a bash script that has sourced lib/lib.sh, in the scratch home of the test; (status, standard output, standard error)."""
+    """Runs a bash script that has sourced lib/lib.sh, in the scratch home of the test and from the scratch temporary directory (never the
+    checkout, which may lie inside a member's run directory: a plan record is refused there, member-lead-verb); (status, standard output,
+    standard error)."""
     e = dict(os.environ, **env)
     r = subprocess.run(["bash", "-c", 'set -u; . "$1/lib.sh"; shift; ' + script, "bash", LIB], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       universal_newlines=True, env=e)
+                       universal_newlines=True, env=e, cwd=tempfile.gettempdir())
     return r.returncode, r.stdout, r.stderr
 
 
