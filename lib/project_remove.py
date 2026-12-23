@@ -8,7 +8,8 @@
                                                                     file is the member file as the plan shows it (cut and cleaned), file_raw the exact name agents.json holds, which the checks use
        "members_sha": SHA256 of the raw record of the project in agents.json (every member as stored), "" when it has none,
        "approved": the id of the approved verify.environment declaration, "" when there is an entry for it that declares none, null when there is no entry,
-       "stays": [PATH],                                                                    files of the marshal that the removal leaves (the switch of the shared refs backend, its remote stamp, the allowed signers, the signers of the whole-suite runs),
+       "suite_signers": {"path", "sha"} or null,                                           the signers whose whole-suite runs on another host the owner accepted for the project, removed with it: an acceptance never passes to a later project of the name,
+       "stays": [PATH],                                                                    files of the marshal that the removal leaves (the switch of the shared refs backend, its remote stamp, the allowed signers),
        "held": [{"code": REFUSAL-CODE, "values": {FIELD: TEXT}}]}                          what refuses the removal, in a fixed order
 
 The answers file holds the stored answers; the members are the entries of the project in the members file (config/agents.json) with the written member file
@@ -28,6 +29,7 @@ Held, in this order, each with the refusal code of lib/refusals.json that names 
   project-remove-unreadable  something that could hold the removal back and cannot be read although its source is there: the stored answers (not JSON, not an
                              object), git in the repository (for-each-ref, worktree list), the plan of project unlink in a work tree (it did not run or took too
                              long), instances.json, the registry local-runs.jsonl (the file or a line of it), the directories features/ and release/ of the state,
+                             the file of the suite signers $STATE/marshal/NAME.suite-signers, which the removal takes away,
                              and the marshal of a project on the shared refs backend (its switch file $STATE/marshal/NAME.enabled: the leases are in refs of the
                              remote, so they cannot be read in the state); each names what and the one command or file that fixes it
 
@@ -227,9 +229,25 @@ def leases(state, name, ttl, bad):
 
 
 def marshal_files(state, name):
-    """The files of the marshal that are kept for the project outside its records: the switch of the shared refs backend, the remote stamp, the allowed signers
-    and the signers of the whole-suite runs."""
-    return [p for p in (os.path.join(state, "marshal", name + ext) for ext in (".enabled", ".remote", ".signers", ".suite-signers")) if os.path.lexists(p)]
+    """The files of the marshal that are kept for the project outside its records: the switch of the shared refs backend, the remote stamp and the allowed signers."""
+    return [p for p in (os.path.join(state, "marshal", name + ext) for ext in (".enabled", ".remote", ".signers")) if os.path.lexists(p)]
+
+
+def suite_signers(state, name, bad):
+    """The file of the suite signers and the hash of its content (of a symbolic link: of what it says, since the link itself is what goes), or None when there is none."""
+    p = os.path.join(state, "marshal", name + ".suite-signers")
+    try:
+        if os.path.islink(p):
+            data = b"link " + os.fsencode(os.readlink(p))
+        else:
+            with open(p, "rb") as f:
+                data = f.read()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        bad.add("%s: the signers of the whole-suite runs (%s)" % (p, e.strerror or type(e).__name__), "make %s a readable file, or remove it" % p)
+        return None
+    return {"path": text(p), "sha": hashlib.sha256(data).hexdigest()}
 
 
 def shared(state, name, bad):
@@ -360,12 +378,13 @@ def scan(name):
     if inst:
         held.append({"code": "project-remove-instances", "values": {"instances": ",".join(x.replace(",", ";") for x in inst)}})
     shared(state, name, bad)
+    runs_signers = suite_signers(state, name, bad)
     if bad.items:
         held.append({"code": "project-remove-unreadable", "values": {"what": ",".join(w.replace(",", ";") for w, _ in bad.items),
                                                                       "fix": ",".join(f.replace(",", ";") for _, f in bad.items)}})
     members, members_sha = members_of(conf, name, repo)
     return {"project": name, "answers": ap, "answers_sha": hashlib.sha256(raw).hexdigest(), "members": members, "members_sha": members_sha,
-            "approved": approved(state, name), "stays": [text(p) for p in marshal_files(state, name)], "held": held}
+            "approved": approved(state, name), "suite_signers": runs_signers, "stays": [text(p) for p in marshal_files(state, name)], "held": held}
 
 
 def main(argv):

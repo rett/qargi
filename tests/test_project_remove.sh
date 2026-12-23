@@ -298,11 +298,11 @@ mkdir -p "$T/s/marshal"; printf '{"backend":"refs","remote":"origin","words":"te
 unread "a project on the shared refs backend (the switch file is there)" "$T/s/marshal/alpha.enabled" "shared refs backend" "qargi marshal disable --project alpha" "qargi marshal release FEATURE --project alpha"
 printf '{"backend":"refs"' > "$T/s/marshal/alpha.enabled"; before=$(alpha_all)
 unread "a switch file that cannot be read holds it too" "$T/s/marshal/alpha.enabled" "qargi marshal disable --project alpha"
-printf '{"backend":"local"}\n' > "$T/s/marshal/alpha.enabled"; printf 'principal ssh-ed25519 AAAA\n' | tee "$T/s/marshal/alpha.signers" > "$T/s/marshal/alpha.suite-signers"; printf '{"remote":"origin","fetched_at":null}\n' > "$T/s/marshal/alpha.remote"
+printf '{"backend":"local"}\n' > "$T/s/marshal/alpha.enabled"; printf 'principal ssh-ed25519 AAAA\n' > "$T/s/marshal/alpha.signers"; printf '{"remote":"origin","fetched_at":null}\n' > "$T/s/marshal/alpha.remote"
 run "$DA" project remove alpha; rc=$?
-{ [ $rc = 0 ] && grep -qF "stays: $T/s/marshal/alpha.enabled" "$T/o" && grep -qF "stays: $T/s/marshal/alpha.signers" "$T/o" && grep -qF "stays: $T/s/marshal/alpha.suite-signers" "$T/o" && grep -qF "stays: $T/s/marshal/alpha.remote" "$T/o" && grep -q "^plan token" "$T/o"; } \
-  && ok "a switch of the local backend holds nothing; the plan lists the switch, the remote stamp and the two signers files as staying" || no "local switch: rc=$rc $(out)"
-rm -f "$T/s/marshal/alpha.enabled" "$T/s/marshal/alpha.signers" "$T/s/marshal/alpha.suite-signers" "$T/s/marshal/alpha.remote"; run "$DA" project remove alpha; ! grep -q "stays:" "$T/o" && ok "no marshal file, no stays line" || no "stays lines without files: $(out)"
+{ [ $rc = 0 ] && grep -qF "stays: $T/s/marshal/alpha.enabled" "$T/o" && grep -qF "stays: $T/s/marshal/alpha.signers" "$T/o" && grep -qF "stays: $T/s/marshal/alpha.remote" "$T/o" && grep -q "^plan token" "$T/o"; } \
+  && ok "a switch of the local backend holds nothing; the plan lists the switch, the remote stamp and the allowed signers as staying" || no "local switch: rc=$rc $(out)"
+rm -f "$T/s/marshal/alpha.enabled" "$T/s/marshal/alpha.signers" "$T/s/marshal/alpha.remote"; run "$DA" project remove alpha; ! grep -q "stays:" "$T/o" && ok "no marshal file, no stays line" || no "stays lines without files: $(out)"
 before=$(alpha_all)
 
 # a cloud binding: it is an answer of the project, so it is tried on a project of its own
@@ -312,7 +312,18 @@ run "$DA" project remove gamma; rc=$?
 { refused $rc "project-remove-cloud" "gamma is bound to a cloud workspace" "qargi cloud unset NAME" && [ "$g0" = "$(sha256sum "$T/c/projects/gamma.json")" ]; } && ok "a cloud binding is refused (project-remove-cloud, exit 2), naming qargi cloud unset" || no "cloud: rc=$rc $(out)"
 run "$DA" cloud unset gamma; run "$DA" project remove gamma; rc=$?
 { [ $rc = 0 ] && [ -n "$(tokof)" ]; } && ok "after cloud unset the plan is made" || no "after cloud unset: rc=$rc $(out)"
+# the keys whose whole-suite runs the owner accepted go with the project, so that no later project of the name inherits them; the allowed signers of the marshal stay
+GS=$T/s/marshal/gamma.suite-signers; tokg=$(tokof)
+printf 'hostb namespaces="qargi-suite-run/1" ssh-ed25519 AAAA\n' | tee "$GS" > "$T/s/marshal/gamma.signers"
+run "$DA" project remove gamma --plan "$tokg" --approved "retire gamma"; rc=$?
+{ [ $rc != 0 ] && grep -q plan-stale "$T/e" && grep -q "suite-signers" "$T/e" && [ -f "$GS" ]; } && ok "an acceptance made after the plan makes the plan stale: nothing is removed unseen" || no "stale by the suite signers: rc=$rc $(out)"
+rm -f "$GS"; mkdir "$GS"; run "$DA" project remove gamma; rc=$?
+{ refused $rc project-remove-unreadable "$GS"; } && ok "suite signers that cannot be read hold the removal, by name" || no "unreadable suite signers: rc=$rc $(out)"
+rmdir "$GS"; cp "$T/s/marshal/gamma.signers" "$GS"; run "$DA" project remove gamma; rc=$?
+{ [ $rc = 0 ] && grep -qxF "  the signers accepted for whole-suite runs on another host, removed: $GS" "$T/o" && ! grep -F "stays:" "$T/o" | grep -qF suite-signers && grep -qF "stays: $T/s/marshal/gamma.signers" "$T/o" && [ -f "$GS" ]; } \
+  && ok "the plan names the suite signers as removed and the marshal's allowed signers as staying" || no "plan with suite signers: rc=$rc $(out)"
 run "$DA" project remove gamma --plan "$(tokof)" --approved "retire gamma"; rc=$?
+{ [ $rc = 0 ] && [ ! -e "$GS" ] && [ -f "$T/s/marshal/gamma.signers" ]; } && ok "the apply removes the suite signers and leaves the marshal's" || no "suite signers left: rc=$rc $(ls "$T/s/marshal") $(out)"
 { [ $rc = 0 ] && [ ! -e "$T/c/projects/gamma.json" ] && grep -q "removed project gamma: its stored answers and 0 member(s)" "$T/o"; } && ok "a project with no member is removed (members: none in its plan)" || no "gamma apply: rc=$rc $(out)"
 jq -e 'select(.verb == "project:remove") | .approved == "retire gamma" and (.detail | startswith("gamma"))' "$T/s/audit.log" >/dev/null && ok "the audit line project:remove carries the owner's words" || no "audit: $(tail -2 "$T/s/audit.log")"
 
