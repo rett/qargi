@@ -24,6 +24,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 import member_sandbox as M
+from test_gate_sandbox import ENDED_ORPHAN, MANY_ORPHANS
 
 PROCESS = {"net": "host", "userns": "nested", "dev": "full"}
 PRIVATE = {"net": "private", "userns": "disabled", "dev": "minimal"}
@@ -2371,6 +2372,15 @@ class Invocation(Scratch):
 
 
 class Live(Scratch):
+    def setUp(self):
+        super().setUp()
+        if os.isatty(1):                                 # a terminal on standard output is refused: these tests are about the rest of the view
+            sink = self.enterContext(open(os.devnull, "wb"))
+            saved = os.dup(1)
+            self.addCleanup(os.close, saved)
+            self.addCleanup(os.dup2, saved, 1)
+            os.dup2(sink.fileno(), 1)
+
     def check_installed_command(self, shape, modes):
         self.require_box(shape)
         command, link = self.installed_command()
@@ -2496,7 +2506,8 @@ assert sys.stdin.read() == "prompt"
         for role in ("write", "read-only"):
             self.row["class"] = role
             probe = put(self.out / "probe.py", LIVE_TEST)
-            params = {"paths": list(map(str, targets)), "pid": os.getpid(), "socket": name, "record": self.row}
+            params = {"paths": list(map(str, targets)), "pid": os.getpid(), "socket": name, "record": self.row,
+                      "pts": os.stat("/dev/pts").st_dev}
             put(self.out / "inputs", json.dumps(params))
             self.assertEqual(M.run(self.row, 'python3 -I "$OUT/probe.py"'), 0)
             self.assertTrue(probe.exists())
@@ -2507,16 +2518,51 @@ assert sys.stdin.read() == "prompt"
         with (self.out / "lock").open() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_orphans_are_collected_while_the_call_runs(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS), ("process", PRIVATE)):
+            self.require_box(shape)
+            for script, code in ((ENDED_ORPHAN, 0), (MANY_ORPHANS + "exit 7", 7), (MANY_ORPHANS + "kill -KILL $$", 137),
+                                 (MANY_ORPHANS + "kill -TERM $$", 143)):
+                with self.subTest(shape=shape, modes=modes, script=script):
+                    self.assertEqual(M.run(self.row, ["/bin/bash", "-c", script] if modes else script, shape, modes), code)
+
+    def test_per_call_refuses_a_terminal_on_standard_output(self):
+        # bwrap --dev would bind that terminal at /dev/console. The launcher names the cause, and the helper refuses the mount without it.
+        self.require_box("per_call")
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        for early in (True, False):
+            said = io.StringIO()
+            with (mock.patch.object(M, "_terminal", M._terminal if early else lambda stream: False),
+                  contextlib.redirect_stderr(said)):
+                self.assertEqual(M.run(self.row, 'touch "$OUT/ran"', stdout=slave, stderr=subprocess.DEVNULL), 125)
+            self.assertIn("standard output is a terminal" if early else "/dev/console", said.getvalue())
+            self.assertFalse((self.out / "ran").exists())
+
 
 LIVE_TEST = r'''
-import json, os, socket
+import errno, json, os, pty, socket
 from pathlib import Path
 env = os.environ
 out, tmp, clone, home, run, conf, state = [Path(env[k]) for k in ("OUT", "TMP", "CLONE", "HOME", "RUN_DIR", "QARGI_CONF", "QARGI_STATE")]
 params = json.loads((out / "inputs").read_text())
 assert not any(os.path.exists(p) for p in params["paths"])
 assert "PRIVATE_CANARY" not in env
-assert Path.cwd() == clone and not Path("/dev/tty").exists()
+assert Path.cwd() == clone
+# Terminals of its own: none of the host's shows, there is no controlling one, and a new pair works.
+assert os.listdir("/dev/pts") == ["ptmx"] and not Path("/dev/console").exists()
+assert os.stat("/dev/pts").st_dev != params["pts"]
+try:
+    os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))
+except OSError as e:
+    assert e.errno == errno.ENXIO
+else:
+    raise AssertionError("a controlling terminal")
+master, slave = pty.openpty()
+assert os.ttyname(slave) == "/dev/pts/0" and os.write(slave, b"x") == 1 and os.read(master, 9) == b"x"
+assert set(os.listdir("/dev")) <= {"core", "fd", "full", "null", "ptmx", "pts", "random", "shm", "stderr", "stdin", "stdout",
+                                   "tty", "urandom", "zero"}
 assert [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]] == ["lo"]
 assert not Path("/proc", str(params["pid"])).exists()
 with socket.socket(socket.AF_UNIX) as s:
