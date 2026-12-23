@@ -666,15 +666,21 @@ class TheShellHelpers(unittest.TestCase):
             CHECKS_FOR=$FOR CHECKS_SEEN=$SEEN
             verified() { printf '%s\\n' "$RECORD"; }
             if [ -n "$TREE" ]; then nm=bbbb; fi
-            g() { case "$*" in *"bbbb^{tree}") echo "$TREE";; *"$h^{tree}") echo tree-of-head;; *) exit 70;; esac; }
+            g() {
+                case "$*" in
+                    *"bbbb^{tree}") echo "$TREE";; *"$h^{tree}") echo tree-of-head;; *refs/heads/master) echo cccc;;
+                    "ls-tree --name-only cccc -- .github/workflows/") echo "$MASTER";; "ls-tree --name-only $h -- .github/workflows/") echo "$HEAD_FILES";; *) exit 70;;
+                esac
+            }
             checks_decide "$PHASE"
             echo "went on, ignored=$IGNORED, for=$CHECKS_FOR"
+            verb=finish PR_SCOPE=scope; checks_audit
         '''
         head = "a" * 40
 
-        def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree=""):
+        def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree="", master="", files=""):
             line = state + (": " + why if why else "")
-            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree,
+            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree, MASTER=master, HEAD_FILES=files,
                                        FOR=line if asked is None else asked, SEEN=line if seen is None else seen)
 
         def refused(result, phase, state, *texts):
@@ -722,6 +728,29 @@ class TheShellHelpers(unittest.TestCase):
                         refused(run(phase, state, why=why, seen="pass"), phase, state, "in another state (pass)")
                     refused(run(phase, state, why=why, tree="tree-of-master"), phase, state, "the merge into master has another tree")
                     self.assertEqual(run(phase, state, why=why, tree="tree-of-head")[0], 0)
+        # A release may drop workflow files of master, and says so: a line for each, and in the reason that the token and the audit line carry.
+        w = ".github/workflows/"
+        master, files = f"{w}README.md\n{w}ci.yml\n{w}kept.yaml\n{w}lint.YAML", f"{w}kept.yaml\n{w}new.yml"
+        lines = [f"warning: master has the workflow {w}{name}, and the released head {head[:12]} does not" for name in ("ci.yml", "lint.YAML")]
+        gone = f"the released head lacks workflow files that master has: {w}ci.yml, {w}lint.YAML"
+        for phase in ("plan", "apply", "resume", "final"):
+            for state, why in unreadable:
+                with self.subTest(phase=phase, state=state, gone=True):
+                    line = f"{state}: {why + '; ' if why else ''}{gone}"
+                    rc, out, err = run(phase, state, why=why, master=master, files=files, asked=line, seen=line)
+                    self.assertEqual((rc, err), (0, ""))
+                    self.assertEqual([l for l in out.splitlines() if l.startswith("warning:")], lines)
+                    self.assertIn(f"for={line}\n", out)
+                    if phase != "plan":
+                        self.assertIn(f"(reason: {line}; whole suite passed at {head})", out)
+                        # Words given before the release lacked the files do not cover it.
+                        rc, out, err = run(phase, state, why=why, master=master, files=files)
+                        self.assertEqual((rc, contract(err)["code"]), (1, "release-pr-checks"), out)
+            with self.subTest(phase=phase, state="pass", gone=True):
+                rc, out, err = run(phase, "pass", master=master, files=files)
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual([l for l in out.splitlines() if l.startswith("warning:")], lines)
+                self.assertIn("for=pass\n", out)
 
     def test_the_audit_line_names_a_local_pass_only_when_one_was_required(self):
         script = 'IGNORED=1 IGNORE_CHECKS=words PR_SCOPE=scope CHECKS_FOR=nogh LOCAL_PASS=$PASSED; checks_audit'
@@ -826,6 +855,7 @@ class TheShellHelpers(unittest.TestCase):
         git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
         head = git("rev-parse", "HEAD")
+        git("branch", "master")   # checks_decide compares its workflow files with the head's
         ref = "refs/heads/release/1.0.0"
         # Revision lookup can fall back to this tag when the branch is missing.
         git("update-ref", "refs/tags/" + ref, head)
@@ -864,6 +894,7 @@ class TheShellHelpers(unittest.TestCase):
                 rc, out, err = self.release_helper('''
                     verb=finish IGNORE_CHECKS=override
                     remote_tip() { RSTATE=found RTIP=$h; }
+                    workflows_gone() { :; }
                     g() {
                         [ "$1" = for-each-ref ] && [ "$3" = "refs/heads/$BR" ] || exit 70
                         printf '%s' "$BODY"

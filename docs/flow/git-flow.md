@@ -290,6 +290,12 @@ refusal changes nothing.
    master must also have the tree of the tested head. It has another one when master holds changes that the
    branch lacks: merge master into the branch, push and verify again.
 
+   A release may remove workflow files, as a project that gives its CI up does. finish does not refuse that. For each
+   workflow file that master has and the released head does not, the plan prints a line `warning: master has the
+   workflow FILE, and the released head SHA does not`, and the apply, the final confirmation and the resume print it
+   again. When the checks cannot be read, the reason of their state names the same files, so the plan token binds
+   them, the record of a prepared finish keeps them, and the audit line has them beside the words.
+
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
    Another repository or base, a different branch or commit, or multiple open matches cannot qualify. A fork's
    pull request neither qualifies nor counts as a match, so a branch with only a fork's pull request has none.

@@ -1665,15 +1665,28 @@ pr_confirm_finish() {
 checks_state() {
   if checks_unreadable; then echo "$PRC_STATE${PRC_WHY:+: $PRC_WHY}"; else echo "$PRC_STATE"; fi
 }
+# workflows_gone -> the workflow files that master has and the released head does not, one a line (git quotes a name with special characters)
+workflows_gone() {
+  local was now
+  was=$(g ls-tree --name-only "$(sha_of master)" -- .github/workflows/) \
+    && now=$(g ls-tree --name-only "$h" -- .github/workflows/) || return 1
+  { grep -Ei '\.ya?ml"?$' <<<"$was" || true; } | { grep -vxF -e "$now" || true; }
+}
 # checks_unreadable -> 0 when there was nothing to read: no gh, not signed in, a failed lookup or decoder, no adapter for the forge, no CI definition. Every other state
 # (an unknown one too) was read, or is a missing pull request, which a push opens
 checks_unreadable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci) return 0;; esac; return 1; }
 # checks_decide PHASE (plan, apply, resume or final; pr_checks has just read the checks) -> the one decision whether finish goes on with the checks as they are. It
 # returns when they passed, or when they cannot be read and all of this holds: --ignore-checks has the owner's words, the words were given for this very state (CHECKS_FOR,
 # set at the plan and kept in the record of a prepared finish) and the plan in force showed it (CHECKS_SEEN), and the whole suite has a recorded pass at the released head
-# (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan.
+# (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
+# files of master goes on under the same rule, since a project may give its CI up, but a line of its own names each file, and so does the reason of a state that words cover.
 checks_decide() {
-  local phase=$1 now what kept again way fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  local phase=$1 now what kept again gone line way fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  gone=$(workflows_gone) || fail "cannot compare the workflow files of master and of the released head ${h:0:12}: nothing was pushed"
+  if [ -n "$gone" ]; then
+    while IFS= read -r line; do echo "warning: master has the workflow $line, and the released head ${h:0:12} does not"; done <<<"$gone"
+    PRC_WHY+="${PRC_WHY:+; }the released head lacks workflow files that master has: ${gone//$'\n'/, }"
+  fi
   now=$(checks_state)
   case $phase in
     plan) CHECKS_FOR=$now CHECKS_SEEN=$now kept="nothing was changed" again="plan the finish again";;

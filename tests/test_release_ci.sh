@@ -436,9 +436,18 @@ mkdir -p "$WTP/.github/workflows" && echo "on: pull_request" > "$WTP/.github/wor
 out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cannot be read (noci" <<<"$out" && ok "a workflow that is not committed is none of the released head" || no "uncommitted workflow: rc=$rc $out"
 was=$(git -C "$R" rev-parse release/0.2.0)
-git -C "$WTP" add .github && git -C "$WTP" commit -q -m "A workflow" && git -C "$R" push -q origin release/0.2.0 || no "commit a workflow"
+git -C "$WTP" add .github && git -C "$WTP" commit -q -m "A workflow" && git -C "$R" push -q origin release/0.2.0 && with=$(git -C "$R" rev-parse release/0.2.0) || no "commit a workflow"
 out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?
 [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nochecks" && [ -z "$(tok <<<"$out")" ] && ok "no checks reported refuses with words when the released head has a workflow" || no "nochecks: rc=$rc $out"
+# A workflow file that master has and the released head does not: the plan names it, and so does the reason its token binds.
+git -C "$WTP" reset -q --hard "$was" && git -C "$R" push -q --force origin release/0.2.0 && m0=$(git -C "$R" rev-parse master) || no "undo the workflow for a moment"
+g2=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$g2" master && mkdir -p "$g2/.github/workflows" && echo "on: push" > "$g2/.github/workflows/old.yml" && git -C "$g2" add -A \
+  && git -C "$g2" commit -q -m "A workflow on master" && wf=$(git -C "$g2" rev-parse HEAD) && git -C "$R" worktree remove --force "$g2" && git -C "$R" update-ref refs/heads/master "$wf" || no "a workflow on master"
+out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?; gone="warning: master has the workflow .github/workflows/old.yml, and the released head ${was:0:12} does not"
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -qxF "$gone" <<<"$out" && grep -q "cannot be read (noci: .*lacks workflow files that master has: .github/workflows/old.yml); ignored on your word" <<<"$out" \
+  && [ "$($DA plan show "$(tok <<<"$out")" --json | jq -r '.lines[-1].value')" = "noci: no workflow under .github/workflows/ at the released head; the released head lacks workflow files that master has: .github/workflows/old.yml" ] \
+  && ok "a release without a workflow of master is planned, and the plan and its token name the file" || no "workflow gone: rc=$rc $out"
+git -C "$R" update-ref refs/heads/master "$m0" && git -C "$WTP" merge -q --ff-only "$with" && git -C "$R" push -q origin release/0.2.0 || no "put the workflow back"
 # The local pass is of exactly the released commit: the one of the head before does not count.
 out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --ignore-checks "gh is away" 2>&1); rc=$?
 [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nogh" && [ -z "$(tok <<<"$out")" ] && grep -q "run qargi release verify 0.2.0" <<<"$out" && ! grep -q "gh is away" <<<"$out" \
