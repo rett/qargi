@@ -823,7 +823,10 @@ class Manifest(unittest.TestCase):
 
     def test_member_policy_changes_select_the_full_tier_regressions(self):
         provider = {"python3 tests/test_provider.py " + name for name in PROVIDER_PARTS}
-        adapter, startup, guard = ("python3 tests/test_%s.py" % name for name in ("provider_adapter", "startup", "guard"))
+        adapter, startup = ("python3 tests/test_%s.py" % name for name in ("provider_adapter", "startup"))
+        manifest = text(os.path.join(ROOT, "tests/suite.txt"))
+        # the full tier's part of the guard's classes: the fast tier's part runs whatever changed
+        guard, = [row.split("|")[4].strip() for row in manifest.splitlines() if re.match(r"full \|.*\| python3 tests/test_guard\.py( |$)", row)]
         policy = provider | {adapter, startup, guard}
         cases = {
             "lib/provider.sh": provider,
@@ -847,7 +850,6 @@ class Manifest(unittest.TestCase):
             "lib/packs_mcp.py": {startup, guard},
             "lib/member_sandbox.py": {guard},
         }
-        manifest = text(os.path.join(ROOT, "tests/suite.txt"))
         rows = [row for row in manifest.splitlines() if row.count("|") >= 4 and row.split("|")[4].strip() in policy]
         with tempfile.TemporaryDirectory() as scratch:
             os.mkdir(os.path.join(scratch, "tests"))

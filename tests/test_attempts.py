@@ -983,7 +983,8 @@ class Recovery(_AttemptCase):
             journal_warn_bad() { :; }
             owned_declared() { return 1; }
             plain_main_fill() { :; }
-            journal_steps() { return 1; }
+            declare -A JSTEPS=()   # explains nothing
+            journal_steps() { [ "$failure" != journal ] || { JSTEPS[local refs/heads/main]=x; return 3; }; }
             git() {
                 if [ "$3" = remote ]; then return 2; fi
                 echo "local refs/heads/main new"
@@ -1003,7 +1004,7 @@ class Recovery(_AttemptCase):
             check_run "$1"
         """
         for failure, expected in (("refs", 3), ("url", 3), ("drift", 2), ("cache", 3),
-                                  ("keys", 3), ("input", 3), ("drift", 2)):
+                                  ("keys", 3), ("input", 3), ("journal", 3), ("drift", 2)):
             result = self.shell(script, self.run, failure, cache)
             self.assertEqual(result.returncode, expected, (failure, result.stderr))
             if failure in ("refs", "url"):
@@ -1019,7 +1020,8 @@ class Recovery(_AttemptCase):
             owned_declared() { return 1; }
             plain_main_fill() { :; }
             journal_warn_bad() { :; }
-            journal_steps() { return 1; }
+            declare -A JSTEPS=()
+            journal_steps() { :; }   # explains nothing
             git() { return 143; }
             drop_tool_refs() { cat; }
             if [ "$1" = keys ]; then

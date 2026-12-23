@@ -481,6 +481,25 @@ git -C "$T/r3" update-ref -d refs/heads/moved; git -C "$T/r3" update-ref -d refs
 git -C "$T/r3" tag t-qargi "$HEAD3"
 [ "$(rc "$P5")" = 2 ] && ok "a new tag still fails" || no "tag accepted"
 git -C "$T/r3" tag -d t-qargi >/dev/null
+# a move the lead's ref journal explains is accepted; when jq fails on that read, or the journal cannot be read, the comparison did not complete (exit 3):
+# nothing is accepted, the run is not marked verified, and the move is not called an unexplained change either
+out=$(mk p6); P6=$(runof <<<"$out"); O6=$(git -C "$T/r3" rev-parse develop)
+$LC -C "$T/r3" commit -q --allow-empty -m journaled-move
+J3=$T/s/ref-journal.jsonl; [ ! -f "$J3" ] || cp -p "$J3" "$T/j3.keep"
+jq -nc --argjson t "$(date +%s)" --arg r "$(readlink -f "$T/r3/.git")" --arg o "$O6" --arg n "$(git -C "$T/r3" rev-parse develop)" \
+  '{epoch: $t, verb: "feature:merge", repo: $r, ref: "refs/heads/develop", old: $o, new: $n}' >> "$J3"
+unread() { # WHAT: the outcome of the last verify of P6 is an error of the comparison
+  { [ "$r" = 3 ] && grep -qx 'qargi: ref comparison did not complete' <<<"$out" && ! grep -q 'REFS CHANGED\|refs differ\|by qargi feature merge\|not in the lead' <<<"$out" && [ ! -e "$P6/verified" ]; } \
+    && ok "$1: verify is an error (exit 3) that accepts nothing, not a changed ref" || no "$1 (rc=$r): $out"
+}
+mkdir "$T/jqj"; printf '#!/usr/bin/env bash\n[[ " $* " == *"a commit made on the branch with git"* ]] && exit 5\nexec %q "$@"\n' "$(command -v jq)" > "$T/jqj/jq"; chmod +x "$T/jqj/jq"
+out=$(PATH="$T/jqj:$PATH" ./bin/qargi local verify "$P6" 2>&1); r=$?; unread "a jq that fails on the read of the ref journal"
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$J3"; out=$(./bin/qargi local verify "$P6" 2>&1); r=$?; chmod 600 "$J3"; unread "a ref journal that cannot be read"
+fi
+out=$(./bin/qargi local verify "$P6" 2>&1); r=$?
+[ "$r" = 0 ] && grep -q 'develop moved by qargi feature merge$' <<<"$out" && ok "and the same move is accepted, with its verb, once the journal is read" || no "a journaled move (rc=$r): $out"
+rm -rf "$T/jqj"; if [ -f "$T/j3.keep" ]; then mv "$T/j3.keep" "$J3"; else rm -f "$J3"; fi
 # --discard drops a run whose refs changed (the evidence the plain clean keeps), says so, and still only touches what prepare made
 mkdir "$T/qargi.zzzzzz"; touch "$T/qargi.zzzzzz/keep"
 ./bin/qargi local clean "$T/c" --discard >/dev/null 2>&1 && no "--discard cleaned a directory that is not a run" || ok "--discard still refuses a directory prepare did not make"
@@ -1167,7 +1186,7 @@ out=$(./bin/qargi local clean "$G8" --discard 2>&1); rc=$?
 # a cleanup recorded by a clean that stopped, whose record shows what was kept, is finished without keeping again: only a change to what the generations hold is kept anew
 G10=$(rvlive g10 'echo precious > "$r/out/proposed.diff"'); G10K=$T/s/runs-kept/${G10##*/}
 mkdir "$T/fakebin"; REALPY=$(command -v python3)
-printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+printf '#!/usr/bin/env bash\ncase "$*" in *"/lib attempts clean-stage "*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
 out=$(PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$G10" 2>&1); rc=$?
 rm -rf "$T/fakebin"
 { [ "$rc" = 3 ] && [ -d "$G10" ] && [ "$(cat "$G10K/proposed.diff")" = precious ] && grep -qxF "kept proposed.diff: copied to $G10K/proposed.diff" <<<"$out" && [ -f "$T/s/attempts/${G10##*/}.clean.json" ] \
@@ -1181,7 +1200,7 @@ out=$(./bin/qargi local clean "$G10" 2>&1); rc=$?
 stopped_clean() { # RUN [OPTION] -> a clean of RUN (plain, or with the option: --discard) that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
   local rc=0
   mkdir "$T/fakebin" || return 1
-  printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+  printf '#!/usr/bin/env bash\ncase "$*" in *"/lib attempts clean-stage "*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
   PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$@" >/dev/null 2>&1 || rc=$?
   rm -rf "$T/fakebin"
   [ "$rc" = 3 ] && [ -f "$T/s/attempts/${1##*/}.clean.json" ]
@@ -1566,7 +1585,9 @@ if part list; then
 # the readers of the ref journal compare a repository path byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so the journal line of a repository whose name
 # holds U+FFFD matched the repository whose name holds the byte ff in its place. rewrite_hint and journal_steps, taken from lib/local.sh, on two such repositories
 sed -n '/^git_common() {/,/^}/p' lib/lib.sh > "$T/jfns.sh"
-sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
+sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^declare -gA JSTEPS=()$/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
+# shellcheck disable=SC2016  # the text of a function for the shell of jrun: the answer to one change, 1 when no line explains it, 3 when the journal or jq could not be read
+echo 'one_step() { journal_steps "$@" || return; [ -n "${JSTEPS["$1 $2"]:-}" ] && printf "%s\n" "${JSTEPS["$1 $2"]}"; }' >> "$T/jfns.sh"
 for f in jq_exact rewrite_hint journal_steps; do grep -q "^$f() {" "$T/jfns.sh" || no "lib/local.sh has no function $f to test"; done
 RT=$(readlink -f "$T"); JB=$RT/$'enc\xffrepo' JU=$RT/$'enc�repo'; mkdir -p "$T/js"
 for r in "$JB" "$JU"; do   # the same commits in both (one date), so that the tip the journal names is a commit of each
@@ -1589,11 +1610,13 @@ ha=$(jrun 'rewrite_hint "$1" agent/x' "$JU"); rha=$?
   && ok "rewrite_hint gives no advice for a different private tip" || no "rewrite_hint with the wrong private tip: [$rhw $hw]"
 [ "$rha" = 0 ] && [ -z "$ha" ] \
   && ok "rewrite_hint gives no advice without a private tip" || no "rewrite_hint without a private tip: [$rha $ha]"
-sb=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
-su=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
+sb=$(JSTART=0 jrun 'CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
+su=$(JSTART=0 jrun 'CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
 { [ "$rb" = 1 ] && [ -z "$sb" ] && [ "$ru" = 0 ] && [ "$su" = "qargi feature finish" ]; } \
   && ok "journal_steps explains no move of a repository named with the byte ff by the lines of one named with U+FFFD, and still explains that repository's own" \
   || no "journal_steps of a name that is not UTF-8: [$rb $sb] [$ru $su]"
+sf=$(JSTART=0 jrun 'jq() { return 5; }; CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); rf=$?
+[ "$rf" = 3 ] && [ -z "$sf" ] && ok "a jq that fails is an error of journal_steps (3), not a name jq cannot give back (1)" || no "journal_steps with a failing jq: [$rf $sf]"
 
 # the help of local clean and the page of members and providers say what a resume does when the record lists no kept names (kept_files null), and neither says that
 # missing kept files are kept again by the decision of the record (a plain resume of a discard keeps what that discard kept by the plain rules)
