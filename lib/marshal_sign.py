@@ -26,6 +26,8 @@ list (never a shell), with a timeout, in a scratch directory of mode 0700. The p
   signers_add(file, line, ns) / signers_remove(file, principal, ns) / signers_list(file, ns)   atomic edits of the allowed signers
                                file; only the lines of namespace `ns` (default qargi-marshal) are ours, every other line is kept as written
                                a line is what stands between two line feeds, as OpenSSH reads the file, and a line to add is one line of printable ASCII
+  signers_unread(file, ns)     the lines of the file that are neither ours nor plainly another namespace's: OpenSSH may trust a key in one of them, so
+                               `signers list` names each on standard error instead of passing over it (and so does qargi marshal signers remove)
   signer_re(ns)                the pattern of one allowed signers line of `ns` in the file (SignError for a malformed namespace)
   record_ident(record, parent) -> (rev, record_sha256, parent) or None   what a signature covers of a record: two commits with the same
                                identity carry the same signed record, whatever their own oids (committer dates, formatting) are
@@ -39,7 +41,8 @@ Command line (the shell and the tests; python3 -I, standard library only):
   keygen --key F --principal P                           create the key, print the signers line
   sign --key F [--ns NS]                                 payload on stdin (at most max_payload(NS) bytes), armored signature on stdout
   verify --signers F --principal P --sig FILE [--ns NS]  payload on stdin; exit 0 ok, 1 not verified (why on stderr)
-  signers add --file F --line L | remove --file F --principal P | list --file F   each with [--ns NS] (default qargi-marshal)
+  signers add --file F --line L | remove --file F --principal P | list --file F | unread --file F   each with [--ns NS] (default qargi-marshal);
+                                                         remove exits 1, with nothing changed, when P is not listed
   payload --project P --feature F --kind features|done --rev N [--parent OID] [--lead ID] --record FILE   the bytes to sign
 Exit status 2: the call itself is wrong (message on stderr)."""
 import argparse, base64, binascii, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
@@ -64,6 +67,7 @@ B64_RE = re.compile(r'[A-Za-z0-9+/]+={0,2}')
 BEGIN = '-----BEGIN SSH SIGNATURE-----'
 END = '-----END SSH SIGNATURE-----'
 _SIGNER_RES = {}
+OTHER_NS_RE = re.compile(PRINCIPAL_RE.pattern + r' namespaces="([^"]*)" ')   # the start of a signers line in our form, whatever its one namespace is
 COMMENT_RE = re.compile(r"(?: [ -&(-~]*)?")   # what may follow the key in a line to add: printable ASCII without the single quote, which would end the word in the printed command
 
 
@@ -551,6 +555,22 @@ def signers_list(path, ns=NS):
     return out
 
 
+def signers_unread(path, ns=NS):
+    """[(line number, text)] of the lines that signers_list cannot read and OpenSSH may still trust in namespace `ns`: everything but an empty line, a
+    comment line, a line of ours and a line that names one other namespace in our own form. A tab before the comment, a space before the principal, a list
+    of namespaces or none at all are such lines. The text is one line of at most 200 characters, printable ASCII, every other character as `?`."""
+    rx = signer_re(ns)
+    out = []
+    for n, ln in enumerate(_signer_lines(path), 1):
+        if not ln.strip() or ln.lstrip(' \t').startswith('#') or rx.fullmatch(ln):
+            continue
+        m = OTHER_NS_RE.match(ln)
+        if m and m.group(1) != ns and _ns_ok(m.group(1)):
+            continue
+        out.append((n, ''.join(c if ' ' <= c <= '~' else '?' for c in ln)[:200]))
+    return out
+
+
 def signers_add(path, line, ns=NS):
     """Add one signers line of namespace `ns` (`PRINCIPAL namespaces="qargi-marshal" ssh-ed25519 KEY` by default). A principal that
     is already listed for `ns` is an error: remove it first (a key is replaced, never silently). The line is taken as given: one line of
@@ -730,7 +750,7 @@ def _cli(argv):
     v.add_argument('--sig', required=True)
     v.add_argument('--ns', default=NS)
     sn = sub.add_parser('signers')
-    sn.add_argument('op', choices=('add', 'remove', 'list'))
+    sn.add_argument('op', choices=('add', 'remove', 'list', 'unread'))
     sn.add_argument('--file', required=True)
     sn.add_argument('--line')
     sn.add_argument('--principal')
@@ -770,10 +790,16 @@ def _cli(argv):
             if a.principal is None:
                 raise SignError('signers remove needs a principal')
             if not signers_remove(a.file, a.principal, a.ns):
-                sys.stderr.write('marshal_sign: %s is not listed\n' % a.principal)
+                sys.stderr.write('marshal_sign: %s is not listed in %s: nothing was removed\n' % (a.principal, a.file))
+                return 1
+        elif a.op == 'unread':
+            for n, text in signers_unread(a.file, a.ns):
+                out.write(('%d %s\n' % (n, text)).encode('ascii'))
         else:
             for p, t, key in signers_list(a.file, a.ns):
                 out.write(('%s %s %s\n' % (p, t, key)).encode('ascii'))
+            for n, text in signers_unread(a.file, a.ns):
+                sys.stderr.write('marshal_sign: line %d of %s cannot be read as a signer of %s and may still be trusted (repair or delete it by hand): %s\n' % (n, a.file, a.ns, text))
     elif a.cmd == 'hw':
         return _cli_hw(a)
     else:

@@ -440,6 +440,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A command launch no longer falls back to the owner's sandbox exception when qargi's own sandbox helper does not match its policy code. Only a missing sandbox mode or a host that cannot run it selects the exception.
 - The member sandbox reserves another run's TMP under its registered name as well as at its resolved location, so a link inside a member's own TMP cannot stand in for it.
 - Member sandbox setup fails when a registered checkout is a file it cannot mask. It used to start with the file readable.
+- `qargi marshal signers remove` (also with `--suite`) of a signer that is not listed is refused with exit 1: it printed a plan, wrote an audit line and said `no longer trusts NAME`, although nothing was removed. A line of the file that qargi cannot read and OpenSSH may still trust (a tab before the comment, white space before the signer, several namespaces or none) is named with its number by `signers list` and `signers remove`, and a removal beside such a line no longer says that the signer is not trusted any more.
 
 ## [0.3.23] - 2026-12-10
 

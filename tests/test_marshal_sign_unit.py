@@ -528,6 +528,19 @@ class CheckRecordNamespace(Base):
             self.assertEqual(f.read(), self.line + '\n')
         self.assertFalse(M.signers_remove(mixed, 'alice@laptop', CR))
 
+    def test_lines_that_cannot_be_read_are_named(self):
+        key = self.line.split()[-1]
+        f = os.path.join(self.tmp, 'by-hand.signers')
+        bad = ['bob namespaces="qargi-marshal" ssh-ed25519 %s\tnote' % key, ' bob namespaces="qargi-marshal" ssh-ed25519 %s' % key, 'bob ssh-ed25519 %s' % key,
+               '* namespaces="qargi-marshal,check-record/1" ssh-ed25519 %s' % key, 'bob namespaces="qargi-marshal" ssh-ed25519 %s\x0b\u2028x' % key]
+        with open(f, 'w', encoding='utf-8') as h:
+            h.write('\n'.join([self.line, '', '  # note', self.crline] + bad) + '\n')
+        got = M.signers_unread(f)
+        self.assertEqual([n for n, _ in got], [5, 6, 7, 8, 9])
+        self.assertEqual(got[4][1], 'bob namespaces="qargi-marshal" ssh-ed25519 %s??x' % key)
+        self.assertEqual(M.signers_unread(self.signers), [])
+        self.assertEqual(M.signers_unread(os.path.join(self.tmp, 'absent')), [])
+
     def test_the_key_tool_gets_no_agent_and_no_caller_environment(self):
         log = os.path.join(self.tmp, 'env.log')
         spy = self.fake('env > %s\nexec %s "$@"\n' % (log, REAL))

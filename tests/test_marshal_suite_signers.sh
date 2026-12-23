@@ -82,6 +82,24 @@ XE remove hostb --plan "$t2" --approved "$WORDS"; r2=$?
 XE remove hostb --suite --plan "$t2" --approved "$WORDS"; rc=$?
 [ $rc = 0 ] && [ ! -s "$RUNS" ] && [ "$(cat "$RECS")" = "$REC" ] && grep -qF "remove app hostb --suite" "$M"/s/audit* && ok "remove --suite drops the line of app.suite-signers only, and is audited" || no "remove --suite (rc=$rc): $(out)"
 
+# ---- a removal says only what is so: a signer that is not listed gets no plan, no audit line and no "no longer trusts"
+audits=$(cat "$M"/s/audit* | grep -c 'remove app hostb')
+XE remove hostb --suite; r1=$?; o1=$(out); t=$(tokof)
+XE remove hostb --suite --plan "$t2" --approved "$WORDS"; r2=$?
+[ $r1 = 1 ] && [ $r2 = 1 ] && [ -z "$t" ] && grep -qF "hostb is not listed in $RUNS" <<<"$o1" && grep -qF "hostb is not listed in $RUNS" "$T/e" && ! grep -q 'no longer trusts' "$T/o" "$T/e" && [ "$(cat "$M"/s/audit* | grep -c 'remove app hostb')" = "$audits" ] \
+  && ok "remove of a signer that is not listed is refused: no token, no audit line, and it does not say that the signer is no longer trusted" || no "remove unlisted (rc $r1 $r2): $o1 $(out)"
+# a line that OpenSSH trusts and the list cannot read (here a tab before the comment, and a line without a namespace) is named with its number
+printf '%s\n# a note\n%s\tby hand\nhostc %s\nother namespaces="check-record/1" %s\n' "$RUN" "hostd namespaces=\"qargi-suite-run/1\" $K2" "$K2" "$K2" > "$RUNS"
+python3 -I "$SIGNPY" sign --key "$T/k2" --ns qargi-suite-run/1 < "$T/text" > "$T/sig2"; python3 -I "$SIGNPY" verify --signers "$RUNS" --principal hostd --sig "$T/sig2" --ns qargi-suite-run/1 < "$T/text" 2>"$T/why" || grep -q 'is not by hostd' "$T/why" || no "setup: the line by hand is not trusted: $(cat "$T/why")"
+named() { grep -qF "line 3 of $RUNS cannot be read as a signer of qargi-suite-run/1 and may still be trusted" "$T/e" && grep -qF "line 4 of $RUNS cannot be read" "$T/e" && [ "$(grep -c 'cannot be read as a signer' "$T/e")" = 2 ]; }
+XE list --suite; rc=$?
+[ $rc = 0 ] && [ "$(cat "$T/o")" = "hostb $K" ] && named && ok "list names the lines it cannot read, with their numbers, and no comment and no line of another namespace" || no "list, lines by hand (rc=$rc): $(out)"
+XE remove hostd --suite; rc=$?
+[ $rc = 1 ] && [ -z "$(tokof)" ] && named && ok "remove of a signer whose line cannot be read is refused and names the line" || no "remove hostd (rc=$rc): $(out)"
+OWN remove hostb --suite; rc=$?
+[ $rc = 0 ] && named && ! grep -q 'no longer trusts' "$T/o" && grep -qF 'whole-suite runs of app: the line of hostb is removed; whether the key is still trusted depends on the lines named above' "$T/o" && ! grep -q '^hostb ' "$RUNS" && [ "$(wc -l < "$RUNS")" = 4 ] \
+  && ok "remove beside such lines drops the signer's line and does not claim more than that" || no "remove beside lines by hand (rc=$rc): $(out)"
+
 # ---- a symbolic link is not written through; the option belongs to signers only
 printf '%s\n' "$RUN" > "$T/real"; rm -f "$RUNS"; ln -s "$T/real" "$RUNS"
 XE remove hostb --suite; rc=$?

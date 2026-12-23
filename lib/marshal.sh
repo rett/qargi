@@ -325,6 +325,10 @@ marshal_main() {
     [ -z "$suite" ] || swhat="whole-suite runs of $PROJ"
     if [ "$sub" = list ]; then python3 -I "$MARSHAL_LIB/marshal_sign.py" signers list --file "$sf" --ns "$sns"; exit $?; fi
     if [ -L "$sf" ]; then die "$sf is a symlink: it is neither trusted nor written through"; fi
+    if [ "$sub" = remove ]; then   # the list names, on standard error, the lines it cannot read: one of them may be the signer's
+      sgn=$(python3 -I "$MARSHAL_LIB/marshal_sign.py" signers list --file "$sf" --ns "$sns") || exit $?
+      cut -d' ' -f1 <<<"$sgn" | grep -Fxq -- "$name" || fail "$swhat: ${name//[[:cntrl:]]/?} is not listed in $sf: there is nothing to remove, and nothing was changed (qargi marshal signers list ${suite:+--suite }--project $PROJ shows the signers)"
+    fi
     sgn=$name; [ "$sub" != add ] || sgn=${line%% *}; sgn=${sgn//[[:cntrl:]]/}; sgn=${sgn:-signer}   # the signer the plan acts on (the first word of the line to add, or the principal to remove)
     stok=$(printf 'marshal signers %s%s %s %s' "$sub" "${suite:+ suite-signers}" "$PROJ" "${line:-$name}" | plan_token --basis "words:name" --verb "marshal signers" --target "$PROJ:${sgn:0:200}")
     if [ -z "${APPROVED:-}" ] && [ -z "${PLAN_ARG:-}" ]; then
@@ -353,7 +357,9 @@ marshal_main() {
     else
       python3 -I "$MARSHAL_LIB/marshal_sign.py" signers remove --file "$sf" --principal "$name" --ns "$sns" || exit $?
       audit_log "marshal:signers" "remove $PROJ $name${suite:+ --suite}"
-      echo "$swhat: no longer trusts $name"
+      # a line that cannot be read (named above) may hold a key of the same signer
+      if [ -z "$(python3 -I "$MARSHAL_LIB/marshal_sign.py" signers unread --file "$sf" --ns "$sns" 2>&1)" ]; then echo "$swhat: no longer trusts $name"
+      else echo "$swhat: the line of $name is removed; whether the key is still trusted depends on the lines named above, which cannot be read"; fi
     fi
     exit 0
   fi
