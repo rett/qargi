@@ -83,7 +83,7 @@ Before lifecycle registration, prepare could preserve interior `./` or repeated 
 
 This covers entries from before prepare recorded the repository, entries with a repository or URL, and entries that also carry a project and answers snapshot, with or without the role class. The sandbox masks only the normalized scratch parent. It leaves the registry untouched and grants no access from those fields. Entries with lifecycle or runtime launch fields cannot use this exception.
 
-Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
+Legacy cleanup can leave a `cleaned` timestamp and optional `clean_timings` on such an entry. The entry of a read-only run can also hold `report_scan_sha256`, the digest that verification of its report recorded. The sandbox still checks that the run is absent. A dangling link at the run name also blocks setup.
 
 For a vanished run from before `tmpdir`, the sandbox accepts an absolute run name with interior `.` components or repeated interior slashes. It normalizes the parent mask in memory and leaves the registry unchanged. Relative paths, `..` components and trailing slashes remain invalid.
 
@@ -127,6 +127,8 @@ With `install.sh --user` (including `--copy`), both sandbox modes put a private 
 Before sign-in refresh or an attempt, a strong command launch checks the runtime’s `dispatch.hidden_paths` prefixes against the private link `/tmp/.qargi-bin/qargi` by name only. For the installed `bin/qargi` and `lib` directory, it checks both the original spelling and the resolved endpoint. A match stops launch with `member-sandbox-off`. Choose a runtime that exposes these paths or move the installation outside the masks. This check can miss intermediate symlinks and cannot establish that the command works inside the runtime.
 
 For a review whose CARD allows scratch writes, copy CLONE into a fresh directory under TMP. Apply patches and run writing checks **in that copy only**. Leave the original clone untouched. Use the file-writing tool for the report and manifest in OUT. Shell redirection of report text can trigger command checks on the prose. Follow the contract's reporting fallback if the tool refuses. Writers use Git to produce patches and the bundle, and the file tool for written results.
+
+The lead's private record of the run is masked in the box. A member's own `qargi review check` therefore checks the report and manifest against the files it can see and prints `binding to the lead's record: not checked`. That note is no failure. The lead's check compares the product with the private record. For the same reason `qargi local report` takes the base commit of a new `manifest.json` from `RUN/refs.before`. It keeps a manifest that is already there.
 
 For a final-message review such as Codex, write nothing, even in TMP or OUT. Read patches as text, report checks that need writes or the unpublished output as unrun, and quote the recorded secret scan as directed. qargi publishes the final report and generates the review manifest. A Codex **writer** still produces the patches, bundle, log, series and manifest. Its last message replaces OUT/report.md.
 

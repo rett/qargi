@@ -63,7 +63,7 @@ concurrency:
 # 1571 s, so 1.5 x 1571 s + 600 s = 2956.5 s = 49.275 min, rounded up to 50 min. Smoke keeps its 60 min limit.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
 # Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
-# 1.5 x (9 + 17 + 4 + 76) s + 600 s = 759 s = 12.65 min, rounded up to 15 min.
+# 1.5 x (9 + 37 + 4 + 76) s + 600 s = 789 s = 13.15 min, rounded up to 15 min.
 jobs:
   # push only. First the proof step: does the merge message of this commit hold the proof line of `qargi feature finish` that
   # .github/proof.py accepts (no token, no network)? Then the carry step: does an earlier run of this repository that passed the

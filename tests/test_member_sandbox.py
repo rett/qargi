@@ -1826,6 +1826,30 @@ class Policy(Scratch):
                     f"{scratch}/../{run.name}/tmp", f"{scratch}/tmp/", f"{scratch}/tmp/."):
             invalid(row | {"tmpdir": bad})
 
+    def test_historical_scratch_with_a_report_pin(self):
+        """Verifying a legacy report adds report_scan_sha256 to its row, which stays there after cleanup."""
+        self.outside_hidden_roots()
+        parent = self.root / "history"
+        parent.mkdir()
+        row = dict(run=f"{parent}//qargi.Abc123", tmpdir=f"{parent}//qargi-run.Def456", slug="sample", ability="review",
+                   profile="", lead=None, base="develop", started="2025-01-01T00:00:00Z", verified="2025-01-01T01:00:00Z",
+                   cleaned="2025-01-02T00:00:00Z", repo=str(self.repo), project="p", answers={}, report_scan_sha256="0a" * 32)
+        row["class"] = "read-only"
+
+        def register(record):
+            put(self.registry, json.dumps(self.row) + "\n" + json.dumps(record) + "\n")
+
+        register(row)
+        parents = [str(self.run_dir.parent), str(parent)]
+        self.assertEqual(M.paths_doc.sandbox_run_roots(self.row["run"]), (parents, [], []))
+        self.assertIn(str(parent), M._expect(M.view(self.row, "per_call"))["tmpfs"])
+        unclassed = {k: v for k, v in row.items() if k != "class"}
+        for record in (row | {"class": "write"}, unclassed, row | {"lifecycle": 1, "tmpdir": f"{parent}/qargi-run.Def456/", "run": f"{parent}/qargi.Abc123"},
+                       *(row | {"report_scan_sha256": pin} for pin in (None, 1, "", "0A" * 32, "0a" * 31, "0a" * 32 + "\n", "0a" * 33))):
+            register(record)
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                M.paths_doc.sandbox_run_roots(self.row["run"])
+
     def test_missing_or_invalid_registered_tmp_fails_closed(self):
         run = self.root / "history" / "gone"
         row = dict(run=str(run), slug="sample", ability="build", base="develop", started="2025-01-01T00:00:00Z")

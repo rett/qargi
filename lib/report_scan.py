@@ -279,10 +279,26 @@ def preflight(row, root):
             ordinary(root, None)
 
 
-def check(out, row, selected, man):
+def visible(selected, doc):
+    """The report against the verdict in dispatch.json, which its member can read as well."""
+    if doc and "report_sha256" in doc:
+        A.need(selected and doc["report_sha256"] == A.digest(selected[1].encode()), "report changed after dispatch")
+    if selected:
+        quotes(selected[1], doc["secret_scan"] if doc else None)
+    else:
+        A.need(not doc, "missing report for recorded secret scan")
+
+
+def check(out, row, selected, man, *, member=False):
+    """MEMBER is the caller's word that a started member checks its own run. The member sandbox masks the lead's private record from it, so this
+    reads none and accepts nothing on the lead's behalf. A record that is missing or unreadable never selects this path: without MEMBER it is a refusal."""
     root = os.path.dirname(os.path.abspath(out))
     saved = os.path.dirname(root) == os.path.realpath(os.path.join(A.paths.state(), "runs"))
     wants = packaged(man)
+    if member:
+        A.need(not saved, "a saved copy is the lead's to check")
+        visible(selected, dispatch(root, wants or "report_scan_sha256" in row))
+        return
     if saved:
         A.need(os.path.abspath(out) == os.path.join(root, "out") and not os.path.islink(root) and row,
                "unknown saved report")
@@ -309,12 +325,7 @@ def check(out, row, selected, man):
     if doc and row:
         legacy_live(row, root, selected, man, doc)
         return
-    if doc and "report_sha256" in doc:
-        A.need(selected and doc["report_sha256"] == A.digest(selected[1].encode()), "report changed after dispatch")
-    if selected:
-        quotes(selected[1], doc["secret_scan"] if doc else None)
-    else:
-        A.need(not doc, "missing report for recorded secret scan")
+    visible(selected, doc)
 
 
 if __name__ == "__main__":

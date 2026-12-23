@@ -115,10 +115,14 @@ def read_only_run(out):
     return word("class") == "read-only" or word("ability") == "review"
 
 def check_scan(out, selected, man):
+    """The scan verdict of a run without patches against the lead's private record. A started member (the mark, which has to name this run) gets the structural
+    part only, and is told so: its sandbox masks that record. Only the mark decides this, never the state of the record."""
     import report_scan
     from attempts import Refuse
+    if member:
+        N("binding to the lead's record: not checked (a member's structural check reads the report and RUN/dispatch.json; the lead's check compares them with its private record)")
     try:
-        report_scan.check(out, registry_line(out), selected, man)
+        report_scan.check(out, registry_line(out), selected, man, member=bool(member))
     except (Refuse, OSError, ValueError, KeyError, TypeError) as e:
         F("report secret scan: %s" % clean_text(e))
 
