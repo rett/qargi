@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The skip report of a whole-suite run (docs/reference/skip-report.md): every suite command, the test command or each declared gate, gets an empty file of its
 # own in SUITE_SKIPS, and the record of the run holds the cases it did not run (`skips`) only when every report ends with a line `end`; a suite that knows nothing
-# of it passes and is recorded as before.
+# of it passes and is recorded as before. The record of develop also gives the skip reference, one file for each identity.
 # Run: tests/test_skip_report.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -92,5 +92,25 @@ setcmd "printf 'no terminal\nend\n' >> \"\$SUITE_SKIPS\"; echo \"\$SUITE_SKIPS\"
   && ok "under verify.environment the file reaches the command and the readback lists the name" || no "environment rc=$rc: $(cat "$FREC") $(out)"
 [ "$(cat "$T/outer")" = outer ] && ok "there too the caller's file is not used" || no "outer under the launcher: $(cat "$T/outer")"
 jq 'del(.verify)' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$SE" approved set app null --by test --state "$T/s" >/dev/null
+
+# --- 6. the skip reference: written from the record of develop, one file for each identity
+refs() { find "$T/s/releases" -name 'app.skips-*.json' | sort; }
+finish() { local p; p=$($F finish "$1" 2>&1); $F finish "$1" --plan "$(tok <<<"$p")" --approved "merge it"; }   # NAME: the plan and its apply
+DREC=$T/s/releases/app-develop.json
+[ -z "$(refs)" ] && ok "a run of a feature writes no reference" || no "early reference: $(refs)"
+setcmd 'printf "no acl\nno group\nend\n" >> "$SUITE_SKIPS"'; $F verify f >/dev/null 2>&1; run finish f
+one=$(refs); dev=$(git -C "$R" rev-parse develop)
+{ [ "$rc" = 0 ] && jq -e --arg s "$dev" '.sha == $s and .skips == ["no acl", "no group"]' "$DREC" >/dev/null; } && ok "a finish carries the skips to the record of develop" || no "carry rc=$rc: $(cat "$DREC" 2>&1) $(out)"
+{ [ "$(wc -l <<<"$one")" = 1 ] && jq -e --arg s "$dev" --slurpfile d "$DREC" '.sha == $s and .command == $d[0].command and .at == $d[0].at and .environment_id == null and .skips == ["no acl", "no group"]' "$one" >/dev/null; } \
+  && ok "and writes the reference of its identity" || no "reference: $one $(cat "$one" 2>&1)"
+before=$(cat "$one")
+setrel() { jq --arg c "$1" '.release.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
+setrel 'printf "no signer\nend\n" >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0
+two=$(refs | grep -vxF "$one")
+{ [ "$rc" = 0 ] && [ -f "$two" ] && jq -e '.skips == ["no signer"]' "$two" >/dev/null && [ "$(cat "$one")" = "$before" ]; } && ok "a run of develop under another command writes a file of its own and leaves the first" || no "second identity rc=$rc: $(refs) $(out)"
+all=$(refs | xargs cat)
+setrel 'echo end >> "$SUITE_SKIPS"; exit 3'; run $DA release verify 0.2.0; r1=$rc
+setrel 'echo "no signer" >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0
+{ [ "$r1" = 1 ] && [ "$rc" = 0 ] && [ "$(refs | xargs cat)" = "$all" ] && [ "$(refs | wc -l)" = 2 ]; } && ok "a fail and a pass without a complete report write no reference" || no "no reference r1=$r1 rc=$rc: $(refs)"
 
 exit "$fail"

@@ -458,7 +458,7 @@ finish_tree_refuse() {
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
 feature_finish_tail() {
-  local key=feature-$NAME_ARG
+  local key=feature-$NAME_ARG carried
   # the gate ran in this run, on the finish and on every completion, before any step that is left: the snapshot it passed is the record carried to develop
   [ -n "$FINISH_RECORD" ] || fail "defect: feature finish reached its remaining steps without the tree gate (finish_tree_gate): nothing more was done"
   if ! intent_marked "$key" journal; then
@@ -470,8 +470,10 @@ feature_finish_tail() {
     journal_ref "$REPO" refs/heads/develop "$d0" "$MERGED" feature:finish
     merge_forget "$k"
     # develop contains the feature, so the merge has the tree the whole suite passed on: the snapshot the gate passed (a pass at the head, never a record read again) stands for develop's new head
-    jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD" | record_put develop \
+    carried=$(jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD")
+    record_put develop <<<"$carried" \
       || echo "qargi: warning: the whole-suite record of develop could not be written ($(rec develop)): the run does not carry over; qargi release verify runs the suite again" >&2
+    skips_reference_keep <<<"$carried"   # the cases this host leaves out, as of the last pass that landed on develop (lib/gitflow.sh)
     intent_mark "$key" refs
   fi
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then

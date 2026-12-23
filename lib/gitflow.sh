@@ -1089,19 +1089,35 @@ suite_mode() {
 # long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
 # (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
 # chooses). `feature finish` reads both to write its proof line (proof_line). With a skip report from every command of the run it holds `skips` (suite_skips).
+# A run of develop is also the new skip reference of its identity (skips_reference_keep).
 record_suite() {
   local j
   j=$(suite_record "$2" "$3" "$4") && [ -n "$j" ] || exit 1   # suite_record said why
   record_put "$1" <<<"$j" || fail "the record of the whole-suite run of $1 could not be written ($(rec "$1")): the run does not count, and a record of an earlier run stays as it was"
+  [ "$1" != develop ] || skips_reference_keep <<<"$j"
 }
-# record_put BRANCH -> the record on standard input becomes the record of BRANCH: a temporary file beside it and a rename, so that a reader sees the old one or the
-# new one and never a part. The status is 1, and the old record stays, when it cannot be written.
-record_put() {
-  local f t
-  f=$(rec "$1")
+# record_put BRANCH -> the record on standard input becomes the record of BRANCH
+record_put() { rdir_put "$(rec "$1")"; }
+# rdir_put FILE -> standard input becomes FILE, a file of RDIR: a temporary file beside it and a rename, so that a reader sees the old one or the new one and never a
+# part. The status is 1, and the old file stays, when it cannot be written or the input is empty.
+rdir_put() {
+  local t
   t=$(mktemp "$RDIR/.record.XXXXXX") || return 1
-  if cat > "$t" && [ -s "$t" ] && mv -f "$t" "$f"; then return 0; fi
+  if cat > "$t" && [ -s "$t" ] && mv -f "$t" "$1"; then return 0; fi
   rm -f "$t"; return 1
+}
+# skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and
+# the id of verify.environment, empty when off). The dot after the project keeps it apart from every record (rec: PROJECT-BRANCH.json); no release verb reads it.
+skips_reference() { printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -c1-16)"; }
+# skips_reference_keep -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on: the cases that a run
+# on this host leaves out, {sha, at, command, environment_id, skips}. Only a pass that holds `skips` is one; after any other record the reference stays what it was. It
+# decides nothing, so a file that cannot be written is a warning.
+skips_reference_keep() {
+  local j f
+  j=$(jq -c 'select(.result == "pass" and (.skips | type) == "array") | {sha, at, command, environment_id: (.environment.id // null), skips}' 2>/dev/null) || j=''
+  [ -n "$j" ] || return 0
+  f=$(skips_reference "$(jq -r '.command' <<<"$j")" "$(jq -r '.environment_id // ""' <<<"$j")")
+  rdir_put "$f" <<<"$j" || echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2
 }
 # skips_read FILE [GATE] -> the cases of one skip report as a JSON array of strings, in the order written and with repeats, each after "GATE: " when GATE is given; `null`
 # when it is no report: no file, a link, or a last line that is not a whole line `end` (the suite stopped before it was done). An empty line is no case. A second `end`

@@ -37,6 +37,15 @@ The record of the run (`$STATE/releases/PROJECT-BRANCH.json`) gets a member `ski
 
 - With declared gates each line starts with the name of its gate and a colon (`unit: test_acl: setfacl is not installed`). One gate without a report means that the record has no `skips`. A gate that did not run, because an earlier one failed or another gate covers it, has no report to leave: the `skips` of a failed run are those of the gates that ran.
 - `"skips": []` says that every case ran. No `skips` says that this is not known.
+- `feature finish` carries the record, with its `skips`, to develop.
 - The files of the last run of a name stay in `$STATE/suite-logs/PROJECT.feature-NAME.skips/` (`PROJECT.release-VERSION.skips/`), beside its log: `suite` for the test command, `gate-000`, `gate-001` and so on for the gates in the order declared. The next run of that name replaces them.
 - Under [verify.environment](verify-environment.md) the launcher sets `SUITE_SKIPS` whatever the declaration says, and lists it in the readback.
 - When the file cannot be made, the command runs without `SUITE_SKIPS` and there is no report. A value that the caller of qargi has in its environment is never passed on.
+
+## The reference
+
+qargi also keeps the cases that this host leaves out as of the last pass on develop: the **skip reference**, `$STATE/releases/PROJECT.skips-ID.json`, with `sha` (the commit of develop), `at`, `command`, `environment_id` and `skips`. It is written when a run becomes the record of develop: by `feature finish`, and by `release verify` when it runs on develop.
+
+- There is one file for each identity, which is what makes two runs comparable: the test command (or the gates and their commands) and the id of `verify.environment`. `ID` is made from the two. A run under another identity writes a file of its own and leaves the others as they are.
+- Only a pass that has `skips` writes it. After a fail, or a pass without a complete report, the reference stays what it was.
+- No verb decides anything from it yet, and no release verb reads it.
