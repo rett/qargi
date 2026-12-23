@@ -448,7 +448,7 @@ class TheShellHelpers(unittest.TestCase):
         helpers = source[source.index("PR_TOOL="):source.index("pr_checks_print()")]
         return sh('. "$QARGI_TOOL/lib/gitflow.sh"\n' + helpers + '''
             set -eo pipefail
-            BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            VER=1.0.0 HOTFIX='' BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             ''' + script, **env)
 
     def test_hosted_ref_read_and_decoder_must_both_succeed(self):

@@ -36,6 +36,7 @@ rstart() {
 # The stub reads the pushed commit from the bare origin. A test may change
 # one field, replace a PR or retarget it while the CLI reads the checks.
 export PR_FIXTURE=$T PR_API=$PWD/tests/fixtures/release/gh
+PR_DOC=$PWD/docs/flow/git-flow.md
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, lead helpers would add refusals of their own
 cat > "$T/gh" <<'G'
 #!/usr/bin/env bash
@@ -254,6 +255,22 @@ for mode in fork-only fork-mixed own-second short-page repeated-page many target
   grep -q 'CI run or required jobs not verified' <<<"$out" && ! grep -q 'all passed' <<<"$out" \
     && ok "status withholds green for $mode run evidence" || no "$mode: $out"
 done
+# The decoder's reason reaches the person, with what a workflow must have.
+RUN_LINE=$(sed -n 's/^   \(run-name: .*\)/\1/p' "$PR_DOC")
+[ -n "$RUN_LINE" ] || no "the documentation has no run-name line"
+while IFS='|' read -r mode why; do
+  out=$(PR_TEST_RUN=$mode $REL status 0.2.0 2>&1)
+  grep -F 'warning: CI run or required jobs not verified' <<<"$out" | grep -F "$why" | grep -Fq docs/flow/git-flow.md \
+    && ok "status says why $mode run evidence is rejected" || no "$mode reason: $out"
+done <<'WHY'
+none|no workflow run of this commit has the name "qargi release PR
+target|no workflow run of this commit has the name "qargi release PR
+static|the workflow does not have the documented run-name line exactly once
+untrusted|the workflow does not have exactly one "# qargi-release-checks:" line
+missing|the run does not name exactly one pull request
+unrelated|the required job "build" is not in the run exactly once
+pending|no successful run for this release
+WHY
 # A complete jobs response followed by a command failure and a successful
 # read of rejected evidence both block the plan. Only the latter is a refusal.
 release_refs() {
@@ -261,12 +278,14 @@ release_refs() {
     git -C "$T/origin.git" for-each-ref refs/heads refs/tags
 }
 before=$(release_refs) || no "read release refs"
-for mode in target head number unrelated missing no-url partial; do
+for mode in none target head number unrelated missing no-url static untrusted partial; do
   out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
   if [ "$mode" = partial ]; then
-    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out"
+    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out" && ! grep -q 'run-name:' <<<"$out"
   else
-    pr_refusal release-pr-checks finish "phase=plan checks=unverified"
+    pr_refusal release-pr-checks finish "phase=plan checks=unverified" &&
+      more=$(grep '^  more: ' <<<"$out") && grep -Fq "$RUN_LINE" <<<"$more" && grep -Fq '# qargi-release-checks: ["JOB", ...]' <<<"$more" &&
+      grep -Fq docs/flow/git-flow.md <<<"$more" && grep -Fq 'release fix 0.2.0' <<<"$more" && grep -Fq -- '--ignore-checks' <<<"$more"
   fi &&
     [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(release_refs)" = "$before" ] \
     && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"

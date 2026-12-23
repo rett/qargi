@@ -192,8 +192,8 @@ def run_rows(docs):
     """Every run of the head from its pages. A run that starts between two reads
     shifts the rows, which shows as another total or as a run listed twice.
     """
-    total = docs[0]["total_count"] if docs else 0
-    if type(total) is not int or not 1 <= total <= RUN_PAGE * RUN_PAGES:
+    total = docs[0]["total_count"] if docs else -1
+    if type(total) is not int or not 0 <= total <= RUN_PAGE * RUN_PAGES:
         raise ValueError("incomplete response")
     rows = []
     for doc in docs:
@@ -226,6 +226,8 @@ def github_run(docs, repo, base, branch, head, number):
     runs = [r for r in run_rows(docs) if not fork_run(r)]
     title = TITLE.format(number, base, head)
     candidates = [r for r in runs if r.get("display_title") == title]
+    if not candidates:
+        raise ValueError(f'no workflow run of this commit has the name "{title}"')
     run = max(candidates, key=lambda r: positive(r["run_number"]))
     workflow = positive(run["workflow_id"])
     path = run["path"]
@@ -236,8 +238,9 @@ def github_run(docs, repo, base, branch, head, number):
         raise ValueError("ambiguous or superseded run")
     # The event title and the API association are independent requirements.
     # An empty association (for example after closure) proves nothing.
-    if run["event"] != "pull_request" or not isinstance(run.get("pull_requests"), list):
-        raise ValueError("missing pull request association")
+    if (run["event"] != "pull_request" or not isinstance(run.get("pull_requests"), list)
+            or len(run["pull_requests"]) != 1):
+        raise ValueError("the run does not name exactly one pull request")
     pr, = run["pull_requests"]
     for source in (run["repository"], run["head_repository"]):
         if not source["full_name"].isascii() or "github.com/" + source["full_name"].lower() != repo:
@@ -271,10 +274,11 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
     # Require the event expression even when a hard-coded title would match.
     # This deliberately supports one plain, top-level line, not arbitrary YAML.
     lines = contents.splitlines()
-    run_name, = [line for line in lines if re.match(r"""^['"]?run-name['"]?\s*:""", line)]
-    if run_name != "run-name: " + RUN_NAME:
-        raise ValueError("workflow does not record the release event")
-    declaration, = [line.partition(":")[2] for line in lines if line.startswith("# qargi-release-checks:")]
+    if [line for line in lines if re.match(r"""^['"]?run-name['"]?\s*:""", line)] != ["run-name: " + RUN_NAME]:
+        raise ValueError("the workflow does not have the documented run-name line exactly once")
+    declarations = [line.partition(":")[2] for line in lines if line.startswith("# qargi-release-checks:")]
+    if len(declarations) != 1:
+        raise ValueError('the workflow does not have exactly one "# qargi-release-checks:" line')
     jobs = []
     for job in page(doc, "jobs"):
         if (positive(job["run_id"]) != int(run) or positive(job["run_attempt"]) != int(attempt)
@@ -285,7 +289,11 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
             raise ValueError("missing or conflicting job link")
         jobs.append(Job(job["name"], link, job["status"] == "completed" and job["conclusion"] == "success"))
     rows = [Job(c["name"], job_link(c.get("link"), repo, run), c["bucket"] == "pass") for c in checks_doc]
-    require_success(evidence(declaration), jobs, rows)
+    try:
+        required = evidence(declarations[0])
+    except json.JSONDecodeError:
+        raise ValueError('the "# qargi-release-checks:" line of the workflow is not a JSON list') from None
+    require_success(required, jobs, rows)
 
 
 if __name__ == "__main__":
@@ -299,6 +307,8 @@ if __name__ == "__main__":
             print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
             print(checks(evidence(sys.stdin.read()), *args))
+        elif op == "run-name":
+            print("run-name: " + RUN_NAME)
         elif op == "github-run":
             print(github_run(pages(sys.stdin.read()), *args))
         elif op == "github-jobs":

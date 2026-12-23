@@ -1487,6 +1487,7 @@ run_preflight() { local k; k=$(preflight_key); [ -z "$k" ] || run_answer "$k" "$
 
 # --- release pull requests. The git-flow merge target is master, including for hotfixes.
 PR_TOOL=$QARGI_TOOL/lib/release_pr.py
+PR_DOC=docs/flow/git-flow.md   # its section on release checks shows the two workflow lines
 PR_BASE=master
 PR_SCOPE=local PR_TARGET='' TS_PR_STATUS=''
 # Only the phase and check state belong in the contract. Keep the specific
@@ -1507,10 +1508,17 @@ pr_scope_refuse() {
   esac
   pr_identity_refuse "$@"
 }
+# pr_checks_refuse PHASE TEXT. Rejected run evidence gets the decoder's reason
+# and what a workflow must have. Without that, waiting for the checks is no help.
 pr_checks_refuse() {
+  local line
   [ -z "${PRC_ERROR:-}" ] || fail "$PRC_ERROR. $2"
   case $PRC_STATE in nogh|unchecked|noauth) fail "$2";; esac
   REFUSE_MORE=$2
+  if [ "$PRC_STATE" = unverified ]; then
+    line=$(python3 -I "$PR_TOOL" run-name) || line="the documented run-name: line"
+    REFUSE_MORE+=". Reason: ${PRC_WHY:-unknown}. Only a workflow with these two lines at the top level can prove a release: \`# qargi-release-checks: [\"JOB\", ...]\` with the names of its required jobs, and \`$line\` ($PR_DOC). If yours lacks them, waiting does not help: add them on $BR (qargi release fix $VER${HOTFIX:+ --hotfix}), push and wait for the new run"
+  fi
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
 }
 pr_target() {
@@ -1653,8 +1661,9 @@ pr_confirm_finish() {
 # Only decoder exit 1 means rejected evidence. A failed API read can
 # leave a complete response, so stop before decoding it.
 github_run_proven() {
-  local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs total page
+  local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs total page rc
   local list="$api/actions/runs?event=pull_request&head_sha=$h&per_page=100"
+  PRC_REASON=''
   runs=$(ghq api --hostname github.com "$list" </dev/null 2>/dev/null) || return 2
   # Forks can add runs of the same commit. Read every page of up to 1000 runs,
   # the most GitHub serves. The decoder refuses a larger total and pages that
@@ -1663,11 +1672,12 @@ github_run_proven() {
   for ((page = 2; (page - 1) * 100 < ${total:-0}; page++)); do
     runs+=$'\n'$(ghq api --hostname github.com "$list&page=$page" </dev/null 2>/dev/null) || return 2
   done
-  selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || return
+  # The decoder prints its reason in place of the result when it rejects.
+  selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || { rc=$?; PRC_REASON=$selected; return "$rc"; }
   read -r run attempt path <<<"$selected" || return 2
   workflow=$(ghq api --hostname github.com "$api/contents/$path?ref=$h" </dev/null 2>/dev/null) || return 2
   jobs=$(ghq api --hostname github.com "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" </dev/null 2>/dev/null) || return 2
-  python3 -I "$PR_TOOL" github-jobs "$path" "$PR_REPO" "$h" "$run" "$attempt" <<<"$jobs" 3<<<"$workflow" 4<<<"$1" >/dev/null
+  PRC_REASON=$(python3 -I "$PR_TOOL" github-jobs "$path" "$PR_REPO" "$h" "$run" "$attempt" <<<"$jobs" 3<<<"$workflow" 4<<<"$1")
 }
 github_checks() {
   local out rc=0 result
@@ -1680,8 +1690,8 @@ github_checks() {
     elif [ "$PRC_STATE" = candidate ]; then
       if github_run_proven "$out"; then PRC_STATE=pass
       else
-        [ "$?" = 1 ] || PRC_ERROR="CI evidence lookup or decoder failed"
-        PRC_STATE=unverified PRC_WHY="CI run or required jobs not verified for this pull request, target and head"
+        if [ "$?" != 1 ]; then PRC_ERROR="CI evidence lookup or decoder failed" PRC_REASON=''; fi
+        PRC_STATE=unverified PRC_WHY="CI run or required jobs not verified for this pull request, target and head${PRC_REASON:+: $PRC_REASON}"
       fi
     fi
   elif [ "$?" != 1 ]; then
@@ -1740,7 +1750,7 @@ pr_checks_print() {
   echo "pull request scope: $PR_SCOPE"
   case $PRC_STATE in
     invalid) echo "warning: pull request identity refused for $BR ($PRC_WHY)";;
-    unverified) echo "warning: $PRC_WHY";;
+    unverified) echo "warning: $PRC_WHY$([ -n "$PRC_ERROR" ] || echo " (what a workflow needs: $PR_DOC)")";;
     unsupported) echo "warning: no pull request adapter for this repository";;
     pass) echo "pull request checks of $BR: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
     failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed";;

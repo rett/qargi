@@ -259,7 +259,7 @@ class Workflow(unittest.TestCase):
             decoder.github_jobs(doc, workflow, checks, path, repo, head, "9", "1")
 
         verify(jobs)
-        for malformed, message in (('[NaN]', "invalid JSON constant"), ('[{"a":1,"a":2}]', "duplicate response field")):
+        for malformed, message in (('[NaN]', "invalid JSON constant"), ('build', "is not a JSON list"), ('[{"a":1,"a":2}]', "duplicate response field")):
             contents = re.sub(r"(?m)^# qargi-release-checks: .*", "# qargi-release-checks: " + malformed, text(WF))
             with self.subTest(declaration=malformed), self.assertRaisesRegex(ValueError, message):
                 verify(jobs, workflow=dict(source, content=base64.b64encode(contents.encode()).decode()))

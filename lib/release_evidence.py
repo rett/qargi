@@ -1,5 +1,6 @@
 """Release CI policy. Adapters supply observed identities and outcomes as data."""
 
+import json
 from typing import NamedTuple
 
 
@@ -33,6 +34,10 @@ def require_success(required: list[str], jobs: list[Job], checks: list[Job]):
         raise ValueError("invalid required jobs")
     seen = set()
     for name in required:
+        for rows, place in ((jobs, "the run"), (checks, "the pull request's checks")):
+            if len([row for row in rows if row.name == name]) != 1:
+                # Quoted as JSON, so a name cannot put control characters on a terminal.
+                raise ValueError(f"the required job {json.dumps(name)} is not in {place} exactly once")
         job, = [row for row in jobs if row.name == name]
         check, = [row for row in checks if row.name == name]
         if (job.passed is not True or check.passed is not True

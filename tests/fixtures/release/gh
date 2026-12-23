@@ -72,6 +72,7 @@ if [ "$1" = api ]; then
               [range(if $mode=="many" then 1001 else 120 end) as $i | $run
                | .run_number+=(200-$i) | .id+=(200-$i) | .head_repository={id:(9+$i),full_name:"other/fork\($i)"}] + [$run]
             else [.] end
+          | if $mode=="none" then [] else . end
           | length as $n
           | .[100*($page-1):100*$page]
           | if $mode=="short-page" and $page==2 then .[1:] elif $mode=="repeated-page" and $page==2 then .[-2]=.[-1] else . end

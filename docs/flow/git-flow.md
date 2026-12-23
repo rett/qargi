@@ -321,9 +321,13 @@ refusal changes nothing.
    gives a plain error even if the command printed results before it failed. The same pull request
    identity and owner override rules apply.
 
-   To opt in, one reviewed workflow under `.github/workflows/` records the event in its run name and declares
-   its required job names in one comment at the release commit. For example, a workflow with a job named
-   `build` can use the following lines.
+   Every project on GitHub.com that finishes releases with its CI has to add two lines to one reviewed
+   workflow under `.github/workflows/`. The workflow records the event in its run name and declares its
+   required job names in one comment at the release commit. Without them the checks stay `unverified`
+   however green they are, and waiting does not change that. `release status` and the refusal of
+   `release finish` give the reason, and the refusal shows both lines. For an open release add them on the
+   release branch (`release fix VERSION`), push and wait for the new run. For example, a workflow with a
+   job named `build` can use the following lines.
 
    ```yaml
    # qargi-release-checks: ["build"]
