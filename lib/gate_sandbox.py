@@ -43,8 +43,11 @@ namespace. The helper makes itself not dumpable (so a step cannot read its descr
 the namespace (so an orphan, after setsid or a double fork, is its child and not init's). It checks its own containment before anything runs: every
 capability set empty, no_new_privs set, exactly the caller's uid and gid mapped and setgroups denied, the user, mount and pid namespaces (and those
 the profile unshares) not the gate's, the network namespace never the gate's and holding only `lo`, up, no nested user namespace possible, `/`
-read-only, a tmpfs at each hidden area (/run and /var/run included), each expose path a read-only mount, no read-write mount but the view's
-writable parts (so every submount of / is read-only too). It then runs the step's shell with
+read-only, a tmpfs at each hidden area (/run and /var/run included), each expose path a read-only mount, and no read-write mount outside the
+view's writable parts that a path or a held file leads to. bubblewrap below 0.13, or a kernel below 5.12, leaves a host mount that lies under
+another mount read-write. The helper passes such a mount over only when a mount that the view made (its new /proc, or the new tmpfs of a hidden
+area) lies on its root or on the root of a mount above it, and no process of the view holds anything under there; every other one is refused by
+name. A mount that came from the host does not count as a cover: the host can unmount it while the step runs. It then runs the step's shell with
 the allowlisted environment, waits for it and collects each orphan that ends meanwhile, finds whether any process of the namespace remains
 (its own children, and a scan of /proc), kills every process of the namespace, and reports on a private descriptor: one line when contained,
 one when done. No contained line is no-containment; a contained line with no done line (the helper was killed) is error. When the helper exits, bwrap's init exits and the kernel kills
@@ -102,6 +105,7 @@ DEFAULT_BYTES = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"default","networ
 SYSTEM_PATH = "/usr/bin:/bin"        # where bwrap and the helper's python3 are looked for; the caller's PATH never counts
 PROBE_SECS = 30                      # a probe that does not answer in this time failed
 REPORT_MAX = 65536                   # the helper's report is a few hundred bytes; more is an error
+WHY_MAX = 1024                       # what is kept of the reason in a refusal, which can name several mounts
 DEV_NODES = ("full", "null", "random", "urandom", "zero")
 SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm", "/run", "/var/run", "/run/user")
 NO_OVERLAY_SWITCH = "QARGI_GATE_TEST_NO_OVERLAY"
@@ -736,13 +740,121 @@ if not flags & 1:
     refuse("lo is not up")
 '''
 
-_HELPER_END = Template(r'''mounts = []
-with open("/proc/self/mountinfo") as f:
-    for line in f:
-        parts = line.rstrip("\n").split(" ")
-        sep = parts.index("-")
-        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4])
-        mounts.append((point, parts[5].split(","), parts[sep + 1], parts[2]))
+# The mount table. _MOUNT_TABLE is a pure function and _CHECK_MOUNTS needs only exp and refuse, so the tests run both on their own. Neither may
+# hold a $ (they go through the Template below).
+_MOUNT_TABLE = r'''def mount_table(text, new):
+    # -> (mounts, hidden) of a mountinfo text; a mount is (place, options, type, device, id, parent). hidden has the ids of the mounts that no
+    # path leads into while the view lives: a mount that the view made lies on the root of the mount or of one of its ancestors. new says which
+    # those are: {place: (type, the device that the host has there)}, and the view's own mount has the type, another device and no propagation.
+    # A copy of a host mount never counts, not even one without propagation: an unmount on the host goes by the propagation of the mount below
+    # and takes the copy away. Nor does a cover on a directory of a mount: a rename moves what is below out from under it. A table that is not a
+    # plain tree hides nothing; a line that cannot be read is a ValueError or an IndexError.
+    mounts, row, kids, made = [], {}, {}, set()
+    if not text.endswith("\n"):
+        raise ValueError("no final newline")
+    for line in text[:-1].split("\n"):
+        parts = line.split(" ")
+        sep = parts.index("-", 6)
+        if not (re.fullmatch("[0-9]+", parts[0]) and re.fullmatch("[0-9]+", parts[1]) and parts[sep + 1]):
+            raise ValueError(line)
+        mid, parent = int(parts[0]), int(parts[1])
+        place = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4])
+        if mid in row or not place.startswith("/"):
+            raise ValueError(line)
+        row[mid] = (place, parent)
+        kids.setdefault(parent, []).append(mid)
+        if sep == 6 and place in new and parts[sep + 1] == new[place][0] and parts[2] != new[place][1]:      # sep 6: no optional field, no propagation
+            made.add(mid)
+        mounts.append((place, parts[5].split(","), parts[sep + 1], parts[2], mid, parent))
+    roots = [m for m in row if row[m][1] not in row or row[m][1] == m]
+    if len(roots) != 1 or row[roots[0]][0] != "/":
+        return mounts, set()
+    root, cover = roots[0], {}
+    for m in row:
+        place, parent = row[m]
+        if m != root and place != row[parent][0] and not place.startswith(row[parent][0].rstrip("/") + "/"):
+            return mounts, set()
+        below = [k for k in kids.get(m, ()) if k != m]
+        if len(set(row[k][0] for k in below)) != len(below):
+            return mounts, set()
+        for k in below:
+            if k in made and row[k][0] == place:
+                cover[m] = k
+    hidden = set()
+    for m in row:
+        at, via, steps = m, None, 0
+        while True:
+            if at in cover and cover[at] != via:
+                hidden.add(m)
+            if at == root:
+                break
+            at, via, steps = row[at][1], at, steps + 1
+            if steps > len(row):                  # a loop that never reaches the root
+                return mounts, set()
+    return mounts, hidden
+'''
+
+_CHECK_MOUNTS = r'''def read_mounts():
+    # One read may see the table in the middle of a change on the host, so two reads in a row must agree.
+    last = None
+    for _ in range(5):
+        with open("/proc/self/mountinfo", "rb") as f:
+            data = f.read()
+        if data == last:
+            return data.decode("utf-8", "surrogateescape")
+        last = data
+    raise ValueError("the table changes at every read")
+def mount_id(f):
+    ids = [int(line.split()[1]) for line in f if line.startswith("mnt_id:")]
+    if len(ids) != 1:
+        raise ValueError("not one mnt_id")
+    return ids[0]
+def mount_of(path, flags=0):
+    # The id of the mount that the kernel finds at path, None when path cannot be opened. O_PATH reads, writes and mounts nothing.
+    try:
+        fd = os.open(path.encode("utf-8", "surrogateescape"), os.O_PATH | os.O_CLOEXEC | flags)
+    except OSError:
+        return None
+    try:
+        with open("/proc/self/fdinfo/%d" % fd) as f:
+            return mount_id(f)
+    except (OSError, ValueError, IndexError):
+        refuse("the mount of an open file cannot be read")
+    finally:
+        os.close(fd)
+def held_mounts():
+    # The ids of the mounts that the processes of the view hold by working directory, root, program or open file. What the helper cannot read
+    # of another process, a step cannot read either: it has the same credentials.
+    held, me, pids = set(), str(os.getpid()), [n for n in os.listdir("/proc") if n.isdigit()]
+    if me not in pids:
+        refuse("the open files of the helper cannot be listed")
+    for n in pids:
+        links = [mount_of("/proc/%s/%s" % (n, link)) for link in ("cwd", "root", "exe")]
+        try:
+            fds = os.listdir("/proc/%s/fdinfo" % n)
+        except OSError:
+            fds = None
+        if n == me and (fds is None or None in links):
+            refuse("the open files of the helper cannot be listed")
+        held.update(links)
+        for fd in fds or ():
+            try:
+                with open("/proc/%s/fdinfo/%s" % (n, fd)) as f:
+                    held.add(mount_id(f))
+            except OSError as e:                  # closed since the listing, or another process's that cannot be read
+                if n == me and not isinstance(e, FileNotFoundError):
+                    refuse("the open files of the helper cannot be listed")
+            except (ValueError, IndexError):
+                refuse("the mount of an open file cannot be read")
+    return held
+# Where the view makes a mount of its own. A place whose device on the host is not known is left out, so a mount there hides nothing.
+new = {p: ("proc" if p == "/proc" else "tmpfs", exp["host_dev"][p]) for p in ["/proc"] + exp["tmpfs"] if p in exp["host_dev"]}
+try:
+    mounts, hidden = mount_table(read_mounts(), new)
+except (OSError, ValueError, IndexError):
+    mounts = None
+if mounts is None:
+    refuse("the mount table of the view cannot be read")
 for point in exp["tmpfs"]:
     top = [m for m in mounts if m[0] == point]
     if not top or top[-1][2] != "tmpfs" or top[-1][3] == exp["host_dev"].get(point):
@@ -751,11 +863,31 @@ for point in exp["expose"]:
     top = [m for m in mounts if m[0] == point]
     if not top or "ro" not in top[-1][1]:
         refuse("the expose path %s is not a read-only mount" % point)
+# A read-write mount outside the writable parts is passed over only when the table shows it hidden, the kernel does not lead to a hidden mount
+# at its place, and no process of the view holds any hidden mount, a read-only one included: from one of them the others can be walked to.
 writable = set(exp["writable"])
-for point, opts, fstype, _ in mounts:
+open_rw, under = [], []
+for point, opts, fstype, _, mid, _ in mounts:
     if "rw" in opts and point not in writable:
-        refuse("%s (%s) is mounted read-write and is not a writable part of the view" % (point, fstype))
-try:
+        name = "%s (%s)" % (point.encode("utf-8", "backslashreplace").decode("utf-8"), fstype)
+        if mid in hidden and mount_of(point, os.O_NOFOLLOW) not in hidden:
+            under.append(name)
+        else:
+            open_rw.append(name)
+if open_rw:
+    more, room = [], 800                          # the report is short; what does not fit is counted
+    for name in open_rw[1:]:
+        room -= len(name) + 2
+        if room < 0:
+            more.append("%d more" % (len(open_rw) - 1 - len(more)))
+            break
+        more.append(name)
+    refuse(open_rw[0] + " is mounted read-write and is not a writable part of the view" + ("; the same holds for " + ", ".join(more) if more else ""))
+if under and held_mounts() & hidden:
+    refuse(under[0] + " is mounted read-write under another mount and a process of the view holds a file under that mount")
+'''
+
+_HELPER_END = Template(_MOUNT_TABLE + _CHECK_MOUNTS + r'''try:
     os.chdir(spec["cwd"])
 except OSError as e:
     refuse("the working directory cannot be entered: %s" % e.strerror)
@@ -916,7 +1048,7 @@ def parse(lines):
     if not objs:
         return False, None, None, None
     if objs[0].get("phase") == "refused":
-        return False, str(objs[0].get("why", ""))[:300], None, None if len(objs) == 1 else "the helper wrote after a refusal"
+        return False, str(objs[0].get("why", ""))[:WHY_MAX], None, None if len(objs) == 1 else "the helper wrote after a refusal"
     if objs[0].get("phase") != "contained":
         return False, None, None, "the helper's first line is not contained"
     if len(objs) == 1:
@@ -931,12 +1063,12 @@ def parse(lines):
 def expect(profile, view, step=True, *, userns="disabled", net="private", stdin="null"):
     """What the helper checks from inside: the caller's ids, the gate's namespaces (private unless net is host), the
     tmpfs over each hidden area (/run and /var/run among them), each expose path a read-only mount, and the only mounts that may be read-write
-    (everything else is read-only, submounts of / included). A private network must have only lo, up. host_dev holds the device of each hidden
-    area on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and the
-    recursive bind of / brings them in)."""
+    where a path or a held file leads to them (submounts of / included). A private network must have only lo, up. host_dev holds the device of each hidden
+    area and of /proc on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and
+    the recursive bind of / brings them in), and only a new one hides what lies under it."""
     modes = _overrides({"userns": userns, "net": net, "stdin": stdin})
     tmpfs = _tmpfs_targets(view)
-    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(tmpfs),
+    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(["/proc"] + tmpfs),
             "expose": sorted({os.path.realpath(e) for e in expose_paths(profile)}), "writable": _writable_mounts(view, profile, step),
             **modes}
 
