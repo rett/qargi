@@ -39,6 +39,7 @@ class Targets(unittest.TestCase):
                 shutil.copytree(src, self.tool / name, ignore=shutil.ignore_patterns("__pycache__"))
             elif src.exists():
                 shutil.copy2(src, self.tool / name)
+        hermetic.link_bytecode(self.tool)
         self.conf, self.state, self.repo = (self.tmp / x for x in ("conf", "state", "repo"))
         self.repo.mkdir()
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)

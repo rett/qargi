@@ -1104,7 +1104,7 @@ class MemberSkills(unittest.TestCase):
                 links.write_bytes(before)
                 (self.root / 'links-after.json').write_bytes(after)
                 # the lifecycle init (lc init) is the freeze's read; prepare's own selection was made before it
-                shim.write_text('#!/bin/bash\ncase "$*" in *"attempts.py init "*) cp ' + shlex.quote(str(self.root / 'links-after.json')) + ' '
+                shim.write_text('#!/bin/bash\ncase "$*" in *"/lib attempts init "*) cp ' + shlex.quote(str(self.root / 'links-after.json')) + ' '
                                 + shlex.quote(str(links)) + ';; esac\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
                 shim.chmod(0o755)
                 was = self.made()

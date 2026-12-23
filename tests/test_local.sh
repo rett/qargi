@@ -1155,7 +1155,7 @@ out=$(./bin/qargi local clean "$G8" --discard 2>&1); rc=$?
 # a cleanup recorded by a clean that stopped, whose record shows what was kept, is finished without keeping again: only a change to what the generations hold is kept anew
 G10=$(rvlive g10 'echo precious > "$r/out/proposed.diff"'); G10K=$T/s/runs-kept/${G10##*/}
 mkdir "$T/fakebin"; REALPY=$(command -v python3)
-printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+printf '#!/usr/bin/env bash\ncase "$*" in *"/lib attempts clean-stage "*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
 out=$(PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$G10" 2>&1); rc=$?
 rm -rf "$T/fakebin"
 { [ "$rc" = 3 ] && [ -d "$G10" ] && [ "$(cat "$G10K/proposed.diff")" = precious ] && grep -qxF "kept proposed.diff: copied to $G10K/proposed.diff" <<<"$out" && [ -f "$T/s/attempts/${G10##*/}.clean.json" ] \
@@ -1169,7 +1169,7 @@ out=$(./bin/qargi local clean "$G10" 2>&1); rc=$?
 stopped_clean() { # RUN [OPTION] -> a clean of RUN (plain, or with the option: --discard) that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
   local rc=0
   mkdir "$T/fakebin" || return 1
-  printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+  printf '#!/usr/bin/env bash\ncase "$*" in *"/lib attempts clean-stage "*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
   PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$@" >/dev/null 2>&1 || rc=$?
   rm -rf "$T/fakebin"
   [ "$rc" = 3 ] && [ -f "$T/s/attempts/${1##*/}.clean.json" ]
@@ -1554,7 +1554,9 @@ if part list; then
 # the readers of the ref journal compare a repository path byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so the journal line of a repository whose name
 # holds U+FFFD matched the repository whose name holds the byte ff in its place. rewrite_hint and journal_steps, taken from lib/local.sh, on two such repositories
 sed -n '/^git_common() {/,/^}/p' lib/lib.sh > "$T/jfns.sh"
-sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
+sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^declare -gA JSTEPS=()$/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
+# shellcheck disable=SC2016  # the text of a function for the shell of jrun: the answer to one change, 1 when no line explains it
+echo 'one_step() { journal_steps "$@"; [ -n "${JSTEPS["$1 $2"]:-}" ] && printf "%s\n" "${JSTEPS["$1 $2"]}"; }' >> "$T/jfns.sh"
 for f in jq_exact rewrite_hint journal_steps; do grep -q "^$f() {" "$T/jfns.sh" || no "lib/local.sh has no function $f to test"; done
 RT=$(readlink -f "$T"); JB=$RT/$'enc\xffrepo' JU=$RT/$'enc�repo'; mkdir -p "$T/js"
 for r in "$JB" "$JU"; do   # the same commits in both (one date), so that the tip the journal names is a commit of each
@@ -1569,8 +1571,8 @@ hb=$(jrun 'rewrite_hint "$1" agent/x' "$JB"); hu=$(jrun 'rewrite_hint "$1" agent
 { [ -z "$hb" ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu"; } \
   && ok "rewrite_hint takes no journal line of a repository named with U+FFFD for one named with the byte ff in its place, and still reads that repository's own" \
   || no "rewrite_hint of a name that is not UTF-8: [$hb] [$hu]"
-sb=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
-su=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
+sb=$(JSTART=0 jrun 'CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
+su=$(JSTART=0 jrun 'CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
 { [ "$rb" = 1 ] && [ -z "$sb" ] && [ "$ru" = 0 ] && [ "$su" = "qargi feature finish" ]; } \
   && ok "journal_steps explains no move of a repository named with the byte ff by the lines of one named with U+FFFD, and still explains that repository's own" \
   || no "journal_steps of a name that is not UTF-8: [$rb $sb] [$ru $su]"

@@ -26,7 +26,7 @@
 57 bash tests/test_project_remove.sh
 118 python3 tests/test_startup.py
 41 python3 tests/test_startup_modules.py
-115 python3 tests/test_guard.py
+102 python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths
 143 bash tests/test_no_default_provider.sh
 174 bash tests/test_conformance_selftest.sh adapters
 315 bash tests/test_conformance_selftest.sh codex
@@ -274,3 +274,5 @@
 185 bash tests/test_release_tag_sign.sh
 1 python3 tests/test_owner_signers_status.py
 14 python3 tests/test_sign_check.py
+18 python3 tests/test_bytecode.py
+25 bash tests/test_journal_steps.sh
