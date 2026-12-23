@@ -723,6 +723,12 @@ class TheShellHelpers(unittest.TestCase):
                     refused(run(phase, state, why=why, tree="tree-of-master"), phase, state, "the merge into master has another tree")
                     self.assertEqual(run(phase, state, why=why, tree="tree-of-head")[0], 0)
 
+    def test_the_audit_line_names_a_local_pass_only_when_one_was_required(self):
+        script = 'IGNORED=1 IGNORE_CHECKS=words PR_SCOPE=scope CHECKS_FOR=nogh LOCAL_PASS=$PASSED; checks_audit'
+        for passed, end in (("", "nogh)\n"), ("a" * 40, f"nogh; whole suite passed at {'a' * 40})\n")):
+            with self.subTest(passed=passed):
+                self.assertEqual(self.release_helper(script, PASSED=passed), (0, " checks ignored: words (scope: scope) (reason: " + end, ""))
+
     def test_output_that_was_read_is_never_unreadable(self):
         def verdict(text, rc):
             r = subprocess.run(PY + [os.path.join(LIB, "release_pr.py"), "checks", rc], input=text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
