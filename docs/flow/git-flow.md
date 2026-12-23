@@ -281,7 +281,9 @@ refusal changes nothing.
    A changed identity requires a new approval. A separately approved push updates the recorded
    identity but leaves the cut's approved target in place.
    Before preparation, `release push` and `release status` point to a separate finish plan if
-   they cannot confirm both the approved target and the identity recorded by the push. Once prepared,
+   they cannot confirm both the approved target and the identity recorded by the push. When the branch has
+   commits that the cut's last push did not send, `release status` names that push instead, with the cut's
+   token only if the cut covers it, and the refusal of the finish plan says to push. Once prepared,
    follow the signing or recovery instructions. The cut token cannot approve the signed push.
    Once the push has reached origin,
    recovery completes the local steps even if the pull request has closed. Recovery after a signed push
@@ -294,6 +296,8 @@ refusal changes nothing.
    for the new pull request. A failed or ambiguous lookup cannot establish a replacement and leaves the
    preparation and request in place. If the branch or origin is missing, or status is inspecting
    the other branch kind, status withholds signing and push instructions for a remote preparation.
+   If the branch moved after the preparation, pushed or not, status names the separate plan that gives
+   the preparation up.
    A finish prepared without origin can still proceed locally at the prepared head.
 
    A built-in evidence adapter must establish the release repository, branch, head, review number and target

@@ -157,6 +157,24 @@ unconfirmed_status() {
     ! grep -Eq "awaits the owner's signature|sign-tag|--signature|--request|--key|plan of the push|abandon|next in the cut|--plan" <<<"$out" &&
     ok "status keeps the $2 preparation without instructions: $3" || no "$3: $out"
 }
+moved_status() { # VERSION STATE LABEL: once the branch moved, status leads to the plan that gives the preparation up, and to nothing that signs or pushes it
+  local out plan
+  out=$(REL status "$1" 2>&1) && plan=$(REL finish "$1" 2>&1)
+  grep -q "^tag_sign: $2. release/$1 moved after the preparation.*Run qargi release finish $1 .*separate plan to abandon" <<<"$out" &&
+    ! grep -Eq "awaits the owner's signature|sign-tag|--signature|--request|--key|plan of the push|Resolve the pull request|next in the cut|--plan" <<<"$out" &&
+    grep -q "what it was prepared from moved" <<<"$plan" && [ -n "$(tok <<<"$plan")" ] && [ "$(state "release-$1")" = "$2" ] &&
+    ok "status names the plan to abandon the $2 preparation: $3" || no "$3: $out / $plan"
+}
+branch_moves() { # VERSION STATE: the same with a fix that is not pushed and with a pushed one; the branch is put back
+  local ref=refs/heads/release/$1 was new
+  was=$(rev "$R" "$ref") && new=$(git -C "$R" commit-tree -p "$was" -m fix "$was^{tree}") && git -C "$R" update-ref "$ref" "$new" || { no "(setup) move $ref"; return; }
+  moved_status "$1" "$2" "a fix that is not pushed"
+  if git -C "$R" remote get-url origin >/dev/null 2>&1; then
+    git -C "$R" push -q origin "$ref"; moved_status "$1" "$2" "a pushed fix"
+    git -C "$R" push -q --force origin "$was:$ref"; git -C "$R" fetch -q origin
+  fi
+  git -C "$R" update-ref "$ref" "$was"
+}
 resume() { # VERSION [ARGS]: the plan of the push and its apply
   local v=$1; shift; local t; t=$(REL finish "$v" "$@" | tok); [ -n "$t" ] || return 1
   REL finish "$v" "$@" --plan "$t" --approved "push it"
@@ -523,10 +541,12 @@ out=$(PR_TEST_NUM=9 REL status 0.6.0 2>&1); rc=$?
   grep -q 'tag_sign: prepared.*qargi release finish 0.6.0.*separate plan to abandon' <<<"$out" &&
   ! grep -Eq "awaits the owner's signature|sign-tag|next in the cut|--plan" <<<"$out" &&
   ok "status offers only a separate abandonment plan for a replaced PR under the cut" || no "prepared status: $out"
+branch_moves 0.6.0 prepared
 sign 0.6.0 >/dev/null 2>&1
 git -C "$R" branch -m release/0.6.0 saved
 unconfirmed_status 0.6.0 signed "branch missing under the cut"
 git -C "$R" branch -m saved release/0.6.0
+branch_moves 0.6.0 signed
 out=$(REL status 0.6.0 2>&1)
 grep -q 'plan of the push' <<<"$out" && ! grep -Eq 'next in the cut|--plan' <<<"$out" &&
   ok "a signed push needs its own plan even on the original PR" || no "signed cut status: $out"
@@ -752,6 +772,7 @@ setup commit_on develop dev-g.txt; setup REL verify 0.7.0; rstart 0.7.0 --date 2
 setup REL verify 0.7.0
 out=$(REL finish 0.7.0 2>&1); t=$(tok <<<"$out")
 grep -q "push: no" <<<"$out" && prepare 0.7.0 && ok "without origin finish prepares too" || no "no origin prepare: $out"
+branch_moves 0.7.0 prepared
 out=$(REL status 0.7.0 2>&1)
 grep -q 'sign-tag 0.7.0' <<<"$out" && ok "a local preparation still offers signing" || no "local prepared: $out"
 out=$(sign 0.7.0 2>&1); rc=$?

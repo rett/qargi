@@ -1731,6 +1731,13 @@ pr_checks() {
     esac
   fi
 }
+# pr_unpushed -> the advice when the one fault of the pull request is its head, and the branch here only adds commits to the one last seen on origin; nothing otherwise
+pr_unpushed() {
+  local at
+  [ "$PRC_STATE" = invalid ] && [ "$PRC_WHY" = "wrong pull request head commit" ] || return 0
+  at=$(remote_was "$BR"); [ -n "$at" ] && [ "$at" != "$h" ] && g merge-base --is-ancestor "$at" "$h" || return 0
+  echo ". $BR here is at ${h:0:12}, ahead of origin at ${at:0:12}: push it (qargi release push $VER${HOTFIX:+ --hotfix}) and wait for the checks of the new head"
+}
 pr_checks_print() {
   local l record
   pr_checks
@@ -1749,7 +1756,7 @@ pr_checks_print() {
   fi
   echo "pull request scope: $PR_SCOPE"
   case $PRC_STATE in
-    invalid) echo "warning: pull request identity refused for $BR ($PRC_WHY)";;
+    invalid) echo "warning: pull request identity refused for $BR ($PRC_WHY)$(pr_unpushed)";;
     unverified) echo "warning: $PRC_WHY$([ -n "$PRC_ERROR" ] || echo " (what a workflow needs: $PR_DOC)")";;
     unsupported) echo "warning: no pull request adapter for this repository";;
     pass) echo "pull request checks of $BR: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
@@ -2146,9 +2153,16 @@ cut_sent() {
 }
 # cut_forge: the cut pushes to a repository without a pull request adapter, so cut_why never lets it stand in for the push
 cut_forge() { [[ $(cut_get '.pr_target // empty') == unsupported-* ]]; }
+# cut_push_covers -> 0 when the cut would take a push of BR at h now, asked as push does (step_gate); else 1 with the reason on standard output. It moves and records nothing.
+cut_push_covers() (
+  remote_tip "$BR"; pr_find "$RTIP"
+  [ "$PR_STATE" = found ] || [ "$PR_STATE" = unsupported ] || { echo "the open pull request is not confirmed (${PR_WHY:-$PR_STATE})"; exit 1; }
+  cut_why push ''
+  [ -z "$CW_CODE" ] || { echo "$CW_TEXT"; exit 1; }
+)
 # cut_next: the next step of the recorded cut, as a command
 cut_next() {
-  local n tk kind current=''
+  local n tk kind current='' pushed moved why
   [ -f "$CUTREC" ] || return 0
   # Status already gave signing or recovery instructions, even if the cut
   # record is still missing an earlier step.
@@ -2176,6 +2190,14 @@ cut_next() {
       fi
     elif g remote get-url origin >/dev/null 2>&1; then
       echo "warning: origin was added, but the cut covers only a local finish. Review a separate finish plan."
+      return 0
+    fi
+    # The branch moved after its push: finish needs the new head on origin first, whatever plan it gets.
+    pushed=$(cut_get '.done.push.head // empty')
+    if [ "$verb" = status ] && [ -n "$pushed" ] && [ -n "$h" ] && [ "$h" != "$pushed" ]; then
+      moved="$BR is at ${h:0:7}, and the cut last pushed ${pushed:0:7}: finish needs this head on origin and its checks passed"
+      if why=$(cut_push_covers 2>/dev/null); then echo "next in the cut $tk: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tk ($moved)"
+      else echo "next: qargi release push $VER${HOTFIX:+ --hotfix} (with its own plan and approval. $moved. The cut $tk does not cover this push: ${why:-it cannot be checked})"; fi
       return 0
     fi
     # A push under its own plan updates the scope but leaves the cut's target fixed.
@@ -2860,7 +2882,7 @@ ts_status_request() {
   else echo "tag_sign: prepared; the signature request expired at $exp (payload sha256 $psha), and a signature of it is not used: qargi release sign-tag $VER$hot --request writes a new one"; fi
 }
 ts_status() {
-  local nm oid hot f past
+  local nm oid hot f past now_at was_at
   TS_VWHY=''
   ts_held
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
@@ -2875,7 +2897,17 @@ ts_status() {
          ' "$TS_HELDREC" >/dev/null; }; then
       TS_PR_STATUS=unconfirmed
     fi
+    # A branch that moved is a fact of its own, whatever the pull request shows: finish then gives the preparation up (ts_inputs, ts_stale_plan).
+    # A branch or an origin that is missing, and the other kind of release, stay unconfirmed.
+    now_at=$(sha_of "$BR") was_at=$(jq -r '.ctx.head // empty' "$TS_HELDREC" 2>/dev/null) || was_at=''
+    if [ "$TS_HELDKIND" = "$KIND" ] && [ -n "$now_at" ] && [ -n "$was_at" ] && [ "$now_at" != "$was_at" ] &&
+       [ "$(jq -r '.pushed' "$TS_HELDREC")" = "$(g remote get-url origin >/dev/null 2>&1 && echo true || echo false)" ]; then
+      TS_PR_STATUS=moved
+    fi
     case $TS_PR_STATUS in
+      moved)
+        echo "tag_sign: $TS_HELD. $BR moved after the preparation, from ${was_at:0:12} to ${now_at:0:12}, so what was prepared is not what would be released. Run qargi release finish $VER$hot to review the separate plan to abandon this preparation. It requires its own approval. Then push the branch if origin lacks its head, wait for the checks and prepare again."
+        return 0;;
       replaced)
         echo "tag_sign: $TS_HELD. The pull request changed. Run qargi release finish $VER$hot to review the separate plan to abandon this preparation. It requires its own approval."
         return 0;;
@@ -3367,7 +3399,7 @@ case $verb in
       pr_checks_print
       rw=$(remote_was "$BR"); [ -z "$rw" ] || [ "$rw" = "$h" ] || echo "warning: origin/$BR was at ${rw:0:7} at the last fetch, not at the head ${h:0:7} that is released: those checks may be of an older commit (qargi release push, then wait for the checks)"
       case $PRC_STATE in
-        invalid) pr_scope_refuse plan "the pull request identity of $BR is not valid: $PRC_WHY";;
+        invalid) pr_scope_refuse plan "the pull request identity of $BR is not valid: $PRC_WHY$(pr_unpushed)";;
         failing|pending|unverified)
           if [ -n "$IGNORE_SET" ]; then echo "the checks are $PRC_STATE; ignored on your word: $IGNORE_CHECKS"
           else pr_checks_refuse plan "the checks of the pull request of $BR are $PRC_STATE: wait for them, or fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}); to finish anyway, in your own words: --ignore-checks \"...\""; fi;;

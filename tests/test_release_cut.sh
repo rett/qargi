@@ -277,6 +277,8 @@ next="qargi release finish 0.2.0 --ignore-checks \"WORDS\" --plan $ct"
 [ "$rc" = 0 ] && [ "$(git -C "$O" rev-parse refs/heads/release/0.2.0)" = "$(git -C "$R" rev-parse release/0.2.0)" ] && grep -q "open the pull request into master yourself" <<<"$out" && grep -Fq "$next" <<<"$out" && [ "$(fgdone)" = fix,push,start ] \
   && ok "another forge: the push's own plan pushes the branch and names the finish that can work" || no "forge own push: rc=$rc $out"
 out=$($REL status 0.2.0 2>&1); grep -Fq "$next" <<<"$out" && ! grep -q "cannot confirm the pull request" <<<"$out" && ok "another forge: status names the same finish" || no "forge status: $out"
+git -C "$w" commit -q --allow-empty -m later; out=$($REL status 0.2.0 2>&1); git -C "$w" reset -q --hard HEAD~1
+grep -q "^next: qargi release push 0.2.0 (with its own plan.*a branch-only push needs its own plan" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "another forge: a later fix goes to the push's own plan again" || no "forge status, later fix: $out"
 m0=$(git -C "$O" rev-parse master)
 out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q '"code":"release-pr-checks".*"detail":"phase=apply checks=unsupported"' <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
@@ -284,6 +286,27 @@ out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
 out=$($REL finish 0.2.0 --ignore-checks "reviewed on the forge" --plan "$ct" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -n "$(git -C "$O" rev-parse -q --verify refs/tags/0.2.0)" ] && [ "$(fgdone)" = finish,fix,push,start ] && grep '"verb":"release:finish"' "$T/s/audit.log" | tail -1 | grep -q "reviewed on the forge" \
   && [ "$(wc -l < "$T/gh.log")" = "$calls" ] && ok "another forge: the command the cut named finishes the release, and GitHub was never asked" || no "forge finish: rc=$rc $out"
+
+# a fix that is committed and not pushed: finish cannot go on, whatever plan it has, so status names the push that can: under the cut when it covers the fix, else its own
+mk unpushed with-origin
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$ct" >/dev/null 2>&1; $REL push 0.2.0 --plan "$ct" >/dev/null 2>&1; h0=$(tip)
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); h1=$(lagfix inside)
+out=$($REL status 0.2.0 2>&1)
+grep -q "^next in the cut $ct: qargi release push 0.2.0 --plan $ct (release/0.2.0 is at ${h1:0:7}, and the cut last pushed ${h0:0:7}" <<<"$out" && grep -q "^warning: .*push it (qargi release push 0.2.0) and wait for the checks" <<<"$out" \
+  && ! grep -q "separate finish plan\|release finish 0.2.0 --plan" <<<"$out" && ok "status sends an unpushed fix that the cut covers to the push under the cut" || no "status, unpushed fix: $out"
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-identity".*"detail":"phase=plan"' <<<"$out" && grep "^  more: " <<<"$out" | grep -q "push it (qargi release push 0.2.0) and wait for the checks" && [ -z "$(tok <<<"$out")" ] \
+  && ok "the finish plan is still refused, and says to push the fix" || no "finish, unpushed fix: rc=$rc $out"
+out=$(PR_TEST_NUM=9 $REL status 0.2.0 2>&1)
+grep -q "^next: qargi release push 0.2.0 (with its own plan" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "with another pull request open, status does not offer the cut's token for the push" || no "status, unpushed fix, other PR: $out"
+out=$(PR_TEST_BASE=develop $REL status 0.2.0 2>&1)
+! grep -q -- "--plan $ct\|push it (" <<<"$out" && ok "a pull request with another base is not put down to an unpushed fix" || no "status, unpushed fix, other base: $out"
+out=$($REL push 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(tip)" = "$h1" ] && $REL status 0.2.0 2>&1 | grep -q "^next in the cut $ct: qargi release finish 0.2.0 --plan $ct" && ok "the command status named pushes the fix, and finish is next again" || no "push of the unpushed fix: rc=$rc $out"
+echo x > "$w/fix.txt"; git -C "$w" add fix.txt; git -C "$w" commit -q -m outside
+out=$($REL status 0.2.0 2>&1)
+grep -q "^next: qargi release push 0.2.0 (with its own plan.*change a path the cut's plan did not name" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "an unpushed fix outside the cut is sent to the push's own plan" || no "status, fix outside: $out"
 
 # --- the approval of the cut is bound to the lead that recorded it (the marshal's identity: QARGI_LEAD, else user@host). Another lead is refused every
 # step under it, before anything moves, and is told the remedy; a step by its own plan and approval is not bound. Defence in depth only: QARGI_LEAD is
