@@ -22,8 +22,10 @@
 # the key that signed it is retired. Nothing here writes the variable.
 #
 # Environment: OWNER_SIGNERS, OWNER_BOOTSTRAP and RUNNER_TEMP, as owner-trust.sh says: a missing, empty or invalid OWNER_SIGNERS and an
-# invalid OWNER_BOOTSTRAP are refused on every run, also when there is no transition; an unset or empty OWNER_BOOTSTRAP pins nothing.
-# Exit 0 accepted (or no transition), 1 refused, 2 usage. Advisory (owner-trust.sh).
+# invalid OWNER_BOOTSTRAP are refused on every run, also when there is no transition; an unset or empty OWNER_BOOTSTRAP pins nothing. The
+# one exception is a project with no owner key yet (ot_no_owner_key: both variables blank, no .check-record entry in the history, no signed
+# release tag): the script says that it verified nothing, and passes.
+# Exit 0 accepted (or no transition, or no owner key yet), 1 refused, 2 usage. Advisory (owner-trust.sh).
 set -u
 OT_NAME=verify-owner-bootstrap
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 2
@@ -49,13 +51,13 @@ OT_REPO=$(cd "$repo" && pwd -P) || ot_die 2 "cannot enter $repo"
 trusted_rev=$(git -C "$OT_VERIFIER" rev-parse --verify --quiet HEAD 2>/dev/null) || trusted_rev="(not a git checkout)"
 echo "trusted verifier: $OT_VERIFIER at $trusted_rev"
 
+if ot_no_owner_key "$commit"; then
+  echo "nothing was verified: OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet (no .check-record/ in the history of $commit, no signed release tag)"
+  echo "::notice title=Nothing was verified::OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet. Setting OWNER_SIGNERS ends this state."
+  exit 0
+fi
 ot_signers
-
-[ "$(ot_git rev-parse --is-shallow-repository)" = false ] ||
-  ot_die 2 "$OT_REPO is a shallow clone: the bootstrap transition is found in the whole history (fetch-depth 0)"
-grafts=$(ot_git rev-parse --path-format=absolute --git-path info/grafts) || ot_die 2 "$OT_REPO is not a git repository"
-[ ! -s "$grafts" ] || ot_die 2 "$OT_REPO has a grafts file: the history it shows is not the objects' own"
-[ "$(ot_git cat-file -t "$commit" 2>/dev/null)" = commit ] || ot_die 2 "$commit is not a commit of $OT_REPO"
+ot_history "$commit"
 ot_pins
 
 # has_trust REV: the tree of REV has a .check-record entry

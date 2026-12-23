@@ -8,12 +8,15 @@
 # verifier of master (a trusted revision: .github/scripts/verify-owner-tag.sh and lib/owner_sig.py of master's checkout, never the
 # tagged commit's own): an annotated tag signed by the owner's key, the key listed in the repository variable OWNER_SIGNERS for the
 # fixed owner principal. OWNER_SIGNERS reaches the step through `env:` only, never as an expression in the text of a script; the
-# script writes it as data to a fresh file under RUNNER_TEMP and refuses a missing, empty or invalid value (signers-check). Then the
+# script writes it as data to a fresh file under RUNNER_TEMP and refuses a missing, empty or invalid value (signers-check). The one
+# exception is a project with no owner key yet: while OWNER_SIGNERS and OWNER_BOOTSTRAP are unset or blank, no commit in the tag's history (nor master) has a
+# .check-record entry and no release tag of the repository is signed, an annotated tag is accepted unsigned, and the step says, with a warning on the run,
+# that the tag is unsigned and was not verified (docs/flow/owner-keys.md). A signed tag fails there: nothing can verify it. In both cases the
 # tag's commit must be on master's history. `publish` (contents: write, the only job that writes) takes the ids `verify` pinned:
 # it checks out that commit, builds the notes and the archive from it, and creates the release only while the tag at this
 # repository is still that tag object, checked again after the release is made.
 #
-# The check is advisory: it stops an unsigned tag, a tag signed by another key and a moved tag from being published; it does not
+# The check is advisory: once the owner has a key, it stops an unsigned tag, a tag signed by another key and a moved tag from being published; it does not
 # stop someone who can already write a tag (or this workflow, which a tag push reads from the tagged commit). The tag ruleset of
 # the repository is the control over who writes a tag, and only the repository's admins can edit OWNER_SIGNERS. The archive and the
 # checksum this workflow builds carry no owner signature of their own: the owner-signed tag is the evidence for them.
@@ -67,11 +70,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
-      - name: The owner signed the tag
+      - name: The owner's signature on the tag
         id: owner
         shell: bash
         env:
           OWNER_SIGNERS: ${{ vars.OWNER_SIGNERS }}
+          OWNER_BOOTSTRAP: ${{ vars.OWNER_BOOTSTRAP }}
         run: |
           bash trusted/.github/scripts/verify-owner-tag.sh --tag "$TAG" --repo subject --verifier trusted --output "$GITHUB_OUTPUT"
       - name: The tag is on master
