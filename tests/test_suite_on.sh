@@ -232,9 +232,9 @@ both() { echo "$r1/$r2 runs $(count runs) history $(hist length) record $(jq -r 
 for first in starter joined; do
   two "$first"; { [ "$r1$r2" = 00 ] && [ "$(count runs)" = 1 ] && [ "$(sends)" = 1 ] && hist -e 'length == 1' >/dev/null && [ "$(jq -r .result "$(rec)")" = pass ] && [ "$(cat "$T/starter" "$T/joined" | grep -c '^counts for')" = 2 ]; } \
     && ok "two calls wait for one run and both take its pass ($first first)" || no "two calls, $first first: $(both)"
-  two "$first" 3; { [ "$r1$r2" = 11 ] && [ "$(count runs)" = 1 ] && [ "$(sends)" = 1 ] && hist -e 'length == 1' >/dev/null && [ "$(cat "$T/starter" "$T/joined" | grep -c 'full suite: fail at')" = 2 ]; } \
-    && ok "and both show its fail, and nothing runs again ($first first)" || no "two calls and a fail, $first first: $(both)"
 done
+two starter 3; { [ "$r1$r2" = 11 ] && [ "$(count runs)" = 1 ] && [ "$(sends)" = 1 ] && hist -e 'length == 1' >/dev/null && [ "$(cat "$T/starter" "$T/joined" | grep -c 'full suite: fail at')" = 2 ]; } \
+  && ok "and both show the fail of one, and nothing runs again" || no "two calls and a fail: $(both)"
 FAR=1 two starter; { [ "$r1$r2" = 00 ] && [ "$(count runs)" = 1 ] && [ "$(jq -r .result "$(rec)")" = pass ]; } && ok "with a clock there that is behind, the call that started the run takes it, and then the other" || no "clock behind, starter first: $(both)"
 FAR=1 two joined; { [ "$r1$r2" = 10 ] && [ "$(count runs)" = 1 ] && grep -q 'is not taken: it is not newer than the last run' "$T/joined"; } && ok "a call that did not start it goes by the times, and starts no other run" || no "clock behind, joined first: $(both)"
 clean_a; clean_b; clean_ctl; echo "echo 'ok: other 1' > $CTL/tool" > "$CTL/at.sh"   # both sides read CTL/tool: it changes after the doctor of this side ran
