@@ -2,10 +2,10 @@
 """The writers of the history (lib/history.py): what feature verify, release verify (lib/gitflow.sh) and review check (lib/review.sh) call to append an entry.
 
   history_write.py suite  --project P --verb V --name N --branch B --head H --tree T --command=C [--env-id=E] --result R --started S --seconds N
-                          [--queue-wait-s N] [--load-start X] [--log FILE] [--gates FILE] [--names FILE|-]
+                          [--queue-wait-s N] [--load-start X] [--log FILE] [--gates FILE] [--names FILE|-] [--host PRINCIPAL --ended T]
   history_write.py review --project P --run ID --slug S --facts FILE [--base B] [--base-sha H] [--role R] [--class C] [--profile=P] [--runtime=R] [--model=M]
 
-An option whose value may start with a hyphen is written with `=`. The entry is built here (lib/history.py), checked against its registry file and
+--host names the host a run was made on when that is not this one, and --ended says when that run ended there (without it: now). An option whose value may start with a hyphen is written with `=`. The entry is built here (lib/history.py), checked against its registry file and
 appended; the log of a suite run is kept and the logs over the cap are removed. Exit status: 0, or 1 with a line on standard error when nothing could be
 written: the caller goes on, the history is evidence and no gate. Standard library and lib/history.py only."""
 import argparse
@@ -36,6 +36,8 @@ def write_main(argv):
     s.add_argument("--log", default="")
     s.add_argument("--gates", default="")
     s.add_argument("--names", default="")
+    s.add_argument("--host", default="")
+    s.add_argument("--ended", default="")
     r = sub.add_parser("review")
     r.add_argument("--project", required=True)
     r.add_argument("--run", required=True)

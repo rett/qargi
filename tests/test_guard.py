@@ -3316,7 +3316,8 @@ class Marshal(HookCase):
                 with open(os.path.join(self.run_dir, "ability"), "w") as f:
                     f.write(role)
                 for c in ("qargi suite status", "qargi suite status --json", "qargi suite run -- make test", "/opt/q/bin/qargi suite run -- true", "bin/qargi suite status",
-                          "env FOO=1 qargi suite status", "true && qargi suite status", "bash -c 'qargi suite run -- bash tests/run.sh'", "qargi suite"):
+                          "env FOO=1 qargi suite status", "true && qargi suite status", "bash -c 'qargi suite run -- bash tests/run.sh'", "qargi suite",
+                          "qargi suite serve", "qargi suite serve < request", "cat request | qargi suite serve"):
                     result = self.bash(c)
                     self.assertEqual(result.returncode, 2, (c, result.stderr))
                     self.assertIn("is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs)", result.stderr)
@@ -3326,8 +3327,9 @@ class Marshal(HookCase):
 
     def test_the_history_and_the_run_logs_are_protected_and_readable(self):
         """$STATE/history holds the lead's evidence of the whole-suite runs and the review reports, $STATE/suite-logs the logs it cites and $STATE/suite-queue the lock, the holder
-        and the waiters of the queue of the whole-suite runs; a member who could write them would plant a pass, or hold the slot of the lead's suites."""
-        for d, name in (("history", "demo.jsonl"), ("suite-logs", "runs/0123456789abcdef.log"), ("suite-queue", "wait.1.2")):
+        and the waiters of the queue of the whole-suite runs and $STATE/suite-remote the runs made for other hosts with their results; a member who could write them would plant a
+        pass, or hold the slot of the lead's suites."""
+        for d, name in (("history", "demo.jsonl"), ("suite-logs", "runs/0123456789abcdef.log"), ("suite-queue", "wait.1.2"), ("suite-remote", "demo/0123456789abcdef/document")):
             p = os.path.join(self.state, d)
             os.makedirs(os.path.dirname(os.path.join(p, name)))
             with open(os.path.join(p, name), "w") as f:
@@ -3367,7 +3369,7 @@ class Marshal(HookCase):
         open(os.path.join(m, "proj.enabled"), "w").close()
         os.symlink(m, os.path.join(self.clone, "to-marshal"))
         for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
-            for p in (m + "/proj.enabled", m + "/new.enabled", m, "to-marshal/proj.enabled", "../../state/marshal/x.enabled"):
+            for p in (m + "/proj.enabled", m + "/new.enabled", m, "to-marshal/proj.enabled", "../../state/marshal/x.enabled", m + "/proj.suite-signers"):
                 for cls in ((), ("--class", "read-only")):
                     res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
                     self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
@@ -3375,7 +3377,8 @@ class Marshal(HookCase):
         self.refused(["echo '{}' > %s/proj.enabled" % m, "echo x>>%s/proj.enabled" % m, "echo x | tee %s/proj.enabled" % m, "cp a.json %s/proj.enabled" % m,
                       "mv a.json %s/proj.enabled" % m, "mv %s /tmp/gone" % m, "rm %s/proj.enabled" % m, "rm -rf %s" % m, "touch %s/other.enabled" % m,
                       "sed -i s/a/b/ %s/proj.enabled" % m, "ln -sf /x %s/proj.enabled" % m, "cd %s && echo y > proj.enabled" % m,
-                      "echo y > to-marshal/proj.enabled", "bash -c 'echo y > %s/proj.enabled'" % m, "echo y > $QARGI_STATE/marshal/proj.enabled"])
+                      "echo y > to-marshal/proj.enabled", "bash -c 'echo y > %s/proj.enabled'" % m, "echo y > $QARGI_STATE/marshal/proj.enabled",
+                      "echo x >> %s/proj.suite-signers" % m, "cp a.txt $QARGI_STATE/marshal/proj.suite-signers"])   # the keys whose suite runs the owner accepts
         for c in ("cat %s/proj.enabled" % m, "ls %s" % m, "grep -rn backend %s" % m, "cp %s/proj.enabled %s/run/out/" % (m, self.t),
                   "echo x > %s/marshal-notes.md" % self.state, "echo x > %s/marshalled.enabled" % self.state):
             res = self.bash(c)
@@ -3829,7 +3832,7 @@ class Marshal(HookCase):
             open(p, "a").close()
         os.symlink(m, os.path.join(self.clone, "to-marshal"))
         for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
-            for p, text in ((m + "/proj.signers", "allowed signers"), (m + "/new.signers", "allowed signers"), ("to-marshal/proj.signers", "allowed signers"),
+            for p, text in ((m + "/proj.suite-signers", "the signers of the whole-suite runs on another host"), (m + "/proj.signers", "allowed signers"), (m + "/new.signers", "allowed signers"), ("to-marshal/proj.signers", "allowed signers"),
                             ("../../state/marshal/x.signers", "allowed signers"), (f + "/.accepted-proj.json", "acceptance marks"),
                             (f + "/.accepted-new.json", "acceptance marks"), ("to-features/.accepted-proj.json", "acceptance marks")):
                 for cls in ((), ("--class", "read-only")):
@@ -7726,8 +7729,8 @@ class HistoryScripts(HookCase):
 
 
 class SuiteScripts(HookCase):
-    """lib/suite.sh is `qargi suite` and lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs; run directly they are the verb, which a
-    member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""
+    """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs, and lib/suite_serve.sh and lib/suite_remote.py
+    run and sign a suite for another host; run directly they are the verb, which a member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
@@ -7737,17 +7740,18 @@ class SuiteScripts(HookCase):
         lib = self.LIB
         for c in ("%s/suite.sh status", "bash %s/suite.sh run -- true", "python3 %s/suite_queue.py status --state /tmp/x", "python3 -I %s/suite_queue.py acquire --state /tmp/x --fd 3",
                   "bash -c 'python3 -I %s/suite_queue.py release --state /tmp/x --owner 1'", "env X=1 bash %s/suite.sh status", "cd src && python3 %s/suite_queue.py pids --state /tmp/x",
-                  "sudo bash %s/suite.sh status --json"):
+                  "sudo bash %s/suite.sh status --json", "bash %s/suite.sh serve", "bash %s/suite_serve.sh serve < request", "bash %s/suite_serve.sh detached app 1 2",
+                  "python3 -I %s/suite_remote.py document --dir /tmp/x --key /tmp/k"):
             self.refused(c % lib, self.WHY)
         self.refused("python3 suite_queue.py status --state /tmp/x", self.WHY, cwd=lib)
         self.refused("bash lib/suite.sh status", self.WHY, cwd=os.path.dirname(lib))
 
     def test_a_suite_sh_that_is_not_the_tools_is_not_refused(self):
         os.makedirs(os.path.join(self.clone, "lib"))
-        for name in ("suite.sh", "suite_queue.py"):
+        for name in ("suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py"):
             with open(os.path.join(self.clone, "lib", name), "w") as f:
                 f.write("")
-        for c in ("bash lib/suite.sh", "python3 -I lib/suite_queue.py", "cd lib && bash suite.sh", "cat %s/suite.sh" % self.LIB, "grep -n def %s/suite_queue.py" % self.LIB,
+        for c in ("bash lib/suite.sh", "python3 -I lib/suite_queue.py", "bash lib/suite_serve.sh", "python3 -I lib/suite_remote.py", "cd lib && bash suite.sh", "cat %s/suite.sh" % self.LIB, "grep -n def %s/suite_queue.py" % self.LIB,
                   "echo bash %s/suite.sh" % self.LIB, "python3 -m unittest tests/test_suite_queue.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))

@@ -22,6 +22,7 @@ The verdict is advice only: it neither passes a failed check nor fails a passing
 
 - `feature/NAME` is still the head signed off, and develop has not moved past it: `feature finish` refuses a feature behind develop. Otherwise sync, check and sign off again.
 - The run gets a quiet host. The queue keeps only whole-suite runs apart, so start no member that builds or runs tests in bulk on that host while it runs, and let such members end first.
+- The one run may be made on another host: `qargi feature verify NAME --on DEST` (setup and rules: docs/reference/suite-serve.md). Its pass serves `feature finish` only; `qargi release verify VERSION` runs here before a release.
 
 ## After the run
 

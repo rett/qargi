@@ -674,15 +674,17 @@ class Render(unittest.TestCase):
         self.assertNotIn("subagent_type", C.COMMANDS["agent"]["verbs"]["for"]["desc"])
         self.assertNotIn("Agent tool", C.COMMANDS["agent"]["verbs"]["for"]["desc"])
 
-    def test_man_page_is_current_and_lints(self):
+    def test_man_page_is_current(self):
         page = H.man()
         self.assertEqual(slurp(os.path.join(ROOT, "man", "qargi.1")), page, "regenerate: python3 lib/help.py man > man/qargi.1")
         self.assertIn(".SH COMMANDS", page)
         for c in C.COMMANDS:
             self.assertIn("qargi %s" % c.replace("-", "\\-"), page)
-        if shutil.which("groff"):
-            r = subprocess.run(["groff", "-k", "-ww", "-man", "-Tutf8"], input=page, capture_output=True, text=True)
-            self.assertEqual(r.stderr, "", "groff warnings")
+
+    @unittest.skipUnless(shutil.which("groff"), "groff is not installed")
+    def test_man_page_lints(self):
+        r = subprocess.run(["groff", "-k", "-ww", "-man", "-Tutf8"], input=H.man(), capture_output=True, text=True)
+        self.assertEqual(r.stderr, "", "groff warnings")
 
     def test_man_page_is_written_by_a_copy_without_skills(self):
         # a copy of lib alone (a partial or packaged one) writes the whole page; SEE ALSO names the skills generically

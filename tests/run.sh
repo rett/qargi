@@ -36,6 +36,10 @@
 # failed step is kept in a directory the block names. `FAILED: <command>` marks a failed step and the last line is
 # `total: Ns (passed|FAILED)`; the exit status is 1 on any failure, and on a selection of no step (`no step selected`: an --only that
 # matches nothing, a shard that holds no step; --plan only prints and is exempt), and 2 on a usage error or a failed `git diff` of --changed-from.
+# The skip report: with SUITE_SKIPS naming a file (`qargi` gives each suite command an empty one), the run appends one line per case that did not run,
+# `STEP COMMAND<TAB>TEXT`, and a last line `end` after the last step. TEXT is `TEST ID<TAB>REASON` for a skip of unittest (tests/hermetic.py) and, for every
+# line of the step's log that holds the word skip in any letter case, that line. A run that was cut off, or could not write a line, leaves no `end`. The report
+# never changes the result, and no step sees the file: each has one of its own.
 set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests, and HOME is a fresh directory
 # (each test also scrubs itself, see tests/hermetic.sh and tests/hermetic.py)
@@ -43,6 +47,8 @@ for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac;
 # python writes no bytecode into the checkout from the steps: tests/hermetic.py is imported before it can say so itself
 # (python3 -I ignores this variable; the python3 of tests/hermetic.sh and tests/hermetic.py adds -B)
 export PYTHONDONTWRITEBYTECODE=1
+SKIPS=${SUITE_SKIPS:-}; unset SUITE_SKIPS   # the skip report of this run, or empty: a step gets a file of its own (run_one), so a run.sh a test starts never writes here
+case $SKIPS in ''|/*) ;; *) SKIPS=$PWD/$SKIPS;; esac
 SUITE_TMP=${TMPDIR:-/tmp}   # the caller's temporary directory: WORK is made in it, and its top level is watched (dirset below)
 WORK=$(mktemp -d) || exit 1
 HOME=$WORK/home; export HOME; mkdir -p "$HOME" "$WORK/out"
@@ -329,8 +335,9 @@ run_one() {
   esac
   [ -z "$pyc" ] || [ "$(pyc_state)" = "$PYC_STATE" ] || pyc=
   dirset > "$WORK/out/$k.dirs0"
+  : > "$WORK/out/$k.skips"
   local s=$SECONDS
-  QARGI_TEST_PYC=$pyc HOME=$h TMPDIR=$t SC_JOBS=$jobs SC_DIR=$WORK/sc-$k setsid -w bash -c "$(declare -f step_exec); step_exec \"\$@\"" _ "$WORK/out/$k.pgid" "${s_tmo[i]}" "${words[@]}" \
+  SUITE_SKIPS=${SKIPS:+$WORK/out/$k.skips} QARGI_TEST_PYC=$pyc HOME=$h TMPDIR=$t SC_JOBS=$jobs SC_DIR=$WORK/sc-$k setsid -w bash -c "$(declare -f step_exec); step_exec \"\$@\"" _ "$WORK/out/$k.pgid" "${s_tmo[i]}" "${words[@]}" \
     </dev/null >"$WORK/out/$k.log" 2>&1
   r=$?
   echo $((SECONDS - s)) > "$WORK/out/$k.sec"
@@ -354,6 +361,27 @@ rc=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
 keep_log() {   # keep_log K: copies the log of a failed step where it stays after the run, and prints where
   cp "$WORK/out/$1.log" "$KEEP/$1-$(tr -c 'A-Za-z0-9._' '_' <<<"${s_cmd[${it_step[$1]}]}" | cut -c1-80).log"
   ls -d "$KEEP/$1-"*
+}
+# merge_skips K: the skips of a finished step go to the report of the run: the step's own report (unittest's skips), then the lines of its log that hold the
+# word skip. The count unittest prints, `OK (skipped=N)`, is left out when the N cases are in the step's own report: it names no case, and a host that
+# skips fewer cases would print a line that no other run has. The counts of the conformance runners (SKIP_COUNTS), which print a line of its own for every
+# case they skip, stay out for the same reason, and so does the name of the run's own directory, new in every run: a path below it is written as TMP. Control
+# characters are dropped, so that a line stays one line.
+# SKIP_COUNTS: `# 25 ok, 1 skipped, 0 not ok` and `# sandbox skips (1): Z01` (tests/conformance/check-record/run.sh), `conformance: codex: 5 ok, 0 FAIL, 2 skip` (lib/conformance/run.sh)
+SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
+skips_cut=0
+merge_skips() {
+  [ -n "$SKIPS" ] || return 0
+  local own=$WORK/out/$1.skips n
+  n=$(wc -l < "$own") && {
+    cat "$own"
+    LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)|$SKIP_COUNTS"
+  } | LC_ALL=C tr -d '\000-\010\013-\037\177' | STEP=${s_cmd[${it_step[$1]}]} DIR=$WORK awk '{
+    line = ""
+    while ((at = index($0, ENVIRON["DIR"])) > 0) {
+      line = line substr($0, 1, at - 1) "TMP"; $0 = substr($0, at + length(ENVIRON["DIR"])); sub(/^[^][:space:]"\047(),:;]*/, "")
+    }
+    print ENVIRON["STEP"] "\t" line $0 }' >> "$SKIPS" || skips_cut=1
 }
 report() {   # the block of one finished step, printed in one piece
   local k=$1 i=${it_step[$1]} r sec text label over=0 fail=0
@@ -385,6 +413,7 @@ report() {   # the block of one finished step, printed in one piece
     dirs+=("${s_cmd[i]}: $(paste -sd, "$WORK/out/$k.dirs" | sed 's/,/, /g')")
   fi
   times+=("$sec ${s_cmd[i]}"); done_cmd+=("${s_cmd[i]}"); done_sec+=("$sec")
+  merge_skips "$k"
   printf '%s\n' "$text"
 }
 
@@ -417,6 +446,9 @@ while [ ${#running[@]} -gt 0 ]; do wait -n 2>/dev/null; reap; done
 wait
 # the steps that run alone (the linter, which uses every CPU itself)
 for ((k = npool; k < ${#it_step[@]}; k++)); do run_one "$k"; report "$k"; done
+if [ -n "$SKIPS" ]; then   # the last line says that the report is whole
+  { [ "$skips_cut" = 0 ] && echo end >> "$SKIPS"; } || echo "tests/run.sh: the skip report $SKIPS could not be written: it has no last line 'end'" >&2
+fi
 
 # ---- the summary
 read -r l1 l5 l15 _ < /proc/loadavg 2>/dev/null || { l1='?'; l5='?'; l15='?'; }

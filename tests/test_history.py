@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
         return p
 
     def write_suite(self, project="demo", result="pass", head=HEAD, tree=TREE, command=CMD, env_id="", branch="feature/x", names=None, gates=None, log=True,
-                    name="x", started="2026-11-27T01:02:03Z", seconds=7, verb="feature verify"):
+                    name="x", started="2026-11-27T01:02:03Z", seconds=7, verb="feature verify", host="", ended=""):
         """`history.py write suite` in this process (the state is the environment's); the failing names and the gates go through files."""
         args = ["suite", "--project", project, "--verb", verb, "--name", name, "--branch", branch, "--head", head, "--tree", tree,
                 "--command=" + command, "--env-id=" + env_id, "--result", result, "--started", started, "--seconds", str(seconds), "--load-start", "0.50"]
@@ -93,6 +93,10 @@ class Base(unittest.TestCase):
             with open(g, "w") as f:
                 f.write("".join(json.dumps(x) + "\n" for x in gates))
             args += ["--gates", g]
+        if host:
+            args += ["--host", host]
+        if ended:
+            args += ["--ended", ended]
         rc = W.write_main(args)
         self.assertEqual(rc, 0)
         return H.read(project, warn=False)[0][-1]
@@ -1040,6 +1044,47 @@ class Stats(Base):
         self.assertIn("Printed by: qargi history stats --json on stdout.", out)
 
 
+class Host(Base):
+    """The optional member `host`: the principal of another host a run was made on."""
+
+    def test_the_host_is_written_shown_and_listed_only_when_it_is_given(self):
+        here = self.write_suite()
+        there = self.write_suite(host="lead@second.example")
+        self.assertNotIn("host", here)
+        self.assertEqual(there["host"], "lead@second.example")
+        rc, out, err = self.run_cli("history", "show", there["id"], "--project", "demo")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("\nhost: lead@second.example\n", out)
+        rc, out, _ = self.run_cli("history", "--project", "demo", "--json")     # the document is checked against its registry file before it is printed
+        self.assertEqual(rc, 0)
+        self.assertEqual([e.get("host") for e in json.loads(out)["entries"]], ["lead@second.example", None])
+
+    def test_a_run_of_another_host_has_the_end_it_had_there_and_no_load_of_this_host(self):
+        e = self.write_suite(host="second.example", ended="2026-11-27T01:03:04Z")
+        self.assertEqual((e["ended"], e["load_end"]), ("2026-11-27T01:03:04Z", None))
+        self.assertGreater(e["time"], e["ended"])                            # the entry is of now
+        self.assertIsNotNone(self.write_suite()["load_end"])
+
+    def test_an_end_that_is_not_one_of_another_host_is_not_written(self):
+        for more in (["--ended", "2026-11-27T01:03:04Z"], ["--host", "second.example", "--ended", "yesterday"]):
+            args = ["suite", "--project", "demo", "--verb", "feature verify", "--name", "x", "--branch", "feature/x", "--head", HEAD, "--tree", TREE, "--command=" + CMD,
+                    "--result", "pass", "--started", "2026-11-27T01:02:03Z", "--seconds", "7"] + more
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(W.write_main(args), 1)
+            self.assertIn("is not the time a run of another host ended", err.getvalue())
+        self.assertFalse(os.path.exists(self.path()))
+
+    def test_a_host_that_is_no_principal_is_not_written(self):
+        for bad in ("two words", "-dash", "a\nb", "x" * 129):
+            args = ["suite", "--project", "demo", "--verb", "feature verify", "--name", "x", "--branch", "feature/x", "--head", HEAD, "--tree", TREE, "--command=" + CMD,
+                    "--result", "pass", "--started", "2026-11-27T01:02:03Z", "--seconds", "7", "--log", self.make_log(), "--host=" + bad]
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(W.write_main(args), 1)
+            self.assertIn("is not the principal of a host; no entry was written", err.getvalue())
+        self.assertFalse(os.path.exists(self.path()))
+        self.assertFalse(os.path.exists(H.runs_dir()))                       # nor is its log kept
+
+
 class Expected(unittest.TestCase):
     """The expected length of the next run (H.expected), which the queue of the whole-suite runs shows: medians worked out by hand."""
 
@@ -1061,6 +1106,14 @@ class Expected(unittest.TestCase):
         self.assertEqual(H.expected(es, "new", None), (400, True))          # none
         self.assertEqual(H.expected(es[:2], "new", None), (100, True))      # two passes in all: the lower of the two
         self.assertEqual(H.expected(es[:1], "make", None), (100, True))     # one
+
+    def test_a_run_of_another_host_is_left_out(self):
+        es = self.runs((100, "make", None), (200, "make", None), (300, "make", None), (9000, "make", None), (9000, "make", None))
+        there = es[:3] + [dict(e, host="second.example") for e in es[3:]]
+        self.assertEqual(H.expected(es, "make", None), (9000, False))       # the same runs without the member count
+        self.assertEqual(H.expected(there, "make", None), (200, False))
+        self.assertEqual(H.expected(there, "new", None), (200, True))       # nor in the guess from any identity
+        self.assertEqual(H.expected(there[3:], "make", None), (None, False))
 
     def test_no_pass_is_unknown_and_not_approximate(self):
         self.assertEqual(H.expected([], "make", None), (None, False))

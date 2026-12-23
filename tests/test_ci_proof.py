@@ -318,6 +318,7 @@ class Refusals(Base):
         line = w.line()
         cases = {
             "crlf": w.message().replace("\n", "\r\n"),
+            "the plain subject of a finish without a proof line": SUBJECT + "\n",
             "an extra line": w.message() + INJECT + "\n",
             "an empty line after": w.message() + "\n",
             "no closing line": "%s\n\n%s\n" % (SUBJECT, line),

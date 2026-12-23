@@ -8,6 +8,8 @@
 #                                         verify and release verify, which say what was verified. The slot is held while COMMAND runs and not a moment longer (the verify verbs keep it a moment more, to read the log of their suite).
 #                                         --expect says how long COMMAND is expected to take (1 to 1440 minutes), for the times that status and a waiting run show; it
 #                                         bounds nothing. Without it the length is unknown.
+#   suite.sh serve                        what ssh runs on the host that is to run a whole suite for another one: one request on standard input, one JSON object on standard
+#                                         output (lib/suite_serve.sh; docs/reference/suite-serve.md)
 #   suite.sh status [--json]              the holder and the waiters (position, project, verb, name, age, expected end or start); with --json one document of the draft kind qargi-suite-queue
 #
 # Moving a run forward in the queue is not offered: the order is the order of arrival.
@@ -47,5 +49,6 @@ case $verb in
       esac
     done
     exec python3 -I "$SQ_PY" status --state "$DA_STATE" ${json:+"$json"};;
-  *) usage_die "usage: qargi suite run [--expect MINUTES] -- COMMAND [ARGS...] | qargi suite status [--json]";;
+  serve) exec "$(dirname "$0")/suite_serve.sh" serve "$@";;
+  *) usage_die "usage: qargi suite run [--expect MINUTES] -- COMMAND [ARGS...] | qargi suite status [--json] | qargi suite serve";;
 esac

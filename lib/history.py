@@ -22,8 +22,8 @@ As a library (import history; standard library and lib/jsonkind.py only, no recu
   keep_logs(project, state=None, keep=KEEP_LOGS)
                                         removes the logs the cap leaves out, never the log of the latest pass of a branch
   figures(entries, since=None)          the figures of `stats`, one dict of the kind qargi-history-stats, worked out from the entries alone
-  expected(entries, command, env_id)    (seconds, approximate): how long the next run of this command identity is expected to take (the queue of the whole-suite
-                                        runs shows it, lib/suite_queue.py); (None, False) when no pass says
+  expected(entries, command, env_id)    (seconds, approximate): how long the next run of this command identity is expected to take here (the queue of the whole-suite
+                                        runs shows it, lib/suite_queue.py), from the runs of this host only; (None, False) when no pass says
 
 Command line: `qargi history` is lib/history.py (read: the list and show); lib/history_write.py is what the verbs of lib/gitflow.sh and lib/review.sh call to append.
   history.py [--project P] [--kind suite|review] [--head SHA] [--limit N] [--json]
@@ -65,6 +65,7 @@ ID_RE = re.compile(r"^[0-9a-f]{16}$")
 HEX_RE = re.compile(r"^[0-9a-f]{4,64}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 LOAD_RE = re.compile(r"^[0-9]+\.[0-9]+$")
+HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}")     # a principal, as lib/marshal_sign.py has it
 TIME_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:T([0-9]{2}):([0-9]{2}):([0-9]{2})Z)?$")
 EXPECT_PASSES = 3                     # the passes whose median is the expected length of a run
 TEXT_NAMES = 10                       # the names `stats` prints in text (all of them in JSON)
@@ -356,15 +357,23 @@ def gates_of(path):
 
 def suite_entry(project, a, state=None):
     """The entry of a suite run from the arguments of `write suite` (namespace a): the gates and the failing names are read from their files here."""
+    host = getattr(a, "host", "")
+    if host and not HOST_RE.fullmatch(host):
+        raise HistoryError("%r is not the principal of a host" % (host,))
+    over = getattr(a, "ended", "")                          # when a run of another host ended: the entry is written when its result is taken here
+    if over and (not host or time_of(over, False) is None):
+        raise HistoryError("%r is not the time a run of another host ended" % (over,))
     names = [n[:MAX_NAME] for n in read_lines(a.names)]
     eid = secrets.token_hex(8)
     ended = now()
     entry = {"schema": SCHEMA, "kind": ENTRY_KIND, "entry_kind": "suite", "id": eid, "project": project, "time": ended,
              "verb": a.verb, "name": a.name, "branch": a.branch, "head": a.head, "tree": a.tree, "command": a.command,
-             "environment_id": a.env_id or None, "gates": gates_of(a.gates), "result": a.result, "started": a.started, "ended": ended,
+             "environment_id": a.env_id or None, "gates": gates_of(a.gates), "result": a.result, "started": a.started, "ended": over or ended,
              "seconds": a.seconds, "queue_wait_s": max(getattr(a, "queue_wait_s", 0), 0), "failing_tests": names[:MAX_FAILING], "failing_total": len(names),
-             "load_start": a.load_start if a.load_start and LOAD_RE.match(a.load_start) else None, "load_end": load_average(),
+             "load_start": a.load_start if a.load_start and LOAD_RE.match(a.load_start) else None, "load_end": None if host else load_average(),
              "attempt": 1, "log": keep_log(eid, a.log, state)}
+    if host:
+        entry["host"] = host                               # only for a run of another host: an entry without it is a run of this one
 
     def number(earlier, e):
         e["attempt"] = attempt_number(earlier, e["head"], e["tree"], e["command"], e["environment_id"])
@@ -463,10 +472,11 @@ def seconds_of(e):
 def expected(entries, command, env_id):
     """(seconds, approximate) of the next run of this command and environment id (None or empty: verify.environment is off): the median of the seconds of the last
     EXPECT_PASSES passes with that identity; with fewer of them the median of the last passes of the project under any identity, as many as there are up to
-    EXPECT_PASSES, and approximate is True. (None, False) when the project has no pass with whole seconds. Each id counts once, as in the figures."""
+    EXPECT_PASSES, and approximate is True. (None, False) when the project has no pass with whole seconds. Each id counts once, as in the figures. An entry with
+    `host` ran on another host and says nothing of the length of a run here: it is left out of both."""
     passes, seen = [], set()
     for e in entries:
-        if e.get("entry_kind") != "suite" or e["id"] in seen:
+        if e.get("entry_kind") != "suite" or "host" in e or e["id"] in seen:
             continue
         seen.add(e["id"])
         if e.get("result") == "pass" and seconds_of(e) is not None and seconds_of(e) >= 0:
@@ -706,7 +716,7 @@ def table(entries):
     return "\n".join("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows) + "\n"
 
 
-SHOW_ORDER = ("id", "entry_kind", "project", "time", "verb", "name", "branch", "head", "tree", "result", "attempt", "started", "ended", "seconds", "queue_wait_s",
+SHOW_ORDER = ("id", "entry_kind", "project", "time", "verb", "name", "branch", "host", "head", "tree", "result", "attempt", "started", "ended", "seconds", "queue_wait_s",
               "load_start", "load_end", "command", "environment_id", "log", "run", "slug", "verdict", "report_sha256", "base", "base_sha", "role",
               "class", "profile", "runtime", "model", "vendor", "tests_run")
 

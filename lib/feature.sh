@@ -29,6 +29,9 @@
 #                                                  attempt), and PARTS (signals, fds, tty, cpu) waives the refused parts for this run only
 #                                                  (recorded, audited, shown again by status). Only a refusal yields a token, which is good for
 #                                                  one run at that head; nothing refused, nothing to waive; not in a member run
+#   feature.sh verify NAME --on DEST [--again] [--project P] [--queue-wait SECONDS]
+#                                                  the same run on another host, asked over ssh (lib/suite_on.sh): the exact head goes there as a git bundle, nothing is
+#                                                  pushed, and a pass comes back signed by a key the owner accepted. It counts for feature finish and never for a release
 #   feature.sh finish NAME [--project P] [--keep] [--plan T --approved W] [--dry-run]
 #                                                  merge into develop with --no-ff and delete the branch; push develop if an
 #                                                  origin exists and the answer branches.push_develop is not false (the plan's first line says which).
@@ -57,13 +60,15 @@
 verb=${1:-}; shift || true
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="feature $verb"
-NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE=''
+NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN=''
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
     --waive-environment) need_val "$1" $#; WAIVE_ENV=$2; WAIVE_SET=1; shift 2;;
     --expect-tree) need_val "$1" $#; EXPECT_TREE=$2; [[ $EXPECT_TREE =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || usage_die "--expect-tree takes the id of a tree in full: 40 or 64 lower-case hex digits (git rev-parse COMMIT^{tree})"; shift 2;;
     --queue-wait) need_val "$1" $#; QUEUE_WAIT=$2; case $QUEUE_WAIT in ''|*[!0-9]*) usage_die "--queue-wait takes a whole number of seconds (0 refuses at once when the slot is not free)";; esac; shift 2;;
+    --on) need_val "$1" $#; ON_DEST=$2; [[ $ON_DEST =~ ^[A-Za-z0-9_][][A-Za-z0-9_.@:%/-]{0,199}$ ]] || usage_die "--on takes a destination of ssh: a host of its configuration, USER@HOST or ssh://USER@HOST:PORT"; shift 2;;
+    --again) AGAIN=1; shift;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
     -*) usage_die "unknown option $1";;
     *) if [ -z "$NAME_ARG" ]; then NAME_ARG=$1; else EXTRA=$1; fi; shift;;
@@ -79,10 +84,14 @@ export RESOLVED
 [ -z "$WORKTREE" ] || [ "$verb" = start ] || die "--worktree belongs to feature start"
 [ -z "$WAIVE_SET" ] || [ "$verb" = verify ] || usage_die "--waive-environment belongs to feature verify"
 [ -z "$QUEUE_WAIT" ] || [ "$verb" = verify ] || usage_die "--queue-wait belongs to feature verify"
+[ -z "$ON_DEST" ] || [ "$verb" = verify ] || usage_die "--on belongs to feature verify"
+[ -z "$AGAIN" ] || [ -n "$ON_DEST" ] || usage_die "--again belongs to feature verify --on DEST: a verify on this host always runs the suite"
+[ -z "$ON_DEST" ] || [ -z "$WAIVE_SET" ] || usage_die "--waive-environment does not go with --on: a part of verify.environment is waived for a run on this host only"
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
 [ -z "$EXPECT_TREE" ] || [ "$verb" = merge ] || [ "$verb" = finish ] || usage_die "--expect-tree belongs to feature merge and feature finish"
 case $verb in start|sync|merge|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, verify and finish";; esac
 . "$(dirname "$0")/gitflow.sh"
+[ -z "$ON_DEST" ] || { . "$(dirname "$0")/suite_on.sh"; on_not_member; }
 # shellcheck disable=SC2034  # MERGE_EXPECT_TREE is read by merge_step (gitflow.sh)
 MERGE_EXPECT_TREE=$EXPECT_TREE   # it refuses a merge whose tree is not this one before it returns, so no ref moves
 RESUMING=''   # set by feature_finish_resume: the finish being completed was cut off after its push
@@ -93,6 +102,7 @@ PSF=/dev/null DRYTMP=''   # PSF: the text of the plan, kept for a dry run (tee i
 feat_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary files of a dry run, and in a dry run the last line
   local rc=$?
   [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"; [ -z "${MERGE_MSG_FILE:-}" ] || rm -f "$MERGE_MSG_FILE"; [ -z "${BODY_FILE:-}" ] || rm -f "$BODY_FILE"
+  [ -z "$ON_DEST" ] || on_clean
   on_exit
   dry_finish "$rc"
 }
@@ -411,9 +421,18 @@ finish_tree_gate() {
     REFUSE_MORE="the whole-suite record of $BR ($f) is $(finish_record_what "$f" "$hd"); $(finish_tree_done)"
     refuse finish-suite-unproven verb="feature finish" branch="$BR" head="${hd:0:12}"
   fi
+  finish_remote_gate "$FINISH_RECORD" "$hd"
   rtree=$(jq -r '.tree' <<<"$FINISH_RECORD")
   [ "$mt" = "$rtree" ] || finish_tree_refuse "$mt" "$rtree" record-tree "the tree the whole-suite record of $BR holds, the one the suite ran on"
   [ -z "$EXPECT_TREE" ] || expect_tree_gate "$m" "$EXPECT_TREE" "feature finish" "$BR" "${k:-feature-$NAME_ARG-into-develop}"
+}
+# finish_remote_gate RECORD HEAD -> refuses (finish-remote-unproven, exit 1) a pass of a run on another host that no longer says what was signed there, or whose signer the owner
+# no longer accepts (remote_record_ok): before the plan, and in finish_tree_gate on the very record the finish goes by, the completion of a cut-off finish included
+finish_remote_gate() {
+  remote_record_ok "$1" && return 0
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="the run was on another host ($RR_HOST): $RR_WHY; $(finish_tree_done)"
+  refuse finish-remote-unproven verb="feature finish" branch="$BR" head="${2:0:12}"
 }
 # graft_gate -> refuses (finish-graft-file, exit 1) when the repository has a graft file that is not empty (git rev-parse --git-path info/grafts, which follows
 # GIT_GRAFT_FILE and the common directory of a worktree). A graft changes the parents git reads for a commit even with replace objects off, so the ancestry
@@ -458,9 +477,10 @@ finish_tree_refuse() {
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
 feature_finish_tail() {
-  local key=feature-$NAME_ARG
+  local key=feature-$NAME_ARG carried remote
   # the gate ran in this run, on the finish and on every completion, before any step that is left: the snapshot it passed is the record carried to develop
   [ -n "$FINISH_RECORD" ] || fail "defect: feature finish reached its remaining steps without the tree gate (finish_tree_gate): nothing more was done"
+  remote=$(jq -r 'if has("remote") then "yes" else "" end' <<<"$FINISH_RECORD") || fail "the whole-suite record of $BR could not be read: nothing more was done"
   if ! intent_marked "$key" journal; then
     [ -z "$pushd" ] || receipts_journal "$key" feature:finish   # only the move the receipt of the push holds: on a resume too
     intent_mark "$key" journal
@@ -470,7 +490,13 @@ feature_finish_tail() {
     journal_ref "$REPO" refs/heads/develop "$d0" "$MERGED" feature:finish
     merge_forget "$k"
     # develop contains the feature, so the merge has the tree the whole suite passed on: the snapshot the gate passed (a pass at the head, never a record read again) stands for develop's new head
-    jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD" > "$(rec develop)"
+    # a run on another host stays the record of the feature alone: a release goes by runs of this host, and the skip reference is the list of this host
+    if [ -z "$remote" ]; then
+      carried=$(jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD")
+      record_put develop <<<"$carried" \
+        || echo "qargi: warning: the whole-suite record of develop could not be written ($(rec develop)): the run does not carry over; qargi release verify runs the suite again" >&2
+      skips_reference_keep <<<"$carried"   # the cases this host leaves out, as of the last pass that landed on develop (lib/gitflow.sh)
+    fi
     intent_mark "$key" refs
   fi
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then
@@ -483,7 +509,8 @@ feature_finish_tail() {
   if ! intent_marked "$key" audit; then audit_log "feature:finish" "$PROJ $NAME_ARG"; intent_mark "$key" audit; fi
   hold_end
   marshal_finish "$PROJ" "$NAME_ARG" || echo "qargi: warning: the marshal record of $NAME_ARG was not marked finished (see above); the merge is done" >&2
-  echo "merged $BR into develop ($(g rev-parse --short develop))$([ -n "$KEEP" ] || echo "; deleted $BR"); the whole-suite run carries over to develop"
+  echo "merged $BR into develop ($(g rev-parse --short develop))$([ -n "$KEEP" ] || echo "; deleted $BR")$([ -n "$remote" ] || echo "; the whole-suite run carries over to develop")"
+  [ -z "$remote" ] || echo "develop keeps no whole-suite record from this finish (the run was on another host): before qargi release start, run qargi release verify VERSION here"
   parking_follow
   if g remote get-url origin >/dev/null 2>&1; then
     if [ -n "$rdel" ]; then
@@ -720,8 +747,9 @@ case $verb in
     g log --format='  %h %s' "develop..$BR" | head -20
     v=$(verified "$BR"); ran=${v%% *}
     if [ -z "$v" ]; then echo "full suite: not run on this branch"; echo "  next: qargi feature verify $NAME_ARG"
-    elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head"; gates_line "$BR"
+    elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head$(remote_note "$BR")"; gates_line "$BR"; skips_line "$BR"
     else echo "full suite: ${v##* } at an older head ($(g rev-parse --short "$ran" 2>/dev/null || echo "$ran"))"; stale_why "$BR" "$ran"; echo "  next: qargi feature verify $NAME_ARG"; fi
+    suite_history_line "$h"
     suite_env_status "$BR" "qargi feature verify $NAME_ARG"
     remote_report "$BR"; remote_report develop
     wt_outside_report
@@ -730,6 +758,7 @@ case $verb in
     marshal_gate "$NAME_ARG"
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     if [ -n "$GATES" ]; then gates_need feature; else [ -n "$TESTCMD" ] || die "no test_command in the answers for $PROJ: qargi project set $PROJ test_command '...'"; fi
+    if [ -n "$ON_DEST" ]; then verify_on; exit; fi   # the run is on another host (lib/suite_on.sh)
     suite_env_prepare "qargi feature verify $NAME_ARG" "$BR" "$h"   # the launcher's attempt and the waiver, before anything is made (verify.environment)
     busy_begin verify "$NAME_ARG"   # from here to the end of the verb, the wait for the slot included: a second verify of this name sees it (busy_same_refuse)
     worktree "$h"
@@ -784,6 +813,7 @@ case $verb in
     if branch_exists develop; then draft_gate "$h" develop "feature finish" "$BR"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
     [ "$(verified "$BR")" = "$h pass" ] || die "the whole suite has no passing run at the head of $BR (qargi feature verify $NAME_ARG); the branch must not move after it"
+    finish_remote_gate "$(cat "$(rec "$BR")")" "$h"
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"
     # the verified head (h), with git's replace objects off: a replacement of the head that names other parents cannot make develop look contained
     GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$d0" "$h" || die "develop has moved on since $BR was cut: qargi feature sync $NAME_ARG, verify again, then finish (the run must have seen what develop now holds)"
@@ -842,6 +872,8 @@ case $verb in
     [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
     remote_report develop; remote_report "$BR"
     suite_env_waived_line "$BR"
+    remote_lines "$BR"
+    skips_line "$BR"; suite_history_line "$h"   # shown, never a refusal: the newest whole pass of the head is what counts
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks

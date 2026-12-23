@@ -4,6 +4,7 @@ Running two whole suites at once can cause timeouts. For the same user on the sa
 
 - `qargi feature verify` and `qargi release verify` take the slot just before the suite starts. After the suite ends, they read the available outputs (log, gate list and launcher reports), then release the slot before finishing the command. A project without declared gates need not produce a gate list. On both commands, `--queue-wait SECONDS` bounds the wait for the slot (`suite-queue-busy` at the limit).
 - `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs.
+- `qargi suite serve` takes the slot for a run that [another host asks for](suite-serve.md), as `feature verify` does; it is listed with the verb `suite serve` and the name of the feature.
 
 `qargi suite status [--json]` shows who holds the slot, who waits, and when each is expected to end or start (see [Expected ends and starts](#expected-ends-and-starts)). Checks a member runs in its clone stay outside the queue (see [Lead side only](#lead-side-only)).
 
@@ -49,6 +50,7 @@ So that work can be planned around a run, the queue says how long a run is expec
 
 - `feature verify` and `release verify` read the [history](history.md) of the project, as `qargi history` does. The length is the median of the seconds of the last three passes with the same command and the same `verify.environment` id.
 - With fewer than three such passes, it is the median of the last three passes of the project under any command (or of as many as there are; of two, the lower), and it is **approximate**.
+- Only runs of this host count: an entry that names another `host` is left out.
 - With no pass at all, or a history that cannot be read, it is **unknown**. The run goes on all the same.
 - `suite run --expect MINUTES` states the length of a command run by hand. Without `--expect` it is unknown.
 
@@ -90,7 +92,7 @@ The holder first, then the waiters in the order they will be served. The status 
 
 ## Lead side only
 
-`qargi suite` is the lead's under the current member guard, as `qargi backlog graph` and `qargi history` are: a member is refused the verb, `lib/suite.sh` and `lib/suite_queue.py` of the tool in any use, and a write into the `suite-queue/` directory of the state (reading stays allowed). A coordinator (a session with a label) may run `suite status`; `suite run` takes a slot and is not in its list.
+`qargi suite` is the lead's under the current member guard, as `qargi backlog graph` and `qargi history` are: a member is refused the verb, `lib/suite.sh`, `lib/suite_queue.py`, `lib/suite_serve.sh` and `lib/suite_remote.py` of the tool in any use, and a write into the `suite-queue/` directory of the state (reading stays allowed). A coordinator (a session with a label) may run `suite status`; `suite run` and `suite serve` take a slot and are not in its list.
 
 ## What it does not do
 

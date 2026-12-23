@@ -52,6 +52,7 @@ rc=1
 ### feature status f
 feature f of app on feature/f at SHA, 0 commit(s) ahead of develop, 0 behind
 full suite: fail at this head
+  runs of this head, oldest first: pass (another command or environment; ran AT; took Ns), pass (another command or environment; ran AT; took Ns), fail (ran AT; took Ns)
 feature f of app
   status: active
 tasks: none
@@ -101,7 +102,9 @@ rc=0
 ./sessions.json
 ./suite-logs
 ./suite-logs/app.feature-f.log
+./suite-logs/app.feature-f.skips
 ./suite-logs/app.release-0.2.0.log
+./suite-logs/app.release-0.2.0.skips
 ./suite-logs/runs
 ./suite-queue
 ./suite-queue/lock

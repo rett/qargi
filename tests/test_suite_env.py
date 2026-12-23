@@ -800,6 +800,30 @@ class Stage2(Scratch):
         self.assertEqual(rep["readback"]["env_pass_unset"], ["NOT_SET_HERE"])
         self.assertTrue(any("GIT_NO_REPLACE_OBJECTS" in w and "all the same" in w for w in rep["warnings"]), rep["warnings"])
 
+    def test_the_skip_report_is_forced_into_the_environment_and_listed(self):
+        show = [sys.executable, "-I", "-c", "import os; print(os.environ.get('SUITE_SKIPS'))"]
+        skips = self.path("skips")
+        r, rep = self.run_cmd({"cpu_quota": None}, show, extra=["--skips", skips], env=dict(os.environ, SUITE_SKIPS="/outer"))
+        self.assertEqual((r.returncode, r.stdout), (0, skips + "\n"), r.stderr)
+        self.assertIn("SUITE_SKIPS", rep["readback"]["env_names"])
+        self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1", "SUITE_SKIPS": skips})
+        self.assertEqual(rep["warnings"], [])
+        self.assertFalse(os.path.exists(skips))                  # the launcher names the file; the caller makes it and the suite writes it
+        # a relative path is made absolute: the command may change its directory
+        r, rep = self.run_cmd({"cpu_quota": None}, show, extra=["--skips", "rel/skips"], cwd=self.path(""))
+        self.assertEqual(r.stdout, os.path.join(os.path.realpath(self.path("")), "rel/skips") + "\n")
+        # a declaration that sets or passes the name does not move the report
+        for decl in ({"cpu_quota": None, "env_set": {"SUITE_SKIPS": "/elsewhere"}}, {"cpu_quota": None, "env_pass": ["SUITE_SKIPS"]}):
+            with self.subTest(decl=decl):
+                r, rep = self.run_cmd(decl, show, extra=["--skips", skips], env=dict(os.environ, SUITE_SKIPS="/outer"))
+                self.assertEqual(r.stdout, skips + "\n", r.stderr)
+                self.assertIn("warning: verify.environment sets or passes SUITE_SKIPS", r.stderr)
+                self.assertEqual(rep["readback"]["env_pass_unset"], [])
+        # without --skips the name is not there, whatever the caller has
+        r, rep = self.run_cmd({"cpu_quota": None}, show, env=dict(os.environ, SUITE_SKIPS="/outer"))
+        self.assertEqual(r.stdout, "None\n")
+        self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1"})
+
     def test_the_path_is_the_clean_one(self):
         env = dict(os.environ, PATH=":.:rel/bin:" + os.environ["PATH"])
         r, rep = self.run_cmd({"cpu_quota": None}, ["sh", "-c", "echo $PATH"], env=env)

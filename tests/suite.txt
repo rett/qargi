@@ -298,6 +298,7 @@ fast | par | 300 | 16 | python3 tests/test_sign_check.py | bin/qargi-sign-check 
 # measured; budget 90s.
 full | par | 300 | 90 | python3 tests/test_owner_answers.py | lib/gated_answers.py lib/project.sh lib/release_sign.py lib/owner_sig.py lib/commands.py tests/hermetic.py
 full | par | 300 | 15 | bash tests/test_marshal_forget.sh | lib/marshal*.sh lib/marshal*.py
+full | par | 300 | 18 | bash tests/test_marshal_suite_signers.sh | lib/marshal*.sh lib/marshal*.py
 fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/marshal*.py
 fast | par | 300 | 6 | python3 tests/test_marshal_batch.py | lib/marshal*.py
 full | par | 300 | 40 | bash tests/test_marshal_batch.sh | lib/marshal*.sh lib/marshal*.py
@@ -338,6 +339,7 @@ fast | par | 300 | 37 | bash tests/test_hermetic.sh | tests/hermetic.sh tests/he
 fast | par | 300 | 26 | bash tests/test_gitflow_detached.sh
 fast | par | 300 | 26 | bash tests/test_local_report.sh | lib/local.sh lib/commands.py lib/review.sh lib/review_check.py lib/history.py lib/history_write.py
 fast | par | 300 | 35 | bash tests/test_runner.sh | tests/run.sh tests/suite.txt
+fast | par | 300 | 10 | bash tests/test_runner_skips.sh | tests/run.sh tests/hermetic.sh tests/hermetic.py tests/test_help.py
 # The bytecode cache of a run (tests/bytecode.py): 19 cases with the real runner on a small checkout. Measured 17.6s beside other work (load 5 to 7), not on the reference machine; budget ceil(17.6 * 1.1).
 full | par | 300 | 20 | python3 tests/test_bytecode.py | tests/bytecode.py tests/run.sh tests/hermetic.sh tests/hermetic.py
 fast | par | 450 | 38 | python3 tests/test_ci.py | .github/* tests/run.sh tests/suite.txt tests/durations.txt
@@ -360,6 +362,8 @@ full | par | 330 | 109 | shellcheck -x -S warning tests/test_[m-q]*.sh
 full | par | 300 | 99 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
 fast | par | 300 | 19 | bash tests/test_json_plans.sh | bin/qargi lib/jsonplan.py lib/help.py lib/commands.py
 fast | par | 300 | 1 | python3 tests/test_gates.py | lib/gates.py lib/commands.py lib/help.py lib/owner_sig.py lib/project.sh lib/backlog_graph.py lib/run_plan.py
+# The skip report of a whole-suite run (SUITE_SKIPS): what is a report and what is none, one file for each gate, the launcher, the reference and the runs of a head.
+full | par | 300 | 60 | bash tests/test_skip_report.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/suite_env.py lib/history.py
 full | par | 550 | 64 | bash tests/test_gates.sh | lib/gates.py lib/gitflow.sh lib/feature.sh lib/release.sh lib/project.sh
 fast | par | 300 | 1 | python3 tests/test_backlog.py | lib/backlog.py
 # Graph follow-up: final 40-test coverage measured 29.195s on Python 3.14.8;
@@ -412,6 +416,12 @@ fast | par | 300 | 7 | python3 tests/test_run_plan.py | bin/qargi lib/run_plan.p
 fast | par | 300 | 6 | python3 tests/test_history.py | bin/qargi lib/history.py lib/history_write.py lib/jsonkind.py lib/paths.py lib/commands.py lib/help.py lib/kinds/qargi-history*.json docs/reference/history.md tests/test_history.py
 # The queue of the whole-suite runs (lib/suite_queue.py, qargi suite): 66 tests measured 23s in a member run beside other work (not the reference machine) (a poll of 0.02s between helper processes; no fixed sleep; three verifies of a scratch project); budget ceil(23 * 1.10) = 26s.
 fast | par | 300 | 26 | python3 tests/test_suite_queue.py | bin/qargi lib/suite_queue.py lib/suite_queue.sh lib/suite.sh lib/history.py lib/history_write.py lib/feature.sh lib/release.sh lib/gitflow.sh lib/lane.py lib/jsonkind.py lib/commands.py lib/help.py lib/guard.py lib/kinds/qargi-suite-queue.json docs/reference/suite-queue.md tests/test_suite_queue.py
+# The parts of a run for another host that decide without running anything (lib/suite_remote.py): 44 tests, 2s; the signatures are made with ssh-keygen.
+fast | par | 300 | 3 | python3 tests/test_suite_remote.py | lib/suite_remote.py lib/marshal_sign.py lib/gates.py
+# qargi suite serve on one host with a second state directory: 84 cases, about seventy calls of the verb and some fifteen detached runs, measured 87s (not the reference machine); budget ceil(87 * 1.10) = 96s.
+full | par | 400 | 96 | bash tests/test_suite_serve.sh | bin/qargi lib/suite.sh lib/suite_serve.sh lib/suite_remote.py lib/marshal_sign.py lib/gitflow.sh lib/suite_queue.py lib/suite_queue.sh lib/suite_env.py lib/env.py lib/history_write.py lib/refusals.json
+# feature verify --on with a stand-in for ssh and a second state directory: measured 312s beside four other steps on eight CPUs (not the reference machine); budget ceil(312 * 1.10) = 344s.
+full | par | 1000 | 344 | bash tests/test_suite_on.sh | bin/qargi lib/feature.sh lib/suite_on.sh lib/suite_serve.sh lib/suite_remote.py lib/gitflow.sh lib/history.py lib/history_write.py lib/marshal_sign.py lib/refusals.json
 # review check fails a manifest that reports its own red check as DONE (lib/review_check.py, contract/write.md): a small test of the checker; budget 3s.
 fast | par | 300 | 3 | python3 tests/test_review_check_red.py | lib/review_check.py lib/scope_match.py contract/write.md
 # feature merge and finish held to the exact tree that passed (--expect-tree, finish-tree-unverified): builds feature repositories; budget 60s.

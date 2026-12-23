@@ -37,7 +37,7 @@ State (`state/`), what the commands write as they run:
 | `lead-state/` | the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the release records it archived as facts; a member's guard refuses a write there |
 | `finish-intent/` | the intent of a `feature finish` or `release finish`, so a re-run after a death completes it |
 | `conflicts/` | the kept worktree of a merge that conflicted, to resolve and resume |
-| `suite-logs/` | the last whole-suite log and gate list of each project and branch |
+| `suite-logs/` | the last whole-suite log, gate list and [skip reports](../reference/skip-report.md) of each project and branch |
 | `suite-queue/` | the queue of the whole-suite runs: the lock the slot is a `flock` on, the record of the holder and a file for each waiter (`lib/suite_queue.py`) |
 | `ref-journal.jsonl` | lead branch and tag moves used in snapshot comparisons. The `repo` field holds the absolute, resolved Git common directory shared by all worktrees. A push also records origin's URL key in `url`. |
 | `features/`, `marshal/` | the marshal's local records, and per project its switch and trusted signers |

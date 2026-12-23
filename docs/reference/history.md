@@ -29,14 +29,15 @@ A **suite entry** (`entry_kind` `suite`) is added when a `feature verify` or a `
 | --- | --- |
 | `id` | 16 random hex digits |
 | `project`, `verb`, `name`, `branch` | the project; `feature verify` or `release verify`; the feature name or the version; the branch whose head ran |
+| `host` | the principal of the host the run was made on, **only when that is another host** than the one that keeps this history; an entry without it is a run of this host |
 | `head`, `tree` | the commit and its tree |
 | `command`, `environment_id` | the command identity `verified()` compares: the test command (or the identity of the declared gates) and the id of `verify.environment` (null when off) |
 | `gates` | each declared gate in order: `name`, `result` (`pass`, `fail`, `not run`, `covered by NAME`), `seconds` |
 | `result` | `pass`, `fail` or `interrupted` |
-| `started`, `ended`, `seconds` | UTC times, and the whole seconds the run took |
+| `started`, `ended`, `seconds` | UTC times, and the whole seconds the run took. For a run of another host they are the times of that host, and `time` says when its result was taken here |
 | `queue_wait_s` | the whole seconds, rounded up, that the run waited in the [queue of the whole-suite runs](suite-queue.md) before its suite started (0 when it did not wait); not counted in `seconds`. An entry written before the queue has no such field |
 | `failing_tests`, `failing_total` | the failing-test lines the failure report prints (`FAIL ...`, `FAIL: ...`, `--- FAIL: ...`), each once, at most 200 (each cut at 300 characters), and how many there were |
-| `load_start`, `load_end` | the first field of `/proc/loadavg` at the start and at the end, as text (`"0.52"`: a document holds integers only), null when it cannot be read |
+| `load_start`, `load_end` | the first field of `/proc/loadavg` at the start and at the end, as text (`"0.52"`: a document holds integers only), null when it cannot be read; `load_end` is null for a run of another host |
 | `attempt` | see above |
 | `log` | the path of the kept log |
 
@@ -61,6 +62,14 @@ TIME                  KIND    NAME   HEAD      TREE      RESULT  SECONDS  ATTEMP
 With `--json` the verb prints one document of the draft kind `qargi-history` (`project`, `matched`, `skipped` and `entries`, each of the kind `qargi-history-entry`), checked against its registry file before it is printed. It exits 0 after a complete document, also when nothing matches; 70 when the document fails its registry file (nothing is printed), 1 when the history cannot be read or `show` names no entry (or more than one) and 2 for a wrong call. `show ID` takes the whole id or a prefix of 4 digits or more, prints every field of the entry (a command or a test name with a control character is shown escaped), and with `--json` prints the entry as it was stored.
 
 Lead only under the current member guard, as `qargi backlog graph` is.
+
+`qargi feature status` and the plan of `qargi feature finish` print the runs of the head of the feature from the history, when there is more to say than the record of the branch, which holds the last run only:
+
+```
+  runs of this head, oldest first: fail (ran 2026-11-27T08:40:11Z; took 398s), pass (ran 2026-11-27T09:07:10Z; took 412s)
+```
+
+At most the newest ten are listed (`the newest 10 of 14`). A run of another host says `on HOST`, and a run of another command or `verify.environment` than the current one says `another command or environment`. A single pass or fail of this host gets no line. The line is for the reader: a pass after a fail of the same commit counts as before, and nothing is refused because of it.
 
 ## The figures
 
@@ -95,6 +104,6 @@ With `--json` the verb prints one document of the draft kind `qargi-history-stat
 
 ## What it does not do
 
-- It is not a gate and not a cache: no verdict comes from it, and it does not say whether a branch may merge or be released. A verify reads it for one thing, the [expected length](suite-queue.md#expected-ends-and-starts) it shows, which decides nothing.
+- It is not a gate and not a cache: no verdict comes from it, and it does not say whether a branch may merge or be released. A verify reads it for one thing, the [expected length](suite-queue.md#expected-ends-and-starts) it shows, which decides nothing; an entry with `host` is left out of that length, so the durations of two hosts are not mixed (the figures of `stats` count it like any other run).
 - It does not store the text of a report, a log's content in the file, or anything a secret scanner would look for: a log is a file of its own, as the last-run log always was.
 - It is not pruned: only the logs are capped. The file grows by one line for each run; remove it by hand if it is not wanted (the next run starts a new one).
