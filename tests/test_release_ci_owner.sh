@@ -12,6 +12,9 @@
 #   tag            verify-owner-tag.sh resolves the tag once and verifies that tag object with the trusted checkout's lib/owner_sig.py
 #                  (a software key, an sk key with touch and PIN; refused: lightweight, unsigned, another key, an sk signature without
 #                  the PIN flag, no such tag); the ids it pins are the original objects even under a replace ref
+#   unsigned tag   in a project with no owner key yet an annotated release tag is accepted unsigned, said plainly, and pinned; refused:
+#                  lightweight, another name, a tag of a tag, any signature block, a .check-record entry in its history, another signed
+#                  release tag, a shallow clone, and an unsigned tag once OWNER_SIGNERS is set
 #   bootstrap      verify-owner-bootstrap.sh finds every commit that establishes .check-record/ (also behind a merge, and again after
 #                  a removal) and verifies exactly it with the trusted reference verifier in policy mode; unsigned, another key or more
 #                  than the trust files: refused; no transition: nothing to verify; the subject's own verifier and replace refs change
@@ -397,10 +400,10 @@ vs = {s.get("name"): s for s in v["steps"]}
 check(vs["The trusted verifier (master)"]["with"]["ref"] == "refs/heads/master" and vs["The trusted verifier (master)"]["with"]["path"] == "trusted",
       "release.yml: the verifier is master's checkout")
 check(vs["The tag"]["with"]["path"] == "subject" and vs["The tag"]["with"]["fetch-depth"] == 0, "release.yml: the tag is checked out apart, with its history")
-check(vs["The owner signed the tag"].get("id") == "owner" and "--output \"$GITHUB_OUTPUT\"" in vs["The owner signed the tag"]["run"],
+check(vs["The owner's signature on the tag"].get("id") == "owner" and "--output \"$GITHUB_OUTPUT\"" in vs["The owner's signature on the tag"]["run"],
       "release.yml: the verifying step writes the pinned ids")
 check(v["outputs"] == {"tag-object": "${{ steps.owner.outputs.tag-object }}", "commit": "${{ steps.owner.outputs.commit }}"}, "release.yml: verify passes on the pinned ids")
-check([s.get("name") for s in v["steps"]].index("The tag is on master") > [s.get("name") for s in v["steps"]].index("The owner signed the tag")
+check([s.get("name") for s in v["steps"]].index("The tag is on master") > [s.get("name") for s in v["steps"]].index("The owner's signature on the tag")
       and vs["The tag is on master"]["env"] == {"COMMIT": "${{ steps.owner.outputs.commit }}"}, "release.yml: the master check takes the pinned commit")
 check(p["needs"] == "verify" and p["env"] == {"TAG_OBJECT": "${{ needs.verify.outputs.tag-object }}", "COMMIT": "${{ needs.verify.outputs.commit }}"},
       "release.yml: publish waits for verify and takes its pinned ids")
@@ -448,7 +451,7 @@ step release.yml verify "The tag looks like a release"
 run_step "$T" TAG="0.1.0; touch $T/pwned5"
 [ $rc = 1 ] && grep -q "not a release tag" "$T/o" && [ ! -e "$T/pwned5" ] && ok "release.yml: a name that is not a release tag stops the run" || no "tag name step: rc=$rc $(o)"
 W=$T/ws; mkdir -p "$W"; ln -s "$ROOT" "$W/trusted"; git clone -q "$R" "$W/subject"
-step release.yml verify "The owner signed the tag"
+step release.yml verify "The owner's signature on the tag"
 : > "$T/ghout"
 run_step "$W" TAG=0.1.0 OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/ghout"
 [ $rc = 0 ] && [ "$(cat "$T/ghout")" = "tag-object=$TO
@@ -574,6 +577,38 @@ nokey "is not a commit of|history under test cannot be read" "a commit that is n
 mkdir "$TR/.check-record" "$W3/trusted/.check-record"; nokey "trusted revision has [.]check-record/" "a trusted revision with .check-record/" "$N" "$N1"; rmdir "$TR/.check-record" "$W3/trusted/.check-record"
 git clone -q "$N" "$T/nsigned"; git -C "$T/nsigned" -c gpg.format=ssh -c "user.signingkey=$T/keys/owner" tag -s -m "qargi 0.2.0" 0.2.0 "$N0"
 nokey "a release tag is signed" "a signed release tag" "$T/nsigned" "$N1"
+
+# --- no owner key yet: release.yml's step on the release tags of the same repositories (N: 0.1.0 annotated and unsigned, 0.1.1 lightweight)
+step release.yml verify "The owner's signature on the tag"
+# untag TAG REPO [VAR=VALUE...]: the step on TAG of REPO; rc, output in $T/o, the pins in $T/pins
+untag() {
+  local t=$1 r=$2; shift 2; : > "$T/pins"; ln -sfn "$r" "$WN/subject"
+  run_step "$WN" TAG="$t" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/pins" "$@"
+}
+# untag_no WHY WHAT TAG REPO [VAR=VALUE...]: refused with the reason WHY (a fixed string), nothing pinned
+untag_no() {
+  local why=$1 what=$2; shift 2; untag "$@"
+  [ $rc != 0 ] && grep -qF -- "$why" "$T/o" && ! grep -q UNSIGNED "$T/o" && [ ! -s "$T/pins" ] && ok "release.yml, no owner key yet: $what: refused" || no "unsigned release, $what: rc=$rc $(o) $(cat "$T/pins")"
+}
+NT=$(git -C "$N" rev-parse refs/tags/0.1.0)
+for s in "" $' \n\t'; do
+  untag 0.1.0 "$N" OWNER_SIGNERS="$s"
+  [ $rc = 0 ] && [ "$(cat "$T/o")" = "tag 0.1.0 is UNSIGNED and was not verified: OWNER_SIGNERS is not set and nothing shows an owner key in use (no .check-record/ in its history, no signed release tag); object=$NT commit=$N0" ] \
+    && [ "$(cat "$T/pins")" = "tag-object=$NT
+commit=$N0" ] && ok "release.yml, no owner key yet: an annotated unsigned tag is accepted (OWNER_SIGNERS $(printf %q "$s")), said to be unsigned and not verified, and pinned" || no "unsigned release: rc=$rc $(o) $(cat "$T/pins")"
+done
+untag_no "the tag is not signed" "an unsigned tag with OWNER_SIGNERS set" 0.1.0 "$N" OWNER_SIGNERS="$SIGNERS"
+untag_no "signers-check" "an unsigned tag with an invalid OWNER_SIGNERS" 0.1.0 "$N" OWNER_SIGNERS=x
+untag_no "is a commit, not an annotated tag object" "a lightweight tag" 0.1.1 "$N"
+git -C "$N" update-ref refs/tags/0.3.0 "$NT"; untag_no "is not a plain annotated tag named 0.3.0" "a tag object with another name" 0.3.0 "$N"
+git -C "$N" -c advice.nestedTag=false tag -a -m nested 0.3.1 "$NT"; untag_no "is not a plain annotated tag named 0.3.1" "a tag of a tag" 0.3.1 "$N"
+git -C "$N" tag -a -m $'qargi 0.3.2\n\n-----BEGIN OTHER SIGNATURE-----\nx' 0.3.2 "$N0"; untag_no "holds a signature block" "a tag with a signature block of another kind" 0.3.2 "$N"
+git -C "$N" tag -a -m "qargi 0.3.3" 0.3.3 "$E_GONE"; untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $E_GONE" "a .check-record entry in the tag's history, removed later" 0.3.3 "$N"
+untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "an unsigned tag beside a signed release tag" 0.1.0 "$T/nsigned"
+untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "a signed tag" 0.2.0 "$T/nsigned"
+untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a signed tag, OWNER_SIGNERS unset" 0.2.0 "$T/nsigned"
+mkdir "$TR/.check-record"; untag_no "OWNER_SIGNERS must be set: the trusted revision has .check-record/" "a .check-record/ on master" 0.1.0 "$N"; rmdir "$TR/.check-record"
+git -C "$T/nshallow" tag -a -m "qargi 0.1.0" -f 0.1.0 HEAD >/dev/null; untag_no "is a shallow clone" "a shallow clone" 0.1.0 "$T/nshallow"
 
 rm -rf "$T"
 exit $fail
