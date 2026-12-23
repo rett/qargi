@@ -190,7 +190,7 @@ serve_doctor() {
   serve_drop || true   # its line goes too: a run that waits in the queue names no checkout
   d=$(jq -nc --slurpfile r "$SDIR/request.json" --slurpfile f <(printf '%s' "$SDOC") '{asked: $r[0].doctor, found: $f[0]}' | sremote differs) || fail "the doctor lines could not be compared"
   [ "$(jq -r .equal <<<"$d")" != true ] || return 0
-  sremote reason --dir "$SDIR" --code doctor-differs --text "$(jq -r .text <<<"$d")" >/dev/null
+  sremote reason --dir "$SDIR" --code doctor-differs --difference <<<"$d" >/dev/null
   echo "qargi: doctor-differs: $1: $(jq -r .text <<<"$d")" >&2
   exit 1
 }

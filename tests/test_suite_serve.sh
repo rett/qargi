@@ -231,7 +231,7 @@ queued() { ask "$H"; jq -e '.state == "queued" and .queue.place == 1 and (.queue
 wait_until queued 30 && ok "a run waits its turn in the queue, and ask says its place and behind what" || no "queued: $(out)"
 { [ -d "$(d_of "$H")/lock" ] && [ ! -e "$(d_of "$H")/checkout" ] && [ -z "$(wts)" ]; } && ok "while it waits it has no checkout and names none" || no "a checkout while it waits: $(wts) $(cat "$(d_of "$H")/checkout")"
 echo "ok: updated" > "$CTL/tool"; let_slot; until_state "$H" gone
-{ [ "$(a .reason.code)" = doctor-differs ] && a .reason.text | grep -q 'updated' && [ "$(runs)" = 0 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && [ "$(wc -l < "$SB/history/app.jsonl")" = "$n" ]; } \
+{ jq -e '.reason | .code == "doctor-differs" and .what == "lines" and .asked == null and .found == "ok: updated" and (.text | contains("updated"))' "$T/o" >/dev/null && [ "$(runs)" = 0 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && [ "$(wc -l < "$SB/history/app.jsonl")" = "$n" ]; } \
   && ok "a tool that changed while the run waited ends it before the suite" || no "second doctor: $(out)"
 reset; hold_slot; full '.queue_wait = 0'; send "$T/bundle"; until_state "$H" gone
 { [ "$(a .reason.code)" = suite-queue-busy ] && [ "$(runs)" = 0 ]; } && ok "queue_wait bounds the wait, and the reason is the code of the refusal" || no "queue_wait: $(out)"

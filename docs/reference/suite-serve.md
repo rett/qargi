@@ -56,7 +56,7 @@ Each answer is one JSON object with `"qargi-suite": 1` and `answer`:
   - `none`: nothing is known of the commit;
   - `queued` or `running`, with `queue`: `place` (0 for the run that has the slot), `behind`, `seconds`, `expected_seconds` and `expected_approximate`, or `null` while the run is prepared;
   - `done`, with `document` (its exact text) and `signature`;
-  - `gone`: the run ended without a result; `reason` is `{"code", "text"}`, or `null` for a run that was killed.
+  - `gone`: the run ended without a result; `reason` is `{"code", "text"}` (for `doctor-differs` also `what`, `asked` and `found`: which part differs, the asking host's value and this host's), or `null` for a run that was killed.
 - `started`, `running` (there is a run of this commit, whatever `again` says) or `done` (its result is stored here and `again` is not set; `ask` gives it).
 - `refused`, with `code` and `text`; the exit status is 1 and standard error has the refusal [`suite-serve-refused`](refusals.md#suite-serve-refused). Nothing was run.
 

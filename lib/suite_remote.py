@@ -12,7 +12,8 @@ Every subcommand prints one JSON object. The exit status is 0 when the object sa
   clone --repo REPO --dir DIR             the clone of a run, DIR/clone, for the request in DIR/request.new (with DIR/bundle when it has a bundle)
   doctor --repo DIR --answers FILE        the project's doctor command run in the checkout DIR: {"command", "exit", "lines"}; command is null when the project has none
   differs                                 {"asked", "found"} on standard input, two such objects: {"equal": true} or {"equal": false, "what", "asked", "found", "text"}
-  reason --dir DIR [--code C --text T]    writes DIR/reason.json, why a run ended without a result: C and T, else what the messages in DIR/errors say
+  reason --dir DIR [--code C --text T]    writes DIR/reason.json, why a run ended without a result: C and T, else what the messages in DIR/errors say. With --difference
+                                          the answer of `differs` is read on standard input, and its text, `what`, `asked` and `found` are the reason of the code C
   document --dir DIR --key FILE [--log F] the document of a run, from its record on standard input, and its signature: DIR/document and DIR/signature
   record --file FILE --signers FILE       a record that holds a document (its member `remote`): whether it says what the signed text says and the signature verifies
   skips                                   {"report", "reference"} on standard input, two skip reports: whether a pass with the first counts where the second is known
@@ -498,10 +499,13 @@ def reason_of(errors):
     return code, "\n".join(lines[-10:])[-4000:]
 
 
-def write_reason(d, code, text):
+def write_reason(d, code, text, difference=None):
     if code is None:
         code, text = reason_of(read_text(os.path.join(d, "errors"), 64 * REQUEST_MAX) or "")
-    put(os.path.join(d, "reason.json"), (json.dumps({"code": code, "text": text}, sort_keys=True) + "\n").encode())
+    reason = {"code": code, "text": text}
+    if difference is not None:       # both values as they are: the text says `this host`, which is another one for the reader on the asking side
+        reason.update({k: difference[k] for k in ("text", "what", "asked", "found")})
+    put(os.path.join(d, "reason.json"), (json.dumps(reason, sort_keys=True) + "\n").encode())
     return {"ok": True, "code": code}
 
 
@@ -619,7 +623,7 @@ def main(argv):
     cmd("clone", repo=must, dir=must)
     cmd("doctor", repo=must, answers=must)
     cmd("differs")
-    cmd("reason", dir=must, code={}, text={"default": ""})
+    cmd("reason", dir=must, code={}, text={"default": ""}, difference={"action": "store_true"})
     cmd("document", dir=must, key=must, log={"default": ""})
     cmd("record", file=must, signers=must)
     cmd("skips")
@@ -647,7 +651,7 @@ def main(argv):
             given = stdin_json()
             out = doctor_differs(given["asked"], given["found"])
         elif a.cmd == "reason":
-            out = write_reason(a.dir, a.code, a.text)
+            out = write_reason(a.dir, a.code, a.text, stdin_json() if a.difference else None)
         elif a.cmd == "document":
             given = stdin_json()
             out = write_document(a.dir, given["record"], given["doctor"], a.key, a.log)
