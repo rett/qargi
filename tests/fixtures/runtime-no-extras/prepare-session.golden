@@ -43,10 +43,12 @@ exit 0
   "in_session_runtime": "claude-code",
   "lead": null,
   "lifecycle": 1,
+  "model": "haiku",
   "profile": "worker-fast",
   "project": "nxsession",
   "repo": "REPO",
   "run": "RUN",
+  "runtime": "claude-code",
   "slug": "nxa",
   "tmpdir": "TMP"
 }
@@ -97,6 +99,7 @@ exit 0
   "project": "nxsession",
   "repo": "REPO",
   "run": "RUN",
+  "runtime": "claude-code",
   "slug": "nxb",
   "tmpdir": "TMP"
 }

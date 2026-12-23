@@ -2111,11 +2111,12 @@ case $verb in
       fi
       if [ -n "$SELECTOR" ]; then MEMBER=$(jq -r '.member // ""' <<<"$PRES"); MODEL=$OVMODEL; EFFORT=$OVEFFORT; fi
     fi
-    # what a project with extra runtimes records of the run's runtime, for the views (local list, review check): the runtime, the model asked for and whether the runtime's
-    # model override is verified (a display field: no verb decides by it, and no runtime reports the model that answered)
-    RTREC='' MCONF=false
+    # what the registry line records of every run besides its profile: the runtime (R, none when no runtime is known) and the model asked for (MODEL, none when nothing asked
+    # for one), for the review history. A project with extra runtimes also records whether the runtime's model override is verified (MCONF, a display field: no runtime
+    # reports the model that answered): its presence tells the views and the drift check that the project had extra runtimes at prepare (reg_extras)
+    MCONF=''
     if [ -n "$HASX" ]; then
-      RTREC=$R
+      MCONF=false
       ov=$(pymod provider effective "$R" local per_dispatch_model_override --project "$CPJ" </dev/null 2>/dev/null) || ov=no
       case $ov in yes|partial) MCONF=true;; esac
     fi
@@ -2309,14 +2310,16 @@ WRAP
       [ "$irc" != 3 ] || refuse prepare-tmp-replaced path="$TMPD"   # lc init said what it found there
       die "cannot initialize prepared authority"
     fi
-    REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
+    REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
       --arg mode "$CMODE" --arg selected "$R" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
        + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
        + (if $med == "" then {} else {medium:$med, medium_content:$medh} end)
        + (if $request == null then {} else {command_request:1} end)
-       + (if $rt == "" then {} else {runtime:$rt, model_confirmed:($mc == "true")} + (if $md == "" or $md == "-" then {} else {model:$md} end) end)
+       + (if $selected == "" then {} else {runtime:$selected} end)
+       + (if $mc == "" then {} else {model_confirmed:($mc == "true")} end)
+       + (if $md == "" or $md == "-" then {} else {model:$md} end)
        + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)') || fail "could not build the registration for $RUN"
     ( umask 077
       lock_open9 "$DA_STATE/local-runs.jsonl.lock" && prepare_registry_wait -x && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
@@ -3206,15 +3209,14 @@ $vout}"
     fi
     gl=$(gone_runs "$scr") || fail "could not read the runs of the lead's registry"
     gone=(); [ -z "$gl" ] || mapfile -t gone < <(printf '%s\n' "$gl")
-    # a RUNTIME column and a model note, for the runs of a project that has extra runtimes (models.extra_runtimes.local): the lead's registry line names the runtime of each run
-    # prepared since (and the model asked for, with whether the runtime's override is verified: never "confirmed", since no runtime reports the model that answered); a run
-    # prepared before shows "-". Nothing is added while no listed run belongs to such a project, so a project without extras sees the list it always saw.
+    # a RUNTIME column and a model note, for the runs of a project that has extra runtimes (models.extra_runtimes.local): for each run prepared since (reg_extras) the runtime
+    # the lead's registry line names (and the model asked for, with whether the runtime's override is verified: never "confirmed", since no runtime reports the model that
+    # answered); a run prepared before shows "-". Nothing is added while no listed run belongs to such a project, so a project without extras sees the list it always saw.
     showrt='' pj=''
     declare -A PJX=()   # project -> 1 when it is a valid name whose stored file lists extra local runtimes, else 0: asked once for each project
     for d in ${runs[@]+"${runs[@]}"} ${gone[@]+"${gone[@]}"}; do
       [ -n "$d" ] || continue
-      reg_val rtv "$d" runtime
-      if [ -n "$rtv" ]; then showrt=1; break; fi
+      if reg_extras "$d"; then showrt=1; break; fi
       reg_val pj "$d" project
       [ -n "$pj" ] || continue
       if [ -z "${PJX[$pj]+x}" ]; then
@@ -3223,9 +3225,10 @@ $vout}"
       fi
       if [ "${PJX[$pj]}" = 1 ]; then showrt=1; break; fi
     done
-    rt_cell_v() { local -n _rc=$1; local _r; _rc=''; [ -n "$showrt" ] || return 0; reg_val _r "$2" runtime; plain_v _r "${_r:--}"; printf -v _rc '%-12s ' "$_r"; }   # RUN -> the cell, or nothing
-    rt_note_v() { # VAR RUN -> "  model=M (requested, ...)" for a line that records the model, else nothing
+    rt_cell_v() { local -n _rc=$1; local _r=''; _rc=''; [ -n "$showrt" ] || return 0; ! reg_extras "$2" || reg_val _r "$2" runtime; plain_v _r "${_r:--}"; printf -v _rc '%-12s ' "$_r"; }   # RUN -> the cell, or nothing
+    rt_note_v() { # VAR RUN -> "  model=M (requested, ...)" for a run of a project with extra runtimes that asked for a model, else nothing
       local -n _rn=$1; local _m _t; _rn=''
+      reg_extras "$2" || return 0
       reg_val _m "$2" model; [ -n "$_m" ] || return 0
       if reg_is "$2" '.model_confirmed'; then printf -v _t '  model=%s (requested at prepare, override verified)' "$_m"; else printf -v _t '  model=%s (requested at prepare, not confirmed)' "$_m"; fi
       plain_v _t "$_t"; _rn=$_t
@@ -3270,7 +3273,7 @@ $vout}"
       plain_v ab "$ab"; plain_v sl "${sl:--}"; plain_v dd "$d"
       stv=${RST[$d]:-unknown}
       if [ -n "$JSON" ]; then
-        reg_val rtj "$d" runtime; plain_v rtj "$rtj"; reg_val rpj "$d" repo; plain_v rpj "$rpj"
+        rtj=''; ! reg_extras "$d" || reg_val rtj "$d" runtime; plain_v rtj "$rtj"; reg_val rpj "$d" repo; plain_v rpj "$rpj"
         list_row "$dd" "$ab" "$sl" "$ages" "$ap" "$mg" "$rtj" "$stv" "${RLW[$d]:-0}" "$rpj" 0 ''
         continue
       fi
@@ -3296,7 +3299,7 @@ $vout}"
       plain_v ab "$ab"; plain_v sl "${sl:--}"
       if [ -n "$JSON" ]; then
         plain_v ab "${ab:-?}"; plain_v dd "$d"; plain_v sv "$sv"
-        reg_val rtj "$d" runtime; plain_v rtj "$rtj"; reg_val rpj "$d" repo; plain_v rpj "$rpj"
+        rtj=''; ! reg_extras "$d" || reg_val rtj "$d" runtime; plain_v rtj "$rtj"; reg_val rpj "$d" repo; plain_v rpj "$rpj"
         list_row "$dd" "$ab" "$sl" "$ages" "$ap" "$mg" "$rtj" unknown 0 "$rpj" 1 "$sv"   # no directory, so no record of a runner: unknown
         continue
       fi
@@ -3330,9 +3333,9 @@ $vout}"
       ! reg_is "$RUN" '.command_request == 1' || echo "qargi: prepared command runtime is unavailable; re-prepare with qargi local prepare before running" >&2
       exit "$rrc"
     }
-    # the runtime of the run: the one the registry line names (a project with extra runtimes), else the project's own as ever. The run starts on it or is refused as
+    # the runtime of the run: the one the registry line names when the project had extra runtimes at prepare (reg_extras), else the project's own as ever. The run starts on it or is refused as
     # drift when it is no longer enabled or usable, or what it was prepared against changed (the request is checked again here, with the runtime that was in it)
-    reg_val RRT "$RUN" runtime   # in the verb's shell: a read that fails ends the verb, never starts the run on the project's own runtime
+    RRT=''; ! reg_extras "$RUN" || reg_val RRT "$RUN" runtime   # in the verb's shell: a read that fails ends the verb, never starts the run on the project's own runtime
     if [ -n "$RRT" ]; then
       RPROV=$RRT
       drc=0; dout=$(python3 -I "$(dirname "$0")/local_run.py" "$(realpath -- "$RUN")" --project "$RPJ" --runtime "$RPROV" --class "$RCLASS" --drift-check) || drc=$?
