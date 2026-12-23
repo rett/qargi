@@ -1,0 +1,22 @@
+{
+ "purpose": "Release notes longer than the forge allows no longer fail the publishing of a release: the release workflow and release publish shorten them by one rule and link the full changelog",
+ "started": "2026-12-23T22:20:53Z",
+ "goal": "Release notes longer than the forge allows no longer fail the publishing of a release: the release workflow and release publish shorten them by one rule and link the full changelog",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-23T22:20:53Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-23T22:20:53Z",
+ "finished_at": null,
+ "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-23T22:20:53Z",
+ "feature": "release-notes-limit",
+ "project": "qargi"
+}
