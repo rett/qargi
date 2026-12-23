@@ -12,8 +12,9 @@
 # $DA_STATE/suite-remote/PROJECT/COMMIT/ is the directory of a commit:
 #   lock/         the pid lock of the run (pid_lock, gitflow.sh); its holder is the run that is alive
 #   request.json  the request, while the run goes on and after a run that ended without a result
-#   clone/ bundle what the run is made in and of, gone when it ends; checkout holds the path of the checkout it has now (one at a time: each doctor run and the suite has
-#                 its own), which the next run removes when this one was killed
+#   clone/ bundle what the run is made in and of, gone when it ends
+#   checkout      the paths of the checkouts of the run, one to a line: each run of the doctor and the suite has one of its own. The next run removes what a killed run left. A
+#                 checkout that could not be removed (a program of the project left what this user may not remove) stays named here after the run too
 #   output errors what the run printed, kept after a run that ended without a result (the output of the suite itself is in suite-logs/PROJECT.remote-COMMIT.log)
 #   reason.json   why a run ended without a result; a run that was killed leaves none
 #   document signature   the result, a pass or a fail, and the signature over its bytes (namespace qargi-suite-run/1). A new run removes them when it starts
@@ -102,10 +103,20 @@ serve_run() {
 }
 # serve_clear -> the directory without what a run leaves: the stored document, so that no older result stands once a new run was asked for, and the remains of a run that was killed
 serve_clear() {
-  local w=''
-  { read -r w < "$SDIR/checkout"; } 2>/dev/null
-  case ${w#"$DA_STATE"/release-wt.} in "$w"|''|*[!A-Za-z0-9]*) ;; *) rm -rf -- "$w";; esac
-  rm -rf -- "${SDIR:?}/document" "$SDIR/signature" "$SDIR/request.json" "$SDIR/request.new" "$SDIR/reason.json" "$SDIR/output" "$SDIR/errors" "$SDIR/clone" "$SDIR/bundle" "$SDIR/checkout"
+  serve_drop || true   # what cannot be removed costs room and no result: it stays named, and the run is made
+  rm -rf -- "${SDIR:?}/document" "$SDIR/signature" "$SDIR/request.json" "$SDIR/request.new" "$SDIR/reason.json" "$SDIR/output" "$SDIR/errors" "$SDIR/clone" "$SDIR/bundle"
+}
+# serve_drop -> every checkout that SDIR/checkout names is removed, and its line with it; status 1 when one could not be: its line stays, for the reader and for the next run
+serve_drop() {
+  local w left=''
+  [ -f "$SDIR/checkout" ] || return 0
+  while read -r w; do
+    case ${w#"$DA_STATE"/release-wt.} in "$w"|''|*[!A-Za-z0-9]*) continue;; esac   # no name that serve_checkout wrote
+    rm_checkout "$w" || left+=$w$'\n'
+  done < "$SDIR/checkout"
+  if [ -z "$left" ]; then rm -f -- "$SDIR/checkout"; return; fi
+  { printf '%s' "$left" > "$SDIR/checkout.new" && mv -f "$SDIR/checkout.new" "$SDIR/checkout"; } || true
+  return 1
 }
 # serve_start -> the run in a session of its own: it outlives the ssh connection, has none of its descriptors and none of the variables that ssh set. The lock goes over to it
 # before this process ends, so there is no moment without a holder. setsid -f and no `&`: a background job of a shell starts with SIGINT ignored, and so would the suite
@@ -155,15 +166,16 @@ serve_exit() {
   fi
   INTENT_LOCK=''
   on_exit
-  rm -rf -- "${SDIR:?}/clone" "$SDIR/bundle" "$SDIR/checkout"
+  serve_drop || true
+  rm -rf -- "${SDIR:?}/clone" "$SDIR/bundle"
   [ ! -f "$SDIR/document" ] || rm -f -- "$SDIR/request.json" "$SDIR/output" "$SDIR/errors"
   INTENT_LOCK=$lock; intent_unlock   # last: whoever sees no holder sees the end of the run
 }
 # serve_checkout -> WT: a new checkout of the commit. Its path is in SDIR/checkout before anything is made there, so that the run after a killed one finds it whenever the kill
-# came. The one before it is gone (cleanup) when this is called
+# came. The one before it is gone (cleanup) when this is called, unless it could not be removed: then its line is still there
 serve_checkout() {
   local w
-  { w=$(mktemp -u "$DA_STATE/release-wt.XXXXXX") && printf '%s\n' "$w" > "$SDIR/checkout"; } || fail "the path of the checkout could not be kept in $SDIR"
+  { w=$(mktemp -u "$DA_STATE/release-wt.XXXXXX") && printf '%s\n' "$w" >> "$SDIR/checkout"; } || fail "the path of the checkout could not be kept in $SDIR"
   worktree "$COMMIT" "$w"
 }
 # serve_doctor WHEN -> the project's doctor command in a checkout of its own, removed again: what a doctor leaves behind (a build directory, bytecode) is no part of the commit, and a

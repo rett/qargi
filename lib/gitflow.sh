@@ -395,7 +395,16 @@ changelog_check() {
 
 WT=''
 cleanup() {
-  [ -z "$WT" ] || { if [ "$WT" = "${BUMPWT:-}" ]; then bump_cleanup; else g worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$WT"; WT=''; fi; }
+  [ -z "$WT" ] || { if [ "$WT" = "${BUMPWT:-}" ]; then bump_cleanup; else g worktree remove --force "$WT" >/dev/null 2>&1 || true; rm_checkout "$WT" || true; WT=''; fi; }
+}
+# rm_checkout DIR -> DIR, a temporary checkout, is gone, also when a program that ran in it left directories nobody may write to (rm -rf stops at those); status 1, with a
+# warning that names it, when it could not be removed
+rm_checkout() {
+  rm -rf -- "$1" 2>/dev/null && return 0
+  find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null
+  rm -rf -- "$1" 2>/dev/null && return 0
+  echo "qargi: warning: the temporary checkout $1 could not be removed (what ran in it left something this user may not remove): remove it by hand" >&2
+  return 1
 }
 # bump_worktree COMMIT -> WT: a detached temporary worktree there, made with git directly, not through g: the one declared exception of a dry run (QARGI_DRY=1),
 # for the verb whose plan already builds its commit in a worktree (release start). It is the only such caller. BUMPWT names the worktree before git is asked to

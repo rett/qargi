@@ -242,6 +242,21 @@ git -C "$A" add -A; git -C "$A" commit -q -m leaves; L=$(git -C "$A" rev-parse H
 reset; request "$L"; bundled refs/heads/feature/leaves --tags refs/remotes/origin/develop "^$D0"; send "$T/bundle"; until_state "$L" "done"
 { [ "$(runs)" = 1 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && a .document | jq -e '.result == "fail" and .failing_tests == ["FAIL: test_needs_helper"] and .doctor.lines == ["ok: tool 1.0"]' >/dev/null; } \
   && ok "the suite and each run of the doctor start in a clean checkout: what a doctor leaves makes no pass" || no "left by the doctor: $(out)"
+# directories that nobody may write to, left by the doctor and by the suite: the checkouts go all the same, and one that cannot be removed is named
+git -C "$A" checkout -q -b feature/shut "$D0"; lock='mkdir shut; touch shut/in; chmod a-w shut'
+printf '%s\necho "ok: tool 1.0"; echo doctor >> %s\n' "$lock" "$CTL/doctors" > "$A/doctor.sh"; printf '%s\necho run >> %s\n' "$lock" "$CTL/runs" > "$A/suite.sh"
+git -C "$A" commit -qam shut; L=$(git -C "$A" rev-parse HEAD); wts() { find "$SB" -maxdepth 1 -name 'release-wt.*' | LC_ALL=C sort; }
+shut() { request "$L" "$@"; bundled refs/heads/feature/shut --tags refs/remotes/origin/develop "^$D0"; wire "$T/bundle" | PATH=$T/keepbin:$PATH "$DA" suite serve >"$T/o" 2>"$T/e"; until_state "$L" "done"; }
+reset; shut
+{ [ "$(runs)" = 1 ] && [ -z "$(wts)" ] && [ ! -e "$(d_of "$L")/checkout" ]; } && ok "read-only directories in a checkout do not keep it" || no "read-only: $(wts) $(out)"
+if [ "$(id -u)" != 0 ]; then
+  # a stand-in chmod: the tool cannot open the directories, as when another user owns them
+  mkdir "$T/keepbin"; printf '#!/bin/sh\n[ "$1" != u+rwx ] || exit 1\nexec %s "$@"\n' "$(command -v chmod)" > "$T/keepbin/chmod"; chmod +x "$T/keepbin/chmod"
+  shut '.again = true'; n=$(wts | wc -l)
+  { [ "$(runs)" = 2 ] && [ "$n" = 3 ] && [ "$(LC_ALL=C sort "$(d_of "$L")/checkout")" = "$(wts)" ]; } && ok "a checkout that cannot be removed is named in the directory of the commit, and the result stands" || no "kept: $n $(cat "$(d_of "$L")/checkout") $(out)"
+  rm -r "$T/keepbin"; shut '.again = true'
+  { [ "$(runs)" = 3 ] && [ -z "$(wts)" ] && [ ! -e "$(d_of "$L")/checkout" ]; } && ok "the next run of the commit removes it" || no "kept after: $(wts)"
+else echo "skip a checkout that cannot be removed: root removes everything"; fi
 # killed while the doctor runs: its checkout is one that the next run removes
 reset; touch "$CTL/doctor-hold"; full; send "$T/bundle"; wait_until '[ -s "$CTL/doctors" ]' 30; read -r p _ < "$(d_of "$H")/lock/pid"; kill -KILL -- "-$p"; until_state "$H" gone
 n=$(find "$SB" -maxdepth 1 -name 'release-wt.*' | wc -l); rm "$CTL/doctor-hold"; full; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
