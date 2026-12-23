@@ -42,7 +42,7 @@ The newest run decides: a result that is not newer than the last run known here 
 
 A refusal records nothing, and the result stays there: the same command judges it again, and `--again` asks for a new run. A fail is recorded without the signature and the comparisons once it is of the commit asked for, since it lets nothing pass. A document of either result whose gates, parts of `verify.environment`, `mode` or `run` do not have the form that a run gives them is refused with `remote-verdict-invalid`, so nothing another host wrote reaches the terminal unchecked.
 
-The record of the branch is then the document with a member `remote`: `principal`, `document` (the exact text that was signed), `signature` and `reference` (`sha`, `at`, `lines` and `lacking` of the list it was compared with). `feature status` names the host. `feature finish` compares the record with the signed text member for member and verifies the signature again, before its plan and once more on the merge it built, also when it completes a finish that was cut off: an edited record, or one whose key the owner took back, is refused with `finish-remote-unproven`. Its plan says where the run was made and gives no proof line, so CI runs the whole suite of the merge. Develop gets no record and no new list from such a finish, so `release start` refuses until `qargi release verify VERSION` has run here.
+The record of the branch is then the document with a member `remote`: `principal`, `document` (the exact text that was signed), `signature` and `reference` (`sha`, `at`, `lines` and `lacking` of the list it was compared with). `feature status` names the host. `feature finish` compares the record with the signed text member for member and verifies the signature again, before its plan and once more on the merge it built, also when it completes a finish that was cut off: an edited record, or one whose key the owner took back, is refused with `finish-remote-unproven`. Its plan says where the run was made and gives no proof line, so CI runs the whole suite of the merge. Develop gets no record and no new list from such a finish, so `release start` refuses until a whole-suite run of this host has passed at the head of develop (`qargi release verify VERSION`, or the finish of a later feature whose run was made here).
 
 The [history](history.md) of this host gets an entry with `host` for each result it took.
 
@@ -58,7 +58,7 @@ What bounds it:
 
 - The plan of `feature finish` names the key that signed the pass, and the finish still needs the owner's words.
 - The finish gives no proof line, so CI runs the whole suite of the merge.
-- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until `qargi release verify VERSION` has run here.
+- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until a whole-suite run of this host has passed at the head of develop (`qargi release verify VERSION`, or the finish of a later feature whose run was made here).
 - Removing the line (`qargi marshal signers remove --suite`) ends what its passes count for: `feature finish` verifies the signature again.
 
 ## What the host needs
