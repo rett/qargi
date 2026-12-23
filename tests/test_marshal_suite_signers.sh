@@ -36,6 +36,15 @@ XE add --line "$RUN"; rc=$?
 XE add --suite; rc=$?
 [ $rc = 2 ] && grep -qF 'PRINCIPAL namespaces="qargi-suite-run/1" ssh-ed25519 KEY' "$T/e" && ok "add --suite without --line says which line it takes" || no "no --line (rc=$rc): $(out)"
 
+# ---- one approved line is one signer: a second line behind a character that some readers take for a line end is refused in both files, before a plan
+ssh-keygen -q -t ed25519 -N '' -C k2 "-f$T/k2" && K2=$(cut -d' ' -f1,2 "$T/k2.pub") || no "setup: no second key"
+bad=''
+for c in $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xc2\x85' "'"; do   # U+2028, U+2029, U+0085 as bytes: \\u depends on the locale
+  XE add --suite --line "$RUN note${c}evil namespaces=\"qargi-suite-run/1\" $K2"; rc=$?; { [ $rc = 2 ] && [ -z "$(tokof)" ] && grep -q 'the comment after the key of hostb' "$T/e"; } || bad="$bad suite:$(printf %q "$c"):$rc"
+  XE add --line "$REC note${c}evil namespaces=\"qargi-marshal\" $K2"; rc=$?; { [ $rc = 2 ] && [ -z "$(tokof)" ] && grep -q 'the comment after the key of hostb' "$T/e"; } || bad="$bad records:$(printf %q "$c"):$rc"
+done
+[ -z "$bad" ] && [ ! -e "$RUNS" ] && [ ! -e "$RECS" ] && ok "add: a comment that hides a second line, or holds a single quote, is refused for both files with no token" || no "hidden second line:$bad"
+
 # ---- the plan, the token and the words
 XE add --suite --line "$RUN"; rc=$?; tk=$(tokof)
 [ $rc = 0 ] && [ -n "$tk" ] && [ ! -e "$RUNS" ] && grep -qF "would trust the signer hostb for the whole-suite runs of app" "$T/o" && grep -qF "($RUNS)" "$T/o" && grep -qF "qargi marshal signers add --suite --project app" "$T/o" \

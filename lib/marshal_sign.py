@@ -25,7 +25,8 @@ list (never a shell), with a timeout, in a scratch directory of mode 0700. The p
                                that has it is refused (marshal-key-old), never written with
   signers_add(file, line, ns) / signers_remove(file, principal, ns) / signers_list(file, ns)   atomic edits of the allowed signers
                                file; only the lines of namespace `ns` (default qargi-marshal) are ours, every other line is kept as written
-  signer_re(ns)                the pattern of one allowed signers line of `ns` (SignError for a malformed namespace)
+                               a line is what stands between two line feeds, as OpenSSH reads the file, and a line to add is one line of printable ASCII
+  signer_re(ns)                the pattern of one allowed signers line of `ns` in the file (SignError for a malformed namespace)
   record_ident(record, parent) -> (rev, record_sha256, parent) or None   what a signature covers of a record: two commits with the same
                                identity carry the same signed record, whatever their own oids (committer dates, formatting) are
   hw_load(file) / hw_record(file, name, rev, oid) / hw_check(marks, name, rev, oid, is_ancestor, same) / hw_drop(file, name)
@@ -63,6 +64,7 @@ B64_RE = re.compile(r'[A-Za-z0-9+/]+={0,2}')
 BEGIN = '-----BEGIN SSH SIGNATURE-----'
 END = '-----END SSH SIGNATURE-----'
 _SIGNER_RES = {}
+COMMENT_RE = re.compile(r"(?: [ -&(-~]*)?")   # what may follow the key in a line to add: printable ASCII without the single quote, which would end the word in the printed command
 
 
 class SignError(Exception):
@@ -84,13 +86,14 @@ def max_payload(ns):
 
 
 def signer_re(ns=NS):
-    """The pattern of one allowed signers line of namespace `ns`: `PRINCIPAL namespaces="NS" ssh-ed25519 KEY [COMMENT]`. A
-    malformed namespace raises SignError: it never becomes part of a pattern."""
+    """The pattern of one allowed signers line of namespace `ns` as it stands in a file: `PRINCIPAL namespaces="NS" ssh-ed25519 KEY [COMMENT]`.
+    OpenSSH trusts such a line whatever its comment holds, so any comment matches, and the line can be listed and removed; signers_add takes
+    fewer (COMMENT_RE). A malformed namespace raises SignError: it never becomes part of a pattern."""
     if not _ns_ok(ns):
         raise SignError('%r is not a namespace' % (ns,))
     r = _SIGNER_RES.get(ns)
     if r is None:
-        r = _SIGNER_RES[ns] = re.compile(r'(?P<p>%s) namespaces="%s" (?P<t>ssh-ed25519) (?P<k>[A-Za-z0-9+/]+={0,2})(?: [^\x00-\x1f\x7f]*)?'
+        r = _SIGNER_RES[ns] = re.compile(r'(?P<p>%s) namespaces="%s" (?P<t>ssh-ed25519) (?P<k>[A-Za-z0-9+/]+={0,2})(?:[ \r][^\n]*)?'
                                          % (PRINCIPAL_RE.pattern, re.escape(ns)))
     return r
 
@@ -520,14 +523,16 @@ def keygen(keyfile, principal):
 
 
 def _signer_lines(path):
-    """(lines of the file, kept as written) or [] when there is no file."""
+    """(lines of the file, kept as written) or [] when there is no file. Only a line feed ends a line, as for OpenSSH: str.splitlines() also
+    splits at other characters (U+2028, say), and what stands behind one in a comment would become a line, and a trusted key, at the next write."""
     try:
         data = _read_regular(path)
     except SignError as e:
         if not os.path.lexists(path):
             return []
         raise e
-    return data.decode('utf-8', 'replace').splitlines()
+    lines = data.decode('utf-8', 'replace').split('\n')
+    return lines if lines[-1] else lines[:-1]
 
 
 def _principal_of(line, ns=NS):
@@ -548,13 +553,15 @@ def signers_list(path, ns=NS):
 
 def signers_add(path, line, ns=NS):
     """Add one signers line of namespace `ns` (`PRINCIPAL namespaces="qargi-marshal" ssh-ed25519 KEY` by default). A principal that
-    is already listed for `ns` is an error: remove it first (a key is replaced, never silently). Atomic."""
-    rx = signer_re(ns)
-    if not isinstance(line, str) or not rx.fullmatch(line.strip()):
+    is already listed for `ns` is an error: remove it first (a key is replaced, never silently). The line is taken as given: one line of
+    printable ASCII, so that what the owner approved is one signer and nothing in it is hidden. Atomic."""
+    m = signer_re(ns).fullmatch(line) if isinstance(line, str) else None
+    if not m:
         raise SignError('not a signers line: PRINCIPAL namespaces="%s" ssh-ed25519 KEY' % ns)
-    line = line.strip()
+    if not COMMENT_RE.fullmatch(line, m.end('k')):
+        raise SignError('the comment after the key of %s may hold printable ASCII characters only, and no single quote: leave it out' % m.group('p'))
     lines = _signer_lines(path)
-    who = rx.fullmatch(line).group('p')
+    who = m.group('p')
     if any(_principal_of(x, ns) == who for x in lines):
         raise SignError('%s is already listed: remove it first' % who)
     _atomic_write(path, ('\n'.join(lines + [line]) + '\n').encode('utf-8'))

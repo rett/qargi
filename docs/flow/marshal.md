@@ -116,6 +116,7 @@ signers line, `qargi marshal signers add --line ...` trusts a key (on every lead
 repository), and `qargi marshal enable --integrity advisory|strict` chooses how readers treat records that are unsigned or not signed by a
 trusted key (advisory tags them, strict ignores them). Move from advisory to strict with `qargi marshal resign NAME` for each open record.
 Signing cannot stop someone with push access from deleting a ref; it makes forged and altered records visible and attributable to a key.
+`signers add` takes one line for one signer: a comment after the key may hold printable ASCII only and no single quote, so nothing in the line you approve is hidden.
 
 `qargi marshal signers add|remove|list --suite` keeps a second list, `marshal/PROJECT.suite-signers` of the state directory: the keys whose whole-suite runs on another host the owner accepts. Its lines carry the ssh namespace `qargi-suite-run/1` (`PRINCIPAL namespaces="qargi-suite-run/1" ssh-ed25519 KEY`), so a key trusted for the marshal's records is not trusted for a suite run, nor the reverse, until the owner adds a line for it there too. The rules are those of the first list: a plan whose token names the file, the owner's words, an audit line `marshal:signers` (it ends with `--suite`), never in a member run. No verb reads the result of a run on another host yet; the list only records which keys the owner accepts.
 

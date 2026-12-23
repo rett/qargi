@@ -322,6 +322,44 @@ class Signers(Base):
         with open(self.signers) as f:
             self.assertEqual(f.read(), self.line + '\n# kept comment\n')
 
+    # what a comment may not hold when it is added: the characters str.splitlines() splits at, other controls, non-ASCII text and the single quote
+    HIDDEN = ('\u2028', '\u2029', '\x85', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\r', '\n', '\t', '\x00', '\x7f', '\u202e', '\u00e9', "'")
+
+    def test_add_refuses_a_comment_that_can_hide_something(self):
+        for ns in (M.NS, 'qargi-suite-run/1'):
+            f = os.path.join(self.tmp, 'state', 'marshal', ns.replace('/', '-'))
+            k1, k2 = (M.keygen(os.path.join(self.tmp, n + ns.replace('/', '-')), n).split()[-1] for n in ('one', 'two'))
+            line, evil = ('%s namespaces="%s" ssh-ed25519 %s' % (p, ns, k) for p, k in (('hostb', k1), ('evil', k2)))
+            for c in self.HIDDEN:
+                for bad in (line + ' note' + c + evil, line + c + evil, line + ' note' + c, line + c, c + line):
+                    with self.assertRaises(M.SignError, msg=repr((ns, bad))):
+                        M.signers_add(f, bad, ns)
+            self.assertFalse(os.path.exists(f))
+            M.signers_add(f, line + ' the "second" host, room 4', ns)
+            self.assertEqual(M.signers_list(f, ns), [('hostb', 'ssh-ed25519', k1)])
+
+    def test_only_a_line_feed_ends_a_line_of_the_file(self):
+        """A file with such a comment in it (written by hand): the key tool reads one line there, and so do list, add and remove."""
+        ns = 'qargi-suite-run/1'
+        hidden = os.path.join(self.tmp, 'hidden')
+        k2 = M.keygen(hidden, 'evil').split()[-1]
+        k1 = M.signers_list(self.signers)[0][2]
+        for c in self.HIDDEN:
+            if c in '\n\x00':
+                continue
+            f = os.path.join(self.tmp, 'by-hand')
+            first = 'hostb namespaces="%s" ssh-ed25519 %s note%sevil namespaces="%s" ssh-ed25519 %s' % (ns, k1, c, ns, k2)
+            with open(f, 'w', encoding='utf-8', newline='') as fh:
+                fh.write(first + '\n')
+            self.assertEqual([p for p, _, _ in M.signers_list(f, ns)], ['hostb'], repr(c))
+            M.signers_add(f, 'hostc namespaces="%s" ssh-ed25519 %s' % (ns, k1), ns)
+            with open(f, encoding='utf-8', newline='') as fh:
+                self.assertEqual(fh.read().split('\n')[0], first, repr(c))
+            self.assertFalse(M.verify(self.payload, M.sign(self.payload, hidden, ns), f, 'evil', ns)[0], repr(c))
+            self.assertTrue(M.signers_remove(f, 'hostb', ns), repr(c))
+            with open(f, encoding='utf-8') as fh:
+                self.assertNotIn(k2, fh.read(), repr(c))
+
     def test_symlinked_signers_file_is_refused(self):
         link = os.path.join(self.tmp, 'link.signers')
         os.symlink(self.signers, link)
