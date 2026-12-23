@@ -631,6 +631,12 @@ done <<'LATE'
 0|skipping|rejected
 0|unheard-of|rejected
 LATE
+for late in 'FAILURE failing' 'IN_PROGRESS pending'; do
+  echo "0 SUCCESS ${late% *}" > "$T/pr.combined"
+  out=$(REL finish 0.6.2 --hotfix --plan "$t" --approved "push it" 2>&1); rc=$?; rm "$T/pr.combined"
+  [ $rc = 1 ] && finish_refusal release-pr-checks "phase=resume checks=${late#* }" && [ "$(state hotfix-0.6.2)" = signed ] && [ "$(rev "$O" refs/tags/0.6.2)" = none ] \
+    && ok "the signed push refuses a check that gh leaves out for another of its name (${late% *})" || no "outside resume, hidden $late: rc=$rc $out"
+done
 out=$(REL finish 0.6.2 --hotfix --plan "$t" --approved "push it" 2>&1); rc=$?
 unset PR_TEST_RUN PR_TEST_CHECKS
 [ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.2^{commit}")" = "$(rev "$R" master)" ] && grep -qF "($why); ignored on the words recorded at the preparation: $words" <<<"$out" \

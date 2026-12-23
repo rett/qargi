@@ -280,7 +280,7 @@ refusal changes nothing.
    | State of the checks | What it means | With words and the local pass |
    |---|---|---|
    | `failing`, `pending` | a check failed or has not ended | refused |
-   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, a check was skipped although the released commit has no workflow, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
+   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, a check was skipped although the released commit has no workflow, the combined state of such a commit does not cover its checks, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
    | `nochecks` | none is reported, and the released commit has a file `.github/workflows/*.yml` or `*.yaml` | refused |
    | `nopr` | there is no pull request; `release push` opens one | refused |
    | `nogh`, `noauth` | gh is missing or not signed in | goes on |
@@ -293,6 +293,13 @@ refusal changes nothing.
    state `failing`, one that has not ended `pending`, and a skipped, neutral or unknown one `rejected`. They refuse whatever words are given, also
    while the other service is down. When the released commit has a workflow file, the state is never `outside`: that workflow has
    to prove the release, and checks of another service that passed do not replace it.
+
+   `gh pr checks` lists one check for each name, the one that started last, so it can leave out a failed or running check
+   of another app. For `outside` finish therefore also reads GitHub's combined state of the released commit, which
+   counts every check, and requires that each one passed. A failed one there makes the state `failing`, one that has not ended `pending` and any
+   other result `rejected`. When that lookup fails, the state is `unreadable`, or `rejected` when its output shows
+   a state that is no pass. One limit stays: when one app reports a check of the same name again for the commit, GitHub
+   counts only its newest run, as for a check that was run again.
 
    The words count only for the state they were given for. The plan token binds that state with its reason, and the
    record of a prepared finish keeps it. Words given for one state or reason, or while the checks passed, do

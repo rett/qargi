@@ -1813,12 +1813,26 @@ github_checks() {
   fi
 }
 # github_outside ROWS: green checks of a head without a workflow file, so they come from another service or an app and no run of this commit can prove them.
-# No workflow says which of them are required, so each one must have passed. A decoder that fails is no pass either.
+# No workflow says which of them are required, so each one must have passed. A decoder that fails is no pass either. ROWS has one check of each name only, so
+# GitHub's combined state of exactly this commit, which counts every check, decides. Its failed lookup is unreadable, like any other.
 github_outside() {
-  local why
-  if why=$(python3 -I "$PR_TOOL" outside <<<"$1"); then
-    PRC_STATE=outside PRC_WHY="every reported check passed, and no workflow under .github/workflows/ at the released head can prove them"
-  else PRC_STATE=rejected PRC_WHY=${why:-the check list could not be decoded again}; fi
+  local result answer rc=0 name=${PR_REPO#github.com/}
+  # shellcheck disable=SC2016  # the $ names are variables of the query
+  local query='query($owner:String!,$name:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$oid){... on Commit{oid statusCheckRollup{state
+    contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}'
+  if ! result=$(python3 -I "$PR_TOOL" outside <<<"$1"); then
+    PRC_STATE=rejected PRC_WHY=${result:-the check list could not be decoded again}
+    return 0
+  fi
+  answer=$(ghq api --hostname github.com graphql -f query="$query" -f owner="${name%%/*}" -f name="${name#*/}" -f oid="$h" </dev/null 2>/dev/null) || rc=$?
+  if result=$(python3 -I "$PR_TOOL" combined "$rc" "$h" "$PRC_PASS" <<<"$answer"); then
+    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND PRC_WHY <<<"$result"
+    case $PRC_STATE in
+      outside) PRC_WHY="every reported check passed, and no workflow under .github/workflows/ at the released head can prove them";;
+      unreadable) PRC_ERROR=$PRC_WHY;;
+    esac
+  elif [ "$?" = 1 ]; then PRC_STATE=rejected PRC_WHY="the combined state of the commit proves no pass${result:+: $result}"
+  else PRC_STATE=unreadable PRC_ERROR="combined state decoder failed" PRC_WHY=$PRC_ERROR; fi
 }
 # No checks reported: nothing to read (noci) only when the released commit, not the work
 # tree, has no workflow file that GitHub would run. A commit that cannot be read is nochecks.
@@ -1886,8 +1900,8 @@ pr_checks_print() {
     rejected) echo "warning: $PRC_WHY (rejected$([ -z "$PRC_RUN" ] || echo "; what a workflow needs: $PR_DOC"))";;
     unsupported) echo "warning: no pull request adapter for this repository";;
     pass) echo "pull request checks of $BR: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
-    failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed";;
-    pending) echo "pull request checks of $BR: $PRC_PEND pending, $PRC_PASS passed";;
+    failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed${PRC_WHY:+ ($PRC_WHY)}";;
+    pending) echo "pull request checks of $BR: $PRC_PEND pending, $PRC_PASS passed${PRC_WHY:+ ($PRC_WHY)}";;
     nopr) echo "warning: no pull request for $BR, so no CI ran on it (qargi release push $VER${HOTFIX:+ --hotfix})";;
     nochecks) echo "warning: the pull request of $BR reports no checks, though its head has a workflow under .github/workflows/";;
     noci) echo "warning: the pull request of $BR reports no checks, and its head has no workflow under .github/workflows/, so there are none to read";;

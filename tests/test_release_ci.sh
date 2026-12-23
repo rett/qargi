@@ -473,6 +473,27 @@ pending|8|pending
 skipping|0|rejected
 unheard-of|0|rejected
 OUTSIDE
+# Two apps report a check with one name. gh lists only the one that started last, which passed, and the combined state of the commit counts both.
+setchecks 0 "$outside"
+while IFS='|' read -r result code state; do
+  echo "$code SUCCESS $result" > "$T/pr.combined"
+  out=$($REL finish 0.2.0 --ignore-checks "green outside" 2>&1); rc=$?
+  [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=$state" && [ -z "$(tok <<<"$out")" ] && grep -q "does not cover this.*Reason: .*combined state of the commit" <<<"$out" && ! grep -q "every reported check" <<<"$out" \
+    && ok "a check that gh leaves out for another of its name refuses with words ($result, exit $code)" || no "hidden $result $code: rc=$rc $out"
+  rm "$T/pr.combined"; t=$($REL finish 0.2.0 --ignore-checks "green outside" | tok); echo "$code SUCCESS $result" > "$T/pr.combined.next"
+  out=$($REL finish 0.2.0 --ignore-checks "green outside" --plan "$t" --approved go 2>&1); rc=$?
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=$state" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "and at the apply ($result, exit $code)" || no "hidden apply $result $code: rc=$rc $out"
+done <<'HIDDEN'
+FAILURE|0|failing
+IN_PROGRESS|0|pending
+SKIPPED|0|rejected
+FAILURE|1|rejected
+HIDDEN
+echo "0 SUCCESS" > "$T/pr.combined"; echo "1 SUCCESS" > "$T/pr.combined.next"
+out=$($REL finish 0.2.0 --ignore-checks "green outside" --plan "$t" --approved go 2>&1); rc=$?
+[ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=unreadable" && grep -q "do not cover this one (unreadable: the lookup of the combined state" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "a combined state that cannot be read is not the state the words were given for" || no "combined state unreadable: rc=$rc $out"
+rm "$T/pr.combined"
 unset PR_TEST_RUN
 setchecks 1 "no checks reported on the 'release/0.2.0' branch"
 # No checks reported: a workflow of the released commit means there is something to read, one in the work tree alone does not.
@@ -577,6 +598,14 @@ for late in 'fail failing' 'pending pending' 'skipping rejected'; do
   out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
   [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=${late#* }" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
     && ok "words for passed outside checks do not cover ${late% *} at the final confirmation" || no "outside, late $late: rc=$rc $out"
+done
+setans ".release.finish_check=[\"cp\",\"$T/late\",\"$T/pr.combined\"]"
+for late in 'FAILURE failing' 'IN_PROGRESS pending'; do
+  setchecks 0 "$outside"; echo "0 SUCCESS ${late% *}" > "$T/late"
+  t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
+  out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/pr.combined"
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=${late#* }" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
+    && ok "nor another check of the same name that is ${late% *} by then" || no "outside, late and hidden $late: rc=$rc $out"
 done
 unset PR_TEST_RUN
 setans 'del(.release.finish_check)'

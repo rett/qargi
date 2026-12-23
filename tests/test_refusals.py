@@ -455,6 +455,17 @@ def contract(err):
     return json.loads(lines[0][len("qargi-refusal/1 "):])
 
 
+def combined_state(head, results, state=None, total=None):
+    """GitHub's answer to the query of the combined state: a count for each result, of check runs and of statuses."""
+    if state is None:
+        state = "FAILURE" if {"FAILURE", "ERROR", "TIMED_OUT"} & set(results) else "PENDING" if {"IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED"} & set(results) else "SUCCESS"
+    statuses = {"ERROR", "EXPECTED", "PENDING"}
+    count = lambda some: [{"state": s, "count": results.count(s)} for s in sorted(some)]
+    contexts = {"totalCount": len(results) if total is None else total,
+                "checkRunCountsByState": count((set(results) | {"FAILURE"}) - statuses), "statusContextCountsByState": count(statuses)}
+    return json.dumps({"data": {"repository": {"object": {"oid": head, "statusCheckRollup": {"state": state, "contexts": contexts}}}}})
+
+
 class TheShellHelpers(unittest.TestCase):
     def release_helper(self, script, **env):
         """Load only the PR helpers, without running a release command."""
@@ -834,14 +845,18 @@ class TheShellHelpers(unittest.TestCase):
         # The commit that is released decides, never one that a replace ref puts in its place.
         git("replace", workflow, bare)
 
-        def state(head, body, status="0", api="0", decoder=""):
+        def state(head, body, status="0", api="0", decoder="", op="outside", checks=2, results=(), combined="0"):
             script = """
                 PR_NUM=1 PRC_ERROR='' h=$HEAD_OID
-                ghq() { case $4 in checks) printf '%s' "$BODY"; return "$STATUS";; esac; echo '{"total_count":0,"workflow_runs":[]}'; return "$API"; }
-                python3() { if [ "$3" = outside ] && [ -n "$DECODER" ]; then return "$DECODER"; fi; command python3 "$@"; }
+                ghq() {
+                    case $4 in checks) printf '%s' "$BODY"; return "$STATUS";; graphql) printf '%s' "$COMBINED"; return "$COMBINED_RC";; esac
+                    echo '{"total_count":0,"workflow_runs":[]}'; return "$API"
+                }
+                python3() { if [ "$3" = "$OP" ] && [ -n "$DECODER" ]; then return "$DECODER"; fi; command python3 "$@"; }
                 github_checks 2>/dev/null; echo "$PRC_STATE${PRC_RUN:+ run}"
             """
-            rc, out, err = self.release_helper(script, REPO=repo, HEAD_OID=head, BODY=body, STATUS=status, API=api, DECODER=decoder)
+            rc, out, err = self.release_helper(script, REPO=repo, HEAD_OID=head, BODY=body, STATUS=status, API=api, DECODER=decoder, OP=op,
+                                               COMBINED=combined_state(head, results or ["SUCCESS"] * checks), COMBINED_RC=combined)
             self.assertEqual(rc, 0, err)
             return out.strip()
 
@@ -858,6 +873,39 @@ class TheShellHelpers(unittest.TestCase):
                 self.assertEqual(state(bare, two % bucket, status), want)
         for code in ("1", "2", "127"):
             self.assertEqual(state(bare, one, decoder=code), "rejected", "a decoder that fails is no pass")
+            self.assertEqual(state(bare, one, decoder=code, op="combined"), "rejected" if code == "1" else "unreadable", "nor is one of the combined state")
+        # The list has one passed row for a name, and the combined state counts another check of that name.
+        for hidden, want in (("FAILURE", "failing"), ("IN_PROGRESS", "pending"), ("SKIPPED", "rejected")):
+            with self.subTest(hidden=hidden):
+                self.assertEqual(state(bare, one, results=("SUCCESS", hidden)), want)
+                self.assertEqual(state(bare, one, results=("SUCCESS", hidden), combined="1"), "unreadable" if hidden == "SKIPPED" else "rejected")
+        self.assertEqual(state(bare, one, combined="1"), "unreadable", "a failed lookup is never outside, whatever it printed")
+
+    def test_the_combined_state_counts_every_check_of_exactly_this_commit(self):
+        head = "a" * 40
+
+        def verdict(text, rc="0", listed="1"):
+            r = subprocess.run(PY + [os.path.join(LIB, "release_pr.py"), "combined", rc, head, listed], input=text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            return r.returncode, r.stdout
+
+        for results, want in (
+                (["SUCCESS"], "outside 1 0 0"), (["SUCCESS"] * 3, "outside 3 0 0"), (["SUCCESS", "FAILURE"], "failing 1 1 0"), (["SUCCESS", "TIMED_OUT"], "failing 1 1 0"),
+                (["SUCCESS", "ERROR", "PENDING"], "failing 1 1 1"), (["SUCCESS", "QUEUED"], "pending 1 0 1"), (["SUCCESS", "EXPECTED"], "pending 1 0 1"),
+                (["SUCCESS", "NEUTRAL"], "rejected 1 0 0"), (["SUCCESS", "UNHEARD_OF"], "rejected 1 0 0")):
+            with self.subTest(results=results):
+                rc, out = verdict(combined_state(head, results))
+                self.assertEqual((rc, " ".join(out.split()[:4])), (0, want))
+                if not want.startswith("outside"):
+                    self.assertIn(f"1 {results[1]}", out)
+        self.assertTrue(verdict(combined_state(head, ["SUCCESS"], state="PENDING"))[1].startswith("rejected 1 0 0 GitHub's combined state of the commit is PENDING"))
+        uncovered = (1, "the combined state of the commit does not cover every listed check\n")
+        self.assertEqual(verdict(combined_state("b" * 40, ["SUCCESS"])), uncovered)
+        self.assertEqual(verdict(combined_state(head, ["SUCCESS"], total=2)), uncovered)
+        self.assertEqual(verdict(combined_state(head, ["SUCCESS"]), listed="2"), uncovered)
+        for text in ("", "{", '{"data":{"repository":{"object":null}}}', '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":null}}}}' % head):
+            with self.subTest(text=text):
+                self.assertEqual(verdict(text), (1, "invalid response\n"))
+                self.assertEqual(verdict(text, rc="4"), (0, "unreadable 0 0 0 the lookup of the combined state of the commit failed (exit 4)\n"))
 
     def test_an_unreadable_answer_names_the_exit_status_of_gh(self):
         for rc in ("0", "1", "4"):

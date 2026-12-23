@@ -129,8 +129,9 @@ fast | par | 300 | 40 | bash tests/test_release_gh.sh | lib/release*.sh lib/rele
 # into 15s and 14s estimates and the 32s budget evenly across the two parts.
 # The pr part took 221 s at a load average of 14 (164 s before the last changes to it), so a busy whole run could reach 300 s: timeout 3 x 221 s,
 # rounded down to 660 s. The budget is unchanged until a whole run on the reference machine records it.
+# The finish part took 272 s alone after the cases of the combined state: timeout 3 x 272 s, rounded up. Its budget waits for a whole run too.
 full | par | 660 | 16 | bash tests/test_release_ci.sh pr | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 450 | 21 | bash tests/test_release_ci.sh finish | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 820 | 21 | bash tests/test_release_ci.sh finish | lib/release*.sh lib/release*.py lib/gitflow.sh
 # Measured 14s alone, three times (the retirement and pin cases added to it); budget ceil(14 * 1.10) = 16s.
 fast | par | 300 | 16 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
 full | par | 600 | 102 | bash tests/test_release_push_dest.sh | lib/release*.sh lib/release*.py lib/feature.sh lib/gitflow.sh
