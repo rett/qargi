@@ -112,7 +112,10 @@ refusal changes nothing.
    NAME` (the one whole-suite run per feature), then `qargi feature finish NAME`, the only merge into
    develop. `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
-   failed one ends with the failing tests and the path of the log. Whole-suite runs of one user never overlap on a host: before its suite
+   failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run
+   the suite again on the same head: qargi does not refuse it and asks for no new commit. A changed head needs its affected checks
+   and a review of the new head. `feature finish` needs a passing run at the current head, and so does a release that needs a run of
+   its own (`qargi release verify`). Whole-suite runs of one user never overlap on a host: before its suite
    starts `verify` (and `release verify`) waits its turn in a first-in, first-out queue, prints one line naming the holder and its place when
    they change, and records the wait as `queue_wait_s` in the history (it is not in the seconds of the suite); `--queue-wait SECONDS` bounds
    the wait and refuses at the bound with `suite-queue-busy` (see the [queue reference](../reference/suite-queue.md); `qargi suite run -- COMMAND` puts a suite run by hand in the same queue).
