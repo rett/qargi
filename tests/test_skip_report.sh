@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# The skip report of a whole-suite run (docs/reference/skip-report.md): every suite command, the test command or each declared gate, gets an empty file of its
+# own in SUITE_SKIPS, and the record of the run holds the cases it did not run (`skips`) only when every report ends with a line `end`; a suite that knows nothing
+# of it passes and is recorded as before.
+# Run: tests/test_skip_report.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; SE=$PWD/lib/suite_env.py
+trap 'rm -rf "$T" "$HERMETIC"' EXIT
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+export QARGI_PROJECT=app QARGI_LEAD=lead-one
+mkdir -p "$HOME" "$T/c/projects" "$T/s"
+R=$T/app; git init -q -b master "$R"
+echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$R/CHANGELOG.md"
+git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
+git -C "$R" checkout -q -b parked
+P=$T/c/projects/app.json
+$DA project template app | jq --arg p "$R" '.repo.url = "https://github.com/acme/app" | .repo.path = $p | .test_command = "true"' > "$P"
+cd "$T" || exit 1   # outside any run directory, as a lead's session is
+F="$DA feature"
+FREC=$T/s/releases/app-feature_f.json
+setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
+setgates() { jq --argjson g "$1" '.gates = $g' "$P" > "$P.new" && mv "$P.new" "$P"; }
+run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
+# commit BRANCH NAME: a commit on the branch that adds the file NAME
+commit() {
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" "$1"
+  echo "$2" > "$w/$2.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "add $2"
+  git -C "$R" update-ref "refs/heads/$1" "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
+}
+$F start f >/dev/null 2>&1; commit feature/f one
+export SUITE_SKIPS=$T/outer; echo outer > "$T/outer"   # what a suite that runs qargi itself has in its environment: never the file of the run under test
+
+# --- 1. a suite that knows nothing of the report, and what it is given
+setcmd "printf '%s\n' \"\$SUITE_SKIPS\" > $T/name; wc -c < \"\$SUITE_SKIPS\" > $T/size"
+run $F verify f
+name=$(cat "$T/name" 2>/dev/null)
+{ [ "$rc" = 0 ] && [ "$(tr -d ' ' < "$T/size")" = 0 ] && [[ $name = /* ]] && [ "$name" != "$T/outer" ]; } && ok "the suite is given the absolute name of an empty file, not the caller's" || no "given rc=$rc name=$name: $(out)"
+jq -e '.result == "pass" and (has("skips") | not)' "$FREC" >/dev/null && ok "a suite that writes no report passes and its record has no skips" || no "unaware: $(cat "$FREC")"
+
+# --- 2. a complete report
+setcmd "printf 'acl: no setfacl\nacl: no setfacl\n\ngroup: one group only\nend\n' >> \"\$SUITE_SKIPS\""
+run $F verify f
+{ [ "$rc" = 0 ] && jq -e '.skips == ["acl: no setfacl", "acl: no setfacl", "group: one group only"]' "$FREC" >/dev/null; } && ok "a report that ends with end is the skips of the record, repeats kept and an empty line left out" || no "complete rc=$rc: $(cat "$FREC")"
+setcmd 'echo end >> "$SUITE_SKIPS"'; run $F verify f
+{ [ "$rc" = 0 ] && jq -e '.skips == []' "$FREC" >/dev/null; } && ok "a report of end alone says that every case ran" || no "end alone rc=$rc: $(cat "$FREC")"
+setcmd 'printf "one\nend\n" >> "$SUITE_SKIPS"; exit 3'; run $F verify f
+{ [ "$rc" = 1 ] && jq -e '.result == "fail" and .skips == ["one"]' "$FREC" >/dev/null; } && ok "a complete report changes no verdict: a fail stays a fail" || no "fail rc=$rc: $(cat "$FREC")"
+setcmd 'seq -f "case %06g is not run here" 1 9000 >> "$SUITE_SKIPS"; echo end >> "$SUITE_SKIPS"'; run $F verify f
+{ [ "$rc" = 0 ] && jq -e '(.skips | length) == 9000 and .skips[8999] == "case 009000 is not run here"' "$FREC" >/dev/null; } && ok "a long report (more than an argument may hold) is recorded whole" || no "long rc=$rc: $(tail -3 "$T/e")"
+
+# --- 3. what is no report: the run passes, and the record has no skips
+while IFS='|' read -r what cmd; do
+  setcmd "$cmd"; run $F verify f
+  { [ "$rc" = 0 ] && jq -e '.result == "pass" and (has("skips") | not)' "$FREC" >/dev/null; } && ok "no report: $what" || no "$what rc=$rc: $(cut -c1-300 "$FREC")"
+done <<'CASES'
+no line end|printf 'one\ntwo\n' >> "$SUITE_SKIPS"
+a last line that is cut off|printf 'one\nend' >> "$SUITE_SKIPS"
+a line after end|printf 'end\none\n' >> "$SUITE_SKIPS"
+two suites in one file|printf 'one\nend\ntwo\nend\n' >> "$SUITE_SKIPS"
+the file was removed|rm -f "$SUITE_SKIPS"
+a link in its place|printf 'one\nend\n' > "$SUITE_SKIPS.real"; ln -sf "$SUITE_SKIPS.real" "$SUITE_SKIPS"
+an unaware suite after a run that left a report|true
+CASES
+[ "$(cat "$T/outer")" = outer ] && ok "the file the caller names was never written" || no "outer: $(cat "$T/outer")"
+[ -z "$(find "$T/s/releases" -name '.record*')" ] && ok "no temporary file of the record is left" || no "left: $(ls -A "$T/s/releases")"
+
+# --- 4. declared gates: a file and a prefix for each
+gate() { jq -nc --arg n "$1" --arg c "$2" --arg t "${3:-feature}" '{name:$n, command:$c, tier:$t}'; }
+say() { printf "printf '%s' >> \"\$SUITE_SKIPS\"; echo \"\$SUITE_SKIPS\" >> $T/names" "$1"; }
+: > "$T/names"
+setgates "[$(gate lint "$(say 'no tool\nend\n')"),$(gate "unit tests" "$(say 'no tool\nno group\nend\n')")]"
+run $F verify f
+{ [ "$rc" = 0 ] && jq -e '.run == "gates" and .skips == ["lint: no tool", "unit tests: no tool", "unit tests: no group"]' "$FREC" >/dev/null; } && ok "with gates each line of the record names its gate" || no "gates rc=$rc: $(cat "$FREC")"
+[ "$(sort -u "$T/names" | wc -l)" = 2 ] && ok "each gate has a file of its own" || no "names: $(cat "$T/names")"
+setgates "[$(gate lint "$(say 'no tool\nend\n')"),$(gate unit "$(say 'no group\n')")]"; run $F verify f
+{ [ "$rc" = 0 ] && jq -e '.result == "pass" and (has("skips") | not)' "$FREC" >/dev/null; } && ok "one gate without end: the record has no skips" || no "one gate rc=$rc: $(cat "$FREC")"
+setgates "[$(gate lint "$(say 'no tool\nend\n'); exit 1"),$(gate unit "$(say 'no group\nend\n')")]"; run $F verify f
+{ [ "$rc" = 1 ] && jq -e '.result == "fail" and .skips == ["lint: no tool"]' "$FREC" >/dev/null; } && ok "a gate that was not reached has no report to leave" || no "stopped rc=$rc: $(cat "$FREC")"
+jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
+
+# --- 5. under verify.environment the launcher builds the environment from an allowlist, and the name is in it (no cpu part: no scope is needed)
+D='{"cpu_quota":null}'
+jq --argjson d "$D" '.verify = {environment: $d}' "$P" > "$P.new" && mv "$P.new" "$P"
+python3 -I "$SE" approved set app "$D" --by test --state "$T/s" >/dev/null
+setcmd "printf 'no terminal\nend\n' >> \"\$SUITE_SKIPS\"; echo \"\$SUITE_SKIPS\" > $T/name"; run $F verify f
+{ [ "$rc" = 0 ] && jq -e --arg n "$(cat "$T/name")" '.skips == ["no terminal"] and .environment.readback.env_forced.SUITE_SKIPS == $n and (.environment.readback.env_names | index("SUITE_SKIPS")) != null' "$FREC" >/dev/null; } \
+  && ok "under verify.environment the file reaches the command and the readback lists the name" || no "environment rc=$rc: $(cat "$FREC") $(out)"
+[ "$(cat "$T/outer")" = outer ] && ok "there too the caller's file is not used" || no "outer under the launcher: $(cat "$T/outer")"
+jq 'del(.verify)' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$SE" approved set app null --by test --state "$T/s" >/dev/null
+
+exit "$fail"

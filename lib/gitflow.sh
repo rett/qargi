@@ -836,16 +836,20 @@ suite_env_not_member() {
 # run_suite_cmd COMMAND LABEL -> runs one whole-suite command in the worktree WT: through run_clean as before when verify.environment is off; when on, through the
 # launcher with the command in its argv only. The report of the launcher goes to ENV_DIR/LABEL.json and decides what the status means: a complete report
 # makes the status the command's; a refusal or a missing report is noted in ENV_DIR (refused, noreport) for suite_env_settle and the status is never 0.
+# Every command gets an empty file of its own, SKIPS_DIR/LABEL, named in SUITE_SKIPS: its skip report (docs/reference/skip-report.md), which suite_skips reads after the
+# run. A file that cannot be made is no report: the command then runs without the name, and never with one that the caller of qargi has.
 run_suite_cmd() {
-  local cmd=$1 label=${2:-suite} rep rc=0 st route=scope
+  local cmd=$1 label=${2:-suite} rep rc=0 st route=scope skips=''
+  if [ -n "${SKIPS_DIR:-}" ] && ( umask 077; set -C; : > "$SKIPS_DIR/$label" ) 2>/dev/null; then skips=$SKIPS_DIR/$label; fi
   # git's replace objects are off for the command too (a suite that reads a tracked file with `git show` sees what the checkout holds); with the launcher the setting is made
   # inside it, since the launcher builds the environment from an allowlist
-  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 bash -c "$cmd"; return; fi
+  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" env -u SUITE_SKIPS GIT_NO_REPLACE_OBJECTS=1 ${skips:+"SUITE_SKIPS=$skips"} bash -c "$cmd"; return; fi
   rep=$ENV_DIR/$label.json
   local -a opt=()
   [ -z "${ENV_CPU_CODE:-}" ] || { opt=(--cpu-route no-scope --cpu-code "$ENV_CPU_CODE"); route=noscope; }
+  [ -z "$skips" ] || opt+=(--skips "$skips")
   jq -e 'has("cpu_quota") and .cpu_quota == null' >/dev/null 2>&1 <<<"$SUITE_ENV" && route=noscope
-  run_clean "$WT" python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- bash -c "$cmd" || rc=$?
+  run_clean "$WT" env -u SUITE_SKIPS python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- bash -c "$cmd" || rc=$?
   st=missing
   [ -f "$rep" ] && st=$(jq -r 'if .complete == true then (if ((.refused // []) | length) > 0 then "refused " + (.refused | join(" ")) else "ok" end) else "incomplete" end' "$rep" 2>/dev/null)
   case $st in
@@ -948,8 +952,11 @@ run_suite_logged() {
   # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
-  ENV_DIR=''
+  ENV_DIR='' SKIPS_DIR=''
   if ( umask 077; mkdir -p "$DA_STATE/suite-logs" && : > "$SUITE_LOG" ) 2>/dev/null; then
+    SKIPS_DIR=$DA_STATE/suite-logs/$PROJ.${1//\//_}.skips   # the skip reports of this run, one per command, beside the log; a run that cannot have them has no report, and nothing else changes
+    rm -rf "$SKIPS_DIR"
+    ( umask 077; mkdir "$SKIPS_DIR" ) 2>/dev/null || { SKIPS_DIR=''; echo "qargi: warning: the directory for the skip reports of this run cannot be made in $DA_STATE/suite-logs: the run has no skip report" >&2; }
     if [ -n "${SUITE_ENV:-}" ]; then   # the reports of the launcher, one per command of this run, beside the log
       ENV_DIR=$DA_STATE/suite-logs/$PROJ.${1//\//_}.env
       rm -rf "$ENV_DIR"
@@ -1081,15 +1088,49 @@ suite_mode() {
 # record_suite BRANCH SHA RESULT SECONDS: the record of the last whole-suite run of BRANCH (the head, the verdict, when, the command, how
 # long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
 # (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
-# chooses). `feature finish` reads both to write its proof line (proof_line).
+# chooses). `feature finish` reads both to write its proof line (proof_line). With a skip report from every command of the run it holds `skips` (suite_skips).
 record_suite() {
+  local j
+  j=$(suite_record "$2" "$3" "$4") && [ -n "$j" ] || exit 1   # suite_record said why
+  record_put "$1" <<<"$j" || fail "the record of the whole-suite run of $1 could not be written ($(rec "$1")): the run does not count, and a record of an earlier run stays as it was"
+}
+# record_put BRANCH -> the record on standard input becomes the record of BRANCH: a temporary file beside it and a rename, so that a reader sees the old one or the
+# new one and never a part. The status is 1, and the old record stays, when it cannot be written.
+record_put() {
+  local f t
+  f=$(rec "$1")
+  t=$(mktemp "$RDIR/.record.XXXXXX") || return 1
+  if cat > "$t" && [ -s "$t" ] && mv -f "$t" "$f"; then return 0; fi
+  rm -f "$t"; return 1
+}
+# skips_read FILE [GATE] -> the cases of one skip report as a JSON array of strings, in the order written and with repeats, each after "GATE: " when GATE is given; `null`
+# when it is no report: no file, a link, or a last line that is not a whole line `end` (the suite stopped before it was done). An empty line is no case. A second `end`
+# before the last line is no report either: two suites wrote into one file, and whether both were done cannot be told.
+skips_read() {
+  if [ ! -f "$1" ] || [ -L "$1" ]; then echo null; return 0; fi
+  jq -Rsc --arg p "${2:+$2: }" 'split("\n") | if .[-1] != "" or .[-2] != "end" then null else .[:-2] | if index("end") != null then null else map(select(test("[^ \t\r]")) | $p + .) end end' "$1" 2>/dev/null || echo null
+}
+# suite_skips -> the cases the run just made did not run, as one JSON array over its commands (the test command, or each gate that ran, its name before each case);
+# `null` when a command of the run left no report. A gate that did not run (an earlier one failed, or another covers it) has none to leave.
+suite_skips() {
+  local i name
+  if [ -z "${SKIPS_DIR:-}" ]; then echo null; return 0; fi
+  if [ -z "${GATES:-}" ]; then skips_read "$SKIPS_DIR/suite"; return 0; fi
+  while IFS=$'\t' read -r i name; do
+    skips_read "$SKIPS_DIR/$(printf 'gate-%03d' "$i")" "$name"
+  done < <(jq -rn '[inputs] | to_entries[] | select(.value.result == "pass" or .value.result == "fail") | "\(.key)\t\(.value.name)"' "${GATES_FILE:-/dev/null}" 2>/dev/null) \
+    | jq -sc 'if length == 0 or any(.[]; . == null) then null else add end'
+}
+# suite_record SHA RESULT SECONDS -> the record of the run just made, as one line of JSON (record_suite says what it holds)
+suite_record() {
   local gj=null ej run=command
   # with declared gates the record also lists each gate's name, tier and result, in the order they ran
   if [ -n "${GATES:-}" ]; then run=gates; gj=$(jq -sc '.' "${GATES_FILE:-/dev/null}" 2>/dev/null) || gj='[]'; [ -n "$gj" ] || gj='[]'; fi
   # with verify.environment the record also holds what the launcher applied (suite_env_record); off: no such member, the record is as it always was
   ej=$(suite_env_record) || die "the environment of the run cannot be recorded (see above); nothing is recorded"; [ -n "$ej" ] || ej=null
-  jq -nc --arg s "$2" --arg r "$3" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$4" --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
-    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end)' > "$(rec "$1")"
+  # the skips go through a file: a long list does not fit in an argument
+  jq -nc --arg s "$1" --arg r "$2" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$3" --slurpfile k <(suite_skips) --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
+    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end) + (if $k[0] == null then {} else {skips:$k[0]} end)'
 }
 # gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate
 gates_line() {

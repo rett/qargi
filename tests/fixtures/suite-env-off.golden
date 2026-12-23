@@ -101,7 +101,9 @@ rc=0
 ./sessions.json
 ./suite-logs
 ./suite-logs/app.feature-f.log
+./suite-logs/app.feature-f.skips
 ./suite-logs/app.release-0.2.0.log
+./suite-logs/app.release-0.2.0.skips
 ./suite-logs/runs
 ./suite-queue
 ./suite-queue/lock

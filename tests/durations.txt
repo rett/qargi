@@ -283,3 +283,4 @@
 1 python3 tests/test_release_pr.py
 18 python3 tests/test_bytecode.py
 25 bash tests/test_journal_steps.sh
+50 bash tests/test_skip_report.sh

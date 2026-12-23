@@ -359,6 +359,8 @@ full | par | 330 | 109 | shellcheck -x -S warning tests/test_[m-q]*.sh
 full | par | 300 | 99 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
 fast | par | 300 | 19 | bash tests/test_json_plans.sh | bin/qargi lib/jsonplan.py lib/help.py lib/commands.py
 fast | par | 300 | 1 | python3 tests/test_gates.py | lib/gates.py lib/commands.py lib/help.py lib/owner_sig.py lib/project.sh lib/backlog_graph.py lib/run_plan.py
+# The skip report of a whole-suite run (SUITE_SKIPS): what is a report and what is none, one file for each gate, the launcher, the reference and the runs of a head.
+full | par | 300 | 30 | bash tests/test_skip_report.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/suite_env.py lib/history.py
 full | par | 550 | 64 | bash tests/test_gates.sh | lib/gates.py lib/gitflow.sh lib/feature.sh lib/release.sh lib/project.sh
 fast | par | 300 | 1 | python3 tests/test_backlog.py | lib/backlog.py
 # Graph follow-up: final 40-test coverage measured 29.195s on Python 3.14.8;

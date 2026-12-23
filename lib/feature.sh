@@ -470,7 +470,8 @@ feature_finish_tail() {
     journal_ref "$REPO" refs/heads/develop "$d0" "$MERGED" feature:finish
     merge_forget "$k"
     # develop contains the feature, so the merge has the tree the whole suite passed on: the snapshot the gate passed (a pass at the head, never a record read again) stands for develop's new head
-    jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD" > "$(rec develop)"
+    jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD" | record_put develop \
+      || echo "qargi: warning: the whole-suite record of develop could not be written ($(rec develop)): the run does not carry over; qargi release verify runs the suite again" >&2
     intent_mark "$key" refs
   fi
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then

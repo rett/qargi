@@ -1,0 +1,42 @@
+# Skip report
+
+A test suite leaves out cases that the host cannot run: a tool is not installed, the user is in one group only, a directory cannot be written. The suite still passes, and its exit status does not say what it left out. The **skip report** is how a suite tells qargi: `qargi feature verify` and `qargi release verify` give every suite command a file to write the names of those cases into, and keep them in the record of the run.
+
+The report is optional, and it changes no result: a run passes or fails by the exit status of its commands, whatever the report says. A suite that knows nothing of it works as before.
+
+## What a suite writes
+
+The environment variable `SUITE_SKIPS` holds the absolute path of an empty file. Each suite command has a file of its own: the test command, or each [declared gate](../flow/git-flow.md) that runs. The command
+
+1. appends one line for each case it did not run, and
+2. writes a last line `end` when it is done.
+
+```sh
+if [ -n "${SUITE_SKIPS:-}" ]; then echo "test_acl: setfacl is not installed" >> "$SUITE_SKIPS"; fi
+...
+if [ -n "${SUITE_SKIPS:-}" ]; then echo end >> "$SUITE_SKIPS"; fi
+```
+
+- A line is the case and the reason, in words that are the same each time: no time, process number or temporary path in it. The lines are compared as they are.
+- A case that is left out twice is two lines.
+- `end` is written once, after everything else, by the part of the suite that knows that all of it ran. A suite with nothing to report writes `end` alone.
+- A suite that runs parts at the same time writes each line with one append, or collects the lines and writes them at the end.
+- A suite that starts another suite as a test of its own unsets the name for it, so that the inner one does not write into the report of the outer one.
+
+## What is a report
+
+qargi reads the file after the command. It is a report only when its last line is `end` and that line is complete (it ends with a line feed). A suite that was cut short therefore leaves no report. Neither is it one when the file was removed or replaced by a link, or when another line `end` stands before the last: two suites then wrote into one file, and nobody can tell whether both were done. Empty lines are ignored.
+
+## What qargi does with it
+
+The record of the run (`$STATE/releases/PROJECT-BRANCH.json`) gets a member `skips`, the lines in the order written, repeats included, **only when every command of the run left a report**:
+
+```json
+"skips": ["test_acl: setfacl is not installed", "test_group: the user has one group"]
+```
+
+- With declared gates each line starts with the name of its gate and a colon (`unit: test_acl: setfacl is not installed`). One gate without a report means that the record has no `skips`. A gate that did not run, because an earlier one failed or another gate covers it, has no report to leave: the `skips` of a failed run are those of the gates that ran.
+- `"skips": []` says that every case ran. No `skips` says that this is not known.
+- The files of the last run of a name stay in `$STATE/suite-logs/PROJECT.feature-NAME.skips/` (`PROJECT.release-VERSION.skips/`), beside its log: `suite` for the test command, `gate-000`, `gate-001` and so on for the gates in the order declared. The next run of that name replaces them.
+- Under [verify.environment](verify-environment.md) the launcher sets `SUITE_SKIPS` whatever the declaration says, and lists it in the readback.
+- When the file cannot be made, the command runs without `SUITE_SKIPS` and there is no report. A value that the caller of qargi has in its environment is never passed on.
