@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Store dedicated gated answers: packs.member_skills, models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME, models.accept_no_barrier.SURFACE and models.reads_ack.local.RUNTIME.
+"""Store dedicated gated answers for member skills and provider settings.
 
 The member-skills path is boolean and stores only through its dedicated packs
 gate. Project validation is shared; ordinary project writes cannot bypass it.
@@ -7,17 +7,24 @@ The provider answers are models.extensions (what a project adds to its runtime),
 surface it may start members on), models.run_options.local.RUNTIME (the options of its runtime's definition that a profile of the project may select: a
 tool that runs outside the member's sandbox, say) and models.accept_no_barrier.SURFACE (the owner's acceptance of a provider surface with no read-only
 barrier) and models.reads_ack.local.RUNTIME (the owner's acknowledgement that a command runtime whose sandbox does not confine reads exposes what the account
-can read: {by, at}). All five change what an agent may run on or accept, so each has its own verb with a plan token and an approval (`qargi provider enable|disable`, with
+can read: {by, at}). These change what an agent may run on or accept, so each has its own verb with a plan token and an approval (`qargi provider enable|disable`, with
 `--runtime` for the second, `--runtime NAME --option OPT` for the third, `qargi provider accept` with --no-barrier for the fourth and --reads for the fifth, which
 the enable of an extra runtime that does not confine reads stores too), and those verbs
 store through here, after their gate, and nowhere else: `qargi project set` and `qargi project init` refuse the keys always, and nothing a
 caller can set (no environment variable, no option) opens them there.
 
-  gated_answers.py store PROJECT PATH JSON [--conf DIR]     PATH is packs.member_skills, models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.accept_no_barrier.local|cloud or models.reads_ack.local.RUNTIME
+The owner's models.accept_no_sandbox.local.RUNTIME permits only the write class to run without the member sandbox (provider accept --no-sandbox).
+The owner's models.runtime_exec.local.RUNTIME pins the program a member of RUNTIME is started with on the local surface (provider accept --executable PATH
+[--script PATH [--flag -X]...]; --clear removes it): {program, sha256, script?: {path, sha256, flags?}, by, at}. program and script.path are absolute, normal
+paths, each pinned by the sha256 of its content; flags are at most four words like -E, put before the script. When it is present the launch takes that
+program and never falls back to PATH, so a drift of either file is refused there (lib/runtime_exec.py); runtime_exec_answers() validates the shape.
+
+  gated_answers.py store PROJECT PATH JSON [--conf DIR]     check_path lists the dedicated paths
+  gated_answers.py remove PROJECT PATH [--conf DIR]         remove the answer at a dedicated path (an object left empty above it goes too)
 
 A module for lib/conformance/library.py (store()) and the script lib/provider.sh calls. The script has no gate of its own, as lib/project_link.py
 has none: the verb that calls it has passed its plan token first. The guard therefore refuses any use of the script to a member (lib/guard.py),
-like the other helpers behind a refused verb, and store() itself also refuses packs.member_skills and models.reads_ack (the owner's own answers,
+like the other helpers behind a refused verb, and store() and remove() themselves also refuse packs.member_skills, models.accept_no_sandbox, models.reads_ack and models.runtime_exec (the owner's own answers,
 and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept.
 
 The owner answers are gated too, but not stored here: they say who the owner is to qargi and what the owner's keys sign, so every change of what
@@ -96,12 +103,108 @@ def owner_changed(new, old):
     return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
 
 
+def sandbox_acceptances(doc):
+    """Validated local runtime records for the write class only. No record may extend its scope to review."""
+    present, answer = _get(doc, "models.accept_no_sandbox")
+    if not present:
+        return {}
+    if not isinstance(answer, dict) or set(answer) != {"local"} or not isinstance(answer["local"], dict):
+        raise Refused("models.accept_no_sandbox: expected {local: {RUNTIME: {by, at, reason}}}")
+    for runtime, rec in answer["local"].items():
+        path = "models.accept_no_sandbox.local." + runtime
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", runtime):
+            raise Refused("%s: expected a runtime name" % path)
+        if not isinstance(rec, dict) or set(rec) != {"by", "at", "reason"}:
+            raise Refused("%s: exactly {by, at, reason}" % path)
+        for key in ("by", "reason"):
+            if not isinstance(rec[key], str) or not rec[key].strip():
+                raise Refused("%s.%s: a non-empty string" % (path, key))
+        if not isinstance(rec["at"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", rec["at"]):
+            raise Refused("%s.at: a UTC time like 2026-10-31T12:00:00Z" % path)
+    return answer["local"]
+
+
+RUNTIME_RE = re.compile(r"[a-z][a-z0-9-]{0,40}")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+FLAG_RE = re.compile(r"-[A-Za-z]")
+FLAGS_MAX = 4
+UTC_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def normal_path(p):
+    """Is p an absolute, normal path: one leading slash, no empty, . or .. segment, no trailing slash, no control character, at most 4096 bytes?"""
+    return (isinstance(p, str) and p.startswith("/") and not p.startswith("//") and os.path.normpath(p) == p and p != "/"
+            and len(p.encode("utf-8", "surrogateescape")) <= 4096 and not any(ord(c) < 32 or ord(c) == 127 for c in p))
+
+
+def flags_problem(flags, where):
+    """Why the interpreter flags FLAGS are not taken (one to four words, each a dash and one letter), or None."""
+    if not isinstance(flags, list) or not flags or len(flags) > FLAGS_MAX:
+        return "%s: a list of one to %d flags, each a dash and one letter (-E)" % (where, FLAGS_MAX)
+    for f in flags:
+        if not (isinstance(f, str) and FLAG_RE.fullmatch(f)):
+            return "%s: %s is not a flag: each is a dash and one letter (-E)" % (where, json.dumps(f))
+    return None
+
+
+def runtime_exec_record_problems(rec, path):
+    """The problems of one record of models.runtime_exec.local.RUNTIME, as lines (none: it is valid)."""
+    if not isinstance(rec, dict) or not {"program", "sha256", "by", "at"} <= set(rec) or set(rec) - {"program", "sha256", "script", "by", "at"}:
+        return ["%s: exactly {program, sha256, by, at} and an optional script" % path]
+    out = []
+    if not normal_path(rec["program"]):
+        out.append("%s.program: an absolute, normal path (no //, . or .. segment, no trailing slash)" % path)
+    if not (isinstance(rec["sha256"], str) and SHA256_RE.fullmatch(rec["sha256"])):
+        out.append("%s.sha256: the sha256 of the program, 64 lower-case hex digits" % path)
+    if not (isinstance(rec["by"], str) and rec["by"].strip()):
+        out.append("%s.by: a non-empty string" % path)
+    if not (isinstance(rec["at"], str) and UTC_RE.fullmatch(rec["at"])):
+        out.append("%s.at: a UTC time like 2026-10-31T12:00:00Z" % path)
+    if "script" in rec:
+        sc = rec["script"]
+        if not isinstance(sc, dict) or not {"path", "sha256"} <= set(sc) or set(sc) - {"path", "sha256", "flags"}:
+            out.append("%s.script: exactly {path, sha256} and optional flags" % path)
+        else:
+            if not normal_path(sc["path"]):
+                out.append("%s.script.path: an absolute, normal path (no //, . or .. segment, no trailing slash)" % path)
+            if not (isinstance(sc["sha256"], str) and SHA256_RE.fullmatch(sc["sha256"])):
+                out.append("%s.script.sha256: the sha256 of the script, 64 lower-case hex digits" % path)
+            if "flags" in sc:
+                why = flags_problem(sc["flags"], path + ".script.flags")
+                if why:
+                    out.append(why)
+    return out
+
+
+def runtime_exec_answers(doc):
+    """The validated records of models.runtime_exec.local, {RUNTIME: {program, sha256, script?, by, at}} ({} when absent); Refused with the
+    first problem otherwise. Only the local surface has one."""
+    present, answer = _get(doc, "models.runtime_exec")
+    if not present:
+        return {}
+    if not isinstance(answer, dict) or set(answer) != {"local"} or not isinstance(answer["local"], dict):
+        raise Refused("models.runtime_exec: expected {local: {RUNTIME: {program, sha256, script?, by, at}}} (only the local surface)")
+    for runtime, rec in answer["local"].items():
+        path = "models.runtime_exec.local." + runtime
+        if not RUNTIME_RE.fullmatch(runtime):
+            raise Refused("%s: expected a runtime name" % path)
+        bad = runtime_exec_record_problems(rec, path)
+        if bad:
+            raise Refused(bad[0])
+    return answer["local"]
+
+
 def owner_problems(doc):
     """The problems of the owner answers of the answers DOC (owner.*, grants.*; release.tag_sign's type is release_sign.problems'), as lines."""
     import owner_sig      # lib/owner_sig.py: the one place owner keys are read; its principal grammar is the answer's
     out = []
     if not isinstance(doc, dict):
         return out
+    for check in (sandbox_acceptances, runtime_exec_answers):
+        try:
+            check(doc)
+        except Refused as e:
+            out.append(str(e))
     own = doc.get("owner")
     if own is not None and not isinstance(own, dict):
         out.append("owner: an object like {principal, application, grant_application, signing}")
@@ -163,18 +266,30 @@ def check_path(path):
         return
     if re.fullmatch(r"models\.reads_ack\.local\.[a-z][a-z0-9-]{0,40}", path or ""):
         return
-    raise Refused("%s is not stored here: only models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME, models.reads_ack.local.RUNTIME, packs.member_skills and models.accept_no_barrier.%s" % (path, "|".join(SURFACES)))
+    if re.fullmatch(r"models\.accept_no_sandbox\.local\.[a-z][a-z0-9-]{0,39}", path or ""):
+        return
+    if re.fullmatch(r"models\.runtime_exec\.local\.[a-z][a-z0-9-]{0,40}", path or ""):
+        return
+    raise Refused("%s is not stored here: only models.extensions, models.extra_runtimes.local, models.run_options.local.RUNTIME, models.run_options.declared.RUNTIME, models.reads_ack.local.RUNTIME, models.accept_no_sandbox.local.RUNTIME, models.runtime_exec.local.RUNTIME, packs.member_skills and models.accept_no_barrier.%s" % (path, "|".join(SURFACES)))
 
 
-def store(project, path, value, conf=None):
-    """Set the answer at path (JSON value) in the stored answers of project, after the validation of project.sh; nothing changes when it fails."""
-    # the owner's own answers, before the path check so that no path at or under them gets further in a member run: the opt-in of member skills
-    # and the acknowledgement that a runtime's sandbox does not confine reads (models.reads_ack)
-    for own in ('packs.member_skills', 'models.reads_ack'):
+OWNER_ONLY = ("packs.member_skills", "models.reads_ack", "models.accept_no_sandbox", "models.runtime_exec")
+
+
+def _owner_only(path):
+    """Refused in a member run for a path at or under the owner's own answers (OWNER_ONLY); checked before the path check, so that no such path
+    gets further there."""
+    for own in OWNER_ONLY:
         if path == own or (path or '').startswith(own + '.'):
             import marshal_refs
             if os.environ.get('QARGI_MEMBER_RUN') or marshal_refs.in_member_run():
                 raise Refused('%s is not stored in a member run' % own)
+
+
+def store(project, path, value, conf=None, *, remove=False):
+    """Set the answer at path (JSON value) in the stored answers of project, after the validation of project.sh; nothing changes when it fails.
+    With remove, take the answer at path out instead (value is not read), and every object above it, below the root, that is left empty."""
+    _owner_only(path)
     check_path(path)
     conf = conf or paths.conf()
     if not re.fullmatch(r"[a-z][a-z0-9]{0,23}", project or ""):
@@ -186,12 +301,17 @@ def store(project, path, value, conf=None):
     try:
         # the lock of the answers (lib/answers_lock.py), from the read to the write: the whole file is written back, so an id made meanwhile must not be lost
         with answers_lock.held(conf, project):
-            _store(project, path, value, conf, pdir, target)
+            _store(project, path, value, conf, pdir, target, remove)
     except answers_lock.LockError as e:
         raise Refused(str(e))
 
 
-def _store(project, path, value, conf, pdir, target):
+def remove(project, path, conf=None):
+    """Remove the answer at a dedicated path (store(remove=True)); Refused when it is not stored, and nothing changes."""
+    store(project, path, None, conf, remove=True)
+
+
+def _store(project, path, value, conf, pdir, target, remove=False):
     """The read, the change, the validation and the write of store(), under the lock."""
     try:
         with open(target) as f:
@@ -207,12 +327,24 @@ def _store(project, path, value, conf, pdir, target):
     if not isinstance(models, dict):
         raise Refused("%s of project %s is not an object" % (root, project))
     key = path.split(".")[1:]
-    node = models
+    node, chain = models, [models]
     for n, k in enumerate(key[:-1]):
+        if remove and k not in node:
+            raise Refused("%s is not set for project %s" % (path, project))
         node = node.setdefault(k, {})
         if not isinstance(node, dict):
             raise Refused("%s of project %s is not an object" % (".".join(["models"] + key[:n + 1]), project))
-    node[key[-1]] = value
+        chain.append(node)
+    if not remove:
+        node[key[-1]] = value
+    elif key[-1] not in node:
+        raise Refused("%s is not set for project %s" % (path, project))
+    else:
+        del node[key[-1]]
+        for n in range(len(key) - 1, 0, -1):          # an object left empty above it goes too, up to the one under the root
+            if chain[n]:
+                break
+            del chain[n - 1][key[n - 1]]
     fd, tmp = tempfile.mkstemp(prefix=".gated.", dir=pdir)
     try:
         with os.fdopen(fd, "w") as f:
@@ -280,8 +412,15 @@ def main(argv):
         if conf is None:
             print("qargi: --conf needs a directory", file=sys.stderr)
             return 2
+    if len(argv) == 3 and argv[0] == "remove":
+        try:
+            remove(argv[1], argv[2], conf)
+        except Refused as e:
+            print("qargi: %s; nothing changed" % e, file=sys.stderr)
+            return 1
+        return 0
     if len(argv) != 4 or argv[0] != "store":
-        print("usage: gated_answers.py store PROJECT PATH JSON [--conf DIR]", file=sys.stderr)
+        print("usage: gated_answers.py store PROJECT PATH JSON [--conf DIR] | remove PROJECT PATH [--conf DIR]", file=sys.stderr)
         return 2
     try:
         value = json.loads(argv[3])

@@ -11,7 +11,7 @@ lib/providers/claude-code/local-run.md 51 # lowered: a refused Write of a report
 lib/providers/claude-platform.json:notes 2
 lib/providers/claude-platform/cloud-run.md 61
 lib/providers/codex.json:notes 419 # raised: describe default-off managed snapshots and independent discovery without claiming loading qualification; raised: the anonymous identity is the instance id, not user@host (one word)
-lib/providers/codex/local-run.md 138 # lowered: distinguish tracked refusals from untracked files that block ordinary cleanup
+lib/providers/codex/local-run.md 164 # lowered: distinguish tracked refusals from untracked files that block ordinary cleanup; the process sandbox and its host networking are named beside the shell sandbox
 packs/skills/bubble-tea/SKILL.md 444 # raised: clarify context cancellation, key-message types and startup blocking per independent review
 packs/skills/campaign-coordination/SKILL.md 343
 packs/skills/docs-site-member/SKILL.md 163 # raised: two rules: no line starts with <, and run the render check before reporting; for the lead's review

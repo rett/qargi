@@ -3,7 +3,7 @@
 """Provider definitions: lib/provider.py (definition, validate2, cap, effective, require_barrier, layout, the verbs) against
 lib/providers/schema-2.json. The shipped claude-code, claude-platform and the claude catalog are the real examples; every changed
 definition is a copy in a temporary directory, never the user's data.
-Run: python3 tests/test_provider.py"""
+Run: python3 tests/test_provider.py (all), Cases (CasesPackHook, CasesShippedHook and CasesSealedAdapter together) or ExceptCases."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -92,26 +92,33 @@ class Shipped(Tree):
         self.assertEqual(P.validate2(verified(PLATFORM), "claude-platform"), [])
 
     def test_the_catalog_keeps_the_ids_and_the_aliases_both_runtimes_pass(self):
+        self.assertEqual(CATALOG["version"], "2026-12-22")
+        for row in CATALOG["tiers"].values():
+            self.assertIsNone(row["verified_on"])
         self.assertEqual({t: v["model"] for t, v in CATALOG["tiers"].items()},
-                         {"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-5", "deep": "claude-opus-5-5", "frontier": "claude-fable-5-2"})
+                         {"fast": "claude-haiku-5-5", "balanced": "claude-sonnet-5-6", "deep": "claude-opus-5-6", "frontier": "claude-fable-5-2"})
         self.assertEqual({t: v["alias"] for t, v in CATALOG["tiers"].items()}, {"fast": "haiku", "balanced": "sonnet", "deep": "opus", "frontier": "fable"})
         self.assertEqual((CODE["family"], CODE["models"]), ("claude", {"catalog": "claude", "use": "alias"}))
         self.assertEqual((PLATFORM["family"], PLATFORM["models"]), ("claude", {"catalog": "claude", "use": "id"}))
 
     def test_the_openai_catalog_validates_and_every_tier_resolves_to_a_model_of_its_pattern(self):
         cat = shipped("catalogs/openai.json")
+        self.assertEqual(cat["version"], "2026-12-22")
         self.assertEqual(fails(cat, "openai"), [])
         self.assertEqual(P.catalog("openai"), cat)
         self.assertEqual((cat["family"], cat["pattern"]), ("openai", "^gpt-[a-z0-9.-]+$"))
         self.assertEqual(set(cat["tiers"]), set(P.TIERS))                       # every tier named, none left to '*'
         self.assertEqual({t: v["model"] for t, v in cat["tiers"].items()},
-                         {"fast": "gpt-6-luna", "balanced": "gpt-6.1-terra", "deep": "gpt-6.1-sol", "frontier": "gpt-6-astra"})
+                         {"fast": "gpt-6-luna", "balanced": "gpt-6.1-terra", "deep": "gpt-6.2-sol", "frontier": "gpt-6.3-astra"})
         for t, row in cat["tiers"].items():
             with self.subTest(t):
                 self.assertRegex(row["model"], cat["pattern"])
                 self.assertIsNone(row["alias"])                                 # the runtimes of the family pass the id
                 self.assertIsNone(row["verified_on"])                           # not verified until a real run
         self.assertEqual(cat["effort"], {e: e for e in ("low", "medium", "high", "xhigh", "max")})
+        for previous in ("gpt-6.1-sol", "gpt-6-astra"):
+            self.assertRegex(previous, cat["pattern"])
+            self.assertNotIn(previous, [r["model"] for r in cat["tiers"].values()])
         broken = copy.deepcopy(cat)
         broken["tiers"]["deep"]["model"] = "o9-deep"
         self.assertTrue(any("does not match pattern" in m for m in fails(broken, "openai")), fails(broken, "openai"))
@@ -121,9 +128,9 @@ class Shipped(Tree):
         self.assertEqual(fails(cx, "codex"), [])
         # the live checks of codex-cli 0.167.1 on 2026-11-11: a write run end to end, the read-only sandbox, the token usage
         live = ("headless_dispatch", "read_only_barrier", "cost_report")
-        # and the live qualification run of 2026-12-13 (codex-cli 0.177.4) that dates the skills claim
-        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-13"))
-        self.assertIn("2026-12-13", cx["capabilities"]["skills"]["source"])
+        # and the live qualification run of 2026-12-19 (codex-cli 0.178.0) that dates the skills claim
+        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-19"))
+        self.assertIn("2026-12-19", cx["capabilities"]["skills"]["source"])
         for c in live:
             self.assertTrue(cx["capabilities"][c]["source"].startswith("codex-cli 0.167.1, "), c)       # the CLI version the evidence was seen with
             self.assertIn("2026-11-11", cx["capabilities"][c]["source"], c)
@@ -150,6 +157,7 @@ class Shipped(Tree):
         self.assertEqual((P.cap("codex", "local", "headless_dispatch"), P.cap("codex", "local", "cost_report")), ("yes", "partial"))
         self.assertEqual(P.cap("codex", "local", "per_dispatch_model_override"), "unverified")
         d = cx["dispatch"]
+        self.assertEqual(d["sandbox"], {"net": "host", "userns": "nested", "dev": "full"})
         self.assertEqual((d["mode"], d["prompt"], d["output"]["format"], d["timeout_s"], d["cwd"]), ("command", {"via": "stdin"}, "jsonl", 3600, "{clone}"))
         self.assertEqual(d["output"]["usage"], {"select": {"/type": "turn.completed"}, "tokens": "/usage",                  # tokens only: cost_report partial
                                                 "fields": ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]})
@@ -180,9 +188,25 @@ class Shipped(Tree):
         self.assertIn("/dev/shm", d["hidden_paths"]["note"])
         self.assertEqual(P.hidden_paths_problems(d), [])
         m = P.models_of("codex", "local")
-        self.assertEqual([P.model_for(m, t) for t in P.TIERS], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"])   # ids: the runtime passes ids
+        self.assertEqual([P.model_for(m, t) for t in P.TIERS], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"])   # ids: the runtime passes ids
         self.assertEqual(P.contract_addenda("codex", "local")[0].splitlines()[0], "# In a Codex run")
         self.assertEqual(sorted(cx["notes"]), ["commands", "exploration", "identity", "message", "session-model", "skills-dir", "spawn"])
+
+    def test_codex_runs_disable_startup_update_checks_with_or_without_servers(self):
+        import local_run
+        import packs_render
+        import tomllib
+        doc = shipped("codex.json")
+        server = {"tools": [], "servers": {"mock": {}}, "data": b'[mcp_servers.mock]\nurl = "https://example.invalid"\n'}
+        for cls in ("read-only", "write"):
+            for mcp in (None, server):
+                with (self.subTest(cls=cls, server=bool(mcp)),
+                      mock.patch.object(local_run, "registry_line", return_value={"ability": "mock"}),
+                      mock.patch.object(packs_render, "run_config", return_value=mcp)):
+                    plan = local_run.plan_run_config(doc["dispatch"], doc, self.tmp, {"path": self.tmp}, "p", cls, "codex")
+                    config = tomllib.loads(plan["data"].decode())
+                    self.assertIs(config["check_for_update_on_startup"], False)
+                    self.assertEqual("mcp_servers" in config, bool(mcp))
 
     def test_reserved_names_are_the_agent_types_the_claude_runtime_brings_itself(self):
         self.assertEqual(sorted(CODE["agents"]["reserved_names"]),
@@ -418,6 +442,340 @@ class Barrier(Tree):
         self.put("codex", cx)
 
     RACK = {"by": "me", "at": "2026-12-12T12:00:00Z"}
+
+    def test_sandbox_level_needs_an_attach_and_a_positive_probe(self):
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"codex": self.ACC}}})
+        self.assertEqual(P.sandbox_level("alpha", "codex", True, **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "codex", False, **kw), "weak")
+        self.assertEqual(P.sandbox_level("alpha", "codex", False, cls="read-only", **kw), "none")
+        self.assertEqual(P.sandbox_level("beta", "codex", False, **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", True, **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", False, **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "unknown", True, **kw), "none")
+        for extra in ({}, {"sandbox": {"net": "host"}}, {"sandbox": None}):
+            self.put("plain", runtime("plain", dispatch={"mode": "command", **extra}))
+            self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "none")
+            self.assertEqual(P.reads_ack_state("alpha", "plain", probe_ok=True, **kw), "missing")
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"plain": self.ACC}}})
+        self.assertEqual(P.sandbox_level("alpha", "plain", True, **kw), "weak")
+
+    def test_an_exception_makes_only_in_session_writes_weak_despite_a_passing_probe(self):
+        import rolecard
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"claude-code": self.ACC, "codex": self.ACC}}})
+        for probe_ok in (True, False):
+            self.assertEqual(P.sandbox_level("alpha", "claude-code", probe_ok, **kw), "weak")
+        # The guard ignores the exception for reviews. A command launch uses it only after a failed probe.
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", True, cls="read-only", **kw), "strong")
+        self.assertEqual(P.sandbox_level("alpha", "claude-code", False, cls="read-only", **kw), "none")
+        self.assertEqual(P.sandbox_level("alpha", "codex", True, **kw), "strong")
+        with (mock.patch.object(P, "PROVIDERS", self.root), mock.patch.dict(os.environ, QARGI_CONF=self.conf),
+              mock.patch("member_sandbox.probe", return_value=(True, ""))):
+            self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "write"),
+                             "weak (accepted by %(by)s at %(at)s)" % self.ACC)
+            self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "read-only"), "strong")
+            self.assertEqual(rolecard.dispatch_sandbox("alpha", "codex", "write"), "strong")
+        for answer in (None, "yes", {"local": {}}, {"local": {"codex": self.ACC}}, {"local": {"claude-code": {"by": "me"}}},
+                       {"local": {"claude-code": dict(self.ACC, at="yesterday")}}, {"cloud": {"claude-code": self.ACC}},
+                       {"local": {"claude-code": self.ACC, "codex": {}}}):
+            with self.subTest(answer=answer):
+                self.answers("alpha", {} if answer is None else {"accept_no_sandbox": answer})
+                for cls in ("write", "read-only"):
+                    self.assertEqual(P.sandbox_level("alpha", "claude-code", True, cls=cls, **kw), "strong")
+                    self.assertEqual(P.sandbox_level("alpha", "claude-code", False, cls=cls, **kw), "none")
+
+    def test_dispatch_says_when_the_sandbox_attaches_at_either_level(self):
+        """agent for checks the member file whenever the sandbox attaches, also for a writer the exception makes weak."""
+        import contextlib
+        import io
+        import rolecard
+        self.reads_tree()
+        weak = "weak (accepted by %(by)s at %(at)s)\n" % self.ACC
+        accepted = {"accept_no_sandbox": {"local": {"claude-code": self.ACC}}}
+        for answers, cls, probe_ok, want in ((accepted, "write", True, weak + "attached\n"), (accepted, "write", False, weak),
+                                             (accepted, "read-only", True, "strong\nattached\n"), (accepted, "read-only", False, ""),
+                                             ({}, "write", True, "strong\nattached\n"), ({}, "write", False, "")):
+            with (self.subTest(answers=answers, cls=cls, probe_ok=probe_ok), mock.patch.object(P, "PROVIDERS", self.root),
+                  mock.patch.dict(os.environ, QARGI_CONF=self.conf), mock.patch("member_sandbox.probe", return_value=(probe_ok, "")),
+                  contextlib.redirect_stdout(io.StringIO()) as out):
+                self.answers("alpha", answers)
+                self.assertEqual(rolecard.main(["sandbox", "alpha", "claude-code", cls, "attached"]), int(not want))
+                self.assertEqual(out.getvalue(), want)
+
+    def test_per_call_needs_a_usable_hook_and_an_unconditional_guard(self):
+        import rolecard
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"copy": self.ACC}}})
+        fields = CODE["renderers"]["agent"]["fields"]
+        matcher = fields[-1]["value"]["PreToolUse"][0]["matcher"]
+        for target, key, value in (
+                ("doc", "barrier", None), ("barrier", "kind", "none"), ("deny", "exit", 0),
+                ("mcp", "name_key", "unknown"), ("mcp", "permission_rule", "Bash{server}{tool}"),
+                ("resources", "agents", None), ("renderers", "agent", None), ("spec", "engine", "command"),
+                ("spec", "fields", []), ("field", "to", "notes"), ("field", "refuse_if_missing", None),
+                ("field", "when", {"class": "write"}), ("field", "transform", "upper"),
+                ("value", "PreToolUse", None), ("group", "matcher", "Bash|NotMonitor"),
+                ("names", "shell", ["Bash", "Monitor", "Run"]), ("names", "shell", ["Bash"]),
+                ("tools", "to", "notes"), ("map", "shell", ["Bash", "Run"]), ("map", "shell", ["Bash", ""]),
+                ("map", "read", None), ("map", "edit", []), ("map", "write", None),
+                ("map", "read", "Grep"), ("map", "edit", "Read"), ("map", "write", ["Write", "Bash"]),
+                ("map", "search_text", "Read"), ("map", "search_files", "Edit"), ("map", "monitor", "Write"),
+                ("command", "command", "echo {barrier.guard_command}"), ("command", "type", "prompt"),
+                ("command", "onFailure", None), ("command", "onFailure", "continue"), ("command", "async", True),
+                ("command", "timeout", 0), ("command", "timeout", "5"), ("command", "timeout", True),
+                ("group", "if", "never"), ("group", "matcher", "^(?=x)|" + matcher),
+                ("spec", "fields", fields + [{"to": "hooks", "value": {}}]),
+                ("spec", "fields", fields + [{"to": "tools", "value": "Bash"}]),
+                ("tools", "when", {"class": "write"}), ("tools", "resolve", "model"),
+                ("agents", "project_dir", " "), ("dispatch", "sandbox", {"net": "host"})):
+            with self.subTest(target=target, key=key, value=value):
+                d = dict(descriptor(), provider="copy")
+                hook = d["barrier"]["hook"]
+                spec = d["renderers"]["agent"]
+                tools, field = spec["fields"][-2:]
+                group = field["value"]["PreToolUse"][0]
+                node = {"doc": d, "agents": d["resources"]["agents"], "dispatch": d["dispatch"], "barrier": d["barrier"], "deny": hook["deny"], "names": hook["tool_names"],
+                        "resources": d["resources"], "mcp": d["resources"]["mcp"], "renderers": d["renderers"],
+                        "spec": spec, "tools": tools, "map": tools["tool_map"], "field": field, "value": field["value"],
+                        "group": group, "command": group["hooks"][0]}[target]
+                if value is None:
+                    del node[key]
+                else:
+                    node[key] = value
+                self.put("copy", d)
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+                self.assertNotIn("reads", P.definition("copy", root=self.root, probe_ok=True)["dispatch"])
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "weak")
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, cls="read-only", **kw), "none")
+                with (mock.patch.object(P, "PROVIDERS", self.root),
+                      mock.patch("member_sandbox.probe", return_value=(True, ""))):
+                    self.assertIsNone(rolecard.dispatch_sandbox("beta", "copy", "write"))
+
+    def test_mandatory_literal_hooks_render_the_same_for_both_classes(self):
+        import render
+        with open(os.path.join(ROOT, "agents", "member.json")) as f:
+            member = json.load(f)
+        for flags in ({"guarantee_for": ["write", "read-only"]},
+                      {"guarantee_for": ["read-only", "write", "write"], "refuse_if_missing": False, "degrade": "omit"},
+                      {"refuse_if_missing": True, "degrade": "omit"},
+                      {"refuse_if_missing": True, "degrade": "refuse", "guarantee_for": ["read-only"]},
+                      {"refuse_if_missing": True, "transform": [], "default": {}}):
+            with self.subTest(flags=flags):
+                d = dict(descriptor(), provider="copy")
+                spec = d["renderers"]["agent"]
+                field = spec["fields"][-1]
+                field.pop("refuse_if_missing")
+                field.update(flags)
+                self.put("copy", d)
+                for cls in render.CLASSES:
+                    instance = {**member, "name": "worker", "class": cls, "model": "fixture",
+                                "barrier": {"guard_command": "qargi __guard --provider copy"}}
+                    self.assertEqual(render.render_map(instance, spec)["content"],
+                                     render.render_map(instance, CODE["renderers"]["agent"])["content"])
+                    self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root, cls=cls), "strong")
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_hooks_need_a_literal_value_and_a_requirement_for_every_class(self):
+        both = ["write", "read-only"]
+        for flags in ({"degrade": "refuse"}, {"guarantee_for": ["write"]},
+                      {"guarantee_for": ["read-only", "read-only"], "degrade": "refuse"},
+                      {"guarantee_for": both, "when": {"class": "read-only"}},
+                      {"guarantee_for": both, "resolve": "model"},
+                      {"guarantee_for": both, "transform": ["strip"]},
+                      {"guarantee_for": both, "value": {}},
+                      {"guarantee_for": both, "from": "barrier"}):
+            with self.subTest(flags=flags):
+                d = descriptor()
+                field = d["renderers"]["agent"]["fields"][-1]
+                field.pop("refuse_if_missing")
+                if "from" in flags:
+                    field["default"] = field.pop("value")
+                field.update(flags)
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_every_declared_tool_and_the_mcp_namespace_need_blocking_coverage(self):
+        self.assertTrue(P.reads_claim(CODE, probe_ok=True)["confined"])
+        names = CODE["barrier"]["hook"]["tool_names"]
+        for omitted in [n for group in names.values() for n in group] + ["mcp__.*"]:
+            with self.subTest(omitted=omitted):
+                d = dict(descriptor(), provider="copy")
+                groups = d["renderers"]["agent"]["fields"][-1]["value"]["PreToolUse"]
+                group = groups[0]
+                group["matcher"] = "|".join(n for n in group["matcher"].split("|") if n != omitted)
+                self.put("copy", d)
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root), "none")
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+                cmd = group["hooks"][0]
+                groups.append({"matcher": omitted, "hooks": [dict(cmd, onFailure="continue")]})
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+                groups[-1]["hooks"] = [cmd]
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_mcp_matcher_must_cover_the_validated_provider_prefix(self):
+        d = descriptor()
+        mcp = d["resources"]["mcp"]
+        mcp["permission_rule"] = "bridge_{tool}__{server}"
+        group = d["renderers"]["agent"]["fields"][-1]["value"]["PreToolUse"][0]
+        native = group["matcher"].removesuffix("mcp__.*")
+        for matcher in ("mcp__.*", "bridge_", "bridge_one.*", "bridge.*", ".*", "bridge_.*"):
+            with self.subTest(matcher=matcher):
+                group["matcher"] = native + matcher
+                self.assertEqual(P.reads_claim(d, probe_ok=True)["confined"], matcher == "bridge_.*")
+        mcp["permission_rule"] = "{server}__{tool}"
+        self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+        del d["resources"]["mcp"]
+        group["matcher"] = native.rstrip("|")
+        self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_per_call_uses_the_enabled_extension_renderer(self):
+        import rolecard
+        d = dict(descriptor(), provider="copy")
+        renderer = d["renderers"].pop("agent")
+        self.put("copy", d)
+        library = os.path.join(self.conf, "packs", "providers")
+        directory = os.path.join(library, "renderext")
+        os.makedirs(directory)
+        ext = cap_ext("renderext", "copy", ["agent_definitions"])
+        ext["adds"]["renderers"] = {"agent": renderer}
+        path = os.path.join(directory, "definition.json")
+        jwrite(path, ext)
+        hand_seal(directory, "extension")
+        self.answers("alpha", {"provider": "copy", "extensions": ["renderext"]})
+        self.answers("beta", {"provider": "copy"})
+        kw = dict(conf=self.conf, root=self.root, library=library)
+        self.assertEqual(P.sandbox_level("beta", "copy", True, **kw), "none")
+        self.assertNotIn("reads", P.definition("copy", root=self.root, probe_ok=True)["dispatch"])
+        with (mock.patch.object(P, "PROVIDERS", self.root), mock.patch.dict(os.environ, QARGI_CONF=self.conf),
+              mock.patch("member_sandbox.probe", return_value=(True, ""))):
+            for cls in ("write", "read-only"):
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, cls=cls, **kw), "strong")
+                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+        # The renderer sees composed resources. The guard reads its naming
+        # rule from the runtime itself, even when the matcher would fit.
+        ext["adds"]["resources"] = {"mcp": d["resources"].pop("mcp")}
+        self.put("copy", d)
+        jwrite(path, ext)
+        hand_seal(directory, "extension")
+        self.assertEqual(P.composed("copy", "local", "alpha", **kw)["resources"]["mcp"], CODE["resources"]["mcp"])
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "none")
+        d["resources"].update(ext["adds"].pop("resources"))
+        self.put("copy", d)
+        renderer["fields"][-1]["value"]["PreToolUse"][0]["matcher"] = "Bash|Monitor"
+        jwrite(path, ext)
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "none")
+        hand_seal(directory, "extension")
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "none")
+        renderer["fields"][-1] = CODE["renderers"]["agent"]["fields"][-1]
+        jwrite(path, ext)
+        hand_seal(directory, "extension")
+        self.assertEqual(P.sandbox_level("alpha", "copy", True, **kw), "strong")
+
+    def test_empty_tool_lists_drop_only_optional_tools(self):
+        import render
+        with open(os.path.join(ROOT, "agents", "member.json")) as f:
+            member = json.load(f)
+        instance = {**member, "name": "worker", "class": "write", "model": "fixture",
+                    "barrier": {"guard_command": "qargi __guard --provider copy"}}
+        for key in ("monitor", "search_text", "search_files"):
+            with self.subTest(optional=key):
+                d = descriptor()
+                spec = d["renderers"]["agent"]
+                mapping = spec["fields"][-2]["tool_map"]
+                del mapping[key]
+                omitted = render.render_map(instance, spec)["content"]
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+                mapping[key] = []
+                self.assertEqual(render.render_map(instance, spec)["content"], omitted)
+                self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+                mapping[key] = ""
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+        for key in member["tools"]["required"]:
+            with self.subTest(required=key):
+                d = descriptor()
+                d["renderers"]["agent"]["fields"][-2]["tool_map"][key] = []
+                self.assertFalse(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_per_call_accepts_only_the_default_tools_join(self):
+        d = dict(descriptor(), provider="copy")
+        tools = d["renderers"]["agent"]["fields"][-2]
+        for transform in ([], "join", ["join"], {"join": None}, [{"join": None}], {"join": ", "}, [{"join": ", "}]):
+            with self.subTest(transform=transform):
+                tools["transform"] = transform
+                self.put("copy", d)
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root), "strong")
+        for transform in ({"join": ""}, [{"join": ","}], "lower", ["join", "upper"], ["join", "join"], {"join": 1}):
+            with self.subTest(transform=transform):
+                tools["transform"] = transform
+                self.put("copy", d)
+                self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root), "none")
+
+    def test_copied_renderer_can_guard_renamed_shell_tools(self):
+        import render
+        import rolecard
+        d = dict(descriptor(), provider="copy")
+        d["barrier"]["hook"]["tool_names"]["shell"] = ["Run", "Watch"]
+        tools, field = d["renderers"]["agent"]["fields"][-2:]
+        tools["tool_map"].update(shell="Run", monitor="Watch", edit=["Edit", "NotebookEdit"])
+        field["value"]["PreToolUse"][0]["matcher"] = "Watch|Run|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"
+        self.put("copy", d)
+        with open(os.path.join(ROOT, "agents", "member.json")) as f:
+            member = json.load(f)
+        spec = d["renderers"]["agent"]
+        for cls in ("write", "read-only"):
+            self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root, cls=cls), "strong")
+            with (mock.patch.object(P, "PROVIDERS", self.root),
+                  mock.patch("member_sandbox.probe", return_value=(True, "")) as probe):
+                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+                probe.assert_called_once_with("per_call")
+            command = "qargi __guard --provider copy --project alpha --roles build"
+            instance = {**member, "name": "worker", "class": cls, "model": "fixture", "barrier": {"guard_command": command}}
+            meta, _ = render.parse(spec["format"], render.render_map(instance, spec)["content"])
+            self.assertIn("Run", meta["tools"].split(", "))
+            self.assertIn("Watch", meta["tools"].split(", "))
+            self.assertEqual(meta["hooks"]["PreToolUse"][0]["hooks"][0]["command"], command)
+        self.assertTrue(P.reads_claim(d, probe_ok=True)["confined"])
+
+    def test_strong_sandbox_confines_effective_reads_only(self):
+        self.reads_tree()
+        kw = dict(conf=self.conf, root=self.root)
+        self.answers("alpha", {"provider": {"local": "codex"}})
+        doc = P.definition("codex", root=self.root)
+        effective = P.definition("codex", root=self.root, probe_ok=True)
+        self.assertTrue(effective["dispatch"]["reads"]["confined"])
+        self.assertTrue(P.reads_claim(doc, probe_ok=True)["confined"])
+        self.assertIsNone(P.reads_warning_of("codex", self.root, probe_ok=True))
+        self.assertEqual(P.reads_ack_state("alpha", "codex", probe_ok=True, **kw), "not-needed")
+        info = P.reads_ack_info("alpha", "codex", probe_ok=True, **kw)
+        self.assertIsNone(info["statement"])
+        self.assertIn("nothing to acknowledge", info["nothing"])
+        self.assertTrue(P.reads_acknowledged("alpha", "codex", probe_ok=True, **kw))
+        self.assertEqual(P.definition("codex", root=self.root), doc)
+        self.assertFalse(doc["dispatch"]["reads"]["confined"])
+        self.answers("alpha", {"accept_no_sandbox": {"local": {"codex": self.ACC}}})
+        self.assertEqual(P.reads_ack_state("alpha", "codex", probe_ok=False, **kw), "missing")
+        self.assertIn("reads are not confined", P.reads_warning_of("codex", self.root))
+
+    def test_sandbox_exception_is_exact_local_and_owner_only(self):
+        import gated_answers as G
+        path = "models.accept_no_sandbox.local.codex"
+        G.check_path(path)
+        for other in ("models.accept_no_sandbox", "models.accept_no_sandbox.local", path + ".by", path.replace("local", "cloud")):
+            with self.assertRaises(G.Refused):
+                G.check_path(other)
+        with mock.patch.dict(os.environ, QARGI_MEMBER_RUN="yes"):
+            with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                G.store("alpha", path, self.ACC, self.conf)
+        self.assertFalse(G.owner_problems({"models": {"accept_no_sandbox": {"local": {"codex": self.ACC}}}}))
+        for invalid in (None, {"cloud": {}}, {"local": []}, {"local": {"Bad": self.ACC}},
+                        *({"local": {"codex": rec}} for rec in (self.RACK, dict(self.ACC, reason=" "), dict(self.ACC, by=False),
+                                                                 dict(self.ACC, at="today"), dict(self.ACC, classes=["read-only"])))):
+            models = {"accept_no_sandbox": invalid}
+            self.answers("alpha", models)
+            self.assertTrue(G.owner_problems({"models": models}), invalid)
+            self.assertIsNone(P.sandbox_acceptance("alpha", "codex", self.conf), invalid)
 
     def test_reads_are_acknowledged_per_project_and_runtime(self):
         self.reads_tree()
@@ -667,7 +1025,7 @@ class Cli(CliBase):
         self.assertNotIn("the review role cannot be served", out)                       # the sandbox barrier is dated: partial, a review role is held
         self.assertRegex(out, r"(?m)^  local: per_dispatch_model_override\s+unverified \(counts as no\)$")
         self.assertNotRegex(out, r"(?m)^  local: (read_only_barrier|headless_dispatch|cost_report)\s")
-        for t, m in (("fast", "gpt-6-luna"), ("balanced", "gpt-6.1-terra"), ("deep", "gpt-6.1-sol"), ("frontier", "gpt-6-astra")):
+        for t, m in (("fast", "gpt-6-luna"), ("balanced", "gpt-6.1-terra"), ("deep", "gpt-6.2-sol"), ("frontier", "gpt-6.3-astra")):
             self.assertEqual(q("model", "codex", "local", t)[:2], (0, m + "\n"), t)
 
 
@@ -899,6 +1257,21 @@ class Schema2(unittest.TestCase):
     def test_the_smallest_runtime_is_valid_and_clean(self):
         self.assertEqual(P.validate2(runtime(), "mylocal"), [])
 
+    def test_process_sandbox_is_optional_closed_and_command_only(self):
+        box = {"net": "private", "userns": "disabled", "dev": "minimal"}
+        command = {"mode": "command"}
+        self.assertEqual(fails(runtime(dispatch=command)), [])
+        self.assertEqual(fails(runtime(dispatch=dict(command, sandbox=box))), [])
+        for key in box:
+            missing = box.copy()
+            del missing[key]
+            self.one(runtime(dispatch=dict(command, sandbox=missing)), "dispatch.sandbox: missing required property '%s'" % key)
+            self.one(runtime(dispatch=dict(command, sandbox={**box, key: "other"})), "dispatch.sandbox." + key)
+        for bad in (None, [], "yes", dict(box, extra=True)):
+            self.one(runtime(dispatch=dict(command, sandbox=bad)), "dispatch.sandbox")
+        for mode in ("in-session", "adapter", None):
+            self.one(runtime(dispatch={"mode": mode, "sandbox": box}), "dispatch.sandbox: only a command runtime")
+
     def test_a_catalog_is_valid_and_a_runtime_may_reference_it(self):
         self.assertEqual(P.validate2(catalog(), "fam"), [])
         d = runtime("fam-cli", family="fam", models={"catalog": "fam", "use": "alias"})
@@ -989,10 +1362,16 @@ class Schema2(unittest.TestCase):
         bad({"transcripts": {"user_dir": "~/t", "window": 5}}, "resources.transcripts.window: 5 is not a number of tokens")
         bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m", "tokens": 5}]}}, "resources.transcripts.windows[0].tokens: 5 is not a number of tokens")
         bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m" * 81, "tokens": 5000}]}}, "resources.transcripts.windows[0].model:")
-        bad({"transcripts": {"user_dir": "~/t", "windows": [{"model": "m", "tokens": 5000}] * 33}}, "33 entries are more than the 32")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"select": {"type": "assistant"}}}}, "resources.transcripts.usage.select: 'type' is not a JSON pointer")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"tokens": "usage"}}}, "resources.transcripts.usage.tokens: 'usage' is not a JSON pointer")
         bad({"mcp": {"file": "../x.json"}}, "resources.mcp.file: '../x.json' is not a path inside the checkout")
+
+    def test_transcript_windows_accept_64_entries_and_reject_65(self):
+        windows = [{"model": f"model-{i}", "tokens": 5000} for i in range(64)]
+        d = runtime(resources={"transcripts": {"user_dir": "~/t", "windows": windows}})
+        self.assertEqual(fails(d, "mylocal"), [])
+        windows.append({"model": "model-64", "tokens": 5000})
+        self.one(d, "resources.transcripts.windows: 65 entries are more than the 64")
 
     def test_the_checkout_places_are_paths_inside_the_checkout_of_the_definitions_surface(self):
         def place(path="CLAUDE.md", **over):
@@ -2115,6 +2494,14 @@ class ShippedClaude(unittest.TestCase):
                 self.assertEqual({t: P.model_for(m, t) for t in P.TIERS}, {t: r["alias"] if use == "alias" else r["model"] for t, r in cat["tiers"].items()})
                 self.assertEqual((m["pattern"], m["effort"]), (cat["pattern"], cat["effort"]))
 
+    def test_previous_sonnet_and_opus_ids_still_match_both_runtimes_without_a_tier(self):
+        for name, _, _ in self.RUNTIMES:
+            m = P.models_of(name)
+            for previous in ("claude-sonnet-5-5", "claude-opus-5-5"):
+                with self.subTest(runtime=name, model=previous):
+                    self.assertRegex(previous, m["pattern"])
+                    self.assertNotIn(previous, [r["model"] for r in m["tiers"].values()])
+
     def test_the_frontier_tier_is_claude_fable_5_2_as_an_alias_in_session_and_as_an_id_in_the_cloud(self):
         passed = {"claude-code": "fable", "claude-platform": "claude-fable-5-2"}
         for name, _, _ in self.RUNTIMES:
@@ -2134,6 +2521,12 @@ class ShippedClaude(unittest.TestCase):
             with self.subTest(tier):
                 self.assertEqual(P.transcript_window(tr, row["model"])[1], "model", "%s: no entry of the table names %s" % (tier, row["model"]))
         self.assertEqual(P.transcript_window(tr, tiers["frontier"]["model"]), (1000000, "model"))
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6"):
+            self.assertIn((model, 1000000), tr["windows"])
+            self.assertEqual(P.transcript_window(tr, model), (1000000, "model"))
+            self.assertEqual(P.transcript_window(tr, model + "0"), (200000, "assumed"))
+            self.assertEqual(P.transcript_window(tr, model + "-20261215"), (1000000, "model"))       # a dated id takes its family's window; a sibling such as 5-60 stays unknown
+            self.assertEqual(P.transcript_window(tr, model + "0-20261215"), (200000, "assumed"))
 
     def test_claude_code_has_the_notes_the_skills_point_at_and_claude_platform_the_two_directories(self):
         notes = P.definition("claude-code")["notes"]
@@ -2574,6 +2967,217 @@ class GatedStoreLock(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("no readable stored answers for project nosuch", err)
         self.assertFalse(os.path.exists(os.path.join(self.conf, "projects", ".nosuch.lock")))
+
+
+class ExecAccept(unittest.TestCase):
+    """qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] | --clear: the owner pins the program a member of a
+    runtime is started with (models.runtime_exec.local.NAME). The plan shows each file's path, sha256, owner uid and mode and the record; its token is
+    made of those lines, so a file that changes between the plan and the apply is a stale token. A script is never the program, and the flags before
+    a script are one to four words of a dash and one letter. Every program here is a file that starts with the ELF magic and is never run."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="execaccept."))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.conf, self.state, self.home = (os.path.join(self.tmp, d) for d in ("conf", "state", "home"))
+        for d in (self.home, self.state, os.path.join(self.conf, "projects"), os.path.join(self.tmp, "bin")):
+            os.makedirs(d)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("QARGI_", "ANTHROPIC_"))}
+        self.env.update(HOME=self.home, QARGI_CONF=self.conf, QARGI_STATE=self.state)
+        self.proj = os.path.join(self.conf, "projects", "alpha.json")
+        with open(self.proj, "w") as f:
+            json.dump({"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/alpha", "long_lived": ["main"]},
+                       "roles": {"build": {"base": "main", "push": {"mode": "none"}, "effort": "high"}}, "memory": {}, "budget_cents": 500,
+                       "models": {"provider": {"local": "claude-code"}}}, f)
+        self.prog = self.make("bin/fake-cli", b"\x7fELF\x02\x01\x01" + b"\0" * 57)
+        self.script = self.make("bin/fake-cli.js", b"console.log('x')\n", 0o644)
+
+    def make(self, rel, data, mode=0o755):
+        path = os.path.join(self.tmp, rel)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(path, mode)
+        return path
+
+    def sha(self, path):
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def q(self, *args):
+        r = subprocess.run([BIN, "provider", "accept", "claude-code", "--surface", "local", "--project", "alpha"] + list(args), capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout, r.stderr
+
+    def token(self, out):
+        for line in out.splitlines():
+            if line.startswith("plan token: "):
+                return line.split()[2]
+        self.fail("no plan token in: " + out)
+
+    def answers(self):
+        with open(self.proj) as f:
+            return json.load(f)
+
+    def stored(self):
+        return ((self.answers().get("models") or {}).get("runtime_exec") or {}).get("local", {}).get("claude-code")
+
+    def apply(self, *args):
+        rc, out, err = self.q(*args)
+        self.assertEqual(rc, 0, err)
+        return self.q(*args, "--plan", self.token(out), "--approved", "pin it")
+
+    def test_the_plan_shows_each_file_and_changes_nothing(self):
+        before = self.answers()
+        rc, out, err = self.q("--executable", self.prog)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("program: %s\n" % self.prog, out)
+        st = os.stat(self.prog)
+        self.assertIn("  sha256 %s  owner uid %d  mode 0755\n" % (self.sha(self.prog), st.st_uid), out)
+        self.assertIn("record in the answers of project alpha: models.runtime_exec.local.claude-code = ", out)
+        self.assertIn('"program": "%s"' % self.prog, out)
+        self.assertIn("never takes PATH", out)
+        self.assertRegex(self.token(out), r"^[0-9a-f]{12}$")
+        self.assertEqual(self.answers(), before)
+
+    def test_apply_with_the_token_and_the_owners_words_stores_the_pin(self):
+        rc, out, err = self.q("--executable", self.prog, "--approved", "pin it")
+        self.assertEqual(rc, 2, (out, err))                                                    # --approved needs --plan
+        self.assertIsNone(self.stored())
+        rc, out, err = self.q("--executable", self.prog, "--plan", "0123456789ab", "--approved", "pin it")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plan-stale", err)
+        self.assertIsNone(self.stored())
+        rc, out, err = self.apply("--executable", self.prog)
+        self.assertEqual(rc, 0, err)
+        rec = self.stored()
+        self.assertEqual(set(rec), {"program", "sha256", "by", "at"})
+        self.assertEqual((rec["program"], rec["sha256"]), (self.prog, self.sha(self.prog)))
+        self.assertRegex(rec["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        rc, out, err = self.q("--executable", self.prog)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("nothing to do", out)
+        self.assertNotIn("plan token", out)
+        with open(os.path.join(self.state, "audit.log")) as f:
+            self.assertIn("provider:accept-exec", f.read())
+
+    def test_a_script_a_link_or_a_file_that_is_not_executable_is_not_the_program(self):
+        launcher = self.make("bin/launcher", b'#!/bin/sh\nexec /usr/bin/env "$@"\n')
+        link = os.path.join(self.tmp, "bin/link-cli")
+        os.symlink(self.prog, link)
+        plain = self.make("bin/plain", b"\x7fELF\x02\x01\x01" + b"\0" * 9, 0o644)
+        for path, why in ((launcher, "is not a native program"), (self.script, "is not executable"), (link, "is not its own real path"),
+                          (plain, "is not executable"), ("bin/fake-cli", "an absolute, normal path"), (self.tmp + "/bin/../bin/fake-cli", "an absolute, normal path"),
+                          (os.path.join(self.tmp, "bin"), "is not a regular file"), (os.path.join(self.tmp, "bin/none"), "No such file")):
+            rc, out, err = self.q("--executable", path)
+            self.assertEqual(rc, 2, (path, out, err))
+            self.assertIn(why, err, path)
+            self.assertNotIn("plan token", out, path)
+        self.assertIsNone(self.stored())
+
+    def test_a_drift_between_the_plan_and_the_apply_is_a_stale_token(self):
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script)
+        self.assertEqual(rc, 0, err)
+        tok = self.token(out)
+        with open(self.script, "ab") as f:
+            f.write(b"// changed\n")
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script, "--plan", tok, "--approved", "pin it")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plan-stale", err)
+        self.assertIsNone(self.stored())
+        rc, out, err = self.q("--executable", self.prog)
+        tok = self.token(out)
+        with open(self.prog, "ab") as f:
+            f.write(b"\0")
+        rc, out, err = self.q("--executable", self.prog, "--plan", tok, "--approved", "pin it")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plan-stale", err)
+        self.assertIsNone(self.stored())
+
+    def test_a_script_is_pinned_with_its_flags(self):
+        rc, out, err = self.apply("--executable", self.prog, "--script", self.script, "--flag", "-E", "--flag", "-s")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.stored()["script"], {"path": self.script, "sha256": self.sha(self.script), "flags": ["-E", "-s"]})
+        rc, out, err = self.apply("--executable", self.prog, "--script", self.script)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.stored()["script"], {"path": self.script, "sha256": self.sha(self.script)})    # a change replaces the pin; no flags given, none stored
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script, "--flag", "-I")
+        self.assertIn("replaces: ", out)
+
+    def test_flags_are_one_to_four_words_of_a_dash_and_a_letter_before_a_script(self):
+        before = self.answers()
+        for flags, code, why in ((["-EE"], 2, "is not a flag"), (["--x"], 2, "is not a flag"), (["-1"], 2, "is not a flag"), (["E"], 2, "is not a flag"),
+                                 (["-a", "-b", "-c", "-d", "-e"], 2, "one to 4 flags"), (["-E x"], 2, "is not a flag")):
+            args = ["--executable", self.prog, "--script", self.script]
+            for f in flags:
+                args += ["--flag", f]
+            rc, out, err = self.q(*args)
+            self.assertEqual(rc, code, (flags, out, err))
+            self.assertIn(why, err, flags)
+        rc, out, err = self.q("--executable", self.prog, "--flag", "-E")
+        self.assertEqual(rc, 2)
+        self.assertIn("needs --script", err)
+        rc, out, err = self.q("--executable", self.prog, "--script", self.script, "--flag", "-a", "--flag", "-b", "--flag", "-c", "--flag", "-d")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("flags before the script: -a -b -c -d", out)
+        self.assertEqual(self.answers(), before)
+
+    def test_clear_removes_the_pin_with_a_plan_and_the_owners_words(self):
+        rc, out, err = self.q("--clear")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("nothing to do", out)
+        self.assertEqual(self.apply("--executable", self.prog)[0], 0)
+        rc, out, err = self.q("--clear")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("remove from the answers of project alpha: models.runtime_exec.local.claude-code", out)
+        self.assertIsNotNone(self.stored())
+        rc, out, err = self.q("--clear", "--plan", self.token(out), "--approved", "unpin it")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("runtime_exec", self.answers()["models"])                             # the objects left empty go too
+        self.assertEqual(self.q("--clear", "--executable", self.prog)[0], 2)                   # one acceptance at a time
+
+    def test_a_runtime_the_project_has_not_enabled_is_refused(self):
+        r = subprocess.run([BIN, "provider", "accept", "codex", "--surface", "local", "--project", "alpha", "--executable", self.prog], capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("is not enabled for project alpha", r.stderr)
+        r = subprocess.run([BIN, "provider", "accept", "claude-code", "--surface", "cloud", "--project", "alpha", "--executable", self.prog], capture_output=True,
+                           text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("requires --surface local", r.stderr)
+
+    def test_the_answer_is_the_owners_and_its_shape_is_checked(self):
+        import gated_answers as G
+        path = "models.runtime_exec.local.claude-code"
+        G.check_path(path)
+        for other in ("models.runtime_exec", "models.runtime_exec.local", path + ".program", path.replace("local", "cloud")):
+            with self.assertRaises(G.Refused):
+                G.check_path(other)
+        rec = {"program": self.prog, "sha256": self.sha(self.prog), "by": "me", "at": "2026-12-12T12:00:00Z"}
+        for env in ({"QARGI_MEMBER_RUN": "yes"},):
+            with mock.patch.dict(os.environ, env):
+                with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                    G.store("alpha", path, rec, self.conf)
+                with self.assertRaisesRegex(G.Refused, "not stored in a member run"):
+                    G.remove("alpha", path, self.conf)
+        self.assertEqual(G.runtime_exec_answers({"models": {"runtime_exec": {"local": {"claude-code": rec}}}}), {"claude-code": rec})
+        good_script = {"path": self.script, "sha256": "a" * 64, "flags": ["-E"]}
+        self.assertFalse(G.owner_problems({"models": {"runtime_exec": {"local": {"claude-code": dict(rec, script=good_script)}}}}))
+        for bad in ({"cloud": {}}, {"local": []}, {"local": {"Bad": rec}}, {"local": {"x": dict(rec, program="bin/x")}},
+                    {"local": {"x": dict(rec, program="/usr//bin/x")}}, {"local": {"x": dict(rec, sha256="ABC")}}, {"local": {"x": dict(rec, by="")}},
+                    {"local": {"x": dict(rec, at="today")}}, {"local": {"x": dict(rec, reason="r")}}, {"local": {"x": {k: rec[k] for k in ("program", "by", "at")}}},
+                    {"local": {"x": dict(rec, script=dict(good_script, flags=[]))}}, {"local": {"x": dict(rec, script=dict(good_script, flags=["-E"] * 5))}},
+                    {"local": {"x": dict(rec, script=dict(good_script, flags=["-EE"]))}}, {"local": {"x": dict(rec, script={"path": self.script})}},
+                    {"local": {"x": dict(rec, script=dict(good_script, path="/a/./b"))}}):
+            self.assertTrue(G.owner_problems({"models": {"runtime_exec": bad}}), bad)
+            with self.assertRaises(G.Refused):
+                G.runtime_exec_answers({"models": {"runtime_exec": bad}})
+
+    def test_native_magic_is_data_with_elf_by_default(self):
+        self.assertIn("7f454c46", P.native_magic(os.path.join(self.tmp, "none.json")))
+        table = self.make("table.json", json.dumps({"native": {"linux": ["cafebabe", "zz"], "other": ["7f454c46"]}}).encode(), 0o644)
+        if sys.platform.startswith("linux"):
+            self.assertEqual(P.native_magic(table), ["cafebabe"])
+        with mock.patch.object(P.sys, "platform", "plan9"):
+            self.assertEqual(P.native_magic(table), [])
 
 
 class LibraryBase(unittest.TestCase):
@@ -3292,23 +3896,24 @@ class Cases(LibraryBase):
         self.assertEqual(res["status"], "fail")                                  # a barrier that denies everything is not a read-only barrier either
 
     def adapter_pack(self, name, adapter_text=None):
-        """A pack with the claude-code adapter and its stand-in transport, as a library pack named `name`."""
-        d = P.definition("claude-code")
-        d["resources"].pop("contract_addenda", None)
-        d["provider"] = name
-        d["adapter"] = "adapter"
-        d["capabilities"] = {"read_only_barrier": {"value": "yes", "note": "n"}}
-        d["barrier"] = {"kind": "adapter"}
-        d["adapter_verbs"] = ["resolve", "dispatch-local", "barrier-check"]
-        d["family"] = None
-        d["models"] = {"catalog": "claude", "use": "alias"}
-        src = os.path.join(self.src, name)
-        os.makedirs(src)
-        jwrite(os.path.join(src, "definition.json"), d)
-        shutil.copy(os.path.join(LIB, "providers", "claude-code", "adapter"), os.path.join(src, "adapter"))
-        if adapter_text is not None:
-            fwrite(os.path.join(src, "adapter"), adapter_text)
-        os.chmod(os.path.join(src, "adapter"), 0o755)
+        """A sealed-pack example that renders agents and delegates its barrier to the shipped default guard."""
+        d = runtime(name, models=CODE["models"], dispatch=CODE["dispatch"], notes={"spawn": CODE["notes"]["spawn"]},
+                    agents=CODE["agents"], resources={"agents": CODE["resources"]["agents"]},
+                    renderers={"agent": CODE["renderers"]["agent"]},
+                    adapter="adapter", adapter_verbs=["resolve", "dispatch-local", "barrier-check"],
+                    capabilities={"read_only_barrier": {"value": "yes", "note": "n"}}, barrier={"kind": "adapter"})
+        if adapter_text is None:
+            # Give the harness's scratch tree its own run. Otherwise the corpus write outside
+            # its sample run can still be in an enclosing member's writable TMP.
+            for marker in ("ability", "refs.before"):
+                path = os.path.join(hermetic.ROOT, "tmp", marker)
+                with open(path, "x") as f:
+                    f.write("build\n")
+                self.addCleanup(os.unlink, path)
+            # Run the harness's sibling adapter in place. A copy would select this pack's name
+            # for both barrier-check and dispatch-local, but this pack has no hook of its own.
+            adapter_text = '#!/bin/sh\nexec "$(dirname "$0")/../claude-code/adapter" "$@"\n'
+        src = self.source(name, d, files={"adapter": adapter_text}, execs=("adapter",))
         shutil.copytree(os.path.join(HERE, "providers", "claude-code"), os.path.join(src, "conformance"), ignore=shutil.ignore_patterns("__pycache__"))
         return src
 
@@ -3947,7 +4552,7 @@ class VersionAndQualification(unittest.TestCase):
                 return subprocess.run([BIN, "provider", "show", name, *args], env=env, capture_output=True, text=True, check=True).stdout
 
             pin = shipped("codex.json")["capabilities"]["skills"]["qualified_with"]["client_version"]
-            for v in ("0.176.0", "0.178.0", pin, "unknown"):
+            for v in ("0.177.4", "0.179.0", pin, "unknown"):
                 env["VERSION_STUB"] = v + " (fixture)"
                 lines = [line for line in show("codex").splitlines() if line.startswith("warn ")]
                 if v in (pin, "unknown"):
@@ -3982,7 +4587,7 @@ class VersionAndQualification(unittest.TestCase):
             with mock.patch.object(P, "definition", return_value=doc):
                 warning = P.codex_version_warning()
             self.assertIn(real, warning)
-            self.assertIn("0.177.4", warning)
+            self.assertIn("0.178.0", warning)
 
     def test_timeout_stops_the_version_probes_process_group(self):
         import codex_version
@@ -3999,14 +4604,14 @@ class VersionAndQualification(unittest.TestCase):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
         self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
-        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.177.4"})           # the pin of every proof run
+        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.178.0"})           # the pin of every proof run
         self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
         self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, {"skills"})   # only the dated skills claim
         sk = cx["capabilities"]["skills"]
-        self.assertEqual(sk["verified_on"], "2026-12-13")                                  # the day of the passing live qualification run
-        self.assertEqual(sk["qualified_with"], {"client_version": "0.177.4", "executable_sha256": "c981cdd5e0c275ca5a4bf980bd7e54aaf97d2190a9523c0ce45d20edf002d768",
+        self.assertEqual(sk["verified_on"], "2026-12-19")                                  # the day of the passing live qualification run
+        self.assertEqual(sk["qualified_with"], {"client_version": "0.178.0", "executable_sha256": "fd1a66f8a2b9da897fab5da8918ed8fa34c821e16ab15c1ecf3dc82dce89d3f4",
                                                 "descriptions_shown": "no", "paths_compressed": True,
-                                                "digest_record": "b14efe37dc95ab684ea38c7458239111d3a14a4f7bcb702ac60f170460152422"})
+                                                "digest_record": "4c1b023dad2da0875a9f71e6208fbba9e55e2ed5678b706f03cad8edfaa71b7e"})
         self.assertEqual(sk["qualified_with"]["client_version"], cx["dispatch"]["qualify"]["client_version"])   # the pin is what the run used
         self.assertEqual(P.qualified_problems(cx["capabilities"], shape=True), [])
         self.assertNotIn("remains unset", sk["note"])
@@ -4014,7 +4619,9 @@ class VersionAndQualification(unittest.TestCase):
             self.assertNotIn(stale, sk["note"])
         for fact in ("qargi doctor", "qargi provider show codex", "secret scan"):
             self.assertIn(fact, sk["note"])
-        for fact in ("uncommitted", "record.json", "qargi-qualify", sk["qualified_with"]["digest_record"]):
+        for fact in (sk["verified_on"], "codex-cli " + sk["qualified_with"]["client_version"], "member-sandbox", "91ec5450",
+                     "Bundle SHA256 cab6e379b605945ad6461aaa8de4e2041803ccd2f63e704e7b0bde52193f3fd4",
+                     "uncommitted", "record.json", "qargi-qualify", sk["qualified_with"]["digest_record"]):
             self.assertIn(fact, sk["source"])
         for unqualified in ("interactive lead loading", "Desktop", "other client versions"):
             self.assertIn(unqualified, sk["note"])                                         # what the run does not qualify stays stated
@@ -5070,11 +5677,11 @@ class ProjectConsumers(ExtensionBase):
         self.assertEqual(self.run_p("adapter-run", "claude-platform", "cloud", "dispatch-local", "--check")[0], 3)
         rc, out, err = self.run_p("adapter-run", "claude-platform", "cloud", "resolve", data=json.dumps({"surface": "cloud", "tier": "balanced", "effort": None, "profile": "build"}))
         self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["model"], "claude-sonnet-5-5")
+        self.assertEqual(json.loads(out)["model"], "claude-sonnet-5-6")
 
     def test_model_prints_the_id_of_a_tier_for_a_surface(self):
         rc, out, _ = self.run_p("model", "claude-platform", "cloud", "balanced")
-        self.assertEqual((rc, out.strip()), (0, "claude-sonnet-5-5"))
+        self.assertEqual((rc, out.strip()), (0, "claude-sonnet-5-6"))
         self.assertEqual(self.run_p("model", "claude", "cloud", "balanced")[0], 1)           # the family is not a runtime
         self.assertEqual(self.run_p("model", "plaincli", "local", "deep")[1].strip(), "my-model")
         self.assertEqual(self.run_p("model", "plaincli", "cloud", "deep")[0], 1)
@@ -5513,6 +6120,47 @@ class Review(unittest.TestCase):
     def test_a_control_character_in_a_run_home_name_is_shown_escaped(self):
         rv, got = self.home_lines({"dispatch": {"home": {"env": "F\x1b[2K", "dir": ".f‮", "link": [{"from": "~/.f/a\x07", "to": "a"}]}}})
         self.assertEqual(got, ["run home (dispatch.home): F\\x1b[2K is RUN/home/.f\\u202e; files of your home linked into it for each run: ~/.f/a\\x07 as a"])
+
+
+# Each step gets one real guard corpus run, one adapter harness and five local
+# provider checks (each can run the escape corpus). The bad and spy adapters
+# answer directly, so only the sealed pack's working adapter invokes the guard.
+_PACK_HOOK = {
+    Cases.test_a_hook_barrier_is_judged_through_the_guard_in_the_hooks_own_protocol,
+    Cases.test_hook_data_that_can_never_refuse_fails_the_check,
+    Cases.test_a_guard_that_lets_a_call_through_fails_the_corpus,
+    Cases.test_an_adapter_that_fails_the_harness_fails_the_check_and_verifies_nothing,
+}
+_SHIPPED_HOOK = {
+    Cases.test_the_shipped_claude_code_hook_data_passes_its_own_corpus,
+    Cases.test_the_harness_runs_the_adapter_with_a_scrubbed_environment_not_the_callers,
+    Cases.test_the_link_case_covers_the_three_modes,
+    Cases.test_without_a_conformance_stub_the_adapter_is_not_run,
+}
+
+
+def _cases(include):
+    return unittest.TestSuite(Cases(name) for name in unittest.defaultTestLoader.getTestCaseNames(Cases)
+                              if include(getattr(Cases, name)))
+
+
+def CasesPackHook():
+    return _cases(lambda method: method in _PACK_HOOK)
+
+
+def CasesShippedHook():
+    return _cases(lambda method: method in _SHIPPED_HOOK)
+
+
+def CasesSealedAdapter():
+    """The working adapter, renderers and any new Cases methods."""
+    return _cases(lambda method: method not in _PACK_HOOK and method not in _SHIPPED_HOOK)
+
+
+def ExceptCases():
+    """Collect every other test, including new classes, in unittest's discovery order."""
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    return unittest.TestSuite(test for group in suite for test in group if type(test) is not Cases)
 
 
 if __name__ == "__main__":

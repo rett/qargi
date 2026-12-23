@@ -18,7 +18,12 @@ fast | par | 300 | 5 | bash tests/test_canon_reach.sh | lib/canon.sh lib/canon.p
 full | par | 300 | 21 | python3 tests/test_tiers.py | lib/tiers.py
 full | par | 300 | 33 | bash tests/test_models.sh
 full | par | 366 | 158 | bash tests/test_no_default_provider.sh
-full | par | 654 | 244 | python3 tests/test_provider.py | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py
+# Cases reached 300 s at -j 6. Divide its 46 s budget and 41 s duration by guard corpus runs
+# until a whole run measures the steps. Allow slightly more for the working adapter's extra processes.
+full | par | 300 | 15 | python3 tests/test_provider.py CasesPackHook | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py lib/providers/* lib/member_policy.py lib/local_run.py lib/conformance/* tests/providers/*
+full | par | 300 | 14 | python3 tests/test_provider.py CasesShippedHook | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py lib/providers/* lib/member_policy.py lib/local_run.py lib/conformance/* tests/providers/*
+full | par | 300 | 17 | python3 tests/test_provider.py CasesSealedAdapter | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py lib/providers/* lib/member_policy.py lib/local_run.py lib/conformance/* tests/providers/*
+full | par | 1000 | 198 | python3 tests/test_provider.py ExceptCases | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py lib/providers/* lib/member_policy.py lib/local_run.py lib/conformance/* tests/providers/*
 # Member snapshots: 48 snapshot/ownership cases measured 198.246s by the native lead; ceil = 199s, budget ceil(199 * 1.10) = 219s, timeout 480s.
 full | par | 1000 | 219 | python3 tests/test_member_skills.py | lib/member_skills.py lib/attempts.py lib/local_run.py lib/local.sh lib/gated_answers.py lib/packs.sh lib/project.sh lib/provider.py lib/providers/* lib/packs_check.py lib/packs_compat.py lib/packs_mcp.py lib/packs_render.py lib/conformance/review.py lib/skill_meta.py lib/prepared_request.py lib/paths.py lib/linker.py lib/role.py lib/agent.sh lib/lib.sh lib/model-defaults.json lib/project_profile.py lib/render.py lib/procenv.py roles/*/* agents/member* contract/*.md tests/prepared_request_cases.py tests/member_skills_fixture.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh tests/dummy_signin.py
 # The checker of a run's evidence (lib/run_evidence.py): synthetic event streams and the fixture bundle, offline. Measured 3.7s; budget ceil(3.7 * 1.1).
@@ -31,7 +36,7 @@ fast | par | 300 | 9 | python3 tests/test_codex_qualify_names.py | tests/live/* 
 # 133s beside other work on the reference machine; budget ceil(133 * 1.1) = 147s, the timeout about three times that.
 full | par | 450 | 147 | bash tests/test_live_harness.sh | tests/live/* lib/run_evidence.py lib/providers/codex.json lib/local_run.py lib/local.sh lib/member_skills.py lib/attempts.py lib/secret_scan.py lib/packs_render.py lib/packs_check.py tests/dummy_signin.py
 fast | par | 300 | 8 | python3 tests/test_render.py | lib/render.py
-full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.sh lib/provider*.py
+full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.sh lib/provider*.py lib/providers/* lib/member_policy.py lib/guard.py lib/agent.sh
 full | par | 400 | 59 | bash tests/test_provider_degrade.sh | lib/provider*.sh lib/provider*.py
 fast | par | 300 | 19 | bash tests/test_provider_notes.sh | lib/provider*.sh lib/provider*.py
 fast | par | 300 | 38 | bash tests/test_runtime_enable.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/gated_answers.py lib/project.sh lib/lib.sh lib/guard.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/*
@@ -59,7 +64,7 @@ fast | par | 300 | 22 | bash tests/test_tier_hook.sh
 full | par | 300 | 17 | bash tests/test_tier_packet.sh
 fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md lib/release_layout.py
 fast | par | 300 | 3 | python3 tests/test_completions.py | bin/qargi lib/commands.py lib/help.py completions/*
-full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py
+full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py lib/guard.py lib/packs_mcp.py lib/member_policy.py lib/providers/*
 full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/lib.sh lib/provider.py lib/marshal_store.py lib/help.py lib/gates.py lib/lead_usage.py
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
@@ -76,6 +81,8 @@ fast | par | 300 | 84 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans
 full | par | 300 | 43 | python3 tests/test_env_apply.py | lib/env*.py lib/procenv.py
 fast | par | 300 | 3 | python3 tests/test_tools.py | lib/tools.py lib/procenv.py
 fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_check.py lib/env_apply.py lib/local_run.py lib/tools.py lib/discover.py lib/supervise.py
+# The ladder of the program a runtime's command starts (lib/runtime_exec.py): the launcher pattern, PATH, the answer and its drift, and the client version probe of lib/codex_version.py through it. Measured 0.6s.
+fast | par | 300 | 1 | python3 tests/test_runtime_exec.py | lib/runtime_exec.py lib/procenv.py lib/member-sandbox.json lib/codex_version.py
 # The launcher of a whole-suite run (verify.environment): 68 cases measured 19.2 to 19.5s on four runs on the reference machine; budget ceil(19.5 * 1.1) = 22s; the timeout is the 300s of its neighbours (the real-scope cases wait on systemd).
 fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/procenv.py lib/paths.py lib/lib.sh
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
@@ -86,7 +93,7 @@ full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/s
 full | par | 300 | 17 | bash tests/test_prompt.sh
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
 # reduced-concurrency TrimmedExpansions passed in 5.18s. Isolate both guard selections from the pool.
-full | serial | 390 | 127 | python3 tests/test_guard.py | lib/guard.py lib/packs_mcp.py
+full | serial | 390 | 127 | python3 tests/test_guard.py | lib/guard.py lib/packs_mcp.py lib/member_sandbox.py lib/member-sandbox.json lib/member_policy.py lib/providers/*
 fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts SubprocessContract McpTools | lib/guard.py lib/packs_mcp.py lib/packs_check.py
 fast | par | 300 | 8 | python3 tests/test_guard_grant.py | lib/guard.py tests/test_guard.py tests/hermetic.py
 # Checkpoint2 8a7a675: agent alone timed out at 678s without assertion failures (137 steps passed);
@@ -151,6 +158,15 @@ fast | par | 300 | 2 | bash tests/test_keep_inventory.sh | lib/local.sh lib/lib.
 fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 # Local list and clean over many runs (the work done once for all of them, the legacy run's one line, clean --applied --legacy): 50 checks over eight synthetic runs measured 24 s in a member run (not the reference machine); recorded 24 s, budget ceil(24 * 1.10) = 27 s.
 full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
+# Member sandbox measured with -j 1 on this host. Budgets are ceil(seconds x 1.1). Bubblewrap could not create the network namespace,
+# so the 8 s sandbox run skipped the live per-call test. The live process test passed.
+fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/*
+# Per-call box measured 15 s with the live per-call test skipped on the same probe.
+full | par | 300 | 17 | python3 tests/test_member_box.py | bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/attempts.py lib/local_run.py tests/test_member_sandbox.py
+# Escape corpus measured 3 s with live containment skipped on the same probe.
+full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/member_policy.py lib/providers/*
+# Dispatch measured 114 s with fake helpers for both sandbox modes.
+full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi lib/local.sh lib/agent.sh lib/rolecard.py lib/refusals.json lib/provider.py lib/providers/* lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py tests/fakeprov.sh tests/fixtures.sh
 # The eight-CPU reference run on tree 7aa5bbface64 measured these groups at 9, 36, 130, 12 and 8 s in row order.
 # Each budget is ceil(seconds x 1.1).
 fast | par | 40 | 10 | python3 tests/test_attempts.py Attempts | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/review_check.py lib/secret_scan.py tests/test_attempts.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
@@ -159,7 +175,7 @@ full | par | 360 | 143 | python3 tests/test_attempts.py Recovery Cleanup | lib/a
 full | par | 240 | 14 | python3 tests/test_attempts.py StateRecovery RegistryAndLocks | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh bin/qargi lib/local.sh lib/review.sh tests/test_attempts.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 470 | 9 | python3 tests/test_attempts.py Receipts CleanupOutputs | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py tests/test_attempts.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 fast | par | 60 | 1 | python3 tests/test_local_run_kill.py | lib/local_run.py tests/test_local_run_kill.py
-# tests/test_attempt_integration.py runs as three steps, one per class (its 87 cases are independent: each makes its own repository, state and runs in setUp). Measured
+# tests/test_attempt_integration.py runs as three steps, one per class (its 96 cases are independent: each makes its own repository, state and runs in setUp). Measured
 # alone on this host, one class at a time with a scratch HOME, while other members worked on it (load average 4 to 6): PrepareAndVerify 159 s, ApplyAndSignals 159 s,
 # Cleanup 170 s (the whole file took 590 s alone and 790 s in a whole run before). Timeouts 1200 s, as the whole file had (PrepareAndVerify took 420 s at load 16 to 18). The budgets share the 195 s the step had, in
 # proportion to the measures: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for ceil(x * 1.1) until the workflow follows.

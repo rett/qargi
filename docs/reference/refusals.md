@@ -20,7 +20,8 @@ lines only; in `detail` it is a digest of 12 hex digits. A list prints three ite
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
 apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
-could not be asked (the class `marshal-remote`) and for a push request whose remote the relay could not ask (the class `seat-push`),
+could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)
+and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),
 77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
@@ -87,6 +88,10 @@ compares them with that page.
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
+| [`member-box-envelope`](#member-box-envelope) | guard | 2 | live | Under the member sandbox a member's shell command runs only inside its envelope |
+| [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
+| [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
+| [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
 | [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
 | [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
 | [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
@@ -210,6 +215,7 @@ compares them with that page.
 | [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
 | [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report, or the registry entry a draft was written for, describes the entry being imported |
 | [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
+| [`runtime-program-unresolved`](#runtime-program-unresolved) | runtime-lookup | 3 | live | A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
 | [`transfer-open`](#transfer-open) | seat-door | 1 | planned | A new assignment waits while a transfer is open (R43) |
@@ -229,7 +235,7 @@ compares them with that page.
 | [`symlink-refused`](#symlink-refused) | seat-door | 1 | planned | No path of the seat's stores is a symbolic link (R88) |
 | [`caretaker-not-vacant`](#caretaker-not-vacant) | seat-door | 1 | planned | A caretaker order waits for a vacant seat (R75) |
 | [`host-in-sandbox`](#host-in-sandbox) | seat-door | 1 | planned | qargi host runs only outside every sandbox, with a passed proof (R33, R103) |
-| [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | planned | A member is dispatched only into a sandbox (dispatch) |
+| [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | live | Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime |
 | [`push-refused`](#push-refused) | seat-door | 1 | planned | A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107) |
 | [`seat-record-invalid`](#seat-record-invalid) | seat-gate | 77 | planned | The answers file of a seated project is readable and its marker valid (R54) |
 | [`seat-record-missing`](#seat-record-missing) | seat-gate | 77 | planned | A seated project has its assignment file and its projection (R55) |
@@ -245,6 +251,7 @@ compares them with that page.
 | [`push-remote-unreachable`](#push-remote-unreachable) | seat-push | 3 | planned | A push request whose remote the relay could not ask changed nothing and may be tried again (R107) |
 | [`runtime-drift`](#runtime-drift) | state | 1 | live | A run starts on the runtime it was prepared for |
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
+| [`runtime-program-drift`](#runtime-program-drift) | state | 1 | live | A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
@@ -683,6 +690,46 @@ compares them with that page.
 - Message: `a member may not write this run record`
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-envelope
+
+- Rule: Under the member sandbox a member's shell command runs only inside its envelope.
+- Why: the box holds the shell: a command outside it would run as the lead's user, with everything that user can reach.
+- Exit 2, live.
+- Fields: none.
+- Message: `a shell command outside the envelope of the member sandbox`
+- Next, for a lead: write the command between the BOX: line of your CARD and a last line QARGI_BOX
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-run
+
+- Rule: A member works only in an open run of its own project and role.
+- Why: the box shows one run: a run the lead's registry does not name as written, a closed one, one of another project or role, a write run for a read-only member or another run than the one the call is made in is not the member's.
+- Exit 2, live.
+- Fields: none.
+- Message: `a member may not work in this run`
+- Next, for a lead: name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-path
+
+- Rule: Under the member sandbox a file tool reaches only what the box of the member's run shows.
+- Why: the guard holds the file tools to the view the box gives the shell: the clone, OUT and TMP of the run and what the box binds read-only.
+- Exit 2, live.
+- Fields: none.
+- Message: `a file tool may not reach this path under the member sandbox`
+- Next, for a lead: name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope
+- Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-hook-stale
+
+- Rule: A member's hook command names its project and roles.
+- Why: without the project the guard cannot tell whether the member sandbox holds the member, so a member file rendered before every hook command named it is refused in a member's run.
+- Exit 2, live.
+- Fields: none.
+- Message: `a hook command that names no project may not run in a member's run`
+- Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state
 
@@ -1894,6 +1941,17 @@ compares them with that page.
 - Next, for a lead: run {verb} again later with --online --refresh; the report keeps what the other sources gave
 - Printed at 1 site; the catalogue lists them.
 
+## Class runtime-lookup
+
+### runtime-program-unresolved
+
+- Rule: A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned.
+- Why: a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs.
+- Exit 3, live.
+- Fields: `verb` (verb), `exe` (name), `runtime` (label), `passed` (path-list).
+- Message: `{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... "$@") or the program the owner named`
+- Next, for a lead: the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)
+
 ## Class seat-door
 
 ### seated-project
@@ -2069,12 +2127,12 @@ compares them with that page.
 
 ### member-sandbox-off
 
-- Rule: A member is dispatched only into a sandbox (dispatch).
+- Rule: Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime.
 - Why: a member without one could reach what the lead holds.
-- Exit 1, planned.
+- Exit 1, live.
 - Fields: `verb` (verb).
-- Message: `{verb} is refused: the sandbox of the member is off, so the dispatch is refused`
-- Next, for a lead: report it to the owner; do not work round it
+- Message: `{verb} cannot sandbox this member. Reviews always require a sandbox`
+- Next, for a lead: check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox
 
 ### push-refused
 
@@ -2216,6 +2274,15 @@ compares them with that page.
 - Fields: `name` (label), `path` (path), `left` (count), `bound` (count), `bound_from` (enum:timeout-option,definition,default), `margin` (count), `cause` (enum:margin,bound-exceeds,refresh-failed), `login` (name).
 - Message: `the sign-in {path} for {name} member runs ends in {left} s, less than the run's bound of {bound} s (set by {bound_from}) plus a margin of {margin} s ({cause}): no member is started`
 - Next, for a lead: sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said
+
+### runtime-program-drift
+
+- Rule: A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH.
+- Why: the pin (models.runtime_exec.local.RUNTIME) names the one program, and the one script, the owner approved by their sha256; a changed file is not the approved one, and a run that fell back to PATH would start a file nobody approved.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `runtime` (label), `have` (name), `want` (name), `by` (name), `at` (name).
+- Message: `{path} is not the file approved for {runtime} (sha256 {have}; approved {want} by {by} at {at})`
+- Next, for a lead: the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear
 
 ### lane-busy
 

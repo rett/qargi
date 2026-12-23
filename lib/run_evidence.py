@@ -49,7 +49,8 @@ An attempt directory (BUNDLE/ARM/N) holds the files of one run, as the qualifica
   clone-inventory.json   {files: [{path, sha256}, ...], links: [{path, target}, ...]} of the clone (links: optional, required for checkout-link)
   precondition.json      {paths: [{path, readable}, ...]}: the offline probe of every path that held a copy of the probe before the run
   client.json            {before, after}: each {version (the line version_argv printed, NAME VERSION), path (the executable's real path), sha256
-                         (of the executable)}, read before the catalog capture and after the run
+                         (of the executable), and script ({path, sha256}) when the executable is an interpreter that runs a pinned script},
+                         read before the catalog capture and after the run
   catalog.json           optional, the offline catalog capture (N0) of the pinned client in a twin of the run's home: {schema 1, entry ({name,
                          locator} as the client lists the probe, "absent", or null when the capture failed), descriptions_shown_offline (true: D
                          is in the prompt input; false: the entry is and D is not; "unknown": the capture failed), paths_compressed (whether the
@@ -364,6 +365,10 @@ def client_problem(client, pin):
         if not (isinstance(r, dict) and isinstance(r.get("version"), str) and isinstance(r.get("path"), str) and r["path"]
                 and isinstance(r.get("sha256"), str) and HEX64.fullmatch(r["sha256"])):
             return None, "client.json: %s is not {version, path, sha256}" % when
+        sc = r.get("script")
+        if "script" in r and not (isinstance(sc, dict) and set(sc) == {"path", "sha256"} and isinstance(sc["path"], str) and sc["path"]
+                                  and isinstance(sc["sha256"], str) and HEX64.fullmatch(sc["sha256"])):
+            return None, "client.json: %s.script is not {path, sha256}" % when
         parts = r["version"].split()
         if len(parts) < 2:
             return None, "client.json: %s.version %s is not NAME VERSION" % (when, json.dumps(r["version"]))
@@ -374,6 +379,8 @@ def client_problem(client, pin):
     b, a = client["before"], client["after"]
     if (b["path"], b["sha256"]) != (a["path"], a["sha256"]):
         return seen["before"], "the client executable changed across the run (path or sha256 before and after differ)"
+    if b.get("script") != a.get("script"):
+        return seen["before"], "the client's script changed across the run (its path or sha256 before and after differ)"
     return seen["before"], None
 
 

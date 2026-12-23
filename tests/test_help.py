@@ -89,6 +89,13 @@ class Sync(unittest.TestCase):
         dev = " ".join(C.TOPICS["dev"][1])
         self.assertIn("Hook-enabled runtimes", dev)
 
+    def test_member_skills_help_matches_the_headless_codex_qualification(self):
+        skills = json.loads(slurp(os.path.join(LIB, "providers", "codex.json")))["capabilities"]["skills"]
+        text = " ".join(H.show_command("packs", "member-skills").split())
+        for fact in (skills["verified_on"], "codex-cli " + skills["qualified_with"]["client_version"],
+                     "headless members", "member-sandbox", "Interactive lead loading and Desktop sessions remain unqualified"):
+            self.assertIn(fact, text)
+
     def test_canonical_target_guidance_preserves_selection_and_explicit_checks(self):
         pack = " ".join(slurp(os.path.join(ROOT, "skills/qargi-packs/SKILL.md")).split())
         self.assertIn("match the selected runtime", pack)
@@ -178,6 +185,20 @@ class Sync(unittest.TestCase):
 
 
 class Render(unittest.TestCase):
+    def test_agent_for_distinguishes_local_selection_from_cloud_output(self):
+        text = " ".join(H.show_command("agent", "for").split())
+        for phrase in ("On the local surface, the first line is MEMBER MODEL EFFORT PROFILE",
+                       "a fifth word RUNTIME",
+                       "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN)",
+                       "sandbox holds the value after SANDBOX=",
+                       "runtime appears only with extra local runtimes",
+                       "triggers runtime-profile-model only in projects with extra local runtimes",
+                       "Without extras, a command runtime reports the catalog and pattern mismatch",
+                       "profile_source, base, member, tier, model, model_id, effort, opt_in, purpose and sandbox",
+                       "With --surface cloud, plain output is one line, INSTANCE MODEL EFFORT PROFILE",
+                       "Cloud fields are instance, base, model, effort, profile, class"):
+            self.assertIn(phrase, text)
+
     def test_overview_names_everything(self):
         out = H.show_overview()
         self.assertIn(C.TAGLINE, out)

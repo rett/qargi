@@ -322,12 +322,14 @@ done
 # is refused all the same, with nothing changed. The gate stays the first line.
 mkdir -p "$T/scr1" "$T/scr2" "$T/cwd"
 prep() { # LABEL BASE SLUG SCRATCH -> the run directory
-  QARGI_ACTOR=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$4" </dev/null | sed -n '1,/^$/s/^RUN=//p'
+  local result run
+  result=$(QARGI_ACTOR=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$4" </dev/null) || return 1
+  run=$(sed -n '1,/^$/s/^RUN=//p' <<<"$result")
+  [[ $run == "$4"/qargi.?????? && -d $run ]] || return 1
+  printf '%s\n' "$run"
 }
-RB=$(prep lead-one:coord:beta:1 feature/beta bb "$T/scr1")      # a run of beta, in scr1
-RA0=$(prep "$LBL" feature/alpha aa "$T/scr2")                   # a run of alpha, in scr2
-RC=$(prep "$LBL" feature/alpha cc "$RB")                        # a run of alpha prepared with its scratch inside the run of beta
-[ -d "$RB" ] && [ -d "$RA0" ] && [ -d "$RC" ] && ok "the runs of the narrowing tests are prepared (beta's, alpha's, and alpha's inside beta's)" || no "prepare: $RB $RA0 $RC"
+RB=$(prep lead-one:coord:beta:1 feature/beta bb "$T/scr1") || { no "prepare beta"; exit 1; }
+RA0=$(prep "$LBL" feature/alpha aa "$T/scr2") || { no "prepare alpha"; exit 1; }
 RA=$RA0
 runsnap() { { snap; find "$RB" "$RA" "$T/cwd" -printf '%p %s %T@\n' | sort; } | sha256sum; }
 vec_refused() { # NAME WANT-TEXT CWD WORDS...: refused under the label of alpha, exit 2, with WANT-TEXT, and nothing changed (state, refs, the runs)
@@ -346,6 +348,19 @@ gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the la
   [ "$before" = "$(runsnap)" ] || no "early gate changed state under $LBL: $*"
   return "$rc"
 }
+# 3 (before alpha's run is renamed below, which makes two runs of one name). Prepare makes no run inside another run; one of before that rule is still in the registry.
+# Prepare can renew alpha's lease before the allocation check.
+allocation_snap() { { sha256sum "$T/s/local-runs.jsonl"; find "$RB" -printf '%p %s %T@\n' | sort; } | sha256sum; }
+before=$(allocation_snap)
+out=$(QARGI_ACTOR=$LBL "$DA" local prepare --repo "$R" --base feature/alpha --slug cc --scratch "$RB" 2>&1 </dev/null); rc=$?
+[ "$rc" != 0 ] && grep -qF "unsafe --scratch $RB: inside a member RUN" <<<"$out" && [ "$before" = "$(allocation_snap)" ] \
+  && ok "prepare refuses a scratch inside beta's run without changing it or the registry" || no "nested prepare rc=$rc: $out"
+# Recreate a pre-lifecycle nested run from alpha's files, with its own name and internal TMP.
+RC=$(mktemp -d "$RB/qargi.XXXXXX") || exit 1
+cp -a "$RA0/." "$RC/" && mkdir -p "$RC/tmp" && printf '%s\n' "$RC/tmp" > "$RC/tmpdir" || exit 1
+jq -ec --arg a "$RA0" --arg c "$RC" --arg tmp "$RC/tmp" 'select(.run == $a) | del(.lifecycle, .in_session_runtime, .command_request)
+  | .run = $c | .tmpdir = $tmp | .slug = "cc"' "$T/s/local-runs.jsonl" > "$T/nested" &&
+  cat "$T/nested" >> "$T/s/local-runs.jsonl" || exit 1
 # 3. A registered run owns its out even inside another run, despite a competing manifest at its root.
 echo '{}' > "$RC/manifest.json"
 gate_alone review check "$RC" && ok "the early gate admits alpha's nested run" || no "early refusal of alpha's nested run"

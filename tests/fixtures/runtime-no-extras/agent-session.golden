@@ -1,5 +1,6 @@
 --- agent for build
 worker sonnet high build
+SANDBOX=strong
 exit 0
 --- agent for build --json
 {
@@ -11,14 +12,16 @@ exit 0
   "member": "worker",
   "tier": "balanced",
   "model": "sonnet",
-  "model_id": "claude-sonnet-5-5",
+  "model_id": "claude-sonnet-5-6",
   "effort": "high",
   "opt_in": false,
-  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own"
+  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for review
 reviewer opus high review
+SANDBOX=strong
 exit 0
 --- agent for review --json
 {
@@ -30,37 +33,40 @@ exit 0
   "member": "reviewer",
   "tier": "deep",
   "model": "opus",
-  "model_id": "claude-opus-5-5",
+  "model_id": "claude-opus-5-6",
   "effort": "high",
   "opt_in": false,
-  "purpose": "judges a change someone else made and writes a report; read-only"
+  "purpose": "judges a change someone else made and writes a report; read-only",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for --profile worker-fast
 worker haiku low worker-fast
+SANDBOX=strong
 exit 0
 --- agent for --profile reviewer-deep
 reviewer opus high reviewer-deep
+SANDBOX=strong
 exit 0
 --- agent models
 bases (one member each, by guard class)
-  worker     write      build,write,test   registered      
-  reviewer   read-only  review             registered      
+  worker     write      build,write,test   registered      |
+  reviewer   read-only  review             registered      |
 profiles (provider: claude-code; tier -> alias -> model/effort; a role of yours uses its class: write -> build, read-only -> review)
-  lead        -         balanced -> sonnet -> claude-sonnet-5-5/medium       shipped    never dispatched 
-  build       worker    balanced -> sonnet -> claude-sonnet-5-5/high         project (roles) 
-  write       worker    balanced -> sonnet -> claude-sonnet-5-5/medium       shipped    
-  test        worker    balanced -> sonnet -> claude-sonnet-5-5/low          shipped    
-  review      reviewer  deep -> opus -> claude-opus-5-5/high                 project (roles) 
-  auditor     reviewer  fast -> haiku -> claude-haiku-5-5/low                shipped    
-  advisor     reviewer  deep -> opus -> claude-opus-5-5/high                 shipped    
-  researcher  reviewer  frontier -> fable -> claude-fable-5-2/high           shipped    opt-in 
-  worker-fast worker    fast -> haiku -> claude-haiku-5-5/low                project    
-  reviewer-deep reviewer  deep -> opus -> claude-opus-5-5/high                 project    
+  lead        -         balanced -> sonnet -> claude-sonnet-5-6/medium       shipped    never dispatched |
+  build       worker    balanced -> sonnet -> claude-sonnet-5-6/high         project (roles) |
+  write       worker    balanced -> sonnet -> claude-sonnet-5-6/medium       shipped    |
+  test        worker    balanced -> sonnet -> claude-sonnet-5-6/low          shipped    |
+  review      reviewer  deep -> opus -> claude-opus-5-6/high                 project (roles) |
+  auditor     reviewer  fast -> haiku -> claude-haiku-5-5/low                shipped    |
+  advisor     reviewer  deep -> opus -> claude-opus-5-6/high                 shipped    |
+  researcher  reviewer  frontier -> fable -> claude-fable-5-2/high           shipped    opt-in |
+  worker-fast worker    fast -> haiku -> claude-haiku-5-5/low                project    |
+  reviewer-deep reviewer  deep -> opus -> claude-opus-5-6/high                 project    |
   offer frontier (claude-fable-5-2) for a hard task: only when asked
 members
-   worker      build,write,test       claude-sonnet-5-5/high       
-   reviewer    review                 claude-opus-5-5/high         
+   worker      build,write,test       claude-sonnet-5-6/high       |
+   reviewer    review                 claude-opus-5-6/high         |
 exit 0
 --- agent models --json
 {
@@ -99,7 +105,7 @@ exit 0
       "class": null,
       "tier": "balanced",
       "model": "sonnet",
-      "model_id": "claude-sonnet-5-5",
+      "model_id": "claude-sonnet-5-6",
       "effort": "medium",
       "opt_in": false,
       "purpose": "coordinates a team; shown here, never dispatched as a member",
@@ -117,7 +123,7 @@ exit 0
       "class": "write",
       "tier": "balanced",
       "model": "sonnet",
-      "model_id": "claude-sonnet-5-5",
+      "model_id": "claude-sonnet-5-6",
       "effort": "high",
       "opt_in": false,
       "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own",
@@ -135,7 +141,7 @@ exit 0
       "class": "write",
       "tier": "balanced",
       "model": "sonnet",
-      "model_id": "claude-sonnet-5-5",
+      "model_id": "claude-sonnet-5-6",
       "effort": "medium",
       "opt_in": false,
       "purpose": "writes the operational documentation on the documentation branch",
@@ -153,7 +159,7 @@ exit 0
       "class": "write",
       "tier": "balanced",
       "model": "sonnet",
-      "model_id": "claude-sonnet-5-5",
+      "model_id": "claude-sonnet-5-6",
       "effort": "low",
       "opt_in": false,
       "purpose": "writes and repairs tests and reports how the suite behaves",
@@ -171,7 +177,7 @@ exit 0
       "class": "read-only",
       "tier": "deep",
       "model": "opus",
-      "model_id": "claude-opus-5-5",
+      "model_id": "claude-opus-5-6",
       "effort": "high",
       "opt_in": false,
       "purpose": "judges a change someone else made and writes a report; read-only",
@@ -207,7 +213,7 @@ exit 0
       "class": "read-only",
       "tier": "deep",
       "model": "opus",
-      "model_id": "claude-opus-5-5",
+      "model_id": "claude-opus-5-6",
       "effort": "high",
       "opt_in": false,
       "purpose": "reviews the lead's synthesized diff (diff stat, task reports, gate verdicts) before sign-off",
@@ -263,7 +269,7 @@ exit 0
       "class": "read-only",
       "tier": "deep",
       "model": "opus",
-      "model_id": "claude-opus-5-5",
+      "model_id": "claude-opus-5-6",
       "effort": "high",
       "opt_in": false,
       "purpose": "",
@@ -305,7 +311,7 @@ exit 0
         "test"
       ],
       "class": "write",
-      "model": "claude-sonnet-5-5",
+      "model": "claude-sonnet-5-6",
       "effort": "high",
       "project": "nxsession",
       "state": [],
@@ -319,7 +325,7 @@ exit 0
         "review"
       ],
       "class": "read-only",
-      "model": "claude-opus-5-5",
+      "model": "claude-opus-5-6",
       "effort": "high",
       "project": "nxsession",
       "state": [],

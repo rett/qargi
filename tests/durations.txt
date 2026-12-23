@@ -3,7 +3,6 @@
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
 622 bash tests/test_flow.sh
-296 python3 tests/test_provider.py
 695 bash tests/test_signin_copy.sh
 822 bash tests/test_review.sh apply
 498 bash tests/test_review.sh scrub
@@ -270,3 +269,12 @@
 399 bash tests/test_agent.sh
 367 bash tests/test_journal.sh
 2 bash tests/test_tool_copy.sh
+13 python3 tests/test_provider.py CasesPackHook
+13 python3 tests/test_provider.py CasesShippedHook
+15 python3 tests/test_provider.py CasesSealedAdapter
+180 python3 tests/test_provider.py ExceptCases
+8 python3 tests/test_member_sandbox.py
+15 python3 tests/test_member_box.py
+3 python3 tests/test_escape_corpus.py
+114 bash tests/test_member_sandbox_dispatch.sh
+1 python3 tests/test_runtime_exec.py

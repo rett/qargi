@@ -214,3 +214,27 @@ def wire(runtime):
             return run_it(plan, run, pending)
 
     runtime.main, runtime.run_it = owned_main, owned_run
+
+
+class _LookupAsRun:
+    """subprocess for lib/prepared_request.py, whose agent for lookups answer as they do in a run (as_run)."""
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, args, *a, **k):
+        r = subprocess.run(args, *a, **k)
+        if r.returncode == 0 and isinstance(args, list) and any(str(w).endswith("/agent.sh") for w in args) and "--json" in args:
+            answer = json.loads(r.stdout)
+            answer.pop("sandbox", None)
+            r.stdout = json.dumps(answer)
+        return r
+
+
+def as_run(prepared_request):
+    """In a run, lib/prepared_request.py asks agent for from lib/local_run.py or lib/prepared_request.py, and agent for leaves the member box to
+    the verb that asks (request_lookup of lib/agent.sh): its answer has no `sandbox` key. A test that calls the module in its own process (python3
+    -I -c, a test file) is not one of those programs, so agent for probes the box and answers with the key, and the selection digest of the
+    request it makes or checks is not the one a run makes or checks. as_run(module) makes the module's lookups answer as they do in a run: the
+    box is still probed (a box that cannot hold the member still refuses), and the key is dropped from the answer."""
+    prepared_request.subprocess = _LookupAsRun()

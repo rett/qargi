@@ -417,7 +417,7 @@ class Guard(HookCase):
         with open(os.path.join(d, "member.md")) as f:
             text = f.read()
         self.assertIn('command: "qargi __guard{{GUARD_ARGS}}"', text)
-        self.assertIn('matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*"', text)
+        self.assertIn('matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"', text)
         tools = [l for l in text.splitlines() if l.startswith("tools:")][0]
         for t in ("Edit", "Write", "Monitor", "ToolSearch", "Skill"):
             self.assertIn(t, tools)
@@ -437,7 +437,7 @@ class Guard(HookCase):
 
     def test_the_tools_the_hook_matches_are_the_tools_the_guard_judges_and_the_docs_list_exactly_them(self):
         """One list of guarded tools in four places: the hook matcher of the member template and of the Claude Code definition, the tool names of the guard's hook
-        data (the definition's barrier.hook and the guard's own copy of it), and the members page. The matcher ends with the pattern of the MCP tools, which
+        data (the definition's barrier.hook as loaded by the guard), and the members page. The matcher ends with the pattern of the MCP tools, which
         are no list: it is the form of the names the definition gives (resources.mcp.permission_rule) with any server and any tool."""
         root = os.path.join(os.path.dirname(BIN), "..")
         with open(os.path.join(root, "lib", "providers", "claude-code.json")) as f:
@@ -454,7 +454,7 @@ class Guard(HookCase):
             self.assertEqual(m.split("|")[-1], mcp, m)
             self.assertEqual(sorted(m.split("|")[:-1]), sorted(names), m)
         self.assertIn("Monitor", names)
-        self.assertEqual(doc["barrier"]["hook"], self.m_hook(), "the guard's own copy of the Claude Code hook data is the definition's")
+        self.assertEqual(doc["barrier"]["hook"], self.m_hook(), "the guard uses the shipped hook data")
         with open(os.path.join(root, "docs", "members-and-providers", "README.md")) as f:
             page = " ".join(f.read().split())
         tools = matchers[0].split("|")[:-1]
@@ -462,8 +462,8 @@ class Guard(HookCase):
         self.assertIn("every call of " + listed + ", and of every MCP tool (`%s`), passes `qargi __guard`" % mcp, page)
 
     def m_hook(self):
-        """CLAUDE_HOOK of guard.py, read as the data it is."""
-        r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps(guard.CLAUDE_HOOK))", LIBDIR],
+        """DEFAULT_HOOK of guard.py, read as the data it is."""
+        r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps(guard.DEFAULT_HOOK))", LIBDIR],
                            capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
 
@@ -926,8 +926,9 @@ class Review(HookCase):
 
 
 class RefusalCodes(HookCase):
-    """Six families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
-    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code."""
+    """Ten families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
+    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code. The four codes of the member sandbox are held by
+    SandboxPaths.test_the_sandbox_refusals_carry_their_codes."""
     setUp, tearDown, ability, call = Review.setUp, Review.tearDown, Review.ability, Review.call
 
     def lines(self, r):
@@ -1009,12 +1010,13 @@ class RefusalCodes(HookCase):
             self.assertTrue(r.stderr.startswith("qargi guard: ") and r.stderr.count("\n") == 1, r)
 
     def test_the_table_is_the_catalogue_of_the_guard_class(self):
-        """One table in guard.py and one catalogue: the six codes of class guard, live, exit 2, with the next step the table gives."""
+        """One table in guard.py and one catalogue: the ten codes of class guard, live, exit 2, with the next step the table gives."""
         with open(os.path.join(LIBDIR, "refusals.json"), encoding="utf-8") as f:
             codes = json.load(f)["codes"]
         guard = {k: v for k, v in codes.items() if v["class"] == "guard"}
         self.assertEqual(sorted(guard), sorted(self.J.m.GUARD_NEXT))
-        self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record"]))
+        self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record",
+                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale"]))
         for code, e in guard.items():
             self.assertEqual((e["exit"], e["status"], e["fields"]), (2, "live", {}), code)
             self.assertEqual(e["next"], {"lead": self.J.m.GUARD_NEXT[code], "host": self.J.m.GUARD_NEXT[code]}, code)
@@ -1728,6 +1730,42 @@ class Skills(HookCase):
                 self.assertEqual(r.returncode, 2, c)
                 self.assertIn("qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent" % path, r.stderr, c)
                 self.assertIn("a member may never write it", r.stderr, c)
+
+    def test_a_member_may_not_pin_or_unpin_the_program_of_a_runtime(self):
+        """models.runtime_exec.local.RUNTIME, the program the owner pinned for a runtime's members, is written only by provider accept --executable and
+        removed only by provider accept --clear (a plan token and the owner's words, through lib/gated_answers.py). The verb in any form, its plan
+        helper, the store behind it and project set|unset of the key are refused to a member."""
+        for c in ("qargi provider accept codex --surface local --executable /usr/bin/true --project p",
+                  "qargi provider accept codex --surface local --executable /usr/bin/true --project p --plan 0123456789ab --approved go",
+                  "qargi provider accept codex --surface local --executable /usr/bin/env --script lib/x.js --flag -E --project p",
+                  "qargi provider accept codex --surface local --clear --project p --plan 0123456789ab --approved go",
+                  "bash -c 'qargi provider accept codex --surface local --executable /usr/bin/true'", "env FOO=1 qargi provider accept codex --surface local --clear",
+                  "python3 -I lib/provider.py accept codex --surface local --executable /usr/bin/true", "bash lib/provider.sh accept codex --surface local --clear"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("is not available to an agent", r.stderr, c)
+        r = self.bash("qargi provider accept codex --surface local --executable /usr/bin/true --project p")
+        self.assertIn("qargi provider accept --executable|--clear pins the program a runtime's members are started with (models.runtime_exec)", r.stderr)
+        for c in ("python3 -I lib/provider.py exec-info p codex --executable /usr/bin/true", "qargi provider exec-info p codex --clear"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("is not available to an agent", r.stderr, c)
+        for c in ("python3 -I lib/gated_answers.py store p models.runtime_exec.local.codex '{\"program\": \"/usr/bin/true\"}'",
+                  "./lib/gated_answers.py remove p models.runtime_exec.local.codex"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
+            self.assertIn("as well as models.accept_no_sandbox and models.runtime_exec", r.stderr, c)
+        for path in ("models.runtime_exec", "models.runtime_exec.local", "models.runtime_exec.local.codex", "models.runtime_exec.local.codex.program"):
+            for c in ("qargi project set p %s '{}'" % path, "bash lib/project.sh set p %s x" % path):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, c)
+                self.assertIn("qargi project set of %s changes the program the owner pinned for a runtime's members (models.runtime_exec) and is not available to an agent" % path, r.stderr, c)
+            r = self.bash("qargi project unset p %s" % path)
+            self.assertEqual(r.returncode, 2, path)
+            self.assertIn("is not available to an agent", r.stderr, path)
+        r = self.bash("qargi project set p models '{\"runtime_exec\": {}}'")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("is not available to an agent", r.stderr)
 
     def test_refuses_provider_enable_and_disable_of_a_runtime_to_a_member(self):
         """provider enable|disable PROJECT --runtime NAME approves what a member may run on (another barrier, a sign-in linked into the run, an
@@ -3597,14 +3635,16 @@ class Marshal(HookCase):
         os.symlink(cred, os.path.join(self.clone, "to-creds"))
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "marshal_ed25519")}), ("Read", {"file_path": os.path.join(cred, "marshal_ed25519.pub")}),
                           ("Read", {"file_path": "to-creds/marshal_ed25519"}), ("Grep", {"pattern": "BEGIN", "path": os.path.join(cred, "marshal_ed25519")}), ("Grep", {"pattern": "BEGIN", "path": cred}),
-                          ("Grep", {"pattern": "BEGIN", "path": "to-creds"})):
+                          ("Grep", {"pattern": "BEGIN", "path": "to-creds"}),
+                          # Glob is a search tool of the hook since it joined the protocol: on the credentials directory it is refused as Grep is
+                          ("Glob", {"pattern": "*", "path": cred}), ("Glob", {"pattern": cred + "/marshal_*"}), ("Glob", {"pattern": "to-creds/*"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
             self.assertIn("the marshal's signing key", res.stderr)
             self.assertIn(self.KEY_NOTE, res.stderr)
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "tok")}), ("Read", {"file_path": os.path.join(cred, "marshalled")}),
                           ("Read", {"file_path": os.path.join(self.conf, "marshal_ed25519")}), ("Grep", {"pattern": "x", "path": os.path.join(cred, "tok")}),
-                          ("Grep", {"pattern": "x", "path": "src"}), ("Glob", {"pattern": "*", "path": cred}), ("Read", {"file_path": "skills/sample"})):
+                          ("Grep", {"pattern": "x", "path": "src"}), ("Glob", {"pattern": "*", "path": "src"}), ("Read", {"file_path": "skills/sample"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 0, (tool, inp, res.stderr))
 
@@ -3947,6 +3987,31 @@ class FailsClosed(HookCase):
         rc, err = self.run_main(call)
         self.assertEqual((rc, err), (0, ""))
 
+    def test_a_forced_exception_in_the_sandbox_check_is_exit_2(self):
+        def boom(*a, **k):
+            raise RuntimeError("forced")
+        call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        for name in ("sandbox_need", "enveloped", "box_tool"):
+            rc, err = self.run_main(call, (name, boom))
+            self.assertEqual(rc, 2, name)
+            self.assertIn("qargi guard: internal error (RuntimeError: forced)", err)
+
+    def test_answers_that_cannot_be_read_refuse_the_call(self):
+        """The member sandbox is read from the project's answers at each call: answers the guard cannot read refuse every shell call, an envelope too."""
+        w = box_world(self)
+        # Use a hook cwd outside every run even when scratch is in a member TMP.
+        cwd = "/"
+        for text in ("{nope", "", "7", json.dumps({"models": {"accept_no_sandbox": {"local": {"claude-code": "yes"}}}})):
+            w.answers(text=text)
+            for c in ("ls", w.box(w.runs["build"], "ls")):
+                r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": cwd}, w.env())
+                self.assertEqual((r.returncode, r.stdout), (2, ""), (text, c))
+                self.assertIn("the answers of project alpha cannot be read", r.stderr)
+                self.assertTrue(guard_shaped(r.stderr), r.stderr)
+        w.answers()
+        r = self.hook(list(MEMBER), {"tool_name": "Bash", "tool_input": {"command": w.box(w.runs["build"], "ls")}, "cwd": cwd}, w.env())
+        self.assertEqual(r, Verdict(0, "", ""))
+
     def test_input_the_guard_cannot_read_is_exit_2_end_to_end(self):
         for inp in ({"tool_name": "Bash", "tool_input": {"command": 7}}, {"tool_name": "Bash", "tool_input": "ls"},
                     {"tool_name": "Edit", "tool_input": {"file_path": ["a"]}}, ["not", "an", "object"]):
@@ -4066,7 +4131,7 @@ class MemoryTiers(HookCase):
 
 
 class HookProtocol(unittest.TestCase):
-    """The hook protocol is data (CLAUDE_HOOK, or the barrier.hook of a definition): it turns the hook's JSON into a neutral Call, and the
+    """The hook protocol is data (DEFAULT_HOOK, or the barrier.hook of a definition): it turns the hook's JSON into a neutral Call, and the
     decisions see only that."""
     @staticmethod
     def load():
@@ -4084,27 +4149,30 @@ class HookProtocol(unittest.TestCase):
                            ({"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "n"}, "cwd": "/w"}, ("write", "NotebookEdit", "", "n", "/w")),
                            ({"tool_name": "Read", "tool_input": {"file_path": "r"}, "cwd": "/w"}, ("read", "Read", "", "r", "/w")),
                            ({"tool_name": "Grep", "tool_input": {"path": "d", "pattern": "x"}, "cwd": "/w"}, ("search", "Grep", "", "d", "/w")),
-                           ({"tool_name": "Glob", "tool_input": {"pattern": "*"}, "cwd": "/w"}, (None, "Glob", "", "", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "*"}, "cwd": "/w"}, ("search", "Glob", "", "", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "src/**/*.py", "path": "d"}, "cwd": "/w"}, ("search", "Glob", "", "d/src", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "/h/.ssh/*", "path": "d"}, "cwd": "/w"}, ("search", "Glob", "", "/h/.ssh", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "/*"}, "cwd": "/w"}, ("search", "Glob", "", "/", "/w")),
+                           ({"tool_name": "Glob", "tool_input": {"pattern": "a/b.txt"}, "cwd": "/w"}, ("search", "Glob", "", "a/b.txt", "/w")),
+                           ({"tool_name": "Grep", "tool_input": {"pattern": "/etc/*"}, "cwd": "/w"}, ("search", "Grep", "", "", "/w")),
                            ({"tool_name": "Bash", "tool_input": None, "cwd": None}, ("shell", "Bash", "", "", os.getcwd()))):
-            self.assertEqual(tuple(g.parse_call(g.CLAUDE_HOOK, data)), want, data)
+            self.assertEqual(tuple(g.parse_call(g.DEFAULT_HOOK, data)), want, data)
 
-    def test_the_shipped_claude_code_definition_carries_the_data_the_guard_has_built_in(self):
+    def test_the_default_hook_uses_the_shipped_claude_code_definition(self):
         path = os.path.join(os.path.dirname(BIN), "..", "lib", "providers", "claude-code.json")
-        if not os.path.exists(path):
-            self.skipTest("lib/providers/claude-code.json is not shipped yet")
         with open(path) as f:
             hook = json.load(f)["barrier"]["hook"]
-        self.assertEqual(hook, self.load().CLAUDE_HOOK)
+        self.assertEqual(hook, self.load().DEFAULT_HOOK)
 
     def test_hook_data_that_can_never_refuse_is_not_used(self):
         """A refusal that exits like an allow and prints nothing a runtime reads as a denial would let every push and skill write through: the
         data that says so is a problem, whichever way it is written."""
         g = self.load()
-        self.assertIsNone(g.hook_problem(g.CLAUDE_HOOK))
+        self.assertIsNone(g.hook_problem(g.DEFAULT_HOOK))
         for name in ("FAKEMD_HOOK", "FAKECLI_HOOK"):
             self.assertIsNone(g.hook_problem(globals()[name]), name)
         def with_deny(deny, allow=None):
-            h = json.loads(json.dumps(g.CLAUDE_HOOK))
+            h = json.loads(json.dumps(g.DEFAULT_HOOK))
             h["deny"] = deny
             if allow is not None:
                 h["allow"] = allow
@@ -4119,11 +4187,38 @@ class HookProtocol(unittest.TestCase):
                             ({"exit": 3, "stdout": {"a": [{"b": "no: {reason}"}]}}, {"exit": 0})):
             self.assertIsNone(g.hook_problem(with_deny(deny, allow)), (deny, allow))
 
+    def test_the_envelope_is_one_anchored_pattern_over_the_whole_command(self):
+        """The envelope of the member sandbox: the tool root as a literal (a dot in it is a dot), the run, the quoted tag and the same tag as the last line,
+        with the body between them, newlines and all."""
+        g = self.load()
+        p = g.box_pattern("/opt/q.1")
+        m = p.match("/opt/q.1/bin/qargi __box /r/qargi.x <<'QARGI_BOX_2'\nls\ncd src\nQARGI_BOX_2\n")
+        self.assertEqual((m.group(1), m.group(2), m.group("body")), ("/r/qargi.x", "QARGI_BOX_2", "ls\ncd src"))
+        for c in ("/opt/qx1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOX", "x/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOX",
+                  "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOX\nls", "/opt/q.1/bin/qargi __box r <<'QARGI_BOX'\nls\nQARGI_BOX",
+                  "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX'\nls\nQARGI_BOXY", "/opt/q.1/bin/qargi __box /r <<'QARGI_BOX' \nls\nQARGI_BOX"):
+            self.assertIsNone(p.match(c), c)
+        self.assertEqual(g.box_line("/opt/q.1", None), "/opt/q.1/bin/qargi __box RUN <<'QARGI_BOX'")
+
+    def test_glob_pointers_name_read_or_search_tools(self):
+        """glob_pointers (optional) maps a read or search tool to the pointers of its glob pattern; any other shape is a problem of the data."""
+        g = self.load()
+        self.assertEqual(g.DEFAULT_HOOK["glob_pointers"], {"Glob": ["/tool_input/pattern"]})
+        hook = dict(g.DEFAULT_HOOK, glob_pointers={"Read": ["/tool_input/pattern"]})
+        call = g.parse_call(hook, {"tool_name": "Read", "tool_input": {"pattern": "tree/**"}})
+        self.assertEqual((call.kind, call.path), ("search", "tree"))
+        for gp in ({"Bash": ["/tool_input/pattern"]}, {"Nosuch": ["/p"]}, {"Glob": "/tool_input/pattern"}, {"Glob": []}, {"Glob": ["pattern"]}, ["/p"]):
+            h = dict(g.DEFAULT_HOOK, glob_pointers=gp)
+            self.assertIn("barrier.hook.glob_pointers", g.hook_problem(h) or "", gp)
+        self.assertIsNone(g.hook_problem({k: v for k, v in g.DEFAULT_HOOK.items() if k != "glob_pointers"}))
+        with self.assertRaises(TypeError):
+            g.parse_call(g.DEFAULT_HOOK, {"tool_name": "Glob", "tool_input": {"pattern": ["*"]}})
+
     def test_a_hook_input_that_cannot_be_read_is_an_error_not_a_pass(self):
         g = self.load()
         for data in ([], "ls", None, {"tool_name": "Bash", "tool_input": "ls"}, {"tool_name": "Bash", "tool_input": [1]}):
             with self.assertRaises(TypeError, msg=data):
-                g.parse_call(g.CLAUDE_HOOK, data)
+                g.parse_call(g.DEFAULT_HOOK, data)
 
 
 def runtime(name, **parts):
@@ -4160,6 +4255,9 @@ class ProviderHook(HookCase):
                 f.write(text)
         self.define("fakemd", barrier={"kind": "hook", "hook": FAKEMD_HOOK})
         self.define("fakecli", barrier={"kind": "hook", "hook": FAKECLI_HOOK})
+        # A surrounding member run would make every fixture path part of its writable TMP.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.t + "/") and is_run(p)))
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -4259,6 +4357,13 @@ class ProviderHook(HookCase):
         r = self.cli("sh", {"command": 7})
         self.assertEqual((r.returncode, r.stderr), (3, ""))
         self.assertIn("internal error", r.stdout)
+
+    def test_invalid_mcp_names_use_the_json_denial(self):
+        for rule, reason in (("mcp__{server}", "invalid MCP naming rule"), ("{server}_{tool}", "hook and MCP tool names overlap")):
+            with self.subTest(rule=rule):
+                self.define("fakemd", barrier={"kind": "hook", "hook": FAKEMD_HOOK},
+                            resources={"mcp": {"permission_rule": rule}})
+                self.assertIn(reason, self.denied_md(self.md("run_shell", {"cmd": "ls"})))
 
     def refused_before_judging(self, args, *words):
         r = self.run_guard(args, {"event": {"tool": "run_shell", "args": {"cmd": "ls"}}})
@@ -7156,13 +7261,23 @@ class BraceBudget(HookCase):
         def unmemoized(word, limit=G.MAX_BRACE):
             return memo.__wrapped__(word, limit)
         unmemoized.cache_clear = lambda: None
+        decide = G.decide_call
+        counts = []
+
+        def measure(call):
+            result = decide(call)
+            counts.append(G._BRACE_WORK[0])
+            return result
+
         real = G.MAX_BRACE_WORK
         G.MAX_BRACE_WORK = 1000
         try:
             for G.brace_expand in (memo, unmemoized):
-                r = self.bash(cmd, XP=self.clone)
+                counts.clear()
+                with patch.object(G, "decide_call", measure):
+                    r = self.bash(cmd, XP=self.clone)
                 self.assertEqual(r.returncode, 0, (G.brace_expand, r.stderr[:200]))
-                self.assertEqual(G._BRACE_WORK[0], 3 * 256, G.brace_expand)
+                self.assertEqual(counts, [3 * 256], G.brace_expand)
                 r = self.bash(cmd, XP=os.path.join(self.clone, "[q]"))
                 self.assertEqual(r.returncode, 2, (G.brace_expand, r.stderr[:200]))
                 self.assertIn("brace expression", r.stderr)
@@ -8783,6 +8898,9 @@ class FifthReview(HookCase):
 
     def setUp(self):
         ThirdReview.setUp(self)
+        # The scratch directory may itself be under an enclosing run's TMP.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.t + "/") and is_run(p)))
         for d in ("home/.config/git", "home/.ssh", "home/.claude/commands", "home/.claude/hooks"):
             os.makedirs(os.path.join(self.t, d), exist_ok=True)
         for name in ("home/.gitconfig", "home/.config/git/config", "home/.claude/settings.json", "home/.claude.json", "home/.claude/CLAUDE.md", "home/.bashrc", "home/.ssh/config"):
@@ -8907,7 +9025,7 @@ class FifthReview(HookCase):
         tmp = os.path.join(self.t, "shm-tmp")
         os.makedirs(tmp)
         with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp}) + "\n")
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp, "in_session_runtime": "claude-code"}) + "\n")
         runtmp = os.path.join(self.run_dir, "tmp")
         os.makedirs(runtmp)
         allowed = ["echo x > %s/report.md" % self.out, "echo x > %s/n" % tmp, "echo x > %s/n" % runtmp, "cp r %s/" % tmp, "git log > %s/l" % tmp, "echo x > /dev/null", "echo x > /dev/stderr",
@@ -8941,7 +9059,7 @@ class FifthReview(HookCase):
         away = os.path.join(self.t, "plain")                               # the working directory of the call: in no run
         cmds = ["echo x > %s/n" % tmp, "cp r %s/" % tmp, "git log > %s/l" % tmp, "mkdir %s/d" % tmp, "touch %s/n" % tmp, "sort -o %s/s f" % tmp]
         with open(reg, "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp}) + "\n")
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp, "in_session_runtime": "claude-code"}) + "\n")
         self.assertEqual(self.not_allowed(cmds, away, "read-only"), [])
         for tool in ("Write", "Edit"):
             self.assertEqual(self.call(tool, {"file_path": os.path.join(tmp, "n")}, away, "read-only").returncode, 0, tool)
@@ -8966,7 +9084,7 @@ class FifthReview(HookCase):
         self.assertEqual(r.returncode, 2)
         # a member of another run, called from inside it, is held to its own OUT and TMP as before
         with open(reg, "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp}) + "\n")
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp, "in_session_runtime": "claude-code"}) + "\n")
         other = os.path.join(self.t, "run2")
         for d in ("clone", "out"):
             os.makedirs(os.path.join(other, d))
@@ -8977,8 +9095,9 @@ class FifthReview(HookCase):
         self.assertEqual(self.not_allowed(["echo x > %s/out/r.md" % other], os.path.join(other, "clone"), "read-only"), [])
 
     def test_a_member_run_mark_limits_the_tmp_match_to_the_tmp_of_its_own_run(self):
-        """With QARGI_MEMBER_RUN in the hook's environment the member is known: the TMP of another run does not find that run, so a read-only member of run A cannot
-        write the TMP of run B by its path (Bash and the file tools alike). Without the mark the path match is as before."""
+        """With QARGI_MEMBER_RUN in the environment the member is known: the TMP of another run does not find that run, so a read-only member of run A cannot
+        write the TMP of run B by its path (Bash and the file tools alike). Without the mark the path match is as before. These are the rules of judge(), the
+        layer the body of an envelope meets: through the hook, a hook command that names no project is refused every call that carries the mark."""
         tmp_a, tmp_b = (os.path.join(self.t, d) for d in ("shm-a", "shm-b"))
         other = os.path.join(self.t, "run2")
         for d in (tmp_a, tmp_b, os.path.join(other, "clone"), os.path.join(other, "out"), os.path.join(self.t, "plain")):
@@ -8990,12 +9109,27 @@ class FifthReview(HookCase):
             f.write(json.dumps({"run": self.run_dir, "tmpdir": tmp_a}) + "\n" + json.dumps({"run": other, "tmpdir": tmp_b}) + "\n")
         away = os.path.join(self.t, "plain")
 
-        def verdicts(mark, tmp):
+        def judged(mark, call):
+            """judge() of the read-only class on the call, in this environment with the mark or without it: the refusal, or None."""
             env = self.env()
             if mark:
                 env["QARGI_MEMBER_RUN"] = mark
-            return [self.hook(["--class", "read-only"], {"tool_name": "Bash", "tool_input": {"command": "echo x > %s/n" % tmp}, "cwd": away}, env).returncode,
-                    self.hook(["--class", "read-only"], {"tool_name": "Write", "tool_input": {"file_path": os.path.join(tmp, "n")}, "cwd": away}, env).returncode]
+
+            def go():
+                m, saved = self.J.m, dict(os.environ)
+                m.CLASS = "read-only"
+                environ(env)
+                try:
+                    return m.judge(call)
+                finally:
+                    environ(saved)
+                    m.CLASS = ""
+            return self.J.run(go)
+
+        def verdicts(mark, tmp):
+            Call = self.J.m.Call
+            return [0 if judged(mark, c) is None else 2
+                    for c in (Call("shell", "Bash", "echo x > %s/n" % tmp, "", away), Call("write", "Write", "", os.path.join(tmp, "n"), away))]
         self.assertEqual(verdicts(self.run_dir, tmp_a), [0, 0])                  # its own TMP
         self.assertEqual(verdicts(self.run_dir, tmp_b), [2, 2])                  # another run's TMP
         self.assertEqual(verdicts(other, tmp_b), [0, 0])
@@ -9003,8 +9137,12 @@ class FifthReview(HookCase):
         self.assertEqual(verdicts(os.path.join(self.t, "gone"), tmp_a), [2, 2])  # a mark that names no run finds none
         self.assertEqual(verdicts(None, tmp_a), [0, 0])                          # no mark: the path names the run, as before
         self.assertEqual(verdicts(None, tmp_b), [0, 0])
-        r = self.hook(["--class", "read-only"], {"tool_name": "Write", "tool_input": {"file_path": os.path.join(tmp_b, "n")}, "cwd": away}, dict(self.env(), QARGI_MEMBER_RUN=self.run_dir))
-        self.assertIn("no run directory", r.stderr)
+        self.assertIn("no run directory", judged(self.run_dir, self.J.m.Call("write", "Write", "", os.path.join(tmp_b, "n"), away)))
+        # through the hook, a hook command that names no project is refused with the mark, whatever the path
+        for tmp in (tmp_a, tmp_b):
+            r = self.hook(["--class", "read-only"], {"tool_name": "Write", "tool_input": {"file_path": os.path.join(tmp, "n")}, "cwd": away}, dict(self.env(), QARGI_MEMBER_RUN=self.run_dir))
+            self.assertEqual(r.returncode, 2, r)
+            self.assertIn("the hook command names no project", r.stderr)
 
     # --- G7: a cd the guard cannot read leaves the directory unknown, and a relative write after it is refused
     def test_a_cd_to_a_directory_the_guard_cannot_name_makes_a_relative_write_unreadable(self):
@@ -9285,6 +9423,22 @@ class SubprocessContract(unittest.TestCase):
         self.refusal(self.call("Bash", {"command": "git push"}, env={}), "empty environment", "Agents never push")
         self.assertEqual(self.call("Bash", {"command": "ls"}, env={}), Verdict(0, "", ""))
 
+    def test_the_member_sandbox_in_the_process(self):
+        """Under the member sandbox the process refuses a bare command (2 and one line on stderr), passes the envelope (0 and silence) and refuses on
+        answers it cannot read."""
+        w = box_world(self)
+        # The lead calls from outside any run, including one enclosing scratch.
+        call = lambda c, args=MEMBER: self.verdict(list(args), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}, w.env())
+        self.refusal(call("ls"), "bare", "this command is not the envelope")
+        self.assertEqual(call(w.box(w.runs["build"], "git status")), Verdict(0, "", ""))
+        self.refusal(call(w.box(w.runs["build"], "git push origin HEAD")), "body", "Agents never push")
+        self.refusal(call(w.box(w.runs["beta"], "ls")), "beta", "is a run of project beta")
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.assertEqual(call("ls"), Verdict(0, "", ""))
+        self.refusal(call("ls", REVIEWER), "read-only", "this command is not the envelope")
+        w.answers(text="{nope")
+        self.refusal(call("ls"), "unreadable", "the answers of project alpha cannot be read")
+
     def test_a_fixed_sample_of_the_case_tables_has_the_shape_of_a_verdict(self):
         pool = case_pool(self)
         self.assertGreater(len(pool), 1000)
@@ -9338,7 +9492,8 @@ class McpTools(HookCase):
 
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
-        self.home, self.conf, self.state, self.outside = (os.path.join(self.t, d) for d in ("home", "conf", "state", "outside"))
+        self.home, self.conf, self.state, repo = (os.path.join(self.t, d) for d in ("home", "conf", "state", "outside"))
+        self.outside = "/"  # hook payload only, outside every run even when the test's scratch parent is a member run
         for d in ("home", "conf/packs/tools", "conf/projects", "state", "outside"):
             os.makedirs(os.path.join(self.t, d))
         self.runs, registry = {}, []
@@ -9349,10 +9504,10 @@ class McpTools(HookCase):
             for name, text in (("ability", role + "\n"), ("class", cls + "\n"), ("refs.before", "")):
                 self.put(os.path.join(run, name), text)
             self.runs[role] = run
-            registry.append({"run": run, "slug": "x", "ability": role, "class": cls, "project": "alpha", "tmpdir": os.path.join(run, "tmp"), "repo": self.outside})
+            registry.append({"run": run, "slug": "x", "ability": role, "class": cls, "project": "alpha", "tmpdir": os.path.join(run, "tmp"), "repo": repo})
         self.put(os.path.join(self.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in registry))
         self.put(os.path.join(self.conf, "projects", "alpha.json"), json.dumps(
-            {"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/x", "path": self.outside, "long_lived": ["main"]},
+            {"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/x", "path": repo, "long_lived": ["main"]},
              "roles": {"build": {}, "review": {}, "write": {"packs_off": ["tool:kb"]}}, "models": {"provider": {"local": "claude-code"}}}))
         self.links = []
         self.pack("kb", self.KB, write_ok=True)
@@ -9479,10 +9634,27 @@ class McpTools(HookCase):
                     self.refused("build", (("mcp__kb__search", "no valid class"),))
 
     def test_the_member_mark_names_the_run_of_a_call_made_elsewhere(self):
-        self.allowed(self.outside, ("mcp__kb__platform_delete_knowledge", "mcp__only-build__list_x"), QARGI_MEMBER_RUN=self.runs["build"])
-        self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "under the read-only class"),), QARGI_MEMBER_RUN=self.runs["review"])
-        self.refused(self.outside, (("mcp__kb__search", "no run directory is found from the directory of this call and the hook command does not say whose member this is"),),
+        """The run the mark names decides the role, whatever the roles of the hook command; a mark that names no run leaves the roles of the hook command."""
+        both = ("--project", "alpha", "--roles", "build,review")
+        self.allowed(self.outside, ("mcp__kb__platform_delete_knowledge", "mcp__only-build__list_x"), *both, QARGI_MEMBER_RUN=self.runs["build"])
+        self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "under the read-only class"),), *both, QARGI_MEMBER_RUN=self.runs["review"])
+        self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "must be allowed for each of build, review"),), *both,
                      QARGI_MEMBER_RUN=os.path.join(self.t, "no-such-run"))
+        self.allowed(self.outside, ("mcp__kb__search",), *both, QARGI_MEMBER_RUN=os.path.join(self.t, "no-such-run"))
+
+    def test_a_hook_command_that_names_no_project_is_refused_every_call_with_the_member_mark(self):
+        """Every member file names its project in its hook command; one that does not is from before, and with the member mark set the guard refuses every call
+        of it, an MCP call in the member's own run too, with the refresh that writes the project in. Without the mark it is judged as it was."""
+        for mark in (self.runs["build"], os.path.join(self.t, "no-such-run"), ""):
+            for tool in ("mcp__kb__search", "mcp__kb__getStatus"):
+                for where in ("build", self.outside):
+                    r = self.call(tool, where, QARGI_MEMBER_RUN=mark)
+                    self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, where, mark, r))
+                    self.assertTrue(guard_shaped(r.stderr), r.stderr)
+                    self.assertIn("the hook command names no project (--project P --roles a,b) and this call is made in a member's run", r.stderr)
+                    self.assertIn("qargi agent refresh NAME --project P", r.stderr)
+        self.allowed("build", ("mcp__kb__search",))
+        self.refused(self.outside, (("mcp__kb__search", "the hook command does not say whose member this is"),))
 
     def test_without_a_run_the_hook_command_says_whose_member_it_is(self):
         """An MCP call names no path, and a member a session starts works in a directory outside its run: the hook command of a member with MCP tools
@@ -9516,11 +9688,22 @@ class McpTools(HookCase):
                 self.assertEqual(r.returncode, 2, args)
                 self.assertIn("does not name the member's project and roles", r.stderr, args)
                 self.assertIn("refusing every call until the member is refreshed", r.stderr, args)
-        self.assertEqual(self.hook(["--project", "alpha", "--roles", "build"], {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": self.outside}, self.env()), Verdict(0, "", ""))
+        # a hook command that names the member well reaches the decisions: the member sandbox holds alpha's members (Envelope), and with the owner's
+        # acceptance for the write class the command is judged as it always was
+        good = lambda: self.hook(["--project", "alpha", "--roles", "build"], {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": self.outside}, self.env())
+        r = good()
+        self.assertEqual(r.returncode, 2, r)
+        self.assertIn("this command is not the envelope", r.stderr)
+        path = os.path.join(self.conf, "projects", "alpha.json")
+        with open(path) as f:
+            doc = json.load(f)
+        doc["models"]["accept_no_sandbox"] = {"local": {"claude-code": ACCEPTED}}
+        self.put(path, json.dumps(doc))
+        self.assertEqual(good(), Verdict(0, "", ""))
 
     def test_a_tool_that_is_no_mcp_tool_is_not_judged(self):
-        self.allowed(self.outside, ("Glob", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
-        self.allowed("review", ("Glob", "mcp_kb_search"))
+        self.allowed(self.outside, ("WebSearch", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
+        self.allowed("review", ("WebSearch", "mcp_kb_search"))
         self.refused(self.outside, (("mcp__a__b", "no run directory"), ("mcp__kb__x__y", "no run directory"), ("mcp__\n__x", "no run directory")))
         # a name that starts as the runtime's MCP tool names do is judged without their form too: the hook matcher sends every mcp__ name, and none
         # of them is passed for being no MCP tool's
@@ -9556,7 +9739,11 @@ class McpTools(HookCase):
         self.refused("build", (("kb.issue-close", "is always_ask"), ("kb.nosuch", "is not a tool of a tool pack linked"), ("kb.platform_list_items", "is not a tool of a tool pack linked")), "--provider", "dotted")
         self.allowed("build", ("twin.a.b", "twin.a_b", "kb.platform.list_items"), "--provider", "dotted")          # as written, the two tools of twin have two names
         self.refused("review", (("kb.repo/push", "its policy is auto"),), "--provider", "dotted")
-        self.refused("build", (("t:kb:search", "writes MCP tool names by a rule this version does not know (resources.mcp.name_key \"rot13\")"),), "--provider", "oddkey")
+        # An unknown key invalidates the protocol before any call reaches pack policy.
+        for tool in ("t:kb:search", "Other"):
+            self.assertEqual(self.call(tool, "build", "--provider", "oddkey"), Verdict(2, "",
+                "qargi guard: cannot use the hook protocol of provider oddkey (the runtime's definition writes MCP tool names by a rule "
+                "this version does not know (resources.mcp.name_key \"rot13\")); refusing every call until the hook command or the definition is fixed.\n"))
         self.refused("build", (("mcp__kb__issue-close", "is always_ask"),))                 # the next call without --provider is Claude Code's again
 
     def test_the_names_the_guard_assumes_are_the_definitions(self):
@@ -11415,6 +11602,719 @@ class LeadVerbText(HookCase):
             body = " ".join(body.split())
             self.assertIn(data, body, name)
             self.assertIn(second, body, name)
+
+
+
+ACCEPTED = {"by": "owner", "at": "2026-12-15T00:00:00Z", "reason": "a scratch project"}
+
+
+def box_world(tc):
+    """A scratch lead for the member sandbox: a configuration, a state and a home of its own, an install record of a tool root, projects alpha and beta, and
+    the runs the lead's registry names (build and review of alpha, build of beta, a closed build of alpha), each with its clone, OUT and TMP. Removed by a
+    cleanup of the test tc. w.env(): the hook's environment; w.answers(...): alpha's answers; w.box(run, body): an envelope."""
+    t = os.path.realpath(tempfile.mkdtemp())
+    tc.addCleanup(shutil.rmtree, t, True)
+    w = types_ns(t=t, home=os.path.join(t, "home"), conf=os.path.join(t, "conf"), state=os.path.join(t, "state"), tool=os.path.join(t, "tool"),
+                 repo=os.path.join(t, "repo"), runs={}, tmps={})
+    for d in ("home/.ssh", "conf/projects", "conf/credentials", "state", "tool/bin", "repo", "xdg", "auth", "shm"):
+        os.makedirs(os.path.join(t, d))
+    put_text(os.path.join(w.home, ".ssh/id_x"), "canary\n")
+    put_text(os.path.join(w.conf, "credentials/marshal_x"), "canary\n")
+    put_text(os.path.join(w.conf, "install.json"), json.dumps({"tool_root": w.tool}))
+    rows = []
+    for name, role, cls, project in (("build", "build", "write", "alpha"), ("review", "review", "read-only", "alpha"), ("beta", "build", "write", "beta"),
+                                     ("closed", "build", "write", "alpha")):
+        suffix = name.ljust(6, "0")
+        run = os.path.join(t, "runs", "qargi." + suffix)
+        tmp = os.path.join(t, "shm", "qargi-run." + suffix)
+        for d in ("clone/src", "out", "home", "contract"):
+            os.makedirs(os.path.join(run, d))
+        os.makedirs(tmp)
+        for f, text in (("ability", role + "\n"), ("class", cls + "\n"), ("refs.before", ""), ("clone/src/a.py", "x = 1\n")):
+            put_text(os.path.join(run, f), text)
+        w.runs[name], w.tmps[name] = run, tmp
+        rows.append({"run": run, "slug": name, "ability": role, "class": cls, "project": project, "tmpdir": tmp, "repo": w.repo,
+                     "lifecycle": 1, "in_session_runtime": "claude-code"})
+    rows.append(dict(rows[-1], closed="2026-12-16T12:00:00Z"))
+    put_text(os.path.join(w.state, "local-runs.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
+    put_text(os.path.join(w.conf, "projects", "beta.json"), json.dumps({"repo": {"path": w.repo}}))
+
+    def answers(accept=None, text=None):
+        doc = {"repo": {"path": w.repo}}
+        if accept is not None:
+            doc["models"] = {"accept_no_sandbox": {"local": accept}}
+        put_text(os.path.join(w.conf, "projects", "alpha.json"), text if text is not None else json.dumps(doc))
+
+    def env(**more):
+        e = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE", "QARGI_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME", "OUT", MEMBER_MARK_NAME)}
+        e.update({"HOME": w.home, "QARGI_CONF": w.conf, "QARGI_STATE": w.state, "QARGI_AUTH": os.path.join(t, "auth"),  # hermetic: allow lock (scratch only)
+                  "XDG_RUNTIME_DIR": os.path.join(t, "xdg")})
+        e.update(more)
+        return e
+
+    def box(run, body, tag="QARGI_BOX", tool=None, closer=None, end="\n"):
+        return "%s/bin/qargi __box %s <<'%s'\n%s\n%s%s" % (tool or w.tool, run, tag, body, tag if closer is None else closer, end)
+
+    def register_build(*, requestless=False, **fields):
+        row = dict(rows[0], **fields)
+        if requestless:
+            del row["in_session_runtime"]
+        with open(os.path.join(w.state, "local-runs.jsonl"), "a") as stream:
+            stream.write(json.dumps(row) + "\n")
+
+    w.answers, w.env, w.box, w.register_build = answers, env, box, register_build
+    answers()
+    return w
+
+
+def types_ns(**kw):
+    import types
+    return types.SimpleNamespace(**kw)
+
+
+def put_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+MEMBER_MARK_NAME = "QARGI_MEMBER_RUN"
+MEMBER = ("--project", "alpha", "--roles", "build")
+REVIEWER = ("--project", "alpha", "--roles", "review", "--class", "read-only")
+OUTSIDE_SANDBOX = "the member sandbox holds the members of project alpha"
+
+
+class Envelope(HookCase):
+    """The member sandbox (MEMBER SANDBOX of lib/guard.py): unless the owner accepted running the write class without it, a shell call passes only as the
+    exact envelope `TOOL/bin/qargi __box RUN <<'QARGI_BOX' ... QARGI_BOX` of an open run of the member's project and role, and its body is judged as the
+    command, in the clone."""
+
+    def setUp(self):
+        self.w = box_world(self)
+
+    def bash(self, command, args=MEMBER, cwd=None, tool="Bash", **env):
+        # Simulate a call outside any run by default. The test's scratch home can itself be under a member's run.
+        return self.hook(list(args), {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd or "/"}, self.w.env(**env))
+
+    def allowed(self, command, *a, **k):
+        r = self.bash(command, *a, **k)
+        self.assertEqual(r, Verdict(0, "", ""), command)
+
+    def refused(self, command, words, *a, **k):
+        r = self.bash(command, *a, **k)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), (command, r))
+        self.assertTrue(guard_shaped(r.stderr), r.stderr)
+        self.assertIn(words, r.stderr, command)
+        return r
+
+    def test_dispatch_and_member_mark(self):
+        w = self.w
+        run = w.runs["build"]
+        command = w.box(run, "ls")
+        w.register_build(runtime="claude-code")
+        self.allowed(command, QARGI_MEMBER_RUN=run)
+        for mark in (w.runs["review"], w.t, ""):
+            self.refused(command, "[member-box-run]", QARGI_MEMBER_RUN=mark)
+        for fields in (dict(requestless=True), dict(requestless=True, runtime="claude-code"), dict(in_session_runtime="other"),
+                       dict(runtime="other"), dict(command_request=1), dict(command_request=None, runtime="claude-code")):
+            w.register_build(**fields)
+            self.refused(command, "in-session runtime")
+            w.answers(accept={"claude-code": ACCEPTED})
+            self.refused("ls", "in-session runtime", QARGI_MEMBER_RUN=run)
+            self.refused(command, "in-session runtime")
+            w.answers()
+
+    def test_the_exact_envelope_of_the_members_run_passes(self):
+        w = self.w
+        for body in ("git status", "make test\ngit log --oneline -3", "", "cat <<'EOF'\nQARGI_BOX \nEOF"):
+            self.allowed(w.box(w.runs["build"], body))
+            self.allowed(w.box(w.runs["build"], body, end=""))
+            self.allowed(w.box(w.runs["build"], body), tool="Monitor")
+        self.allowed(w.box(w.runs["build"], "ls", tag="QARGI_BOX_" + "a" * 31))
+        self.allowed(w.box(w.runs["review"], "git log -3"), REVIEWER)
+        self.allowed(w.box(w.runs["build"], "ls"), cwd=os.path.join(w.runs["build"], "clone"))
+
+    def test_a_bare_command_is_refused_with_the_line_to_use(self):
+        w = self.w
+        for c in ("ls", "git status", "qargi __box %s" % w.runs["build"], "echo hi | %s/bin/qargi __box %s" % (w.tool, w.runs["build"])):
+            r = self.refused(c, "this command is not the envelope")
+            self.assertIn(OUTSIDE_SANDBOX, r.stderr)
+            self.assertIn("the line %s/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX" % w.tool, r.stderr)
+        r = self.refused("ls", "not the envelope", tool="Monitor")
+        # in a run, the refusal names that run
+        r = self.refused("ls", "not the envelope", cwd=os.path.join(w.runs["build"], "clone"))
+        self.assertIn("the line %s/bin/qargi __box %s <<'QARGI_BOX'" % (w.tool, w.runs["build"]), r.stderr)
+
+    def test_anything_but_the_exact_shape_is_refused(self):
+        w, run = self.w, self.w.runs["build"]
+        for c in (w.box(run, "ls", tool="/opt/q"), w.box(run, "ls", tool=LIBDIR[:-4]), w.box(run, "ls").replace(w.tool + "/bin/qargi", "qargi"),
+                  w.box(run, "ls", closer="QARGI_BOX2"), w.box(run, "ls", tag="QARGI_BOXA", closer="QARGI_BOX"), w.box(run, "ls", tag="QARGI_BOX_" + "a" * 32),
+                  w.box(run, "ls", tag="OTHER"), w.box(run, "ls") + "git push origin HEAD\n", w.box(run, "ls").replace("<<'QARGI_BOX'", "<<QARGI_BOX"),
+                  w.box(run, "ls").replace("<<'QARGI_BOX'", "<<'QARGI_BOX' > f"), " " + w.box(run, "ls"), w.box(run, "ls", end="\n\n"),
+                  w.box(run + "/../qargi.build x", "ls"), w.box(run, "ls").replace("\n", "\r\n", 1)):
+            self.refused(c, "this command is not the envelope")
+
+    def test_a_body_line_equal_to_the_tag_is_refused(self):
+        w = self.w
+        for body, tag in (("ls\nQARGI_BOX\ngit push origin HEAD", "QARGI_BOX"), ("QARGI_BOX", "QARGI_BOX"), ("QARGI_BOX_1\nrm -rf ~", "QARGI_BOX_1")):
+            self.refused(w.box(w.runs["build"], body, tag=tag), "a line of the envelope's body is its closing line " + tag)
+
+    def test_nul_and_length_are_refused_before_the_shape(self):
+        w = self.w
+        self.refused(w.box(w.runs["build"], "echo a\0b"), "NUL byte")
+        self.refused(w.box(w.runs["build"], "#" + "a" * 262144), "more than 262144 characters")
+
+    def test_the_run_must_be_an_open_run_of_the_members_project_and_role(self):
+        w = self.w
+        self.refused(w.box(w.runs["beta"], "ls"), "is a run of project beta, not of alpha")
+        self.refused(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls"), "the lead's registry names no run")
+        self.refused(w.box(w.runs["closed"], "ls"), "is closed or cleaned")
+        self.refused(w.box(w.runs["review"], "ls"), "a run of the role review, which is not one of this member's roles (build)")
+        self.refused(w.box(w.runs["build"], "ls"), "a run of the role build, which is not one of this member's roles (review)", REVIEWER)
+        # the run as prepare recorded it, not another name of it
+        os.symlink(w.runs["build"], os.path.join(w.t, "alias"))
+        self.refused(w.box(os.path.join(w.t, "alias"), "ls"), "the lead's registry names no run")
+        # in a run, only that run
+        self.refused(w.box(w.runs["build"], "ls"), "is not the run this call is made in", ("--project", "alpha", "--roles", "build,review"),
+                     cwd=os.path.join(w.runs["review"], "clone"))
+        # a read-only member never boxes into a write run, whatever its roles
+        self.refused(w.box(w.runs["build"], "ls"), "is of the write class and this member is of the read-only class", MEMBER + ("--class", "read-only"))
+
+    def test_the_body_is_judged_as_the_command_in_the_clone(self):
+        w = self.w
+        r = self.refused(w.box(w.runs["build"], "git push origin HEAD"), "Agents never push")
+        self.refused(w.box(w.runs["build"], "ls\nqargi local clean %s --discard" % w.runs["beta"]), "qargi guard: ")
+        self.refused(w.box(w.runs["review"], "echo x > src/a.py"), "read-only", REVIEWER)
+        self.allowed(w.box(w.runs["review"], "echo x > $OUT/report.md"), REVIEWER)
+
+    def test_unreadable_answers_refuse_every_shell_call(self):
+        w = self.w
+        for text in ("{nope", "[]", json.dumps({"models": {"accept_no_sandbox": {"local": {"claude-code": {"by": "owner"}}}}})):
+            w.answers(text=text)
+            for c in ("ls", w.box(w.runs["build"], "ls")):
+                self.refused(c, "the answers of project alpha cannot be read")
+        os.remove(os.path.join(w.conf, "projects", "alpha.json"))
+        self.refused("ls", "the answers of project alpha cannot be read")
+
+    def test_the_owners_acceptance_lets_the_write_class_run_unboxed(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.allowed("ls")
+        self.allowed("git status && git log -3")
+        self.refused("git push origin HEAD", "Agents never push")
+        self.allowed(w.box(w.runs["build"], "ls"))                     # the envelope still works, and is still checked
+        self.refused(w.box(w.runs["beta"], "ls"), "is a run of project beta")
+        # the read-only class is always boxed
+        for args in (REVIEWER, MEMBER + ("--class", "read-only"), ("--project", "alpha", "--roles", "build,review")):
+            self.refused("ls", "this command is not the envelope", args)
+        self.refused("ls", "this command is not the envelope", (), cwd=os.path.join(w.runs["review"], "clone"))
+        # an acceptance for another runtime, or one that is not exactly {by, at, reason}, accepts nothing here
+        w.answers(accept={"codex": ACCEPTED})
+        self.refused("ls", "this command is not the envelope")
+        w.answers(accept={"claude-code": dict(ACCEPTED, scope="all")})
+        self.refused("ls", "the answers of project alpha cannot be read")
+
+    def test_the_project_comes_from_the_hook_or_from_the_run(self):
+        """The hook command names the project; without it (an older member file) the registry's project of the run the call is made in holds the member, and
+        with the member mark set every call is refused until the member is refreshed. A call in no run from a hook that names no project, with no mark, is
+        judged as before."""
+        w = self.w
+        clone = os.path.join(w.runs["build"], "clone")
+        self.refused("ls", "this command is not the envelope", (), cwd=clone)
+        for mark in (w.runs["build"], os.path.join(w.t, "runs", "qargi.nosuch")):
+            for c in ("ls", w.box(w.runs["build"], "ls")):
+                r = self.refused(c, "the hook command names no project", (), QARGI_MEMBER_RUN=mark)
+                self.assertIn("qargi agent refresh NAME --project P", r.stderr)
+        self.refused("ls", "this command is not the envelope", MEMBER, QARGI_MEMBER_RUN=w.runs["build"])
+        self.allowed(w.box(w.runs["build"], "ls"), MEMBER, QARGI_MEMBER_RUN=w.runs["build"])
+        self.allowed(w.box(w.runs["build"], "ls"), (), cwd=clone)
+        self.allowed("ls", ())
+        self.refused(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls"), "the lead's registry names no run", ())
+        self.refused(w.box(w.runs["build"], "git push"), "Agents never push", ())
+
+    def test_a_tool_root_the_shell_would_split_is_refused(self):
+        w = self.w
+        odd = os.path.join(w.t, "a tool")
+        os.makedirs(odd)
+        put_text(os.path.join(w.conf, "install.json"), json.dumps({"tool_root": odd}))
+        self.refused(w.box(w.runs["build"], "ls", tool=odd), "cannot be written as one word in a command")
+
+    def test_the_runtime_is_the_hooks(self):
+        G = self.J.m
+        self.assertEqual(G.DEFAULT_RUNTIME, "claude-code")
+        with open(os.path.join(LIBDIR, "providers", "claude-code.json")) as f:
+            self.assertEqual(json.load(f)["barrier"]["hook"], G.DEFAULT_HOOK)
+
+
+
+class SandboxPaths(HookCase):
+    """Under the member sandbox the file tools reach only what the box of the member's run shows (lib/member_sandbox.py visible): reads of the view, writes
+    in the clone (write class), OUT and TMP. The path is resolved as the guard resolves it (links followed), and Glob reaches the directory its pattern
+    starts in."""
+
+    def setUp(self):
+        self.w = box_world(self)
+        self.clone = os.path.join(self.w.runs["build"], "clone")
+        # The fixture's scratch directory can itself be inside a member run.
+        # Discover the fixture's runs normally, stopping at its outer boundary.
+        is_run = self.J.m.is_run
+        self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.w.t + "/") and is_run(p)))
+
+    def call(self, tool, inp, args=MEMBER, cwd=None, **env):
+        return self.hook(list(args), {"tool_name": tool, "tool_input": inp, "cwd": cwd or self.w.home}, self.w.env(**env))
+
+    def allowed(self, cases, args=MEMBER, cwd=None, **env):
+        for tool, inp in cases:
+            self.assertEqual(self.call(tool, inp, args, cwd, **env), Verdict(0, "", ""), (tool, inp, args, cwd))
+
+    def refused(self, cases, words="", args=MEMBER, cwd=None, **env):
+        for tool, inp in cases:
+            r = self.call(tool, inp, args, cwd, **env)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, inp, args, cwd, r))
+            self.assertTrue(guard_starts(r.stderr), r.stderr)
+            self.assertIn(words, r.stderr, (tool, inp))
+
+    def test_host_tools_require_an_in_session_run_on_this_runtime(self):
+        cases = [("Read", {"file_path": self.clone + "/src/a.py"}), ("Write", {"file_path": self.clone + "/src/b.py"}),
+                 ("Grep", {"path": self.clone, "pattern": "x"})]
+        self.w.register_build(runtime="claude-code")
+        self.allowed(cases)
+        for fields in (dict(requestless=True), dict(in_session_runtime="other"), dict(runtime="other"), dict(command_request=1)):
+            self.w.register_build(**fields)
+            for accept in (None, {"claude-code": ACCEPTED}):
+                self.w.answers(accept=accept)
+                self.refused(cases, "in-session runtime")
+                self.refused(cases, "in-session runtime", cwd=self.clone)
+
+    def test_accepted_writer_mark_does_not_hide_foreign_command_tmp(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        mark = w.runs["build"]
+        self.allowed([("Read", {"file_path": w.tmps["build"] + "/mine"})], QARGI_MEMBER_RUN=mark)
+        with open(os.path.join(w.state, "local-runs.jsonl"), "a") as stream:
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], lifecycle=1, command_request=1)) + "\n")
+        self.refused([("Read", {"file_path": w.tmps["beta"] + "/other"})], "target run", QARGI_MEMBER_RUN=mark)
+
+    def test_accepted_file_calls_require_valid_registry_history(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        path = w.state + "/local-runs.jsonl"
+        with open(path) as stream:
+            original = stream.read()
+        run = w.runs["beta"]
+        tmp = self.clone + "/reserved"
+        command = dict(run=run, tmpdir=tmp, lifecycle=1, command_request=1)
+        stamp = "2026-01-01T00:00:00Z"
+        cleanup = json.dumps(command | {"cleaned": stamp})
+        alias = w.t + "/qargi.OTH123"
+        os.symlink(run, alias)
+        cases = [("Read", {"file_path": tmp + "/file"}), ("Write", {"file_path": tmp + "/new"}),
+                 ("Grep", {"path": self.clone}), ("Glob", {"pattern": self.clone + "/**"})]
+        invalid = [json.dumps(command | {key: bad}) for key in ("closed", "cleaned")
+                   for bad in ("false", True, None, "2026-02-30T00:00:00Z")]
+        invalid.extend([cleanup[:-1] + ', "cleaned": "' + stamp + '"}',
+                        cleanup[:-1] + ', "answers": {"x":1,"x":2}}',
+                        json.dumps(command | {"run": alias}), json.dumps(command | {"lifecycle": True}),
+                        json.dumps(dict(run=run, tmpdir=tmp)), json.dumps(command | {"run": w.t + "/bad"}),
+                        json.dumps(command | {"run": w.t + "/" + os.path.basename(run)}),
+                        "{", "[]", "NaN"])
+        for line in invalid:
+            with self.subTest(line=line):
+                put_text(path, original + line)
+                self.refused(cases, "[member-box-run]")
+                put_text(path, original + line + "\n" + cleanup)
+                self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+        put_text(path, original + json.dumps(command | {"closed": stamp}))
+        self.refused(cases, "[member-box-run]")
+        put_text(path, original + cleanup)
+        self.allowed(cases)
+        for key in ("closed", "cleaned"):
+            w.register_build(**{key: stamp})
+            self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+
+    def test_accepted_file_calls_check_every_state_before_an_exception(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        env = dict(QARGI_HOME=w.t + "/custom", QARGI_MEMBER_RUN=w.runs["build"])
+        paths = [d + "/state/local-runs.jsonl" for d in (env["QARGI_HOME"], w.home + "/.qargi")]
+        tmp = w.t + "/external"
+        run = w.t + "/absent/qargi.ABC123"
+        command = dict(run=run, tmpdir=tmp, lifecycle=1, command_request=1)
+        stamp = "2026-01-01T00:00:00Z"
+        cases = [("Read", {"file_path": tmp + "/file"}), ("Glob", {"pattern": tmp + "/**"}),
+                 ("Read", {"file_path": run + "/clone/file"}), ("Grep", {"path": os.path.dirname(run)})]
+        for first, second in (paths, paths[::-1]):
+            put_text(first, json.dumps(command))
+            self.refused(cases, "[member-box-run]", **env)
+            self.allowed([("Read", {"file_path": tmp + "-other/file"})], **env)
+            put_text(second, json.dumps(command))
+            self.allowed([("Read", {"file_path": tmp + "-other/file"})], **env)
+            for change in ({"cleaned": stamp}, {"run": w.t + "/qargi.ABC123"}, {"tmpdir": w.t + "/other"}):
+                put_text(second, json.dumps(command | change))
+                self.refused(cases, "[member-box-run]", **env)
+                self.refused([("Read", {"file_path": tmp + "-other/file"})], "[member-box-run]", **env)
+            os.unlink(second)
+            put_text(first, json.dumps(command) + "\n" + json.dumps(command | {"cleaned": stamp}))
+            self.allowed(cases, **env)
+            os.unlink(first)
+
+    def test_file_screening_and_judgment_share_one_deadline(self):
+        G = self.J.m
+        cases = [("Read", {"file_path": self.clone + "/src/a.py"})]
+        registry, decide = G.file_registry, G.decide_call
+        now = 0
+
+        def spend(fn):
+            def delayed(*args):
+                nonlocal now
+                result = fn(*args)
+                now += G.BUDGET * 0.6
+                return result
+            return delayed
+
+        with patch.object(G, "_CLOCK", [lambda: now]), patch.object(G, "file_registry", spend(registry)):
+            self.allowed(cases)
+            with patch.object(G, "decide_call", spend(decide)):
+                self.refused(cases, BUDGET_REFUSAL)
+            self.assertIsNone(G._DEADLINE[0])
+            self.assertIsNone(G._FILE_RUNS[0])
+            self.allowed(cases)
+
+    def test_visibility_checks_the_deadline_during_registry_traversal(self):
+        G = self.J.m
+        paths = self.J.run(lambda: __import__("paths_doc"))
+        rows = paths._registry_rows
+        passes = 0
+        now = 0
+
+        def delayed(states, tick):
+            nonlocal passes, now
+            passes += 1
+            if passes == 2:  # configured state during visible()
+                now += G.BUDGET + 1
+                yield from rows(states, tick)
+                self.fail("visibility finished reading an expired registry")
+            yield from rows(states, tick)
+
+        with patch.object(G, "_CLOCK", [lambda: now]), patch.object(paths, "_registry_rows", delayed):
+            self.refused([("Read", {"file_path": self.clone + "/src/a.py"})], BUDGET_REFUSAL)
+        self.assertEqual(passes, 2)
+
+    def test_file_registry_bounds_and_legacy_alias_cleanup(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        path = w.home + "/.qargi/state/local-runs.jsonl"
+        tmp = self.clone + "/reserved"
+        run = w.t + "/old"
+        alias = w.t + "/other"
+        os.symlink(run, alias)
+        row = dict(run=run, tmpdir=tmp, command_request=1)
+        cases = [("Read", {"file_path": tmp + "/file"})]
+        put_text(path, json.dumps(row))
+        self.refused(cases, "[member-box-run]")
+        put_text(path, json.dumps(row) + "\n" + json.dumps(row | {"run": alias, "cleaned": "2026-01-01T00:00:00Z"}))
+        self.allowed(cases)
+        with self.J.budget(1):
+            self.refused(cases, "[member-box-run]")
+        paths_doc = self.J.run(lambda: __import__("paths_doc"))
+        with patch.object(paths_doc, "REGISTRY_MAX", 4096):
+            put_text(path, " " * 4097)
+            self.refused(cases, "[member-box-run]")
+        os.unlink(path)
+        os.symlink(w.state + "/local-runs.jsonl", path)
+        self.refused(cases, "[member-box-run]")
+        os.unlink(path)
+        self.allowed(cases)
+
+    def test_strong_caller_cannot_read_a_visible_command_tmp(self):
+        self.visible_scratch_parent()
+        w = self.w
+        mark = w.runs["build"]
+        foreign = w.t + "/external/command"
+        put_text(foreign + "/file", "fixture")
+        os.symlink(foreign, self.clone + "/linked")
+        with open(w.state + "/local-runs.jsonl", "a") as stream:
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, lifecycle=1, command_request=1)) + "\n")
+        self.allowed([("Read", {"file_path": w.tmps["build"] + "/mine"}),
+                      ("Read", {"file_path": foreign + "-sibling/file"})], QARGI_MEMBER_RUN=mark)
+        cases = [("Read", {"file_path": foreign + "/file"}), ("Read", {"file_path": self.clone + "/linked/file"}),
+                 ("Grep", {"path": foreign, "pattern": "fixture"})]
+        self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=mark)
+        self.refused(cases, "[member-box-run]", cwd=self.clone)
+
+    def test_nested_command_tmp_is_checked_even_inside_a_matching_run_or_tmp(self):
+        w = self.w
+        for root in (self.clone, w.tmps["build"]):
+            foreign = root + "/command"
+            put_text(foreign + "/file", "fixture")
+            with open(w.state + "/local-runs.jsonl", "a") as stream:
+                stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=foreign, lifecycle=1, command_request=1)) + "\n")
+            for accept in (None, {"claude-code": ACCEPTED}):
+                w.answers(accept=accept)
+                cases = [("Read", {"file_path": foreign + "/file"}), ("Write", {"file_path": foreign + "/new"})]
+                self.refused(cases, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+                self.refused(cases, "[member-box-run]")
+                searches = [("Grep", {"path": root, "pattern": "fixture"}), ("Glob", {"path": root, "pattern": "**"})]
+                self.refused(searches, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+                self.refused(searches, "[member-box-run]")
+                self.allowed([("Glob", {"path": root, "pattern": "command-sibling/**"})], QARGI_MEMBER_RUN=w.runs["build"])
+
+    def test_command_tmp_survives_missing_run_until_cleaned(self):
+        self.visible_scratch_parent()
+        w = self.w
+        gone = w.runs["beta"]
+        shutil.rmtree(gone)
+        os.symlink(os.path.dirname(gone), w.t + "/runs-alias")
+        for root in (w.t + "/external", self.clone, w.tmps["build"]):
+            tmp = root + "/command"
+            put_text(tmp + "/file", "fixture")
+            os.symlink(tmp, root + "/link")
+            # Closing a run leaves its external TMP for cleanup.
+            fields = dict(requestless=True, run=gone, tmpdir=tmp, command_request=1)
+            if root == self.clone:
+                fields["closed"] = "2026-12-16T12:00:00Z"
+            w.register_build(**fields)
+            cases = [("Read", {"file_path": tmp + "/file"}), ("Read", {"file_path": root + "/link/file"}),
+                     ("Write", {"file_path": tmp + "/new"}), ("Grep", {"path": tmp, "pattern": "fixture"}),
+                     ("Grep", {"path": root, "pattern": "fixture"}), ("Glob", {"pattern": root + "/**"})]
+            for accept in (None, {"claude-code": ACCEPTED}):
+                w.answers(accept=accept)
+                for env in ({}, {"QARGI_MEMBER_RUN": w.runs["build"]}):
+                    with self.subTest(root=root, accepted=bool(accept), marked=bool(env)):
+                        self.refused(cases, "[member-box-run]", **env)
+            # The latest row for the same resolved run releases the reused path.
+            w.register_build(**dict(fields, run=w.t + "/runs-alias/" + os.path.basename(gone), cleaned="2026-12-17T12:00:00Z"))
+            self.allowed(cases)
+            w.answers()
+            self.allowed([("Read", {"file_path": tmp + "/file"}), ("Grep", {"path": root, "pattern": "fixture"})],
+                         QARGI_MEMBER_RUN=w.runs["build"])
+
+    def test_missing_in_session_run_cannot_supply_a_box_from_its_tmp(self):
+        w = self.w
+        shutil.rmtree(w.runs["build"])
+        tmp = w.tmps["build"]
+        self.refused([("Read", {"file_path": tmp + "/file"}), ("Write", {"file_path": tmp + "/new"}),
+                      ("Glob", {"pattern": tmp + "/**"})], "lies in no run of the lead's registry")
+
+    def test_only_the_latest_registered_tmp_counts(self):
+        w = self.w
+        old = self.clone + "/old"
+        put_text(old + "/file", "fixture")
+        w.register_build(run=w.runs["beta"], tmpdir=old, command_request=1)
+        w.register_build(run=w.runs["beta"], tmpdir=w.tmps["beta"], command_request=1)
+        self.allowed([("Read", {"file_path": old + "/file"}), ("Glob", {"pattern": self.clone + "/**"})])
+        self.refused([("Read", {"file_path": w.tmps["beta"] + "/file"})], "[member-box-run]")
+        # Even a run-like replacement at the old RUN cannot reserve a cleaned TMP.
+        w.register_build(run=w.runs["beta"], tmpdir=old, command_request=1, cleaned="2026-12-17T12:00:00Z")
+        self.allowed([("Read", {"file_path": old + "/file"}), ("Glob", {"pattern": self.clone + "/**"})])
+
+    def test_search_above_a_registered_run_with_separate_tmp(self):
+        w = self.w
+        parent = os.path.dirname(w.runs["beta"])
+        searches = [("Grep", {"path": parent, "pattern": "x"}), ("Glob", {"pattern": parent + "/**"})]
+        # Descendants never identify the caller.
+        self.refused(searches, "[member-box-path]")
+        with open(w.state + "/local-runs.jsonl", "a") as stream:
+            stream.write(json.dumps(dict(run=w.runs["beta"], tmpdir=w.tmps["beta"], lifecycle=1, command_request=1)) + "\n")
+        for accept in (None, {"claude-code": ACCEPTED}):
+            w.answers(accept=accept)
+            self.refused(searches, "[member-box-run]", QARGI_MEMBER_RUN=w.runs["build"])
+            self.refused(searches, "[member-box-run]")
+
+    def test_registered_run_nested_in_clone_can_deny_but_never_authorize(self):
+        w = self.w
+        nested = self.clone + "/nested"
+        os.rename(w.runs["beta"], nested)
+        with open(w.state + "/local-runs.jsonl", "a") as stream:
+            stream.write(json.dumps(dict(run=nested, tmpdir=w.tmps["beta"], command_request=1)) + "\n")
+        for accept in (None, {"claude-code": ACCEPTED}):
+            w.answers(accept=accept)
+            self.refused([("Glob", {"pattern": "**"}), ("Grep", {"path": "nested/clone", "pattern": "x"}),
+                          ("Read", {"file_path": "nested/clone/src/a.py"})], "[member-box-run]", cwd=self.clone)
+
+    def test_the_write_class_reads_its_view_and_writes_clone_out_and_tmp(self):
+        w, run, clone = self.w, self.w.runs["build"], self.clone
+        cases = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Grep", {"pattern": "x", "path": clone}), ("Glob", {"pattern": "src/*.py", "path": clone}),
+                 ("Glob", {"pattern": clone + "/src/**"}), ("Read", {"file_path": os.path.join(run, "contract/x.md")}),
+                 ("Edit", {"file_path": os.path.join(clone, "src/a.py")}), ("Write", {"file_path": os.path.join(clone, "src/b.py")}),
+                 ("NotebookEdit", {"notebook_path": os.path.join(clone, "n.ipynb")}), ("Write", {"file_path": os.path.join(run, "out/report.md")}),
+                 ("Write", {"file_path": os.path.join(w.tmps["build"], "x")}), ("Read", {"file_path": os.path.join(w.tmps["build"], "x")})]
+        self.allowed(cases)
+        self.allowed(cases, cwd=clone)
+        self.allowed(cases, (), cwd=clone)
+        # from the run, what the box shows of the system and of the tool too, a relative path and a search with no path
+        self.allowed([("Read", {"file_path": "/usr/bin/env"}), ("Read", {"file_path": os.path.join(w.tool, "bin/qargi")}), ("Read", {"file_path": "src/a.py"}),
+                      ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "**/*.py"})], cwd=clone)
+
+    def test_what_the_box_hides_is_refused(self):
+        w, clone = self.w, self.clone
+        os.symlink(w.home, os.path.join(clone, "lead-home"))
+        hidden = [("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), ("Read", {"file_path": "~/.ssh/id_x"}), ("Grep", {"pattern": "x", "path": os.path.join(w.home, ".ssh")}),
+                  ("Read", {"file_path": os.path.join(w.conf, "credentials/marshal_x")}), ("Read", {"file_path": os.path.join(w.conf, "projects/beta.json")}),
+                  ("Read", {"file_path": os.path.join(w.state, "local-runs.jsonl")}), ("Read", {"file_path": os.path.join(w.tmps["beta"], "x")}),
+                  ("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")}), ("Read", {"file_path": "lead-home/.ssh/id_x"}),
+                  ("Grep", {"pattern": "x", "path": "lead-home"}), ("Glob", {"pattern": w.home + "/.ssh/*"}), ("Glob", {"pattern": "../../../home/.ssh/*"}),
+                  ("Glob", {"pattern": "*", "path": "lead-home"}), ("Read", {"file_path": "/proc/self/environ"})]
+        self.refused(hidden, "does not show", cwd=clone)
+        self.refused(hidden, "does not show", (), cwd=clone)
+        self.refused(hidden, "does not show", QARGI_MEMBER_RUN=w.runs["build"])
+        writes = [("Write", {"file_path": os.path.join(w.home, ".bashrc")}), ("Write", {"file_path": "lead-home/x"}), ("Edit", {"file_path": os.path.join(w.runs["build"], "contract/x.md")}),
+                  ("Write", {"file_path": os.path.join(w.tmps["beta"], "x")}), ("Write", {"file_path": "/usr/local/x"})]
+        self.refused(writes, "does not let a member write", cwd=clone)
+
+    def visible_scratch_parent(self):
+        # Keep the scratch parent visible even on a host where TMP lies under HOME.
+        box = self.J.run(lambda: __import__("member_sandbox"))
+        self.enterContext(patch.dict(box.POLICY, hide=["{HOME}", "{PASSWD_HOME}"]))
+        self.enterContext(patch.object(box.gate, "SHARED_TMP", ()))
+        below = box.paths_doc.below
+        self.enterContext(patch.object(box.paths_doc, "below", lambda p, top: top != "/dev" and below(p, top)))
+        self.enterContext(patch.object(box.pwd, "getpwuid", return_value=types_ns(pw_dir=self.w.home)))
+
+    def test_search_cannot_start_above_a_registered_checkout(self):
+        self.visible_scratch_parent()
+        parent = os.path.join(self.w.t, "projects")
+        checkout = parent + "/private"
+        put_text(checkout + "/marker", "fixture")
+        put_text(parent + "/public/marker", "fixture")
+        put_text(os.path.join(self.w.conf, "projects/beta.json"), json.dumps({"repo": {"path": checkout}}))
+
+        def searches(path):
+            return [("Grep", {"path": path, "pattern": "fixture"}), ("Glob", {"path": path, "pattern": "**/marker"})]
+
+        self.refused(searches(parent), "[member-box-path]", cwd=self.clone)
+        self.allowed(searches(parent + "/public") + searches("."), cwd=self.clone)
+
+    def test_search_cannot_start_above_a_relocated_login_or_its_target(self):
+        self.visible_scratch_parent()
+        xdg, external, runtime = (os.path.join(self.w.t, d) for d in ("settings", "external", "runtime"))
+        put_text(external + "/linked/marker", "fixture")
+        put_text(runtime + "/private/marker", "fixture")
+        put_text(xdg + "/public/marker", "fixture")
+        put_text(xdg + "/public/sub/marker", "fixture")
+        os.symlink(external + "/linked", xdg + "/anthropic")
+        os.symlink(external + "/linked", self.clone + "/link")
+        env = dict(XDG_CONFIG_HOME=xdg, CODEX_HOME=runtime + "/private", QARGI_MEMBER_RUN=self.w.runs["build"])
+
+        def searches(path):
+            return [("Grep", {"path": path, "pattern": "fixture"}), ("Glob", {"pattern": path + "/**"}),
+                    ("Glob", {"path": path, "pattern": "**/marker"})]
+
+        for root in (xdg, external, runtime, "link/.."):
+            with self.subTest(root=root):
+                self.refused(searches(root), "[member-box-path]", cwd=self.clone, **env)
+        self.refused([("Grep", {"pattern": "fixture"}), ("Glob", {"pattern": "**"})],
+                     "[member-box-path]", cwd=xdg, **env)
+        self.allowed(searches(xdg + "/public") + searches(".") + [("Read", {"file_path": xdg + "/public/marker"})],
+                     cwd=self.clone, **env)
+        # Checking only the visible prefix misses a climb into the hidden sibling.
+        climb = "*/../../anthropic/marker"
+        self.refused([("Glob", {"pattern": "public/" + climb}),
+                      ("Glob", {"pattern": xdg + "/public/" + climb}),
+                      ("Glob", {"path": xdg + "/public", "pattern": climb}),
+                      ("Glob", {"pattern": "public/../anthropic/*"})], "[member-box-path]", cwd=xdg, **env)
+        self.allowed([("Glob", {"pattern": "public/sub/../*/marker"}),
+                      ("Glob", {"path": xdg + "/public/sub", "pattern": "../**/marker"})], cwd=xdg, **env)
+
+    def test_glob_parent_steps_after_a_wildcard_are_refused_for_any_glob_pointer(self):
+        pointers = {"Read": ["/tool_input/mask"], "Grep": ["/tool_input/filter"]}
+        self.enterContext(patch.dict(self.J.m.DEFAULT_HOOK["glob_pointers"], pointers))
+        for role, args in (("build", MEMBER), ("review", REVIEWER)):
+            clone = os.path.join(self.w.runs[role], "clone")
+            for tool, key in (("Glob", "pattern"), ("Read", "mask"), ("Grep", "filter")):
+                with self.subTest(role=role, tool=tool):
+                    self.refused([(tool, {"path": clone, key: pattern}) for pattern in
+                                  ("**/../marker", "src/?/..", "[ab]//../marker", "{a,b}/sub/../marker")],
+                                 "[member-box-path]", args, clone)
+                    self.allowed([(tool, {"path": clone, key: "src/../**/a..b"})], args, clone)
+            self.allowed([("Grep", {"path": clone, "pattern": "*/../marker"})], args, clone)
+
+    def test_a_path_in_no_run_from_outside_a_run_is_refused(self):
+        """An in-session member works from the lead's directory: the run is the one the path lies in, so a path in none has no box to be judged by."""
+        self.refused([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Read", {"file_path": "/usr/bin/env"}), ("Grep", {"pattern": "x"}),
+                      ("Glob", {"pattern": self.w.home + "/**"})], "lies in no run of the lead's registry")
+        self.refused([("Read", {})], "names no path")
+
+    def test_the_run_of_the_path_is_held_like_the_envelopes(self):
+        w = self.w
+        self.refused([("Read", {"file_path": os.path.join(w.runs["beta"], "clone/src/a.py")})], "is a run of project beta, not of alpha")
+        self.refused([("Read", {"file_path": os.path.join(w.runs["closed"], "clone/src/a.py")})], "is closed or cleaned")
+        self.refused([("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")})], "which is not one of this member's roles (build)")
+
+    def test_the_read_only_class_writes_only_out_and_tmp(self):
+        w, run = self.w, self.w.runs["review"]
+        clone = os.path.join(run, "clone")
+        reads = [("Read", {"file_path": os.path.join(clone, "src/a.py")}), ("Glob", {"pattern": "**", "path": clone}), ("Read", {"file_path": os.path.join(run, "out/report.md")})]
+        writes = [("Write", {"file_path": os.path.join(run, "out/report.md")}), ("Write", {"file_path": os.path.join(w.tmps["review"], "copy/a.py")})]
+        for args, cwd in ((REVIEWER, None), (REVIEWER, clone), ((), clone)):
+            self.allowed(reads + writes, args, cwd)
+            self.refused([("Edit", {"file_path": os.path.join(clone, "src/a.py")}), ("Write", {"file_path": os.path.join(clone, "new.py")})], "does not let a member write", args, cwd)
+        self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")})], "is of the write class and this member is of the read-only class",
+                     ("--project", "alpha", "--roles", "build,review", "--class", "read-only"))
+
+    def test_the_owners_acceptance_leaves_the_write_class_to_the_rules(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        self.allowed([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), ("Read", {"file_path": "/usr/bin/env"}), ("Glob", {"pattern": w.home + "/**"})])
+        self.refused([("Read", {"file_path": os.path.join(w.conf, "credentials/marshal_x")})], "signing key")     # the rules hold as before
+        self.refused([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")})], "does not show", REVIEWER, os.path.join(w.runs["review"], "clone"))
+        self.refused([("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")})], "lies in no run", REVIEWER)
+
+    def test_unreadable_answers_refuse_the_file_tools(self):
+        self.w.answers(text="{nope")
+        self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")}), ("Glob", {"pattern": "*"})], "the answers of project alpha cannot be read")
+
+    def test_the_sandbox_refusals_carry_their_codes(self):
+        """The refusals of the member sandbox carry the codes of lib/refusals.json: member-box-envelope (a shell command outside its envelope), member-box-run
+        (a run the member may not work in), member-box-path (a path the box does not show) and member-hook-stale (a hook command that names no project, in a
+        member's run). Answers the guard cannot read stay one line with no code."""
+        w, clone, G = self.w, self.clone, self.J.m
+
+        def check(code, r, words):
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (code, r))
+            self.assertTrue(guard_shaped(r.stderr), r.stderr)
+            first, nxt = r.stderr.rstrip("\n").split("\n")
+            self.assertTrue(first.startswith("[%s] qargi guard: " % code), (code, first))
+            self.assertIn(words, first, code)
+            self.assertEqual(nxt, "  next: " + G.GUARD_NEXT[code])
+
+        def bash(command, args=MEMBER, **env):
+            return self.hook(list(args), {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": w.home}, w.env(**env))
+        check("member-box-envelope", bash("ls"), "this command is not the envelope")
+        check("member-box-envelope", bash(w.box(w.runs["build"], "ls\nQARGI_BOX\nls")), "a line of the envelope's body is its closing line QARGI_BOX")
+        check("member-box-run", bash(w.box(w.runs["beta"], "ls")), "is a run of project beta, not of alpha")
+        check("member-box-run", bash(w.box(w.runs["closed"], "ls")), "is closed or cleaned")
+        check("member-box-run", bash(w.box(os.path.join(w.t, "runs", "qargi.nosuch"), "ls")), "the lead's registry names no run")
+        check("member-box-run", self.call("Read", {"file_path": os.path.join(w.runs["beta"], "clone/src/a.py")}), "is a run of project beta, not of alpha")
+        check("member-box-run", self.call("Read", {"file_path": os.path.join(w.runs["review"], "clone/src/a.py")}), "which is not one of this member's roles (build)")
+        check("member-box-path", self.call("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}, cwd=clone), "does not show")
+        check("member-box-path", self.call("Write", {"file_path": os.path.join(w.home, ".bashrc")}, cwd=clone), "does not let a member write")
+        check("member-box-path", self.call("Read", {"file_path": os.path.join(w.home, ".ssh/id_x")}), "lies in no run of the lead's registry")
+        check("member-box-path", self.call("Read", {}), "names no path")
+        check("member-hook-stale", self.call("Read", {"file_path": os.path.join(clone, "src/a.py")}, (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        check("member-hook-stale", bash("ls", (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        check("member-hook-stale", self.call("mcp__kb__search", {}, (), QARGI_MEMBER_RUN=w.runs["build"]), "the hook command names no project")
+        w.answers(text="{nope")
+        for r in (bash("ls"), self.call("Read", {"file_path": os.path.join(clone, "src/a.py")})):
+            self.assertEqual((r.returncode, r.stderr.count("\n")), (2, 1), r)
+            self.assertTrue(r.stderr.startswith("qargi guard: the answers of project alpha cannot be read"), r.stderr)
+
+    def test_no_project_and_no_run_is_judged_as_before(self):
+        self.allowed([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Glob", {"pattern": "*"})], ())
+
+    def test_under_the_project_the_hook_names_a_call_that_finds_no_run_has_no_fallback(self):
+        """Every member file names its project: under it a shell or file-tool call that finds no run (none it is made in, none its path lies in) is refused,
+        never judged as before; the same calls from a hook that names no project, with no member mark, are judged as before."""
+        w = self.w
+        free = os.path.join(w.t, "free.txt")
+        calls = [("Read", {"file_path": free}), ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "*"}), ("Glob", {"pattern": w.t + "/*.txt"}),
+                 ("Write", {"file_path": free}), ("Edit", {"file_path": free}), ("Bash", {"command": "ls"}), ("Monitor", {"command": "ls"})]
+        for args in (MEMBER, REVIEWER, ("--project", "alpha", "--roles", "build,review")):
+            for tool, inp in calls:
+                r = self.call(tool, inp, args)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), (tool, inp, args, r))
+                self.assertTrue(any(words in r.stderr for words in ("lies in no run of the lead's registry", "this command is not the envelope")), (tool, r.stderr))
+        self.allowed(calls, ())
 
 
 if __name__ == "__main__":

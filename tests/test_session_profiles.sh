@@ -60,7 +60,8 @@ printf '%s\n' "$TOKEN" > "$T/secrets/tok"; chmod 600 "$T/secrets/tok"
 # alpha: private repository (a credential); beta: public (none)
 for p in alpha beta; do
   jq -n --arg p "$p" --arg f "$([ "$p" = alpha ] && echo "$T/secrets/tok")" '{schema:1,project:$p,repo:{url:"https://github.com/example/\($p)",credential_file:$f,long_lived:["main"]},
-    roles:{build:{base:"main",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/$p.json"
+    roles:{build:{base:"main",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},
+    profiles:{write:{model:"claude-opus-5-5"}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/$p.json"
 done
 inst() { jq -n --arg d "$1" '{location:"cloud",deployment_id:$d,environment_id:"env_01",agent:{id:"agent_01",version_pinned:3,model:"claude-sonnet-5-5",effort:"high"}}'; }
 jq -n --argjson w "$(inst depl_W)" --argjson r "$(inst depl_R)" --argjson b "$(inst depl_B)" \
@@ -75,7 +76,7 @@ S=claude-sonnet-5-5; H=claude-haiku-5-5
 body=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role build --asked "start the build base" 2>"$T/err"); rc=$?
 [ $rc = 0 ] && jq -e . <<<"$body" >/dev/null 2>&1 && ok "dry run: start alpha-worker --role build prints a JSON body" || no "dry run (rc=$rc): $body $(cat "$T/err")"
 jq -e '.agent.type == "agent_with_overrides" and .agent.id == "agent_01" and .agent.version == 3' <<<"$body" >/dev/null && ok "the agent is agent_with_overrides, with the deployment's agent id and version" || no "agent: $(jq -c .agent <<<"$body")"
-jq -e --arg m "$S" '.agent.model == {id: $m, effort: "high"}' <<<"$body" >/dev/null && ok "the model is a full object {id, effort} of the build profile" || no "model: $(jq -c .agent.model <<<"$body")"
+jq -e --arg m "$S" '.agent.model == {id: $m, effort: "high"}' <<<"$body" >/dev/null && ok "the full model object keeps the build role's Sonnet pin and effort" || no "model: $(jq -c .agent.model <<<"$body")"
 [ "$(jq -r .agent.system <<<"$body")" = "$(agent_prompt build alpha)" ] && ok "the system is agent_prompt build alpha (qargi's own files)" || no "system differs from agent_prompt build alpha"
 jq -e 'has("tools") or has("skills") or has("mcp_servers") or (.agent|has("tools") or has("skills") or has("mcp_servers")) | not' <<<"$body" >/dev/null && ok "no tools, skills or mcp_servers in the body" || no "fixed fields in the body"
 jq -e '.environment_id == "env_01" and .vault_ids == ["vlt_01"] and .metadata == {deployment_id: "depl_W"}' <<<"$body" >/dev/null && ok "environment, vaults and metadata are the deployment's" || no "env: $(jq -c '[.environment_id,.vault_ids,.metadata]' <<<"$body")"
@@ -86,7 +87,11 @@ grep -q "$TOKEN" <<<"$body" && no "THE DRY RUN PRINTED THE TOKEN" || ok "the dry
 jq -e '.initial_events | length == 1' <<<"$body" >/dev/null && ok "the deployment's initial events are kept" || no "initial_events"
 [ "$(n_creates)" = 0 ] && ok "a dry run creates no session" || no "the dry run created a session"
 body=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role build --profile test --asked "start the test profile" 2>&1)
-jq -e --arg m "$S" '.agent.model == {id: $m, effort: "low"}' <<<"$body" >/dev/null && ok "--profile test: sonnet with effort low" || no "profile test: $(jq -c .agent.model <<<"$body" 2>/dev/null || echo "$body")"
+jq -e '.agent.model == {id: "claude-sonnet-5-6", effort: "low"}' <<<"$body" >/dev/null && ok "--profile test uses current Sonnet with effort low" || no "profile test: $(jq -c .agent.model <<<"$body" 2>/dev/null || echo "$body")"
+body=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role write --asked "write" 2>&1)
+jq -e '.agent.model == {id: "claude-opus-5-5", effort: "medium"}' <<<"$body" >/dev/null && ok "the write profile pins previous Opus over balanced" || no "write profile: $body"
+body=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role test --asked "test" 2>&1)
+jq -e '.agent.model == {id: "claude-sonnet-5-6", effort: "low"}' <<<"$body" >/dev/null && ok "the unpinned test role uses current Sonnet" || no "test role: $body"
 body=$(QARGI_DRY_RUN=1 "$YES" start beta-worker --role tw --asked "no credential" 2>&1)
 jq -e '.resources | map(.type) == ["memory_store"]' <<<"$body" >/dev/null && ok "a project with no credential mounts no repository" || no "beta resources: $(jq -c .resources <<<"$body" 2>/dev/null || echo "$body")"
 

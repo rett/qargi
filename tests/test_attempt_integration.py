@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
-"""Public lifecycle wiring, offline fake runtime and disposable Git repositories."""
+"""Public lifecycle wiring, offline fake runtime and disposable Git repositories.
+
+The fake codex is a script, which a run passes over on PATH (lib/runtime_exec.py starts a native program): the project pins the runtime
+(models.runtime_exec.local.codex, Integration.pin_fake) to a native copy of python3 with the fake as its script, and pins it again after a
+test rewrites the fake. The pinned files lie outside the run's temporary parent, which a member box never binds: the fake is in a directory
+of its own (self.pins), not on PATH. A member runs in the member box, which shows it the run directory read-only: the fake writes what it
+tells the test into its TMPDIR, the run's temporary directory. A test of what the runner does with the process it starts itself (its start
+failing, a signal to it) has no box: no_box() takes the box away, and the owner accepts a write member without one. lib/prepared_request.py
+answers here as it does in a run (as_run of tests/attempt_fixture.py)."""
 import hermetic  # noqa: F401
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,8 +32,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
 import lead_usage
-from attempt_fixture import wire, ForkAfterEnumeration
+from attempt_fixture import as_run, wire, ForkAfterEnumeration
 from dummy_signin import signin
+
+as_run(R.PR)   # the tests call the runner in their own process, which is not the program a run checks its request from
 
 
 # The project of these tests runs members on the shipped codex definition, which says that its sandbox hides some places from a
@@ -43,18 +55,21 @@ def hidden(path):
 def scratch_parent():
     """(directory, note): where the tests make their repositories, state and runs.
 
-    The temporary directory of the test when a member's sandbox would show it. Otherwise the first of FALLBACK that is a
+    The temporary directory of the test when it is safe for allocation and the runtime would show it. Otherwise the first of FALLBACK that is a
     writable directory outside HIDDEN, with a note that says so (setUpModule prints it): the test leaves the temporary root
     its caller gave it only then, only for these directories, and removes them itself. (None, reason) when there is none.
     """
     own = tempfile.gettempdir()
     prefix = hidden(own)
-    if prefix is None:
+    if prefix is None and any(R.sandbox.paths_doc.below(os.path.realpath(own), p) for p in R.sandbox.allocation_roots()):
         return own, ""
-    why = "the temporary directory %s lies under %s, which the sandbox of the codex runtime hides from a member" % (own, prefix)
+    why = ("the temporary directory %s lies under %s, which the sandbox of the codex runtime hides from a member" % (own, prefix)
+           if prefix else "the temporary directory %s is outside the permanent member masks" % own)
     for candidate in FALLBACK:
         if os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK) and hidden(candidate) is None:
             return candidate, "%s; the tests make their runs under %s instead" % (why, candidate)
+    if prefix is None:
+        raise RuntimeError(why + ", and no safe fixture directory is writable")
     return None, "%s, and none of %s is a writable directory outside it: set TMPDIR to a directory outside %s" % (
         why, ", ".join(FALLBACK), prefix)
 
@@ -76,6 +91,12 @@ class Integration(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        pins = tempfile.TemporaryDirectory(dir=SCRATCH, prefix="pin.")   # the pinned files lie outside the run's temporary parent
+        self.addCleanup(pins.cleanup)
+        self.pins = Path(os.path.realpath(pins.name))
+        self.python = self.pins / "python3"
+        shutil.copyfile(os.path.realpath(sys.executable), self.python)
+        self.python.chmod(0o755)
         self.repo = self.root / "repo"
         self.state = self.root / "state"
         self.conf = self.root / "conf"
@@ -107,7 +128,7 @@ class Integration(unittest.TestCase):
                         "models": {"provider": {"local": "codex"}}, "roles": {"build": {"base": "develop", "push": {"mode": "none"}}},
                         "memory": {}, "review": {"scrub": "test ! -e /proc/self/fd/7"}}
         (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
-        self.fake = self.bin / "codex"
+        self.fake = self.pins / "codex"
         self.fake.write_text('''#!/usr/bin/env python3
 import os, subprocess, sys, time
 from pathlib import Path
@@ -118,7 +139,7 @@ assert not Path('/proc/self/fd/8').exists(), 'member inherited pending plan'
 if sys.argv[1:2] == ['exec'] and (run / 'wait-member').exists():
     if (run / 'spawn-child').exists():
         subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
-    (run / 'member-ready').write_text(str(os.getpid()))
+    (Path(os.environ['TMPDIR']) / 'member-ready').write_text(str(os.getpid()))   # the run directory is read-only in the member box
     while not (run / 'release-member').exists():
         time.sleep(.02)
 if '-o' in sys.argv:
@@ -126,6 +147,34 @@ if '-o' in sys.argv:
 print('fixture transcript')
 ''')
         self.fake.chmod(0o755)
+        self.pin_fake()
+
+    def pin(self, program, script=None):
+        """The owner's pin of the codex runtime (models.runtime_exec.local.codex) to the native program and the script, written with the answers."""
+        digest = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+        record = {"program": str(program), "sha256": digest(program), "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+        if script is not None:
+            record["script"] = {"path": str(script), "sha256": digest(script)}
+        self.answers["models"]["runtime_exec"] = {"local": {"codex": record}}
+        (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
+
+    def pin_fake(self):
+        """Pin the codex runtime to the native python3 copy with the fake as it is now as the script (a run refuses a fake changed after)."""
+        self.pin(self.python, os.path.realpath(self.fake))
+
+    def no_box(self):
+        """No member box for the runs of the test (QARGI_BWRAP names nothing), and the owner's acceptance of a write member of codex without
+        one (models.accept_no_sandbox.local.codex): the runner starts the member itself."""
+        self.answers["models"]["accept_no_sandbox"] = {"local": {"codex": {"by": "fixture", "at": "2026-12-15T00:00:00Z", "reason": "offline test"}}}
+        (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
+        self.env["QARGI_BWRAP"] = os.environ["QARGI_BWRAP"] = str(self.root / "no-box")   # os.environ is the test's patch of it
+
+    def pin_unrunnable(self):
+        """Pin the codex runtime to a program the ladder takes (it starts with the native magic) and the kernel cannot execute."""
+        bad = self.pins / "unrunnable"
+        bad.write_bytes(b"\x7fELF not an executable format\n")
+        bad.chmod(0o755)
+        self.pin(bad)
 
     def cmd(self, *args, ok=True, input=None, exit_code=None):
         p = subprocess.run([str(ROOT / "bin/qargi"), *map(str, args)], cwd=self.repo,
@@ -196,6 +245,15 @@ print('fixture transcript')
         rows = [json.loads(line) for line in (self.state / 'local-runs.jsonl').read_text().splitlines()]
         return next(r for r in rows if r['run'] == str(self.run))
 
+    def run_prelaunch(self, pending, refs, **override):
+        """Build under the lifecycle lock so run_it checks the prepared sandbox before the injected failure. OVERRIDE replaces fields of the plan:
+        package=None is a read-only run whose report the lead does not package, so its attempt requires no report scan."""
+        row = self.store.authority(active=True)
+        plan = R.build(str(self.run), row["project"], "codex", row["class"],
+                       task_file=None, model=None, effort=None, timeout=None, keep=[])
+        plan.update(override)
+        return R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
+
     @contextlib.contextmanager
     def locked(self):
         fd = self.store.open_lock()
@@ -224,6 +282,195 @@ print('fixture transcript')
 
 class PrepareAndVerify(Integration):
     """Prepare, the temporary directory of a run, retry and verification, and the runs of an earlier layout."""
+
+    def test_prepare_refuses_nested_allocations_before_creating_a_run(self):
+        self.prepare()
+        tmp = Path(self.registry_row()["tmpdir"])
+        alias = self.root / "alias"
+        alias.symlink_to(self.run / "clone")
+        registry = self.state / "local-runs.jsonl"
+        before = registry.read_bytes()
+        for unsafe in (alias, self.run, self.run / "out", tmp):
+            for fallback in (False, True):
+                with self.subTest(path=unsafe, fallback=fallback):
+                    scratch = unsafe if fallback else self.root
+                    parent = self.root / "missing" if fallback else unsafe
+                    self.env["QARGI_RUN_TMP"] = str(parent)
+                    entries = set(scratch.iterdir()), set(unsafe.iterdir())
+                    out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                                   "--slug", "nested", "--scratch", scratch, ok=False)
+                    self.assertIn("unsafe --scratch" if fallback else "unsafe QARGI_RUN_TMP", out)
+                    self.assertEqual(registry.read_bytes(), before)
+                    self.assertEqual((set(scratch.iterdir()), set(unsafe.iterdir())), entries)
+
+    def test_launch_during_clone_cannot_restore_pending_tmp(self):
+        first, later, external = (self.root / name for name in ("first", "later", "external"))
+        for path in (first, later, external):
+            path.mkdir()
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                       "--slug", "first", "--scratch", first)
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        row = self.registry_row()
+        ready, release = self.root / "ready", self.root / "release"
+        self.env.update(REAL_GIT=shutil.which("git"), QARGI_RUN_TMP=str(external),
+                        READY=str(ready), RELEASE=str(release))
+        wrapper = self.bin / "git"
+        wrapper.write_text("""#!/usr/bin/env bash
+if [[ $1 == clone && $3 == --bare ]]; then
+    for fd in /proc/self/fd/*; do
+        if [[ $fd -ef $QARGI_STATE ]]; then exit 87; fi
+    done
+    touch "$READY"
+    while [[ ! -f $RELEASE ]]; do
+        (( SECONDS < 20 )) || exit 88
+        sleep .02
+    done
+    if [[ -s $RELEASE ]]; then exit 89; fi
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o700)
+        project = self.conf / "projects/demo.json"
+        for rollback in (True, False):
+            project.write_text(json.dumps(self.answers))
+            ready.unlink(missing_ok=True)
+            release.unlink(missing_ok=True)
+            with self.subTest(rollback=rollback), ThreadPoolExecutor(1) as pool:
+                prepare = pool.submit(self.cmd, "local", "prepare", "--repo", self.repo, "--base", "develop",
+                                      "--slug", "later", "--scratch", later, ok=not rollback)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not ready.exists() and not prepare.done() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(ready.exists(), "bare clone never reached the pause")
+                    self.assertEqual(len(list(external.glob("qargi-run.*"))), 1)
+                    project.write_text(json.dumps(self.answers | {"sandbox": {"member": {"binds": [str(external)]}}}))
+                    box = R.sandbox.view(row, "per_call")
+                    # Other prepares can share the lock. A launch has a bounded wait.
+                    state = os.open(self.state, os.O_DIRECTORY)
+                    try:
+                        fcntl.flock(state, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    finally:
+                        os.close(state)
+                    with mock.patch.object(R.sandbox, "ALLOCATION_WAIT", 0), contextlib.ExitStack() as locks:
+                        with self.assertRaisesRegex(R.sandbox.Refused, "allocation busy"):
+                            box.hold_directories(locks)
+                finally:
+                    marker = release.with_suffix(".new")
+                    marker.write_text("fail" if rollback else "")
+                    marker.rename(release)
+                output = prepare.result(timeout=20)
+                with contextlib.ExitStack() as locks:
+                    if rollback:
+                        self.assertIn("bare copy failed", output)
+                        self.assertFalse(list(later.iterdir()) or list(external.iterdir()))
+                        box.hold_directories(locks)
+                    else:
+                        with self.assertRaisesRegex(R.sandbox.Refused, "protected path"):
+                            box.hold_directories(locks)
+
+    def test_running_member_cannot_see_later_allocations(self):
+        # Distinct scratch parents. Neither B's scratch nor its TMP is in the
+        # registry when A starts. The adjacent tool bind is a positive control.
+        first, public = self.root / "first", self.root / "public"
+        for path in (first, public):
+            path.mkdir()
+        self.answers["sandbox"] = {"member": {"binds": [str(public)]}}
+        (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                       "--slug", "first", "--scratch", first)
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        row = self.registry_row()
+        script = """
+import json, sys, time
+from pathlib import Path
+ready, release = map(Path, sys.argv[1:])
+ready.touch()
+deadline = time.monotonic() + 90
+while not release.exists():
+    if time.monotonic() >= deadline:
+        sys.exit("no marker paths")
+    time.sleep(.02)
+control, *hidden = map(Path, json.loads(release.read_text()))
+assert control.read_text() == "visible"
+for path in hidden:
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        continue
+    sys.exit("foreign marker visible")
+"""
+        for shape, modes in (("per_call", None), ("process", dict(net="host", dev="full", userns="nested"))):
+            with self.subTest(shape=shape), ThreadPoolExecutor(max_workers=1) as pool:
+                later, external = self.root / ("later-" + shape), self.root / ("temporary-" + shape)
+                later.mkdir()
+                external.mkdir()
+                ready = self.run / "out" / (shape + ".ready")
+                release = self.run / "out" / (shape + ".paths")
+                command = ["/usr/bin/python3", "-I", "-c", script, str(ready), str(release)]
+                result = pool.submit(R.sandbox.run, row, command if modes else shlex.join(command),
+                                     shape, modes, timeout=110)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not ready.exists() and not result.done() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(ready.exists(), "member never reported ready")
+                    markers = []
+                    for name, parent in (("external", external), ("internal", self.root / "unavailable")):
+                        self.env["QARGI_RUN_TMP"] = str(parent)
+                        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                                       "--slug", name, "--scratch", later)
+                        run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+                        tmp = Path(next(l[4:] for l in out.splitlines() if l.startswith("TMP=")))
+                        if name == "internal":
+                            self.assertEqual(tmp, run / "tmp")
+                        else:
+                            self.assertEqual(tmp.parent, external)
+                        for directory in (run / "clone", run / "home", tmp):
+                            markers.append(directory / "marker")
+                            markers[-1].write_text("private")
+                    control = public / shape
+                    control.write_text("visible")
+                    staged = release.with_suffix(".new")
+                    staged.write_text(json.dumps([str(control), *map(str, markers)]))
+                    staged.rename(release)
+                    self.assertEqual(result.result(timeout=20), 0)
+                    for marker in markers:
+                        self.assertEqual(marker.read_text(), "private")
+                finally:
+                    release.touch()
+
+    def test_default_temporary_parent_hidden_by_codex(self):
+        self.env.pop("QARGI_RUN_TMP")
+        self.prepare()
+        self.assertEqual(self.registry_row()["tmpdir"], str(self.run / "tmp"))
+
+    def test_default_prepare_with_cleaned_pre_lifecycle_snapshot(self):
+        # Use the CLI's normal config, state and temporary parent selection.
+        for key in ("QARGI_HOME", "QARGI_CONF", "QARGI_STATE", "QARGI_RUN_TMP"):
+            self.env.pop(key, None)
+        root = self.home / ".qargi"
+        state = root / "state"
+        state.mkdir(parents=True)
+        self.conf.rename(root / "config")
+        scratch = self.home / ".cache/qargi-runs"
+        scratch.mkdir(parents=True)
+        old = {"run": str(scratch / "qargi.Old123"), "slug": "old", "ability": "build", "profile": "",
+               "base": "develop", "started": "2025-01-01T00:00:00Z", "lead": None,
+               "tmpdir": f"{self.root}/./qargi-run.Old456", "repo": str(self.repo),
+               "class": "write", "project": "demo", "answers": {"repo": {"long_lived": ["develop"]}},
+               "cleaned": "2025-01-02T00:00:00Z"}
+        registry = state / "local-runs.jsonl"
+        original = json.dumps(old) + "\n"
+        registry.write_text(original)
+        registry.chmod(0o600)  # prepare and the cleanup rewrite keep the registry private
+        output = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
+                          "--slug", "new", "--scratch", scratch)
+        run = Path(next(line[4:] for line in output.splitlines() if line.startswith("RUN=")))
+        self.assertTrue(registry.read_text().startswith(original))
+        self.assertEqual(run.parent, scratch)
+        self.assertTrue((run / "tmp").is_dir())
+        self.assertFalse((state / "attempts/qargi.Old123").exists())
 
     def test_runs_are_made_where_a_member_of_the_runtime_sees_them(self):
         self.prepare()
@@ -444,13 +691,13 @@ class PrepareAndVerify(Integration):
 
     def test_a_run_prepared_before_tmp_evidence_was_taken_at_creation_still_launches(self):
         """A run prepared before prepare read TMP's identity in the step that makes it: initialization read the identity of the
-        directory it found (Store._work_identity) and wrote the token then. Its record has the fields a record of today has, and
+        directory it found (Store._work_identity) and wrote the token then. Its record has the fields a record of today has but fs, and
         both launch checks (the build of the plan and the one directly before the member starts) take it."""
         self.prepare()
         path = Path(self.store.path) / 'work.json'
         work = json.loads(path.read_text())
         tmp = work['tmp']['path']
-        self.assertEqual(set(work['tmp']), {'path', 'inode', 'parent', 'generation'})
+        self.assertEqual(set(work['tmp']), {'path', 'inode', 'parent', 'generation', 'fs'})
         os.unlink(os.path.join(tmp, A.TMP_TOKEN))
         earlier = A.Store._work_identity(tmp)                    # what initialization recorded then
         fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
@@ -574,13 +821,14 @@ class PrepareAndVerify(Integration):
     def test_active_public_verbs_refuse_and_member_fds_closed(self):
         self.prepare()
         (self.run / "wait-member").touch()
+        ready = Path((self.run / "tmpdir").read_text().strip()) / "member-ready"   # the fake member writes it into its TMPDIR
         p = subprocess.Popen([str(ROOT / "bin/qargi"), "local", "run", str(self.run)],
                              env=self.env, cwd=self.repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             deadline = time.monotonic() + 15
-            while not (self.run / "member-ready").exists() and p.poll() is None and time.monotonic() < deadline:
+            while not ready.exists() and p.poll() is None and time.monotonic() < deadline:
                 time.sleep(.02)
-            self.assertTrue((self.run / "member-ready").exists())
+            self.assertTrue(ready.exists())
             for args in [("local", "verify", self.run), ("review", "apply", self.run, "--project", "demo"),
                          ("local", "close", self.run, "--applied-by-am"), ("local", "clean", self.run, "--discard")]:
                 self.assertIn("lifecycle lock", self.cmd(*args, ok=False))
@@ -845,6 +1093,7 @@ if '-o' in sys.argv:
     Path(sys.argv[sys.argv.index('-o') + 1]).write_text(
         'BLOCKED\\n# Findings\\nNone\\n# Checked\\n' + scan + 'verdict: revise\\n')
 """)
+        self.pin_fake()
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
                 self.prepare("review")
@@ -920,9 +1169,13 @@ if '-o' in sys.argv:
         self.verify()
         report = (self.saved / "out/report.md").read_bytes()
         transcript = (self.saved / "out/transcript").read_bytes()
-        # Valid executable selection, but the kernel cannot execute this format.
-        self.fake.write_text("not an executable format\n")
-        self.dispatch(ok=False)
+        # Valid executable selection, but the kernel cannot execute this format. The runner starts it itself only without the member box (in the
+        # box the box starts and the program in it fails).
+        with mock.patch.dict(os.environ), mock.patch.dict(self.env), mock.patch.dict(self.answers["models"]):
+            self.no_box()
+            self.pin_unrunnable()
+            self.dispatch(ok=False)
+        self.pin_fake()  # Restore the boxed runtime for the separate setup failure.
         a = self.state_json()["attempts"][-1]
         self.assertIsNone(a["verified"])
         self.assertEqual(a["dispatch"]["outcome"], "not-started")
@@ -933,10 +1186,10 @@ if '-o' in sys.argv:
         with self.locked():
             refs = (Path(self.store.path) / a["baseline"]).read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
-            plan = {"final": None, "package": None, "class": "write"}
-            with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")):
-                with self.assertRaises(OSError):
-                    R.run_it(plan, str(self.run), {"pending": pending, "refs": refs.decode()})
+            with mock.patch.object(R, "run_started", side_effect=OSError("setup failed")) as started:
+                with self.assertRaisesRegex(OSError, "setup failed"):
+                    self.run_prelaunch(pending, refs)
+                started.assert_called_once()
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "not-started")
 
     def test_injected_runner_fixture_uses_real_authority(self):
@@ -957,6 +1210,7 @@ if '-o' in sys.argv:
                         'timeout': 'import time; time.sleep(30)',
                         'unknown-probe': 'pass'}[mode]
                 self.fake.write_text('#!/usr/bin/env python3\n' + code + '\n')
+                self.pin_fake()
                 with mock.patch.object(R, 'main', R.main), mock.patch.object(R, 'run_it', R.run_it):
                     wire(R)
                     probe = (mock.patch.object(R, 'group_left', side_effect=PermissionError('unknown group'))
@@ -1298,7 +1552,7 @@ if '-o' in sys.argv:
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
         self.verify()
-        self.fake.write_text("not executable format\n")
+        self.pin_unrunnable()
         self.dispatch(ok=False)
         self.assertIn("cannot be attributed", self.cmd("local", "verify", self.run, ok=False))
         retained = Path(self.store.path) / "a1.saved.1/out/report.md"
@@ -1350,8 +1604,7 @@ if '-o' in sys.argv:
                     os.kill(os.getpid(), signum)
                     return result
                 with mock.patch.object(A.Store, "begin", begin), mock.patch.object(R, "run_started") as started:
-                    rc = R.run_it({"final": None, "package": None, "class": "write"}, str(self.run),
-                                  {"pending": pending, "refs": refs.decode()})
+                    rc = self.run_prelaunch(pending, refs)
                 self.assertEqual(rc, 128 + signum)
                 started.assert_not_called()
                 self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "not-started")
@@ -1383,9 +1636,11 @@ if '-o' in sys.argv:
                     self.fake.rename(target)
                     self.fake.symlink_to(target)
                     self.assertNotEqual(str(self.fake), os.path.realpath(self.fake))
+                    self.pin_fake()                      # a pinned script is its own real path
                 self.check_running_signal_cancels_attempt_and_stops_group()
 
     def check_running_signal_cancels_attempt_and_stops_group(self):
+        self.no_box()                                            # the signal reaches the member the runner started, not a box
         self.prepare()
         (self.run / "wait-member").touch()
         (self.run / "spawn-child").touch()
@@ -1394,16 +1649,16 @@ if '-o' in sys.argv:
         def interrupt(proc, *args, **kwargs):
             # Profile resolution also waits for subprocesses before run_it. Target
             # only this runtime child, once, even if it is ready before wait starts.
-            if proc.args[1:2] == ["exec"] and kwargs.get("timeout") and not signalled:
+            if proc.args[2:3] == ["exec"] and kwargs.get("timeout") and not signalled:
                 # Fail immediately on a dispatch-path mismatch rather than waiting
                 # for the looping member's full run timeout without an injection.
-                self.assertEqual(proc.args[:2], [os.path.realpath(self.fake), "exec"])
+                self.assertEqual(proc.args[:3], [str(self.python), os.path.realpath(self.fake), "exec"])
                 deadline = time.monotonic() + 10
                 # The member creates member-ready before it writes its pid into it: wait for a whole integer.
                 ready = None
                 while ready is None and time.monotonic() < deadline:
                     try:
-                        ready = int((self.run / "member-ready").read_text())
+                        ready = int((Path((self.run / "tmpdir").read_text().strip()) / "member-ready").read_text())
                     except (FileNotFoundError, ValueError):
                         time.sleep(.01)
                 self.assertIsNotNone(ready, "member-ready never held a complete pid")
@@ -1428,6 +1683,7 @@ if '-o' in sys.argv:
         self.verify()
         original = self.bytes_tree(self.saved / "out")
         self.fake.write_text("#!/usr/bin/env python3\nraise SystemExit(1)\n")
+        self.pin_fake()
         self.dispatch(ok=False)
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "failed")
         check = self.cmd("review", "check", self.run / "out")
@@ -1597,8 +1853,7 @@ class Cleanup(Integration):
                 os.kill(os.getpid(), signal.SIGTERM)
                 return result
             with mock.patch.object(A.Store, 'begin', begin), mock.patch.object(R, 'run_started') as started:
-                rc = R.run_it({'final': None, 'package': None, 'class': 'read-only'}, str(self.run),
-                              {'pending': pending, 'refs': refs.decode()})
+                rc = self.run_prelaunch(pending, refs, package=None)
         self.assertEqual(rc, 128 + signal.SIGTERM)
         started.assert_not_called()
         self.assertEqual(self.state_json()['attempts'][-1]['dispatch']['outcome'], 'not-started')
@@ -2401,12 +2656,95 @@ class Cleanup(Integration):
                 self.assertTrue((old / tomb.name).is_dir())
                 self.assertTrue(self.run.exists())
 
+    def test_clean_says_what_differs_when_a_device_number_changed_and_removes_nothing(self):
+        self.prepare()
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        del work['run']['fs']                                     # a record from before the identity, made since this host started
+        for field in ('inode', 'parent'):
+            work['run'][field][0] += 1000
+        path.write_text(json.dumps(work))
+        kept = self.bytes_tree(self.run), path.read_bytes()
+        for args in ((), ('--discard',)):
+            out = self.cmd('local', 'clean', self.run, *args, ok=False)
+            self.assertRegex(out, 'work cleanup ownership mismatch: %s is not shown to be the recorded directory: its device number changed.*'
+                                  'left as it is.*run the command again' % self.run)
+            self.assertEqual(kept, (self.bytes_tree(self.run), path.read_bytes()))
+
+    def test_clean_accepts_a_run_whose_device_number_changed_at_a_reboot(self):
+        """No test can mount btrfs again: the lifecycle commands run as they are, but with the two readers of the host that a reboot on btrfs would
+        answer otherwise (subvolume and boot_time of lib/attempts.py) replaced, and the record holds other device numbers than the disk."""
+        shim = self.root / 'shim.py'
+        shim.write_text("""import os, sys, time
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import attempts as A
+A.subvolume = lambda fd: ('5' * 32, 1)
+A.boot_time = lambda: int(time.time()) + 100
+sys.argv = sys.argv[1:]
+sys.exit(A.main())
+""")
+        python = self.bin / 'python3'
+        python.write_text("""#!/usr/bin/env bash
+if [ "${1:-}" = -I ] && [ "${2##*/}" = attempts.py ]; then
+  touch %(used)s
+  exec %(python)s -I %(shim)s "${@:2}"
+fi
+exec %(python)s "$@"
+""" % dict(python=shlex.quote(shutil.which('python3')), shim=shlex.quote(str(shim)), used=shlex.quote(str(self.root / 'shim-used'))))
+        python.chmod(0o755)
+        for legacy in (False, True):                                  # legacy: a record from before fs, accepted on all of the evidence
+            with self.subTest(legacy=legacy):
+                self.prepare()
+                self.assertTrue((self.root / 'shim-used').exists())
+                path = Path(self.store.path) / 'work.json'
+                work = json.loads(path.read_text())
+                tmp = Path(work['tmp']['path'])
+                for item in work.values():
+                    self.assertEqual(item['fs'][1], '5' * 32)
+                    if legacy:
+                        del item['fs']
+                    for field in ('inode', 'parent'):
+                        item[field][0] += 1000
+                path.write_text(json.dumps(work))
+                self.assertTrue(self.run.is_dir() and tmp.is_dir())
+                out = self.cmd('local', 'clean', self.run, '--discard')
+                self.assertNotIn('ownership mismatch', out)
+                self.assertNotIn('was not found after this host started again', out)
+                self.assertFalse(self.run.exists() or tmp.exists() or Path(self.store.path).exists())
+                self.assertTrue(self.registry_row()['cleaned'])
+
+    def test_a_run_prepared_through_a_jq_that_keeps_numbers_as_doubles_is_cleaned(self):
+        """jq before 1.7 rounds an integer above 2^53; the jq here does so to all that prepare builds with it (jq -nc), the request of init too."""
+        wrapper = self.bin / 'jq'
+        wrapper.write_text("""#!/usr/bin/env bash
+set -o pipefail
+[ "${1:-}" = -nc ] || exec %(jq)s "$@"
+touch %(used)s
+%(jq)s "$@" | %(jq)s -c 'walk(if type == "number" then . + 0 else . end)'
+""" % dict(jq=shlex.quote(shutil.which('jq')), used=shlex.quote(str(self.root / 'jq-used'))))
+        wrapper.chmod(0o755)
+        self.prepare()
+        wrapper.unlink()
+        self.assertTrue((self.root / 'jq-used').exists())
+        tmp = Path(json.loads((Path(self.store.path) / 'work.json').read_text())['tmp']['path'])
+        self.assertTrue(tmp.is_dir())
+        self.cmd('local', 'clean', self.run, '--discard')
+        self.assertFalse(self.run.exists() or tmp.exists())
+
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
-        self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
+        parent = self.root
         for point in ('rename', 'staged', 'delete', 'removed'):
             for kind in ('directory', 'symlink'):
                 with self.subTest(point=point, kind=kind):
+                    # A replacement symlink leaves two registry names for one directory.
+                    # Keep that evidence out of the next prepare, including its in-process Store.
+                    self.root = parent / (point + '-' + kind)
+                    self.root.mkdir(mode=0o700)
+                    self.state = self.root / 'state'
+                    self.env['QARGI_STATE'] = os.environ['QARGI_STATE'] = str(self.state)
+                    self.env['QARGI_RUN_TMP'] = str(self.root / 'unavailable')
                     self.prepare()
+                    self.assertEqual(self.registry_row()['tmpdir'], str(self.run / 'tmp'))
                     identity = self.state_json()['prepared']['identity']
                     source, tomb = self.interrupted_work_cleanup('run', point)
                     decoy = self.root / ('decoy-' + point + '-' + kind)
@@ -2421,9 +2759,12 @@ class Cleanup(Integration):
                     (source / ('.clean.tmp.' + identity) / 'keep').write_text('foreign tomb in replacement RUN')
                     preserved = self.bytes_tree(source)
                     # A row at the symlink target must not be marked cleaned by resolution.
+                    decoy_tmp = decoy / 'tmp'
+                    decoy_tmp.mkdir(exist_ok=True)  # Already present through the symlink.
+                    row = {'run': str(decoy), 'tmpdir': str(decoy_tmp), 'sentinel': 'unchanged'}
                     registry = self.state / 'local-runs.jsonl'
                     with registry.open('a') as stream:
-                        stream.write(json.dumps({'run': str(decoy), 'sentinel': 'unchanged'}) + '\n')
+                        stream.write(json.dumps(row) + '\n')
                     decoy_row = registry.read_text().splitlines()[-1]
                     out = self.cmd('local', 'clean', self.run, '--discard')
                     self.assertIn('replacement preserved', out)

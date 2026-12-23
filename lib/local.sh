@@ -956,6 +956,14 @@ legacy_remove_work() {
   remove_tree "$1"
 }
 
+# Don't read half a registration from a concurrent prepare. Share the
+# registry lock only for the preflight or allocation, never across cloning.
+prepare_tmp() (
+  local lock=$DA_STATE/local-runs.jsonl.lock
+  umask 077
+  lock_open9 "$lock" && flock -s -w 10 9 && lock_ok 9 "$lock" && lc "$@"
+)
+
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
 # It records no identity and cannot prove process quiescence. Keep its confinement
 # and one-filesystem deletion separate from current lifecycle ownership.
@@ -2002,7 +2010,7 @@ case $verb in
     # asked first, before the read-only barrier, the addenda, the mode, the request and the hidden paths, which are all R's and not the project's own. A project
     # with extra runtimes (models.extra_runtimes.local) says which runtime in what prepare prints and registers; a project without them says nothing new and takes
     # no runtime but its own. qargi agent for resolves the profile in R and refuses a runtime the project did not enable or cannot use.
-    R=$CPROV HASX='' OVERRIDE='' PN='' PRTN=''
+    R=$CPROV HASX='' OVERRIDE='' PN='' PRTN='' PRES='' SANDBOX='' CMODE=''
     if [ -n "$CPJ" ] && [ -n "$CPROV" ]; then
       # shellcheck disable=SC2034  # refuse (lib.sh) names the verb and the project of its contract line from these
       PROJECT=$CPJ QARGI_VERB="local prepare"
@@ -2022,14 +2030,34 @@ case $verb in
         rargs=(for "$ROLE" --json --project "$CPJ")
         [ -z "$SELECTOR" ] || rargs+=(--profile "$SELECTOR")
         [ -z "$RTOPT" ] || rargs+=(--runtime "$RTOPT")
-        RRES=$("$(dirname "$0")/agent.sh" "${rargs[@]}" </dev/null) || exit $?
-        R=$(jq -r '.runtime // empty' <<<"$RRES")
+        PRES=$("$(dirname "$0")/agent.sh" "${rargs[@]}" </dev/null) || exit $?
+        R=$(jq -r '.runtime // empty' <<<"$PRES")
         [ -n "$R" ] || R=$CPROV
       fi
       # --runtime is printed back against the runtime the profile names (the project's own when it names none) when it differs from it
       if [ -n "$HASX" ] && [ -n "$RTOPT" ] && [ "$RTOPT" != "${PRTN:-$CPROV}" ]; then OVERRIDE=1; fi
     elif [ -n "$RTOPT" ]; then
       refuse runtime-not-enabled name="$RTOPT"
+    fi
+    # A profile or an extra runtime resolved by agent for already carries its sandbox decision.
+    # Reuse the whole answer, including the probe, before making any run directories.
+    if [ -n "$R" ]; then
+      CMODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$R" </dev/null) || exit 2
+      if [ "$CMODE" = in-session ]; then
+        python3 -I "$(dirname "$0")/rolecard.py" check-envelope "$SCR/qargi.XXXXXX" </dev/null || exit $?
+      fi
+    fi
+    if [ -z "$PRES" ] && [ "$CMODE" != command ] && { [ -n "$SELECTOR" ] || [ -n "$OVERRIDE" ]; }; then
+      pargs0=(for "$ROLE" --json)
+      [ -z "$SELECTOR" ] || pargs0+=(--profile "$SELECTOR")
+      [ -z "$CPJ" ] || pargs0+=(--project "$CPJ")
+      [ -z "$HASX" ] || pargs0+=(--runtime "$R")
+      PRES=$("$(dirname "$0")/agent.sh" "${pargs0[@]}" </dev/null) || die "could not resolve the local profile for $ROLE"
+    fi
+    if [ -n "$PRES" ]; then
+      SANDBOX=$(jq -er .sandbox <<<"$PRES") || refuse member-sandbox-off verb="local prepare"
+    elif [ -n "$R" ]; then
+      SANDBOX=$(pymod rolecard sandbox "$CPJ" "$R" "$CLASS") || refuse member-sandbox-off verb="local prepare"
     fi
     if [ "$CLASS" = read-only ]; then
       if [ -n "$HASX" ]; then barrier_guard local "$BPJ" "$R"; else barrier_guard local "$BPJ"; fi
@@ -2039,11 +2067,8 @@ case $verb in
     fi
     # Command profiles apply to implicit role selections too. Resolve before RUN,
     # TMP or a clone exists, then commit the request in the lifecycle authority.
-    REQUEST=null CMODE='' OVMODEL='' OVEFFORT='' ROPTS='' ROPHR='' ROOUT=''
+    REQUEST=null OVMODEL='' OVEFFORT='' ROPTS='' ROPHR='' ROOUT=''
     if [ -n "$R" ]; then
-      # Mode comes from the runtime alone; an in-session selection must retain
-      # its existing extension handling. Command resolution composes below.
-      CMODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$R" </dev/null) || exit 2
       # the opt-in of managed member skills is the project's own runtime's: a run on an extra runtime is checked against the mode of that one as today
       R0MODE=$CMODE
       [ "$R" = "$CPROV" ] || R0MODE=$(python3 -I "$(dirname "$0")/prepared_request.py" mode "$CPROV" </dev/null) || exit 2
@@ -2066,12 +2091,12 @@ case $verb in
       fi
     fi
     if [ "$CMODE" != command ] && { [ -n "$SELECTOR" ] || [ -n "$OVERRIDE" ]; }; then
-      pargs0=(for "$ROLE" --json)
-      [ -z "$SELECTOR" ] || pargs0+=(--profile "$SELECTOR")
-      [ -z "$CPJ" ] || pargs0+=(--project "$CPJ")
-      [ -z "$HASX" ] || pargs0+=(--runtime "$R")
-      PRES=$("$(dirname "$0")/agent.sh" "${pargs0[@]}" 2>&1 </dev/null) || die "${PRES#qargi: }"
       OVMODEL=$(jq -r '.model // "-"' <<<"$PRES"); OVEFFORT=$(jq -r '.effort // "-"' <<<"$PRES")
+      # an in-session runtime is given an alias, never an ID: a pinned ID with no alias is dropped here (no alias, no tier), and the member's own definition runs.
+      # The text form of agent for says so; its --json form, which this reads, does not, so say it once for every route into this block
+      if [ "$OVMODEL" = - ] && jq -e '.tier == null and (.model_id // "") != ""' <<<"$PRES" >/dev/null; then
+        echo "qargi: warning: the pinned model $(jq -r .model_id <<<"$PRES") of profile $(jq -r '.profile // ""' <<<"$PRES") is not used: it has no alias in runtime $R, so the definition of member $(jq -r '.member // ""' <<<"$PRES") applies. To use a current model, give the profile a tier in place of the model, such as tier: deep" >&2
+      fi
       if [ -n "$SELECTOR" ]; then MEMBER=$(jq -r '.member // ""' <<<"$PRES"); MODEL=$OVMODEL; EFFORT=$OVEFFORT; fi
     fi
     # what a project with extra runtimes records of the run's runtime, for the views (local list, review check): the runtime, the model asked for and whether the runtime's
@@ -2099,8 +2124,10 @@ case $verb in
     if [ -n "$R" ]; then pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$TMPW" --project "$CPJ" </dev/null || exit $?; fi
     # Resolve the parent before creating RUN or TMP. Every persisted and displayed
     # TMP path then has the same canonical spelling; cleanup does not reuse an alias.
+    TMPAT=null
     if [ -d "$SHM" ] && [ -w "$SHM" ]; then
       SHM=$(readlink -f -- "$SHM" 2>/dev/null) && [ -n "$SHM" ] && [ -d "$SHM" ] && [ -w "$SHM" ] || die "cannot resolve the run temporary parent ${QARGI_RUN_TMP:-/dev/shm}; nothing was made"
+      TMPAT=$(jq -nc --arg p "$SHM" '$p')
     fi
     LEAD=''
     case $BASE in
@@ -2129,29 +2156,41 @@ case $verb in
     # the task file was read once, by taskblock_check above, before anything was made: the task block is written from that text (TASK_TEXT), the bytes
     # every check of the file read, and nothing opens the file again
     [ -z "$TASKF" ] || taskblock_contract_check "$CLASS"
-    RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
-    mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract"
-    # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
-    # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
-    { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
-      || fail "could not write the contract of the run into $RUN/contract"
-    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || fail "could not write the contract of the run into $RUN/contract"
+    # Prepare shares a flock on the state directory until registration or
+    # rollback. Launch takes it exclusively before locking its mounts. Take
+    # this before the registry lock, which stays free during cloning.
+    [ -d "$DA_STATE" ] && [ ! -L "$DA_STATE" ] && exec 6<"$DA_STATE" || fail "cannot open the run state"
+    flock -s -w 10 6 && [ /proc/self/fd/6 -ef "$DA_STATE" ] || fail "cannot lock member allocation; retry prepare"
+    # Bash saves fd 6 close-on-exec for this group. Neither Git nor any
+    # other helper can inherit the state directory or prolong the lock.
+    {
+    prepare_tmp check-tmp "$SCR" <<<"$TMPAT" || fail "cannot allocate private RUN and TMP directories; nothing was made"
+    RUN=$(mktemp -d "$SCR/qargi.XXXXXX") || fail "cannot create the run directory"
+    trap 'rm -rf --one-file-system -- "$RUN"' EXIT
     # a private temporary directory for the run's test sandboxes (SHM above); `clean` removes it, so a run leaves nothing behind in /dev/shm and
     # parallel runs never touch each other's files
     # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
     # initialization below refuses a directory that took TMP's place since (while the repository is cloned) instead of recording whatever is there
-    TMPAT=null; if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPAT=$(jq -nc --arg p "$SHM" '$p'); fi
-    TMPEV=$(printf '{"parent":%s}' "$TMPAT" | lc make-tmp "$RUN") && TMPD=$(jq -er .path <<<"$TMPEV") \
-      || { rm -rf --one-file-system -- "$RUN"; fail "could not make the run's TMP (the line above says why); the run directory was removed and nothing was registered"; }
+    TMPEV=$(printf '{"parent":%s}' "$TMPAT" | prepare_tmp make-tmp "$RUN") && TMPD=$(jq -er .path <<<"$TMPEV") \
+      || fail "could not make the run's TMP (the line above says why); the run directory was removed and nothing was registered"
     # prep_undo: what prepare made, removed when it cannot record the run: RUN, and TMP only while it is still the directory it made (a directory
     # that took its place is left as it is, and so is a RUN that holds one as RUN/tmp, emptied of everything else)
     prep_undo() {
       local gone
+      trap - EXIT
       gone=$(lc tmp-drop "$RUN" <<<"$TMPEV" 2>/dev/null) || gone=false
       if [ "$gone" = true ] || [ "$TMPD" != "$RUN/tmp" ]; then rm -rf --one-file-system -- "$RUN"
       else find "$RUN" -mindepth 1 -maxdepth 1 ! -name tmp -exec rm -rf --one-file-system -- {} +; fi
       [ "$gone" = true ] || echo "qargi: $TMPD is not the directory prepare made: it is left as it is" >&2
     }
+    trap prep_undo EXIT
+    # Only populate RUN once make-tmp has checked both generated names.
+    mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract" || fail "cannot initialize the run directory"
+    # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
+    # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
+    { printf '%s' "$CT_CORE" > "$RUN/contract/core.md" && printf '%s' "$CT_CLASS" > "$RUN/contract/$CLASS.md" && cp "$CT/manifest.example.json" "$RUN/contract/"; } \
+      || fail "could not write the contract of the run into $RUN/contract"
+    [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md" || fail "could not write the contract of the run into $RUN/contract"
     printf '%s\n' "$TMPD" > "$RUN/tmpdir"
     [ -z "$TMPDISK" ] || echo "qargi: note: TMP is $TMPD, on disk in the run and not under ${QARGI_RUN_TMP:-/dev/shm}: the sandbox of $R hides $TMPDISK from the member (dispatch.hidden_paths)" >&2
     printf '%s\n' "$ROLE" > "$RUN/ability"
@@ -2258,14 +2297,23 @@ WRAP
       [ "$irc" != 3 ] || refuse prepare-tmp-replaced path="$TMPD"   # lc init said what it found there
       die "cannot initialize prepared authority"
     fi
-    jq -nc --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
+    REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
+      --arg mode "$CMODE" --arg selected "$R" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
+       + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
        + (if $med == "" then {} else {medium:$med, medium_content:$medh} end)
        + (if $request == null then {} else {command_request:1} end)
        + (if $rt == "" then {} else {runtime:$rt, model_confirmed:($mc == "true")} + (if $md == "" or $md == "-" then {} else {model:$md} end) end)
-       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)' | ( umask 077; lock_open9 "$DA_STATE/local-runs.jsonl.lock"; flock 9 && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" && cat >> "$DA_STATE/local-runs.jsonl" ) \
-      || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed); the run directory is there but not recorded"
+       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)') || fail "could not build the registration for $RUN"
+    ( umask 077
+      lock_open9 "$DA_STATE/local-runs.jsonl.lock" && flock -w 10 9 && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
+        printf '%s\n' "$REGROW" >> "$DA_STATE/local-runs.jsonl"
+    ) \
+      || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed)"
+    trap - EXIT
+    } 6>&-
+    exec 6>&-
     chmod 600 "$DA_STATE/local-runs.jsonl" 2>/dev/null || true
     render_warning "$REPO" "$URL"
     echo "RUN=$RUN"
@@ -2289,6 +2337,7 @@ WRAP
     echo
     # Keep explanatory text after the blank line, outside the assignments a caller reads as variables.
     words=''
+    [ -z "$SANDBOX" ] || words+="SANDBOX=$SANDBOX"$'\n'
     [ -z "$SKNOTICE" ] || words+="MEMBER_SKILLS=$SKNOTICE"$'\n'
     if [ -n "$OVERRIDE" ]; then
       if [ -n "$PRTN" ]; then words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names $PRTN, resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'
@@ -2297,7 +2346,7 @@ WRAP
     if [ -n "$HASX" ] && [ "$R" != "$CPROV" ]; then words+="MEMBER_SKILLS=none (not delivered to an extra runtime)"$'\n'; fi
     # a command runtime whose sandbox does not confine reads, with no acknowledgement of the owner for the project (models.reads_ack.local.R): the run goes on and says
     # so; nothing is printed for a runtime that confines reads or works in the session, nor when the acknowledgement is there
-    if [ -n "$CPJ" ] && [ -n "$R" ] && [ "$(pymod provider reads-ack "$CPJ" "$R" </dev/null 2>/dev/null)" = missing ]; then
+    if [ "$SANDBOX" != strong ] && [ -n "$CPJ" ] && [ -n "$R" ] && [ "$(pymod provider reads-ack "$CPJ" "$R" </dev/null 2>/dev/null)" = missing ]; then
       words+="READS=not acknowledged for $R"$'\n'
     fi
     [ -z "$words" ] || printf '%s\n' "$words"

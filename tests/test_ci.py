@@ -22,6 +22,9 @@ ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 5
+PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
+SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
+                 "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
 
 
 def need_yaml(have=None, ci=None):
@@ -106,7 +109,7 @@ def shell_parts(source):
 
 def split_problems(manifest, read):
     """What is wrong with the test files tests/suite.txt runs in parts. A file is run in parts when the manifest names it only with
-    arguments, never alone: a python unittest file with the names of TestCase classes (each step a group of classes), a shell file with
+    arguments, never alone: a python unittest file with the names of TestCase classes (or the provider selectors), a shell file with
     one part name (each step one part). Every class of the file that has tests, or every part its `PARTS="..."` line declares, is named by
     exactly one step, and a step names nothing else, so a class or a part added to the file cannot be left out of the suite silently. The
     part names a shell file selects code by (shell_parts) are the parts PARTS declares, so a block under a misspelt or undeclared name,
@@ -128,7 +131,10 @@ def split_problems(manifest, read):
         if path in alone:
             continue   # the whole file is a step: a step with arguments runs a selection of it again (as the fast tier's does)
         named = [w for s in steps for w in s]
-        if path.endswith(".py"):
+        if path == "tests/test_provider.py":
+            # Suite factories. Check the individual IDs in Manifest below.
+            want, what = PROVIDER_PARTS, "selector"
+        elif path.endswith(".py"):
             want, what = case_classes(read(path)), "class"
         else:
             m = re.search(r'^PARTS="([^"]*)"', read(path), re.M)
@@ -158,7 +164,7 @@ class Workflow(unittest.TestCase):
         cls.on = cls.doc.get("on", cls.doc.get(True))   # YAML 1.1 reads the key `on` as true
 
     def test_parses_and_has_the_jobs(self):
-        self.assertEqual(sorted(self.doc["jobs"]), ["carry", "pr", "result", "smoke", "suite", "tested", "tree"])
+        self.assertEqual(sorted(self.doc["jobs"]), ["carry", "member-sandbox", "pr", "result", "smoke", "suite", "tested", "tree"])
 
     def test_triggers_and_no_schedule(self):
         self.assertEqual(sorted(self.on), ["pull_request", "push", "workflow_dispatch"])
@@ -192,9 +198,44 @@ class Workflow(unittest.TestCase):
         run = [s["run"] for s in job["steps"] if "run" in s and "tests/run.sh" in s["run"]]
         self.assertEqual(run, ["bash tests/run.sh --shard ${{ matrix.shard }}/%d --durations tests/durations.txt" % SHARDS])
 
+    def test_the_member_sandbox_requires_bubblewrap_on_every_run(self):
+        job = self.doc["jobs"]["member-sandbox"]
+        self.assertNotIn("if", job)
+        self.assertNotIn("needs", job)
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job.get("permissions", self.doc["permissions"]), {"contents": "read"})
+        checkout, tools, sysctl, identity, tests, check = job["steps"]
+        suite = self.doc["jobs"]["suite"]["steps"]
+        self.assertEqual(checkout, suite[0])
+        self.assertEqual(tools["uses"], suite[1]["uses"])
+        packages = yaml.safe_load(text(ACTIONS[1]))["inputs"]["packages"]["default"].split()
+        self.assertCountEqual(tools["with"]["packages"].split(), packages + ["bubblewrap"])
+        self.assertIn("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", sysctl["run"])
+        self.assertIn("if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then", sysctl["run"])
+        self.assertIn("sudo sysctl -w kernel.unprivileged_userns_clone=1", sysctl["run"])
+        self.assertEqual(identity, suite[2])
+        self.assertEqual(tests["env"]["QARGI_TEST_REQUIRE_SANDBOX"], "1")
+        self.assertEqual(tests["shell"], "bash")  # Actions runs an explicit bash with -e and pipefail
+        self.assertIn('HOME=$(mktemp -d -p "$RUNNER_TEMP")', tests["run"])
+        self.assertEqual([line.strip() for line in tests["run"].splitlines() if "tests/" in line], SANDBOX_TESTS)
+        self.assertIn('2>&1 | tee "$RUNNER_TEMP/member-sandbox.log"', tests["run"])
+        self.assertEqual(check["if"], "always()")
+
+    def test_the_member_sandbox_log_must_exist_and_have_no_skip(self):
+        script = self.doc["jobs"]["member-sandbox"]["steps"][-1]["run"]
+        with tempfile.TemporaryDirectory() as temp:
+            for log, ok in [(None, False), ("tests passed", True), ("skip member sandbox: restricted", False)]:
+                with self.subTest(log=log):
+                    if log is not None:
+                        with open(os.path.join(temp, "member-sandbox.log"), "w") as f:
+                            f.write(log + "\n")
+                    p = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                       env=dict(os.environ, RUNNER_TEMP=temp))
+                    self.assertEqual(p.returncode == 0, ok, p.stdout + p.stderr)
+
     def test_the_result_job_waits_for_every_part_and_always_runs(self):
         job = self.doc["jobs"]["result"]
-        self.assertEqual(sorted(job["needs"]), ["carry", "pr", "smoke", "suite"])
+        self.assertEqual(sorted(job["needs"]), ["carry", "member-sandbox", "pr", "smoke", "suite"])
         self.assertEqual(job["if"], "always()")
 
     # ---- the carried verdict: the `carry` job, the shards skipped only when it carried, the `smoke` job, the `result` line
@@ -391,7 +432,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(smoke["runs-on"], suite["runs-on"])
         self.assertNotIn("permissions", smoke)
 
-    RESULT_ENV = {"PR": "skipped", "SUITE": "skipped", "SMOKE": "skipped", "FAST": "false", "CARRIED": "", "SOURCE": "", "PROOF": "", "PROOF_TREE": ""}
+    RESULT_ENV = {"PR": "skipped", "SUITE": "skipped", "SMOKE": "skipped", "SANDBOX": "success",
+                  "FAST": "false", "CARRIED": "", "SOURCE": "", "PROOF": "", "PROOF_TREE": ""}
 
     def run_result(self, **kw):
         script = self.doc["jobs"]["result"]["steps"][0]["run"]
@@ -402,8 +444,9 @@ class Workflow(unittest.TestCase):
     def test_the_result_job_has_its_parts_and_names_what_a_fast_tier_verdict_stands_on(self):
         job = self.doc["jobs"]["result"]
         env = job["steps"][0]["env"]
-        self.assertEqual(sorted(job["needs"]), ["carry", "pr", "smoke", "suite"])
+        self.assertEqual(sorted(job["needs"]), ["carry", "member-sandbox", "pr", "smoke", "suite"])
         self.assertEqual(env, {"PR": "${{ needs.pr.result }}", "SUITE": "${{ needs.suite.result }}", "SMOKE": "${{ needs.smoke.result }}",
+                               "SANDBOX": "${{ needs.member-sandbox.result }}",
                                "FAST": "${{ needs.carry.result == 'success' && needs.carry.outputs.fast == 'true' }}",
                                "CARRIED": "${{ needs.carry.outputs.carried == 'true' && needs.carry.outputs.carried_from != '' }}", "SOURCE": "${{ needs.carry.outputs.carried_from }}",
                                "PROOF": "${{ needs.carry.outputs.proof }}", "PROOF_TREE": "${{ needs.carry.outputs.proof_tree }}"})
@@ -430,9 +473,13 @@ class Workflow(unittest.TestCase):
             ("a claim with a shard red", dict(SMOKE="success", SUITE="failure", FAST="true", **proof_env), 1, ["a part of the suite did not pass"], []),
             ("an ordinary pull request that passed", dict(PR="success"), 0, [], []),
             ("an ordinary pull request that failed", dict(PR="failure"), 1, ["a part of the suite did not pass"], []),
+            ("sandbox failed", dict(PR="success", SANDBOX="failure"), 1, ["member sandbox: failure"], []),
+            ("sandbox cancelled", dict(SUITE="success", SANDBOX="cancelled"), 1, ["member sandbox: cancelled"], []),
+            ("sandbox skipped", dict(FAST="true", SMOKE="success", SANDBOX="skipped"), 1, ["member sandbox: skipped"], []),
             ("a pull request into master, the shards green", dict(SUITE="success"), 0, [], []),
             ("a manual run, the shards green", dict(SUITE="success"), 0, [], []),
-            ("every part skipped", {}, 1, ["no part of the suite ran"], []),
+            ("only the sandbox ran", {}, 1, ["no part of the suite ran"], []),
+            ("every part skipped", dict(SANDBOX="skipped"), 1, ["member sandbox: skipped"], []),
         ]
         for name, env, want_rc, has, lacks in cases:
             with self.subTest(name):
@@ -462,7 +509,7 @@ class Workflow(unittest.TestCase):
             for s in job["steps"]:
                 if str(s.get("uses", "")).startswith("actions/checkout@"):
                     self.assertIs(s["with"]["persist-credentials"], False, name)
-        for name in ("pr", "suite", "smoke"):
+        for name in ("pr", "suite", "smoke", "member-sandbox"):
             self.assertTrue(any("git config --global user.email" in s.get("run", "") for s in self.doc["jobs"][name]["steps"]), name)
 
     def test_every_job_has_a_timeout_not_below_the_budgets(self):
@@ -485,6 +532,12 @@ class Workflow(unittest.TestCase):
         self.assertGreaterEqual(self.doc["jobs"]["smoke"]["timeout-minutes"], need_smoke, "the fast tier asks for %d min" % need_smoke)
         said_fast = int(re.search(r"fast tier's budgets add up to\n# (\d+) s,", text(WF)).group(1))
         self.assertLessEqual(abs(said_fast - fast), fast * 0.05, "the comment says %d s, the fast tier plans %d s" % (said_fast, fast))
+        # The member sandbox runs its four commands one after the other on every event.
+        budgets = {command: weight for weight, command in plan()[1]}
+        sandbox = sum(budgets[command] for command in SANDBOX_TESTS)
+        need_sandbox = math.ceil((SLOW * sandbox + SETUP) / 60)
+        self.assertGreaterEqual(self.doc["jobs"]["member-sandbox"]["timeout-minutes"], need_sandbox,
+                                "the member sandbox asks for %d min" % need_sandbox)
 
     def test_suite_timeout_covers_the_budgets_of_the_duration_selected_shards(self):
         whole, shards = suite_plans()
@@ -568,6 +621,82 @@ class NeedYaml(unittest.TestCase):
 
 
 class Manifest(unittest.TestCase):
+    def test_provider_steps_collect_each_test_id_exactly_once(self):
+        import test_provider
+
+        def ids(suite):
+            for test in suite:
+                if isinstance(test, unittest.TestSuite):
+                    yield from ids(test)
+                else:
+                    yield test.id()
+
+        manifest = text(os.path.join(ROOT, "tests/suite.txt"))
+        steps = []
+        for line in manifest.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            row = [field.strip() for field in line.split("|")]
+            command = row[4].split()
+            if command[:2] == ["python3", "tests/test_provider.py"]:
+                self.assertEqual(row[:2], ["full", "par"])
+                steps.append(command[2:])
+        self.assertCountEqual(steps, [[name] for name in PROVIDER_PARTS])
+        loader = unittest.TestLoader()
+        whole = list(ids(loader.loadTestsFromModule(test_provider)))
+        self.assertEqual(len(whole), len(set(whole)))
+        selected, case_ids = [], []
+        for (name,) in steps:
+            part = list(ids(loader.loadTestsFromName(name, test_provider)))
+            self.assertTrue(part, name)
+            selected.extend(part)
+            if name != "ExceptCases":
+                case_ids.extend(part)
+        self.assertCountEqual(case_ids, ids(loader.loadTestsFromName("Cases", test_provider)))
+        self.assertCountEqual(selected, whole)
+        self.assertFalse(loader.errors)
+
+    def test_member_policy_changes_select_the_full_tier_regressions(self):
+        provider = {"python3 tests/test_provider.py " + name for name in PROVIDER_PARTS}
+        adapter, startup, guard = ("python3 tests/test_%s.py" % name for name in ("provider_adapter", "startup", "guard"))
+        policy = provider | {adapter, startup, guard}
+        cases = {
+            "lib/provider.sh": provider,
+            "lib/provider.py": provider,
+            "tests/dummy_signin.py": provider,
+            "lib/gated_answers.py": provider,
+            "lib/answers_lock.py": provider,
+            "lib/member_policy.py": policy,
+            "lib/providers/policy/member.json": policy,
+            "lib/providers/claude-code.json": policy,
+            "lib/providers/codex.json": policy,
+            "lib/providers/claude-platform.json": policy,
+            "lib/local_run.py": provider,
+            "lib/conformance/cases.py": provider,
+            "lib/conformance/run.sh": provider,
+            "tests/providers/claude-code/stub": provider,
+            "tests/providers/claude-code/fixtures/default.json": provider,
+            "tests/test_provider.py": provider,
+            "lib/agent.sh": {adapter},
+            "lib/guard.py": {adapter, startup, guard},
+            "lib/packs_mcp.py": {startup, guard},
+            "lib/member_sandbox.py": {guard},
+        }
+        manifest = text(os.path.join(ROOT, "tests/suite.txt"))
+        rows = [row for row in manifest.splitlines() if row.count("|") >= 4 and row.split("|")[4].strip() in policy]
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, "tests"))
+            for name in ["tests/run.sh"] + [command.split()[1] for command in policy]:
+                shutil.copyfile(os.path.join(ROOT, name), os.path.join(scratch, name))
+            with open(os.path.join(scratch, "tests/suite.txt"), "w") as stream:
+                stream.write("\n".join(rows) + "\n")
+            for path, expected in cases.items():
+                with self.subTest(path=path):
+                    with open(os.path.join(scratch, "changed.txt"), "w") as stream:
+                        stream.write(path + "\n")
+                    _, steps = plan("--tier", "fast", "--changed-files", "changed.txt", root=scratch)
+                    self.assertFalse(expected.difference(c for _, c in steps))
+
     def test_member_snapshots_select_all_selection_review_provider_and_path_inputs(self):
         command = 'python3 tests/test_member_skills.py'
         row = next(line for line in text(os.path.join(ROOT, 'tests/suite.txt')).splitlines() if command in line)
