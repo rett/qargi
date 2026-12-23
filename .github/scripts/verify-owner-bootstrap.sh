@@ -53,6 +53,7 @@ echo "trusted verifier: $OT_VERIFIER at $trusted_rev"
 
 if ot_no_owner_key "$commit"; then
   echo "nothing was verified: OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet (no .check-record/ in the history of $commit, no signed release tag)"
+  echo "::notice title=Nothing was verified::OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet. Setting OWNER_SIGNERS ends this state."
   exit 0
 fi
 ot_signers

@@ -118,14 +118,14 @@ These checks are advisory. They stop a mistake (an unsigned tag, a tag signed by
 
 A project whose owner has no key yet has nothing to verify, and both workflows then pass without verifying anything. This holds only while all of these are true:
 
-- `OWNER_SIGNERS` and `OWNER_BOOTSTRAP` are unset or blank. `release` does not read `OWNER_BOOTSTRAP`.
+- `OWNER_SIGNERS` and `OWNER_BOOTSTRAP` are unset or blank. `release` reads `OWNER_BOOTSTRAP` only for this: a pin shows that the owner has a key.
 - No commit in the whole history of the commit under test, or of the tag, has a `.check-record` entry, also not one removed later. The trusted revision has none either.
 - No release tag of the repository is signed (git finds a signature in the message of the tag, where `git tag -s` puts it). A signed one shows that the owner has a key, so an unset `OWNER_SIGNERS` is then a mistake or tampering, and both workflows fail.
 
 What each does in this state:
 
-- `owner-trust` passes with one line, `nothing was verified: ...`. While the trusted revision has no `.github/scripts/verify-owner-bootstrap.sh` (master before the first release that contains it) the step in the workflow file applies the same rule itself; anything to verify, or a variable that is set, fails there. So set the variables only when master has the script, or the next pull request into master fails.
-- `release` publishes an annotated tag without a signature, and its run says `tag VERSION is UNSIGNED and was not verified`. The tag must still be on master's history, and a lightweight or moved tag is refused.
+- `owner-trust` passes with the line `nothing was verified: ...` and a notice of that title on the run. While the trusted revision has no `.github/scripts/verify-owner-bootstrap.sh` (master before the first release that contains it) the step in the workflow file applies the same rule itself; anything to verify, or a variable that is set, fails there. So set the variables only when master has the script, or the next pull request into master fails.
+- `release` publishes an annotated tag without a signature, and its run says `tag VERSION is UNSIGNED and was not verified`, with a warning, `Unsigned release tag`. The tag must still be on master's history, and a lightweight or moved tag is refused.
 
 The state is weaker than the rest of this page. Nothing shows that the owner made a release: anyone who can push a tag of a commit on master gets it published, and only the tag ruleset and the branch rules stand in the way. An admin who has a key but forgot the variable is not told so until the first signed tag or `.check-record/` commit. The GitHub release itself does not say that its tag is unsigned; the workflow's run does.
 

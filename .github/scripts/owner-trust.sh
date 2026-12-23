@@ -17,7 +17,8 @@
 # ends only), no commit in the history under test has a .check-record entry (also one removed later), the trusted checkout has none, and
 # no release tag of the repository is signed. The last two, like the first entry, show that the project has an owner key: there a blank
 # variable is a mistake or tampering, and it fails as before. This state is weaker: nobody's signature is checked in it. Setting
-# OWNER_SIGNERS ends it for good (docs/flow/owner-keys.md).
+# OWNER_SIGNERS ends it; after the first signed release tag or .check-record commit, clearing the variable does not bring it back
+# (docs/flow/owner-keys.md).
 #
 # OWNER_BOOTSTRAP is the list of the owner's pinned bootstrap commits, a second repository variable that only the repository's admins
 # can edit (the editors of OWNER_SIGNERS): one full commit id per line, in the object format of the repository under test; blank lines

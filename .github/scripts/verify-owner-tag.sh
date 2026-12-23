@@ -10,7 +10,7 @@
 # key, reported as such). Objects are read with replacement objects off and their ids recomputed, so a replace ref or a changed
 # configuration cannot substitute another tag or another commit.
 #
-# A project with no owner key yet (ot_no_owner_key of owner-trust.sh: OWNER_SIGNERS blank, no .check-record entry in the history of the tag
+# A project with no owner key yet (ot_no_owner_key of owner-trust.sh: OWNER_SIGNERS and OWNER_BOOTSTRAP blank, no .check-record entry in the history of the tag
 # or in the trusted checkout, no signed release tag in the repository, V included) has unsigned release tags. V is then accepted without
 # a signature, and the script says that it is unsigned and was not verified. It must still be an annotated tag named V that points at a
 # commit. In every other case an unsigned tag is refused, and so is any tag while OWNER_SIGNERS is blank.
@@ -18,7 +18,8 @@
 # With --output (the step's GITHUB_OUTPUT), it appends `tag-object=ID` and `commit=ID`: the ids a later job publishes, checked against
 # the tag at the publication repository before and after the release is made, so what is published is the object this script read.
 #
-# Environment: OWNER_SIGNERS (the repository variable, data only; see owner-trust.sh), RUNNER_TEMP (a directory for the file written
+# Environment: OWNER_SIGNERS (the repository variable, data only; see owner-trust.sh), OWNER_BOOTSTRAP (read only to see whether it is
+# blank: a pin shows an owner key in use), RUNNER_TEMP (a directory for the file written
 # from it). Exit 0 verified (or unsigned, no owner key yet), 1 refused (signers-check, no such tag, not an annotated tag, a signature that does not verify), 2 usage.
 # Advisory: the tag ruleset of the repository is the control over who writes a tag (owner-trust.sh).
 set -u
@@ -61,6 +62,7 @@ if ot_no_owner_key "$commit"; then
     ot_die 1 "tag $tag ($oid) holds a signature block, and OWNER_SIGNERS is not set: it cannot be verified"
   pin
   echo "tag $tag is UNSIGNED and was not verified: OWNER_SIGNERS is not set and nothing shows an owner key in use (no .check-record/ in its history, no signed release tag); object=$oid commit=$commit"
+  echo "::warning title=Unsigned release tag::Tag $tag is unsigned and was not verified. OWNER_SIGNERS is not set, and nothing shows an owner key in use."
   exit 0
 fi
 ot_signers

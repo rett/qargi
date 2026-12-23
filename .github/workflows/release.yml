@@ -9,9 +9,9 @@
 # tagged commit's own): an annotated tag signed by the owner's key, the key listed in the repository variable OWNER_SIGNERS for the
 # fixed owner principal. OWNER_SIGNERS reaches the step through `env:` only, never as an expression in the text of a script; the
 # script writes it as data to a fresh file under RUNNER_TEMP and refuses a missing, empty or invalid value (signers-check). The one
-# exception is a project with no owner key yet: while OWNER_SIGNERS is unset or blank, no commit in the tag's history (nor master) has a
-# .check-record entry and no release tag of the repository is signed, an annotated tag is accepted unsigned, and the step says that the
-# tag is unsigned and was not verified (docs/flow/owner-keys.md). A signed tag fails there: nothing can verify it. In both cases the
+# exception is a project with no owner key yet: while OWNER_SIGNERS and OWNER_BOOTSTRAP are unset or blank, no commit in the tag's history (nor master) has a
+# .check-record entry and no release tag of the repository is signed, an annotated tag is accepted unsigned, and the step says, with a warning on the run,
+# that the tag is unsigned and was not verified (docs/flow/owner-keys.md). A signed tag fails there: nothing can verify it. In both cases the
 # tag's commit must be on master's history. `publish` (contents: write, the only job that writes) takes the ids `verify` pinned:
 # it checks out that commit, builds the notes and the archive from it, and creates the release only while the tag at this
 # repository is still that tag object, checked again after the release is made.
@@ -75,6 +75,7 @@ jobs:
         shell: bash
         env:
           OWNER_SIGNERS: ${{ vars.OWNER_SIGNERS }}
+          OWNER_BOOTSTRAP: ${{ vars.OWNER_BOOTSTRAP }}
         run: |
           bash trusted/.github/scripts/verify-owner-tag.sh --tag "$TAG" --repo subject --verifier trusted --output "$GITHUB_OUTPUT"
       - name: The tag is on master

@@ -24,7 +24,7 @@
 #                  refuses its bootstrap unless pinned; a pinned one stays valid, also under a replace ref; a second transition by the
 #                  retired key after the pin is refused; a signed transition that is not pinned verifies with a notice naming the id
 #   workflows      permissions (none at the top, read for the verifying jobs, write only for publish), pinned checkouts without
-#                  credentials, no expression in any script text, OWNER_SIGNERS (and in owner-trust OWNER_BOOTSTRAP) through a step's
+#                  credentials, no expression in any script text, OWNER_SIGNERS (and OWNER_BOOTSTRAP) through a step's
 #                  env only, the same jobs on every event,
 #                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh)
 # Offline: the real git, ssh-keygen and python3 (PyYAML for the workflow parts: skipped outside CI without it, a failure in CI).
@@ -180,8 +180,9 @@ vb "$SIGNERS" "$B0"
 [ $rc = 0 ] && grep -q "no bootstrap transition: .check-record/ is not in the history of $B0" "$T/o" && ok "a history without .check-record/ has nothing to verify" || no "none: rc=$rc $(o)"
 # a trusted checkout of the tests' own, so that a .check-record/ of this repository does not decide these cases
 TR=$T/tr; mkdir -p "$TR"; ln -s "$ROOT/lib" "$ROOT/tests" "$ROOT/.github" "$TR/"
+NOTICE="::notice title=Nothing was verified::OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet. Setting OWNER_SIGNERS ends this state."
 vb "<unset>" "$B0" "$B" "$TR"
-[ $rc = 0 ] && [ "$(sed 1d "$T/o" | grep -c '')" = 1 ] && grep -q "^nothing was verified: .*no .check-record/ in the history of $B0" "$T/o" && ok "a missing OWNER_SIGNERS passes while nothing needs a signature, with one line that says so" || no "none unset: rc=$rc $(o)"
+[ $rc = 0 ] && [ "$(sed 1d "$T/o" | grep -c '')" = 2 ] && grep -q "^nothing was verified: .*no .check-record/ in the history of $B0" "$T/o" && grep -qxF "$NOTICE" "$T/o" && ok "a missing OWNER_SIGNERS passes while nothing needs a signature, with a line and a notice that say so" || no "none unset: rc=$rc $(o)"
 vb "" "$B0" "$B" "$TR"
 [ $rc = 0 ] && grep -q "^nothing was verified: " "$T/o" && ok "an empty OWNER_SIGNERS passes too while nothing needs a signature" || no "none empty: rc=$rc $(o)"
 vb "x y z" "$B0"
@@ -421,7 +422,10 @@ check(all(re.findall(r"\$\{?%s\b.*" % n, bh[0]["run"]) == [e] for n, e in (
           ("OWNER_BOOTSTRAP", '${OWNER_BOOTSTRAP:-}" != *[!$\' \\t\\n\']* ]] || refuse "OWNER_SIGNERS or OWNER_BOOTSTRAP is set"'))),
       "owner-trust.yml: the step's own text reads the two variables once, only to see that they are blank")
 check("subject/" not in bh[0]["run"], "owner-trust.yml: the step runs no file of the commit under test")
-check("OWNER_BOOTSTRAP" not in rtext, "release.yml does not read OWNER_BOOTSTRAP")
+rs = [s for d in rel["jobs"].values() for s in d["steps"] if "OWNER_BOOTSTRAP" in s.get("env", {})]
+check([s.get("name") for s in rs] == ["The owner's signature on the tag"] and rs[0]["env"]["OWNER_BOOTSTRAP"] == "${{ vars.OWNER_BOOTSTRAP }}"
+      and rtext.count("vars.OWNER_BOOTSTRAP") == 1 and not any("OWNER_BOOTSTRAP" in d.get("env", {}) for d in (rel, *rel["jobs"].values())),
+      "release.yml: OWNER_BOOTSTRAP reaches the verifying step, through its env, and nothing else")
 ob = {s.get("name"): s for s in own["jobs"]["bootstrap"]["steps"]}
 tr = ob["The trusted revision"]["with"]
 check(tr["path"] == "trusted" and all(w in tr["ref"] for w in ("github.event.pull_request.base.sha", "github.event.before", "'refs/heads/master'")),
@@ -546,7 +550,7 @@ nokey() {
     ln -sfn "$repo" "$w/subject"
     run_step "$w" "${NR[@]:1}" SUBJECT="$c" RUNNER_TEMP="$T/rt" "$@"
     if [ "$why" = pass ]; then
-      [ $rc = 0 ] && [ "$(grep -v '^trusted verifier: ' "$T/o")" = "nothing was verified: OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet (no .check-record/ in the history of $c, no signed release tag)" ]
+      [ $rc = 0 ] && [ "$(grep -v '^trusted verifier: ' "$T/o")" = "nothing was verified: OWNER_SIGNERS and OWNER_BOOTSTRAP are not set, and nothing needs the owner's signature yet (no .check-record/ in the history of $c, no signed release tag)"$'\n'"$NOTICE" ]
     else
       [ $rc != 0 ] && ! grep -q "nothing was verified" "$T/o" && grep -Eq "$why" "$T/o" \
         && { [ "$w" = "$WN" ] || grep -q "has no .github/scripts/verify-owner-bootstrap.sh: the bootstrap transition cannot be verified (" "$T/o"; }
@@ -604,12 +608,13 @@ untag_no() {
 NT=$(git -C "$N" rev-parse refs/tags/0.1.0)
 for s in "" $' \n\t'; do
   untag 0.1.0 "$N" OWNER_SIGNERS="$s"
-  [ $rc = 0 ] && [ "$(cat "$T/o")" = "tag 0.1.0 is UNSIGNED and was not verified: OWNER_SIGNERS is not set and nothing shows an owner key in use (no .check-record/ in its history, no signed release tag); object=$NT commit=$N0" ] \
+  [ $rc = 0 ] && [ "$(cat "$T/o")" = "tag 0.1.0 is UNSIGNED and was not verified: OWNER_SIGNERS is not set and nothing shows an owner key in use (no .check-record/ in its history, no signed release tag); object=$NT commit=$N0"$'\n'"::warning title=Unsigned release tag::Tag 0.1.0 is unsigned and was not verified. OWNER_SIGNERS is not set, and nothing shows an owner key in use." ] \
     && [ "$(cat "$T/pins")" = "tag-object=$NT
 commit=$N0" ] && ok "release.yml, no owner key yet: an annotated unsigned tag is accepted (OWNER_SIGNERS $(printf %q "$s")), said to be unsigned and not verified, and pinned" || no "unsigned release: rc=$rc $(o) $(cat "$T/pins")"
 done
 untag_no "the tag is not signed" "an unsigned tag with OWNER_SIGNERS set" 0.1.0 "$N" OWNER_SIGNERS="$SIGNERS"
 untag_no "signers-check" "an unsigned tag with an invalid OWNER_SIGNERS" 0.1.0 "$N" OWNER_SIGNERS=x
+untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a pin without signers" 0.1.0 "$N" OWNER_BOOTSTRAP="$N0"
 untag_no "is a commit, not an annotated tag object" "a lightweight tag" 0.1.1 "$N"
 git -C "$N" update-ref refs/tags/0.3.0 "$NT"; untag_no "is not a plain annotated tag named 0.3.0" "a tag object with another name" 0.3.0 "$N"
 git -C "$N" -c advice.nestedTag=false tag -a -m nested 0.3.1 "$NT"; untag_no "is not a plain annotated tag named 0.3.1" "a tag of a tag" 0.3.1 "$N"
