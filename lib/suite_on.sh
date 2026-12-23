@@ -161,13 +161,11 @@ on_collect() {
     esac
   fi
   res=$(on_v .result) who=$(on_a .principal) at=$(on_v .at) f=$(rec "$BR")
-  # taken already: by another call that waited for the same run
-  if ! jq -e --slurpfile a "$ON_TMP/answer.json" '.remote.document? == $a[0].document' "$f" >/dev/null 2>&1; then
-    # a newer run of the head the branch has now is not replaced by a result of the head it had
-    now=$(sha_of "$BR")
-    if [ "$now" != "$h" ] && [ "$(jq -r '.sha' "$f" 2>/dev/null)" = "$now" ]; then moved=" The record of $BR is of that head and stays."
-    else jq -c .record "$ON_TMP/verdict" > "$ON_TMP/record"; record_keep "$BR" "$h" "$res" < "$ON_TMP/record"; fi   # no pipe: a record that cannot be written ends the verb
-  fi
+  # written also when a record with this very document is there: it may be one that was edited or lost its signature, and then this is what makes the pass count again. A newer
+  # run of the head the branch has now is not replaced by a result of the head it had
+  now=$(sha_of "$BR")
+  if [ "$now" != "$h" ] && [ "$(jq -r '.sha' "$f" 2>/dev/null)" = "$now" ]; then moved=" The record of $BR is of that head and stays."
+  else jq -c .record "$ON_TMP/verdict" > "$ON_TMP/record"; record_keep "$BR" "$h" "$res" < "$ON_TMP/record"; fi   # no pipe: a record that cannot be written ends the verb
   if ! on_history | jq -e --arg w "$who" --arg a "$at" 'any(.entries[]; .host == $w and .ended == $a)' >/dev/null 2>&1; then
     on_v '.record.gates // [] | .[] | tojson' > "$ON_TMP/gates"
     on_v '.record.failing_tests // [] | .[]' | python3 -I "$HISTW" suite --project "$PROJ" --verb "feature verify" --name="$NAME_ARG" --branch="$BR" --head="$h" --tree="$(on_v .record.tree)" --command="$TESTCMD" \

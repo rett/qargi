@@ -219,6 +219,10 @@ for e in '.result = "fail"' ".sha = \"$PARENT\"" '.seconds = 1234' '.remote.docu
 done
 jq -c '.seconds = 1234' <<<"$GOOD" > "$(rec)"; run $F finish names; grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && ok "the refusal is finish-remote-unproven" || no "code: $(out)"
 run $F status names; saw 'on another host, qargi-b; it does not count' && ok "status says that such a record does not count" || no "status of an edited record: $(out)"
+for e in '.seconds = 1234' '.remote.signature = ""'; do
+  jq -c "$e" <<<"$GOOD" > "$(rec)"; clean_ctl; on; r1=$rc; run $F finish names
+  { [ "$r1" = 0 ] && [ "$(sends)" = 0 ] && [ -n "$(tokof)" ] && [ "$(jq -cS . "$(rec)")" = "$(jq -cS . <<<"$GOOD")" ]; } && ok "verify --on puts the good record back from the result that is stored there: $e" || no "record not repaired ($e) rc=$r1: $(out)"
+done
 echo "$GOOD" > "$(rec)"; cp "$SIG" "$T/sig.keep"; : > "$SIG"; run $F finish names
 { [ "$rc" = 1 ] && grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && [ -z "$(tokof)" ] && unmoved; } && ok "no plan when the owner took the key back" || no "signer removed rc=$rc: $(out)"
 clean_ctl; on; { [ "$rc" = 1 ] && saw 'does not count' && refused remote-verify-host-unknown unknown; } && ok "and verify --on does not call it a pass at this head" || no "step 2 rc=$rc: $(out)"
