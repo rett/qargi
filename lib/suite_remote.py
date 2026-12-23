@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A whole-suite run made on one host for another (docs/reference/suite-serve.md): what `qargi suite serve` (lib/suite_serve.sh) reads, checks, builds and signs.
+"""A whole-suite run made on one host for another (docs/reference/suite-serve.md): what `qargi suite serve` (lib/suite_serve.sh) reads, checks, builds and signs on the
+host that runs, and what `qargi feature verify NAME --on DEST` (lib/suite_on.sh) sends, reads and judges on the host that asks.
 
 Every subcommand prints one JSON object. The exit status is 0 when the object says how the question was answered, whatever the answer is, and 1 for a fault of the host.
 
@@ -18,8 +19,20 @@ Every subcommand prints one JSON object. The exit status is 0 when the object sa
   record --file FILE --signers FILE       a record that holds a document (its member `remote`): whether it says what the signed text says and the signature verifies
   skips                                   {"report", "reference"} on standard input, two skip reports: whether a pass with the first counts where the second is known
 
+  The asking side. What the other host wrote is checked member by member here, and its texts are printable when they leave this file.
+  offer --repo REPO --commit H            what is asked about: {"commit", "tree", "refs", "candidates"}
+  pack --repo REPO --feature N --out F    {"commit", "refs", "held"} on standard input: the git bundle of what the other host lacks: {"ok", "bundle": null or {"bytes",
+                                          "sha256"}, "commits"}
+  compose --out FILE                      a request on standard input, written to FILE as it is sent (its first line and the JSON)
+  answer --file FILE                      an answer of the other host, checked: {"ok": true, "answer": {...}}
+  meet --signers FILE                     {"answer", "command", "environment_id"} on standard input: whether the owner accepted the key that the other host names, and whether
+                                          its project and its qargi are the ones of this host: {"ok"}, else {"ok": false, "code", "what", ...}
+  judge --signers FILE                    {"answer", "want", "reference"} on standard input: the document of the answer against what this host asked for and what holds here:
+                                          {"ok": true, "record", ...}, else {"ok": false, "code", "what", ...}
+
 The directory of a commit is STATE/suite-remote/PROJECT/COMMIT (lib/suite_serve.sh makes and empties it). Standard library only."""
 import argparse
+import calendar
 import collections
 import hashlib
 import json
@@ -57,6 +70,10 @@ KEY_CHECK = b"qargi suite serve: this key signs\n"
 ASK_KEYS = {"op", "project", "commit", "candidates"}
 RUN_KEYS = {"op", "project", "name", "commit", "tree", "command", "environment_id", "refs", "doctor", "qargi", "queue_wait", "again", "bundle"}
 RECORD_KEYS = {"sha", "result", "at", "command", "seconds", "mode", "tree", "run", "gates", "environment", "skips"}
+DOCUMENT_KEYS = RECORD_KEYS | {"project", "doctor", "host", "refs", "failing_tests", "failing_total"}
+ANSWER_MAX = 16 * REQUEST_MAX     # an answer holds a document of at most 1 MiB as a JSON string
+TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+AHEAD_SECONDS = 600              # how far the clock of the other host may be ahead
 
 
 class Bad(Exception):
@@ -588,6 +605,248 @@ def compare_skips(report, reference):
     return {"ok": what is None, "what": what, "there": len(report or []), "here": len(reference), "extra": extra, "lacking": lacking}
 
 
+# ---- the asking side: what is sent ----------------------------------------------------------------------------------------------
+
+def lines_of(done):
+    return done.stdout.decode("utf-8", "surrogateescape").split("\n")[:-1]
+
+
+def offer(repo, commit):
+    """The refs that a verify here resolves by name, at their values now (the tags and the two remote-tracking refs, null for one that is not here), and the commits the other
+    host is asked about, so that the bundle leaves out what it has: the commit, the long-lived branches, the newest ancestors of develop on its own line, and the tags."""
+    refs, tagged = dict.fromkeys(TRACKING), []
+    done = git(repo, "for-each-ref", "--sort=-creatordate", "--format=%(objectname) %(objecttype) %(*objecttype) %(*objectname) %(refname)", "refs/tags/", *TRACKING)
+    if done.returncode:
+        raise Bad("refs", "the refs of %s could not be read: %s" % (repo, said(done)))
+    for line in lines_of(done):
+        oid, kind, inner, peeled, name = line.split(" ", 4)
+        if not text_ok(name, 1024):
+            raise Bad("refs", "the name of the ref %s is not UTF-8 text, or is too long: it cannot be named to another host" % plain(name))
+        refs[name] = oid
+        tagged += [oid] if kind == "commit" else [peeled] if inner == "commit" else []
+    tree = git(repo, "rev-parse", "--verify", "-q", commit + "^{tree}").stdout.decode("ascii", "replace").strip()
+    if not OID_RE.fullmatch(tree):
+        raise Bad("refs", "the tree of %s could not be read" % commit)
+    tips = [line for b in ("develop", "master") for line in lines_of(git(repo, "rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % b))]
+    line = lines_of(git(repo, "rev-list", "--first-parent", "-n", str(CANDIDATES_MAX // 2), refs[TRACKING[0]] or (tips + [commit])[0]))
+    first = [commit] + [refs[t] for t in TRACKING if refs[t]] + tips
+    return {"commit": commit, "tree": tree, "refs": refs, "candidates": list(dict.fromkeys(first + line + tagged))[:CANDIDATES_MAX]}
+
+
+def pack(repo, name, out, given):
+    """The bundle of the feature branch and of the refs that are named, less the commits that the other host has; none when it has every object. The branch must still be at the
+    commit: what is sent holds it under that name."""
+    branch, commit = "refs/heads/feature/" + name, given["commit"]
+    if git(repo, "rev-parse", "--verify", "-q", branch).stdout.decode("ascii", "replace").strip() != commit:
+        raise Bad("moved", "feature/%s moved while the request was made: run the same command again" % name)
+    want = "".join(w + "\n" for w in [branch] + sorted(n for n, oid in given["refs"].items() if oid) + ["^" + o for o in given["held"]]).encode()
+    count = git(repo, "rev-list", "--count", "--stdin", data=want)
+    if count.returncode:
+        raise Bad("bundle", "the commits to send could not be counted: %s" % said(count))
+    commits = int(count.stdout)
+    # without a commit there may still be a tag object, or a tag of something that is no commit
+    if not commits and not git(repo, "rev-list", "--objects", "--stdin", data=want).stdout:
+        return {"ok": True, "bundle": None, "commits": 0}
+    done = git(repo, "bundle", "create", "-q", out, "--stdin", data=want)
+    if done.returncode:
+        raise Bad("bundle", "the bundle could not be made: %s" % said(done))
+    h, size = hashlib.sha256(), 0
+    with open(out, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+            size += len(chunk)
+    return {"ok": True, "bundle": {"bytes": size, "sha256": h.hexdigest()}, "commits": commits}
+
+
+def compose(out, req):
+    body = json.dumps(checked(req), sort_keys=True).encode("ascii")
+    if len(body) > REQUEST_MAX:
+        raise Bad("request-size", "the request has %d bytes and at most %d can be sent: %d refs and %d lines of the doctor are named in it" % (
+            len(body), REQUEST_MAX, len(req.get("refs", ())), len(req.get("doctor", {}).get("lines", ()))))
+    put(out, b"qargi-suite %d %d\n" % (PROTOCOL, len(body)) + body)
+    return {"ok": True}
+
+
+# ---- the asking side: what came back --------------------------------------------------------------------------------------------
+
+def plain(text, limit=300):
+    """A text of the other host on one line of this terminal: what is not printable is a question mark (a tab stays: it parts the fields of a skip line)."""
+    text = "".join(c if c.isprintable() or c == "\t" else "?" for c in str(text))
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def plain_lines(text):
+    """The last ten lines of it."""
+    return "\n".join([plain(x, 1000) for x in str(text).split("\n") if x.strip()][-10:])
+
+
+def qargi_ok(q):
+    return isinstance(q, dict) and set(q) == {"version", "code"} and matches(VERSION_RE, q["version"]) and matches(SHA256_RE, q["code"])
+
+
+def read_answer(path):
+    """The answer in the file with every member checked, reduced to what the asking side reads. Anything else is Bad("no-answer")."""
+    def fail(what):
+        raise Bad("no-answer", "the answer is not one of qargi suite serve (%s)" % what)
+    text = read_text(path, ANSWER_MAX)
+    try:
+        a = parse_json(text) if text else None
+    except (ValueError, RecursionError):
+        a = None
+    if not isinstance(a, dict) or type(a.get("qargi-suite")) is not int:
+        fail("no JSON object of it")
+    if a["qargi-suite"] != PROTOCOL:
+        fail("version %s, not %d" % (plain(a["qargi-suite"], 20), PROTOCOL))
+    word = a.get("answer")
+    if word in ("started", "running", "done"):
+        return {"answer": word}
+    if word == "refused":
+        if not isinstance(a.get("code"), str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", a["code"]):
+            fail("a refusal without a code")
+        return {"answer": word, "code": a["code"], "text": plain_lines(a.get("text", ""))}
+    if word != "ask":
+        fail("no answer it knows")
+    principal, key = a.get("principal"), a.get("key")
+    if (principal, key) != (None, None) and not (S.principal_ok(principal) and isinstance(key, str) and re.fullmatch(r"ssh-ed25519 " + S.B64_RE.pattern, key)):
+        fail("its key")
+    p = a.get("project")
+    if not qargi_ok(a.get("qargi")) or not isinstance(p, dict) or type(p.get("stored")) is not bool:
+        fail("its qargi or its project")
+    if p["stored"] and "problem" not in p and not (isinstance(p.get("command"), str) and (p.get("environment_id") is None or matches(ENV_ID_RE, p["environment_id"]))):
+        fail("the identity of its project")
+    if not isinstance(a.get("held"), list) or not all(matches(OID_RE, x) for x in a["held"]) or a.get("state") not in ("none", "queued", "running", "done", "gone"):
+        fail("its state")
+    out = {"answer": word, "principal": principal, "key": key, "qargi": a["qargi"], "held": a["held"], "state": a["state"], "queue": None, "reason": None, "document": None,
+           "signature": None, "at": None, "project": {"stored": p["stored"], "problem": plain_lines(p["problem"]) if "problem" in p else None, "command": p.get("command"),
+                                                      "environment_id": p.get("environment_id")}}
+    q, r = a.get("queue"), a.get("reason")
+    if a["state"] in ("queued", "running") and isinstance(q, dict):
+        out["queue"] = {k: q[k] if whole(q.get(k), 0, 10 ** 9) else None for k in ("place", "seconds", "expected_seconds")}
+        out["queue"].update(behind=plain(q["behind"]) if isinstance(q.get("behind"), str) else None, approximate=q.get("expected_approximate") is True)
+    if a["state"] == "gone" and isinstance(r, dict):
+        out["reason"] = {"code": plain(r["code"], 60) if isinstance(r.get("code"), str) else None, "text": plain_lines(r.get("text", ""))}
+        if "what" in r:
+            out["reason"].update(what=plain(r["what"], 20), here=value(r.get("asked")), there=value(r.get("found")))
+    if a["state"] == "done":
+        if not isinstance(a.get("document"), str):
+            fail("a result without its document")
+        out.update(document=a["document"], signature=a["signature"] if isinstance(a.get("signature"), str) else "", at=ended(a["document"]))
+    return out
+
+
+def value(v):
+    """A value of a comparison as it is shown: nothing for none."""
+    return "nothing" if v is None else shown(plain(v), 200)
+
+
+def ended(document):
+    """The time a document says its run ended, or None: what the newest run is decided from, before the document is judged."""
+    try:
+        at = parse_json(document).get("at")
+    except (ValueError, RecursionError, AttributeError):
+        return None
+    return at if stamp(at) is not None else None
+
+
+def stamp(at):
+    """The seconds since the epoch of a UTC time as a record writes it, None for any other text."""
+    try:
+        return calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) if matches(TIME_RE, at) else None
+    except ValueError:
+        return None
+
+
+def no(code, what, here=None, there=None, **more):
+    return dict({"ok": False, "code": code, "what": what, "here": here, "there": there}, **more)
+
+
+def differs_no(what, here, there):
+    return no("differs", what, value(here), value(there))
+
+
+def qargi_text(q):
+    return "%s (code %s)" % (q["version"], q["code"][:12])
+
+
+def meet(a, command, environment_id, signers):
+    """The other host before anything is sent to it: its key must be one that the owner accepted for the whole-suite runs of the project, and its project and qargi the same."""
+    who, key = a["principal"], a["key"]
+    if who is None:
+        return no("host-unknown", "no-key")
+    listed = [k for p, _, k in S.signers_list(signers, NS) if p == who]
+    if not listed:
+        return no("host-unknown", "unknown", key=key)
+    if key.split(" ")[1] not in listed:
+        return no("host-unknown", "key-differs", key=key)
+    mine, p = code_digest(), a["project"]
+    if a["qargi"] != mine:
+        return differs_no("qargi", qargi_text(mine), qargi_text(a["qargi"]))
+    if not p["stored"]:
+        return differs_no("project", "stored", "not stored")
+    if p["problem"] is not None:
+        return no("differs", "project", '"stored"', p["problem"])
+    if p["command"] != command:
+        return differs_no("command", command, p["command"])
+    if p["environment_id"] != environment_id:
+        return differs_no("environment", environment_id or "off", p["environment_id"] or "off")
+    return {"ok": True}
+
+
+def judge(a, want, reference, signers):
+    """The document of an answer: is it a result of the commit under the identity asked for, and does a pass count here? A fail needs no signature: it refuses nothing."""
+    try:
+        doc = parse_json(a["document"])
+    except (ValueError, RecursionError):
+        doc = None
+    if not isinstance(doc, dict) or not set(doc) <= DOCUMENT_KEYS or doc.get("result") not in ("pass", "fail") or not whole(doc.get("seconds"), 0, 10 ** 9):
+        return no("invalid", "document")
+    env = doc.get("environment", {})
+    if not isinstance(env, dict) or not isinstance(doc.get("gates", []), list):
+        return no("invalid", "document")
+    for what, here, there in (("project", want["project"], doc.get("project")), ("commit", want["commit"], doc.get("sha")), ("tree", want["tree"], doc.get("tree")),
+                              ("command", want["command"], doc.get("command")), ("environment", want["environment_id"], env.get("id"))):
+        if here != there:
+            return no("invalid", what, value(here), value(there))
+    at = stamp(doc.get("at"))
+    if at is None or at > time.time() + AHEAD_SECONDS:
+        return no("invalid", "time", value(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())), value(doc.get("at")))
+    failing = [x for x in doc.get("failing_tests") or [] if isinstance(x, str)] if isinstance(doc.get("failing_tests"), list) else []
+    total = doc.get("failing_total")
+    record = dict(doc, remote={"principal": a["principal"], "document": a["document"], "signature": a["signature"],
+                               "reference": {"sha": reference["sha"], "at": reference["at"], "lines": len(reference["skips"])}})
+    out = {"ok": True, "result": doc["result"], "record": record, "seconds": doc["seconds"], "at": doc["at"],
+           "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at - doc["seconds"])), "failing": [plain(x) for x in failing[:NAMES_MAX]],
+           "failing_total": max(total, len(failing)) if whole(total, 0, 10 ** 9) else len(failing)}
+    if doc["result"] == "fail":
+        return out
+    signed = check_record(record, signers)
+    if not signed["ok"]:
+        return no("invalid", "signature", why=plain(signed["why"]))
+    mine = code_digest()
+    if doc["host"].get("qargi") != mine:
+        q = doc["host"].get("qargi")
+        return differs_no("qargi", qargi_text(mine), qargi_text(q) if qargi_ok(q) else None)
+    parts = env.get("parts") if isinstance(env.get("parts"), dict) else {}
+    waived = sorted(k for k, v in parts.items() if v == "waived-failed")
+    if waived:
+        return no("invalid", "waived", why=plain(", ".join(waived)))
+    found = doc.get("doctor")
+    if not isinstance(found, dict) or set(found) != {"command", "exit", "lines"} or not isinstance(found["lines"], list):
+        return no("invalid", "document")
+    d = doctor_differs(want["doctor"], found)
+    if not d["equal"]:
+        return no("differs", "doctor", value(d["asked"]), value(d["found"]))
+    report = doc.get("skips")
+    if report is not None and not (isinstance(report, list) and all(isinstance(x, str) for x in report)):
+        return no("invalid", "document")
+    s = compare_skips(report, reference["skips"])
+    lists = {"lines_there": s["there"], "lines_here": s["here"], "extra": [plain(x) for x in s["extra"]], "lacking": [plain(x) for x in s["lacking"]]}
+    if not s["ok"]:
+        return no("skips", s["what"], **lists)
+    record["remote"]["reference"]["lacking"] = len(s["lacking"])
+    return dict(out, **lists)
+
+
 # ---- the command line -----------------------------------------------------------------------------------------------------------
 
 def stdin_json():
@@ -627,6 +886,12 @@ def main(argv):
     cmd("document", dir=must, key=must, log={"default": ""})
     cmd("record", file=must, signers=must)
     cmd("skips")
+    cmd("offer", repo=must, commit=must)
+    cmd("pack", repo=must, feature=must, out=must)
+    cmd("compose", out=must)
+    cmd("answer", file=must)
+    cmd("meet", signers=must)
+    cmd("judge", signers=must)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "request":
@@ -658,6 +923,20 @@ def main(argv):
         elif a.cmd == "record":
             with open(a.file, encoding="utf-8") as f:
                 out = check_record(json.load(f), a.signers)
+        elif a.cmd == "offer":
+            out = dict(offer(a.repo, a.commit), ok=True)
+        elif a.cmd == "pack":
+            out = pack(a.repo, a.feature, a.out, stdin_json())
+        elif a.cmd == "compose":
+            out = compose(a.out, stdin_json())
+        elif a.cmd == "answer":
+            out = {"ok": True, "answer": read_answer(a.file)}
+        elif a.cmd == "meet":
+            given = stdin_json()
+            out = meet(given["answer"], given["command"], given["environment_id"], a.signers)
+        elif a.cmd == "judge":
+            given = stdin_json()
+            out = judge(given["answer"], given["want"], given["reference"], a.signers)
         else:
             given = stdin_json()
             out = compare_skips(given["report"], given["reference"])

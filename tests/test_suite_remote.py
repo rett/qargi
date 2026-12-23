@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The parts of a whole-suite run on another host that decide without running anything (lib/suite_remote.py): the digest of the code, the comparison of two doctor
-results, why a run ended, the document and its bounds, a record against the text that was signed, and the skip reports. The verb itself: tests/test_suite_serve.sh.
+results, why a run ended, the document and its bounds, a record against the text that was signed, and the skip reports; and for the host that asks, what is sent and which
+answers it reads. The verbs themselves: tests/test_suite_serve.sh and tests/test_suite_on.sh.
 Run: python3 tests/test_suite_remote.py"""
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import hermetic  # noqa: F401  (a scratch HOME and no live data)
 
@@ -234,6 +237,225 @@ class Lock(Scratch):
         self.assertEqual(R.live(self.dir), 0)                    # being taken
         os.utime(self.path("lock"), (1, 1))
         self.assertIsNone(R.live(self.dir))
+
+
+class Sent(Scratch):
+    """What the asking host names and sends: the refs, the candidates, the bundle and the request."""
+
+    def git(self, *args):
+        done = subprocess.run(["git", "-C", self.path("r")] + list(args), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q", "-b", "develop", self.path("r")], check=True)
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.net")
+        for n in ("one", "two"):
+            self.git("commit", "-q", "--allow-empty", "-m", n)
+        self.git("branch", "master", "HEAD^")
+        self.git("checkout", "-q", "-b", "feature/x")
+        self.git("commit", "-q", "--allow-empty", "-m", "three")
+        self.head, self.develop, self.first = (self.git("rev-parse", r) for r in ("HEAD", "HEAD^", "HEAD~2"))
+
+    def test_the_refs_and_the_candidates(self):
+        self.git("tag", "light")
+        self.git("tag", "-a", "-m", "v", "v1", "develop")
+        self.git("tag", "tree", "HEAD^{tree}")
+        self.git("update-ref", "refs/remotes/origin/master", self.first)
+        self.git("update-ref", "refs/remotes/origin/other", self.first)
+        got = R.offer(self.path("r"), self.head)
+        self.assertEqual(got["refs"], {"refs/remotes/origin/develop": None, "refs/remotes/origin/master": self.first, "refs/tags/light": self.head,
+                                       "refs/tags/v1": self.git("rev-parse", "v1"), "refs/tags/tree": self.git("rev-parse", "HEAD^{tree}")})
+        self.assertEqual((got["commit"], got["tree"]), (self.head, self.git("rev-parse", "HEAD^{tree}")))
+        self.assertEqual(sorted(got["candidates"]), sorted([self.head, self.develop, self.first]))      # each once, and commits only
+        self.assertEqual(got["candidates"][0], self.head)
+
+    def test_the_candidates_are_bounded(self):
+        for n in range(4):
+            self.git("tag", "-a", "-m", "v", "t%d" % n, self.git("commit-tree", "-m", str(n), "HEAD^{tree}"))
+        with mock.patch.object(R, "CANDIDATES_MAX", 5):
+            got = R.offer(self.path("r"), self.head)["candidates"]
+        self.assertEqual(len(got), 5)
+        self.assertLess({self.head, self.develop, self.first}, set(got))
+
+    def pack(self, held, refs=None):
+        return R.pack(self.path("r"), "x", self.path("b"), {"commit": self.head, "refs": refs or {}, "held": held})
+
+    def test_the_bundle_leaves_out_what_the_other_host_has(self):
+        got = self.pack([self.develop])
+        with open(self.path("b"), "rb") as f:
+            data = f.read()
+        self.assertEqual(got, {"ok": True, "commits": 1, "bundle": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}})
+        self.assertIn(b"-" + self.develop.encode(), data)
+        self.assertIn(b"refs/heads/feature/x", data)
+
+    def test_no_bundle_when_nothing_is_lacking(self):
+        self.assertEqual(self.pack([self.head]), {"ok": True, "commits": 0, "bundle": None})
+        self.assertFalse(os.path.exists(self.path("b")))
+        self.git("tag", "-a", "-m", "v", "v1")                               # but for a tag object there is one
+        self.assertIsNotNone(self.pack([self.head], {"refs/tags/v1": self.git("rev-parse", "v1")})["bundle"])
+
+    def test_a_branch_that_moved_is_not_sent(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "four")
+        with self.assertRaisesRegex(R.Bad, "feature/x moved while the request was made"):
+            self.pack([])
+
+    def test_a_request_is_written_as_it_is_read(self):
+        req = {"op": "ask", "project": "app", "commit": OID, "candidates": [OID]}
+        R.compose(self.path("req"), req)
+        with open(self.path("req"), "rb") as f:
+            head, body = f.read().split(b"\n", 1)
+        self.assertEqual(head, b"qargi-suite 1 %d" % len(body))
+        self.assertEqual(json.loads(body), req)
+        with self.assertRaises(R.Bad):
+            R.compose(self.path("req"), dict(req, commit="HEAD"))
+
+
+class Answers(Scratch):
+    """The answers that the asking host reads: every member checked, and every text printable."""
+
+    def read(self, answer):
+        return R.read_answer(self.write("answer", answer if isinstance(answer, str) else json.dumps(dict({"qargi-suite": 1}, **answer))))
+
+    def ask(self, **changed):
+        return dict({"answer": "ask", "principal": "qargi-b", "key": "ssh-ed25519 " + "A" * 68, "qargi": {"version": "1.2.3", "code": "0" * 64}, "held": [],
+                     "project": {"stored": True, "command": "true", "environment_id": None}, "state": "none"}, **changed)
+
+    def test_the_answers(self):
+        for word in ("started", "running", "done"):
+            self.assertEqual(self.read({"answer": word, "more": 1}), {"answer": word})
+        self.assertEqual(self.read({"answer": "refused", "code": "key", "text": "a\u001b[1m\n\nb"}), {"answer": "refused", "code": "key", "text": "a?[1m\nb"})
+        got = self.read(self.ask())
+        self.assertEqual((got["state"], got["queue"], got["document"], got["project"]["problem"]), ("none", None, None, None))
+
+    def test_where_the_run_is(self):
+        got = self.read(self.ask(state="queued", queue={"place": 2, "behind": "app2\u001b x", "seconds": -1, "expected_seconds": 60, "expected_approximate": True}))
+        self.assertEqual(got["queue"], {"place": 2, "behind": "app2? x", "seconds": None, "expected_seconds": 60, "approximate": True})
+        self.assertIsNone(self.read(self.ask(state="running", queue="soon"))["queue"])
+
+    def test_a_result_says_when_it_ended(self):
+        for doc, at in (('{"at": "2026-01-01T00:00:00Z"}', "2026-01-01T00:00:00Z"), ('{"at": "2026-13-01T00:00:00Z"}', None), ('{"at": 1}', None), ("[]", None), ("x", None)):
+            self.assertEqual(self.read(self.ask(state="done", document=doc, signature="s"))["at"], at, doc)
+
+    def test_why_a_run_has_no_result(self):
+        got = self.read(self.ask(state="gone", reason={"code": "doctor-differs", "text": "t", "what": "line 1", "asked": None, "found": "ok"}))
+        self.assertEqual(got["reason"], {"code": "doctor-differs", "text": "t", "what": "line 1", "here": "nothing", "there": '"ok"'})
+        self.assertIsNone(self.read(self.ask(state="gone", reason=None))["reason"])
+
+    def test_what_is_no_answer(self):
+        for bad in ("", "Welcome", "[]", '{"answer": "started"}', '{"qargi-suite": true, "answer": "started"}', '{"qargi-suite": 2, "answer": "started"}', '{"qargi-suite": 1}',
+                    {"answer": "refused"}, {"answer": "refused", "code": "a b"}, {"answer": ["ask"]}, self.ask(key=None), self.ask(principal="a b"), self.ask(key="ssh-ed25519 A' x"),
+                    self.ask(qargi={"version": "1.2.3"}), self.ask(project=None), self.ask(project={"stored": True}), self.ask(held=["x"]), self.ask(held=None), self.ask(state="lost"),
+                    self.ask(state="done")):
+            with self.assertRaises(R.Bad, msg=bad) as cm:
+                self.read(bad)
+            self.assertEqual(cm.exception.cause, "no-answer")
+
+
+class Judge(Scratch):
+    """A result against what this host asked for: each rule refuses on its own a document that is signed by the accepted key."""
+
+    def setUp(self):
+        super().setUp()
+        self.key, self.other = self.path("marshal_ed25519"), self.path("other")
+        self.signers = self.write("signers", S.keygen(self.key, "qargi-b").replace(S.NS, R.NS) + "\n")
+        S.keygen(self.other, "qargi-b")
+        doctor = {"command": "sh doctor", "exit": 0, "lines": ["ok: tool 1.0"]}
+        self.want = {"project": "app", "commit": OID, "tree": TREE, "command": "true", "environment_id": None, "doctor": doctor}
+        self.reference = {"sha": "3" * 40, "at": "2026-01-01T00:00:00Z", "skips": ["a", "b", "b", "c"]}
+        self.doc = {"project": "app", "sha": OID, "tree": TREE, "result": "pass", "at": "2026-01-02T00:00:09Z", "command": "true", "seconds": 9, "mode": "", "run": "command",
+                    "skips": ["a", "b", "b"], "doctor": copy.deepcopy(doctor), "host": {"principal": "qargi-b", "qargi": R.code_digest()}, "refs": {}, "failing_tests": [], "failing_total": 0}
+
+    def judge(self, change=None, key=None, ns=None, after=None, want=None):
+        doc = copy.deepcopy(self.doc)
+        if change:
+            change(doc)
+        text = json.dumps(doc)
+        sig = S.sign(text.encode(), key or self.key, ns or R.NS)
+        return R.judge({"principal": "qargi-b", "document": after(text) if after else text, "signature": sig}, dict(self.want, **(want or {})), self.reference, self.signers)
+
+    def refused(self, code, what, *args, **more):
+        got = self.judge(*args, **more)
+        self.assertEqual((got["ok"], got.get("code"), got.get("what")), (False, code, what), got)
+        return got
+
+    def test_a_pass_that_counts(self):
+        got = self.judge()
+        self.assertTrue(got["ok"], got)
+        self.assertEqual((got["result"], got["started"], got["lines_there"], got["lacking"], got["extra"]), ("pass", "2026-01-02T00:00:00Z", 3, ["c"], []))
+        self.assertEqual(got["record"]["remote"]["reference"], {"sha": "3" * 40, "at": "2026-01-01T00:00:00Z", "lines": 4, "lacking": 1})
+        self.assertEqual(R.check_record(got["record"], self.signers), {"ok": True, "principal": "qargi-b"})
+
+    def test_what_is_not_the_run_that_was_asked_for(self):
+        for what, change in (("project", {"project": "other"}), ("commit", {"sha": "4" * 40}), ("tree", {"tree": "4" * 40}), ("command", {"command": "false"}),
+                             ("environment", {"environment": {"id": "0" * 12}}), ("time", {"at": "2999-01-01T00:00:00Z"}), ("time", {"at": "yesterday"}), ("time", {"at": None}),
+                             ("document", {"more": 1}), ("document", {"result": "interrupted"}), ("document", {"seconds": -1}), ("document", {"environment": []}), ("document", {"gates": 1})):
+            with self.subTest(change):
+                self.refused("invalid", what, lambda d, c=change: d.update(c))
+        self.refused("invalid", "environment", want={"environment_id": "0" * 12})
+        for text in ("", "x", "[]"):
+            self.refused("invalid", "document", after=lambda _, t=text: t)
+
+    def test_the_signature(self):
+        self.refused("invalid", "signature", after=lambda t: t.replace('"seconds": 9', '"seconds": 8'))
+        self.refused("invalid", "signature", ns="qargi-marshal")
+        self.refused("invalid", "signature", key=self.other)
+        self.write("signers", "")
+        self.refused("invalid", "signature")
+
+    def test_another_qargi_or_doctor(self):
+        self.refused("differs", "qargi", lambda d: d["host"]["qargi"].update(code="0" * 64))
+        self.refused("differs", "qargi", lambda d: d["host"].update(qargi=None))
+        for change in ({"command": "true"}, {"exit": 1}, {"lines": []}, {"lines": ["ok: tool 1.0", "more"]}):
+            with self.subTest(change):
+                self.refused("differs", "doctor", lambda d, c=change: d["doctor"].update(c))
+        got = self.refused("differs", "doctor", lambda d: d["doctor"].update(lines=["ok: tool 2.0"]))
+        self.assertIn("tool 1.0", got["here"])
+        self.assertIn("tool 2.0", got["there"])
+
+    def test_a_waived_part_of_the_environment(self):
+        def parts(word):
+            return lambda d: d.update(environment={"id": "0" * 12, "parts": {"signals": word}})
+        want = {"environment_id": "0" * 12}
+        self.assertTrue(self.judge(parts("applied"), want=want)["ok"])
+        self.refused("invalid", "waived", parts("waived-failed"), want=want)
+
+    def test_the_lines_that_were_not_run(self):
+        for what, skips in (("missing", None), ("empty", []), ("short", ["a"]), ("extra", ["a", "b", "b", "d"]), ("extra", ["a", "a", "b", "b"])):
+            with self.subTest(what):
+                self.refused("skips", what, lambda d, s=skips: d.update(skips=s))
+        self.assertEqual(self.refused("skips", "extra", lambda d: d["skips"].append("d"))["extra"], ["d"])
+        self.refused("invalid", "document", lambda d: d.update(skips=[1]))
+
+    def test_a_fail_needs_only_to_be_of_the_commit(self):
+        def fail(d):
+            d.update(result="fail", failing_tests=["FAIL: x\u001b"], failing_total=3, skips=None)
+            d["doctor"]["exit"] = 1
+        got = self.judge(fail, key=self.other)
+        self.assertEqual((got["ok"], got["result"], got["failing"], got["failing_total"]), (True, "fail", ["FAIL: x?"], 3))
+        self.refused("invalid", "commit", lambda d: (fail(d), d.update(sha="4" * 40)))
+
+
+class Meet(Scratch):
+    """The other host before anything is sent to it."""
+
+    def test_the_key_the_project_and_qargi(self):
+        key = S.keygen(self.path("k"), "qargi-b").split(" ")[-2:]
+        signers = self.write("signers", 'qargi-b namespaces="%s" %s\n' % (R.NS, " ".join(key)))
+        good = {"principal": "qargi-b", "key": " ".join(key), "qargi": R.code_digest(), "project": {"stored": True, "problem": None, "command": "true", "environment_id": None}}
+        self.assertEqual(R.meet(good, "true", None, signers), {"ok": True})
+        self.assertEqual(R.meet(good, "true", None, self.path("none"))["what"], "unknown")
+        self.assertEqual(R.meet(good, "true", None, self.write("m", 'qargi-b namespaces="qargi-marshal" %s\n' % " ".join(key)))["what"], "unknown")
+        for code, what, change in (("host-unknown", "no-key", {"principal": None, "key": None}), ("host-unknown", "unknown", {"principal": "qargi-c"}),
+                                   ("host-unknown", "key-differs", {"key": "ssh-ed25519 " + "A" * 68}), ("differs", "qargi", {"qargi": {"version": "0.0.1", "code": "0" * 64}}),
+                                   ("differs", "project", {"project": {"stored": False, "problem": None}}), ("differs", "project", {"project": dict(good["project"], problem="bad")}),
+                                   ("differs", "command", {"project": dict(good["project"], command="false")}),
+                                   ("differs", "environment", {"project": dict(good["project"], environment_id="0" * 12)})):
+            with self.subTest(what):
+                got = R.meet(dict(good, **change), "true", None, signers)
+                self.assertEqual((got["ok"], got["code"], got["what"]), (False, code, what))
 
 
 if __name__ == "__main__":
