@@ -120,7 +120,7 @@ A project whose owner has no key yet has nothing to verify, and both workflows t
 
 - `OWNER_SIGNERS` and `OWNER_BOOTSTRAP` are unset or blank. `release` does not read `OWNER_BOOTSTRAP`.
 - No commit in the whole history of the commit under test, or of the tag, has a `.check-record` entry, also not one removed later. The trusted revision has none either.
-- No release tag of the repository is signed. A signed one shows that the owner has a key, so an unset `OWNER_SIGNERS` is then a mistake or tampering, and both workflows fail.
+- No release tag of the repository is signed (git finds a signature in the message of the tag, where `git tag -s` puts it). A signed one shows that the owner has a key, so an unset `OWNER_SIGNERS` is then a mistake or tampering, and both workflows fail.
 
 What each does in this state:
 

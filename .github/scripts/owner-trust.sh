@@ -133,6 +133,8 @@ ot_history() {
 # the reason on stderr when the variables are blank; exit 2 when the history or the tags cannot be read. Every commit is compared with each
 # of its parents by its top-level entry, so a removed entry, one behind a merge or in a root commit, and one of any type are all found
 # (--ignore-submodules=none: diff-tree would leave out a gitlink that the .gitmodules of the work tree under test marks ignore = all).
+# A release tag counts as signed when git itself finds a signature in the message of the tag object that the ref names, as `git tag -s`
+# writes it; a hand-made form that git does not recognise there (a tag that wraps a signed tag, a signature only in a header) does not count.
 # The step of .github/workflows/owner-trust.yml applies the same rule itself while the trusted revision has no scripts: change both.
 ot_no_owner_key() {
   local found signed
