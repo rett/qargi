@@ -708,6 +708,9 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertIn(words, out)
                     rc, out, err = run(phase, state, given="", why=why)
                     self.assertEqual((rc, out), (1, ""), "without words nothing is passed over")
+                    # Nobody can make checks readable where there is no adapter or no workflow.
+                    self.assertEqual("Make them readable" in err, state not in ("unsupported", "noci"), err)
+                    self.assertIn("Prepare the finish again" if phase == "resume" and state in ("unsupported", "noci") else "--ignore-checks", err)
                     # The local pass: none, a failed one, and one of another commit.
                     for record in ("", head + " fail", "b" * 40 + " pass"):
                         refused(run(phase, state, why=why, record=record), phase, state, "run qargi release verify 1.0.0")

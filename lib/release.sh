@@ -1672,7 +1672,7 @@ checks_unreadable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci
 # set at the plan and kept in the record of a prepared finish) and the plan in force showed it (CHECKS_SEEN), and the whole suite has a recorded pass at the released head
 # (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan.
 checks_decide() {
-  local phase=$1 now what kept again fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  local phase=$1 now what kept again way fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
   now=$(checks_state)
   case $phase in
     plan) CHECKS_FOR=$now CHECKS_SEEN=$now kept="nothing was changed" again="plan the finish again";;
@@ -1706,13 +1706,19 @@ checks_decide() {
     [ -z "$IGNORE_CHECKS" ] || what+=". --ignore-checks does not cover this: it is only for checks that cannot be read"
     pr_checks_refuse "$phase" "$what"
   fi
+  # Without an adapter or a workflow there is nothing that could become readable. A preparation then needs a new plan, which takes words.
+  case $PRC_STATE:$phase in
+    unsupported:resume|noci:resume) way="Prepare the finish again: once $BR moved ($fix), its plan gives this preparation up";;
+    unsupported:*|noci:*) way='';;
+    *) way="Make them readable, then $again";;
+  esac
   if [ -z "$IGNORE_CHECKS" ]; then
-    if [ "$phase" = resume ]; then what+=". Make them readable, then $again (words for --ignore-checks belong to the plan of the preparation)"
-    else what+=". Make them readable, then $again. To finish without them: a passing run of the whole suite at this head ($suite), and your own words at a new plan: --ignore-checks \"...\""; fi
+    if [ "$phase" = resume ]; then what+=". $way (words for --ignore-checks belong to the plan of the preparation)"
+    else what+=". ${way:+$way. }To finish without them: a passing run of the whole suite at this head ($suite), and your own words at a new plan: --ignore-checks \"...\""; fi
     pr_checks_refuse "$phase" "$what"
   fi
   if [ "$now" != "$CHECKS_FOR" ] || [ "$now" != "$CHECKS_SEEN" ]; then
-    REFUSE_MORE="$what. The words of --ignore-checks were given while the checks were in another state ($([ "$now" != "$CHECKS_FOR" ] && echo "${CHECKS_FOR:-not recorded}" || echo "$CHECKS_SEEN")) and do not cover this one ($now). $([ "$phase" = resume ] && echo "Make the checks readable" || echo "Look at the checks"), then $again"
+    REFUSE_MORE="$what. The words of --ignore-checks were given while the checks were in another state ($([ "$now" != "$CHECKS_FOR" ] && echo "${CHECKS_FOR:-not recorded}" || echo "$CHECKS_SEEN")) and do not cover this one ($now). $([ "$phase" = resume ] && echo "$way" || echo "Look at the checks, then $again")"
   elif [ "$(verified "$BR")" != "$h pass" ]; then
     REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite at exactly the head that is released, ${h:0:12}, and none is recorded: run $suite, then $again"
   elif [ -n "$nm" ] && [ "$(g rev-parse -q --verify "$nm^{tree}")" != "$(g rev-parse -q --verify "$h^{tree}" || echo none)" ]; then
