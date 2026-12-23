@@ -1,0 +1,22 @@
+{
+ "purpose": "Bring release override, failed-head texts, approval field, review check, run plan scopes and review history in line with rulings already made",
+ "started": "2026-12-23T08:42:04Z",
+ "goal": "Bring release override, failed-head texts, approval field, review check, run plan scopes and review history in line with rulings already made",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-23T08:42:04Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-23T08:42:04Z",
+ "finished_at": null,
+ "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-23T08:42:04Z",
+ "feature": "ruled-corrections",
+ "project": "qargi"
+}
