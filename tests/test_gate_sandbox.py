@@ -3,8 +3,11 @@
 spec's `build` example, every refusal rule), the step environment, the bwrap command line of the view, the probes' switches, and the `none`
 runner. Live tests run steps under bwrap and look from inside: they skip, saying why, when this host cannot set the sandbox up.
 Run: python3 tests/test_gate_sandbox.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
+import os
+# hermetic removes QARGI_*, this test-only switch included.
+REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
+import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
+import json, re, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -540,7 +543,8 @@ class EngineModes(unittest.TestCase):
         def refuse(why):
             raise G.Refused(why)
 
-        scope = dict(os=fake, exp=spec["expect"], spec=spec, open=mock.mock_open(), say=mock.Mock(), refuse=refuse)
+        scope = dict(os=fake, re=re, exp=spec["expect"], spec=spec, open=mock.mock_open(read_data=b"1 0 0:1 / / ro - ext4 root ro\n"), say=mock.Mock(),
+                     refuse=refuse)
         with mock.patch.object(subprocess, "Popen") as start:
             start.return_value.pid = 42
             exec(checks, scope)
@@ -695,6 +699,251 @@ def alive(marker):
             if marker in cmd and st[st.rfind(")") + 2] != "Z":
                 return True
     return False
+
+
+def table(*rows):
+    """A mountinfo text. A row is "ID PARENT PLACE OPTIONS [TAG...]"; the type is t and the device 0:ID."""
+    return "".join("%s %s 0:%s / %s %s,relatime %s- t src rw\n" % (r[0], r[1], r[0], r[2], r[3], "".join(tag + " " for tag in r[4:]))
+                   for r in map(str.split, rows))
+
+
+class MountTable(unittest.TestCase):
+    """The helper's reading of /proc/self/mountinfo and its check of the read-write mounts, on made-up tables. Needs no namespaces."""
+
+    # The view of bubblewrap 0.9.0 on a host with systemd: the host's /proc and the mounts on it came with /, and the view's own /proc lies on top.
+    STACK = ["1 0 / ro master:1", "2 1 /proc ro master:5", "3 2 /proc/sys/fs/binfmt_misc rw master:13", "4 3 /proc/sys/fs/binfmt_misc ro master:15"]
+    VIEW = STACK + ["5 2 /proc rw"]
+
+    def setUp(self):
+        self.scope = {"re": re}
+        exec(G._MOUNT_TABLE, self.scope)
+
+    def hidden(self, *rows):
+        return self.scope["mount_table"](table(*rows))[1]
+
+    def test_mounts_under_a_mount_without_propagation_are_hidden(self):
+        mounts, hidden = self.scope["mount_table"](table(*self.VIEW))
+        self.assertEqual(hidden, {2, 3, 4})
+        self.assertEqual(mounts[2], ("/proc/sys/fs/binfmt_misc", ["rw", "relatime"], "t", "0:3", 3, 2))
+        for name, rows, want in (
+                ("a child of a mount whose root is covered", ["1 0 / ro", "2 1 /a rw", "3 2 /a/b/c rw", "4 2 /a ro"], {2, 3}),
+                ("the cover and a mount on it", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /a/b rw"], {2}),
+                ("a cover on a cover", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /a ro"], {2, 3}),
+                ("a cover on /", ["1 0 / ro", "2 1 /a rw", "3 1 / ro", "4 3 /a rw"], {1, 2}),
+                ("a root that is its own parent", ["1 1 / ro", "2 1 /a rw", "3 2 /a ro"], {2}),
+                ("an escaped place", ["1 0 / ro", "2 1 /a\\040b rw", "3 2 /a\\040b ro"], {2})):
+            with self.subTest(name):
+                self.assertEqual(self.hidden(*rows), want)
+        self.assertEqual(self.scope["mount_table"](table("1 0 /a\\040b\\134 ro"))[0][0][0], "/a b\\")
+
+    def test_nothing_else_hides_a_mount(self):
+        for name, rows in (
+                ("no new /proc", self.STACK),
+                ("a shared cover", self.STACK + ["5 2 /proc rw shared:9"]),
+                ("a cover with a master", self.STACK + ["5 2 /proc rw master:9"]),
+                ("an unbindable cover", self.STACK + ["5 2 /proc rw unbindable"]),
+                ("a cover on a directory above", ["1 0 / ro", "2 1 /a/b rw", "3 1 /a ro"]),
+                ("a cover on a directory of the mount", ["1 0 / ro", "2 1 /a rw", "3 2 /a/b/c rw", "4 2 /a/b ro"]),
+                ("a name that only starts the same", ["1 0 / ro", "2 1 /ab/c rw", "3 1 /a ro"]),
+                ("two mounts of one parent at one place", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 2 /a ro"]),
+                ("two roots", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "9 8 / ro"]),
+                ("a root that is not /", ["1 0 /r ro", "2 1 /r/a rw", "3 2 /r/a ro"]),
+                ("a child outside its parent", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /b ro"]),
+                ("a child whose name only starts like its parent's", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /ab ro"]),
+                ("a loop of parents", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 5 /b ro", "5 4 /b ro"])):
+            with self.subTest(name):
+                self.assertEqual(self.hidden(*rows), set())
+
+    def test_an_unreadable_table_is_an_error(self):
+        good = table("1 0 / ro")
+        self.scope["mount_table"](good)
+        for name, text in (
+                ("no separator", good.replace(" - ", " ")), ("nothing after the separator", "1 0 0:1 / / ro -\n"), ("an empty type", "1 0 0:1 / / ro - \n"),
+                ("a separator among the fields", "1 0 0:1 / / - ro t src rw\n"), ("an id that is no number", good.replace("1", "x", 1)),
+                ("a signed id", "+" + good), ("a parent that is no number", good.replace(" 0 ", " x ", 1)), ("a repeated id", good + good),
+                ("a relative place", table("1 0 a ro")), ("no text", ""), ("no final newline", good[:-1]), ("an empty line", good + "\n"),
+                ("only an empty line", "\n")):
+            with self.subTest(name), self.assertRaises((ValueError, IndexError)):
+                self.scope["mount_table"](text)
+
+    def check(self, *reads, writable=()):
+        """Run the helper's check on these reads of the table (the last one repeats). -> (the refusal or None, the mounts passed over)."""
+        reads = [r if isinstance(r, bytes) else r.encode() for r in reads]
+
+        def refuse(why):
+            raise G.Refused(why)
+
+        def fake_open(path, *args, **kw):
+            if path != "/proc/self/mountinfo":
+                return open(path, *args, **kw)
+            return mock.mock_open(read_data=reads.pop(0) if len(reads) > 1 else reads[0])(path, *args, **kw)
+
+        scope = {"os": os, "re": re, "open": fake_open, "refuse": refuse,
+                 "exp": {"tmpfs": [], "expose": [], "host_dev": {}, "writable": list(writable)}}
+        try:
+            exec(G._MOUNT_TABLE + G._CHECK_MOUNTS, scope)
+        except G.Refused as e:
+            return str(e), None
+        return None, scope["under"]
+
+    SAID = " is mounted read-write and is not a writable part of the view"
+
+    def test_every_refused_mount_is_named_once(self):
+        a, b, c = "2 1 /a rw", "3 1 /b rw", "4 1 /c rw"
+        self.assertEqual(self.check(table("1 0 / ro", a))[0], "/a (t)" + self.SAID)
+        self.assertEqual(self.check(table("1 0 / ro", a, b, c), writable=["/b"])[0], "/a (t)" + self.SAID + "; the same holds for /c (t)")
+        self.assertEqual(self.check(table("1 0 / ro", a), writable=["/a"]), (None, []))
+        rows = ["%d 1 /%s%03d rw" % (n, "m" * 40, n) for n in range(2, 202)]
+        said = self.check(table("1 0 / ro", *rows))[0]
+        self.assertLess(len(said), G.WHY_MAX)
+        self.assertEqual(int(re.search(r", (\d+) more$", said).group(1)) + said.count("(t)"), 200)
+        lines = [json.dumps({"phase": "refused", "why": said})]
+        self.assertEqual(G.parse(lines)[1], said)                                                 # nothing of it is cut on the way out
+
+    def test_a_table_that_changes_is_read_again(self):
+        one, two = table("1 0 / ro"), table("1 0 / ro", "2 1 /a ro")
+        self.assertEqual(self.check(one, two, two), (None, []))
+        self.assertEqual(self.check(one, two, one, two, one, two)[0], "the mount table of the view cannot be read")
+        self.assertEqual(self.check("garbage\n")[0], "the mount table of the view cannot be read")
+
+    def test_a_place_that_is_not_utf_8(self):
+        name = table("1 0 / ro", "2 1 /X ro").encode().replace(b"/X", b"/\xff\r")
+        self.assertEqual(self.check(name), (None, []))
+        self.assertEqual(self.check(name.replace(b"\r ro", b"\r rw"))[0], "/\\udcff\r (t)" + self.SAID)
+
+    def test_the_kernel_and_the_open_files_have_a_say(self):
+        d = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
+        os.mkdir(d + "/sub")
+        fd = os.open(d, os.O_PATH)
+        self.addCleanup(os.close, fd)
+        with open("/proc/self/fdinfo/%d" % fd) as f:
+            here, = [int(line.split()[1]) for line in f if line.startswith("mnt_id:")]
+        root, cover, low = ("%d" % (here + n) for n in (1, 2, 3))
+        base = [root + " 0 / ro", "%d %s %s ro" % (here, root, d), "%s %d %s ro" % (cover, here, d)]
+        # The table says hidden, and the kernel leads to the mount itself, or to a read-only one that is hidden with it.
+        self.assertEqual(self.check(table(base[0], base[1].replace(" ro", " rw"), base[2]))[0], d + " (t)" + self.SAID)
+        self.assertEqual(self.check(table(*base, "%s %d %s/sub rw" % (low, here, d)))[0], d + "/sub (t)" + self.SAID)
+        # The kernel finds nothing at the place, and a file of this process (fd) is on the hidden read-only mount above it.
+        gone = table(*base, "%s %d %s/gone rw" % (low, here, d))
+        me, real = str(os.getpid()), os.listdir
+        with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
+            self.assertEqual(self.check(gone)[0], d + "/gone (t) is mounted read-write under another mount and a process of the view holds a file under that mount")
+        free = table(root + " 0 / ro", "%s %s /nonexistent rw" % (low, root), "%s %s /nonexistent ro" % (cover, low))
+        with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
+            self.assertEqual(self.check(free), (None, ["/nonexistent (t)"]))
+        for listing in ([], [me]):                                                                # the helper is not there, or its list is not readable
+            with mock.patch.object(os, "listdir", side_effect=[listing, PermissionError(13, "no")]):
+                self.assertEqual(self.check(free)[0], "the open files of the helper cannot be listed")
+
+
+# Runs as root of a user namespace of its own, with its own mounts and /proc: makes one layout in the directory D, then runs the helper's check.
+HOLDERS = r"""
+import json, os, re, signal, subprocess, sys
+source, D, case = sys.argv[1:]
+def mount(*args):
+    subprocess.run(["mount", *args], check=True)
+class Refusal(Exception):
+    pass
+def refuse(why):
+    raise Refusal(why)
+low, other = D + "/low", D + "/other"
+os.mkdir(low)
+os.mkdir(other)
+allowed, child, keep = [], None, None
+if case in ("ancestor", "rename"):
+    # A read-write mount E on a directory of the read-only mount P.
+    mount("-t", "tmpfs", "P", low)
+    inner = low + ("/sub" if case == "ancestor" else "/a/b/e")
+    os.makedirs(inner)
+    mount("-t", "tmpfs", "E", inner)
+    if case == "rename":
+        mount("--bind", low, other)               # a second way to write in P's file system: it can move a/b out from under a cover on a
+        allowed.append(other)
+    mount("-o", "remount,bind,ro", low)
+    if case == "ancestor":
+        keep = os.open(low, os.O_RDONLY | os.O_DIRECTORY)
+    mount("-t", "tmpfs", "-o", "ro", "K", low if case == "ancestor" else low + "/a")
+else:
+    if case == "bytes":
+        low = os.fsdecode(os.fsencode(D) + b"/\xff low")
+        os.mkdir(low)
+    mount("-t", "tmpfs", "E", low)
+    if case == "descriptor":
+        keep = os.open(low, os.O_RDONLY | os.O_DIRECTORY)
+    elif case == "cwd":
+        os.chdir(low)
+    elif case == "bind":
+        mount("--bind", low, other)
+    elif case == "root":
+        r, w = os.pipe()
+        child = os.fork()
+        if child == 0:
+            os.chroot(low)
+            os.chdir("/")
+            os.write(w, b"x")
+            signal.pause()
+        os.read(r, 1)
+    mount("-t", "tmpfs", "-o", "ro", "K", low)
+    if case == "shared":
+        mount("--make-shared", low)
+with open("/proc/self/mountinfo", errors="surrogateescape") as f:
+    for line in f:
+        parts = line.split(" ")
+        place = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4])
+        if "rw" in parts[5].split(",") and not place.startswith(D):
+            allowed.append(place)
+scope = {"os": os, "re": re, "refuse": refuse, "exp": {"tmpfs": [], "expose": [], "host_dev": {}, "writable": allowed}}
+try:
+    exec(source, scope)
+    print(json.dumps([None, scope["under"]]))
+except Refusal as e:
+    print(json.dumps([str(e), None]))
+finally:
+    if child:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+"""
+
+
+class MountHolders(unittest.TestCase):
+    """The check of the read-write mounts on real mounts, in a user namespace of the test. Skipped where there is none."""
+
+    ENTER = ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc", "--kill-child"]
+
+    @classmethod
+    def setUpClass(cls):
+        p = subprocess.run(cls.ENTER + ["mount", "-t", "tmpfs", "probe", "/proc/sys"], capture_output=True, text=True)
+        if p.returncode:
+            why = "no user namespace with mounts on this host: " + p.stderr.strip()
+            if REQUIRE:
+                raise AssertionError(why)
+            raise unittest.SkipTest(why)
+
+    def case(self, name):
+        d = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
+        p = subprocess.run(self.ENTER + [sys.executable, "-I", "-c", HOLDERS, G._MOUNT_TABLE + G._CHECK_MOUNTS, d, name], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, (name, p.stderr))
+        said, under = json.loads(p.stdout)
+        return d, said, under
+
+    def test_a_covered_mount_that_nothing_holds_is_passed_over(self):
+        d, said, under = self.case("covered")
+        self.assertEqual((said, under), (None, [d + "/low (tmpfs)"]))
+        d, said, under = self.case("bytes")
+        self.assertEqual((said, under), (None, [d + "/\\udcff low (tmpfs)"]))
+
+    def test_a_mount_that_a_process_holds_is_refused(self):
+        for name, place in (("descriptor", "/low"), ("cwd", "/low"), ("root", "/low"), ("ancestor", "/low/sub")):
+            with self.subTest(name):
+                d, said, _ = self.case(name)
+                self.assertEqual(said, d + place + " (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
+
+    def test_a_mount_that_a_path_can_lead_to_is_refused(self):
+        # rename: the cover lies on a directory, and a rename through the second mount would move the read-write mount out from under it.
+        for name, place in (("bind", "/other"), ("shared", "/low"), ("rename", "/low/a/b/e")):
+            with self.subTest(name):
+                d, said, _ = self.case(name)
+                self.assertEqual(said, d + place + " (tmpfs) is mounted read-write and is not a writable part of the view")
 
 
 class StepBase(unittest.TestCase):
@@ -1105,6 +1354,21 @@ class Live(StepBase):
             self.assertEqual(r["reason"], "no-containment", (name, r))
             self.assertIn(said, r["detail"], name)
             self.assertFalse(os.path.exists(marker), "the step ran although the helper refused (%s)" % name)
+
+    def test_a_read_write_mount_is_accepted_only_under_the_root_of_another(self):
+        q, real, marker = TMP + "/q", G.view_base, os.path.join(self.priv, "home", "ran")
+        low, cover = ["--tmpfs", q], ["--tmpfs", q, "--remount-ro", q]
+        said = " (tmpfs) is mounted read-write and is not a writable part of the view"
+        for extra, refused in ((low + cover, None), (low + ["--tmpfs", q + "/low"] + cover, None),
+                               (low, q + said), (low + ["--tmpfs", q, "--tmpfs", q + "/x", "--remount-ro", q], q + "/x" + said),
+                               (["--tmpfs", q + "/low"] + cover, q + "/low" + said),                  # the cover lies on a directory
+                               (low + ["--tmpfs", q + "2"], q + said + "; the same holds for " + q + "2 (tmpfs)")):
+            with self.subTest(" ".join(extra)), mock.patch.object(G, "view_base", lambda v, p: real(v, p) + extra):
+                r = self.step('touch "%s"' % marker)
+                self.assertEqual((r["reason"], r["detail"]), ("no-containment", refused) if refused else (None, ""))
+                self.assertEqual(os.path.exists(marker), not refused)
+                if not refused:
+                    os.remove(marker)
 
     def test_a_step_that_kills_the_helper_is_an_error_not_a_pass(self):
         r = self.step("kill -9 $PPID; sleep 5")
