@@ -80,6 +80,15 @@ grep -q '^OK (skipped=2)$' <<<"$out" && ! grep -qF 'skipped=2' "$rep" && ok "the
 : > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_[bz]\.'); rc=$?
 [ "$rc" = 1 ] && [ "$(cat "$rep")" = "sh tests/test_z.sh${TAB}skip: before it failed"$'\n'end ] && ok "a failed run, and a serial step, are reported the same way" || no "failed run (rc=$rc): $(cat "$rep") / $out"
 
+# a path below the directory of the run is another one in every run: two runs of the same case give the same line
+cat > "$S/tests/test_b.sh" <<'EOF'
+#!/bin/sh
+echo "skip: the scratch $TMPDIR/x.$$ (under TMPDIR) and HOME $HOME lie there: 'none'"
+EOF
+two=$(for _ in 1 2; do : > "$rep"; SUITE_SKIPS=$rep R -j 1 --only 'test_b\.' >/dev/null; cat "$rep"; done)
+one="sh tests/test_b.sh${TAB}skip: the scratch TMP (under TMPDIR) and HOME TMP lie there: 'none'"$'\n'end
+[ "$two" = "$one"$'\n'"$one" ] && ok "a path below the run's temporary directory is written as TMP, so two runs report the same line" || no "paths: $two"
+
 # ---- a test that starts tests/run.sh itself
 : > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_(a|nest)\.'); rc=$?
 [ "$rc" = 0 ] && grep -q '^inner run: 0$' <<<"$out" && [ "$(sort "$rep")" = "$({ grep '^sh tests/test_a' "$T/want"; echo end; } | sort)" ] \

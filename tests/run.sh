@@ -364,7 +364,8 @@ keep_log() {   # keep_log K: copies the log of a failed step where it stays afte
 }
 # merge_skips K: the skips of a finished step go to the report of the run: the step's own report (unittest's skips), then the lines of its log that hold the
 # word skip. The count unittest prints, `OK (skipped=N)`, is left out when the N cases are in the step's own report: it names no case, and a host that
-# skips fewer cases would print a line that no other run has. Control characters are dropped, so that a line stays one line.
+# skips fewer cases would print a line that no other run has. For the same reason a path below the run's own directory, whose name is new in every run, is
+# written as TMP. Control characters are dropped, so that a line stays one line.
 skips_cut=0
 merge_skips() {
   [ -n "$SKIPS" ] || return 0
@@ -372,7 +373,12 @@ merge_skips() {
   n=$(wc -l < "$own") && {
     cat "$own"
     LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)"
-  } | LC_ALL=C tr -d '\000-\010\013-\037\177' | STEP=${s_cmd[${it_step[$1]}]} awk '{ print ENVIRON["STEP"] "\t" $0 }' >> "$SKIPS" || skips_cut=1
+  } | LC_ALL=C tr -d '\000-\010\013-\037\177' | STEP=${s_cmd[${it_step[$1]}]} DIR=$WORK awk '{
+    line = ""
+    while ((at = index($0, ENVIRON["DIR"])) > 0) {
+      line = line substr($0, 1, at - 1) "TMP"; $0 = substr($0, at + length(ENVIRON["DIR"])); sub(/^[^][:space:]"\047(),:;]*/, "")
+    }
+    print ENVIRON["STEP"] "\t" line $0 }' >> "$SKIPS" || skips_cut=1
 }
 report() {   # the block of one finished step, printed in one piece
   local k=$1 i=${it_step[$1]} r sec text label over=0 fail=0
