@@ -10,7 +10,14 @@
 # A workflow passes it to the step through `env:` and never writes `${{ vars.OWNER_SIGNERS }}` into the text of a script. ot_signers
 # writes it, as data (printf '%s\n'), to a fresh file of its own under RUNNER_TEMP and refuses it (signers-check, exit 1) when it is
 # missing, empty or not a valid owner signers file (the grammar of lib/owner_sig.py, read by the trusted revision's own parser) or
-# when no line lists a key of OWNER_PRINCIPAL for the namespace git. A run with no usable trust input fails, on every event.
+# when no line lists a key of OWNER_PRINCIPAL for the namespace git. A run with no usable trust input fails, on every event, but for the
+# one state below.
+#
+# Before the owner has a key there is nothing to verify, and ot_no_owner_key says so: both variables are blank (spaces, tabs and line
+# ends only), no commit in the history under test has a .check-record entry (also one removed later), the trusted checkout has none, and
+# no release tag of the repository is signed. The last two, like the first entry, show that the project has an owner key: there a blank
+# variable is a mistake or tampering, and it fails as before. This state is weaker: nobody's signature is checked in it. Setting
+# OWNER_SIGNERS ends it for good (docs/flow/owner-keys.md).
 #
 # OWNER_BOOTSTRAP is the list of the owner's pinned bootstrap commits, a second repository variable that only the repository's admins
 # can edit (the editors of OWNER_SIGNERS): one full commit id per line, in the object format of the repository under test; blank lines
@@ -26,7 +33,9 @@
 #
 # Functions: ot_die STATUS MESSAGE; ot_verifier DIR (sets OT_VERIFIER, the trusted checkout the verifiers are taken from);
 # ot_signers (sets OT_SIGNERS, the file written from OWNER_SIGNERS); ot_pins (sets OT_PINS, the file written from OWNER_BOOTSTRAP, and
-# OT_PIN_COUNT; needs OT_REPO); ot_git ARGS (git on OT_REPO with no replacement objects and no system or global configuration).
+# OT_PIN_COUNT; needs OT_REPO); ot_history COMMIT (refuses a history of OT_REPO that is not whole); ot_no_owner_key COMMIT (true in the
+# state above; needs OT_REPO and OT_VERIFIER); ot_git ARGS (git on OT_REPO with no replacement objects and no system or global
+# configuration).
 
 # shellcheck disable=SC2034  # OWNER_APPLICATION is read by the scripts that source this file
 OWNER_PRINCIPAL=qargi-owner OWNER_APPLICATION=ssh:qargi-owner
@@ -108,6 +117,36 @@ ot_pins() {
   fi
   # shellcheck disable=SC2034  # OT_PINS and OT_PIN_COUNT are read by the scripts that source this file
   OT_PINS=$d/pins OT_PIN_COUNT=$count
+}
+
+# ot_history COMMIT: COMMIT is a commit of OT_REPO and its history is whole and the objects' own; else exit 2
+ot_history() {
+  local grafts
+  [ "$(ot_git rev-parse --is-shallow-repository)" = false ] ||
+    ot_die 2 "$OT_REPO is a shallow clone: the bootstrap transition is looked for in the whole history (fetch-depth 0)"
+  grafts=$(ot_git rev-parse --path-format=absolute --git-path info/grafts) || ot_die 2 "$OT_REPO is not a git repository"
+  [ ! -s "$grafts" ] || ot_die 2 "$OT_REPO has a grafts file: the history it shows is not the objects' own"
+  [ "$(ot_git cat-file -t "$1" 2>/dev/null)" = commit ] || ot_die 2 "$1 is not a commit of $OT_REPO"
+}
+
+# ot_no_owner_key COMMIT: 0 when the variables are blank and nothing shows an owner key in use, for the history of COMMIT; 1 otherwise, with
+# the reason on stderr when the variables are blank; exit 2 when the history or the tags cannot be read. Every commit is compared with each
+# of its parents by its top-level entry, so a removed entry, one behind a merge or in a root commit, and one of any type are all found.
+# The step of .github/workflows/owner-trust.yml applies the same rule itself while the trusted revision has no scripts: change both.
+ot_no_owner_key() {
+  local found signed
+  [[ "${OWNER_SIGNERS:-}${OWNER_BOOTSTRAP:-}" != *[!$' \t\n']* ]] || return 1
+  ot_history "$1"
+  found=$(set -o pipefail; ot_git rev-list "$1" | ot_git diff-tree --stdin --root -m --no-commit-id --name-only -- .check-record) ||
+    ot_die 2 "cannot read the history of $1"
+  signed=$(ot_git for-each-ref --format='%(if)%(contents:signature)%(then)%(refname:strip=2)%(end)' 'refs/tags/[0-9]*.[0-9]*.[0-9]*') ||
+    ot_die 2 "cannot read the release tags of $OT_REPO"
+  if [ -n "$found" ]; then found=".check-record/ is in the history of $1"
+  elif [ -e "$OT_VERIFIER/.check-record" ]; then found="the trusted revision has .check-record/"
+  elif [ -n "$signed" ]; then found="a release tag is signed (${signed##*$'\n'})"
+  else return 0; fi
+  echo "$OT_NAME: OWNER_SIGNERS must be set: $found" >&2
+  return 1
 }
 
 # ot_git ARGS: git on OT_REPO as the verifiers read it (replacement objects off, no system or global configuration)
