@@ -42,6 +42,21 @@ out=$($DA review check "$T/good" 2>&1); rc=$?
 [ $rc = 0 ] && ok "a series of change-specific patches with messages passes" || { no "good series: $out"; }
 echo "$out" | grep -q "within" && no "a spread-out series was flagged as a batch" || ok "commits made over time are not flagged as a batch"
 
+# The very same mail cannot turn a registered review into a write run.
+mkdir -p "$T/product-state" "$T/product"
+cp -r "$T/good" "$T/product/out"
+echo write > "$T/product/class"
+jq -nc --arg run "$T/product" '{run:$run,class:"read-only"}' > "$T/product-state/local-runs.jsonl"
+out=$(QARGI_STATE=$T/product-state $DA review check "$T/product/out" --lead 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^FAIL .*read-only run.*patches' <<<"$out"; } \
+  && ok "a valid series cannot replace a registered review" || no "read-only series: rc=$rc $out"
+echo read-only > "$T/product/class"
+echo review > "$T/product/ability"
+jq -nc --arg run "$T/product" '{run:$run,class:"write"}' > "$T/product-state/local-runs.jsonl"
+out=$(QARGI_STATE=$T/product-state $DA review check "$T/product/out" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^0 fail,' <<<"$out"; } \
+  && ok "a registered writer takes precedence over both mutable mirrors" || no "writer series: rc=$rc $out"
+
 # SCOPE is a hard limit: the manifest's scope[], or the SCOPE of the run's task block (RUN/task.md) when it records one
 cp -r "$T/good" "$T/scok"; jq '.scope = ["internal/", "docs", "man/*.1"]' "$T/scok/manifest.json" > "$T/scok/m.json" && mv "$T/scok/m.json" "$T/scok/manifest.json"
 out=$($DA review check "$T/scok" 2>&1); [ $? = 0 ] && ok "a series inside the manifest's scope[] (a directory, a directory without a slash, a glob) passes" || no "scope ok: $out"
@@ -243,6 +258,13 @@ newrun() { # slug -> RUN (prepared, with a two-commit series collected into OUT)
     echo b >> docs/a.md; echo b >> man/a.1; git add -A; mk "docs: describe the period rule" "The manual and docs say what a name may hold." "2026-10-27T10:20:00"
     BASE=$b; mkdir -p "$r/out/patches"; git format-patch -q -o "$r/out/patches" "$b..HEAD"; manifest "$r/out"; echo "# series" > "$r/out/series.md" )
   echo "$r"
+}
+# Convert a freshly prepared synthetic run before its first verify.
+unlife() {
+  local id=${1##*/}
+  [[ $id == qargi.?????? ]] && mv "$T/s/attempts/$id" "$T/unused-$id" &&
+    jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" &&
+    chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 }
 heads() { git -C "$A" for-each-ref --format='%(refname) %(objectname)'; }
 AF=$T/c/projects/app.json; AF0=$T/af0.json; cp "$AF" "$AF0"   # the stored answers of app, and the original to go back to
@@ -523,7 +545,7 @@ cat() {
 }
 S
 R20=$(newrun pubkill); id20=${R20##*/}; cp "$R20/refs.before" "$T/snap20.before"
-jq -c --arg r "$(readlink -f "$R20")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+unlife "$R20"
 rm -f "$T/pub-fired"; PUB_KILL=$T/pub-fired BASH_ENV=$T/pub-kill.sh setsid -w "$DA" review apply "$R20" >/dev/null 2>&1
 { [ -e "$T/pub-fired" ] && [ "$(jq -r .status "$T/s/apply/$id20.json")" = built ] && cmp -s "$T/snap20.before" "$R20/refs.before"; } \
   && ok "an apply killed while it publishes the new snapshot in the run leaves the snapshot the old one, whole, and a record that says built" \
@@ -556,7 +578,6 @@ S
 markkill() { # NAME VERB RUN: the verb (review apply, local verify) of RUN killed as it publishes RUN/NAME; 0 when the hook fired
   rm -f "$T/mark-fired"; MARK_KILL=$1 MARK_FIRED=$T/mark-fired BASH_ENV=$T/mark-kill.sh setsid -w "$DA" "$2" "$3" "$4" >/dev/null 2>&1; [ -e "$T/mark-fired" ]
 }
-unlife() { jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }   # RUN: a run without a lifecycle record
 R21=$(newrun markkill); id21=${R21##*/}; unlife "$R21"
 markkill verified local verify "$R21"; fired=$?
 { [ $fired = 0 ] && [ ! -e "$R21/verified" ]; } && ok "a verify killed as it publishes RUN/verified leaves no part of it" \
@@ -612,7 +633,7 @@ done
 # the run's patches are listed once, before local verify, and the apply goes on from the copy made of them: a run with no lifecycle record (whose apply read
 # its live patches again after verify) and a find that fails on the second listing of them only; it refused after verify had marked the run verified
 R18=$(newrun readfind2); id18=${R18##*/}
-jq -c --arg r "$(readlink -f "$R18")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+unlife "$R18"
 rm -f "$T/find-count"
 out=$(PATH="$T/failshim:$PATH" FAIL_FIND="$R18/out/patches -maxdepth 1" FAIL_COUNT=$T/find-count FAIL_NTH=2 $DA review apply "$R18" 2>&1); rc=$?
 nlist=$(wc -l < "$T/find-count" 2>/dev/null || echo 0)
@@ -647,7 +668,7 @@ fi
 S
 for how in add replace; do
   R19=$(newrun "late$how"); id19=${R19##*/}
-  jq -c --arg r "$(readlink -f "$R19")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+  unlife "$R19"
   if [ "$how" = add ]; then   # the copy sees the first patch only, with a manifest of the one commit; the rest comes when verify starts
     rm -rf "$T/late19"; mkdir -p "$T/late19"; mv "$R19"/out/patches/0002-*.patch "$T/late19/"; cp "$R19/out/manifest.json" "$T/late19/"
     jq '.commits |= .[:1] | .commit_advice |= .[:1] | .patch_groups[0].commits |= .[:1]' "$T/late19/manifest.json" > "$R19/out/manifest.json"
@@ -678,7 +699,7 @@ mktemp() {
 }
 S
 R19=$(newrun latecheck); id19=${R19##*/}
-jq -c --arg r "$(readlink -f "$R19")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+unlife "$R19"
 out=$(LATE_RUN=$R19 BASH_ENV=$T/late-check.sh $DA review apply "$R19" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "review check refuses the saved copy $T/s/runs/$id19/out: nothing was applied" <<<"$out" && grep -q 'FAIL .*no body' <<<"$out" \
   && ! git -C "$A" rev-parse -q --verify agent/latecheck >/dev/null && [ ! -e "$T/s/apply/$id19.json" ] && [ ! -e "$R19/applied" ] && ! unverified "$R19"; } \
@@ -723,7 +744,7 @@ fi
 S
 for lc in with without; do
   RBL=$(newrun "lateblocked-$lc"); idbl=${RBL##*/}
-  [ "$lc" = with ] || { jq -c --arg r "$(readlink -f "$RBL")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
+  [ "$lc" = with ] || { unlife "$RBL"; }
   out=$(LATE_STATUS_RUN=$RBL BASH_ENV=$T/late-status.sh $DA review apply "$RBL" 2>&1); rc=$?
   { [ $rc = 1 ] && notdone "$out" blocked after-verify && grep -qF "the manifest of $T/s/runs/$idbl/out says status blocked, not DONE" <<<"$out" \
     && grep -q 'nothing was applied (after-verify)$' <<<"$out" && [ "$(jq -r .status "$T/s/runs/$idbl/out/manifest.json")" = BLOCKED ] \
@@ -1113,9 +1134,8 @@ S
 savekill() { # RUN [NOX]: a repeat verify of RUN killed as it publishes its saved copy (NOX set: on a file system that cannot exchange two directories); 0 when the hook fired
   rm -f "$T/save-fired"; SAVE_NOX=${2:-} SAVE_KILL=$T/save-fired BASH_ENV=$T/save-kill.sh setsid -w "$DA" local verify "$1" >/dev/null 2>&1; [ -e "$T/save-fired" ]
 }
-unmark() { jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
 aside() { find "$T/s/runs" -maxdepth 1 -name ".retired.$1.*" | wc -l; }
-RK=$(newrun skillx); IK=${RK##*/}; SK=$T/s/runs/$IK; unmark "$RK"
+RK=$(newrun skillx); IK=${RK##*/}; SK=$T/s/runs/$IK; unlife "$RK"
 $DA local verify "$RK" >/dev/null 2>&1 && [ -f "$SK/refs.before" ] || no "(setup) the first verify of $RK saved no copy"
 savekill "$RK"; fired=$?
 { [ $fired = 0 ] && [ -d "$SK/out/patches" ] && [ -f "$SK/refs.before" ] && [ -f "$SK/verified" ] && [ "$(aside "$IK")" = 0 ]; } \
@@ -1123,7 +1143,7 @@ savekill "$RK"; fired=$?
 rm -rf "$RK"; out=$($DA review apply --from-saved "$IK" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "applied 2 patch(es)" <<<"$out" && [ "$(git -C "$A" rev-list --count "$dev..agent/skillx")" = 2 ] && [ -f "$SK/applied" ]; } \
   && ok "and review apply --from-saved applies it" || no "from-saved after the exchange kill: rc=$rc $out"
-RN=$(newrun skilln); IN=${RN##*/}; SN=$T/s/runs/$IN; unmark "$RN"
+RN=$(newrun skilln); IN=${RN##*/}; SN=$T/s/runs/$IN; unlife "$RN"
 $DA local verify "$RN" >/dev/null 2>&1 && [ -f "$SN/refs.before" ] || no "(setup) the first verify of $RN saved no copy"
 svtree() { (cd "$1" && find . -printf '%p %y %m %s %l\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
 sv0=$(svtree "$SN")
@@ -1146,7 +1166,7 @@ sync() { printf '%s %s\n' "${FUNCNAME[2]:-}" "$*" >> "$SYNC_LOG"; command sync "
 S
 cat "$T/save-kill.sh" "$T/sync-log.sh" > "$T/nox-sync.sh"
 synced() { rm -f "$T/sync.log"; SYNC_LOG=$T/sync.log BASH_ENV=$T/$1 "$DA" "${@:2}" 2>&1; }   # HOOK VERB...: the verb with its syncs logged in $T/sync.log
-RY=$(newrun synced); IY=${RY##*/}; unmark "$RY"; rm -rf "$T/s/attempts/$IY"   # a run an older qargi made: no lifecycle record, no attempt state
+RY=$(newrun synced); IY=${RY##*/}; unlife "$RY"   # a run an older qargi made: no lifecycle record, no attempt state
 $DA local verify "$RY" >/dev/null 2>&1 && [ -f "$T/s/runs/$IY/refs.before" ] || no "(setup) the first verify of $RY saved no copy"
 out=$(synced sync-log.sh local verify "$RY"); rc=$?
 { [ $rc = 0 ] && grep -qE "^dir_exchange -- [^ ]+/runs/\.save\.$IY\.[^ ]+ [^ ]+/runs [^ ]+/runs/$IY [^ ]+/runs$" "$T/sync.log"; } \
@@ -1176,7 +1196,7 @@ out=$($DA local clean "$RY" --discard 2>&1); rc=$?
 mkdir -p "$T/ro-out"; echo keep > "$T/ro-out/f"; chmod 444 "$T/ro-out/f"; chmod 555 "$T/ro-out"
 rocopy() { # SLUG -> a run an older qargi made and verified, whose saved copy holds OUT/patches of mode 0555, patches of mode 0444 and a link to $T/ro-out; its own OUT writable again
   local r id
-  r=$(newrun "$1") && id=${r##*/} && unmark "$r" && rm -rf "$T/s/attempts/$id" || return 1
+  r=$(newrun "$1") && id=${r##*/} && unlife "$r" || return 1
   ln -s "$T/ro-out" "$r/out/link-ro"; chmod 444 "$r"/out/patches/*.patch; chmod 555 "$r/out/patches"
   $DA local verify "$r" >/dev/null 2>&1 && [ "$(stat -c %a "$T/s/runs/$id/out/patches")" = 555 ] || return 1
   chmod -R u+w "$r/out"   # follows no link: $T/ro-out stays read-only
@@ -1520,7 +1540,8 @@ out=$(QARGI_MEMBER_RUN=$R41-other QARGI_STATE=$T/member-state QARGI_CONF=$T/memb
   && ok "a mismatched member marker refuses without state, scrub or cache writes" || no "mismatched member: rc=$rc $out"
 ln -s "$T/good" "$R41/linked-out"
 out=$(QARGI_MEMBER_RUN=$R41 QARGI_STATE=$T/member-state QARGI_CONF=$T/member-conf $DA review check "$R41/linked-out" 2>&1); rc=$?
-{ [ "$rc" = 3 ] && grep -q 'member marker does not match the inspected run' <<<"$out" && [ ! -e "$T/member-state" ] && [ ! -e "$T/member-conf" ]; } \
+{ [ "$rc" = 1 ] && grep -q 'linked output directory' <<<"$out" && [ ! -e "$MK" ] \
+  && [ ! -e "$T/member-state" ] && [ ! -e "$T/member-conf" ]; } \
   && ok "an OUT link to another run cannot borrow the member marker" || no "linked member OUT: rc=$rc $out"
 setans '.review.scrub = "touch '"$MK"'; exit 1" | .review.trailer_policy = "reject"'
 R42=$(newrun membertrail); r0=$(refs_all)
@@ -1607,7 +1628,7 @@ out=$($DA review apply "$R54" 2>&1); rc=$?
 FLAG=$T/scrub-flag; rm -f "$FLAG"
 setans '.review.scrub = "echo ran >> '"$CNT"'; test ! -e '"$FLAG"'"'; : > "$CNT"
 R54L=$(newrun applyrecord); id54=${R54L##*/}
-jq -c --arg r "$(readlink -f "$R54L")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+unlife "$R54L"
 scmd=$(jq -c --arg r "$(readlink -f "$R54L")" 'select(.run == $r) | .answers.review.scrub' "$T/s/local-runs.jsonl")
 mkdir -p "$T/s/scrub_ok"
 { ( cd "$R54L/out/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$scmd" none '[]'; } \
@@ -1620,7 +1641,7 @@ rm -f "$FLAG"; $DA local clean "$R54L" --discard >/dev/null 2>&1 || rm -rf "$R54
 # and so does one written as 0.3.18 wrote it (version line qargi-scrub-record/2): that check hashed the live patches after its scrub, so its record may name a
 # series the scrub never passed; the first apply after the upgrade runs the scrub again (the record was taken, and the scrub skipped)
 : > "$CNT"; R54V=$(newrun applyrecord2); id54=${R54V##*/}
-jq -c --arg r "$(readlink -f "$R54V")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+unlife "$R54V"
 scmd=$(jq -c --arg r "$(readlink -f "$R54V")" 'select(.run == $r) | .answers.review.scrub' "$T/s/local-runs.jsonl")
 { printf 'qargi-scrub-record/2\n'; ( cd "$R54V/out/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$scmd" none '[]'; } \
   | sha256sum | cut -d' ' -f1 > "$T/s/scrub_ok/$id54"
@@ -1658,7 +1679,7 @@ out=$($DA review apply "$R58" 2>&1); rc=$?
 printf '%s\n' 'echo ran >> "$1"' '! grep -q poison internal/a.go docs/a.md || { echo poisoned; exit 1; }' 'sed -i "s/^+b\$/+poison/" "$(cat "$2")"/out/patches/0001-*.patch' > "$T/swapcheck.sh"
 setans '.review.scrub = "sh '"$T"'/swapcheck.sh '"$CNT"' '"$SWAP"'"'; : > "$CNT"
 R59=$(newrun checkswap); printf '%s\n' "$R59" > "$SWAP"
-jq -c --arg r "$(readlink -f "$R59")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+unlife "$R59"
 out=$($DA review check "$R59/out" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && grep -q '^+poison$' "$R59"/out/patches/0001-*.patch && [ -z "$(find "$T/s" -maxdepth 1 -name 'scrub-wt.*')" ]; } \
   || no "(setup) the check of $R59 passes and the scrub poisons the live patch after it: rc=$rc $out"

@@ -360,6 +360,21 @@ class Rendering(unittest.TestCase):
         text, _ = self.render([("ref", "x")])
         self.assertIn("  next: lead: fix x\n", text)
 
+    def test_feature_runs_open_gives_neutral_advice_to_lead_and_host(self):
+        cat = real()
+        entry = cat["codes"]["feature-runs-open"]
+        self.assertEqual(entry["fields"], {"verb": "verb", "count": "count", "runs": "name-list"})
+        pairs = [("verb", "feature finish"), ("count", "2"), ("runs", "report,work")]
+        text, rc = R.render(cat, "feature-runs-open", pairs)
+        self.assertEqual(rc, 1)
+        self.assertNotRegex(text, r"patches|verify|merge|discard|drop|close|clean|take .* in|review apply")
+        # No context field on this refusal. Both templates must give the rendered advice.
+        for who in ("lead", "host"):
+            advice = R.fill(entry["next"][who], entry["fields"], dict(pairs), entry["fields"])
+            self.assertIn("  next: " + advice + "\n", text)
+            self.assertIn("preserve", advice)
+            self.assertIn("inspect the private", advice)
+
     def test_an_absent_verb_reads_this_verb_and_an_absent_field_a_question_mark(self):
         text, _ = self.render([])
         self.assertIn("this verb moved ? at ?", text.split("\n")[1])
@@ -441,6 +456,364 @@ def contract(err):
 
 
 class TheShellHelpers(unittest.TestCase):
+    def release_helper(self, script, **env):
+        """Load only the PR helpers, without running a release command."""
+        with open(os.path.join(LIB, "release.sh")) as f:
+            source = f.read()
+        helpers = source[source.index("PR_TOOL="):source.index("pr_checks_print()")]
+        return sh('. "$QARGI_TOOL/lib/gitflow.sh"\n' + helpers + '''
+            set -eo pipefail
+            VER=1.0.0 HOTFIX='' BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            ''' + script, **env)
+
+    def test_hosted_ref_read_and_decoder_must_both_succeed(self):
+        script = '''
+            verb=push PR_STATE=nopr
+            pr_find() { :; }
+            ghq() {
+                [ "$1" = api ] || { echo "unexpected create" >&2; return 1; }
+                printf '%s' "$BODY"
+                return "$STATUS"
+            }
+            pr_after_push ""
+        '''
+        url = "https://api.github.com/repos/acme/demo/git/"
+        ref = "refs/heads/release/1.0.0"
+        valid = json.dumps(dict(ref=ref, url=url + ref,
+                                object=dict(type="commit", sha="a" * 40, url=url + "commits/" + "a" * 40)))
+        for status, body in [(0, "{"), (1, valid), (2, "{"), (124, ""), (141, valid), (255, "{")]:
+            with self.subTest(status=status):
+                rc, out, err = self.release_helper(script, BODY=body, STATUS=str(status))
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn("pushed release/1.0.0, but could not confirm", err)
+                self.assertIn("no pull request was created", err)
+                self.assertNotIn("unexpected create", err)
+                if status:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                     ("release-pr-identity", "release push", "phase=after-push"))
+
+    def test_after_push_waits_only_while_the_old_head_is_the_one_difference(self):
+        was, new = "b" * 40, "a" * 40
+
+        def rows(*heads, **fields):
+            return [dict(dict(number=7, url="https://github.com/acme/demo/pull/7", state="OPEN", baseRefName="master",
+                              headRefName="release/1.0.0", headRefOid=head, isCrossRepository=False,
+                              headRepository=dict(name="demo"), headRepositoryOwner=dict(login="acme")), **fields)
+                    for head in heads]
+
+        other = dict(number=8, url="https://github.com/acme/demo/pull/8")
+        cases = [
+            ("seen at once", [rows(new)], 0, 0),
+            ("seen late", [rows(was), rows(was), rows(new)], 0, 2),
+            ("never seen", [rows(was)] * 9, 1, 5),
+            ("a third head", [rows("c" * 40), rows(new)], 1, 0),
+            ("another number", [rows(was, **other), rows(new)], 1, 0),
+            ("another base", [rows(was, baseRefName="develop"), rows(new)], 1, 0),
+            ("another branch", [rows(was, headRefName="release/2.0.0"), rows(new)], 1, 0),
+            ("closed", [rows(was, state="CLOSED"), rows(new)], 1, 0),
+            ("two", [rows(was, new), rows(new)], 1, 0),
+            ("gone", [[], rows(new)], 1, 0),
+            ("retargeted late", [rows(was), rows(new, baseRefName="develop"), rows(new)], 1, 1),
+            ("replaced late", [rows(was), rows(new, **other), rows(new)], 1, 1),
+        ]
+        for name, answers, status, naps in cases:
+            with self.subTest(name):
+                rc, out, err = self.release_helper('''
+                    verb=push VER=1.0.0 HOTFIX='' CUT='' GH=true PR_STATE=found PR_TARGET="$PR_REPO $PR_BASE $BR" naps=0
+                    trap 'echo "naps=$naps"' EXIT
+                    pr_target() { :; }
+                    sleep() { naps=$((naps + 1)); }
+                    ghq() { sed -n "$((naps + 1))p" <<<"$ANSWERS"; }
+                    pr_after_push 7 "$WAS"
+                ''', ANSWERS="\n".join(map(json.dumps, answers)), WAS=was)
+                self.assertEqual((rc, out.splitlines()[-1]), (status, f"naps={naps}"), err)
+                if status:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-identity", "phase=after-push"))
+                    self.assertIn("pushed release/1.0.0, but", err)
+                    self.assertEqual("still reports" in err, name == "never seen")
+                    self.assertNotIn("updated PR", out)
+                else:
+                    self.assertIn("updated PR #7", out)
+
+    def test_hosted_ref_status_pairs(self):
+        # Exercise the pipeline with errexit enabled. A failed producer
+        # takes precedence, including SIGPIPE and simultaneous failures.
+        rc, out, err = self.release_helper('''
+            ghq() { return "$producer"; }
+            python3() { return "$decoder"; }
+            for producer in 0 1 2 124 127 141 255; do
+                for decoder in 0 1 2 127 141 255; do
+                    status_code=0
+                    pr_head_confirmed || status_code=$?
+                    case $producer:$decoder in
+                        0:0) want=0;;
+                        0:1) want=1;;
+                        *) want=2;;
+                    esac
+                    [ "$status_code" = "$want" ] || { echo "$producer:$decoder -> $status_code"; exit 1; }
+                done
+            done
+        ''')
+        self.assertEqual((rc, out, err), (0, "", ""))
+
+    def test_final_check_results_require_a_compatible_command_status(self):
+        script = '''
+            verb=finish IGNORE_CHECKS=''
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
+            ghq() { printf '%s' "$BODY"; return "$STATUS"; }
+            pr_confirm_finish
+        '''
+        for status, bucket, state in [
+                (0, "fail", "failing"), (1, "fail", "failing"), (1, "cancel", "failing"),
+                (0, "pending", "pending"), (8, "pending", "pending"), (8, "pass", "pending"),
+                (1, "pass", "unchecked"), (1, "pending", "unverified"), (8, "fail", "unverified"),
+                (124, "fail", "unverified"), (255, "pending", "unverified"), (127, "pass", "unverified")]:
+            with self.subTest(status=status, bucket=bucket):
+                body = json.dumps([dict(name="build", bucket=bucket)])
+                rc, out, err = self.release_helper(script, STATUS=str(status), BODY=body)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"checks are {state} at final confirmation: nothing was pushed", err)
+                if state in ("failing", "pending"):
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                     ("release-pr-checks", "release finish", f"phase=final checks={state}", 1))
+                else:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_ci_outage_override_is_scoped_and_the_next_read_starts_clean(self):
+        script = '''
+            verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1 PR_SCOPE=$SCOPE; }
+            ghq() { echo '[{"name":"build","bucket":"fail"}]'; return "$status"; }
+            status=124
+            pr_confirm_finish
+            [ "$IGNORED" = 1 ]
+            IGNORE_CHECKS='' status=1
+            pr_confirm_finish
+        '''
+        for scope in ("confirmed", "replacement"):
+            with self.subTest(scope=scope):
+                rc, out, err = self.release_helper(script, SCOPE=scope)
+                self.assertEqual(rc, 1, err)
+                obj = contract(err)
+                if scope == "confirmed":
+                    self.assertIn("unverified at final confirmation, ignored on your word: override", out)
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-checks", "phase=final checks=failing"))
+                else:
+                    self.assertEqual(out, "")
+                    self.assertEqual((obj["code"], obj["detail"]), ("release-pr-identity", "phase=final"))
+
+    def test_ci_api_and_decoder_errors_are_not_rejected_evidence(self):
+        # Every producer prints the same data even when it fails. A decoder
+        # may also fail after writing its full result.
+        script = r'''
+            verb=finish
+            pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
+            ghq() {
+                case $4 in
+                    checks) echo '[{"name":"build","bucket":"pass"}]'; return 0;;
+                    */actions/runs\?*) stage=runs;;
+                    */contents/*) stage=workflow;;
+                    */jobs\?*) stage=jobs;;
+                    *) return 99;;
+                esac
+                echo '{}'
+                if [ "$stage" = "$STAGE" ]; then return "$STATUS"; fi
+            }
+            python3() {
+                case $3 in
+                    github-run) echo "81 2 .github/workflows/build.yaml";;
+                    github-jobs) :;;
+                    checks) echo "candidate 1 0 0";;
+                    *) command python3 "$@"; return;;
+                esac
+                if [ "$3" = "$STAGE" ]; then return "$STATUS"; fi
+            }
+            pr_checks
+            [ "$PRC_STATE" = pass ] || pr_checks_refuse "$PHASE" "checks are $PRC_STATE"
+        '''
+        for stage in ("runs", "workflow", "jobs", "github-run", "github-jobs", "checks"):
+            for status in (0, 1, 127):
+                phase = {"runs": "plan", "workflow": "apply"}.get(stage, "resume")
+                with self.subTest(stage=stage, status=status):
+                    rc, out, err = self.release_helper(script, STAGE=stage, STATUS=str(status), PHASE=phase)
+                    if not status:
+                        self.assertEqual((rc, out, err), (0, "", ""))
+                        continue
+                    self.assertEqual((rc, out), (1, ""), err)
+                    self.assertIn("checks are unchecked" if stage == "checks" and status == 1 else "checks are unverified", err)
+                    if status == 1 and stage.startswith("github-"):
+                        obj = contract(err)
+                        self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                         ("release-pr-checks", "release finish", f"phase={phase} checks=unverified", 1))
+                    else:
+                        self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_final_ref_outage_is_distinct_from_a_missing_branch(self):
+        for state in ("unchecked", "none", "absent", "found"):
+            with self.subTest(state=state):
+                rc, out, err = self.release_helper('''
+                    verb=finish IGNORE_CHECKS=override
+                    if [ "$STATE" = none ]; then
+                        # Exercise remote_tip's failed origin configuration read.
+                        g() { [ "$*" = "remote get-url origin" ] || exit 70; return 128; }
+                    else
+                        remote_tip() { RSTATE=$STATE RTIP=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; }
+                    fi
+                    pr_checks() { echo "unexpected checks"; }
+                    pr_confirm_finish
+                ''', STATE=state)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn("cannot confirm release/1.0.0", err)
+                self.assertIn("nothing was pushed", err)
+                if state in ("unchecked", "none"):
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                     ("release-pr-identity", "release finish", "phase=final"))
+
+    def test_final_local_branch_must_be_the_exact_direct_ref(self):
+        repo = tempfile.mkdtemp(prefix="release-ref.")
+        self.addCleanup(shutil.rmtree, repo, True)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+        git("init", "-q", "-b", "source")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
+        head = git("rev-parse", "HEAD")
+        ref = "refs/heads/release/1.0.0"
+        # Revision lookup can fall back to this tag when the branch is missing.
+        git("update-ref", "refs/tags/" + ref, head)
+        script = '''
+            verb=finish IGNORE_CHECKS=override h=$HEAD_OID
+            remote_tip() { RSTATE=found RTIP=$h; }
+            pr_checks() { echo "checked"; PRC_STATE=pass; }
+            pr_confirm_finish
+        '''
+        for kind in ("missing", "direct", "symbolic"):
+            with self.subTest(kind=kind):
+                if kind == "direct":
+                    git("update-ref", ref, head)
+                elif kind == "symbolic":
+                    git("symbolic-ref", ref, "refs/heads/source")
+                rc, out, err = self.release_helper(script, REPO=repo, HEAD_OID=head)
+                if kind == "direct":
+                    self.assertEqual((rc, out, err), (0, "checked\n", ""))
+                    continue
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"], obj["detail"]),
+                                 ("release-pr-identity", "release finish", "phase=final"))
+
+    def test_final_local_read_must_succeed_even_with_an_override(self):
+        head = "a" * 40
+        ref = "refs/heads/release/1.0.0"
+        valid = f"{ref} {head} symref="
+        child = f"{ref}/child {head} symref="
+        for status, body in [
+                (0, valid), (0, ""), (0, f"{ref} {'b' * 40} symref="),
+                (0, child), (0, "refs/tags/" + valid), (0, valid + "\n" + child),
+                (1, ""), (1, valid), (128, ""), (128, valid), (128, valid[:30])]:
+            with self.subTest(status=status, body=body):
+                rc, out, err = self.release_helper('''
+                    verb=finish IGNORE_CHECKS=override
+                    remote_tip() { RSTATE=found RTIP=$h; }
+                    g() {
+                        [ "$1" = for-each-ref ] && [ "$3" = "refs/heads/$BR" ] || exit 70
+                        printf '%s' "$BODY"
+                        return "$STATUS"
+                    }
+                    pr_checks() { echo "checked"; PRC_STATE=pass; }
+                    pr_confirm_finish
+                ''', STATUS=str(status), BODY=body)
+                if status == 0 and body == valid:
+                    self.assertEqual((rc, out, err), (0, "checked\n", ""))
+                    continue
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(f"cannot confirm release/1.0.0 at {head} here and on origin: nothing was pushed", err)
+                if status:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+                else:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"], obj["exit"]),
+                                     ("release-pr-identity", "release finish", "phase=final", 1))
+
+    def test_final_lookup_outage_cannot_transfer_an_override(self):
+        rc, out, err = self.release_helper('''
+            verb=finish IGNORE_CHECKS=override PR_SCOPE=confirmed
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_checks() { PR_STATE=unchecked PR_WHY="lookup failed" PRC_STATE=invalid PR_SCOPE=unavailable; }
+            pr_confirm_finish
+        ''')
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("lookup failed", err)
+        self.assertIn("nothing was pushed", err)
+        self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_bulk_keeps_leading_and_later_records_separate(self):
+        script = """
+            source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            why=$(refuse clean-commits-uncovered clone=/fixture/clone count=1 2>&1)
+            later=$(refuse clean-apply-unmerged run=/fixture tip=123456789abc 2>&1)
+            bulk_kept /fixture "$why
+$later"
+        """
+        rc, out, err = sh(script)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([contract(line)["code"] for line in err.splitlines()],
+                         ["clean-commits-uncovered", "clean-apply-unmerged"])
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertRegex(out, r"^kept /fixture: refused .*never applied.*confirmed merge")
+        self.assertNotIn("qargi-refusal/1 ", out)
+
+    def test_interrupted_checkout_is_a_refusal_even_for_a_long_path(self):
+        with tempfile.TemporaryDirectory() as state:
+            for suffix in ("ABC123", "x" * 200):
+                path = os.path.join(state, "apply-wt.qargi.Abc123." + suffix)
+                os.mkdir(path)
+                rc, out, err = sh('apply_checkout_guard qargi.Abc123', QARGI_STATE=state, QARGI_VERB="local clean")
+                self.assertEqual((rc, out), (1, ""), err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"]), ("apply-checkout-remains", "local clean"))
+                self.assertNotIn(path, obj["detail"])
+                self.assertIn("interrupted checkout remains", err)
+                if suffix == "ABC123" and len(path) <= R.VALUE_MAX:
+                    self.assertEqual(obj["detail"], "path=" + R.digest(path))
+                    self.assertIn(path, err)
+                os.rmdir(path)
+
+    def test_commit_preservation_reports_counts_and_keeps_plain_resume_advice(self):
+        script = """
+            source <(sed -n '/^clean_commits() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            RUN=/fixture/run KEEP_PLAIN=1
+            python3() {
+                if [ "$2" = -c ]; then echo "$COUNTS"; else command python3 "$@"; fi
+            }
+            clean_commits "$RUN" ""
+        """
+        for counts, code in (("3 2", "clean-commits-uncovered"), ("", "clean-commits-unknown")):
+            rc, out, err = sh(script, COUNTS=counts)
+            self.assertEqual((rc, out), (1, ""), err)
+            obj = contract(err)
+            self.assertEqual(obj["code"], code)
+            self.assertNotIn("--discard", err)
+            self.assertEqual(obj["detail"], "clone=" + R.digest("/fixture/run/clone") + (" count=2" if counts else ""))
+            if counts:
+                self.assertIn("2 commit(s) on HEAD or other local branches outside the collected history", err)
+
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")
         self.assertEqual((rc, out), (1, ""))

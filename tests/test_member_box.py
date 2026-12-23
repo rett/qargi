@@ -8,7 +8,9 @@ import fcntl
 import json
 import secrets
 import shlex
+import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -31,6 +33,28 @@ class Box(fixtures.Scratch):
     def register(self, **changes):
         self.row.update(changes)
         self.registry.write_text(json.dumps(self.row) + "\n")
+
+    def require_box(self):
+        ok, why = member_sandbox.probe("per_call")
+        if not ok:
+            reason = "skip member sandbox: " + why
+            if REQUIRE or member_sandbox.gate.probe_namespaces()[0]:
+                self.fail(reason)
+            self.skipTest(reason)
+
+    def private_evidence(self):
+        """What prepare records of RUN and its TMP outside the run."""
+        self.state.chmod(0o700)
+        self.registry.chmod(0o600)
+        self.run_dir.chmod(0o700)
+        store = attempts.Store(self.run_dir)
+        self.registry.write_text("")  # prepare allocates before registration
+        tmp = store.make_tmp()
+        work = {"run": store._work_identity(str(self.run_dir)), "tmp": tmp}
+        Path(store.path).mkdir(mode=0o700, parents=True)
+        fixtures.put(Path(store.path, "work.json"), json.dumps(work)).chmod(0o600)
+        self.register(lifecycle=1)
+        return store, tmp
 
 
 class Dispatch(Box):
@@ -90,16 +114,7 @@ class Dispatch(Box):
     def test_prepared_tmp(self):
         # A real lifecycle row has private ownership evidence, even for RUN/tmp.
         self.isolate_allocation_locks()
-        self.state.chmod(0o700)
-        self.registry.chmod(0o600)
-        self.run_dir.chmod(0o700)
-        store = attempts.Store(self.run_dir)
-        self.registry.write_text("")  # prepare allocates before registration
-        tmp = store.make_tmp()
-        work = {"run": store._work_identity(str(self.run_dir)), "tmp": tmp}
-        Path(store.path).mkdir(mode=0o700, parents=True)
-        fixtures.put(Path(store.path, "work.json"), json.dumps(work)).chmod(0o600)
-        self.register(lifecycle=1)
+        _, tmp = self.private_evidence()
         self.refused("TMP the registry names")
         self.register(tmpdir=tmp["path"])
         self.refused("helper report", launched=True)
@@ -155,13 +170,7 @@ class Dispatch(Box):
 
 class Live(Box):
     def test_per_call(self):
-        ok, why = member_sandbox.probe("per_call")
-        if not ok:
-            reason = "skip member sandbox: " + why
-            if REQUIRE or member_sandbox.gate.probe_namespaces()[0]:
-                self.fail(reason)
-            self.skipTest(reason)
-
+        self.require_box()
         canary = fixtures.put(self.home / "private", secrets.token_hex())
         script = r'''
 set -eu
@@ -187,6 +196,155 @@ exit 37
         # The background child inherited the locked descriptor.
         with (self.out / "lock").open() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class Product(Box):
+    """The member's own verbs on its product, in the real box, where the lead's private record of the run is masked."""
+    SCAN = "secret-scan pass 1 commits, 0 allowed"
+    BINDING = "binding to the lead's record: not checked"
+    BASE = "a" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.require_box()
+        command, _ = self.installed_command()
+        shutil.copyfile(QARGI, command)
+        shutil.copytree(QARGI.parents[1] / "lib", self.tool / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        self.store, tmp = self.private_evidence()
+        self.record = Path(self.store.path, "state.json")
+        fixtures.put(self.record, "{}\n").chmod(0o600)
+        self.register(tmpdir=tmp["path"], base="main", slug="example")
+        fixtures.put(self.run_dir / "refs.before", "local refs/heads/main %s\n" % self.BASE)
+        self.role("read-only", "review")
+
+    def role(self, cls, ability):
+        self.register(**{"class": cls, "ability": ability})
+        fixtures.put(self.run_dir / "class", cls + "\n")
+        fixtures.put(self.run_dir / "ability", ability + "\n")
+
+    def report(self, line=SCAN, name="report.md"):
+        fixtures.put(self.out / name, "# Findings\nNone\n# Checked\n%s\nverdict: accept\n" % line)
+
+    def manifest(self, **changes):
+        fixtures.put(self.out / "manifest.json", json.dumps({"status": "DONE", "commits": []} | changes))
+
+    def dispatched(self, verdict=SCAN):
+        fixtures.put(self.run_dir / "dispatch.json", json.dumps({"outcome": "running", "secret_scan": verdict, "report_attempt": 1}))
+
+    def member(self, command, status=0):
+        result = self.call(("test ! -e \"$QARGI_STATE/attempts\" || exit 99\n" + command).encode())
+        text = (result.stdout + result.stderr).decode()
+        self.assertEqual(result.returncode, status, text)
+        self.assertNotIn("Traceback", text)
+        return text
+
+    def lead(self, *args, cwd=None):
+        """The lead's check of the same product, and the check program alone. Neither may pass without the private record."""
+        for command in ([QARGI, "review", "check"], [sys.executable, "-I", QARGI.parents[1] / "lib/review_check.py"]):
+            result = subprocess.run([*command, self.out, *args], cwd=cwd or self.root, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn(self.BINDING, result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL report secret scan: ", result.stdout)
+
+    def test_review_check_of_a_report(self):
+        self.report()
+        self.manifest()
+        for command in ('qargi review check "$OUT" --lead', "qargi review check ../out"):
+            text = self.member(command)
+            self.assertIn("OK report-only run", text)
+            self.assertIn(self.BINDING, text)
+        # The scan qargi recorded for this run is in the box. The report must quote it.
+        self.dispatched()
+        self.member('qargi review check "$OUT"')
+        self.report("SECRET_SCAN=" + self.SCAN)
+        self.assertIn(self.BINDING, self.member('qargi review check "$OUT"'))
+        for line in ("nothing", "SECRET_SCAN=secret-scan pass 2 commits, 0 allowed"):
+            self.report(line)
+            self.assertIn("quote the SECRET_SCAN= line", self.member('qargi review check "$OUT"', 1))
+        self.report("SECRET_SCAN=" + self.SCAN)
+        self.dispatched("secret-scan fail 1 commits, 0 allowed, 1 not allowed")
+        self.assertIn("did not pass", self.member('qargi review check "$OUT"', 1))
+
+    def test_review_check_without_commits(self):
+        self.role("write", "build")
+        self.manifest(status="BLOCKED", blocked_reason="example")
+        text = self.member('qargi review check "$OUT"')
+        self.assertIn("OK no commits (status BLOCKED)", text)
+        self.assertIn(self.BINDING, text)
+        self.manifest(gates=[{"name": "secret-scan", "result": "pass", "exit_code": 0, "verdict_line": self.SCAN}])
+        text = self.member('qargi review check "$OUT" --allow-empty')
+        self.assertIn("OK no commits (status DONE)", text)
+        self.assertIn(self.BINDING, text)
+
+    def test_local_report(self):
+        published, manifest = self.out / "report.md", self.out / "manifest.json"
+        refs = self.run_dir / "refs.before"
+        local = refs.read_text()
+        self.report(name="draft.txt")
+        command = 'qargi local report "$RUN_DIR" --from draft.txt'
+        for text in (local, "remote %s refs/heads/main\n" % self.BASE):
+            with self.subTest(refs=text.split()[0]):
+                refs.write_text(text)
+                self.member(command)
+                self.assertEqual(published.read_text(), (self.out / "draft.txt").read_text())
+                self.assertEqual(json.loads(manifest.read_text())["base"], {"branch": "main", "sha": self.BASE})
+                self.assertIn(self.BINDING, self.member('qargi review check "$OUT" --lead'))
+                published.unlink()
+                manifest.unlink()
+        # A new manifest needs the base. One the member wrote is kept, whatever the run says of its base.
+        refs.write_text("local refs/heads/other %s\n" % self.BASE)
+        self.assertIn("nothing was written", self.member(command, 1))
+        self.assertEqual([p.name for p in self.out.iterdir()], ["draft.txt"])
+        self.manifest(task="mine")
+        self.assertIn("kept", self.member(command))
+        self.assertEqual(json.loads(manifest.read_text())["task"], "mine")
+        self.assertTrue(published.exists())
+        # The lead's call still takes the base from the private record alone, with or without a manifest.
+        refs.write_text(local)
+        published.unlink()
+        for step in (lambda: None, manifest.unlink):
+            step()
+            before = sorted(p.name for p in self.out.iterdir())
+            for cwd in (self.root, self.clone):
+                result = subprocess.run([QARGI, "local", "report", self.run_dir, "--from", "draft.txt"], cwd=cwd, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertEqual(sorted(p.name for p in self.out.iterdir()), before)
+
+    def test_a_saved_copy_is_the_leads(self):
+        self.report()
+        self.manifest()
+        saved = self.state / "runs" / self.run_dir.name
+        shutil.copytree(self.out, saved / "out")
+        os.environ["QARGI_MEMBER_RUN"] = str(saved)
+        result = subprocess.run([QARGI, "review", "check", saved / "out"], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("a saved copy is the lead's to check", result.stdout)
+
+    def test_the_lead_needs_the_private_record(self):
+        def absent():
+            self.record.unlink()
+
+        def unreadable():
+            fixtures.put(self.record, "{}\n").chmod(0)
+
+        def malformed():
+            self.record.chmod(0o600)
+
+        for cls, ability in (("read-only", "review"), ("write", "build")):
+            self.role(cls, ability)
+            self.manifest(status="BLOCKED", blocked_reason="example")
+            if cls == "read-only":
+                self.report()
+            else:
+                (self.out / "report.md").unlink()
+            for damage in (absent, unreadable, malformed):
+                with self.subTest(cls=cls, damage=damage.__name__):
+                    damage()
+                    self.lead("--lead")
+                    # Standing in the run is not the member state: only the mark of a started member is.
+                    self.lead("--lead", cwd=self.clone)
+            self.member('qargi review check "$OUT"')
 
 
 if __name__ == "__main__":

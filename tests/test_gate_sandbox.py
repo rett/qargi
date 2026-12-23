@@ -22,6 +22,17 @@ FIX_SHA = "569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3"
 SYS_PATH = "/usr/bin:/bin"
 # hermetic: allow tmp,lock (the expose roots of rev 3 D1: profile text the parser judges; the live tests write under them only in a directory they make)
 RUN, VAR_RUN, TMP = "/run", "/var/run", "/tmp"
+# How the helper reads a wait status, for a test that replaces its os module.
+WAIT_STATUS = {n: getattr(os, n) for n in ("WIFEXITED", "WEXITSTATUS", "WIFSTOPPED", "WSTOPSIG", "WTERMSIG")}
+# Shell text for a live sandbox, also of tests/test_member_sandbox.py. ENDED_ORPHAN exits 9 when an orphan that ended stays there while the
+# call runs. MANY_ORPHANS does so for 200 of them, then starts 100 that end around the time the script does.
+ENDED_ORPHAN = """pid=$( (sleep 0.2 >/dev/null 2>&1 & echo $!) )
+n=0; while test -e "/proc/$pid"; do n=$((n + 1)); test $n -lt 100 || exit 9; sleep 0.05; done
+"""
+MANY_ORPHANS = """for i in $(seq 200); do (true &); done
+n=0; while grep -qs ') Z ' /proc/[0-9]*/stat; do n=$((n + 1)); test $n -lt 100 || exit 9; sleep 0.05; done
+for i in $(seq 100); do (sleep 0.0$((i % 10)) >/dev/null 2>&1 &); done
+"""
 
 
 def prof(binds=(), passed=(), sets=(), pid="p", network="loopback", unshare=("ipc", "net", "pid"), expose=None):
@@ -520,7 +531,8 @@ class EngineModes(unittest.TestCase):
         source = G.helper_command("python3", expect=exp)[-1]
         compile(source, "<helper>", "exec")
         checks = source[source.index("host_net ="):source.index("left = []")]
-        fake = mock.Mock(ST_RDONLY=1)
+        fake = mock.Mock(ST_RDONLY=1, **WAIT_STATUS)
+        fake.wait.return_value = (42, 0)
         fake.statvfs.return_value.f_flag = 1
         fake.readlink.side_effect = lambda path: exp["ns"]["net"] if path.endswith("/net") else "private"
         spec = {"expect": dict(exp, tmpfs=[]), "argv": ["cmd"], "env": {}, "cwd": "/"}
@@ -530,7 +542,7 @@ class EngineModes(unittest.TestCase):
 
         scope = dict(os=fake, exp=spec["expect"], spec=spec, open=mock.mock_open(), say=mock.Mock(), refuse=refuse)
         with mock.patch.object(subprocess, "Popen") as start:
-            start.return_value.wait.return_value = 0
+            start.return_value.pid = 42
             exec(checks, scope)
             fake.fork.assert_not_called()
             start.assert_called_once_with(["cmd"], env={}, stdin=None, close_fds=True)
@@ -544,14 +556,25 @@ class EngineModes(unittest.TestCase):
             spec["expect"]["net"] = "host"
             del spec["expect"]["userns"]
             fake.waitpid.return_value = (42, 256)
-            fake.WIFEXITED.return_value = True
-            fake.WEXITSTATUS.return_value = 1
             with self.assertRaisesRegex(G.Refused, "nested user namespace"):
                 exec(checks, scope)
             fake.readlink.side_effect = lambda path: "private"
             with self.assertRaisesRegex(G.Refused, "net namespace is not the host's"):
                 exec(checks, scope)
             start.assert_not_called()
+
+    def test_the_status_is_the_main_process_s_whatever_orphan_ends_first(self):
+        source = G.helper_command("python3")[-1]
+        run = source[source.index("code = 0\nif spec"):source.index("left = []")]
+        for status, code in ((0, 0), (7 << 8, 7), (signal.SIGKILL, 137), (signal.SIGTERM, 143),
+                             (signal.SIGUSR1 << 8 | 0x7f, 138)):   # the last: stopped under a trace
+            fake = mock.Mock(**WAIT_STATUS)
+            fake.wait.side_effect = [(50, signal.SIGSEGV), (51, 3 << 8), (52, 0), (42, int(status))]
+            scope = {"os": fake, "spec": {"argv": ["cmd"], "env": {}}}
+            with self.subTest(code=code), mock.patch.object(subprocess, "Popen") as start:
+                start.return_value.pid = 42
+                exec(run, scope)
+                self.assertEqual((scope["code"], fake.wait.call_count), (code, 4))
 
 
 class ViewArgv(unittest.TestCase):
@@ -831,6 +854,23 @@ class Live(StepBase):
         r = self.step("sleep 4204.5 </dev/null >/dev/null 2>&1 & exit 5")
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("exit", 5, True))
         self.assertFalse(alive("sleep 4204.5"))
+
+    def test_an_orphan_that_ended_is_gone_while_the_step_runs(self):
+        self.assertEqual(self.step(ENDED_ORPHAN), {"reason": None, "exit": 0, "left": False, "detail": ""})
+        r = self.step(ENDED_ORPHAN + "(sleep 4205.5 </dev/null >/dev/null 2>&1 &)")                # one that still runs is left behind as before
+        self.assertEqual((r["reason"], r["exit"], r["left"]), ("left-processes", 0, True))
+        self.assertFalse(alive("sleep 4205.5"))
+
+    def test_a_traced_main_process_that_a_signal_stops_is_a_failure_with_that_signal(self):
+        r = self.step("exec python3 -c 'import ctypes, os; ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
+        self.assertEqual(r["exit"], 138)
+        self.assertNotEqual(r["reason"], "error")
+
+    def test_many_orphans_do_not_change_the_status(self):
+        for end, code in (("exit 7", 7), ("kill -KILL $$", 137), ("kill -TERM $$", 143)):
+            with self.subTest(end=end):
+                r = self.step(MANY_ORPHANS + end)
+                self.assertEqual((r["reason"], r["exit"]), ("exit", code))
 
     def test_loopback_is_up_and_a_host_listener_is_unreachable(self):                             # Z13, Z14
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

@@ -110,6 +110,9 @@ out=$(QARGI_TOOL=$PWD bash "$T/regtest.sh" "$RT/s" 2>&1)
   && grep -q '^/x/qargi.BBBBBB tmpdir /t/d e$' <<<"$out" && grep -q '^answers of B \[\]$' <<<"$out"; } \
   && ok "reg_get answers from one read of the registry as jq does for each field (a later line replaces an earlier, a bad line and a non-string are passed over, a value with a space is whole)" || no "registry: $out"
 
+# A later run reused agent/x. Its merged tip cannot vouch for LU1.
+jq -nc --arg repo "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)" --arg tip "$sha_m" \
+  '{repo:$repo,ref:"refs/heads/agent/x",verb:"review:apply",new:$tip}' >> "$S/ref-journal.jsonl"
 # --- clean --applied: the refs of the repository are asked once, a legacy run kept for its refs gets one line, the rest is as it was
 : > "$T/log/git"
 out=$(PATH="$T/shim:$PATH" $DA local clean --applied --scratch "$SCR" 2>&1); rca=$?
@@ -123,7 +126,7 @@ nls=$(grep -c 'ls-remote' "$T/log/git" || true)
 one() { grep -c "^kept $1:" <<<"$out"; }
 { [ -d "$LM1" ] && [ "$(one "$LM1")" = 1 ] && grep -q "^kept $LM1: legacy run, refs changed or could not be compared since it was prepared; its work is merged: after its out/ is archived, qargi local clean $LM1 --discard\$" <<<"$out"; } \
   && ok "a legacy run kept for its refs gets one line: what is the matter, and the one command to run (clean RUN --discard once the out/ is archived)" || no "legacy reason: $out"
-{ [ "$(one "$LU1")" = 1 ] && grep -q "^kept $LU1: legacy run, refs changed or could not be compared, and its work is not merged: qargi feature merge NAME agent/x, then archive its out/ and qargi local clean $LU1 --discard\$" <<<"$out"; } \
+{ [ "$(one "$LU1")" = 1 ] && grep -q "^kept $LU1: legacy run, refs changed or could not be compared; merge of applied tip $sha_u is unconfirmed. Preserve it and inspect that commit\$" <<<"$out"; } \
   && ok "one that is not merged says that first" || no "unmerged legacy reason: $out"
 { [ "$(one "$LO1")" = 1 ] && grep -q "^kept $LO1: its work is not recorded applied\$" <<<"$out"; } && ok "a run never applied is kept as it was (open work)" || no "open run: $out"
 { grep -q "^kept $LK1: " <<<"$out" && ! grep -q "^kept $LK1: legacy run, refs changed" <<<"$out" && grep -q "private lifecycle evidence exists for an unmarked run" <<<"$out" && [ -d "$LK1" ]; } \
@@ -146,6 +149,7 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); rcp=$?; tok=$(s
 { [ $rcp = 0 ] && [ -n "$tok" ] && grep -q "^  $LM1  [0-9]* bytes\$" <<<"$out" && grep -q "^  $LM2  [0-9]* bytes\$" <<<"$out" && ! grep -q "^  $LU1 " <<<"$out" && ! grep -q "^  $LO1 " <<<"$out" \
   && ! grep -q "^  $LX1 " <<<"$out" && ! grep -q "$LV1" <<<"$out" && ! grep -q "$LK1" <<<"$out" && grep -q 'not in the plan: 1 applied and not merged' <<<"$out" && grep -q 'not in the plan: 1 with a runner or a member alive' <<<"$out" \
   && grep -q 'not in the plan: 1 with a lifecycle or private lifecycle evidence' <<<"$out" \
+  && grep -q 'its worktree is clean and its commits can be inspected. The archive excludes the clone' <<<"$out" \
   && grep -q "archive its out/ .* to $S/runs-archive/NAME.tar.gz, read the archive back and check its size and its list of files, and only then remove the run" <<<"$out"; } \
   && ok "the plan names the applied and merged legacy runs with their sizes and says what is done to each; the unmerged, the open and the one with a member alive are not in it" || no "plan (rc=$rcp): $out"
 { [ "$before" = "$(find "$SCR" "$S" -type f -printf '%p %T@ %s\n' | grep -v '/plans/' | sort | sha256sum)" ] && [ ! -e "$S/runs-archive/$(basename "$LM1").tar.gz" ]; } \
@@ -183,6 +187,16 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok2" --appro
 tok=$tok4
 # an archive that is there already and is not this run's is never replaced: that run is kept, the other goes
 mkdir -p "$S/runs-archive"; chmod 700 "$S/runs-archive"; echo garbage > "$S/runs-archive/$(basename "$LM2").tar.gz"
+# Stop the refs-only child before a verdict. The retry below must still
+# see the same files, reuse the archive and handle the real difference.
+printf '%s\n' 'if [ "${QARGI_VERIFY_REFS_ONLY:-}" = 1 ] && [ "${1:-}" = verify ]; then exit 143; fi' > "$T/interrupt.sh"
+archive=$S/runs-archive/${LM1##*/}.tar.gz
+out=$(BASH_ENV="$T/interrupt.sh" $DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "the owner said archive and remove them" 2>"$T/archive.err"); rcs=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"archive-refs-incomplete","exit":1,' "$T/archive.err"; } \
+  && ok "legacy cleanup keeps the refusal record on stderr" || no "archive refusal: $out $(cat "$T/archive.err")"
+{ [ "$rcs" = 1 ] && grep -q 'ref observation did not complete (exit 143)' <<<"$out" && [ -d "$LM1/clone" ] && [ -f "$archive" ] \
+  && [ -d "$S/runs/${LM1##*/}" ] && jq -e --arg r "$LM1" 'select(.run == $r and (.cleaned | not))' "$S/local-runs.jsonl" >/dev/null; } \
+  && ok "interrupted observation preserves the archived run, registry and saved product" || no "interruption: $out"
 out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "the owner said archive and remove them" 2>&1); rcs=$?
 { [ $rcs = 1 ] && [ ! -e "$LM1" ] && [ -d "$LM2" ] && grep -q "^kept $LM2: not archived, so not removed: qargi: an archive .* is there already and .*it is kept" <<<"$out" && grep -q '^removed 1 legacy run(s), kept 1$' <<<"$out"; } \
   && ok "an archive of the same name that does not match is never replaced: that run is kept, with its reason, and the other one is archived and removed (exit 1)" || no "apply (rc=$rcs): $out"
@@ -283,7 +297,7 @@ cp "$T/journal.keep" "$S/ref-journal.jsonl"; [ -s "$T/journal.keep" ] || rm -f "
 LC1=$(newrun lc1); $DA local close "$LC1" --applied-by-am >/dev/null 2>&1 || no "setup: local close of the run"
 legacy "$LC1"; stale "$LC1"
 out=$($DA local clean --applied --scratch "$SCR" 2>&1)
-{ grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed" <<<"$out" && grep -q 'clean --applied --legacy does not plan it' <<<"$out" && [ -d "$LC1" ]; } \
+{ grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed.*clean --applied --legacy does not plan it.*qargi local clean $LC1 --discard\$" <<<"$out" && [ -d "$LC1" ]; } \
   && ok "a run closed by hand and kept for its refs says so, and names the clean RUN --discard that works (the bulk form does not plan it)" || no "closed run line: $(grep "$LC1" <<<"$out")"
 
 # --- one question to the origin for all the runs of one call, never kept for another: clean --applied and verify --mine over two runs each, a git that counts ls-remote
@@ -292,13 +306,16 @@ SCR2=$T/scr2; mkdir -p "$SCR2"
 W1=$(newrun w1 "$SCR2"); W2=$(newrun w2 "$SCR2")
 { [ -n "$W1" ] && [ -n "$W2" ]; } || { no "setup: two runs for the snapshot count"; exit 1; }
 applied "$W1"; applied "$W2"
+: > "$T/log/python3"
 : > "$T/log/git"
 out=$(PATH="$T/shim:$PATH" $DA local clean --applied --scratch "$SCR2" --timings 2>&1); rcw=$?
 nls=$(grep -c 'ls-remote' "$T/log/git" || true)
 { [ $rcw = 0 ] && [ ! -e "$W1" ] && [ ! -e "$W2" ] && [ "$nls" = 1 ]; } \
   && ok "clean --applied over two runs asks the origin once (ls-remote ran $nls time)" || no "clean --applied, two runs (rc=$rcw, ls-remote $nls times): $out"
 { [ "$(grep -c '^timings:' <<<"$out")" = 1 ] && grep -qE "^timings: runs=2 registry=$PH merged=$PH checks=$PH removal=$PH prune=$PH\$" <<<"$out" \
-  && grep -qE "^checks=$PH removal=$PH prune=$PH\$" <<<"$(jq -r --arg r "$W1" 'select(.run == $r) | .clean_timings // ""' "$S/local-runs.jsonl")"; } \
+  && [ "$(grep -c '^-I .*/merged[.]py ' "$T/log/python3")" = 2 ] && ! grep -q ' merged=0[.]000s' <<<"$out" \
+  && grep -qE "^checks=$PH removal=$PH prune=$PH\$" <<<"$(jq -r --arg r "$W1" 'select(.run == $r) | .clean_timings // ""' "$S/local-runs.jsonl")" \
+  && grep -qE "^checks=$PH removal=$PH prune=$PH\$" <<<"$(jq -r --arg r "$W2" 'select(.run == $r) | .clean_timings // ""' "$S/local-runs.jsonl")"; } \
   && ok "--timings: one timings: line for the whole call (the phases of both runs added up, runs=2), and each run's registry line keeps its own" || no "timings of clean --applied: $out"
 git -C "$REPO" branch -f feature/alpha main >/dev/null 2>&1
 LAB=lead-x:coord:alpha:1

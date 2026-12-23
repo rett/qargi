@@ -18,11 +18,7 @@ REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
 # stage VERB ARGS: the plan, then the apply with its token; prints the apply's output
 stage() { local p t; p=$($REL "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL "$@" --plan "$t" --approved go 2>&1; }
-cat > "$T/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr create"*) echo https://github.com/acme/snap/pull/1;; *"pr checks"*) printf 'suite\tpass\t1m\turl\n';; *"release view"*) echo "release not found" >&2; exit 1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 
 # the project: develop has real history (a feature merged with --no-ff among plain commits), master is one parentless snapshot of an older tree

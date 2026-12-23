@@ -9,6 +9,7 @@ Run: python3 tests/test_ci.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import ast, glob, math, os, re, shutil, subprocess, tempfile, unittest
 import unittest.mock
+from functools import cache
 
 try:
     import yaml
@@ -51,6 +52,17 @@ def shard_totals(*extra):
     """The planned seconds of each of the five shards, as the runner prints its plan."""
     head, _ = plan("--shard", "1/%d" % SHARDS, *extra)
     return [int(x) for x in re.findall(r"=(\d+)s\(", head)]
+
+
+@cache
+def suite_plans():
+    """Share the unweighted plan and CI shard commands between the timeout and coverage checks."""
+    _, whole = plan()
+    shards = []
+    for i in range(1, SHARDS + 1):
+        _, steps = plan("--shard", "%d/%d" % (i, SHARDS), "--durations", "tests/durations.txt")
+        shards.append([command for _, command in steps])
+    return whole, shards
 
 
 def text(path):
@@ -158,8 +170,150 @@ class Workflow(unittest.TestCase):
         self.assertEqual(sorted(self.on), ["pull_request", "push", "workflow_dispatch"])
         self.assertEqual(self.on["push"]["branches"], ["develop"])
         self.assertIn("labeled", self.on["pull_request"]["types"])
+        self.assertIn("edited", self.on["pull_request"]["types"])
         self.assertNotIn("schedule", self.on)
         self.assertNotRegex(text(WF), r"(?m)^\s*(schedule:|- cron:)")    # no trigger by the clock, however the comments word it
+
+    def test_release_evidence_names_the_event_and_every_required_job(self):
+        import json
+        self.assertEqual(self.doc["run-name"], "${{ github.event_name == 'pull_request' && "
+                         "format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, "
+                         "github.event.pull_request.head.sha) || github.ref_name }}")
+        declaration, = re.findall(r"^# qargi-release-checks: (.+)$", text(WF), re.M)
+        suite = self.doc["jobs"]["suite"]
+        names = [suite["name"].replace("${{ matrix.shard }}", str(i)) for i in suite["strategy"]["matrix"]["shard"]]
+        self.assertEqual(json.loads(declaration), names + [self.doc["jobs"]["result"]["name"]])
+
+    def test_release_ref_requires_one_exact_hosted_commit(self):
+        import json
+        repo, branch, head = "github.com/acme/sample", "hotfix/1.0.1", "d" * 40
+        api = "https://api.github.com/repos/Acme/Sample/git/"
+        ref = "refs/heads/" + branch
+        valid = json.dumps(dict(ref=ref, url=api + ref,
+                                object=dict(type="commit", sha=head, url=api + "commits/" + head)))
+        cmd = ["python3", "-I", os.path.join(ROOT, "lib", "release_pr.py"), "github-ref", repo, branch, head]
+        for response in (valid, "", "{", "{}", "[" + valid + "]", valid + valid,
+                         '{"ref":"other",' + valid[1:], '{"extra":NaN,' + valid[1:],
+                         valid.replace('"sha":', '"sha":null,"sha":'),
+                         valid.replace("Acme", "Other", 1), valid.replace("commits/", "trees/"),
+                         valid.replace(branch, branch.upper(), 1), valid.replace('"commit"', '"tag"'),
+                         valid.replace(head, "e" * 40), valid.replace("github.com", "example.net")):
+            with self.subTest(response=response):
+                result = subprocess.run(cmd, input=response, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0 if response == valid else 1, result.stderr)
+
+    def test_release_evidence_rejects_duplicate_fields_and_non_json_constants(self):
+        import base64
+        import json
+        repo, branch, head = "github.com/acme/sample", "release/1.0.0", "d" * 40
+        path = os.path.relpath(WF, ROOT)
+        pr = [dict(number=1, url=f"https://{repo}/pull/1", state="OPEN", baseRefName="master",
+                   headRefName=branch, headRefOid=head, isCrossRepository=False,
+                   headRepository=dict(name="sample"), headRepositoryOwner=dict(login="acme"))]
+        origin = dict(id=3, full_name="acme/sample")
+        run = dict(id=9, run_attempt=1, run_number=2, workflow_id=4, path=path, event="pull_request",
+                   display_title=f"qargi release PR 1 into master at {head}", repository=origin,
+                   head_repository=origin, head_sha=head, head_branch=branch, status="completed", conclusion="success",
+                   pull_requests=[dict(number=1, head=dict(ref=branch, sha=head, repo=origin),
+                                       base=dict(ref="master", repo=origin))])
+        link = f"https://{repo}/actions/runs/9/job/2"
+        checks = [dict(name="build", link=link, bucket="pass")]
+        job = dict(id=2, run_id=9, run_attempt=1, head_sha=head, name="build", html_url=link,
+                   status="completed", conclusion="success")
+        contents = 'run-name: ' + self.doc["run-name"] + '\n# qargi-release-checks: ["build"]'
+        source = dict(type="file", path=path, encoding="base64", content=base64.b64encode(contents.encode()).decode())
+
+        # Exercise the same three inputs as github_run_proven, including the second read of checks.
+        def probe(args, documents, keys):
+            responses = list(map(json.dumps, documents))
+            cmd = ["bash", "-c", 'exec python3 -I "${@:3}" 3<<<"$1" 4<<<"$2"', "_"]
+
+            def invoke(data, workflow="", rows=""):
+                return subprocess.run([*cmd, workflow, rows, os.path.join(ROOT, "lib", "release_pr.py"), *args],
+                                      input=data, text=True, capture_output=True)
+
+            valid = invoke(*responses)
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            for i, key in enumerate(keys):
+                field = json.dumps(key) + ":"
+                for extra in (field + '"wrong",', '"extra":NaN,', '"extra":Infinity,', '"extra":-Infinity,'):
+                    with self.subTest(operation=args[0], field=key, extra=extra):
+                        bad = responses.copy()
+                        bad[i] = bad[i].replace(field, extra + field, 1)
+                        result = invoke(*bad)
+                        self.assertEqual(result.returncode, 1, result.stdout)
+                        self.assertIn(result.stdout.strip(), ("duplicate response field", "invalid JSON constant"))
+
+        probe(["identify", repo, "master", branch, head], [pr], ["baseRefName"])
+        probe(["checks", "0"], [checks], ["bucket"])
+        probe(["github-run", repo, "master", branch, head, "1"],
+              [dict(total_count=1, workflow_runs=[run])], ["conclusion"])
+        probe(["github-jobs", path, repo, head, "9", "1"],
+              [dict(total_count=1, jobs=[job]), source, checks], ["conclusion", "path", "bucket"])
+
+    def test_release_decoder_requires_the_shards_and_result_in_one_attempt(self):
+        import base64
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_pr", os.path.join(ROOT, "lib", "release_pr.py"))
+        decoder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(decoder)
+        path = os.path.relpath(WF, ROOT)
+        source = dict(type="file", path=path, encoding="base64", content=base64.encodebytes(text(WF).encode()).decode())
+        names = [f"shard {i} of 5" for i in range(1, 6)] + ["result"]
+        repo, head = "github.com/acme/sample", "d" * 40
+        jobs = [dict(name=n, id=i, run_id=9, run_attempt=1, head_sha=head, status="completed", conclusion="success",
+                     html_url=f"https://{repo}/actions/runs/9/job/{i}")
+                for i, n in enumerate(names, 1)]
+        rows = [dict(name=n, link=f"https://{repo}/actions/runs/9/job/{i}", bucket="pass") for i, n in enumerate(names, 1)]
+
+        def verify(entries, count=None, checks=rows, workflow=source):
+            doc = dict(jobs=entries, total_count=len(entries) if count is None else count)
+            decoder.github_jobs(doc, workflow, checks, path, repo, head, "9", "1")
+
+        verify(jobs)
+        for malformed, message in (('[NaN]', "invalid JSON constant"), ('build', "is not a JSON list"), ('[{"a":1,"a":2}]', "duplicate response field")):
+            contents = re.sub(r"(?m)^# qargi-release-checks: .*", "# qargi-release-checks: " + malformed, text(WF))
+            with self.subTest(declaration=malformed), self.assertRaisesRegex(ValueError, message):
+                verify(jobs, workflow=dict(source, content=base64.b64encode(contents.encode()).decode()))
+        for i, name in enumerate(names):
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                verify(jobs[:i] + jobs[i+1:])
+        with self.assertRaises(ValueError):
+            verify(jobs + jobs[:1])
+        with self.assertRaises(ValueError):
+            verify(jobs, len(jobs) + 1)
+        for expression in ("github.event.number", "github.base_ref", "github.event.pull_request.head.sha"):
+            contents = text(WF).replace(expression, "'constant'")
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                verify(jobs, workflow=dict(source, content=base64.b64encode(contents.encode()).decode()))
+        link = rows[0]["link"]
+        verify(jobs, checks=[dict(rows[0], link=link.replace("acme", "Acme")), *rows[1:]])
+        for bad in (None, "", link + "?pr=2", link.replace("/runs/", "/RUNS/"), link.replace("acme", "other")):
+            with self.subTest(link=bad), self.assertRaises(ValueError):
+                verify(jobs, checks=[dict(rows[0], link=bad), *rows[1:]])
+        with self.assertRaises(ValueError):
+            verify([jobs[0], dict(jobs[0], name=names[1]), *jobs[2:]],
+                   checks=[rows[0], dict(rows[0], name=names[1]), *rows[2:]])
+
+    def test_release_policy_requires_independent_event_and_association(self):
+        import sys
+        with unittest.mock.patch.object(sys, "path", [os.path.join(ROOT, "lib"), *sys.path]):
+            from release_evidence import Job, Scope, require_run, require_success
+
+        expected = Scope("example.net/team/tool", "stable", "fix", "a" * 40, 12)
+        require_run(expected, expected, expected, True)
+        for key, value in dict(repository="other", base="next", branch="topic", head="b" * 40, number=1).items():
+            other = expected._replace(**{key: value})
+            for event, association in ((other, expected), (expected, other)):
+                with self.subTest(field=key, event=event), self.assertRaises(ValueError):
+                    require_run(expected, event, association, True)
+        with self.assertRaises(ValueError):
+            require_run(expected, expected, expected, False)
+        job = Job("package", "opaque-id", True)
+        require_success(["package"], [job], [job])
+        for checks in ([], [job, job], [job._replace(identity="")], [job._replace(passed=False)]):
+            with self.subTest(checks=checks), self.assertRaises(ValueError):
+                require_success(["package"], [job], checks)
 
     def test_concurrency(self):
         c = self.doc["concurrency"]
@@ -527,6 +681,14 @@ class Workflow(unittest.TestCase):
         self.assertGreaterEqual(self.doc["jobs"]["member-sandbox"]["timeout-minutes"], need_sandbox,
                                 "the member sandbox asks for %d min" % need_sandbox)
 
+    def test_suite_timeout_covers_the_budgets_of_the_duration_selected_shards(self):
+        whole, shards = suite_plans()
+        budgets = {command: budget for budget, command in whole}
+        totals = [sum(budgets[command] for command in shard) for shard in shards]
+        seconds = SLOW * max(totals) + SETUP
+        self.assertGreaterEqual(self.doc["jobs"]["suite"]["timeout-minutes"], math.ceil(seconds / 60),
+                                "suite: shard budgets %s s require %g s (%.2f min)" % (totals, seconds, seconds / 60))
+
 
 class Pins(unittest.TestCase):
     def test_every_action_is_pinned_to_a_full_commit_sha_with_a_version_comment(self):
@@ -677,6 +839,25 @@ class Manifest(unittest.TestCase):
                     _, steps = plan("--tier", "fast", "--changed-files", "changed.txt", root=scratch)
                     self.assertFalse(expected.difference(c for _, c in steps))
 
+    def test_a_change_of_the_member_sandbox_selects_every_attempt_group(self):
+        """lib/attempts.py asks the sandbox for the allocation of a TMP, and the tests take a lock fixture from the sandbox's. Most groups are full tier."""
+        rows = [row for row in text(os.path.join(ROOT, "tests/suite.txt")).splitlines()
+                if row.count("|") >= 4 and row.split("|")[4].strip().startswith("python3 tests/test_attempts.py ")]
+        commands = {row.split("|")[4].strip() for row in rows}
+        self.assertEqual(len(commands), 5)
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, "tests"))
+            for name in ("tests/run.sh", "tests/test_attempts.py"):
+                shutil.copyfile(os.path.join(ROOT, name), os.path.join(scratch, name))
+            with open(os.path.join(scratch, "tests/suite.txt"), "w") as stream:
+                stream.write("".join("full |" + row.split("|", 1)[1] + "\n" for row in rows))
+            for path in ("lib/member_sandbox.py", "lib/member-sandbox.json", "lib/paths_doc.py", "tests/test_member_sandbox.py", "lib/unrelated.py"):
+                with self.subTest(path=path):
+                    with open(os.path.join(scratch, "changed.txt"), "w") as stream:
+                        stream.write(path + "\n")
+                    _, steps = plan("--tier", "fast", "--changed-files", "changed.txt", root=scratch)
+                    self.assertEqual({c for _, c in steps}, set() if path == "lib/unrelated.py" else commands)
+
     def test_member_snapshots_select_all_selection_review_provider_and_path_inputs(self):
         command = 'python3 tests/test_member_skills.py'
         row = next(line for line in text(os.path.join(ROOT, 'tests/suite.txt')).splitlines() if command in line)
@@ -814,6 +995,17 @@ class Manifest(unittest.TestCase):
 
     def test_a_file_run_in_parts_has_every_part_in_exactly_one_step(self):
         self.assertEqual(split_problems(text(os.path.join(ROOT, "tests", "suite.txt")), lambda p: text(os.path.join(ROOT, p))), [])
+
+    def test_release_parts_reject_uppercase(self):
+        # Both scripts cd before setup. Stop there if an invalid selector gets through.
+        probe = 'cd() { exit 99; }; source "$0"'
+        for script, part in (("tests/test_release_ci.sh", "PR"), ("tests/test_release_tag_sign.sh", "RECOVERY")):
+            for options in ([], ["-O", "nocasematch"]):
+                with self.subTest(script=script, options=options):
+                    result = subprocess.run(["bash", *options, "-c", probe, script, part], cwd=ROOT,
+                                            env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("usage: " + script, result.stderr)
 
     def test_the_parts_check_finds_a_part_left_out_named_twice_or_unknown(self):
         files = {
@@ -976,10 +1168,8 @@ class Durations(unittest.TestCase):
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 
     def test_the_shards_together_are_the_whole_manifest(self):
-        _, whole = plan()
-        parts = []
-        for i in range(1, SHARDS + 1):
-            parts += [c for _, c in plan("--shard", "%d/%d" % (i, SHARDS), "--durations", "tests/durations.txt")[1]]
+        whole, shards = suite_plans()
+        parts = [command for shard in shards for command in shard]
         self.assertEqual(sorted(parts), sorted(c for _, c in whole))
 
 

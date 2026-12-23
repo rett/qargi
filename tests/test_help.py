@@ -225,6 +225,26 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_interrupted_apply_help_preserves_advanced_branches(self):
+        flat = " ".join(H.show_command("review", "apply").split())
+        self.assertIn("matching tip and collection", flat)
+        self.assertIn("Preserve any advanced branch for manual inspection", flat)
+
+    def test_local_close_help_limits_branch_advice(self):
+        flat = " ".join(H.show_command("local", "close").split())
+        self.assertIn("only while it points to this run's private applied tip", flat)
+        self.assertIn("latest review:apply entry for that branch to match the private tip", flat)
+        self.assertNotIn("merge that branch", flat)
+
+    def test_local_clean_help_describes_source_coverage_and_report_pairs(self):
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("Merge advice checks the private applied tip", flat)
+        self.assertIn("Clean checks HEAD and every local branch", flat)
+        self.assertIn("outside the trusted starting refs and verified source history", flat)
+        self.assertIn("new work at HEAD after a merged apply", flat)
+        self.assertIn("a valid status consistent with the report, including on resume", flat)
+        self.assertNotIn("outside HEAD and the origin refs", flat)
+
     def test_local_clean_help_says_prepare_writes_a_generation_token_in_tmp(self):
         """J3 binds TMP across prepare and launch with a token file; the help of `local clean` (and so the manual page) says so beside the identities."""
         flat = " ".join(H.show_command("local", "clean").split())

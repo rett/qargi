@@ -143,12 +143,9 @@ actor_run_check() {
   reg_load
   if reg_has "$2"; then actor_check run-base "$1" "$(reg_get "$2" base)"; else actor_check run-unknown "$1" "$2"; fi
 }
-# out_has_report OUT -> 0 when OUT holds a report: a regular file (not a link) named report.md or *-report.md directly in it. The one test local.sh and
-# lib/lead_usage.py (has_report) share.
+# The same bounded, unambiguous selection as review check and lead advice.
 out_has_report() {
-  local f
-  for f in "$1"/report.md "$1"/*-report.md; do [ -f "$f" ] && [ ! -L "$f" ] && return 0; done
-  return 1
+  python3 -I "$QARGI_TOOL/lib/reports.py" present "$1"
 }
 # The lead's registry of local runs ($DA_STATE/local-runs.jsonl, one JSON line per run, written by `local prepare`, mode 600) is what decides what a run is
 # and where it came from: its directory, slug, base, temporary directory and the repository (repo: a real path; or url and cred: a repository URL and the path
@@ -391,13 +388,51 @@ dir_sync() {
   done
   sync -- "${ps[@]}"
 }
+
+# Call in a subshell so descriptor 9 holds the stable append/rewrite lock
+# for the whole operation. Use the locked helpers inside, never flock again.
+reg_lock() {
+  local lock=$DA_STATE/local-runs.jsonl.lock
+  lock_open9 "$lock" && flock 9 && lock_ok 9 "$lock"
+}
+
+check_removal_locked() { # cleanup|publish OWNER ROOT... under reg_lock
+  python3 -I -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import attempts as A
+try:
+    fd = A.directory(os.path.abspath(sys.argv[2]), private_leaf=False)
+    A.need(os.path.samestat(os.fstat(fd), os.stat(sys.argv[2])), "ambiguous registry directory")
+    mode, owner = sys.argv[3:5]
+    A.need(mode == "cleanup" or (mode == "publish" and owner), "invalid removal check")
+    A.check_removal(fd, A.removal_roots(sys.argv[5:]), owner or None, publication=mode == "publish")
+except (A.Refuse, OSError, ValueError) as e:
+    sys.exit("qargi: " + str(e))' "$QARGI_TOOL/lib" "$DA_STATE" "$@"
+}
+
+# Check all roots together. The callback receives the original arguments
+# and never takes another lock. Keep verification and Git outside.
+guard_removal() (
+  local owner=$1 remove=$2
+  shift 2
+  reg_lock && check_removal_locked cleanup "$owner" "$@" || exit 1
+  "$remove" "$@"
+)
+
+# Recheck both names under the registry lock after waiting for it.
+saved_restore() {
+  [ ! -L "$DA_STATE/runs" ] && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] &&
+    [ ! -L "$2" ] && [ ! -e "$2" ] && mv -T -- "$1" "$2" 2>/dev/null
+}
+
 # saved_recover ID: put back the saved copy of the run ID ($DA_STATE/runs/ID) that a save of local verify, cut off between its two renames, left aside: on a
 # file system that cannot exchange two directories (dir_exchange) save_run renames the previous copy to runs/.retired.ID.XXXXXX and then the new one into
 # place, and only a whole copy ever carries that name. Only when runs/ID is not there; of several such copies, the one last changed. Says on stderr what it put
 # back. 0 when there was nothing to put back too; 1 when a copy is aside and cannot be put back. The caller decides that the run is one the copy may come back for.
-# Callers: save_run (local verify), review apply --from-saved and local clean RUN, each before it reads or removes the saved copy.
+# Verify, close, review apply --from-saved and clean (including stale) all recover here.
 saved_recover() {
-  local id=$1 d c best='' bt=-1 t
+  local id=$1 d c best='' bt=-1 t owner
   case $id in qargi.??????) ;; *) return 0;; esac
   d=$DA_STATE/runs/$id
   [ ! -e "$d" ] && [ ! -L "$d" ] || return 0
@@ -407,7 +442,13 @@ saved_recover() {
     [ "$t" -le "$bt" ] || { best=$c; bt=$t; }
   done
   [ -n "$best" ] || return 0
-  mv -T -- "$best" "$d" 2>/dev/null || { echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2; return 1; }
+  # The rename can hide a registration below the retired name from a
+  # subsequent removal check. Bind the owner and protect both names here.
+  owner=$(reg_load && reg_id "$id") &&
+    ( reg_lock && check_removal_locked publish "$owner" "$best" "$d" && saved_restore "$best" "$d" ) || {
+    echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2
+    return 1
+  }
   echo "qargi: note: put back the saved copy of $id that a save of local verify, cut off, left in $best" >&2
   # the rename is durable once runs/ is synced; a sync that fails is said and the copy stays put back
   dir_sync "$d" || echo "qargi: warning: the saved copy put back in $d could not be synced to disk" >&2
@@ -427,8 +468,11 @@ saved_aside() {
 # the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
+  ( reg_lock && reg_rewrite_locked "$@" )
+}
+reg_rewrite_locked() { # same arguments, already under reg_lock
   local f=$DA_STATE/local-runs.jsonl
-  ( lock_open9 "$f.lock"; flock 9 || exit 1; lock_ok 9 "$f.lock"; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" )
+  file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
   local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
@@ -552,7 +596,7 @@ reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }
   RUN_REPO=$(reg_get "$1" repo); RUN_URL=$(reg_get "$1" url); RUN_CRED=$(reg_get "$1" cred)
-  RUN_ANS=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end') || return 1
+  RUN_ANS=$(reg_json "$1" 'if has("answers") then .answers else empty end') || return 1
   [ -n "$RUN_REPO" ] || [ -n "$RUN_URL" ] || { echo "qargi: the lead's registry names no repository for $1: it cannot be verified" >&2; return 1; }
 }
 reg_id() {
@@ -741,6 +785,24 @@ res_name() {
     deployment) echo "$PROJECT-deployment-$ROLE";;
     *) return 1;;
   esac
+}
+
+# A temporary checkout can hold independent work even after its branch
+# disappears. Only legacy retry may inspect and release a named checkout.
+apply_checkout_guard() {
+  local path
+  [ -r "$DA_STATE" ] && [ -x "$DA_STATE" ] || fail "cannot inspect $DA_STATE for interrupted checkouts"
+  for path in "$DA_STATE"/apply-wt."${1##*/}".*; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    [ "$path" = "${2:-}" ] || refuse apply-checkout-remains path="$(refusal_text "$path")"
+  done
+}
+
+# A path or ref can exceed the catalogue's one-line limit. Never turn a
+# refusal into a renderer defect or print a shortened path as a command.
+refusal_text() {
+  if [[ -n $1 && ${#1} -le 200 && $1 != *[[:cntrl:]]* ]]; then printf '%s' "$1"
+  else printf '%s' '(unprintable or too long)'; fi
 }
 
 die() { echo "qargi: $*" >&2; exit 1; }

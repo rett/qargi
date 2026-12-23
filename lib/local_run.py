@@ -187,6 +187,7 @@ qargi local list reads the record and the process of the runner (its start token
 run this way, 4 transport, 128+N interrupted by signal N.
 """
 import base64
+import contextlib
 from contextlib import ExitStack
 import errno
 import fcntl
@@ -218,6 +219,8 @@ import paths  # noqa: E402
 import paths_doc
 import rolecard
 import secret_scan
+import reports
+import report_scan
 import procenv as PE  # noqa: E402
 from procenv import clean_path  # noqa: E402
 import runtime_exec as RX  # noqa: E402
@@ -253,7 +256,7 @@ FINAL_NAME = "message.md"
 REPORT = "report.md"      # what the last message is published as, in OUT
 MANIFEST = "manifest.json"
 PREVIOUS = ".previous"    # the report (and the lead's manifest) of an earlier run, set aside under this suffix: no check reads it as a report
-MAX_REPORT = 1 << 20      # the bound of a published report, as qargi local report and review save have it
+MAX_REPORT = reports.MAX_REPORT      # the bound of a published report, as qargi local report and review save have it
 
 
 class Stop(Exception):
@@ -2478,7 +2481,7 @@ def take_final(run, final):
                         text = raw.decode("utf-8")
                     except UnicodeDecodeError:
                         text = None
-                    if len(raw) > MAX_REPORT:
+                    if len(raw) + int(not raw.endswith(b"\n")) > MAX_REPORT:
                         why = "%s is over %d bytes" % (final["path"], MAX_REPORT)
                     elif text is None or "\0" in text:
                         why = "%s is not text" % final["path"]
@@ -2573,13 +2576,15 @@ def report_lines(rec, out):
     return lines
 
 
-def out_has_patches(out):
+def out_has_patches(out, *, strict=False):
     """Does OUT hold a patch or a bundle (*.patch or run.bundle in OUT or a directory directly in it, as local verify looks)? No link is followed."""
     def names(d):
         try:
             with os.scandir(d) as it:
                 return [(e.name, e.path, e.is_dir(follow_symlinks=False)) for e in it]
         except OSError:
+            if strict:
+                raise
             return []
     for name, path, isdir in names(out):
         if name.endswith(".patch") or name == "run.bundle":
@@ -2614,20 +2619,31 @@ def inspection_env():
             "GIT_SSH_COMMAND": "false", "GIT_ASKPASS": "false", "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
-def inspection_copy(gfd, dest):
+class InspectionBudget:
+    """One traversal budget for the clone and all populated submodules."""
+    def __init__(self):
+        self.deadline = time.monotonic() + WORKTREE_TIMEOUT
+        self.entries = INSPECTION_ENTRIES_MAX
+        self.inspected_modules = set()
+        self.empty_gitlinks = set()
+        self.remaining = INSPECTION_BYTES_MAX
+
+    def tick(self):
+        self.entries -= 1
+        if self.entries < 0:
+            raise InspectionError("metadata traversal/read-step limit exceeded")
+        if time.monotonic() > self.deadline:
+            raise InspectionError("metadata copy time limit exceeded")
+
+
+def inspection_copy(gfd, dest, budget):
     """Copy bounded regular metadata through directory fds, never a source link.
 
+    Return whether the private configuration enables case folding.
     The copy can mix moments of a concurrent writer. It is not an immutable view
     of the source; importantly Git never opens the source metadata or its config.
     """
-    deadline = time.monotonic() + WORKTREE_TIMEOUT
-    budget = [INSPECTION_ENTRIES_MAX, INSPECTION_BYTES_MAX]
-    def tick():
-        budget[0] -= 1
-        if budget[0] < 0:
-            raise InspectionError("metadata traversal/read-step limit exceeded")
-        if time.monotonic() > deadline:
-            raise InspectionError("metadata copy time limit exceeded")
+    tick = budget.tick
     def copy(srcfd, name, target, depth=0):
         tick()
         if os.path.relpath(target, dest) in ("objects/info/alternates", "objects/info/http-alternates"):
@@ -2643,7 +2659,7 @@ def inspection_copy(gfd, dest):
                     for entry in it:
                         copy(fd, entry.name, os.path.join(target, entry.name), depth + 1)
             elif stat.S_ISREG(st.st_mode):
-                if st.st_size > budget[1]:
+                if st.st_size > budget.remaining:
                     raise InspectionError("metadata byte limit exceeded (512 MiB in 0.2.13)")
                 if target == os.path.join(dest, "config") and st.st_size > GIT_CONFIG_MAX:
                     raise InspectionError("Git config byte limit exceeded (1 MiB)")
@@ -2658,7 +2674,7 @@ def inspection_copy(gfd, dest):
                         remaining -= len(data)
                     if os.read(fd, 1):
                         raise InspectionError("metadata changed during copying")
-                budget[1] -= st.st_size
+                budget.remaining -= st.st_size
                 after = os.fstat(fd)
                 if (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                     raise InspectionError("metadata changed during copying")
@@ -2717,6 +2733,7 @@ def inspection_copy(gfd, dest):
         raise InspectionError("unsupported object format")
     boolean = ("true", "false", "yes", "no", "on", "off", "0", "1", "")
     safe = ""
+    ignore_case = False
     for key, allowed in (("filemode", boolean), ("ignorecase", boolean), ("symlinks", boolean),
                          ("autocrlf", boolean + ("input",)), ("eol", ("lf", "crlf", "native"))):
         values = entries.get("core." + key)
@@ -2725,15 +2742,33 @@ def inspection_copy(gfd, dest):
             value = value.lower() if isinstance(value, str) else value
             if value not in allowed:
                 raise InspectionError("unsupported core configuration value")
+            if key == "ignorecase":
+                ignore_case = value in ("true", "yes", "on", "1")
             safe += " %s = %s\n" % (key, value or "false")
     with open(os.path.join(dest, "config"), "w") as f:
         f.write("[core]\n repositoryformatversion = " + ("1" if fmt[0] == "sha256" else "0") +
                 "\n bare = false\n fsmonitor = false\n hooksPath = /dev/null\n untrackedCache = false\n" + safe)
         if fmt[0] == "sha256":
             f.write("[extensions]\n objectFormat = sha256\n")
+    return ignore_case
 
 
-def clone_git(clone, args, reasons=None):
+def run_inspection_git(gd, clone, args, data=None, *, accepted=(0,)):
+    env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
+    result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env,
+                            stdin=subprocess.DEVNULL if data is None else None, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WORKTREE_TIMEOUT, check=False)
+    # Even a successful status can warn about unreadable paths and omit them.
+    if result.returncode not in accepted or result.stderr:
+        raise InspectionError("Git inspection failed (invalid or unsupported repository data)")
+    return result
+
+
+def inspection_git(gd, clone, args, data=None):
+    return run_inspection_git(gd, clone, args, data).stdout
+
+
+def inspect_clone(clone, operation, reasons):
     """Inspect through a private metadata copy and trusted config, or unknown.
 
     Trusted run ancestors may be links; clone and .git must be plain directories.
@@ -2748,22 +2783,15 @@ def clone_git(clone, args, reasons=None):
         if any(os.path.commonpath((private, p)) == p for p in (clone, os.path.join(os.path.dirname(clone), "out"))):
             return inspection_unknown(reasons, "inspection state directory is inside member output or clone")
         os.makedirs(private, mode=0o700, exist_ok=True)
-        cfd = os.open(clone, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            gfd = os.open(".git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cfd)
-        finally:
-            os.close(cfd)
-        try:
+        with contextlib.ExitStack() as stack:
+            cfd = os.open(clone, O_DIR)
+            stack.callback(os.close, cfd)
+            gfd = os.open(".git", O_DIR, dir_fd=cfd)
+            stack.callback(os.close, gfd)
+            budget = InspectionBudget()
             with tempfile.TemporaryDirectory(prefix="inspect.", dir=private) as gd:
-                inspection_copy(gfd, gd)
-                env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
-                result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WORKTREE_TIMEOUT, check=False)
-                if result.returncode:
-                    inspection_unknown(reasons, "Git inspection failed (invalid or unsupported repository data)")
-                return result
-        finally:
-            os.close(gfd)
+                ignore_case = inspection_copy(gfd, gd, budget)
+                return operation(gd, clone, cfd, gfd, budget, ignore_case)
     except InspectionError as e:
         return inspection_unknown(reasons, str(e))
     except subprocess.TimeoutExpired:
@@ -2772,28 +2800,757 @@ def clone_git(clone, args, reasons=None):
         return inspection_unknown(reasons, "inspection metadata or trusted storage could not be read or copied")
 
 
+def commit_count(gd, wt, *revisions):
+    count = inspection_git(gd, wt, ["rev-list", "--count", *revisions, "--not", "--remotes=origin"])
+    if not count.strip().isdigit():
+        raise InspectionError("Git inspection returned an invalid commit count")
+    return int(count.strip())
+
+
 def clone_commits(clone, branches=False, reasons=None):
-    args = ["rev-list", "--count"] + (["--branches"] if branches else []) + ["HEAD", "--not", "--remotes=origin"]
-    r = clone_git(clone, args, reasons)
-    if r is None or r.returncode:
+    revisions = ["--branches", "HEAD"] if branches else ["HEAD"]
+    return inspect_clone(clone, lambda gd, wt, *_: commit_count(gd, wt, *revisions), reasons)
+
+
+def verification_commits(clone, reasons=None):
+    """Observe the source tip and count in the same isolated repository."""
+    def observe(gd, wt, *_):
+        head = inspection_git(gd, wt, ["rev-parse", "--verify", "HEAD^{commit}"]).strip().decode("ascii")
+        return commit_count(gd, wt, "--branches", "HEAD"), head
+    return inspect_clone(clone, observe, reasons)
+
+
+def publish_diagnostics(root, check):
+    """Stage the complete comparison before any same-directory rename."""
+    names = ("refs.after", "refs.accepted", "refs.diff")
+    fd = os.open(root, O_DIR)
+    staged = {}
+    try:
+        for name in names:
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise InspectionError("preserve linked diagnostic or special file " + name)
+        for name in names:
+            tmp = "." + name + "." + secrets.token_hex(12)
+            target = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600, dir_fd=fd)
+            staged[name] = tmp
+            with os.fdopen(target, "wb") as dest, open(os.path.join(check, name), "rb") as src:
+                shutil.copyfileobj(src, dest)
+                dest.flush()
+                os.fsync(target)
+        for name in names:
+            os.replace(staged[name], name, src_dir_fd=fd, dst_dir_fd=fd)
+            del staged[name]
+        os.fsync(fd)
+    finally:
+        try:
+            for tmp in staged.values():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp, dir_fd=fd)
+        finally:
+            os.close(fd)
+
+
+def patch_series(root, *, strict=False, fingerprints=None):
+    """The same byte order and digest inputs as review apply."""
+    os.close(A.directory(root + "/out", private_leaf=False))
+    try:
+        fd = A.directory(root + "/out/patches", private_leaf=False)
+    except FileNotFoundError:
         return None
-    if not r.stdout.strip().isdigit():
-        return inspection_unknown(reasons, "Git inspection returned an invalid commit count")
-    return int(r.stdout.strip())
+    try:
+        remaining = INSPECTION_BYTES_MAX
+        series, data = [], b""
+        for name in sorted(os.listdir(fd), key=os.fsencode):
+            if name.endswith(".patch"):
+                data = A.read_at(fd, name, remaining)
+                remaining -= len(data)
+                series.append(A.digest(data))
+                if fingerprints is not None:
+                    fingerprints.append(A.digest(os.fsencode(name) + b"\0" + series[-1].encode()))
+            elif strict:
+                raise InspectionError("unexpected content in patch directory")
+        return series, data[:71]  # Only the final mail's From line supplies a candidate tip.
+    finally:
+        os.close(fd)
 
 
-def worktree_changes(clone, reasons=None):
+def source_head(saved):
+    fd = A.directory(saved)
+    try:
+        try:
+            observed = A.read_at(fd, "source-head", 64, 0o600).decode("ascii")
+        except FileNotFoundError:
+            return None
+    finally:
+        os.close(fd)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", observed):
+        raise InspectionError("invalid saved source tip")
+    return observed
+
+
+def check_series(series, base, applied):
+    digest = A.digest("".join(h + "\n" for h in series).encode("ascii"))
+    if (applied.get("series") != digest or applied.get("base") != base
+            or applied.get("npatch", len(series)) != len(series)):
+        raise InspectionError("saved series does not match the completed apply")
+
+
+def collected_source(gd, saved, base, applied):
+    """Prove the original linear series, without equating its tip to git am's."""
+    observed = source_head(saved)
+    patches = patch_series(saved)
+    if patches is None:
+        if applied and "series" not in applied and "npatch" not in applied:
+            return observed
+        return None
+    series, data = patches
+    if not series:
+        return None
+    if applied:
+        check_series(series, base, applied)
+    # The mail header is only a candidate, including for a legacy generation
+    # without an observed tip. Reproduce every patch in the private copy.
+    match = re.match(rb"From ([0-9a-f]{40}|[0-9a-f]{64}) ", data)
+    if not match or not base:
+        return None
+    tip = match[1].decode("ascii")
+    if observed and observed != tip:
+        return None
+    span = base + ".." + tip
+    parents = inspection_git(gd, gd, ["rev-list", "--reverse", "--parents",
+                                      "--max-count=" + str(len(series) + 1), span]).splitlines()
+    if len(parents) != len(series):
+        return None
+    previous = base.encode("ascii")
+    for line in parents:
+        commit, _, parent = line.partition(b" ")
+        if parent != previous:
+            return None
+        previous = commit
+    with tempfile.TemporaryDirectory(dir=gd) as tmp:
+        inspection_git(gd, gd, ["format-patch", "-q", "--binary", "--numbered-files", "-o", tmp, span])
+        for n, expected in enumerate(series, 1):
+            if file_sha256(os.path.join(tmp, str(n))) != expected:
+                return None
+    return tip
+
+
+def interrupted_checkout(listing, prefix, ref):
+    """Include detached and missing registrations, even without a branch."""
+    A.need(listing.endswith(b"\0\0"), "incomplete worktree listing")
+    matches = []
+    for record in listing[:-2].split(b"\0\0"):
+        path, *fields = record.split(b"\0")
+        A.need(path.startswith(b"worktree "), "invalid worktree listing")
+        path = os.fsdecode(path[9:])
+        if b"branch " + os.fsencode(ref) in fields:
+            matches.append(path)
+        else:
+            A.need(not path.startswith(prefix), "interrupted checkout no longer holds its branch")
+    A.need(len(matches) <= 1, "ambiguous interrupted worktrees")
+    if matches:
+        A.need(re.fullmatch(re.escape(prefix) + "[a-zA-Z0-9]{6}", matches[0]),
+               "unproved worktree ownership")
+        return matches[0]
+    return ""
+
+
+def resume_product(store, status, branch):
+    """Bind recovery to the private apply and the same saved collection."""
+    store.require_lock()
+    row = store.registry()
+    A.need(row and row.get("class") == "write" and not row.get("closed") and not row.get("cleaned"),
+           "recovery requires an open write run")
+    applied = A.applied_record(store)
+    A.need(applied and applied["status"] == status and applied.get("branch") == branch
+           and type(applied.get("schema")) is int and applied["schema"] == 1,
+           "conflicting private apply record")
+    if "lifecycle" in row:
+        A.need(status == "built", "Git-child liveness is unknown")
+        saved = store.saved_copy()
+        base = store.show()["prepared"]["base_sha"]
+    else:
+        store.clean_history()
+        saved = store.root + "/runs/" + store.id
+        base = report_scan.legacy_base(saved, row["base"])
+        if status == "started" and os.path.lexists(store.run):
+            A.need(report_scan.legacy_base(store.run, row["base"]) == base,
+                   "base changed during interrupted apply")
+    patches = patch_series(saved, strict=True)
+    A.need(patches and patches[0], "missing verified patches")
+    check_series(patches[0], base, applied)
+    if status == "built":
+        A.need(type(applied.get("npatch")) is int, "missing private patch count")
+    for root in (saved, store.run):
+        if root == store.run and not os.path.lexists(root):
+            continue
+        if root != saved:
+            A.need(patch_series(root, strict=True) == patches, "patches changed during interrupted apply")
+        if os.path.lexists(root + "/applied"):
+            A.need(status == "built", "conflicting applied marker")
+            check_apply_marker(root, applied)
+    return base
+
+
+def check_apply_marker(root, applied):
+    marker = reports.read(root + "/applied", 4096).decode()
+    match = re.fullmatch(r"(\S+)[ \t]+(\S+)(?:[ \t]+\S+)?\n", marker)
+    if not match or match.groups() != (applied["branch"], applied["tip"]) or "\0" in marker:
+        raise InspectionError("applied marker disagrees with the private apply")
+
+
+def check_apply_mirrors(applied, *roots):
+    for root in roots:
+        if root and os.path.lexists(root + "/applied"):
+            A.need(applied and applied["status"] in ("built", "done"),
+                   "applied marker without private authority")
+            check_apply_marker(root, applied)
+
+
+def legacy_apply(run, saved, branch, applied, patches):
+    """Check a completed apply independently of clone availability."""
+    if applied["status"] != "done":
+        raise InspectionError("unfinished legacy apply; preserve the branch and record, then inspect before retrying review apply")
+    if type(applied.get("schema", 1)) is not int or applied.get("schema", 1) != 1:
+        raise InspectionError("unsupported legacy apply record")
+    series = any(key in applied for key in ("base", "series", "npatch"))
+    for root in (run, saved):
+        if root is None:
+            continue
+        # Source-head-only live recovery did not require a saved mirror.
+        if root == saved and run and not series and not os.path.lexists(saved + "/applied"):
+            continue
+        check_apply_marker(root, applied)
+    if not series:
+        if not run or patches is not None or not source_head(saved):
+            raise InspectionError("missing private evidence for the legacy series")
+        return None
+    base = applied.get("base")
+    if (not isinstance(branch, str) or not branch or not isinstance(base, str)
+            or base != report_scan.legacy_base(saved, branch)
+            or type(applied.get("npatch")) is not int or applied["npatch"] < 1
+            or not patches):
+        raise InspectionError("invalid or conflicting legacy apply base or series")
+    check_series(patches[0], base, applied)
+    return base
+
+
+def legacy_product(store, action, staged=None):
+    """Decide whether a legacy write product is already bound, under fd 7."""
+    store.require_lock()
+    row = store.registry()
+    A.need(row and "lifecycle" not in row and row.get("class") == "write", "not a legacy write run")
+    applied = A.applied_record(store)
+    saved = store.root + "/runs/" + store.id
+    live = store.run if os.path.lexists(store.run) else None
+    marked = any(os.path.lexists(root + "/applied") for root in (saved, live) if root)
+    store.legacy_check()
+    if action in ("verify", "observe"):
+        A.need(action == "observe" or not row.get("closed"), "closed legacy run cannot replace its verified product")
+        if not applied and not marked:
+            if os.path.lexists(saved):
+                store.clean_history()
+                previous = patch_series(saved, strict=True)
+                if action == "verify" and previous and previous[0]:
+                    for root in (live, staged):
+                        if root:
+                            A.need(patch_series(root, strict=True) == previous,
+                                   "preserve the previous verified collection before replacement")
+            if staged:
+                A.need(not os.path.lexists(staged + "/applied"), "apply marker appeared during save")
+            return None
+    if action == "close":
+        A.need(live and not row.get("closed"), "manual close needs an open live run")
+        A.need(not applied and not marked, "legacy run has apply evidence; finish review apply before cleanup")
+    A.need(not marked or applied, "legacy applied marker has no private apply record")
+    A.need(not (row.get("closed") and applied), "conflicting manual close and private apply")
+    if not applied and not row.get("closed") and action == "clean" and not live:
+        raise A.Refuse("saved work was never applied: qargi review apply --from-saved " + store.id)
+    # clean_history rejects a save whose captured registry row was
+    # already closed. The private pre-close generation remains frozen.
+    _, _, _, saved = store.clean_history()
+    patches = patch_series(saved, strict=True)
+    if applied:
+        legacy_apply(live, saved, row.get("base"), applied, patches)
+    if live:
+        A.need(patch_series(live, strict=True) == patches, "live patches differ from the verified legacy series")
+    if action == "clean" and not applied and not row.get("closed"):
+        A.need(not patches or not patches[0], "legacy patches were never applied")
+    return applied
+
+
+def apply_proof(applied):
+    if applied is None:
+        return None
+    return dict(branch=applied["branch"], tip=applied["tip"], status=applied["status"],
+                digest=A.digest(A.encode(applied)))
+
+
+def resumed_product(store, pending, live):
+    """Check every surviving mail against the private intent, even after recursive removal began."""
+    row = store.authority()
+    A.need(row.get("class") == "write", "not a lifecycle write run")
+    deleting = pending["phase"] == "deleting"
+    proof = pending.get("product")
+    applied = A.applied_record(store)
+    A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
+    A.need(not (row.get("closed") and applied), "conflicting manual close and private apply")
+    if applied:
+        A.need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+               "unsupported private apply record")
+    if proof:
+        A.need(bool(row.get("closed")) == proof["closed"] and
+               (not applied or apply_proof(applied) == proof["apply"]), "cleanup apply evidence changed")
+        applied = proof["apply"]
+    if not deleting:
+        # Before private deletion the original state and marker must still
+        # validate. Ownership alone cannot establish a verified generation.
+        _, _, _, saved = store.clean_history(product=True)
+        A.need(saved or not (applied or row.get("closed")), "missing verified cleanup generation")
+        check_apply_mirrors(applied, saved, live)
+        if proof["source"]:
+            A.need(source_head(saved) == proof["source"], "saved source changed during cleanup")
+
+    seen = {}
+    for label, out in store.output_generations(pending, live):
+        root = os.path.dirname(out)
+        check_apply_mirrors(applied, root)
+        if deleting and proof and label == "saved":
+            fd = A.directory(root)
+            try:
+                try:
+                    marker = A.read_at(fd, "attempt", 96, 0o600)
+                except FileNotFoundError:
+                    pass  # Any part of a generation may have been removed.
+                else:
+                    A.need(A.digest(marker) == proof["marker"], "cleanup attempt marker changed")
+                if proof["source"]:
+                    A.need(source_head(root) in (None, proof["source"]), "saved source changed during cleanup")
+            finally:
+                os.close(fd)
+        entries = seen[label] = []
+        series = patch_series(root, strict=True, fingerprints=entries)
+        if not entries:
+            continue
+        if proof:
+            A.need(set(entries) <= set(proof["mail"].get(label, [])),
+                   "new or changed patches in " + label + "; preserve the run")
+        else:
+            # A deleting intent without per-file proof can still establish a
+            # complete series from the private apply. Never infer a subset.
+            A.need(applied and type(applied.get("npatch")) is int and type(applied.get("base")) is str
+                   and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", applied["base"]),
+                   "missing private cleanup patch evidence; preserve the run")
+            check_series(series[0], applied["base"], applied)
+    if not deleting:
+        for label, expected in proof["mail"].items():
+            if label == "live" and (not live or pending["work"]["run"]["phase"] == "staged"):
+                continue
+            A.need(seen.get(label, []) == expected, "missing cleanup patches in " + label)
+    return applied
+
+
+def lifecycle_product(store, live, *, removing=True, product=None):
+    """Check the generation independently of any reachable clone commits."""
+    pending = store.clean_pending()
+    if pending and ("product" in pending or pending["phase"] == "deleting"):
+        return resumed_product(store, pending, live)
+    row, _, base, saved = store.clean_history()
+    A.need("lifecycle" in row and row.get("class") == "write", "not a lifecycle write run")
+    applied = A.applied_record(store)
+    closed = row.get("closed")
+    A.need(not (closed and applied), "conflicting manual close and private apply")
+    A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
+    check_apply_mirrors(applied, live, saved)
+
+    def collect(label, root):
+        # Record only the mail read by the checks below. Never learn a new
+        # baseline from an interrupted removal or from a second read of OUT.
+        fingerprints = product["mail"].setdefault(label, []) if product is not None else None
+        mail = patch_series(root, strict=True, fingerprints=fingerprints)
+        # Pending intents here predate the inventory. A manual close and
+        # matching mirrors say nothing about the bytes at cleanup start.
+        A.need(not (pending and closed and mail and mail[0]),
+               "missing private cleanup patch evidence for manual close in " + label + "; preserve the run")
+        return mail
+
+    if product is not None:
+        product.update(apply=apply_proof(applied), closed=bool(closed), mail={}, source=None)
+    series = collect("saved", saved) if saved else None
+    # Before an intent, even an interrupted save can hold unique patches.
+    # A discard resumed without the flag has no verified exclusion.
+    for label, out in store.output_generations(pending, live):
+        if label == "live" or (label == "saved" and saved):
+            continue
+        # This includes every aN.saved.K, even after another apply.
+        root = os.path.dirname(out)
+        check_apply_mirrors(applied, root)
+        if removing:
+            other = collect(label, root)
+            A.need(not other or not other[0] or other == series,
+                   "unverified patches remain in " + label + "; preserve the run")
+    current = None
+    if live and os.path.lexists(live + "/out"):
+        current = collect("live", live)
+    if not applied and not closed:
+        A.need(not any(p and p[0] for p in (series, current)),
+               "collected patches were never applied; use qargi review apply " +
+               (store.run if live else "--from-saved " + store.id))
+        return None
+    A.need(saved, "no verified generation for the apply or manual close; preserve the run")
+    if live and not (pending and pending["work"]["run"]["phase"] == "staged" and not current):
+        A.need(current == series, "live patches differ from the verified generation; preserve both")
+    if applied:
+        A.need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+               "unsupported private apply record")
+        if any(k in applied for k in ("base", "series", "npatch")):
+            A.need(series and series[0] and type(applied.get("npatch")) is int,
+                   "missing verified patches or apply count; preserve the run")
+            check_series(series[0], base, applied)
+        else:
+            source = source_head(saved)
+            A.need(series is None and source, "missing verified source for private apply")
+            if product is not None:
+                product["source"] = source
+    return applied
+
+
+def cleanup_commits(clone, store, reasons=None):
+    """Count all work beyond trusted starting refs and all uncovered work."""
+    def counts(gd, wt, *_):
+        row, refs, base, saved = store.clean_history()
+        # Only origin tips also present in the lead's snapshot are exclusions.
+        # Moving a tracking ref in the clone cannot hide new work.
+        roots = set()
+        for line in refs.splitlines():
+            fields = line.split()
+            if len(fields) != 3:
+                continue
+            side, ref, oid = fields
+            if row.get("url"):
+                ref, oid = oid, ref
+                if side != b"remote":
+                    continue
+            elif side != b"local":
+                continue
+            if ref.startswith(b"refs/heads/") and re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid):
+                if "lifecycle" not in row and ref == b"refs/heads/" + os.fsencode(row.get("base", "")):
+                    # Resolve this root separately. A later fast-forward
+                    # must not sneak back in through a moved tracking ref.
+                    base = oid.decode("ascii")
+                else:
+                    roots.add(oid)
+        origin = inspection_git(gd, wt, ["for-each-ref", "--format=%(objectname)", "refs/remotes/origin"])
+        roots.intersection_update(origin.splitlines())
+        source = None
+        write = saved is not None and row.get("class") == "write"
+        legacy = "lifecycle" not in row
+        applied = None
+        if write and legacy:
+            applied = A.applied_record(store)
+            if applied:
+                original = legacy_apply(store.run, saved, row.get("base"), applied, patch_series(saved, strict=True))
+                base = original or base
+                source = collected_source(gd, saved, base, applied)
+                if not source:
+                    raise InspectionError("cannot reproduce the original legacy series")
+            elif row.get("closed"):
+                # refs.before is copied from the member even on a repeat
+                # save. Only the private verification snapshot can vouch
+                # for this exclusion, including for an empty collection.
+                if not base:
+                    raise InspectionError("missing verified manual close base")
+        if base:
+            roots.add(base.encode("ascii"))
+        exclusions = b"".join(b"^" + oid + b"\n" for oid in roots)
+
+        def count(extra=()):
+            raw = inspection_git(gd, wt, ["rev-list", "--count", "--branches", "HEAD", *extra, "--stdin"], exclusions)
+            if not raw.strip().isdigit():
+                raise InspectionError("invalid cleanup commit count")
+            return int(raw)
+
+        total = count()
+        if total and write:
+            if not legacy:
+                applied = A.applied_record(store)
+                if applied and applied["status"] == "done":
+                    source = collected_source(gd, saved, base, applied)
+            if not applied and row.get("closed"):
+                source = collected_source(gd, saved, base, None)
+        return total, count(["^" + source]) if source else total
+    try:
+        return inspect_clone(clone, counts, reasons)
+    except A.Refuse:
+        return inspection_unknown(reasons, "cleanup history could not be authenticated")
+
+
+def inspect_index(gd, clone):
+    """Expose hidden tracked edits in this private copy, including odd pathnames."""
+    def entries():
+        assume, skip, links = [], [], {}
+        for entry in inspection_git(gd, clone, ["ls-files", "-v", "--stage", "-z"]).split(b"\0"):
+            if not entry:
+                continue
+            header, _, name = entry.partition(b"\t")
+            tag, mode, oid, stage = header.split()
+            if len(tag) != 1 or not name:
+                raise InspectionError("invalid index entry")
+            if tag.islower():
+                assume.append(name)
+            if tag.upper() == b"S":
+                skip.append(name)
+            if mode == b"160000":
+                if stage != b"0":
+                    raise InspectionError("unmerged submodule")
+                links[name] = oid
+        return assume, skip, links
+
+    assume, skip, links = entries()
+    if not assume and not skip:
+        return links
+    index = os.path.join(gd, "index")
+    before = os.stat(index)
+    for option, names in (("--no-assume-unchanged", assume), ("--no-skip-worktree", skip)):
+        if names:
+            inspection_git(gd, clone, ["update-index", option, "-z", "--stdin"], b"\0".join(names) + b"\0")
+    # Retain racy timestamp detection for every other entry as well.
+    os.utime(index, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assume, skip, after = entries()
+    if assume or skip or after != links:
+        raise InspectionError("index flags can conceal tracked changes")
+    return links
+
+
+def worktree_changes(clone, reasons=None, *, cleanup=None):
     """None (it cannot be told), or (tracked, untracked): the paths of the clone with uncommitted changes to tracked files (staged or not, deleted
     included) and untracked files Git does not ignore. Only the private metadata
     copy and its minimal configuration reach Git; no member filter is defined."""
-    st = clone_git(clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"], reasons)
-    if st is None or st.returncode != 0:
+    def inspect(*args):
+        return inspect_worktree(*args, cleanup=cleanup)
+
+    changes = inspect_clone(clone, inspect, reasons)
+    if changes is None:
         return None
-    tracked, untracked = [], []
-    for ent in st.stdout.split(b"\0"):
-        if len(ent) > 3:
-            (untracked if ent[:2] == b"??" else tracked).append(ent[3:].decode("utf-8", "replace"))
-    return tracked, untracked
+    return tuple([path.decode("utf-8", "replace") for path in group] for group in changes)
+
+
+@contextlib.contextmanager
+def inspection_directory(parent, parts, budget):
+    """Open a Git-supplied relative path beneath an anchored directory."""
+    fd = os.dup(parent)
+    try:
+        for part in parts:
+            budget.tick()
+            if part in (b"", b".", b"..", b".git"):
+                raise InspectionError("invalid submodule path")
+            child = os.open(part, O_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def module_metadata(wt, root_git, depth, budget):
+    """Accept a plain .git or the relative gitfile produced by submodule update.
+
+    Never ask Git to discover the directory. Consume the exact ascent back
+    to the clone lexically, then open only below its anchored .git/modules.
+    """
+    st = os.stat(".git", dir_fd=wt, follow_symlinks=False)
+    if stat.S_ISDIR(st.st_mode):
+        fd = os.open(".git", O_DIR, dir_fd=wt)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+        return
+    if not stat.S_ISREG(st.st_mode) or st.st_size > min(4096, budget.remaining):
+        raise InspectionError("unsupported submodule gitfile")
+    fd = os.open(".git", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=wt)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise InspectionError("unsupported submodule gitfile")
+        data = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    budget.remaining -= len(data)
+    prefix = b"gitdir: " + b"../" * depth + b".git/"
+    if len(data) != st.st_size or not data.startswith(prefix + b"modules/") or data.count(b"\n") != 1 or not data.endswith(b"\n"):
+        raise InspectionError("unsupported submodule gitfile")
+    with inspection_directory(root_git, data[len(prefix):-1].split(b"/"), budget) as fd:
+        yield fd
+
+
+def case_sensitive_others(gd, clone):
+    """Keep literal untracked names visible under either set of ignore rules."""
+    def others(*options):
+        data = inspection_git(gd, clone, ["-c", "core.ignoreCase=false", "ls-files",
+                                          "--others", "-z", *options])
+        if not data:
+            return []
+        paths = data.split(b"\0")
+        if paths.pop() or any(not path or path.startswith(b"/") or b".." in path.split(b"/") for path in paths):
+            raise InspectionError("invalid untracked inventory")
+        return paths
+
+    # Preserve the ordinary case-sensitive view. For names it excludes,
+    # apply configured ignore rules without folding names against the index.
+    visible = others("--exclude-standard")
+    known = set(visible)
+    candidates = [path for path in others() if path not in known]
+    if candidates:
+        # One source/line/pattern/path record per input, even for no match
+        # (exit 1). A leading ! identifies a negation, e.g. !keep.log.
+        # Prefix paths so a leading colon cannot introduce pathspec magic.
+        query = b"".join(b"./" + path + b"\0" for path in candidates)
+        result = run_inspection_git(gd, clone, ["check-ignore", "--no-index", "--stdin", "-z",
+                                                "--verbose", "--non-matching"], query, accepted=(0, 1))
+        fields = result.stdout.split(b"\0")
+        if fields.pop() or len(fields) != 4 * len(candidates):
+            raise InspectionError("incomplete ignore inventory")
+        for i, path in enumerate(candidates):
+            source, line, pattern, name = fields[4 * i:4 * i + 4]
+            if name != b"./" + path:
+                raise InspectionError("unexpected path in ignore inventory")
+            if (source or line or pattern) and not (source and line.isdigit() and pattern):
+                raise InspectionError("invalid ignore record")
+            if not pattern or pattern.startswith(b"!"):
+                visible.append(path)
+            elif result.returncode:
+                raise InspectionError("inconsistent ignore result")
+    return visible
+
+
+def inspect_retained_modules(parent, gd, budget, depth=0):
+    """Inventory modules by descriptor, independent of checkout paths and names."""
+    try:
+        modules = os.open("modules", O_DIR, dir_fd=parent)
+    except FileNotFoundError:
+        return
+
+    def visit(fd, level):
+        if level > 64:
+            raise InspectionError("retained submodule depth limit exceeded")
+        with os.scandir(fd) as it:
+            for entry in it:
+                budget.tick()
+                child = os.open(entry.name, O_DIR, dir_fd=fd)
+                try:
+                    st = os.fstat(child)
+                    if (st.st_dev, st.st_ino) not in budget.inspected_modules:
+                        try:
+                            os.stat("HEAD", dir_fd=child, follow_symlinks=False)
+                        except FileNotFoundError:
+                            visit(child, level + 1)  # slash in a custom name
+                            continue
+                        with tempfile.TemporaryDirectory(dir=os.path.dirname(gd)) as private:
+                            inspection_copy(child, private, budget)
+                            head = inspection_git(private, private, ["rev-parse", "--verify", "HEAD^{commit}"]).strip()
+                            if head not in budget.empty_gitlinks:
+                                raise InspectionError("unmatched retained submodule history")
+                            inspect_module_branches(private, private)
+                            inspect_index(private, private)
+                            if inspection_git(private, private, ["diff-index", "--cached", "--name-only", "-z",
+                                                                 "--ignore-submodules=none", "HEAD", "--"]):
+                                raise InspectionError("staged changes in retained submodule")
+                    inspect_retained_modules(child, gd, budget, level + 1)
+                finally:
+                    os.close(child)
+    try:
+        visit(modules, depth)
+    finally:
+        os.close(modules)
+
+
+def inspect_module_branches(gd, wt):
+    # Only the gitlink authenticates history. Even origin refs here
+    # belong to the member's checkout.
+    if inspection_git(gd, wt, ["rev-list", "--count", "--branches", "--not", "HEAD"]).strip() != b"0":
+        raise InspectionError("uncovered submodule branch history")
+
+
+def prepared_links(gd, wt, base):
+    # A patch transfers a gitlink, never the corresponding object database.
+    # Bind the exact path at each level, descending only through proven commits.
+    if not base:
+        return {}
+    result = {}
+    for entry in inspection_git(gd, wt, ["ls-tree", "-rz", base]).split(b"\0"):
+        if entry:
+            header, name = entry.split(b"\t", 1)
+            mode, kind, oid = header.split()
+            if mode == b"160000" and kind == b"commit":
+                result[name] = oid
+    return result
+
+
+def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0, *, cleanup=None, base=None):
+    links = inspect_index(gd, clone)
+    # Parent status ignores even staged gitlink changes. Compare the index
+    # alone to HEAD, including removed gitlinks, without visiting checkouts.
+    cached = inspection_git(gd, clone, ["diff-index", "--cached", "--name-only", "-z", "--no-renames",
+                                        "--ignore-submodules=none", "HEAD", "--"])
+    tracked = [path for path in cached.split(b"\0") if path]
+    untracked = []
+    covered = links
+    if links and cleanup is not None:
+        if not depth:
+            try:
+                _, _, base, _ = cleanup.clean_history()
+            except A.Refuse as exc:
+                raise InspectionError("cannot authenticate prepared gitlinks") from exc
+        covered = prepared_links(gd, clone, base)
+    for name, oid in links.items():
+        parts = name.split(b"/")
+        level = depth + len(parts)
+        if level > 64:
+            raise InspectionError("submodule directory depth limit exceeded")
+        with inspection_directory(cfd, parts, budget) as wt:
+            with os.scandir(wt) as it:
+                if next(it, None) is None:
+                    if covered.get(name) == oid:
+                        budget.empty_gitlinks.add(oid)
+                    continue  # retained repositories checked after all checkouts
+            sub = os.path.join(clone, os.fsdecode(name))
+            with module_metadata(wt, root_git, level, budget) as src, \
+                    tempfile.TemporaryDirectory(prefix="inspect.", dir=os.path.dirname(gd)) as private:
+                sub_ignore_case = inspection_copy(src, private, budget)
+                if inspection_git(private, sub, ["rev-parse", "--verify", "HEAD"]).strip() != oid:
+                    tracked.append(name)
+                elif covered.get(name) != oid:
+                    raise InspectionError("submodule history not covered by the prepared gitlink")
+                else:
+                    inspect_module_branches(private, sub)
+                st = os.fstat(src)
+                budget.inspected_modules.add((st.st_dev, st.st_ino))
+                changes, new = inspect_worktree(private, sub, wt, root_git, budget, sub_ignore_case, level,
+                                                 cleanup=cleanup, base=oid.decode("ascii"))
+                if stat.S_ISDIR(os.stat(".git", dir_fd=wt, follow_symlinks=False).st_mode):
+                    inspect_retained_modules(src, gd, budget, level)
+                tracked.extend(name + b"/" + path for path in changes)
+                untracked.extend(name + b"/" + path for path in new)
+    status = inspection_git(gd, clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"])
+    for ent in status.split(b"\0"):
+        if not ent:
+            continue
+        if len(ent) <= 3 or ent[2:3] != b" ":
+            raise InspectionError("invalid status entry")
+        if ent[:2] == b"??":
+            untracked.append(ent[3:])
+        else:
+            tracked.append(ent[3:])
+    if not depth:
+        inspect_retained_modules(root_git, gd, budget)
+    if ignore_case:
+        untracked.extend(case_sensitive_others(gd, clone))
+    return list(dict.fromkeys(tracked)), list(dict.fromkeys(untracked))
 
 
 def worktree_line(work, run):
@@ -2804,8 +3561,8 @@ def worktree_line(work, run):
                 "in a write member's clone, whose .git it could set to run a program as you)"
                 % (clone, work["tracked"], " and %d untracked file(s)" % work["untracked"] if work["untracked"] else ""))
     return ("WORKTREE=untracked: %s holds %d untracked file(s) no commit has and OUT holds no patches: new files never added are reported, not a "
-            "refusal (the refusal covers changes to tracked files), and they are lost with the clone when the run is cleaned (qargi local clean warns): "
-            "if they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
+            "refusal (the refusal covers changes to tracked files). Ordinary cleanup preserves the run while these files remain. "
+            "If they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
 
 
 # ---- what git in the clone would run (the clone's .git) --------------------------------------------------------------------------------
@@ -2954,14 +3711,8 @@ def gitdir_line(changed, run):
             "(as git(1) advises under SECURITY); qargi restores nothing" % (os.path.join(run, "clone", ".git"), "; ".join(changed)))
 
 
-BLOCKED_FIRST = re.compile(r"[#*_>`\s]*(?:(?i:status)[*_`]*\s*:[#*_>`\s]*)?BLOCKED(?![A-Za-z0-9])")
-
-
 def report_blocked(text):
-    """Does a report say BLOCKED on its first line that is not blank: BLOCKED, or Status: BLOCKED, after any Markdown marks (a heading #, a quote >,
-    emphasis * or _, code `), as **BLOCKED**, # BLOCKED, > BLOCKED or **Status:** BLOCKED? The word is the contract's, in capitals."""
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    return BLOCKED_FIRST.match(first) is not None
+    return reports.status(text) == "BLOCKED"
 
 
 def package(run, out, plan, report, text, outcome, code, started, seconds, previous):
@@ -2979,18 +3730,15 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
     elif report["state"] != "published":
         rec["why"] = "no report was published"
     else:
-        blocked = report_blocked(text.decode("utf-8"))                                            # the report as it was published
         project = " --project " + plan["project"] if plan["project"] else ""
         gate = {"name": "secret-scan", "command": "qargi secret-scan%s --range %s..HEAD" % (project, pk["base_sha"]),
                 "result": "pass", "exit_code": 0, "verdict_line": pk["secret_scan"]}
-        man = {"status": "BLOCKED" if blocked else "DONE", "blocked_reason": "the member's report begins with BLOCKED" if blocked else "",
-               "task": "read-only run %s %s: the report is the member's last message, packaged by the lead (qargi local run)" % (pk["role"], pk["slug"]),
-               "base": {"branch": pk["base"], "sha": pk["base_sha"]}, "branch": "", "scope": [],
-               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [gate], "commits": [], "touched_paths": [],
-               "artifacts": [{"path": REPORT, "kind": "report"}],
-               "run": {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
+        man = reports.manifest(text.decode("utf-8"), pk["base"], pk["base_sha"], pk["role"], pk["slug"], REPORT,
+                               "the report is the member's last message, packaged by the lead (qargi local run)")
+        man["gates"] = [gate]
+        man["run"] = {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
                        "effort": pk["effort"], "effort_native": plan["effort_native"], "started": PE.now(started), "seconds": seconds, "exit": code,
-                       "outcome": outcome, "packaged_by": "qargi local run"}}
+                       "outcome": outcome, "packaged_by": "qargi local run"}
         ofd = sub_fd(run, "out")
         try:
             bad = publish(ofd, MANIFEST, (json.dumps(man, indent=2) + "\n").encode("utf-8"))
@@ -2999,6 +3747,7 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
         finally:
             os.close(ofd)
         if bad is None:
+            pk["report_scan"] = report_scan.publication(man, text.decode(), pk["secret_scan"])
             rec.update(state="written", manifest=os.path.join(out, MANIFEST), status=man["status"])
         else:
             rec["why"] = "it could not be written as %s: %s" % (os.path.join(out, MANIFEST), bad)
@@ -3301,7 +4050,7 @@ def run_owned_lane(plan, run, pending, sig, pre):
         check_own(os.path.join(out, name), "the transcript")
     if pk:                                              # no attempt or output replacement on scan failure, including --again
         verdict = review_scan(run, plan["project"], pk["base_sha"])
-        if not verdict.startswith("secret-scan pass "):
+        if not report_scan.PASS.fullmatch(verdict):
             print(verdict, file=sys.stderr)
             return 1
         pk["secret_scan"] = verdict
@@ -3313,7 +4062,10 @@ def run_owned_lane(plan, run, pending, sig, pre):
                 fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
             plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
-    store.begin(pending["pending"], pending["refs"].encode())
+    record = store.begin(pending["pending"], pending["refs"].encode(),
+                         report_scan_required=bool(pk) if plan["class"] == "read-only" else None)
+    if pk:
+        pk["attempt"] = record["current"]
     dispatch_state = {"spawned": False, "recorded": False, "interrupted": False}
     result = None
     try:
@@ -3332,7 +4084,8 @@ def run_owned_lane(plan, run, pending, sig, pre):
         if not dispatch_state["spawned"]:
             store.end("not-started")
         elif dispatch_state["recorded"]:
-            store.end("cancelled" if dispatch_state["interrupted"] else "ok" if result == 0 else "failed")
+            outcome = "cancelled" if dispatch_state["interrupted"] else "ok" if result == 0 else "failed"
+            store.end(outcome, (pk or {}).get("report_scan") if outcome == "ok" else None)
         # If Popen succeeded but member() did not commit, do not invent identity.
         # The foundation deliberately refuses recovery of that unknown window.
 
@@ -3695,6 +4448,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
     if pk:
         begun["secret_scan"] = pk["secret_scan"]
+        begun["report_attempt"] = pk["attempt"]
     if plan.get("member_skills"):
         begun["member_skills"] = plan["member_skills"]
     checkout = (plan.get("prepared") or {}).get("checkout_skills")

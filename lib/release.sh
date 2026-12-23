@@ -1262,7 +1262,7 @@ release_finish_tail() {
     elif branch_exists "$BR"; then echo "note: $BR is at $(sha_of "$BR") now, not at the released ${h:0:7}: it is not deleted" >&2; fi
     intent_mark "$key" branch
   fi
-  if ! intent_marked "$key" audit; then audit_log "release:finish" "$PROJ $VER${IGNORED:+ checks ignored: $IGNORE_CHECKS}"; intent_mark "$key" audit; fi
+  if ! intent_marked "$key" audit; then audit_log "release:finish" "$PROJ $VER${IGNORED:+ checks ignored: $IGNORE_CHECKS (scope: $PR_SCOPE)}"; intent_mark "$key" audit; fi
   [ -z "$IGNORED" ] || echo "checks ignored on your word: $IGNORE_CHECKS"
   echo "merged $BR into master (tagged $VER), then tag $VER (the master merge commit ${nm:0:7}) into $second (${ns:0:7})${KEEP:+; kept $BR}$([ -n "$KEEP" ] || echo "; deleted $BR")"
   [ "$second" != develop ] || parking_follow
@@ -1334,6 +1334,7 @@ release_finish_resume() {
   rb0=$(jq -r '.ctx.rb0' "$f"); k1=$(jq -r '.ctx.k1' "$f"); k2=$(jq -r '.ctx.k2' "$f"); PUSHED=''; [ "$(jq -r '.pushed' "$f")" != true ] || PUSHED=1
   # the push addresses the plan of the finish covered and their fingerprint, for the deletion still to come (a record without the fingerprint names none that binds)
   PDEST=$(jq -r 'if (.ctx.dest | type) == "string" and (.ctx.dest_fp | type) == "string" then .ctx.dest else "-" end' "$f"); PFP=$(jq -r '.ctx.dest_fp // ""' "$f")
+  PR_SCOPE=$(jq -r '.ctx.pr_scope // empty' "$f")
   tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$SD_LINE"; } | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}" --verb "release finish" --target "$PROJ:$VER")
   echo "finish $KIND $VER of $PROJ was cut off$([ -n "$PUSHED" ] && echo ": origin holds the release (master, $second and the tag, asked just now)" || echo " (no origin)"); finishing it:"
   echo "  merge into: master (tag $VER), then the tag into $second; $([ -n "$PUSHED" ] && echo "push: yes, to origin/master, origin/$second and the tag $VER (origin holds them already)" || echo "push: no, master and $second stay local (no origin)")"
@@ -1484,62 +1485,290 @@ preflight_key() {
 # exit ends the verb with the tail of its output. It runs before the verb changes anything.
 run_preflight() { local k; k=$(preflight_key); [ -z "$k" ] || run_answer "$k" "$1" "nothing was changed"; }
 
-# --- the pull request and its CI checks (read-only calls through $GH)
-# pr_checks BRANCH -> PRC_STATE (pass|failing|pending|nopr|nochecks|noauth|nogh|unchecked), PRC_LINES ("name: pass|fail|pending|skipped" per check),
-# the counts PRC_PASS, PRC_FAIL, PRC_PEND and PRC_WHY. `pr checks` prints one tab-separated line per check (name, state, elapsed, url) when it is
-# not on a terminal, and exits 0 when all passed, 8 while some are pending, 1 otherwise. Never fails.
-pr_checks() {
-  local out rc=0 line name state st
-  PRC_STATE='' PRC_LINES='' PRC_WHY='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0
-  command -v "$GH" >/dev/null 2>&1 || { PRC_STATE=nogh; return 0; }
-  out=$(ghq -R "$(repo_slug)" pr checks "$1" 2>&1 </dev/null) || rc=$?
-  while IFS= read -r line; do
-    [[ $line == *$'\t'* ]] || continue
-    IFS=$'\t' read -r name state _ <<<"$line"
-    case $state in
-      pass) st=pass; PRC_PASS=$((PRC_PASS + 1));;
-      fail|failure|cancel|cancelled|error|timed_out) st=fail; PRC_FAIL=$((PRC_FAIL + 1));;
-      pending|queued|in_progress|waiting) st=pending; PRC_PEND=$((PRC_PEND + 1));;
-      skipping|skipped|neutral) st=skipped;;
-      *) st=${state:-unknown};;
-    esac
-    PRC_LINES+="$name: $st"$'\n'
-  done <<<"$out"
-  PRC_LINES=${PRC_LINES%$'\n'}
-  if [ "$rc" = 0 ]; then PRC_STATE=pass
-  elif [ "$PRC_FAIL" -gt 0 ]; then PRC_STATE=failing
-  elif [ "$PRC_PEND" -gt 0 ] || [ "$rc" = 8 ]; then PRC_STATE=pending
-  elif grep -qi 'no pull requests found' <<<"$out"; then PRC_STATE=nopr
-  elif grep -qi 'no checks reported' <<<"$out"; then PRC_STATE=nochecks
-  elif grep -qi 'auth login\|not logged in\|authentication' <<<"$out"; then PRC_STATE=noauth
-  else PRC_STATE=unchecked; PRC_WHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); fi
-  return 0
+# --- release pull requests. The git-flow merge target is master, including for hotfixes.
+PR_TOOL=$QARGI_TOOL/lib/release_pr.py
+PR_DOC=docs/flow/git-flow.md   # its section on release checks shows the two workflow lines
+PR_BASE=master
+PR_SCOPE=local PR_TARGET='' TS_PR_STATUS=''
+# Only the phase and check state belong in the contract. Keep the specific
+# evidence and the outcome of the push in the human diagnostic.
+pr_identity_refuse() {
+  REFUSE_MORE=$2
+  refuse release-pr-identity verb="release $verb" phase="$1"
 }
-# pr_checks_print BRANCH: pr_checks, then the verdict and one line per check; what could not be read is a warning, never a refusal
+# A failed lookup can invalidate a previously confirmed scope. Stop even
+# on override, but don't claim we observed a different pull request.
+pr_scope_refuse() {
+  case $PR_STATE in
+    unchecked|nogh|error)
+      case $1 in
+        resume) fail "cannot confirm the prepared pull request identity ($PR_WHY): nothing was pushed, the preparation and any signature request or signed tag are kept";;
+        *) fail "cannot confirm the pull request identity ($PR_WHY): nothing was pushed";;
+      esac;;
+  esac
+  pr_identity_refuse "$@"
+}
+# pr_checks_refuse PHASE TEXT. Rejected run evidence gets the decoder's reason
+# and what a workflow must have. Without that, waiting for the checks is no help.
+pr_checks_refuse() {
+  local line
+  [ -z "${PRC_ERROR:-}" ] || fail "$PRC_ERROR. $2"
+  case $PRC_STATE in nogh|unchecked|noauth) fail "$2";; esac
+  REFUSE_MORE=$2
+  if [ "$PRC_STATE" = unverified ]; then
+    line=$(python3 -I "$PR_TOOL" run-name) || line="the documented run-name: line"
+    REFUSE_MORE+=". Reason: ${PRC_WHY:-unknown}. Only a workflow with these two lines at the top level can prove a release: \`# qargi-release-checks: [\"JOB\", ...]\` with the names of its required jobs, and \`$line\` ($PR_DOC). If yours lacks them, waiting does not help: add them on $BR (qargi release fix $VER${HOTFIX:+ --hotfix}), push and wait for the new run"
+  fi
+  refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
+}
+pr_target() {
+  local url
+  url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || fail "${1:-}cannot read the pull request repository"
+  PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
+  PR_TARGET="$PR_REPO $PR_BASE $BR"
+}
+# pr_find HEAD: bind a unique open PR to the expected commit. Query by branch
+# without filtering out a second PR into another base. The list holds the pull
+# requests of forks too: the decoder leaves them out, refuses two of this
+# repository, and refuses a list that fills the limit as truncated.
+# pr_find HEAD PREFIX PREVIOUS, after a push that moved the branch from PREVIOUS:
+# a PR whose only difference is that it still shows PREVIOUS gives the state
+# behind, with its number in PR_LAG. PR_NUM stays empty, so it is no match.
+pr_find() {
+  local rows answer
+  pr_target "${2:-}"
+  PR_NUM='' PR_LAG='' PR_WHY='' PR_SCOPE="$PR_TARGET $1 unavailable"
+  case $PR_REPO in unsupported-*) PR_STATE=unsupported; return;; esac
+  command -v "$GH" >/dev/null 2>&1 || { PR_STATE=nogh PR_WHY="gh is not installed"; return; }
+  if ! rows=$(ghq -R "$PR_REPO" pr list --head "$BR" --state open --limit 101 \
+      --json number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner </dev/null 2>/dev/null); then
+    if [ -n "$rows" ]; then PR_STATE=error PR_WHY="partial pull request response"
+    else PR_STATE=unchecked PR_WHY="pull request lookup failed"; fi
+    return
+  fi
+  answer=$(python3 -I "$PR_TOOL" identify "$PR_REPO" "$PR_BASE" "$BR" "$1" "${3:-}" <<<"$rows") || {
+    if [ "$?" = 1 ]; then PR_STATE=invalid PR_WHY=${answer:-"invalid pull request response"}
+    else PR_STATE=error PR_WHY="pull request decoder failed"; fi
+    return
+  }
+  case $answer in
+    nopr) PR_STATE=nopr PR_SCOPE="$PR_TARGET $1 none"; return;;
+    behind\ *) PR_STATE=behind PR_LAG=${answer#behind } PR_WHY="wrong pull request head commit"; return;;
+  esac
+  PR_STATE=found PR_NUM=$answer PR_SCOPE="$PR_TARGET $1 #$answer"
+}
+# A push may advance an existing PR from the live remote head. Never
+# substitute a different PR between approval, preflight and the push.
+pr_before_push() {
+  pr_find "$1"
+  case $PR_STATE in
+    unchecked|nogh) PR_PUSH="$PR_TARGET unavailable"; return;;
+    invalid|error)
+      [ "$RSTATE" != unchecked ] || fail "cannot confirm $BR on origin: nothing was pushed"
+      pr_scope_refuse before-push "cannot establish the pull request identity of $BR: $PR_WHY; nothing was pushed";;
+  esac
+  PR_PUSH="$PR_TARGET ${PR_NUM:-none}${PR_NUM:+ at $1}"
+}
+# The push address can differ from the repository that will run CI.
+# Stream the exact response. Only a successful read and decoder exit 1
+# establish bad evidence. Any CLI failure (even after valid output) or
+# unexpected decoder exit is an operational error.
+pr_head_confirmed() (
+  local -a status
+  set -o pipefail
+  case $PR_REPO in
+    github.com/*)
+      if ghq api --hostname github.com "repos/${PR_REPO#github.com/}/git/ref/heads/$BR" </dev/null 2>/dev/null |
+          python3 -I "$PR_TOOL" github-ref "$PR_REPO" "$BR" "$h" >/dev/null; then
+        return 0
+      else
+        status=("${PIPESTATUS[@]}")
+        [ "${status[0]}" = 0 ] && [ "${status[1]}" = 1 ] && return 1
+        return 2
+      fi;;
+    *) return 1;;
+  esac
+)
+pr_lookup_required() {
+  [ "$PR_STATE" != error ] || fail "pushed $BR, but $PR_WHY: no pull request was verified"
+  [ "$PR_STATE" != nogh ] || fail "pushed $BR, but gh is not installed: open the pull request into master yourself"
+  [ "$PR_STATE" != unchecked ] || fail "pushed $BR, but pull request lookup failed: no pull request was verified; check it and plan the push again"
+}
+# pr_after_push NUMBER PREVIOUS: the PR that was open before the push (empty when
+# none was) and the head origin had then. GitHub updates a PR shortly after it
+# takes the push. Look again, for 15 seconds at most, only while this same PR
+# still shows PREVIOUS. Any other difference refuses at once.
+pr_after_push() {
+  local old=$1 previous=${2:-} url target=$PR_TARGET pause
+  pr_lookup_required
+  for pause in 1 2 3 4 5 ''; do
+    pr_find "$h" "pushed $BR, but " "${old:+$previous}"
+    [ -n "$pause" ] && [ "$PR_STATE" = behind ] && [ "$PR_LAG" = "$old" ] || break
+    sleep "$pause"
+  done
+  [ "$PR_TARGET" = "$target" ] || pr_identity_refuse after-push "pushed $BR, but the pull request target changed"
+  pr_lookup_required
+  if [ "$PR_STATE" = behind ] && [ "$PR_LAG" = "$old" ]; then
+    pr_identity_refuse after-push "pushed $BR, but GitHub still reports pull request #$old at ${previous:0:12}, its head before the push. Nothing else about it changed. Once GitHub shows ${h:0:12}, $([ -n "${CUT:-}" ] && echo "run this again: qargi release push $VER${HOTFIX:+ --hotfix} --plan $PLAN_ARG" || echo "plan the push again: qargi release push $VER${HOTFIX:+ --hotfix}")"
+  fi
+  if [ "$PR_STATE" = unsupported ]; then echo "pushed $BR; open the pull request into $PR_BASE yourself"; return; fi
+  if [ -n "$old" ]; then
+    [ "$PR_NUM" = "$old" ] || pr_identity_refuse after-push "pushed $BR, but the identity of pull request #$old changed (${PR_WHY:-$PR_STATE})"
+    echo "pushed $BR and updated PR #$PR_NUM: https://$PR_REPO/pull/$PR_NUM (it was open already; its checks run on the new head)"
+  else
+    [ "$PR_STATE" = nopr ] || pr_identity_refuse after-push "pushed $BR, but the pull request lookup changed (${PR_WHY:-$PR_STATE})"
+    local msg="pushed $BR, but could not confirm $BR at $h in $PR_REPO: no pull request was created"
+    pr_head_confirmed || {
+      [ "$?" = 1 ] || fail "$msg"
+      pr_identity_refuse after-push "$msg"
+    }
+    url=$(cd "$REPO" && ghq -R "$PR_REPO" pr create --base "$PR_BASE" --head "$BR" --title "$PROJ $VER" --body "$KIND $VER" </dev/null) \
+      || fail "pushed $BR; gh pr create failed: check the pull request and plan the push again"
+    pr_find "$h" "pushed $BR, but "
+    case $PR_STATE in
+      unchecked|nogh|error) fail "pushed $BR, but could not confirm the identity of the created pull request (${PR_WHY:-$PR_STATE})";;
+    esac
+    [ "$PR_TARGET" = "$target" ] && [ "$PR_STATE" = found ] && [ "${url,,}" = "https://$PR_REPO/pull/$PR_NUM" ] \
+      || pr_identity_refuse after-push "pushed $BR, but could not confirm the identity of the created pull request (${PR_WHY:-$PR_STATE})"
+    echo "pushed $BR and opened: $url"
+  fi
+}
+# A fetch can leave a stale tracking ref when the remote branch was deleted.
+# Recheck the actual branch and PR after lengthy local work, even on override.
+pr_confirm_finish() {
+  local expected=$PR_SCOPE msg="cannot confirm $BR at $h here and on origin: nothing was pushed"
+  local ref="refs/heads/$BR" local_head
+  remote_tip "$BR"
+  case $RSTATE in
+    found) [ "$RTIP" = "$h" ] || pr_identity_refuse final "$msg";;
+    absent) pr_identity_refuse final "$msg";;
+    *) fail "$msg";;  # Includes failure to read the origin URL.
+  esac
+  # Revision lookup can fall back to a tag. Require one direct branch,
+  # since for-each-ref also lists descendants and resolves symbolic refs.
+  local_head=$(g for-each-ref --format='%(refname) %(objectname) symref=%(symref)' "$ref") || fail "$msg"
+  [ "$local_head" = "$ref $h symref=" ] || pr_identity_refuse final "$msg"
+  pr_checks
+  [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$expected" ] \
+    || pr_scope_refuse final "the pull request identity changed during finish: nothing was pushed"
+  if [ "$PRC_STATE" != pass ]; then
+    [ -n "$IGNORE_CHECKS" ] || pr_checks_refuse final "pull request checks are $PRC_STATE at final confirmation: nothing was pushed"
+    IGNORED=1
+    echo "checks $PRC_STATE at final confirmation, ignored on your word: $IGNORE_CHECKS"
+  fi
+}
+# GitHub Actions adapter. Keep the host explicit even with GH_HOST set.
+# Only decoder exit 1 means rejected evidence. A failed API read can
+# leave a complete response, so stop before decoding it.
+github_run_proven() {
+  local api="repos/${PR_REPO#github.com/}" runs selected run attempt path workflow jobs total page rc
+  local list="$api/actions/runs?event=pull_request&head_sha=$h&per_page=100"
+  PRC_REASON=''
+  runs=$(ghq api --hostname github.com "$list" </dev/null 2>/dev/null) || return 2
+  # Forks can add runs of the same commit. Read every page of up to 1000 runs,
+  # the most GitHub serves. The decoder refuses a larger total and pages that
+  # do not add up to it.
+  total=$(jq -r '.total_count | numbers | if . > 1000 then 0 else floor end' <<<"$runs" 2>/dev/null) || total=0
+  for ((page = 2; (page - 1) * 100 < ${total:-0}; page++)); do
+    runs+=$'\n'$(ghq api --hostname github.com "$list&page=$page" </dev/null 2>/dev/null) || return 2
+  done
+  # The decoder prints its reason in place of the result when it rejects.
+  selected=$(python3 -I "$PR_TOOL" github-run "$PR_REPO" "$PR_BASE" "$BR" "$h" "$PR_NUM" <<<"$runs") || { rc=$?; PRC_REASON=$selected; return "$rc"; }
+  read -r run attempt path <<<"$selected" || return 2
+  workflow=$(ghq api --hostname github.com "$api/contents/$path?ref=$h" </dev/null 2>/dev/null) || return 2
+  jobs=$(ghq api --hostname github.com "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" </dev/null 2>/dev/null) || return 2
+  PRC_REASON=$(python3 -I "$PR_TOOL" github-jobs "$path" "$PR_REPO" "$h" "$run" "$attempt" <<<"$jobs" 3<<<"$workflow" 4<<<"$1")
+}
+github_checks() {
+  local out rc=0 result
+  out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket,link </dev/null 2>&1) || rc=$?
+  if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
+    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
+    if [[ $result == *$'\n'* ]]; then PRC_LINES=${result#*$'\n'}; fi
+    if [ "$PRC_STATE" = unverified ]; then
+      PRC_ERROR="gh pr checks failed (exit $rc)" PRC_WHY=$PRC_ERROR
+    elif [ "$PRC_STATE" = candidate ]; then
+      if github_run_proven "$out"; then PRC_STATE=pass
+      else
+        if [ "$?" != 1 ]; then PRC_ERROR="CI evidence lookup or decoder failed" PRC_REASON=''; fi
+        PRC_STATE=unverified PRC_WHY="CI run or required jobs not verified for this pull request, target and head${PRC_REASON:+: $PRC_REASON}"
+      fi
+    fi
+  elif [ "$?" != 1 ]; then
+    PRC_STATE=unverified PRC_ERROR="pull request checks decoder failed" PRC_WHY=$PRC_ERROR
+  else
+    [ "$rc" = 0 ] || PRC_ERROR="gh pr checks failed (exit $rc)"
+    case $out in
+      *"no checks reported"*) PRC_STATE=nochecks;;
+      *"auth login"*|*"not logged in"*|*"authentication"*) PRC_STATE=noauth;;
+      *) PRC_STATE=unchecked PRC_WHY="no valid check results";;
+    esac
+  fi
+}
+# Only a built-in adapter can establish a pass. Never report checks if the
+# identity changed during the read, even on status. While awaiting a
+# signature only the two identity reads matter. CI is gated at push.
+pr_checks() {
+  local before
+  PRC_LINES='' PRC_PASS=0 PRC_FAIL=0 PRC_PEND=0 PRC_ERROR=''
+  pr_find "$h"
+  PRC_STATE=$PR_STATE PRC_WHY=$PR_WHY
+  [ "$PR_STATE" != error ] || PRC_STATE=invalid
+  [ "$PR_STATE" = found ] || return 0
+  before=$PR_SCOPE
+  if [ "${1:-}" != identity ]; then
+    case $PR_REPO in
+      github.com/*) github_checks;;
+      *) PRC_STATE=unverified PRC_WHY="no CI evidence adapter for this repository";;
+    esac
+  fi
+  pr_find "$h"
+  if [ "$before" != "$PR_SCOPE" ] || [ "$PR_STATE" != found ]; then
+    PRC_STATE=invalid PRC_LINES=''
+    case $PR_STATE in
+      unchecked|nogh|error) PRC_WHY=$PR_WHY;;
+      *) PRC_WHY="pull request identity changed while reading checks";;
+    esac
+  fi
+}
+# pr_unpushed -> the advice when the one fault of the pull request is its head, and the branch here only adds commits to the one last seen on origin; nothing otherwise
+pr_unpushed() {
+  local at
+  [ "$PRC_STATE" = invalid ] && [ "$PRC_WHY" = "wrong pull request head commit" ] || return 0
+  at=$(remote_was "$BR"); [ -n "$at" ] && [ "$at" != "$h" ] && g merge-base --is-ancestor "$at" "$h" || return 0
+  echo ". $BR here is at ${h:0:12}, ahead of origin at ${at:0:12}: push it (qargi release push $VER${HOTFIX:+ --hotfix}) and wait for the checks of the new head"
+}
 pr_checks_print() {
-  local l
-  pr_checks "$1"
+  local l record
+  pr_checks
+  if [ "$verb" = status ] && ts_is; then
+    record=$(intent_file "$KIND-$VER")
+    if [ "$PRC_STATE" = invalid ]; then
+      TS_PR_STATUS=unconfirmed
+    elif [ "$PR_SCOPE" != "$(jq -r '.ctx.pr_scope // empty' "$record")" ]; then
+      if [ "$PR_STATE" = found ] && jq -e --arg h "$h" '.pushed == true and .ctx.head == $h' "$record" >/dev/null; then
+        TS_PR_STATUS=replaced PRC_WHY="pull request identity changed since preparation"
+      else
+        TS_PR_STATUS=unconfirmed PRC_WHY="cannot confirm the prepared pull request identity"
+      fi
+      PRC_STATE=invalid PRC_LINES=''
+    fi
+  fi
+  echo "pull request scope: $PR_SCOPE"
   case $PRC_STATE in
-    pass) echo "pull request checks of $1: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
-    failing) echo "pull request checks of $1: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed";;
-    pending) echo "pull request checks of $1: $PRC_PEND pending, $PRC_PASS passed";;
-    nopr) echo "warning: no pull request for $1, so no CI ran on it (qargi release push $VER${HOTFIX:+ --hotfix})";;
-    nochecks) echo "warning: the pull request of $1 reports no checks";;
-    nogh) echo "warning: gh is not installed, so the pull request checks of $1 were not read";;
-    noauth) echo "warning: gh is not authenticated, so the pull request checks of $1 were not read (gh auth login)";;
-    *) echo "warning: could not read the pull request checks of $1 (${PRC_WHY:-no answer})";;
+    invalid) echo "warning: pull request identity refused for $BR ($PRC_WHY)$(pr_unpushed)";;
+    unverified) echo "warning: $PRC_WHY$([ -n "$PRC_ERROR" ] || echo " (what a workflow needs: $PR_DOC)")";;
+    unsupported) echo "warning: no pull request adapter for this repository";;
+    pass) echo "pull request checks of $BR: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
+    failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed";;
+    pending) echo "pull request checks of $BR: $PRC_PEND pending, $PRC_PASS passed";;
+    nopr) echo "warning: no pull request for $BR, so no CI ran on it (qargi release push $VER${HOTFIX:+ --hotfix})";;
+    nochecks) echo "warning: the pull request of $BR reports no checks";;
+    nogh) echo "warning: gh is not installed, so the pull request checks of $BR were not read";;
+    noauth) echo "warning: gh is not authenticated, so the pull request checks of $BR were not read (gh auth login)";;
+    *) echo "warning: could not read the pull request checks of $BR (${PRC_WHY:-no answer})";;
   esac
   [ -z "$PRC_LINES" ] || while IFS= read -r l; do echo "  check $l"; done <<<"$PRC_LINES"
-}
-# pr_find BRANCH -> PR_NUM and PR_URL of the open pull request whose head is BRANCH (empty: none, or it could not be asked). Read-only.
-pr_find() {
-  local out
-  PR_NUM='' PR_URL=''
-  command -v "$GH" >/dev/null 2>&1 || return 0
-  out=$(ghq -R "$(repo_slug)" pr list --head "$1" --state open --json number,url --jq '.[] | "\(.number) \(.url)"' 2>/dev/null </dev/null | head -1) || return 0
-  read -r PR_NUM PR_URL <<<"$out"
-  case $PR_NUM in ''|*[!0-9]*) PR_NUM='' PR_URL='';; esac
-  return 0
 }
 # remote_tag_state TAG -> RTAG (pushed|absent|none|unchecked): does the live origin have the tag? Bounded like remote_tip. Never fails.
 remote_tag_state() {
@@ -1774,13 +2003,38 @@ cut_push_why() {
 # fields of that code besides the verb) and CW_TEXT (what is particular: the heads, the sentence step_gate adds to the refusal). It reads what the verb has at that point:
 # h and second (push, finish), tc (site).
 cut_why() {
-  local s=$1 tok=$2 need='' p anchor
+  local s=$1 tok=$2 need='' p anchor scope
   CW_CODE='' CW_ARGS=() CW_TEXT='' CW_FIX=''
   case $s in push) need=start;; finish) need="start$(jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null && echo ' push')";; site) need=finish;; esac
   for p in $need; do
     jq -e --arg p "$p" '.done[$p] != null' "$CUTREC" >/dev/null || { CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the step $p of the cut is not done yet (qargi release plan $VER shows where the cut is)"; return 0; }
   done
-  if [ "$s" = push ]; then cut_push_why push; [ -z "$CW_CODE" ] || return 0; fi
+  if [ "$s" = push ]; then
+    cut_push_why push; [ -z "$CW_CODE" ] || return 0
+    case $PR_STATE in
+      unchecked|nogh|unsupported)
+        CW_CODE=cut-not-covering CW_ARGS=(step=push) CW_TEXT="a branch-only push needs its own plan and approval"
+        return 0;;
+    esac
+  fi
+  if [ "$s" = push ] || { [ "$s" = finish ] && [ -n "$PR_TARGET" ] && [[ $need == *push ]]; }; then
+    if [ "$PR_TARGET" != "$(cut_get '.pr_target // empty')" ]; then
+      CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the pull request target differs from the cut"
+      return 0
+    fi
+    if [ "$s" = finish ] || [ -n "$(cut_get '.done.push // empty')" ]; then
+      scope=$(cut_get '.done.push.pr_scope // empty')
+      # A push under this cut that moved origin and then could not confirm the PR left its head in .sent (cut_sent). Its retry takes the recorded PR at that head, while
+      # origin is still there. No other head and no other number is taken.
+      if [ "$s" = push ] && [ -n "$RTIP" ] && [ "$RTIP" = "$(cut_get '.sent.head // empty')" ]; then
+        case $scope in "$PR_TARGET "*" #"*) scope="$PR_TARGET $RTIP #${scope##*#}";; esac
+      fi
+      if [ "$PR_SCOPE" != "$scope" ]; then
+        CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the pull request identity differs from the push recorded by the cut"
+        return 0
+      fi
+    fi
+  fi
   if [ "$s" = push ]; then anchor=$(cut_anchor)   # a fix the lead recorded moves the anchor; push takes the commits since it
   elif jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null; then anchor=$(cut_get '.done.push.head // empty')   # finish needs the head that was pushed, the one CI saw
   else anchor=$(cut_anchor); fi
@@ -1869,7 +2123,9 @@ dry_after_plan() {
     push)
       [ -z "${join:-}" ] || need_free_wt "$BR"
       pk=$(preflight_key); [ -z "$pk" ] || echo "not run in a dry run: the preflight (release.$pk), which the apply runs in a copy of $BR before the push"
-      echo "not asked in a dry run: gh pr create; the push would update the open pull request of $BR, or open one";;
+      if [ "$PR_STATE" = unsupported ]; then echo "open the pull request on your forge after pushing the branch"
+      elif [ "$PR_STATE" = unchecked ] || [ "$PR_STATE" = nogh ]; then echo "not asked in a dry run: gh pr create; pull request lookup failed"
+      else echo "not asked in a dry run: gh pr create; the push would update the open pull request of $BR, or open one"; fi;;
   esac
   exit 0
 }
@@ -1881,17 +2137,85 @@ cut_done() {
   [ -z "$CUT" ] || via="cut"
   # seq counts the steps of the record, so what came last is told without the clock (two steps can fall in one second); own_plan, for a push under its own plan, is that plan's token
   # shellcheck disable=SC2016  # a jq program
-  json_update "$CUTREC" '.done[$s] = ({at: $t, via: $v, head: $h, commit: $c, seq: ((([.done[] | (.seq // 0)] | max) // 0) + 1)} + (if $o == "" then {} else {own_plan: $o} end))' \
-    --arg s "$1" --arg t "$(now)" --arg v "$via" --arg h "${2:-}" --arg c "${3:-}" --arg o "${4:-}" \
+  json_update "$CUTREC" '.done[$s] = ({at: $t, via: $v, head: $h, commit: $c, seq: ((([.done[] | (.seq // 0)] | max) // 0) + 1)} + (if $o == "" then {} else {own_plan: $o} end) + (if $s == "push" then {pr_scope: $pr} else {} end)) | if $s == "push" then del(.sent) else . end' \
+    --arg s "$1" --arg t "$(now)" --arg v "$via" --arg h "${2:-}" --arg c "${3:-}" --arg o "${4:-}" --arg pr "$PR_SCOPE" \
     || echo "note: could not record the step $1 in the cut record $CUTREC" >&2
   audit_log "release:cut-step" "$PROJ $VER $1 via $via plan $(cut_get .token)"
 }
+# cut_sent HEAD: records that a push under the cut moved the branch on origin to HEAD, before the pull request is confirmed. The step is not done yet. The record lets a
+# retry under the cut go on from this head (cut_why), and cut_done drops it once a push is confirmed.
+cut_sent() {
+  dry_stop cut_sent
+  [ -n "$CUT" ] || return 0
+  # shellcheck disable=SC2016  # a jq program
+  json_update "$CUTREC" '.sent = {head: $h, at: $t}' --arg h "$1" --arg t "$(now)" \
+    || echo "note: could not record the pushed head in the cut record $CUTREC" >&2
+}
+# cut_forge: the cut pushes to a repository without a pull request adapter, so cut_why never lets it stand in for the push
+cut_forge() { [[ $(cut_get '.pr_target // empty') == unsupported-* ]]; }
+# cut_push_covers -> 0 when the cut would take a push of BR at h now, asked as push does (step_gate); else 1 with the reason on standard output. It moves and records nothing.
+cut_push_covers() (
+  remote_tip "$BR"; pr_find "$RTIP"
+  [ "$PR_STATE" = found ] || [ "$PR_STATE" = unsupported ] || { echo "the open pull request is not confirmed (${PR_WHY:-$PR_STATE})"; exit 1; }
+  cut_why push ''
+  [ -z "$CW_CODE" ] || { echo "$CW_TEXT"; exit 1; }
+)
 # cut_next: the next step of the recorded cut, as a command
 cut_next() {
-  local n tk
+  local n tk kind current='' pushed moved why
   [ -f "$CUTREC" ] || return 0
+  # Status already gave signing or recovery instructions, even if the cut
+  # record is still missing an earlier step.
+  if [ "$verb" = status ] && [ -n "$TS_HELD" ] && jq -e '.done.finish == null' "$CUTREC" >/dev/null; then return 0; fi
   n=$(jq -r '. as $r | [.steps[] | select($r.done[.] == null)] | first // empty' "$CUTREC"); tk=$(cut_get .token)
   if [ -z "$n" ]; then echo "the cut $tk of $VER is complete: every step is done (publish is not in the cut: qargi release publish $VER has its own plan, and is not needed when the tag's release workflow publishes the GitHub release)"; return 0; fi
+  if [ "$n" = finish ]; then
+    # Start can lead straight to a local finish. Push has just looked up
+    # the PR. Both still need to check for an owner-signed finish in progress.
+    kind=$(cut_get .kind)
+    case $verb in
+      status) current=1;;
+      start|push) ts_held; [ -n "$TS_HELD" ] || current=1;;
+    esac
+    # Other callers (including a reopened plan) have only the cut record.
+    if [ -z "$current" ] || [ "$kind" != "$KIND" ]; then
+      echo "for current finish instructions: qargi release status $VER$([ "$kind" = hotfix ] && echo ' --hotfix')"
+      return 0
+    fi
+    # Match cut_why on origin before checking the PR. A local cut has no push step.
+    if jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null; then
+      if ! g remote get-url origin >/dev/null 2>&1; then
+        echo "warning: origin was removed, but the cut requires a push. Review a separate finish plan."
+        return 0
+      fi
+    elif g remote get-url origin >/dev/null 2>&1; then
+      echo "warning: origin was added, but the cut covers only a local finish. Review a separate finish plan."
+      return 0
+    fi
+    # The branch moved after its push: finish needs the new head on origin first, whatever plan it gets.
+    pushed=$(cut_get '.done.push.head // empty')
+    if [ "$verb" = status ] && [ -n "$pushed" ] && [ -n "$h" ] && [ "$h" != "$pushed" ]; then
+      moved="$BR is at ${h:0:7}, and the cut last pushed ${pushed:0:7}: finish needs this head on origin and its checks passed"
+      if why=$(cut_push_covers 2>/dev/null); then echo "next in the cut $tk: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tk ($moved)"
+      else echo "next: qargi release push $VER${HOTFIX:+ --hotfix} (with its own plan and approval. $moved. The cut $tk does not cover this push: ${why:-it cannot be checked})"; fi
+      return 0
+    fi
+    # A push under its own plan updates the scope but leaves the cut's target fixed.
+    if jq -e '.done.push != null' "$CUTREC" >/dev/null &&
+       { { [ "${PR_STATE:-}" != found ] && [ "${PR_STATE:-}" != unsupported ]; } || [ "${PRC_STATE:-}" = invalid ] ||
+         [ -z "$PR_TARGET" ] || [ "$PR_TARGET" != "$(cut_get '.pr_target // empty')" ] ||
+         [ -z "$PR_SCOPE" ] || [ "$PR_SCOPE" != "$(cut_get '.done.push.pr_scope // empty')" ]; }; then
+      echo "warning: cannot confirm the pull request recorded by the cut. Review a separate finish plan."
+      return 0
+    fi
+    if cut_forge; then
+      echo "next in the cut $tk, once the review and the checks on your forge are done: qargi release finish $VER${HOTFIX:+ --hotfix} --ignore-checks \"WORDS\" --plan $tk (WORDS are your own, on the review and the checks: qargi cannot read them there)"
+      return 0
+    fi
+  fi
+  if [ "$n" = push ] && cut_forge; then
+    echo "next: qargi release push $VER${HOTFIX:+ --hotfix} (with its own plan and approval: the repository is not on GitHub.com, so the token of the cut $tk does not cover the push). Then open the pull request into master yourself"; return 0
+  fi
   if [ "$n" = site ] && [ "$(cut_get '.site_push // false')" != true ]; then
     echo "next: qargi release site $VER (with its own plan: the cut $tk was approved without the push of the site branch, so its token does not cover it)"; return 0
   fi
@@ -1947,7 +2271,9 @@ fix_record() {
   fix_scan "$anchor" "$h"
   if [ "${#FIX_OUT[@]}" = 0 ]; then
     cut_done fix "$h"
-    echo "inside the cut: ${#FIX_COMMITS[@]} commit$([ "${#FIX_COMMITS[@]}" = 1 ] || echo s) since ${anchor:0:7} change only the paths the cut's plan named: push goes on under its approval (qargi release push $VER${HOTFIX:+ --hotfix} --plan $(cut_get .token))"
+    echo "inside the cut: ${#FIX_COMMITS[@]} commit$([ "${#FIX_COMMITS[@]}" = 1 ] || echo s) since ${anchor:0:7} change only the paths the cut's plan named: $(
+      if cut_forge; then echo "the repository is not on GitHub.com, so push takes its own plan (qargi release push $VER${HOTFIX:+ --hotfix})"
+      else echo "push goes on under its approval (qargi release push $VER${HOTFIX:+ --hotfix} --plan $(cut_get .token))"; fi)"
   else
     echo "outside the cut: push will take its own plan (the cut records nothing of these commits; $(IFS=' '; echo "${FIX_OUT[*]}") change a path the cut's plan did not name)"
     notice cut-fix-outside verb="release fix" commits="$(IFS=,; echo "${FIX_OUT[*]}")"
@@ -1963,7 +2289,8 @@ push_since_cut() {
   if [ -z "$FIX_ON" ]; then echo "warning: $BR is at ${h:0:7}, which does not follow ${anchor:0:7}, where the cut $(cut_get .token) left it, on the branch's own line: it was reset or rewritten, so the cut does not cover this push"; return 0; fi
   echo "commits on $BR since the cut $(cut_get .token) last stood at ${anchor:0:7}: ${#FIX_COMMITS[@]}"
   for c in "${FIX_COMMITS[@]}"; do echo "  $(g log -1 --format='%h %s' "$c")"; done | head -n 30
-  if [ "${#FIX_OUT[@]}" = 0 ]; then echo "  all of them change only the paths the cut's plan named: the push goes on under the cut's approval (--plan $(cut_get .token)); this plan covers them too"
+  if [ "${#FIX_OUT[@]}" = 0 ] && cut_forge; then echo "  all of them change only the paths the cut's plan named, but the repository is not on GitHub.com: the cut does not cover this push, which takes this plan and the owner's own approval"
+  elif [ "${#FIX_OUT[@]}" = 0 ]; then echo "  all of them change only the paths the cut's plan named: the push goes on under the cut's approval (--plan $(cut_get .token)); this plan covers them too"
   else echo "  outside the cut's paths: ${FIX_OUT[*]}: the cut does not cover this push; this plan lists every commit above and takes the owner's own approval"; fi
 }
 cut_load
@@ -2008,6 +2335,7 @@ ts_gitdir() { g rev-parse --path-format=absolute --git-common-dir; }
 # preparation plan) and TS_REC (the file)
 ts_load() {
   TS_REC=$(intent_file "$KIND-$VER")
+  PR_SCOPE=$(jq -r '.ctx.pr_scope // empty' "$TS_REC")
   local v
   v=$(jq -r '[.state, .refs[0].local_old, .refs[0].origin_old, .refs[0].new, .refs[1].local_old, .refs[1].origin_old, .refs[1].new, .refs[2].new, .ctx.head, .ctx.second,
               .ctx.keep, .ctx.ignored, .ctx.ignore_checks, .ctx.rb0, .ctx.k1, .ctx.k2, (if .pushed then "1" else "" end), .ctx.dest, .ctx.dest_fp, .ctx.prep_token] | map(. // "") | join("\u001f")' "$TS_REC") \
@@ -2037,6 +2365,9 @@ ts_inputs() {
       else TS_STALE+=$'\n'"  $(ts_pending "$r") is missing and could not be made again at ${want:0:12}"; fi
     elif [ "$cur" != "$want" ]; then TS_FOREIGN+=$'\n'"  $(ts_pending "$r") is at $cur, not at the merge $want this finish recorded"; fi
   done
+  if [ "$TS_STATE" = prepared ] && [ -n "$PUSHED" ] && [ -z "$TS_FOREIGN$TS_STALE" ]; then
+    ts_pr_scope identity
+  fi
 }
 # ts_tag_here -> TS_TAG: absent, ours (refs/tags/VERSION is the signed object the record names) or foreign (any other id: never moved or deleted)
 ts_tag_here() {
@@ -2164,20 +2495,20 @@ ts_prepare() {
   done
   intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --arg kind "$KIND" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
     --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
-    --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" --arg pt "$tok" \
+    --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg pr "$PR_SCOPE" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" --arg pt "$tok" \
     --arg pm "$(ts_pending master)" --arg ps "$(ts_pending second)" \
     '{schema:2, verb:$verb, project:$project, name:$name, kind:$kind, state:"prepared", tag_sign:true, pushed:$pushed,
       refs:[{ref:"refs/heads/master", local_old:$m0, origin_old:$rm0, new:$nm, receipt:{state:"unknown"}}, {ref:("refs/heads/" + $s2), local_old:$s0, origin_old:$rs0, new:$ns, receipt:{state:"unknown"}},
             {ref:("refs/tags/" + $name), local_old:"", origin_old:"", new:"", commit:$nm, receipt:{state:"unknown"}}],
       pending:{master:$pm, second:$ps},
-      ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp, prep_token:$pt}, done:[]}')"
+      ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, pr_scope:$pr, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp, prep_token:$pt}, done:[]}')"
   z=$(ts_zero)
   for r in master second; do
     want=$nm; [ "$r" = master ] || want=$ns
     g update-ref "$(ts_pending "$r")" "$want" "$z" || fail "could not make $(ts_pending "$r") at $want: the record of the preparation is kept, and qargi release finish $VER${HOTFIX:+ --hotfix} makes it again"
   done
   FC_DROP=''
-  audit_log "release:finish-prepare" "$PROJ $VER${IGNORED:+ checks ignored: $IGNORE_CHECKS}"
+  audit_log "release:finish-prepare" "$PROJ $VER${IGNORED:+ checks ignored: $IGNORE_CHECKS (scope: $PR_SCOPE)}"
   ts_awaiting
 }
 # ts_token -> TS_TOK, the token of the resume plan: the project, the version, the old and new ids, the release head, the signed tag's id and name, the push
@@ -2185,9 +2516,24 @@ ts_prepare() {
 # on what the push address holds, so a push that was attempted and found not done is sent again under the same token
 ts_token() {
   TS_TOK=$(printf '%s\n' "$PROJ" "$VER" "$KIND" "$m0" "$s0" "$h" "$nm" "$ns" "$tagsha" "refs/tags/$VER" "${SD_LINE:-none}" "$(ts_rcpt .signers_sha256)" "$(ts_rcpt .key_fingerprint)" \
-    "tag_sign=true" "$KEEP" "$IGNORE_CHECKS" "$rm0" "$rs0" \
-    | plan_token --basis "project:name version:label kind:label master-old:sha second-old:sha head:sha master-new:sha second-new:sha tag:sha tag-ref:ref push-dest:name signers:name key:name tag-sign:label keep:label ignore-checks:name origin-master:sha origin-second:sha" \
+    "tag_sign=true" "$KEEP" "$IGNORE_CHECKS" "$rm0" "$rs0" "$PR_SCOPE" \
+    | plan_token --basis "project:name version:label kind:label master-old:sha second-old:sha head:sha master-new:sha second-new:sha tag:sha tag-ref:ref push-dest:name signers:name key:name tag-sign:label keep:label ignore-checks:name origin-master:sha origin-second:sha pull-request:name" \
       --verb "release finish" --target "$PROJ:$VER")
+}
+# A confirmed replacement permits a separate abandonment plan. A failed
+# or conflicting lookup cannot authorize either signing or abandonment.
+# After a push attempt this is only called once all three old refs are proven.
+ts_pr_scope() {
+  local prepared=$PR_SCOPE
+  pr_checks "$1"
+  if [ "$PR_STATE" = found ] && [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" != "$prepared" ]; then
+    TS_STALE+=$'\n'"  pull request identity changed since preparation from $prepared to $PR_SCOPE"
+  elif [ "$PRC_STATE" = invalid ] || [ "$PR_SCOPE" != "$prepared" ]; then
+    if [ "$TS_STATE" = prepared ]; then
+      pr_scope_refuse resume "cannot confirm the prepared pull request identity (${PRC_WHY:-$PR_STATE}): the preparation and any signature request are kept"
+    fi
+    pr_scope_refuse resume "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept"
+  fi
 }
 # ts_checks -> the release head at origin and the pull request's checks read again (with origin), or the local whole-suite run at the head (without); refused when
 # they do not hold (a check that fails now and was not ignored at the preparation, in the owner's words)
@@ -2195,10 +2541,13 @@ ts_checks() {
   if [ -n "$PUSHED" ]; then
     g fetch -q origin || fail "fetch failed: nothing was pushed"
     [ "$(g rev-parse -q --verify "refs/remotes/origin/$BR" 2>/dev/null || true)" = "$h" ] || TS_STALE+=$'\n'"  origin/$BR is not at the head ${h:0:12} that was prepared"
-    pr_checks "$BR"
+    local prepared=$PR_SCOPE
+    ts_pr_scope checks
+    [ "$PR_SCOPE" = "$prepared" ] || return 0
+    echo "pull request scope: $PR_SCOPE"
     if [ "$PRC_STATE" != pass ]; then
       if [ -n "$IGNORE_CHECKS" ]; then echo "the checks of the pull request of $BR are ${PRC_STATE}; ignored on the words recorded at the preparation: $IGNORE_CHECKS"; IGNORED=1
-      else fail "the checks of the pull request of $BR are $PRC_STATE now (they passed when the finish was prepared): nothing was pushed, and the signed tag and the preparation are kept. Wait for them, or fix, push and prepare again (the plan of qargi release finish $VER${HOTFIX:+ --hotfix} gives the preparation up once $BR moved)"; fi
+      else pr_checks_refuse resume "the checks of the pull request of $BR are $PRC_STATE now (they passed when the finish was prepared): nothing was pushed, and the signed tag and the preparation are kept. Wait for them, or fix, push and prepare again (the plan of qargi release finish $VER${HOTFIX:+ --hotfix} gives the preparation up once $BR moved)"; fi
     fi
   else
     [ "$(verified "$BR")" = "$h pass" ] || fail "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}); nothing was moved"
@@ -2226,6 +2575,9 @@ ts_resume() {
       fi
       [ -n "$TS_STALE" ] || ts_checks;;
     push-attempted|completed)
+      if [ -n "$PUSHED" ] && { [ -z "$PFP" ] || [ "$PFP" != "$SD_FP" ]; }; then
+        refuse push-recovery-destination verb="release finish"
+      fi
       if [ -n "$TS_ADDR" ]; then
         ts_observe
         case $TS_OBS in
@@ -2267,13 +2619,14 @@ ts_resume() {
     refuse plan-stale moved=signed-tag token="$TS_TOK"
   fi
   need_plan "$TS_TOK"
+  if [ -n "$PUSHED" ] && [ "$TS_OBS" != new ]; then pr_confirm_finish; fi
   [ "$TS_TAG" != absent ] || g update-ref "refs/tags/$VER" "$tagsha" "$(ts_zero)" || fail "could not make the tag $VER at $tagsha: nothing was pushed"
   if [ -n "$PUSHED" ] && [ "$TS_OBS" != new ]; then
     PDEST=$SD_DEST PFP=$SD_FP
     push_dest_held "$SD_DEST" "$SD_FP" "master, $second and the tag $VER" || fail "nothing was pushed; the signed tag and the preparation are kept"
     push_journal_url ${SD_RAW[@]+"${SD_RAW[@]}"}
-    intent_update "$KIND-$VER" '.state = "push-attempted" | .ctx.dest = $d | .ctx.dest_fp = $f | .expect = {address: $a, master: $m, second: $s, tag: ""}' \
-      --arg d "$SD_DEST" --arg f "$SD_FP" --arg a "$(dest_spell "$TS_ADDR")" --arg m "$rm0" --arg s "$rs0"
+    intent_update "$KIND-$VER" '.state = "push-attempted" | .ctx.ignored = $ig | .ctx.dest = $d | .ctx.dest_fp = $f | .expect = {address: $a, master: $m, second: $s, tag: ""}' \
+      --arg ig "$IGNORED" --arg d "$SD_DEST" --arg f "$SD_FP" --arg a "$(dest_spell "$TS_ADDR")" --arg m "$rm0" --arg s "$rs0"
     prc=0; pout=$(g push --porcelain --no-progress --atomic --no-follow-tags --force-with-lease="refs/heads/master:$rm0" --force-with-lease="refs/heads/$second:$rs0" \
       --force-with-lease="refs/tags/$VER:" origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "$tagsha:refs/tags/$VER") || prc=$?
     ra=$(push_receipt "$pout" refs/heads/master "$rm0" "$nm"); rs=$(push_receipt "$pout" "refs/heads/$second" "$rs0" "$ns"); rt=$(push_receipt "$pout" "refs/tags/$VER" "" "$tagsha")
@@ -2529,14 +2882,50 @@ ts_status_request() {
   else echo "tag_sign: prepared; the signature request expired at $exp (payload sha256 $psha), and a signature of it is not used: qargi release sign-tag $VER$hot --request writes a new one"; fi
 }
 ts_status() {
-  local nm oid hot f past
+  local nm oid hot f past now_at was_at
   TS_VWHY=''
   ts_held
   hot=''; [ "$TS_HELDKIND" != hotfix ] || hot=' --hotfix'
+  # An attempted push still needs observation at its recorded destination.
+  if [ "$TS_HELD" = prepared ] || [ "$TS_HELD" = signed ]; then
+    # Status can find a preparation even when the branch or origin is gone,
+    # or the lookup was for the other kind of release. Only a local finish
+    # can proceed without a pull request lookup.
+    if [ "$TS_HELDKIND" != "$KIND" ] ||
+       { [ "$PR_SCOPE" = local ] && ! jq -e --arg h "$h" '
+           .pushed == false and .ctx.pr_scope == "local" and .ctx.head == $h
+         ' "$TS_HELDREC" >/dev/null; }; then
+      TS_PR_STATUS=unconfirmed
+    fi
+    # A branch that moved is a fact of its own, whatever the pull request shows: finish then gives the preparation up (ts_inputs, ts_stale_plan).
+    # A branch or an origin that is missing, and the other kind of release, stay unconfirmed.
+    now_at=$(sha_of "$BR") was_at=$(jq -r '.ctx.head // empty' "$TS_HELDREC" 2>/dev/null) || was_at=''
+    if [ "$TS_HELDKIND" = "$KIND" ] && [ -n "$now_at" ] && [ -n "$was_at" ] && [ "$now_at" != "$was_at" ] &&
+       [ "$(jq -r '.pushed' "$TS_HELDREC")" = "$(g remote get-url origin >/dev/null 2>&1 && echo true || echo false)" ]; then
+      TS_PR_STATUS=moved
+    fi
+    case $TS_PR_STATUS in
+      moved)
+        echo "tag_sign: $TS_HELD. $BR moved after the preparation, from ${was_at:0:12} to ${now_at:0:12}, so what was prepared is not what would be released. Run qargi release finish $VER$hot to review the separate plan to abandon this preparation. It requires its own approval. Then push the branch if origin lacks its head, wait for the checks and prepare again."
+        return 0;;
+      replaced)
+        echo "tag_sign: $TS_HELD. The pull request changed. Run qargi release finish $VER$hot to review the separate plan to abandon this preparation. It requires its own approval."
+        return 0;;
+      unconfirmed)
+        echo "tag_sign: $TS_HELD. The preparation is kept. Resolve the pull request identity before continuing."
+        return 0;;
+    esac
+  fi
   case $TS_HELD in
     prepared) echo "tag_sign: prepared: the finish of $VER awaits the owner's signature; the merges are held under refs/qargi/pending/$VER/ and nothing is tagged, moved or pushed. Next: $(if sign_on_host_off; then echo "the owner signs a request on their signing machine ($(ts_sign_cmd "$hot"))"; else echo "the owner runs qargi release sign-tag $VER$hot --key FILE, or signs a request on their signing machine (qargi release sign-tag $VER$hot --request, then --signature FILE)"; fi)"
               ts_status_request; return 0;;
-    signed) echo "tag_sign: signed, not pushed: the owner's tag object $(jq -r '.refs[2].new // empty' "$TS_HELDREC" 2>/dev/null) of $VER is made here; master, the second target and the tag have not reached origin. Next: qargi release finish $VER$hot (the plan of the push)"; return 0;;
+    signed)
+      if [ "$PR_SCOPE" = local ]; then
+        echo "tag_sign: signed locally. Next: qargi release finish $VER$hot to review the local moves."
+      else
+        echo "tag_sign: signed, not pushed: the owner's tag object $(jq -r '.refs[2].new // empty' "$TS_HELDREC" 2>/dev/null) of $VER is made here; master, the second target and the tag have not reached origin. Next: qargi release finish $VER$hot (the plan of the push)"
+      fi
+      return 0;;
     push-attempted) echo "tag_sign: push attempted: the atomic push of $VER was sent and its outcome is not known here; master and the second target have not moved here. Next: qargi release finish $VER$hot asks the push address first"; return 0;;
     completed) echo "tag_sign: pushed: origin holds the owner-signed tag of $VER; the local steps of finish are left. Next: qargi release finish $VER$hot"; return 0;;
   esac
@@ -2595,7 +2984,8 @@ case $verb in
     pushdest='' pushfp='' pushshow=''
     if [ -n "$haspush" ]; then
       site_dest; pushdest=$SD_DEST pushfp=$SD_FP pushshow=$SD_SHOW
-      tokv+=("$SD_LINE"); tokl+=" push-dest:name"
+      pr_target
+      tokv+=("$SD_LINE" "$PR_TARGET"); tokl+=" push-dest:name pull-request:name"
     fi
     sitebr='' sitedest='' sitefp='' siteshow=''
     if [ -n "$site" ]; then
@@ -2608,8 +2998,13 @@ case $verb in
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import jsonplan; print(jsonplan.plan_text(sys.stdin.read(), sys.argv[2]))' \
       "$(dirname "$(readlink -f "$0")")" "$stok" <<<"$sout" | sed 's/^/     /'
     n=2
-    if [ -n "$haspush" ]; then
+    if [ -n "$haspush" ] && [[ $PR_REPO == unsupported-* ]]; then
+      echo "$n. push: push $BR to origin (a branch that shares no history with master is joined first). The repository is not on GitHub.com, so qargi opens and checks no pull request, and this approval does not cover the push: it takes its own plan and approval (qargi release push $VER${HOTFIX:+ --hotfix}). Then open the pull request into master yourself. The cut goes on from there: qargi release finish $VER${HOTFIX:+ --hotfix} --ignore-checks \"WORDS\" --plan TOKEN, with the cut's token and your own words on the review and the checks, which qargi cannot read"
+      echo "   pull request target: $PR_TARGET (the push records the head for finish)"
+      echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
+    elif [ -n "$haspush" ]; then
       echo "$n. push: push $BR to origin and open the pull request into master, so CI runs on the commit that will be released (a branch that shares no history with master is joined first). The cut covers the branch as start leaves it, and a fix that changes only these paths goes on under this approval: $fixl (docs/ and the manual pages are outside: a manual page is generated from the code). A commit that changes any other path is pushed with the push's own plan (release fix VER --push), shown and approved on its own, and the cut goes on from there. qargi release fix $VER --record journals the commits and says which of the two applies."
+      echo "   pull request target: $PR_TARGET (the push records the open pull request number and head for finish). A branch-only push needs its own approval."
       echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
     else echo "$n. push: not in this cut: the repository has no origin remote, so no CI runs; finish then needs a passing local whole-suite run at the head (qargi release verify $VER${HOTFIX:+ --hotfix})"; fi
     n=3
@@ -2642,9 +3037,9 @@ case $verb in
     }
     mkdir -p "$DA_STATE/release"
     jq -n --arg p "$PROJ" --arg v "$VER" --arg k "$KIND" --arg tok "$tok" --arg at "$(now)" --arg date "$DATE" --arg keep "$KEEP" --arg ae "$ALLOW_EMPTY" --arg b0 "$b0" --arg m "$msha" \
-      --arg second "$second" --arg st "$stok" --arg words "$APPROVED" --argjson steps "$(printf '%s\n' "${steps// /$'\n'}" | jq -R . | jq -sc .)" --arg lead "$LEAD_ID" \
+      --arg second "$second" --arg st "$stok" --arg words "$APPROVED" --argjson steps "$(printf '%s\n' "${steps// /$'\n'}" | jq -R . | jq -sc .)" --arg lead "$LEAD_ID" --arg pr "${PR_TARGET:-}" \
       --argjson sp "$([ -n "$site" ] && [ -n "$haspush" ] && echo true || echo false)" --arg sbr "$sitebr" --argjson sdest "${sitedest:-null}" --argjson pdest "${pushdest:-null}" --arg sfp "$sitefp" --arg pfp "$pushfp" --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
-      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, site_push:$sp, site_branch:$sbr, site_dest:$sdest, site_dest_fp:(if $sfp == "" then null else $sfp end), push_dest:$pdest, push_dest_fp:(if $pfp == "" then null else $pfp end), done:{}}' > "$CUTREC.tmp" \
+      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, pr_target:$pr, site_push:$sp, site_branch:$sbr, site_dest:$sdest, site_dest_fp:(if $sfp == "" then null else $sfp end), push_dest:$pdest, push_dest_fp:(if $pfp == "" then null else $pfp end), done:{}}' > "$CUTREC.tmp" \
       && chmod 600 "$CUTREC.tmp" && mv "$CUTREC.tmp" "$CUTREC" || die "could not write the cut record $CUTREC"
     audit_log "release:cut" "$PROJ $VER $KIND plan $tok steps: $steps"
     echo "approved the cut $tok of $KIND $VER in the words: $APPROVED"
@@ -2762,7 +3157,7 @@ case $verb in
     version_files_report "$BR"
     remote_report "$BR"; remote_report "$BASE"
     g rev-parse -q --verify "refs/tags/$VER" >/dev/null && echo "tag $VER exists" || true
-    if g remote get-url origin >/dev/null 2>&1; then pr_checks_print "$BR"; fi
+    if g remote get-url origin >/dev/null 2>&1; then pr_checks_print; fi
     ts_status   # release.tag_sign: prepared, signed and not pushed, push attempted; else whether the tag is the owner's
     case $TS_HELD in prepared|signed|push-attempted) ;; *) tag_checks; sign_status;; esac   # a tag not released yet has no release, signature or after-steps to look at
     site_status
@@ -2825,10 +3220,7 @@ case $verb in
     join='' msha=''; if branch_exists master && no_merge_base master "$BR"; then join=1; msha=$(sha_of master); fi   # the plan joins the history of master first (the master it shows)
     push_draft_gate "$h"   # the head the plan pins carries no draft (.qargi-drafts/): refused before any plan, related histories or not
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin: the token covers them (their fingerprint too), and they are read again right before the push
-    tok=$( { printf '%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$SD_LINE"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name join:label master:sha" --verb "release push" --target "$PROJ:$VER")
     echo "push: yes, to origin/$BR (no other branch is pushed; a plain push, never forced)"
-    echo "merge into: master, by the pull request this push opens or updates (finish merges it later)"
-    echo "push $BR (at $(g rev-parse --short "$BR")) to origin and open a pull request into master, so CI runs on the commit that will be released"
     echo "push addresses: $SD_SHOW (the approval covers these; the push is refused if a push to origin goes elsewhere when it is made)"
     if [ -n "$join" ]; then
       echo "master (at $(g rev-parse --short master)) and $BR have no merge base: they share no history, so finish could not merge them (git refuses unrelated histories; master may be one snapshot commit)"
@@ -2841,9 +3233,22 @@ case $verb in
     notes_report
     remote_report "$BR"
     pw=$(wt_of "$BR"); [ -z "$pw" ] || [ -z "$(git -C "$pw" status --porcelain 2>/dev/null)" ] || echo "warning: $pw has uncommitted changes: only what is committed on $BR is pushed"
-    pr_find "$BR"; [ -z "$PR_NUM" ] || echo "the pull request #$PR_NUM of $BR is open already: the push updates it${PR_URL:+ ($PR_URL)}"
+    pr_before_push "$RTIP"
+    planned_pr=$PR_PUSH old_num=$PR_NUM
+    echo "pull request target: $PR_TARGET"
+    case $PR_STATE in
+      unchecked|nogh)
+        echo "merge into: $PR_BASE (push $BR at ${h:0:12} to origin)"
+        echo "warning: pull request lookup failed; this plan only pushes the branch and reports the unverified pull request as a failure";;
+      unsupported) echo "merge into: $PR_BASE (open the pull request on your forge after pushing $BR at ${h:0:12})";;
+      *)
+        echo "merge into: master, by the pull request this push opens or updates (finish merges it later)"
+        echo "push $BR (at $(g rev-parse --short "$BR")) to origin and open a pull request into master, so CI runs on the commit that will be released";;
+    esac
+    [ -z "$PR_NUM" ] || echo "the pull request #$PR_NUM of $BR is open already: the push updates it (at $RTIP)"
+    tok=$( { printf '%s\n' "$PROJ" "$BR" "$h" "$SD_LINE" "$planned_pr"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name pull-request:name join:label master:sha" --verb "release push" --target "$PROJ:$VER")
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest${join:+ join master}"
+    [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest pull-request${join:+ join master}"
     step_gate push "$tok"
     # the destination the approval covered, carried to the check right before the push: under the cut the one its record keeps (cut_push_why compared it at the
     # gate), else the one this plan's token covers; never another reading of origin
@@ -2867,6 +3272,11 @@ case $verb in
     # the secret scan of exactly what the push sends (gitflow.sh, push_secret_scan): from the tip origin has for the branch, asked live, else from origin's master
     # (the base of the pull request), else the whole history of the head; a scan that does not pass refuses (push-secret-scan) and nothing is pushed
     push_secret_scan "release push" "nothing was pushed: $BR here is at ${h:0:12}$([ -z "$join" ] || echo " (the join commit)"); take the secret out of $BR, then run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is" "$BR" "$h" master
+    remote_tip "$BR"
+    pr_before_push "$RTIP"
+    [ "$planned_pr" = "$PR_PUSH" ] || pr_scope_refuse before-push "the pull request changed after the plan: nothing was pushed"
+    # The scan and the forge lookup both ran since the first address check.
+    push_dest_held "$pdest" "$pfp" "$BR" || refuse plan-stale moved=push-dest
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
     # pushes it (push_hold), so the push sends that head and the report is read against it (push_outcome)
     if ! push_hold "refs/heads/$BR" "$h"; then
@@ -2885,22 +3295,12 @@ case $verb in
     if [ "$PS_STATE" = updated ] && [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/$BR" "$PS_OLD" "$PS_NEW" "$KIND:push" "$PJ_URL" ''
     elif [ "$PS_STATE" = updated ]; then echo "qargi: warning: the push of $BR is not journaled ($PJ_WHY): a run prepared before it will not verify and must be prepared again" >&2
     elif [ "$PS_STATE" != unchanged ]; then echo "qargi: warning: the push of $BR is not journaled ($PS_WHY): a run prepared before it will not verify and must be prepared again" >&2; fi
+    [ "$PS_STATE" != updated ] || [ "$PS_NEW" != "$h" ] || cut_sent "$h"
     audit_log "release:push" "$PROJ $BR"
+    pr_after_push "$old_num" "$RTIP"
     cut_done push "$h" "" "$([ -n "$CUT" ] || echo "$tok")"   # a push under its own plan records its token (own_plan) and re-anchors the cut: a later fix is counted from this head
-    command -v "$GH" >/dev/null 2>&1 || die "pushed $BR, but gh is not installed: open the pull request into master yourself"
-    pr_find "$BR"
-    if [ -n "$PR_NUM" ]; then
-      echo "pushed $BR and updated PR #$PR_NUM${PR_URL:+: $PR_URL} (it was open already; its checks run on the new head)"
-    else
-      url=$(cd "$REPO" && ghq pr create --base master --head "$BR" --title "$PROJ $VER" --body "$KIND $VER" 2>&1) || {
-        # a pull request that could not be listed is still found by the refusal of pr create
-        PR_NUM=$(grep -o '/pull/[0-9]*' <<<"$url" | head -1 | tr -dc 0-9)
-        if grep -qi 'already exists' <<<"$url" && [ -n "$PR_NUM" ]; then echo "pushed $BR and updated PR #$PR_NUM (it was open already; its checks run on the new head)"; url=''
-        else die "pushed $BR; gh pr create failed: $url"; fi
-      }
-      [ -z "$url" ] || echo "pushed $BR and opened: $url"
-    fi
-    echo "when its checks pass: qargi release finish $VER${HOTFIX:+ --hotfix}"
+    if [ "$PR_STATE" = unsupported ]; then echo "when the review and the checks on your forge are done: qargi release finish $VER${HOTFIX:+ --hotfix} --ignore-checks \"WORDS\" (your own words: qargi cannot read the checks there)"
+    else echo "when its checks pass: qargi release finish $VER${HOTFIX:+ --hotfix}"; fi
     cut_next;;
   finish)
     # a lock file of the tag (one a finish killed while it held the tag left, say) is named before anything is read or dropped: the drop of a stale record deletes the tag
@@ -2980,7 +3380,6 @@ case $verb in
     draft_gate "$h" master "release finish" "$BR"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push
     [ -z "$TS_ON" ] || ts_addr   # the push of an owner-signed release is atomic at one receiving repository: one push address (push-dest-multiple)
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" "tag_sign=$([ -n "$TS_ON" ] && echo true || echo false)" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label" --verb "release finish" --target "$PROJ:$VER")
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
@@ -2998,16 +3397,18 @@ case $verb in
     if g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then echo "changelog of the merges (built in, before anything is tagged or pushed): the section of $VER in CHANGELOG.md on master$([ "$second" != develop ] || echo " and on develop") is the one of $BR; $([ "$second" = develop ] && echo "entries of develop that the merge puts into it are moved back under the unreleased heading, in their categories; any other difference refuses" || echo "any difference on master or on $second refuses"), and a refusal changes nothing"; fi
     ! has_answer finish_check || echo "finish check (release.finish_check, run in a copy of $BR once this plan is approved, before anything is merged, tagged or pushed; a non-zero exit refuses): $(answer_text finish_check)"
     if g remote get-url origin >/dev/null 2>&1; then   # the checks of the pull request at the head being released
-      pr_checks_print "$BR"
+      pr_checks_print
       rw=$(remote_was "$BR"); [ -z "$rw" ] || [ "$rw" = "$h" ] || echo "warning: origin/$BR was at ${rw:0:7} at the last fetch, not at the head ${h:0:7} that is released: those checks may be of an older commit (qargi release push, then wait for the checks)"
       case $PRC_STATE in
-        failing|pending)
+        invalid) pr_scope_refuse plan "the pull request identity of $BR is not valid: $PRC_WHY$(pr_unpushed)";;
+        failing|pending|unverified)
           if [ -n "$IGNORE_SET" ]; then echo "the checks are $PRC_STATE; ignored on your word: $IGNORE_CHECKS"
-          else die "the checks of the pull request of $BR are $PRC_STATE: wait for them, or fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}); to finish anyway, in your own words: --ignore-checks \"...\""; fi;;
+          else pr_checks_refuse plan "the checks of the pull request of $BR are $PRC_STATE: wait for them, or fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}); to finish anyway, in your own words: --ignore-checks \"...\""; fi;;
         pass) [ -z "$IGNORE_SET" ] || echo "note: the checks passed, so --ignore-checks changes nothing (nothing is ignored, so the words are not recorded unless the checks fail by the apply)";;
         *) [ -z "$IGNORE_SET" ] || echo "the checks could not be read; ignored on your word: $IGNORE_CHECKS";;
       esac
     fi
+    tok=$(printf '%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" "tag_sign=$([ -n "$TS_ON" ] && echo true || echo false)" "$PR_SCOPE" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name" --verb "release finish" --target "$PROJ:$VER")
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release finish $VER${HOTFIX:+ --hotfix}${KEEP:+ --keep}${IGNORE_SET:+ --ignore-checks \"$IGNORE_CHECKS\"} --plan $tok --approved \"...\")"; exit 0; fi
     step_gate finish "$tok"
     # the destination the approval covered, and with it whether finish pushes: under the cut the one its record keeps for a cut that pushes (none for a cut without
@@ -3015,7 +3416,7 @@ case $verb in
     if [ -n "$CUT" ]; then
       if jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then pdest=$(jq -c '.push_dest' "$CUTREC"); pfp=$(cut_get '.push_dest_fp // empty'); else pdest='' pfp=''; fi
     fi
-    if g remote get-url origin >/dev/null 2>&1; then
+    if [ -n "$pdest" ]; then
       g fetch -q origin || die "fetch failed"
       g rev-parse -q --verify "refs/remotes/origin/$BR" >/dev/null || die "$BR is not on origin: qargi release push $VER${HOTFIX:+ --hotfix} (CI must see what is released)"
       [ "$(g rev-parse "origin/$BR")" = "$h" ] || die "origin/$BR is not the local $BR: the pull request's checks ran on a different commit. Push it (qargi release push) and wait for the checks"
@@ -3024,11 +3425,13 @@ case $verb in
           g merge-base --is-ancestor "origin/$b" "$b" || die "$b is behind or differs from origin/$b: reconcile them first"
         fi
       done
-      pr_checks "$BR"   # read again: they may have changed since the plan
+      planned_scope=$PR_SCOPE
+      pr_checks
+      [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$planned_scope" ] || pr_scope_refuse apply "the pull request identity changed after the plan: nothing was merged or pushed"
       if [ "$PRC_STATE" != pass ]; then
         if [ -n "$IGNORE_SET" ]; then echo "checks ${PRC_STATE}, ignored on your word: $IGNORE_CHECKS"; IGNORED=1
-        elif [ "$PRC_STATE" = nogh ]; then die "gh is needed to read the pull request's checks (or --ignore-checks \"...\" in your own words)"
-        else die "the pull request's checks have not all passed (${PRC_STATE}; or there is no pull request for $BR): nothing was merged or pushed. Fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}), or --ignore-checks \"...\" in your own words"; fi
+        elif [ "$PRC_STATE" = nogh ]; then fail "gh is needed to read the pull request's checks (or --ignore-checks \"...\" in your own words)"
+        else pr_checks_refuse apply "the pull request's checks have not all passed (${PRC_STATE}; or there is no pull request for $BR): nothing was merged or pushed. Fix and push again (qargi release fix $VER${HOTFIX:+ --hotfix}), or --ignore-checks \"...\" in your own words"; fi
       fi
     else
       [ "$(verified "$BR")" = "$h pass" ] || die "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})"
@@ -3082,14 +3485,15 @@ case $verb in
       remote_tip "$second"; sbs=$(secret_scan_base "$RSTATE" "$RTIP" "$s0" "$second" "$ns")
     fi
     secret_scan_gate "release finish" "master and $second here were not moved, and nothing was tagged or pushed" "master=$sbm..$nm" "$second=$sbs..$ns"
+    if [ -n "$PUSHED" ]; then pr_confirm_finish; fi
     [ -z "$TS_ON" ] || ts_prepare   # release.tag_sign: the record in state prepared and the pending refs, then exit 4 (the owner signs; finish pushes under its own plan)
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
       --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
-      --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" \
+      --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg pr "$PR_SCOPE" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" \
       '{schema:1, verb:$verb, project:$project, name:$name, pushed:$pushed,
         refs:[{ref:"refs/heads/master", local_old:$m0, origin_old:$rm0, new:$nm, receipt:{state:"unknown"}}, {ref:("refs/heads/" + $s2), local_old:$s0, origin_old:$rs0, new:$ns, receipt:{state:"unknown"}},
               {ref:("refs/tags/" + $name), local_old:"", origin_old:"", new:"", commit:$nm, receipt:{state:"unknown"}}],
-        ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp}, done:[]}')"
+        ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, pr_scope:$pr, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp}, done:[]}')"
     g tag -a "$VER" -m "$VER" "$nm"
     tagsha=$(g rev-parse "refs/tags/$VER")
     intent_update "$KIND-$VER" '.refs[2].new = $t' --arg t "$tagsha"
