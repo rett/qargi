@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi release publish` no longer fails at GitHub when the changelog section of the tag is longer than the 125000 characters a release on GitHub.com holds (HTTP 422, body is too long). The section is shortened by `lib/release_notes.py`: a paragraph that says the list is shortened and links the section in `CHANGELOG.md` at the tag (`repo.url`), every entry that begins with `**Action` whole under a heading of its own, then the headings and entries in their order up to the last whole entry that fits, and a last line with how many entries are not shown; notes at or under the limit are sent byte for byte. The plan says that the notes are shortened and to how many characters, and the token covers the text that is sent. A notes file (`--notes-file`, `release.notes_file`) over the limit is never rewritten: the plan refuses it, before anything is created, with its size and the limit (`release-notes-too-long`).
+
 ## [0.3.24] - 2026-12-23
 
 ### Added

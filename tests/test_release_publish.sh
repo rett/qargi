@@ -91,6 +91,53 @@ mode missing; out=$(QARGI_PROJECT=reltpl $REL publish 0.4.0 2>&1)
 grep -q -- "- the templated thing" <<<"$out" && ! grep -q -- "- older" <<<"$out" && ok "the notes are the section whose heading follows release.changelog.released" || no "templated notes: $out"
 out=$(QARGI_PROJECT=reltpl $REL publish 0.5.0 2>&1) && no "published a version with no tag" || ok "a version the templated changelog lacks is not published"
 
+# --- publish: a changelog section longer than a release page holds is shortened by lib/release_notes.py; the plan says so and shows what is sent
+R4=$T/rellong; git init -q -b master "$R4"
+python3 - "$R4/CHANGELOG.md" <<'PY'
+import sys
+s = ["# Changelog\n\n## [Unreleased]\n\n## [0.5.0] - 2026-03-01\n"]
+for h in ("Added", "Changed", "Fixed"):
+    s.append("\n### %s\n" % h)
+    if h == "Changed":
+        s.append("- **Action for every project:** run the upgrade step \u00e9 first.\n")
+    s += ["- %s entry %d %s\n" % (h.lower(), i, "\u00fc" * 300) for i in range(150)]
+s.append("\n## [0.4.0] - 2026-02-01\n- older\n")
+open(sys.argv[1], "w", encoding="utf-8").write("".join(s))
+PY
+git -C "$R4" add -A && git -C "$R4" commit -q -m one && git -C "$R4" tag -a 0.5.0 -m 0.5.0 && git -C "$R4" branch develop
+jq -n --arg p "$R4" '{schema:1, project:"rellong", methodology:"gitflow", repo:{url:"https://github.com/acme/rellong.git", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/rellong.json"
+bash lib/changelog_section.sh 0.5.0 "$R4/CHANGELOG.md" > "$T/long.md"
+full=$(python3 -I lib/release_notes.py size "$T/long.md" | cut -d' ' -f1)
+python3 -I lib/release_notes.py fit "$T/long.md" "$T/long.want" --version 0.5.0 --repo-url https://github.com/acme/rellong > "$T/long.st"
+read -r _ lim want _ <"$T/long.st"
+mode missing; out=$(QARGI_PROJECT=rellong $REL publish 0.5.0 2>&1); rc=$?; t=$(tok <<<"$out")
+[ $rc = 0 ] && [ -n "$t" ] && [ "$full" -gt "$lim" ] && [ "$want" -le "$lim" ] \
+  && grep -q "^notes (the 0.5.0 section of CHANGELOG.md at the tag, shortened to $want of its $full characters because a GitHub release holds at most 125000: [0-9]* of its 451 entries are shown, [0-9]* are not, and the notes say where the full list is):" <<<"$out" \
+  && [ "$(sed -n 's/^  | //p' <<<"$out")" = "$(cat "$T/long.want")" ] \
+  && grep -qF "  | This list is shortened: a release page on GitHub holds at most 125000 characters" <<<"$out" \
+  && grep -qF "[CHANGELOG.md at 0.5.0](https://github.com/acme/rellong/blob/0.5.0/CHANGELOG.md)" <<<"$out" \
+  && grep -qF "  | - **Action for every project:** run the upgrade step" <<<"$out" \
+  && ok "the plan says the section is shortened, to how many characters, and shows the shortened notes with the link to the section at the tag" || no "long plan: rc=$rc $(head -c 2000 <<<"$out")"
+rm -f "$T/notes.copy"; QARGI_PROJECT=rellong $REL publish 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
+[ $rc = 0 ] && cmp -s "$T/notes.copy" "$T/long.want" && [ "$(python3 -I lib/release_notes.py size "$T/notes.copy" | cut -d' ' -f1)" -le 125000 ] \
+  && ok "the token of that plan applies and gh release create gets the shortened notes the plan showed" || no "long apply: rc=$rc $(cat "$T/o")"
+# a notes file the lead wrote is never shortened: over the limit the plan refuses before anything is made; at the limit it is sent as it is
+python3 -c 'import sys; open(sys.argv[1], "w", encoding="utf-8").write("\u00e9" * 124999 + "\n")' "$R4/AT.md"
+python3 -c 'import sys; open(sys.argv[1], "w", encoding="utf-8").write("- " + "\u00e9" * 124998 + "\n")' "$R4/OVER.md"
+mode missing; out=$(QARGI_PROJECT=rellong $REL publish 0.5.0 --notes-file OVER.md 2>&1); rc=$?
+[ $rc = 1 ] && ! grep -q "plan token" <<<"$out" && ! grep -q "release create" "$T/gh.log" \
+  && sed -n 's/^qargi-refusal\/1 //p' <<<"$out" | jq -e '.code == "release-notes-too-long" and .verb == "release publish"' >/dev/null \
+  && grep -q "the notes file has 125001 characters, more than the 125000 a release page holds; it is not shortened" <<<"$out" \
+  && grep -q "more: the notes file OVER.md (--notes-file) has 125001 characters" <<<"$out" \
+  && ok "a notes file over the limit is refused in the plan (release-notes-too-long), with its size and the limit, and nothing is created" || no "notes file over: rc=$rc $out"
+jq '.release.notes_file="OVER.md"' "$T/c/projects/rellong.json" > "$T/ans.tmp" && mv "$T/ans.tmp" "$T/c/projects/rellong.json"
+mode missing; out=$(QARGI_PROJECT=rellong $REL publish 0.5.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "more: the notes file OVER.md (the answer release.notes_file) has 125001 characters" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+  && ok "release.notes_file over the limit is refused the same way" || no "answer notes over: rc=$rc $out"
+mode missing; out=$(QARGI_PROJECT=rellong $REL publish 0.5.0 --notes-file AT.md 2>&1); t=$(tok <<<"$out"); rm -f "$T/notes.copy"
+QARGI_PROJECT=rellong $REL publish 0.5.0 --notes-file AT.md --plan "$t" --approved go >/dev/null 2>&1
+[ -n "$t" ] && grep -q "^notes (the file AT.md):" <<<"$out" && cmp -s "$T/notes.copy" "$R4/AT.md" && ok "a notes file of exactly the limit in characters (twice as many bytes) is sent as it is" || no "notes file at the limit: $(head -c 600 <<<"$out")"
+
 # --- publish: assets in the same create call, a notes file, and the signature gate
 ROOT=$PWD; cd "$T" || exit 1   # the lead works outside any run directory (inside one, release sign is refused as a member's)
 mkdir -p "$R/dist" "$T/fakebin"

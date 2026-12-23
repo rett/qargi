@@ -420,7 +420,12 @@ refusal changes nothing.
    fix VERSION` makes a worktree on the release branch and `release fix VERSION --push` pushes the fix to the open
    pull request; `release fix VERSION --record` journals the commits first and asks nothing (item 6).
    Pushing the tag publishes the GitHub release through the workflow; for a tag that predates it,
-   `qargi release publish TAG` creates the release from the changelog section (plan and token). The files to attach can be built
+   `qargi release publish TAG` creates the release from the changelog section (plan and token). A release on GitHub.com holds at
+   most 125000 characters of notes; `release publish` shortens a longer section with `lib/release_notes.py`: a paragraph that
+   says so and links the section in `CHANGELOG.md` at the tag, every entry that begins with `**Action` under a heading of its own, then the headings and entries in their order up to the last whole entry that fits, and a
+   line with how many entries are not shown. The plan of `release publish` says that the notes are shortened and to how many
+   characters, and its token covers the text that is sent; a notes file (`--notes-file`, `release.notes_file`) over the limit is
+   never rewritten and refuses the plan (`release-notes-too-long`). The files to attach can be built
    from the tag without touching your checkout: `qargi release assets VERSION` runs the project's `release.assets_command` in a clean
    worktree of the tag, `release sign` signs there, and `release publish` attaches `release.assets` (globs), `--asset FILE` and
    `--asset-dir DIR` from it.

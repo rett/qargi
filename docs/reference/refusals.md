@@ -205,6 +205,7 @@ compares them with that page.
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
+| [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
 | [`release-pr-identity`](#release-pr-identity) | release | 1 | live | The release branch and pull request must match the expected repository, target, head and pull request number |
 | [`release-pr-checks`](#release-pr-checks) | release | 1 | live | Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read, and checks that all passed on a head without a workflow, can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head |
@@ -1845,6 +1846,15 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `the unreleased section of the changelog is empty, and no changelog fragment stands in for notes`
 - Next, for a lead: write the notes, pass --allow-empty-notes, or set the answer release.changelog.fragments so that the fragments count as notes
+
+### release-notes-too-long
+
+- Rule: Notes the lead wrote for a release fit the page they are sent to.
+- Why: GitHub.com refuses a release body over 125000 characters, and notes a lead wrote are sent as written: only the changelog section is shortened, by a rule that says so in the notes.
+- Exit 1, live.
+- Fields: `verb` (verb), `chars` (count), `limit` (count).
+- Message: `the notes file has {chars} characters, more than the {limit} a release page holds; it is not shortened`
+- Next, for a lead: shorten the notes file, or publish the changelog section instead (leave out --notes-file and the answer release.notes_file), then run {verb} again; nothing was changed
 
 ### release-fragments-unfolded
 

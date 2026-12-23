@@ -160,6 +160,11 @@ cohesion review. Shell scripts must pass
 private hostnames, addresses, usernames, home paths or credentials appear in
 the repository or its history.
 
+An entry that asks the reader to act (a step to take when upgrading)
+begins with `**Action`, for example `- **Action for projects that ...:**`.
+When a section is too long for a release page, those entries are kept
+whole at the top of the shortened notes (`lib/release_notes.py`).
+
 A change adds its changelog entry at the end of its category and never
 rewrites the entry of another change. `.gitattributes` merges `CHANGELOG.md`
 with git's union driver, so two branches that add entries at the same place
