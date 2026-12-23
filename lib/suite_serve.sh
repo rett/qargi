@@ -159,8 +159,13 @@ serve_exit() {
   [ ! -f "$SDIR/document" ] || rm -f -- "$SDIR/request.json" "$SDIR/output" "$SDIR/errors"
   INTENT_LOCK=$lock; intent_unlock   # last: whoever sees no holder sees the end of the run
 }
-# serve_checkout -> WT: a new checkout of the commit, named in SDIR/checkout for the run after a killed one. The one before it is gone (cleanup) when this is called
-serve_checkout() { worktree "$COMMIT"; printf '%s\n' "$WT" > "$SDIR/checkout" || fail "the path of the checkout could not be kept in $SDIR"; }
+# serve_checkout -> WT: a new checkout of the commit. Its path is in SDIR/checkout before anything is made there, so that the run after a killed one finds it whenever the kill
+# came. The one before it is gone (cleanup) when this is called
+serve_checkout() {
+  local w
+  { w=$(mktemp -u "$DA_STATE/release-wt.XXXXXX") && printf '%s\n' "$w" > "$SDIR/checkout"; } || fail "the path of the checkout could not be kept in $SDIR"
+  worktree "$COMMIT" "$w"
+}
 # serve_doctor WHEN -> the project's doctor command in a checkout of its own, removed again: what a doctor leaves behind (a build directory, bytecode) is no part of the commit, and a
 # suite that found it there could pass where a verify on the asking host fails. SDOC is what it gave. A difference from the asking host ends the run
 serve_doctor() {

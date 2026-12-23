@@ -247,6 +247,13 @@ reset; touch "$CTL/doctor-hold"; full; send "$T/bundle"; wait_until '[ -s "$CTL/
 n=$(find "$SB" -maxdepth 1 -name 'release-wt.*' | wc -l); rm "$CTL/doctor-hold"; full; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
 { [ "$n" = 1 ] && [ "$r1" = started ] && [ -z "$(find "$SB" -maxdepth 1 -name 'release-wt.*')" ]; } && ok "the checkout of a doctor that was running when the run was killed goes with the next run" || no "killed in the doctor: $n $r1 $(find "$SB" -maxdepth 1 -name 'release-wt.*')"
 
+# killed while git makes a checkout: its path was written down before, so the next run finds that one too
+mkdir "$T/gitbin"; printf '#!/bin/sh\ncase " $* " in *" worktree add "*) touch %s; until [ ! -e %s ]; do sleep 0.05; done;; esac\nexec %s "$@"\n' "$CTL/adding" "$CTL/add-hold" "$(command -v git)" > "$T/gitbin/git"; chmod +x "$T/gitbin/git"
+reset; touch "$CTL/add-hold"; full; wire "$T/bundle" | PATH=$T/gitbin:$PATH "$DA" suite serve >"$T/o" 2>"$T/e"; wait_until '[ -e "$CTL/adding" ]' 30
+read -r p _ < "$(d_of "$H")/lock/pid"; kill -KILL -- "-$p"; rm "$CTL/add-hold"; until_state "$H" gone; n=$(find "$SB" -maxdepth 1 -name 'release-wt.*' | wc -l)
+full; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
+{ [ "$n" = 1 ] && [ "$r1" = started ] && [ -z "$(find "$SB" -maxdepth 1 -name 'release-wt.*')" ]; } && ok "a checkout that was being made when the run was killed goes with the next run" || no "killed in git worktree add: $n $r1 $(find "$SB" -maxdepth 1 -name 'release-wt.*')"
+
 # --- 7. two callers at once, a run that is killed
 reset; touch "$CTL/hold"; full; wire "$T/bundle" > "$T/wire"
 for i in 1 2 3; do "$DA" suite serve < "$T/wire" > "$T/o.$i" 2>&1 & done; wait

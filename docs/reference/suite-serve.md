@@ -90,6 +90,6 @@ There is no document (and the reason says why) when it would be larger than 1 Mi
 | while the run goes on | also `lock/`, `clone/`, `bundle`, `checkout` |
 | the log of the suite | `$QARGI_STATE/suite-logs/PROJECT.remote-COMMIT12.log`, with its gate list, launcher reports and skip reports beside it |
 
-The clone and the bundle are removed when the run ends, and by the next run of the commit after a run that was killed. The results stay: nothing removes them, and `rm -r` of the directory of a commit without a run is safe. A lead-state bundle does not carry them.
+The clone, the bundle and the checkout are removed when the run ends, and by the next run of the commit after a run that was killed: `checkout` holds the path of the checkout from before it is made. The results stay: nothing removes them, and `rm -r` of the directory of a commit without a run is safe. A lead-state bundle does not carry them.
 
 `qargi suite status` shows the run with the verb `suite serve` and the name of the feature. `qargi history` on this host has it as a `feature verify` of this host.

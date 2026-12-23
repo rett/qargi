@@ -443,8 +443,9 @@ lead_advice() {
 }
 on_exit() { squeue_release; history_end interrupted; marshal_hold_stop; busy_end; cleanup; intent_unlock; }
 trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it ended
-worktree() { # commit-ish -> a detached temporary worktree there (WT)
-  WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
+worktree() { # commit-ish [DIR] -> a detached temporary worktree there (WT): DIR when the caller has chosen the path (nothing may be there yet), else a new name
+  if [ -n "${2:-}" ]; then WT=$2; mkdir -m 700 -- "$WT" || { WT=''; die "could not make the directory $2 for a temporary worktree of $1"; }
+  else WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX"); fi
   # This detached-worktree helper has these callers: feature verify, release verify, the release preflight and finish_check, the release site build, the join of master's history (release.sh) and merge_step (the merge of the finishing and syncing verbs).
   # Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects (feature finish compares the tree it made).
   # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
