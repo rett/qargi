@@ -697,6 +697,25 @@ class Manifest(unittest.TestCase):
                     _, steps = plan("--tier", "fast", "--changed-files", "changed.txt", root=scratch)
                     self.assertFalse(expected.difference(c for _, c in steps))
 
+    def test_a_change_of_the_member_sandbox_selects_every_attempt_group(self):
+        """lib/attempts.py asks the sandbox for the allocation of a TMP, and the tests take a lock fixture from the sandbox's. Most groups are full tier."""
+        rows = [row for row in text(os.path.join(ROOT, "tests/suite.txt")).splitlines()
+                if row.count("|") >= 4 and row.split("|")[4].strip().startswith("python3 tests/test_attempts.py ")]
+        commands = {row.split("|")[4].strip() for row in rows}
+        self.assertEqual(len(commands), 5)
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, "tests"))
+            for name in ("tests/run.sh", "tests/test_attempts.py"):
+                shutil.copyfile(os.path.join(ROOT, name), os.path.join(scratch, name))
+            with open(os.path.join(scratch, "tests/suite.txt"), "w") as stream:
+                stream.write("".join("full |" + row.split("|", 1)[1] + "\n" for row in rows))
+            for path in ("lib/member_sandbox.py", "lib/member-sandbox.json", "lib/paths_doc.py", "tests/test_member_sandbox.py", "lib/unrelated.py"):
+                with self.subTest(path=path):
+                    with open(os.path.join(scratch, "changed.txt"), "w") as stream:
+                        stream.write(path + "\n")
+                    _, steps = plan("--tier", "fast", "--changed-files", "changed.txt", root=scratch)
+                    self.assertEqual({c for _, c in steps}, set() if path == "lib/unrelated.py" else commands)
+
     def test_member_snapshots_select_all_selection_review_provider_and_path_inputs(self):
         command = 'python3 tests/test_member_skills.py'
         row = next(line for line in text(os.path.join(ROOT, 'tests/suite.txt')).splitlines() if command in line)
