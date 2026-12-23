@@ -300,6 +300,7 @@ compares them with that page.
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
+| [`suite-serve-refused`](#suite-serve-refused) | suite-serve | 1 | live | A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
 | [`verify-env-change-unapproved`](#verify-env-change-unapproved) | verify-environment | 1 | live | A change of verify.environment that loosens it takes the owner's approval, and the suite runs only under the declaration qargi last accepted |
 | [`verify-env-cpu-no-systemd-run`](#verify-env-cpu-no-systemd-run) | verify-environment | 1 | live | With the cpu part on, the suite runs in a scope made by systemd-run |
@@ -2720,6 +2721,17 @@ compares them with that page.
 - Fields: `verb` (verb), `holder` (name), `waited` (count).
 - Message: `the suite queue is busy: {holder} holds the slot, and the wait of {waited} s reached --queue-wait`
 - Next, for a lead: qargi suite status shows the holder and the waiters; run {verb} again when the holder has ended, or without --queue-wait to wait for the slot; nothing was run, recorded or counted as an attempt
+
+## Class suite-serve
+
+### suite-serve-refused
+
+- Rule: A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs.
+- Why: the result of the run is signed here and counts on the asking host for exactly what was asked; a run of another commit, under another command or by other code, or one whose result cannot be signed, would cost an hour or more and count for nothing, or for something nobody asked.
+- Exit 1, live.
+- Fields: `cause` (enum:request-invalid,project,identity-differs,qargi-differs,bundle-incomplete,bundle-digest,bundle-invalid,key,clone,object-missing,tree-differs,refs,start,failed).
+- Message: `the request for a whole-suite run was refused here ({cause}); nothing was run`
+- Next, for a lead: on the asking host: correct what the cause and the text name (the project, its test command, verify.environment and qargi must be equal on both hosts; this host needs its signing key, qargi marshal key init) and send the request again, or verify there; nothing was run here
 
 ## Class verify-environment
 

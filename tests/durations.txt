@@ -181,6 +181,7 @@
 10 python3 tests/test_campaign_doc.py
 23 python3 tests/test_suite_queue.py
 2 python3 tests/test_suite_remote.py
+80 bash tests/test_suite_serve.sh
 17 bash tests/test_check_record_conformance.sh D
 12 python3 tests/test_codex_qualify_names.py
 12 bash tests/test_check_record_conformance.sh X

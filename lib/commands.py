@@ -888,7 +888,8 @@ COMMANDS = {
                  "and one file for each run that waits, all mode 600; a file of a process that is gone is ignored. A run that waits prints one line on standard error naming the holder, its place and its expected start, again only when the holder or the place changes. "
                  "The expected length of a run is the median of its last three passes in the history (qargi history) or what suite run --expect says; it is advice for planning work around a run, and no order, bound or lock depends on it. "
                  "Moving a run forward in the queue is not offered. Lead only under the current member guard, as qargi backlog graph is: a member's own checks run in its clone and never wait here. "
-                 "docs/reference/suite-queue.md describes the queue; qargi help json qargi-suite-queue shows the fields of the document of status."),
+                 "docs/reference/suite-queue.md describes the queue; qargi help json qargi-suite-queue shows the fields of the document of status. "
+                 "suite serve makes a whole-suite run for another host (docs/reference/suite-serve.md)."),
         "scripts": ["suite.sh"],
         "verbs": {
             "run": verb("Run a command as a whole-suite run: take a slot of the queue, run it, give the slot back", [("--", ("--",)), ("COMMAND", "none"), ("ARGS", "none", True)],
@@ -905,6 +906,14 @@ COMMANDS = {
                                  "It only reads: no lock is kept, nothing is removed and no process is signalled; whether the lock is held is read from /proc/locks and, where that cannot decide (a device it cannot compare with stat's, as on btrfs), by a non-blocking flock on a descriptor of its own that is let go at once, so the record of a holder that was killed names nobody. "
                                  "Exit 0 after the text or a complete document, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file."),
                            examples=["qargi suite status", "qargi suite status --json"]),
+            "serve": verb("Answer one request of another host, on standard input, for a whole-suite run of an exact commit here", [], [],
+                          desc=("What ssh runs on the host that is to run the suite: it reads one request (the line qargi-suite 1 LEN, LEN bytes of JSON and the bytes of a git bundle when the request names one) and prints one JSON object. "
+                                "A request of the kind ask only reads: it answers the signing key, the version and code digest of this qargi, the test command and the environment id of the project, the commits this host has, and what there is of a run of the commit (none, queued, running, done with the signed result, or gone with the reason). "
+                                "A request of the kind run checks that the project, its command, verify.environment and this qargi are those of the asking host and that the signing key signs, builds a throwaway clone with exactly the commit, the tags and the remote-tracking refs of develop and master that the request names (the project's own repository is only read), "
+                                "starts the run in a session of its own and returns. The run ends before it waits in the queue, and again before the suite starts, when the project's doctor command differs from the asking host's in its command, status or lines. A pass and a fail both leave a document, the record of the run signed with this host's marshal key in the namespace qargi-suite-run/1. "
+                                "One run is made for a commit at a time; a stored result is answered until a request says again. Nothing is pushed. "
+                                "Exit 0 with an answer, 1 for a refusal (suite-serve-refused, also as the JSON object), 2 for a wrong call and in a member run, where it is not available. It takes no option. docs/reference/suite-serve.md has the request, the answers and what the host needs."),
+                          examples=["ssh -T HOST qargi suite serve < request"]),
         },
     },
     "gate": {

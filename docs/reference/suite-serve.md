@@ -1,0 +1,95 @@
+# A whole-suite run for another host
+
+`qargi suite serve` runs the whole suite of one exact commit on this host for another one and signs the result. It is what `ssh` starts on the host that runs: one request on standard input, one JSON object on standard output, nothing pushed anywhere. This page describes that side: the request, the run, the signed document and what the host needs. No verb of qargi sends such a request yet.
+
+The run is the one `qargi feature verify` makes: the same loader of the project, the same checkout, the same [queue](suite-queue.md), the same launcher ([verify.environment](verify-environment.md)), the same log and [history](history.md). What differs is where it is made (a throwaway clone and not the project's own repository) and that a difference between the two hosts ends it before the suite starts.
+
+## What the host needs
+
+- the project under the same name, with the same `test_command` or [gates](../flow/git-flow.md), the same `verify.environment` and a doctor command (`env.doctor_command`, or one that [qargi finds](../flow/README.md));
+- the same qargi: the version and the digest of its code are compared for every run;
+- its signing key, `qargi marshal key init` (`credentials/marshal_ed25519`, mode 600, with its `.pub`);
+- `qargi` on the `PATH` of a command that `ssh` starts without a terminal, and there the same locale and the same tools first on that `PATH` as the asking host has, as far as the doctor's lines and the tests depend on them;
+- processes that outlive an ssh session (`KillUserProcesses` of logind), and temporary files and a runtime directory that do too: `qargi doctor` reports `remove-ipc`, and a user with lingering keeps `/run/user/UID` after the last session ends. The run uses that directory when the session names none, so that a test that needs it is not left out here.
+
+Only the lead's side has the verb: in a member run it is refused with exit 2.
+
+A caller of the verb runs code as the user of this host, because it chooses the commit whose suite runs. Give the ssh key that may call it to nobody you would not give a shell.
+
+## The request
+
+```
+qargi-suite 1 LEN          one line, LEN from 1 to 1048576
+{...}                      LEN bytes of JSON
+...                        the bundle, exactly as many bytes as the request says, when it names one
+```
+
+Every member is checked by its form, and a member that is missing or unknown is refused. Nothing of a request reaches a shell: names are arguments of `git`.
+
+`{"op": "ask", ...}` reads only and writes nothing:
+
+| Member | What it is |
+| --- | --- |
+| `project` | the project's name |
+| `commit` | the full id of the commit asked about |
+| `candidates` | up to 256 commit ids; the answer says which of them this host has |
+
+`{"op": "run", ...}` starts a run and returns at once:
+
+| Member | What it is |
+| --- | --- |
+| `project`, `name` | the project and the name of the feature (shown in the queue and kept in the history) |
+| `commit`, `tree` | the exact commit and its tree |
+| `command`, `environment_id` | the test command (or the identity of the gates) and the id of `verify.environment`, `null` when it is off; compared, never run |
+| `refs` | what the clone of the run gets: `refs/remotes/origin/develop` and `refs/remotes/origin/master`, both always named, and any `refs/tags/NAME`, each with an object id, or `null` for a ref the asking host does not have |
+| `doctor` | `{"command", "exit", "lines"}`: the project's doctor command at that commit on the asking host, its exit status and the lines it printed |
+| `qargi` | `{"version", "code"}` of the asking host; `code` is the sha256 over one line `SHA256  PATH` for each file below `bin/` and `lib/` and for `VERSION`, sorted by path, without `__pycache__` and `*.pyc` |
+| `queue_wait` | the bound of the wait for the slot in seconds, or `null` |
+| `again` | `true` runs the commit again although its result is stored here |
+| `bundle` | `{"bytes", "sha256"}` of the `git bundle` that follows, or `null` when this host has every object |
+
+## The answers
+
+Each answer is one JSON object with `"qargi-suite": 1` and `answer`:
+
+- `ask`: `principal` and `key` (the public half of the signing key, `null` without one), `qargi`, `project` (`stored`, `command`, `environment_id`, or `problem` when the project cannot be loaded), `held` (the candidates that a ref of the repository reaches) and `state`:
+  - `none`: nothing is known of the commit;
+  - `queued` or `running`, with `queue`: `place` (0 for the run that has the slot), `behind`, `seconds`, `expected_seconds` and `expected_approximate`, or `null` while the run is prepared;
+  - `done`, with `document` (its exact text) and `signature`;
+  - `gone`: the run ended without a result; `reason` is `{"code", "text"}`, or `null` for a run that was killed.
+- `started`, `running` (there is a run of this commit, whatever `again` says) or `done` (its result is stored here and `again` is not set; `ask` gives it).
+- `refused`, with `code` and `text`; the exit status is 1 and standard error has the refusal [`suite-serve-refused`](refusals.md#suite-serve-refused). Nothing was run.
+
+The host judges nothing: a stored result is given as it is, and whether it counts, or whether the commit is to run again, the asking host decides.
+
+## The run
+
+1. The project is loaded as `feature verify` loads it, and the command, the environment id and the qargi must equal the request's.
+2. One directory belongs to each commit, and one run. A request for a commit that is being run is answered `running`.
+3. A stored result is removed, so that no older result stands once a new run was asked for. The bundle must have the length and the digest named and pass `git bundle verify`, and the signing key must sign a constant text: a run whose result could not be signed is not started.
+4. The clone is made from the project's repository (`git clone --local`), which is only read; what its own git configuration sets is not in the clone. Its remote and every ref go; the bundle is fetched with object checks on and hooks off; the refs that the request names are set to the values it names, and no others. The commit and its tree, read without replace objects, must be the ones asked.
+5. The run starts in a session of its own, without the descriptors of the ssh connection and without the variables that ssh set, and the verb answers `started`.
+
+The run then checks out the commit and runs the doctor command there. A command, line or exit status that differs from the asking host's ends it (`doctor-differs`) before it takes a place in the queue. It waits its turn, runs the doctor again when it has the slot, since a tool may have been updated in the meantime, and then runs the suite. A doctor that is meant for this prints the same lines each time, without a time or a path, and names every tool that the tests branch on.
+
+A pass and a fail both leave a document. A run that ends in another way (a refusal of the launcher, the bound of the queue, a signal) leaves its reason. Nothing is concluded from a log.
+
+## The document
+
+The document is one line of JSON, sorted, in ASCII, of at most 1 MiB: the record of the run as `feature verify` keeps it (`sha`, `tree`, `result`, `at`, `command`, `seconds`, `mode`, `run`, and `gates`, `environment` and [`skips`](skip-report.md) when there are any) with `project`, `doctor` (the lines of the second run), `host` (`principal`, `qargi`), `refs`, `failing_tests` (at most 200 names of a failed run) and `failing_total`. The signature is an SSH signature over its exact bytes in the namespace `qargi-suite-run/1`, by the key that `ask` names. `qargi marshal signers add --suite` is how the owner of the asking host [accepts that key](../flow/marshal.md).
+
+There is no document (and the reason says why) when it would be larger than 1 MiB, which means a skip report or a doctor with too many lines, or when the qargi of this host changed while the run was going on.
+
+## Files
+
+| What | Where |
+| --- | --- |
+| the directory of a commit (mode 700) | `$QARGI_STATE/suite-remote/PROJECT/COMMIT/` |
+| the result | `document`, `signature` |
+| a run that ended without a result | `request.json`, `reason.json`, `output`, `errors` |
+| while the run goes on | also `lock/`, `clone/`, `bundle`, `checkout` |
+| the log of the suite | `$QARGI_STATE/suite-logs/PROJECT.remote-COMMIT12.log`, with its gate list, launcher reports and skip reports beside it |
+
+The clone and the bundle are removed when the run ends, and by the next run of the commit after a run that was killed. The results stay: nothing removes them, and `rm -r` of the directory of a commit without a run is safe. A lead-state bundle does not carry them.
+
+`qargi suite status` shows the run with the verb `suite serve` and the name of the feature. `qargi history` on this host has it as a `feature verify` of this host.
