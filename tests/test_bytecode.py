@@ -221,7 +221,13 @@ class ByHand(Case):
             self.assertEqual(p.stdout.strip(), want, p.stderr)
 
     def test_a_name_that_ends_python_when_imported_does_not_end_the_builder(self):
-        self.write("lib/sample.py", "# from unittest.__main__ import main\n")
+        """A __main__ is not imported at all; an import that ends python all the same is passed over."""
+        self.write("lib/sample.py", "# from unittest.__main__ import main\nimport json.tool\n")
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import bytecode\nasked = []\n"
+                "def end(name):\n    asked.append(name)\n    raise SystemExit(name)\n"
+                "bytecode.importlib.import_module = end\nbytecode.host_modules(sys.argv[2]); print('json.tool' in asked, [n for n in asked if '__main__' in n])\n")
+        p = subprocess.run([sys.executable, "-B", "-c", code, os.path.join(self.src, "tests"), self.src], env=self.env, capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (0, "True []\n"), p.stderr)
         self.assertEqual(self.by_hand((SAY % "$SRC") + "\n" + FROM, self.cache()), (0, "first\n1"))
 
     def test_compileall_writes_beside_the_source_not_into_the_cache(self):

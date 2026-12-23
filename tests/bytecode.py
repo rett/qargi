@@ -47,6 +47,7 @@ def imported_names(src):
                     continue
                 for group in IMPORT.findall(text):
                     names.update(part.split()[0] for part in group.split(","))
+    names = {n for n in names if n.split(".")[-1] != "__main__"}   # a program: it runs when imported
     return sorted(n for n in names if n in ALWAYS or (n.split(".")[0] in sys.stdlib_module_names and n.split(".")[0] not in SKIP))
 
 
