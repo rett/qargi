@@ -24,7 +24,8 @@ out2=$($DA methodology files gitflow --param project=acme --param ci_timeout_min
 wf "$out2" | grep -qx '    timeout-minutes: 45' && ! wf "$out2" | grep -q '{{ci_timeout_minutes}}' && ok "--param ci_timeout_minutes fills the CI job's time limit" || no "timeout 45: $(wf "$out2")"
 for v in 0 abc 3.5 "45 minutes" -5; do $DA methodology files gitflow --param project=acme --param "ci_timeout_minutes=$v" >/dev/null 2>&1 && no "ci_timeout_minutes=$v was accepted" || ok "ci_timeout_minutes=$v is refused (a positive whole number of minutes)"; done
 jq -r '.[] | select(.dest==".gitignore") | .content' <<<"$out" | grep -qx '.claude/worktrees/' && jq -r '.[] | select(.dest==".gitignore") | .content' <<<"$out" | grep -qx '.claude/settings.local.json' && ok "the .gitignore excludes Claude Code's worktrees and local settings, not all of .claude" || no ".gitignore lines"
-jq -r '.[].content' <<<"$out" | grep -qiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' && no "the scaffold mentions qargi" || ok "the scaffold carries no reference to qargi"
+# the one mention: the two lines of the CI workflow that the release check of a GitHub repository reads (the release-checks comment and the run-name)
+jq -r '.[] | .content | select(. != null)' <<<"$out" | grep -viE '^(# qargi-release-checks: |run-name: .*qargi release PR )' | grep -qiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' && no "the scaffold mentions qargi" || ok "the scaffold carries no reference to qargi but the two lines of the release check"
 jq -r '.[].content' <<<"$out" | grep -q '{{[a-z_]*}}' && no "an unfilled placeholder remains" || ok "no declared placeholder is left"
 # the entry files: CLAUDE.md is the one import line, AGENTS.md holds the commands and rules every runtime reads, and every path they name exists
 doc() { jq -r --arg f "$2" '.[] | select(.dest == $f) | .content' <<<"$1"; }
@@ -112,6 +113,70 @@ d = yaml.safe_load(open(sys.argv[1]).read())
 names = [j["name"] for j in d["jobs"].values()]
 sys.exit(0 if sorted(names) == sorted(g["name"] for g in json.loads(sys.argv[2])) else 1)' "$T/ci2/.github/workflows/test.yml" "$HG" && ok "gates: the YAML parser reads each hostile name back unchanged" || no "gates hostile names parse differently"
 fi
+# the release check of a GitHub repository reads two lines of the workflow (lib/release_pr.py): the rendered workflow has them, and the real reader
+# functions accept them for a successful run of a pull request into master and refuse a run that lacks a job
+cat > "$T/reader.py" <<'PYEOF'
+import base64, json, os, sys, yaml
+sys.path.insert(0, os.path.join(sys.argv[1], "lib"))
+import release_pr as RP
+text = open(sys.argv[2], encoding="utf-8").read()
+doc = yaml.safe_load(text)
+# the checks as GitHub shows them: the name of the job, else its id
+names = [j.get("name", jid) for jid, j in doc["jobs"].items()]
+repo, head, branch, number = "github.com/acme/sample", "d" * 40, "release/1.0.0", 7
+origin = dict(id=3, full_name="acme/sample")
+path = ".github/workflows/test.yml"
+title = RP.TITLE.format(number, "master", head)
+run = dict(id=9, run_attempt=1, run_number=2, workflow_id=4, path=path, event="pull_request", display_title=title, repository=origin,
+           head_repository=origin, head_sha=head, head_branch=branch, status="completed", conclusion="success",
+           pull_requests=[dict(number=number, head=dict(ref=branch, sha=head, repo=origin), base=dict(ref="master", repo=origin))])
+runs = [dict(total_count=1, workflow_runs=[run])]
+assert RP.github_run(runs, repo, "master", branch, head, str(number)) == "9 1 " + path, "the run is not accepted"
+for bad in (dict(run, conclusion="failure"), dict(run, display_title=title.replace("master", "develop"))):
+    try:
+        RP.github_run([dict(total_count=1, workflow_runs=[bad])], repo, "master", branch, head, str(number))
+        sys.exit("a run that is no success of a pull request into master was accepted")
+    except ValueError:
+        pass
+link = lambda i: "https://%s/actions/runs/9/job/%d" % (repo, i)
+jobs = [dict(id=i, run_id=9, run_attempt=1, head_sha=head, name=n, html_url=link(i), status="completed", conclusion="success") for i, n in enumerate(names, 1)]
+rows = [dict(name=n, link=link(i), bucket="pass") for i, n in enumerate(names, 1)]
+source = dict(type="file", path=path, encoding="base64", content=base64.encodebytes(text.encode()).decode())
+def read(js, rs):
+    RP.github_jobs(dict(total_count=len(js), jobs=js), source, rs, path, repo, head, "9", "1")
+read(jobs, rows)
+declared = json.loads(next(l for l in text.splitlines() if l.startswith("# qargi-release-checks:")).partition(":")[2])
+assert declared == names, (declared, names)
+def refused(what, js, rs):
+    try:
+        read(js, rs)
+    except ValueError:
+        return
+    sys.exit(what + " was accepted")
+for i in range(len(names)):
+    gone = json.dumps(names[i])
+    refused("a run without the job " + gone, jobs[:i] + jobs[i + 1:], rows)
+    refused("checks without the job " + gone, jobs, rows[:i] + rows[i + 1:])
+refused("a renamed job", [dict(jobs[0], name=names[0] + " x")] + jobs[1:], [dict(rows[0], name=names[0] + " x")] + rows[1:])
+print(len(names))
+PYEOF
+reader() { python3 -I "$T/reader.py" "$PWD" "$1"; }   # PyYAML is a prerequisite of the project (AGENTS.md)
+wfile() { doc "$1" .github/workflows/test.yml > "$2"; }
+wfile "$out" "$T/wf-none.yml"; wfile "$gout" "$T/wf-gates.yml"; wfile "$hout" "$T/wf-hard.yml"
+[ "$(grep -c '^# qargi-release-checks: ' "$T/wf-none.yml")" = 1 ] && [ "$(grep -c '^run-name: ' "$T/wf-none.yml")" = 1 ] && grep -qxF "$(python3 -I lib/release_pr.py run-name)" "$T/wf-none.yml" \
+  && ok "release check: the workflow without gates has the one run-name line of the reader and one release-checks line" || no "release check lines: $(grep -n 'qargi\|run-name' "$T/wf-none.yml")"
+r=$(reader "$T/wf-none.yml" 2>&1) && [ "$r" = 1 ] && grep -qx '# qargi-release-checks: \["test"\]' "$T/wf-none.yml" \
+  && ok "release check: without gates the list is the job test, and the reader accepts the run and refuses a run without it" || no "release check without gates: $r"
+r=$(reader "$T/wf-gates.yml" 2>&1) && [ "$r" = 3 ] && grep -qx '# qargi-release-checks: \["lint", "unit: fast", "pack"\]' "$T/wf-gates.yml" \
+  && ok "release check: with gates the list names each gate (the feature tier first, as the jobs are), and the reader accepts the run and refuses a run without one job" || no "release check with gates: $r"
+r=$(reader "$T/wf-hard.yml" 2>&1) && [ "$r" = 4 ] && [ "$(grep -c '^# qargi-release-checks: ' "$T/wf-hard.yml")" = 1 ] && LC_ALL=C grep '^# qargi-release-checks: ' "$T/wf-hard.yml" | LC_ALL=C grep -q '^[ -~]*$' \
+  && ok "release check: names with a quote, a backslash, a non-ASCII letter and an apostrophe are one line of ASCII JSON that the reader reads back as the job names" || no "release check hard names: $r"
+# the most the reader reads: one page of 100 jobs, so 100 gates give a workflow it accepts and 101 are refused where the workflow is written
+G100=$(python3 -I -c 'import json; print(json.dumps([{"name": "g%d" % i, "command": "true", "tier": "feature"} for i in range(100)]))')
+G101=$(python3 -I -c 'import json; print(json.dumps([{"name": "g%d" % i, "command": "true", "tier": "feature"} for i in range(101)]))')
+w100=$($DA methodology files gitflow --param project=acme --param "gates=$G100" 2>&1) && wfile "$w100" "$T/wf-100.yml" && r=$(reader "$T/wf-100.yml" 2>&1) && [ "$r" = 100 ] \
+  && ok "release check: 100 gates are 100 jobs, the most the reader reads" || no "release check 100 gates: $r"
+r=$($DA methodology files gitflow --param project=acme --param "gates=$G101" 2>&1) && no "101 gates were rendered" || { grep -q '101 gates; a workflow run of more than 100 jobs cannot be read' <<<"$r" && ok "release check: 101 gates are refused, the reader reads one page of 100 jobs" || no "101 gates: $r"; }
 # a backtick in a gate does not end the inline code of the markdown files: the span is fenced by a longer run of backticks
 BG=$(jq -nc '[{name:"a`b",command:"echo `date` ``x``",tier:"feature"},{name:"`edge`",command:"`cmd`",tier:"release"}]')
 bout=$($DA methodology files gitflow --param project=acme --param "gates=$BG" 2>&1)

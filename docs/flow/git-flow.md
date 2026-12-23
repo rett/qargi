@@ -130,6 +130,10 @@ refusal changes nothing.
    `verify` runs the gates in order; the CI workflow of the scaffold makes each gate its own job and the jobs run in parallel. A feature-tier
    gate's job runs on every pull request; a release-tier gate's job runs only on a pull request from a `release/` or `hotfix/` branch (and
    when the workflow is started by hand), as only `release verify` runs that gate.
+   The workflow of the scaffold holds the two lines that the release check on GitHub.com reads (see the release steps below): its `run-name`
+   line, and a `# qargi-release-checks:` line that lists the job `test`, or, with gates, the name of every gate as JSON on one line (ASCII only,
+   so a quote, a backslash or a letter outside ASCII in a name is escaped and the line reads back as the name of the job). The renderer
+   refuses more than 100 gates, as a release reads one page of 100 jobs of a run.
    A feature gate whose check a release gate runs as well (a release gate that builds and tests everything, say) may carry
    `"covered_by": "NAME"`, NAME being a release-tier gate (`project set` and `project validate` refuse any other name). `feature verify` still
    runs the gate; `release verify` lists it as `covered by NAME` and does not run it, and its result in the record and the `gates:` line is
@@ -363,7 +367,7 @@ refusal changes nothing.
    however green they are, and waiting does not change that. `release status` and the refusal of
    `release finish` give the reason, and the refusal shows both lines. For an open release add them on the
    release branch (`release fix VERSION`), push and wait for the new run. For example, a workflow with a
-   job named `build` can use the following lines.
+   job named `build` can use the following lines. The workflow that `project new` and `project adopt` write already has both, for its job `test` or the job of each declared gate.
 
    ```yaml
    # qargi-release-checks: ["build"]
