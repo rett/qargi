@@ -23,6 +23,9 @@ GIT_MIN := 2.36
 # systemd-run is optional: only the cpu part of the project answer verify.environment needs it (a transient scope, systemd 254 or newer), and the bootstrap does not install it.
 # The doctor reports its version, and an absent or older one as `expected:` (a known failure that is accepted, not a problem).
 SYSTEMD_MIN := 254
+# Optional tools of the test suite: a case that needs one is skipped without it (groff lints the manual page, zsh and fish parse their completions, setfacl makes the
+# files with an ACL, localedef a Latin-1 locale). Not in the bootstrap: the doctor prints an absent one as `expected:`, never as a problem.
+SUITE_TOOLS := groff zsh fish setfacl localedef
 
 # The distribution, read from /etc/os-release (its ID and ID_LIKE words); the line that installs is the one that starts with sudo.
 OS_IDS := $(shell . /etc/os-release 2>/dev/null && echo "$$ID $$ID_LIKE")
@@ -65,6 +68,11 @@ doctor:
 	else \
 	  echo "expected: systemd-run is not installed; the cpu part of verify.environment is refused (optional, not in the bootstrap)"; \
 	fi; \
+	for t in $(SUITE_TOOLS); do \
+	  if command -v $$t >/dev/null 2>&1; then \
+	    n=$$($$t --version 2>&1 </dev/null | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1); echo "ok: $$t $${n:-present, version unknown}"; \
+	  else echo "expected: $$t is not installed"; fi; \
+	done; \
 	if command -v ssh-keygen >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then python3 -I lib/owner_sig.py sk-probe; fi; \
 	if command -v bwrap >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then \
 	  python3 -I lib/gate_sandbox.py doctor; \

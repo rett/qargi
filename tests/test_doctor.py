@@ -1713,6 +1713,35 @@ class Checkout(unittest.TestCase):
         self.assertNotRegex(r.stdout, r"(?m)^expected: gitleaks")
         self.assertNotEqual(r.returncode, 0, "a missing scanner fails make doctor")
 
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_has_a_line_for_each_optional_tool_of_the_suite_and_an_absent_one_is_expected(self):
+        names = ("groff", "zsh", "fish", "setfacl", "localedef")
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            optional = next((l for l in f if l.startswith("- Optional, for the tests:")), "")
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            installs = " ".join(l for l in f if l.startswith("INSTALL :="))
+        for n in names:
+            self.assertIn("`%s`" % n, optional)
+            self.assertNotRegex(installs, r"\b%s\b" % n, "an optional tool is not in the bootstrap")
+        t = tempfile.mkdtemp(prefix="doctor-make.")
+        self.addCleanup(shutil.rmtree, t, True)
+
+        def doctor(present):   # the host's programs without the five, and a stand-in for each one in present
+            d = tempfile.mkdtemp(prefix="bin.", dir=t)
+            for bindir in ("/usr/bin", "/bin"):
+                for n in os.listdir(bindir) if os.path.isdir(bindir) else ():
+                    if n not in names and not os.path.lexists(os.path.join(d, n)):
+                        os.symlink(os.path.join(bindir, n), os.path.join(d, n))
+            for n in present:
+                script(os.path.join(d, n), "#!/bin/sh\necho '%s (a build) 4.5.6'\n" % n)
+            r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=d))
+            return r.returncode, [l for l in r.stdout.splitlines() if re.match(r"[a-z]+: (%s) " % "|".join(names), l)]
+        absent, lines = doctor(())
+        self.assertEqual(lines, ["expected: %s is not installed" % n for n in names])
+        present, lines = doctor(names)
+        self.assertEqual(lines, ["ok: %s 4.5.6" % n for n in names])
+        self.assertEqual(absent, present, "an absent optional tool does not change the exit status of make doctor")
+
     def test_the_git_minimum_is_the_scans_in_the_makefile_and_agents_md(self):
         import secret_scan as SS
         with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
