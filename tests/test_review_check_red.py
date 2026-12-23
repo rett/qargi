@@ -476,9 +476,9 @@ class DoneProof(unittest.TestCase):
                (COMMAND, {"command": None, "exit_code": 0}), (COMMAND, {"command": ["true"], "exit_code": 0}),
                (CODE, {"command": "true"}), (CODE, {"command": "true", "exit_code": None}), (BOTH, {}), (BOTH, None), (BOTH, "absent"))
 
-    def check(self, done, status="DONE", kind="prepared", commits=True, report=False, cls=None):
+    def check(self, done, status="DONE", kind="prepared", commits=True, report=False, cls=None, registered=None, empty=None):
         """(exit status, output) of the checker. kind: `prepared` a run with its task block, `no-block` a prepared run without one, `collected` a directory
-        with neither (qargi collect)."""
+        with neither (qargi collect). cls is the class in the run directory, registered the one in the lead's registry; empty gives --allow-empty."""
         type(self).n += 1
         run = os.path.join(self.tmp, "proof%d" % self.n)
         out = os.path.join(run, "out")
@@ -504,7 +504,14 @@ class DoneProof(unittest.TestCase):
                 f.write("# Findings\nNone\n# Checked\nsecret-scan pass 1 commits, 0 allowed\nverdict: accept\n")
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
-        r = subprocess.run([sys.executable, "-I", CHECK, out] + ([] if commits or report else ["--allow-empty"]), capture_output=True, text=True)
+        state = os.path.join(run, "state")
+        os.makedirs(state)
+        if registered:
+            with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+                f.write(json.dumps({"run": run, "class": registered}) + "\n")
+        empty = not (commits or report) if empty is None else empty
+        r = subprocess.run([sys.executable, "-I", CHECK, out] + (["--allow-empty"] if empty else []), capture_output=True, text=True,
+                           env=dict(os.environ, QARGI_STATE=state))
         return r.returncode, r.stdout + r.stderr
 
     def refused(self, rc, out, what):
@@ -563,6 +570,39 @@ class DoneProof(unittest.TestCase):
                     rc, out = self.check(done, kind=kind, commits=False, report=True, cls="read-only")
                     self.assertEqual(rc, 0, out)
                     self.assertIn("OK report-only run", out)
+
+    def test_a_report_does_not_make_a_write_run_report_only(self):
+        # The member decides whether OUT holds a report, so the file must not choose the checks of a run whose class the lead recorded.
+        complete, blocked = {"command": "true", "exit_code": 0}, dict(status="BLOCKED", commits=False, report=True)
+        for registered in (False, True):
+            how = dict(cls=None if registered else "write", registered="write" if registered else None)
+            with self.subTest(registered=registered):
+                for done in ("absent", complete):
+                    rc, out = self.check(done, commits=False, report=True, **how)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("FAIL report.md: a report is no product of a write run", out)
+                    self.assertNotIn("OK ", out)
+                rc, out = self.check("absent", commits=False, report=True, empty=True, **how)
+                self.refused(rc, out, self.BOTH)
+                rc, out = self.check(complete, commits=False, report=True, empty=True, **how)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("OK no commits (status DONE)", out)
+                self.assertNotIn("report-only", out)
+                rc, out = self.check("absent", **blocked, **how)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("OK no commits (status BLOCKED)", out)
+        # The registry decides over the file in the run directory, both ways.
+        rc, out = self.check("absent", commits=False, report=True, cls="read-only", registered="write")
+        self.assertEqual(rc, 1, out)
+        rc, out = self.check("absent", commits=False, report=True, cls="write", registered="read-only")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_report_of_a_run_with_no_recorded_class_is_read_as_before(self):
+        for kind in ("prepared", "collected"):
+            with self.subTest(kind=kind):
+                rc, out = self.check("absent", kind=kind, commits=False, report=True)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("OK report-only run", out)
 
 
 class SeriesRescan(unittest.TestCase):
