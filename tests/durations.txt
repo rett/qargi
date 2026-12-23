@@ -284,3 +284,4 @@
 18 python3 tests/test_bytecode.py
 25 bash tests/test_journal_steps.sh
 16 bash tests/test_marshal_suite_signers.sh
+7 bash tests/test_runner_skips.sh

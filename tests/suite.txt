@@ -338,6 +338,7 @@ fast | par | 300 | 37 | bash tests/test_hermetic.sh | tests/hermetic.sh tests/he
 fast | par | 300 | 26 | bash tests/test_gitflow_detached.sh
 fast | par | 300 | 26 | bash tests/test_local_report.sh | lib/local.sh lib/commands.py lib/review.sh lib/review_check.py lib/history.py
 fast | par | 300 | 35 | bash tests/test_runner.sh | tests/run.sh tests/suite.txt
+fast | par | 300 | 10 | bash tests/test_runner_skips.sh | tests/run.sh tests/hermetic.sh tests/hermetic.py tests/test_help.py
 # The bytecode cache of a run (tests/bytecode.py): 19 cases with the real runner on a small checkout. Measured 17.6s beside other work (load 5 to 7), not on the reference machine; budget ceil(17.6 * 1.1).
 full | par | 300 | 20 | python3 tests/test_bytecode.py | tests/bytecode.py tests/run.sh tests/hermetic.sh tests/hermetic.py
 fast | par | 450 | 38 | python3 tests/test_ci.py | .github/* tests/run.sh tests/suite.txt tests/durations.txt

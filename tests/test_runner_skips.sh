@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# The skip report of a suite run: tests/run.sh with SUITE_SKIPS naming a file. One line per case that did not run, `STEP COMMAND<TAB>TEXT`, and a
+# last line `end`: the skips of unittest through tests/hermetic.py, and the lines of a step's log that hold the word skip. A step has a report of
+# its own, so a tests/run.sh that a test starts leaves the report of the run around it alone. The runner is run on a scratch copy with small steps.
+# Run: tests/test_runner_skips.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+T=$(mktemp -d); fail=0; ROOT=$PWD; TAB=$'\t'
+trap 'rm -rf "$T" "$HERMETIC"' EXIT
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+
+# ---- the scratch suites: N is the one the steps of S start themselves
+N=$T/n; S=$T/s; mkdir -p "$N/tests" "$S/tests"; cp tests/run.sh "$N/tests/"; cp tests/run.sh "$S/tests/"
+printf '#!/bin/sh\necho "skip: the inner case"\n' > "$N/tests/test_inner.sh"
+echo 'fast | par | 60 | 5 | sh tests/test_inner.sh' > "$N/tests/suite.txt"
+cat > "$S/tests/test_a.sh" <<'EOF'
+#!/bin/sh
+echo "ok   a case that ran"
+echo "skip: no such tool"
+echo "ok   (running as root: the case is Skipped)" >&2
+EOF
+printf '#!/bin/sh\necho "ok   all of it ran"\n' > "$S/tests/test_b.sh"
+cat > "$S/tests/test_c.py" <<EOF
+import sys, unittest
+sys.path.insert(0, "$ROOT/tests")
+import hermetic
+class C(unittest.TestCase):
+    def test_ran(self): pass
+    @unittest.skip("not   on\nthis host")
+    def test_one(self): pass
+    def test_two(self): self.skipTest("two")
+unittest.main()
+EOF
+# a shell test and a python test that start tests/run.sh, and show whether the variable reached them
+cat > "$S/tests/test_nest.sh" <<EOF
+#!/usr/bin/env bash
+. "$ROOT/tests/hermetic.sh"
+echo "variable: [\${SUITE_SKIPS-unset}]"
+bash "$N/tests/run.sh" -j 1 > "\$TMPDIR/log" 2>&1; echo "inner run: \$?"
+EOF
+cat > "$S/tests/test_nest.py" <<EOF
+import os, subprocess, sys, unittest
+sys.path.insert(0, "$ROOT/tests")
+import hermetic
+class Nest(unittest.TestCase):
+    def test_run(self):
+        self.assertNotIn("SUITE_SKIPS", os.environ)
+        r = subprocess.run(["bash", "$N/tests/run.sh", "-j", "1"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("the inner case", r.stdout)
+unittest.main()
+EOF
+printf '#!/bin/sh\necho "skip: before it failed"\nexit 1\n' > "$S/tests/test_z.sh"
+cat > "$S/tests/suite.txt" <<'EOF'
+fast | par | 60 | 9 | sh tests/test_a.sh
+fast | par | 60 | 9 | sh tests/test_b.sh
+fast | par | 60 | 9 | python3 tests/test_c.py
+fast | par | 60 | 9 | bash tests/test_nest.sh
+fast | par | 60 | 9 | python3 tests/test_nest.py
+fast | serial | 60 | 9 | sh tests/test_z.sh
+EOF
+R() { (cd "$S" && bash tests/run.sh "$@" 2>&1); }
+
+# ---- the report of a run
+rep=$T/report; : > "$rep"
+out=$(SUITE_SKIPS=$rep R -j 3 --only 'test_[abc]\.'); rc=$?
+cat > "$T/want" <<EOF
+python3 tests/test_c.py${TAB}__main__.C.test_one${TAB}not on this host
+python3 tests/test_c.py${TAB}__main__.C.test_two${TAB}two
+sh tests/test_a.sh${TAB}ok   (running as root: the case is Skipped)
+sh tests/test_a.sh${TAB}skip: no such tool
+EOF
+[ "$rc" = 0 ] && [ "$(sed '$d' "$rep" | LC_ALL=C sort)" = "$(cat "$T/want")" ] && ok "one line per case that did not run, with the step's command: unittest's id and reason, and a shell step's lines with the word" || no "report (rc=$rc): $(cat "$rep") / $out"
+[ "$(tail -n 1 "$rep")" = end ] && [ "$(grep -cx end "$rep")" = 1 ] && ok "the last line is end" || no "end: $(cat "$rep")"
+grep -q '^OK (skipped=2)$' <<<"$out" && ! grep -qF 'skipped=2' "$rep" && ok "the count unittest prints is in the block of the step and is no line of the report" || no "count: $(cat "$rep") / $out"
+: > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_b\.'); [ "$(cat "$rep")" = end ] && ok "a run that skips nothing reports end alone" || no "nothing: $(cat "$rep") / $out"
+: > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_[bz]\.'); rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$rep")" = "sh tests/test_z.sh${TAB}skip: before it failed"$'\n'end ] && ok "a failed run, and a serial step, are reported the same way" || no "failed run (rc=$rc): $(cat "$rep") / $out"
+
+# ---- a test that starts tests/run.sh itself
+: > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_(a|nest)\.'); rc=$?
+[ "$rc" = 0 ] && grep -q '^inner run: 0$' <<<"$out" && [ "$(sort "$rep")" = "$({ grep '^sh tests/test_a' "$T/want"; echo end; } | sort)" ] \
+  && ok "a shell test and a python test that start tests/run.sh leave the report of the run alone" || no "nested (rc=$rc): $(cat "$rep") / $out"
+grep -qF 'variable: [unset]' <<<"$out" && ok "hermetic.sh takes the variable out of the environment of a shell test" || no "variable: $out"
+
+# ---- no report asked, a plan, a run cut off, a report that cannot be written
+out=$(R -j 1 --only 'test_[abc]\.'); rc=$?; [ "$rc" = 0 ] && ! grep -q 'skip report' <<<"$out" && ok "without the variable nothing is reported and nothing is said" || no "no variable (rc=$rc): $out"
+: > "$rep"; SUITE_SKIPS=$rep R --plan >/dev/null; [ ! -s "$rep" ] && ok "--plan runs nothing and writes no end" || no "plan: $(cat "$rep")"
+printf '#!/bin/sh\necho started > "%s"\nsleep 60\n' "$T/started" > "$S/tests/test_b.sh"
+: > "$rep"; (cd "$S" && SUITE_SKIPS=$rep exec bash tests/run.sh -j 2 --only 'test_b\.' >/dev/null 2>&1) & p=$!
+wait_until '[ -s "$T/started" ]' 30; kill "$p"; wait "$p"; rc=$?
+[ "$rc" = 130 ] && ! grep -qx end "$rep" && ok "a run that is cut off writes no end" || no "cut off (rc=$rc): $(cat "$rep")"
+out=$(SUITE_SKIPS=$T/none/report R -j 1 --only 'test_a\.'); rc=$?
+[ "$rc" = 0 ] && grep -qF "the skip report $T/none/report could not be written" <<<"$out" && grep -q '(passed)$' <<<"$out" && ok "a report that cannot be written is said and does not change the result" || no "unwritable (rc=$rc): $out"
+
+# ---- the hook against unittest's own count, on three files of the suite that skip without a tool: a decorator, two of them, and a whole module
+# PATH has only what hermetic.py and these tests start; groff, zsh, fish, shellcheck and ssh-keygen are not on it
+mkdir "$T/bin"; for t in python3 sh bash git locale; do ln -s "$(command -v "$t")" "$T/bin/$t"; done
+hook() { # FILE ARGS...: the report in $rep, the log in $T/log
+  : > "$rep"; env PATH="$T/bin" SUITE_SKIPS="$rep" python3 "tests/$1" "${@:2}" >"$T/log" 2>&1; rc=$?
+  n=$(sed -n 's/^OK (skipped=\([0-9]*\))$/\1/p' "$T/log")
+  [ "$rc" = 0 ] && [ "${n:-0}" -gt 0 ] && [ "$(wc -l < "$rep")" = "$n" ] && ok "$1: the report has as many lines as unittest says it skipped ($n)" || no "$1 (rc=$rc, count ${n:-none}): $(cat "$rep" "$T/log")"
+}
+hook test_help.py Shells.test_zsh Shells.test_fish Render.test_man_page_is_current Render.test_man_page_lints
+grep -qxF "__main__.Render.test_man_page_lints${TAB}groff is not installed" "$rep" && ok "without groff the check of the manual page is reported as skipped" || no "groff: $(cat "$rep")"
+hook test_ci.py Lint
+hook test_check_record_verifier.py Pure
+
+exit $fail
