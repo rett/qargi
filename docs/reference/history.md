@@ -29,6 +29,7 @@ A **suite entry** (`entry_kind` `suite`) is added when a `feature verify` or a `
 | --- | --- |
 | `id` | 16 random hex digits |
 | `project`, `verb`, `name`, `branch` | the project; `feature verify` or `release verify`; the feature name or the version; the branch whose head ran |
+| `host` | the principal of the host the run was made on, **only when that is another host** than the one that keeps this history; an entry without it is a run of this host |
 | `head`, `tree` | the commit and its tree |
 | `command`, `environment_id` | the command identity `verified()` compares: the test command (or the identity of the declared gates) and the id of `verify.environment` (null when off) |
 | `gates` | each declared gate in order: `name`, `result` (`pass`, `fail`, `not run`, `covered by NAME`), `seconds` |
@@ -95,6 +96,6 @@ With `--json` the verb prints one document of the draft kind `qargi-history-stat
 
 ## What it does not do
 
-- It is not a gate and not a cache: no verdict comes from it, and it does not say whether a branch may merge or be released. A verify reads it for one thing, the [expected length](suite-queue.md#expected-ends-and-starts) it shows, which decides nothing.
+- It is not a gate and not a cache: no verdict comes from it, and it does not say whether a branch may merge or be released. A verify reads it for one thing, the [expected length](suite-queue.md#expected-ends-and-starts) it shows, which decides nothing; an entry with `host` is left out of that length, so the durations of two hosts are not mixed (the figures of `stats` count it like any other run).
 - It does not store the text of a report, a log's content in the file, or anything a secret scanner would look for: a log is a file of its own, as the last-run log always was.
 - It is not pruned: only the logs are capped. The file grows by one line for each run; remove it by hand if it is not wanted (the next run starts a new one).

@@ -49,6 +49,7 @@ So that work can be planned around a run, the queue says how long a run is expec
 
 - `feature verify` and `release verify` read the [history](history.md) of the project, as `qargi history` does. The length is the median of the seconds of the last three passes with the same command and the same `verify.environment` id.
 - With fewer than three such passes, it is the median of the last three passes of the project under any command (or of as many as there are; of two, the lower), and it is **approximate**.
+- Only runs of this host count: an entry that names another `host` is left out.
 - With no pass at all, or a history that cannot be read, it is **unknown**. The run goes on all the same.
 - `suite run --expect MINUTES` states the length of a command run by hand. Without `--expect` it is unknown.
 

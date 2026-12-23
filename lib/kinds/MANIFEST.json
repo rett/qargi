@@ -85,14 +85,14 @@
    "kind": "qargi-history",
    "status": "draft",
    "schema": 1,
-   "sha256": "2d046dc43e14ff938a9d665c9ab531094244275cc8690b5c911882e3c0680713",
+   "sha256": "a33a39e136f87d884d6555733a6145d0dacc888079ee8028ccf1de5ee03dd326",
    "frozen": {}
   },
   {
    "kind": "qargi-history-entry",
    "status": "draft",
    "schema": 1,
-   "sha256": "5b805c933196f41f87c32a3043f6caac0b776d502f7e95a6d27fd8c716e4280d",
+   "sha256": "a84985ece12b88db5cf1006d2e436ec8eabb734f2f7e7c0695defa4133833b7c",
    "frozen": {}
   },
   {

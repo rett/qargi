@@ -109,6 +109,12 @@
             "x-when": "entry_kind is suite",
             "description": "The branch whose head was run (the release branch, or the base branch when the release has none)."
           },
+          "host": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}$",
+            "x-when": "entry_kind is suite",
+            "description": "The principal of the host the run was made on, only when that is another host than the one that keeps this history; an entry without it is a run of this host."
+          },
           "head": {
             "type": "string",
             "pattern": "^[0-9a-f]{40,64}$",
