@@ -136,7 +136,10 @@ refusal changes nothing.
    compared by, so a new order makes the earlier runs stale. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
    it; otherwise `verify` notes that it is not run). The verdict line is the same, `full suite: pass|fail at SHA`, so `feature finish`
    and the release steps work as before; the run record lists each gate with its result (`pass`, `fail`, or `not run` after a failure) and
-   `feature status` and `release status` show a `gates:` line. A failed run names the failing gate. Absent, nothing changes.
+   `feature status` and `release status` show a `gates:` line. A failed run names the failing gate, and when a gate of the same tier that
+   ran before it took longer, one more line says so: `advice: gate unit (3s) failed after gate e2e (612s) of tier feature, which took
+   longer: declare the gates cheapest first, since a run stops at the first failed gate`. The advice changes nothing: the verdict, the
+   record and what `feature finish` accepts are those of any failed run. Absent, nothing changes.
    `verify` runs the gates in order; the CI workflow of the scaffold makes each gate its own job and the jobs run in parallel. A feature-tier
    gate's job runs on every pull request; a release-tier gate's job runs only on a pull request from a `release/` or `hotfix/` branch (and
    when the workflow is started by hand), as only `release verify` runs that gate.
