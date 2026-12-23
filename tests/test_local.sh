@@ -164,7 +164,7 @@ err=$(./bin/qargi local clean "$C5" --discard 2>&1) && [ ! -e "$C5" ] && grep -q
 # copied to the state first (STATE/runs-kept/RUN-ID/, at its path in OUT), one line each says where it went, and nothing else changes
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k1 --scratch "$T"); K1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); KID=${K1##*/}
 mkdir -p "$K1/out/patches" "$K1/out/notes"
-for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.err patches/0001-x.patch; do echo "std $f" > "$K1/out/$f"; done
+for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.err; do echo "std $f" > "$K1/out/$f"; done
 echo 'diff one' > "$K1/out/proposed-one.diff"; echo 'note' > "$K1/out/notes/why.txt"; ln -s /nonexistent "$K1/out/side-link"
 out=$(./bin/qargi local clean "$K1" 2>&1); rc=$?
 KD=$T/s/runs-kept/$KID
@@ -176,6 +176,13 @@ KD=$T/s/runs-kept/$KID
   && [ ! -e "$KD/patches" ] && [ ! -e "$KD/side-link" ] && [ ! -L "$KD/side-link" ]; } \
   && ok "the standard set, the patches and a link are not copied" || no "std files copied: $(find "$KD")"
 [ "$(stat -c %a "$T/s/runs-kept")" = 700 ] && [ "$(stat -c %a "$KD")" = 700 ] && ok "the copies are private (mode 700 directories)" || no "runs-kept modes: $(stat -c '%n %a' "$T/s/runs-kept" "$KD")"
+# An unverified collection is held even when the clone has no commits.
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug khold --scratch "$T"); KH=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+mkdir -p "$KH/out/patches"; echo only > "$KH/out/patches/0001-x.patch"; echo '{}' > "$KH/out/manifest.json"
+out=$(./bin/qargi local clean "$KH" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -q 'patches were never applied' <<<"$out" && [ "$(cat "$KH/out/patches/0001-x.patch")" = only ] && [ -d "$KH/clone" ]; } \
+  && ok "unverified patches keep the run intact" || no "unverified collection: $out"
+./bin/qargi local clean "$KH" --discard >/dev/null 2>&1 && [ ! -e "$T/s/runs-kept/${KH##*/}/patches" ] || no "discard copies patches"
 # a run with nothing beside the standard set: no line, no copy; --discard copies too
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k2 --scratch "$T"); K2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 echo '{}' > "$K2/out/manifest.json"; echo r > "$K2/out/report.md"
@@ -736,7 +743,9 @@ for bad in "--applied" "--applied --scratch $T/ls $LA" "--applied --discard --sc
 done
 [ -d "$LA" ] && [ -d "$LB" ] && [ -d "$LCC" ] && [ -d "$LD" ] && ok "and the refused calls removed nothing" || no "a refused call removed a run"
 mkdir "$T/ls/qargi.zzzzzz"; touch "$T/ls/qargi.zzzzzz/keep"; ln -s "$LD" "$T/ls/qargi.linkdd"
-out=$(./bin/qargi local clean --applied --scratch "$T/ls" 2>&1); rca=$?
+out=$(./bin/qargi local clean --applied --scratch "$T/ls" 2>"$T/applied.err"); rca=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"clean-apply-unmerged","exit":1,' "$T/applied.err"; } \
+  && ok "applied cleanup keeps the refusal record on stderr" || no "applied refusal: $out $(cat "$T/applied.err")"
 [ ! -e "$LA" ] && [ ! -e "$TMA" ] && grep -q "^cleaned $LA" <<<"$out" && ok "clean --applied removes a run whose work is applied and merged, with its temporary directory" || no "applied+merged run: $out"
 [ -d "$LB" ] && [ -d "$TMB" ] && [ $rca = 1 ] && grep -q "kept $LB: .*not merged into any branch" <<<"$out" && ok "an applied run that is not merged is kept, named, with the reason (exit 1)" || no "unmerged run (rc=$rca): $out"
 [ -d "$LCC" ] && grep -q "kept $LCC: its work is not recorded applied" <<<"$out" && ok "a run that was never applied is kept" || no "unapplied run: $out"
@@ -764,7 +773,7 @@ for w in --merged=HEAD --no-contains --help abc1234 "$(printf 'a%.0s' $(seq 1 41
     && ok "list: an applied word '$w' that is no full commit name is not passed to git (merged shows ?)" || no "list '$w' (rc=$rcl): $out; git saw: $(cat "$T/gl/argv")"
   : > "$T/gl/argv"
   out=$(PATH="$T/gl:$PATH" ./bin/qargi local clean "$LX" 2>&1); rcc=$?
-  { [ $rcc != 0 ] && [ -d "$LX" ] && grep -q 'no completed authoritative apply record' <<<"$out" && ! grep -q -- "$w" "$T/gl/argv"; } \
+  { [ $rcc = 3 ] && [ -d "$LX/clone" ] && [ "$(cat "$LX/applied")" = "agent/lx $w now" ] && grep -Fxq 'qargi: lifecycle: applied marker without private authority' <<<"$out" && [ ! -s "$T/gl/argv" ]; } \
     && ok "clean refuses it with a message and keeps the run ('$w')" || no "clean '$w' (rc=$rcc): $out; git saw: $(cat "$T/gl/argv")"
 done
 SX=$(applied "$LX" agent/lx); git -C "$T/r6" update-ref refs/heads/feature/lx "$SX"
@@ -804,7 +813,9 @@ out=$(./bin/qargi local clean --stale 7 --scratch "$T/ls5" 2>&1); rcs=$?
   && [ "$before" = "$(find "$T/ls5" -type f -printf '%p %T@ %s\n' | sort | sha256sum)" ]; } \
   && ok "clean --stale is a plan: the finished runs older than DAYS are named, a newer run and one in progress are not, nothing changes" || no "stale plan (rc=$rcs): $out"
 out=$(./bin/qargi local clean --stale 30 --scratch "$T/ls5" 2>&1); grep -q '^plan: 0 ' <<<"$out" && ok "no run is that old: an empty plan" || no "stale 30: $out"
-out=$(./bin/qargi local clean --stale 7 --scratch "$T/ls5" --yes 2>&1); rcs=$?
+out=$(./bin/qargi local clean --stale 7 --scratch "$T/ls5" --yes 2>"$T/stale.err"); rcs=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"clean-commits-uncovered","exit":1,' "$T/stale.err"; } \
+  && ok "stale cleanup keeps the refusal record on stderr" || no "stale refusal: $out $(cat "$T/stale.err")"
 { [ $rcs = 1 ] && [ ! -e "$SOLD" ] && [ ! -e "$TMSO" ] && grep -q "^cleaned $SOLD" <<<"$out" && [ -d "$SKEEP" ] && grep -q "kept $SKEEP: .*never applied" <<<"$out" \
   && [ -d "$SNEW" ] && [ -d "$SPROG" ] && grep -q '^cleaned 1 run(s), kept 1' <<<"$out"; } \
   && ok "--yes cleans a stale applied and merged run, keeps and names a stale run whose work was never applied (exit 1), and leaves the new and the unfinished" || no "stale --yes (rc=$rcs): $out"
@@ -961,7 +972,7 @@ RB1=$(rbrun rb1); ID1=$(basename "$RB1"); SV1=$T/s/runs/$ID1
 # a run without a lifecycle record whose save fails (the directory of the saved copies cannot be written) is not verified: verify fails and marks nothing (no
 # RUN/verified, no saved copy, no verified mark in the registry); it exited 0 with a warning and marked the run verified with no copy to apply from
 unmarked() { jq -c --arg r "$1" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
-RBS=$(RBX='unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
+RBS=$(RBX='mv "$T/s/attempts/${r##*/}" "$T/rbs-attempt"; unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
 nomark() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$1" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 chmod 500 "$T/s/runs"; out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; chmod 700 "$T/s/runs"
 { [ -n "$RBS" ] && [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && grep -q 'this verify marked nothing verified' <<<"$out" && ! grep -q '^refs unchanged' <<<"$out" && nomark "$RBS"; } \
@@ -1009,6 +1020,7 @@ for nox in '' 1; do
     || no "publication failure (nox '$nox'): rc=$rc $out; saved: $(ls -A "$SVS" 2>&1 | tr '\n' ' ')"
 done
 chmod -R u+w "$RBS/out/patches" "$SVS" 2>/dev/null
+mv "$T/rbs-attempt" "$T/s/attempts/${RBS##*/}"
 # its marker back, without the copy the unmarked verify saved (which the lifecycle did not make), to clean it
 rm -rf "$T/s/runs/${RBS##*/}"; jq -c --arg r "$RBS" 'if .run == $r then .lifecycle = 1 else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 out=$(./bin/qargi local clean "$RBS" --discard 2>&1) || no "(teardown) clean $RBS: $out"
@@ -1339,7 +1351,7 @@ out=$(./bin/qargi local clean --stale 7 --scratch "$T/rb" 2>&1); rcs=$?
   && grep -q "^plan: 3 " <<<"$out" && grep -q "$RB3" "$T/s/local-runs.jsonl"; } && ok "clean --stale plans the vanished runs older than DAYS, and changes nothing" || no "stale gone plan (rc=$rcs): $out"
 out=$(./bin/qargi local clean --stale 7 --scratch "$T/rb" --yes 2>&1); rcs=$?
 { [ $rcs = 1 ] && grep -q "kept $RB3: no current copy; retained lifecycle evidence" <<<"$out" && grep -q "cleaned $RB5 (directory gone) and its saved copy" <<<"$out" \
-  && grep -q "kept $RB4: directory gone, and its saved copy .* never applied" <<<"$out" && grep -q '^cleaned 1 run(s), kept 2' <<<"$out" \
+  && grep -q "kept $RB4: run has no completed authoritative apply record; work was never applied" <<<"$out" && grep -q '^cleaned 1 run(s), kept 2' <<<"$out" \
   && [ -n "$(jq -r --arg r "$RB5" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ] && grep -q "$RB3" "$T/s/local-runs.jsonl" && grep -q "$RB4" "$T/s/local-runs.jsonl"; } \
   && ok "stale cleanup keeps missing-current lifecycle evidence and unapplied work, and cleans only applied merged output" || no "stale gone --yes (rc=$rcs): $out"
 rm -rf "$T/rb"
@@ -1565,10 +1577,18 @@ JT=$(git -C "$JU" rev-parse main); JN=$(git -C "$JU" rev-parse agent/x)
 jq -nc --arg r "$JU/.git" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
 jq -nc --arg r "$JU/.git" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
 jrun() { CODE=$1 DA_STATE=$T/js bash -c '. "$1"; shift; eval "$CODE"' _ "$T/jfns.sh" "${@:2}"; }
-hb=$(jrun 'rewrite_hint "$1" agent/x' "$JB"); hu=$(jrun 'rewrite_hint "$1" agent/x' "$JU")
-{ [ -z "$hb" ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu"; } \
-  && ok "rewrite_hint takes no journal line of a repository named with U+FFFD for one named with the byte ff in its place, and still reads that repository's own" \
-  || no "rewrite_hint of a name that is not UTF-8: [$hb] [$hu]"
+hb=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JB" "$JT"); rhb=$?
+hu=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JT"); rhu=$?
+hw=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JN"); rhw=$?
+ha=$(jrun 'rewrite_hint "$1" agent/x' "$JU"); rha=$?
+[ "$rhb" = 0 ] && [ -z "$hb" ] \
+  && ok "rewrite_hint ignores the U+FFFD journal line for the byte ff repository" || no "rewrite_hint for byte ff: [$rhb $hb]"
+[ "$rhu" = 0 ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu" \
+  && ok "rewrite_hint reads the U+FFFD repository's own journal line" || no "rewrite_hint for U+FFFD: [$rhu $hu]"
+[ "$rhw" = 0 ] && [ -z "$hw" ] \
+  && ok "rewrite_hint gives no advice for a different private tip" || no "rewrite_hint with the wrong private tip: [$rhw $hw]"
+[ "$rha" = 0 ] && [ -z "$ha" ] \
+  && ok "rewrite_hint gives no advice without a private tip" || no "rewrite_hint without a private tip: [$rha $ha]"
 sb=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
 su=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
 { [ "$rb" = 1 ] && [ -z "$sb" ] && [ "$ru" = 0 ] && [ "$su" = "qargi feature finish" ]; } \

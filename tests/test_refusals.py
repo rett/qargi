@@ -360,6 +360,21 @@ class Rendering(unittest.TestCase):
         text, _ = self.render([("ref", "x")])
         self.assertIn("  next: lead: fix x\n", text)
 
+    def test_feature_runs_open_gives_neutral_advice_to_lead_and_host(self):
+        cat = real()
+        entry = cat["codes"]["feature-runs-open"]
+        self.assertEqual(entry["fields"], {"verb": "verb", "count": "count", "runs": "name-list"})
+        pairs = [("verb", "feature finish"), ("count", "2"), ("runs", "report,work")]
+        text, rc = R.render(cat, "feature-runs-open", pairs)
+        self.assertEqual(rc, 1)
+        self.assertNotRegex(text, r"patches|verify|merge|discard|drop|close|clean|take .* in|review apply")
+        # No context field on this refusal. Both templates must give the rendered advice.
+        for who in ("lead", "host"):
+            advice = R.fill(entry["next"][who], entry["fields"], dict(pairs), entry["fields"])
+            self.assertIn("  next: " + advice + "\n", text)
+            self.assertIn("preserve", advice)
+            self.assertIn("inspect the private", advice)
+
     def test_an_absent_verb_reads_this_verb_and_an_absent_field_a_question_mark(self):
         text, _ = self.render([])
         self.assertIn("this verb moved ? at ?", text.split("\n")[1])
@@ -747,6 +762,57 @@ class TheShellHelpers(unittest.TestCase):
         self.assertIn("lookup failed", err)
         self.assertIn("nothing was pushed", err)
         self.assertNotIn("qargi-refusal/1 ", err)
+
+    def test_bulk_keeps_leading_and_later_records_separate(self):
+        script = """
+            source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            why=$(refuse clean-commits-uncovered clone=/fixture/clone count=1 2>&1)
+            later=$(refuse clean-apply-unmerged run=/fixture tip=123456789abc 2>&1)
+            bulk_kept /fixture "$why
+$later"
+        """
+        rc, out, err = sh(script)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([contract(line)["code"] for line in err.splitlines()],
+                         ["clean-commits-uncovered", "clean-apply-unmerged"])
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertRegex(out, r"^kept /fixture: refused .*never applied.*confirmed merge")
+        self.assertNotIn("qargi-refusal/1 ", out)
+
+    def test_interrupted_checkout_is_a_refusal_even_for_a_long_path(self):
+        with tempfile.TemporaryDirectory() as state:
+            for suffix in ("ABC123", "x" * 200):
+                path = os.path.join(state, "apply-wt.qargi.Abc123." + suffix)
+                os.mkdir(path)
+                rc, out, err = sh('apply_checkout_guard qargi.Abc123', QARGI_STATE=state, QARGI_VERB="local clean")
+                self.assertEqual((rc, out), (1, ""), err)
+                obj = contract(err)
+                self.assertEqual((obj["code"], obj["verb"]), ("apply-checkout-remains", "local clean"))
+                self.assertNotIn(path, obj["detail"])
+                self.assertIn("interrupted checkout remains", err)
+                if suffix == "ABC123" and len(path) <= R.VALUE_MAX:
+                    self.assertEqual(obj["detail"], "path=" + R.digest(path))
+                    self.assertIn(path, err)
+                os.rmdir(path)
+
+    def test_commit_preservation_reports_counts_and_keeps_plain_resume_advice(self):
+        script = """
+            source <(sed -n '/^clean_commits() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+            RUN=/fixture/run KEEP_PLAIN=1
+            python3() {
+                if [ "$2" = -c ]; then echo "$COUNTS"; else command python3 "$@"; fi
+            }
+            clean_commits "$RUN" ""
+        """
+        for counts, code in (("3 2", "clean-commits-uncovered"), ("", "clean-commits-unknown")):
+            rc, out, err = sh(script, COUNTS=counts)
+            self.assertEqual((rc, out), (1, ""), err)
+            obj = contract(err)
+            self.assertEqual(obj["code"], code)
+            self.assertNotIn("--discard", err)
+            self.assertEqual(obj["detail"], "clone=" + R.digest("/fixture/run/clone") + (" count=2" if counts else ""))
+            if counts:
+                self.assertIn("2 commit(s) on HEAD or other local branches outside the collected history", err)
 
     def test_refuse_prints_the_refusal_and_exits_with_the_code_status(self):
         rc, out, err = sh('verb=push; refuse plan-stale moved=head,base token=012345012345; echo not-reached', PROJECT="acme", QARGI_ROLE="lead")

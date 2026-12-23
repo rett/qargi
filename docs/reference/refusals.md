@@ -259,6 +259,44 @@ compares them with that page.
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
+| [`clean-report-patches`](#clean-report-patches) | state | 1 | live | A read-only run returns a report |
+| [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
+| [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
+| [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
+| [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
+| [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
+| [`clean-apply-unmerged`](#clean-apply-unmerged) | state | 1 | live | Cleanup requires a confirmed merge of the privately recorded apply |
+| [`clean-commits-uncovered`](#clean-commits-uncovered) | state | 1 | live | The collected history must cover every local branch and HEAD |
+| [`clean-commits-unknown`](#clean-commits-unknown) | state | 1 | live | Ordinary cleanup requires inspectable clone history |
+| [`clean-refs-unknown`](#clean-refs-unknown) | state | 1 | live | Cleanup needs a completed observation under known ref authority |
+| [`clean-diagnostics-unpublished`](#clean-diagnostics-unpublished) | state | 1 | live | Ordinary cleanup requires publication of the ref diagnostics |
+| [`archive-apply-missing`](#archive-apply-missing) | state | 1 | live | Archive removal requires a completed private apply |
+| [`archive-authority-changed`](#archive-authority-changed) | state | 1 | live | Only the archived legacy write run may be removed |
+| [`archive-run-gone`](#archive-run-gone) | state | 1 | live | The archived run must remain present until removal |
+| [`archive-refs-incomplete`](#archive-refs-incomplete) | state | 1 | live | Archive removal needs a complete ref comparison |
+| [`verify-output-link`](#verify-output-link) | state | 1 | live | Verification requires the run's own output directory |
+| [`verify-generation-unsaved`](#verify-generation-unsaved) | state | 1 | live | Passing verification requires a saved generation |
+| [`verify-saved-report`](#verify-saved-report) | state | 1 | live | A recovered report must match the private record |
+| [`verify-legacy-unsaved`](#verify-legacy-unsaved) | state | 1 | live | A legacy verification must save a consistent copy before recording success |
+| [`close-verify-missing`](#close-verify-missing) | state | 1 | live | Manual close needs a passing verify of the current generation |
+| [`close-output-changed`](#close-output-changed) | state | 1 | live | Manual close requires the verified output to match |
+| [`close-legacy-evidence`](#close-legacy-evidence) | state | 1 | live | Legacy manual close needs matching private evidence and no apply |
+| [`close-diagnostics-unpublished`](#close-diagnostics-unpublished) | state | 1 | live | Manual close requires publication of the ref diagnostics |
+| [`apply-checkout-remains`](#apply-checkout-remains) | state | 1 | live | An interrupted apply checkout must be accounted for |
+| [`apply-children-unknown`](#apply-children-unknown) | state | 1 | live | Recovery requires evidence that Git children have stopped |
+| [`apply-invalid-branch`](#apply-invalid-branch) | state | 1 | live | An interrupted apply must name a valid branch |
+| [`apply-evidence-conflict`](#apply-evidence-conflict) | state | 1 | live | Recovery must match the private apply and saved collection |
+| [`apply-built-moved`](#apply-built-moved) | state | 1 | live | A built branch must still name the recorded tip |
+| [`apply-retry-branch`](#apply-retry-branch) | state | 1 | live | A retry must name the interrupted branch |
+| [`apply-worktrees-unknown`](#apply-worktrees-unknown) | state | 1 | live | The worktree listing must establish checkout ownership |
+| [`apply-base-changed`](#apply-base-changed) | state | 1 | live | The interrupted branch must still point at its base |
+| [`apply-checkout-missing`](#apply-checkout-missing) | state | 1 | live | A retry that unwinds a branch requires its own checkout |
+| [`apply-checkout-unverified`](#apply-checkout-unverified) | state | 1 | live | The interrupted checkout must still hold the recorded branch at its base with a readable index |
+| [`apply-index-flags`](#apply-index-flags) | state | 1 | live | The interrupted index must expose tracked changes |
+| [`apply-checkout-dirty`](#apply-checkout-dirty) | state | 1 | live | Only a proven clean interrupted checkout may be removed |
+| [`apply-branch-raced`](#apply-branch-raced) | state | 1 | live | The branch must still match its base at deletion |
+| [`apply-branch-absence`](#apply-branch-absence) | state | 1 | live | A missing branch must have no remaining checkout registration |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
@@ -498,11 +536,11 @@ compares them with that page.
 ### feature-runs-open
 
 - Rule: A feature is finished when none of its runs is open.
-- Why: an open run holds patches that are not taken in.
+- Why: finishing now could leave work, reports or unreadable run records unresolved.
 - Exit 1, live.
 - Fields: `verb` (verb), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of this feature are still open: {runs}`
-- Next, for a lead: take each run in (qargi local verify, then merge it), or close it: qargi local clean RUN once its work is merged (--discard drops it on purpose), qargi local close RUN --applied-by-am when its patches were applied by hand; then run {verb} again
+- Next, for a lead: follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records
 
 ### feature-merge-unverified
 
@@ -2311,6 +2349,348 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (path), `reason` (enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason).
 - Message: `qargi review widen refuses {run} ({reason}); nothing was changed`
 - Next, for a lead: the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in
+
+### clean-report-patches
+
+- Rule: A read-only run returns a report.
+- Why: patches may contain work the report cannot preserve.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed`
+- Next, for a lead: preserve the patches outside the run and inspect the report before cleaning
+
+### clean-report-missing
+
+- Rule: A read-only run needs a usable report.
+- Why: cleaning could lose the only remaining evidence of the review.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `{out} holds no manifest and no usable report.md or NAME-report.md. The run is kept`
+- Next, for a lead: recover the member's report before cleaning
+
+### clean-report-invalid
+
+- Rule: The report and its paired manifest must be unambiguous.
+- Why: cleanup cannot establish which findings to keep.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `missing, invalid or ambiguous report or paired manifest in {out}, so the run is kept`
+- Next, for a lead: preserve the output and inspect the report and its manifest
+
+### clean-manifest-missing
+
+- Rule: A write run needs a manifest before ordinary cleanup.
+- Why: a report alone cannot account for the returned patches.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `{out} holds no manifest`
+- Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-output-link
+
+- Rule: Cleanup requires the run's own output directory.
+- Why: a link could point to unrelated evidence.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `linked output directory at {out}. The run is kept`
+- Next, for a lead: preserve the run and inspect the link without following it
+
+### clean-saved-report
+
+- Rule: A saved report survives loss of its run directory.
+- Why: the saved copy may be the only copy of the findings.
+- Exit 1, live.
+- Fields: `run` (path), `saved` (path).
+- Message: `{run} is gone (directory gone), saved report in {saved}`
+- Next, for a lead: verify the saved copy and preserve the report before discarding the run
+
+### clean-merge-repo
+
+- Rule: The merge check needs a local repository.
+- Why: only a local branch can establish that the applied work has landed.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot check the apply merge without a local repository for {run}`
+- Next, for a lead: preserve the run and check the original repository
+
+### clean-apply-unmerged
+
+- Rule: Cleanup requires a confirmed merge of the privately recorded apply.
+- Why: a reused branch can name a different commit.
+- Exit 1, live.
+- Fields: `run` (path), `tip` (sha).
+- Message: `cleanup of {run} requires a confirmed merge of {tip}`
+- Next, for a lead: preserve the run and inspect the applied commit before cleaning
+
+### clean-commits-uncovered
+
+- Rule: The collected history must cover every local branch and HEAD.
+- Why: uncollected commits may be the only copy of the work.
+- Exit 1, live.
+- Fields: `clone` (path), `count` (count).
+- Message: `{clone} holds {count} commit(s) on HEAD or other local branches outside the collected history. They were never applied or coverage cannot be proved. The run is kept`
+- Next, for a lead: preserve that work before cleaning
+
+### clean-commits-unknown
+
+- Rule: Ordinary cleanup requires inspectable clone history.
+- Why: unreadable history can hide uncollected commits.
+- Exit 1, live.
+- Fields: `clone` (path).
+- Message: `cannot inspect commits in {clone}, state is unknown, so the run is kept`
+- Next, for a lead: preserve the clone and resolve the inspection failure
+
+### clean-refs-unknown
+
+- Rule: Cleanup needs a completed observation under known ref authority.
+- Why: a failed observation cannot establish which refs moved.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot establish ref authority or complete observation for {run}. The run is kept`
+- Next, for a lead: preserve the evidence and resolve the observation failure before retrying
+
+### clean-diagnostics-unpublished
+
+- Rule: Ordinary cleanup requires publication of the ref diagnostics.
+- Why: the evidence of a successful comparison would be lost.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `ref diagnostics for {run} were not published. The run is kept.`
+- Next, for a lead: inspect the diagnostic paths and retry clean
+
+### archive-apply-missing
+
+- Rule: Archive removal requires a completed private apply.
+- Why: an archive of output does not cover work in the clone.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archive removal requires a completed private apply for {run}`
+- Next, for a lead: preserve the run and inspect the private apply record
+
+### archive-authority-changed
+
+- Rule: Only the archived legacy write run may be removed.
+- Why: a different run or changed authority invalidates the archive decision.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archive authority changed for {run}`
+- Next, for a lead: preserve the run and compare the archive and registration
+
+### archive-run-gone
+
+- Rule: The archived run must remain present until removal.
+- Why: removing its record after scratch loss could destroy the remaining copy.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archived run disappeared ({run})`
+- Next, for a lead: preserve its saved evidence and inspect the archive
+
+### archive-refs-incomplete
+
+- Rule: Archive removal needs a complete ref comparison.
+- Why: an interruption is not evidence of ref drift.
+- Exit 1, live.
+- Fields: `status` (count).
+- Message: `ref observation did not complete (exit {status})`
+- Next, for a lead: preserve the archive and retry the comparison
+
+### verify-output-link
+
+- Rule: Verification requires the run's own output directory.
+- Why: a link could substitute another product.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `linked output directory, cannot verify {out}`
+- Next, for a lead: inspect the link and recover the original output
+
+### verify-generation-unsaved
+
+- Rule: Passing verification requires a saved generation.
+- Why: the ref observation must remain bound to the verified output.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `saving verification failed for {run}. Re-verification required`
+- Next, for a lead: preserve the evidence and verify again once the generation can be saved
+
+### verify-saved-report
+
+- Rule: A recovered report must match the private record.
+- Why: an unrelated report cannot stand in for the verified review.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot recover the saved report of {run}`
+- Next, for a lead: preserve the copy and inspect the report and registry evidence
+
+### verify-legacy-unsaved
+
+- Rule: A legacy verification must save a consistent copy before recording success.
+- Why: replacing a conflicting collection or marking an incomplete copy verified would lose evidence.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `this verify marked nothing verified for {run}`
+- Next, for a lead: preserve the existing evidence and resolve the refusal above
+
+### close-verify-missing
+
+- Rule: Manual close needs a passing verify of the current generation.
+- Why: a previous verification cannot cover replacement patches.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} has no passing verify of the current saved generation`
+- Next, for a lead: run qargi local verify on the run first
+
+### close-output-changed
+
+- Rule: Manual close requires the verified output to match.
+- Why: the manual application may have omitted later changes.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `output of {run} differs from its saved generation`
+- Next, for a lead: preserve the changed output before manual close
+
+### close-legacy-evidence
+
+- Rule: Legacy manual close needs matching private evidence and no apply.
+- Why: a manual close could mask missing patches or a pending merge.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} needs a matching private verified copy and no apply evidence before manual close`
+- Next, for a lead: preserve the run and inspect its saved series and any apply record
+
+### close-diagnostics-unpublished
+
+- Rule: Manual close requires publication of the ref diagnostics.
+- Why: the comparison must remain available after close.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `ref diagnostics for {run} were not published. The run stays open.`
+- Next, for a lead: inspect the diagnostic paths and retry close
+
+### apply-checkout-remains
+
+- Rule: An interrupted apply checkout must be accounted for.
+- Why: it can contain independent work even after the branch disappears.
+- Exit 1, live.
+- Fields: `path` (path).
+- Message: `interrupted checkout remains at {path}`
+- Next, for a lead: preserve the run and inspect the checkout
+
+### apply-children-unknown
+
+- Rule: Recovery requires evidence that Git children have stopped.
+- Why: an orphaned process may still be writing the branch or checkout.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `unfinished apply of {run}, Git-child liveness is unknown`
+- Next, for a lead: preserve its evidence and check for active Git children before manual recovery
+
+### apply-invalid-branch
+
+- Rule: An interrupted apply must name a valid branch.
+- Why: an invalid ref cannot identify the branch to recover.
+- Exit 1, live.
+- Fields: `record` (path).
+- Message: `invalid interrupted branch in {record}`
+- Next, for a lead: preserve the record and inspect the interrupted apply
+
+### apply-evidence-conflict
+
+- Rule: Recovery must match the private apply and saved collection.
+- Why: a conflicting series or run identity could cause recovery of unrelated work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `conflicting apply evidence for {branch} in {record}`
+- Next, for a lead: preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery
+
+### apply-built-moved
+
+- Rule: A built branch must still name the recorded tip.
+- Why: finishing the apply would record the wrong work.
+- Exit 1, live.
+- Fields: `run` (path), `branch` (ref), `tip` (sha), `record` (path).
+- Message: `an earlier apply of {run} built {branch} at {tip} and was cut off before it finished, but the branch moved or disappeared`
+- Next, for a lead: preserve the branch and {record}. Inspect the change before manual recovery
+
+### apply-retry-branch
+
+- Rule: A retry must name the interrupted branch.
+- Why: another branch cannot resume the recorded apply.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `different retry branch`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-worktrees-unknown
+
+- Rule: The worktree listing must establish checkout ownership.
+- Why: an incomplete or ambiguous listing cannot exclude another checkout.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot inspect worktree list`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-base-changed
+
+- Rule: The interrupted branch must still point at its base.
+- Why: an advanced branch may contain new commits.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `interrupted branch advanced or cannot be read`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-missing
+
+- Rule: A retry that unwinds a branch requires its own checkout.
+- Why: the branch alone cannot prove ownership.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `missing interrupted checkout`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-unverified
+
+- Rule: The interrupted checkout must still hold the recorded branch at its base with a readable index.
+- Why: a replaced checkout could contain unrelated work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot inspect interrupted checkout`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-index-flags
+
+- Rule: The interrupted index must expose tracked changes.
+- Why: a clean status can omit files marked skip-worktree or assume-unchanged.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `index flags can hide tracked edits`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-dirty
+
+- Rule: Only a proven clean interrupted checkout may be removed.
+- Why: ignored and untracked files may be independent work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot prove a clean interrupted checkout at the recorded base`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-branch-raced
+
+- Rule: The branch must still match its base at deletion.
+- Why: a concurrent update could be lost.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `branch changed during recovery`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-branch-absence
+
+- Rule: A missing branch must have no remaining checkout registration.
+- Why: a leftover registration or failed ref lookup leaves ownership uncertain.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot establish that the interrupted branch is absent`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
 
 ### apply-not-done
 
