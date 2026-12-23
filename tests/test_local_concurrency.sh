@@ -130,7 +130,7 @@ slow_case() { # early|late -> one prepare against one slow removal, which starts
   else
     declare -f slow_removal > "$d/removal"
     # shellcheck disable=SC2016  # expanded by the shim
-    printf '#!/usr/bin/env bash\nPATH=%q\npython3 "$@"; rc=$?\ncase "$*" in *"attempts.py init "*) . %q; cd %q; slow_removal %q %q >/dev/null 2>&1 & until [ -e %q ]; do sleep 0.1; done;; esac\nexit $rc\n' \
+    printf '#!/usr/bin/env bash\nPATH=%q\npython3 "$@"; rc=$?\ncase "$*" in *"/lib attempts init "*) . %q; cd %q; slow_removal %q %q >/dev/null 2>&1 & until [ -e %q ]; do sleep 0.1; done;; esac\nexit $rc\n' \
       "$PATH" "$d/removal" "$PWD" "$d" "$NOTE" "$d/held" > "$d/shim/python3"
     chmod +x "$d/shim/python3"; path=$d/shim:$PATH
   fi
@@ -165,7 +165,7 @@ done
 # lifecycle's own check of it (planted here by a python3 on PATH, right after lc init) ends the prepare (exit 1), that file keeps its bytes and the
 # registry gains no line
 cp "$REG" "$T/reg.before"; echo keep > "$T/other"; scr=$T/hl; mkdir -p "$scr" "$T/pyshim"
-printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in *"attempts.py init "*) ln -f "%s" "%s";; esac\nexit $rc\n' "$(command -v python3)" "$T/other" "$REG.lock" > "$T/pyshim/python3"
+printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in *"/lib attempts init "*) ln -f "%s" "%s";; esac\nexit $rc\n' "$(command -v python3)" "$T/other" "$REG.lock" > "$T/pyshim/python3"
 chmod +x "$T/pyshim/python3"
 o=$(PATH=$T/pyshim:$PATH ./bin/qargi local prepare --repo "$T/r" --base main --slug hardlinked --scratch "$scr" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $REG.lock is not a regular file of this user with one name" <<<"$o" && [ "$(cat "$T/other")" = keep ] && cmp -s "$T/reg.before" "$REG"; } \

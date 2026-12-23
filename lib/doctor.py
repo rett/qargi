@@ -403,7 +403,7 @@ def check_sandbox():
     if not ok:
         hint = "; " + "; ".join(rep["hints"]) if rep["hints"] else ""
         out.append(check("sandbox", "expected", "bwrap cannot set up the step sandbox here (probe: %s)%s: qargi gate refuses every profile but none (exit 2)"
-                         % (clean(why), hint)))
+                         % (clean(why, 1024), hint)))
         out.append(check("sandbox-overlay", "unknown", "not probed: the sandbox cannot be set up"))
         return out
     out.append(check("sandbox", "ok", "bwrap sets up the step sandbox (user, mount, pid, net and ipc namespaces; no capability, no_new_privs, only "

@@ -24,7 +24,7 @@ export BETA=managed-agents-2026-04-01
 
 # pymod MODULE ARGS...: runs lib/MODULE.py's main() with ARGS, as `python3 -I lib/MODULE.py ARGS` does, and answers with its exit status. The module is
 # imported, not run as a script: python compiles a script on every run and caches only what it imports (the __pycache__ next to the source, which
-# install.sh --user and qargi upgrade fill), so the large modules start faster. Only provider, marshal_store, help, gates and lead_usage are run this way;
+# install.sh --user and qargi upgrade fill), so the large modules start faster (the lifecycle, attempts, starts at every step of a run);
 # bin/qargi holds the same text (tests/test_startup.py checks that they agree). sys.argv is what the script had (argv[0] the module's path); gates.main
 # takes the whole argv, the others take it without the name.
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
@@ -547,9 +547,9 @@ lc_lock() {
   local -a QARGI_LC_OPEN
   local QARGI_LC_OPEN_PID
   if { : >&7; } 2>/dev/null; then
-    python3 -I "$QARGI_TOOL/lib/attempts.py" lock-match "$1" || return 1
+    pymod attempts lock-match "$1" || return 1
   else
-    coproc QARGI_LC_OPEN { python3 -I "$QARGI_TOOL/lib/attempts.py" lock-open "$1" 7>&-; }
+    coproc QARGI_LC_OPEN { pymod attempts lock-open "$1" 7>&-; }
     lc_pid=$QARGI_LC_OPEN_PID
     lc_read=${QARGI_LC_OPEN[0]}; lc_write=${QARGI_LC_OPEN[1]}
     if IFS= read -r lc_path <&"$lc_read" && [[ $lc_path =~ ^/proc/[0-9]+/fd/[0-9]+$ ]]; then
@@ -564,11 +564,11 @@ lc_lock() {
     [ "$lc_rc" = 0 ] || { echo 'qargi: could not open lifecycle lock; nothing was done' >&2; return 1; }
   fi
   flock -n 7 || { echo 'qargi: lifecycle lock busy or unsupported; nothing was done' >&2; return 1; }
-  python3 -I "$QARGI_TOOL/lib/attempts.py" lock-check "$1"
+  pymod attempts lock-check "$1"
 }
 # Shared production entry points. Only an inherited, actually held fd grants
 # nesting; environment values never suppress a lifecycle check.
-lc() { python3 -I "$QARGI_TOOL/lib/attempts.py" "$@"; }
+lc() { pymod attempts "$@"; }
 lc_ready() {
   lc_lock "$1" || return 1
   # shellcheck disable=SC2034 # consumed by local.sh/review.sh

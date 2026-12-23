@@ -3,8 +3,11 @@
 spec's `build` example, every refusal rule), the step environment, the bwrap command line of the view, the probes' switches, and the `none`
 runner. Live tests run steps under bwrap and look from inside: they skip, saying why, when this host cannot set the sandbox up.
 Run: python3 tests/test_gate_sandbox.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
+import os
+# hermetic removes QARGI_*, this test-only switch included.
+REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
+import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
+import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,6 +36,75 @@ MANY_ORPHANS = """for i in $(seq 200); do (true &); done
 n=0; while grep -qs ') Z ' /proc/[0-9]*/stat; do n=$((n + 1)); test $n -lt 100 || exit 9; sleep 0.05; done
 for i in $(seq 100); do (sleep 0.0$((i % 10)) >/dev/null 2>&1 &); done
 """
+
+
+class Held(threading.Thread):
+    """Holds a process that a sandboxed command left behind on its way out, as a debugger on the host can: killed, but with its files and locks
+    still open. script(d) is the command: it takes the lock d/lock, leaves a process that holds it, and ends when that one is traced. The process
+    is let go secs seconds after the kill, or by let_go(). Also of tests/test_member_sandbox.py."""
+
+    def __init__(self, d, secs=None):
+        super().__init__(daemon=True)
+        self.d, self.secs, self.go, self.error = str(d), secs, threading.Event(), None
+        self.nap = "4300.%d" % int.from_bytes(os.urandom(4), "big")                                # this test's own among all of the host
+        self.script = ('exec 9>"%s/lock"; flock 9 || exit 1; sleep %s </dev/null >/dev/null 2>&1 &\n'
+                       'n=0; while test ! -e "%s/traced"; do n=$((n + 1)); test $n -lt 600 || exit 1; sleep 0.05; done') % (self.d, self.nap, self.d)
+        self.start()
+
+    def find(self):
+        for n in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/cmdline" % n, "rb") as f:
+                    if f.read() == b"sleep\0%s\0" % self.nap.encode():
+                        return int(n)
+            except OSError:
+                pass
+
+    def run(self):
+        ptrace = ctypes.CDLL(None, use_errno=True).ptrace
+        ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+        end = time.monotonic() + 30
+        while not (pid := self.find()):
+            if time.monotonic() > end:
+                self.error = "the process did not start"
+                return
+            time.sleep(0.02)
+        if ptrace(0x4206, pid, None, 0x40):                                                        # PTRACE_SEIZE, PTRACE_O_TRACEEXIT
+            self.error = "a process cannot be traced on this host: " + os.strerror(ctypes.get_errno())
+        with open(os.path.join(self.d, "traced"), "w"):
+            pass
+        if not self.error:
+            os.waitpid(pid, 0x40000000)                                                            # __WALL: the stop at its exit
+            self.go.wait(self.secs)
+            ptrace(17, pid, None, None)                                                            # PTRACE_DETACH
+
+    def let_go(self, test):
+        """-> whether the lock was free when the call returned."""
+        free = lock_free(self.d)
+        self.go.set()
+        self.join(60)
+        if self.error and "traced" in self.error and not REQUIRE:
+            test.skipTest(self.error)
+        test.assertEqual((self.error, self.is_alive()), (None, False))
+        return free
+
+
+def lock_free(d):
+    with open(os.path.join(d, "lock")) as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def one_second_for_the_dead(helper_command=G.helper_command):
+    """The helper with a deadline of one second for what it killed."""
+    def command(*args, **kwargs):
+        *head, source = helper_command(*args, **kwargs)
+        assert source.count("time.monotonic() + %d\n" % G.GONE_SECS) == 1
+        return [*head, source.replace("time.monotonic() + %d\n" % G.GONE_SECS, "time.monotonic() + 1\n")]
+    return mock.patch.object(G, "helper_command", command)
 
 
 def prof(binds=(), passed=(), sets=(), pid="p", network="loopback", unshare=("ipc", "net", "pid"), expose=None):
@@ -540,7 +612,8 @@ class EngineModes(unittest.TestCase):
         def refuse(why):
             raise G.Refused(why)
 
-        scope = dict(os=fake, exp=spec["expect"], spec=spec, open=mock.mock_open(), say=mock.Mock(), refuse=refuse)
+        scope = dict(os=fake, re=re, exp=spec["expect"], spec=spec, open=mock.mock_open(read_data=b"1 0 0:1 / / ro - ext4 root ro\n"), say=mock.Mock(),
+                     refuse=refuse)
         with mock.patch.object(subprocess, "Popen") as start:
             start.return_value.pid = 42
             exec(checks, scope)
@@ -575,6 +648,28 @@ class EngineModes(unittest.TestCase):
                 start.return_value.pid = 42
                 exec(run, scope)
                 self.assertEqual((scope["code"], fake.wait.call_count), (code, 4))
+
+    def test_the_wait_for_what_was_killed_sleeps_and_ends(self):
+        source = G.helper_command("python3")[-1]
+        wait = source[source.index("signal.pthread_sigmask"):source.index('say({"phase": "done"')]
+        for ends, naps in (([ChildProcessError], 0), ([(50, 9), (51, 9), ChildProcessError], 0), ([(50, 9), (0, 0), (51, 9), (0, 0), ChildProcessError], 2),
+                           (None, 300)):                                                          # None: a child that never ends
+            fake, clock = mock.Mock(), [100.0]
+            fake._exit.side_effect = SystemExit
+            fake.waitpid.side_effect = ends
+            fake.waitpid.return_value = (0, 0)
+            sig = mock.Mock(SIGCHLD=signal.SIGCHLD)
+            sig.sigtimedwait.side_effect = lambda _, secs: clock.__setitem__(0, clock[0] + secs)
+            scope = {"os": fake, "signal": sig, "time": mock.Mock(monotonic=lambda: clock[0])}
+            with self.subTest(ends=ends):
+                if ends is None:
+                    self.assertRaises(SystemExit, exec, wait, scope)
+                    fake._exit.assert_called_once_with(1)
+                    self.assertAlmostEqual(clock[0], 100 + G.GONE_SECS)
+                else:
+                    exec(wait, scope)
+                    fake._exit.assert_not_called()
+                self.assertAlmostEqual(sig.sigtimedwait.call_count, naps, delta=1 if ends is None else 0)
 
 
 class ViewArgv(unittest.TestCase):
@@ -697,6 +792,373 @@ def alive(marker):
     return False
 
 
+def table(*rows):
+    """A mountinfo text. A row is "ID PARENT PLACE OPTIONS [TAG...]"; the type is tmpfs and the device 0:ID."""
+    return "".join("%s %s 0:%s / %s %s,relatime %s- tmpfs src rw\n" % (r[0], r[1], r[0], r[2], r[3], "".join(tag + " " for tag in r[4:]))
+                   for r in map(str.split, rows))
+
+
+class MountTable(unittest.TestCase):
+    """The helper's reading of /proc/self/mountinfo and its check of the read-write mounts, on made-up tables. Needs no namespaces."""
+
+    # The view of bubblewrap 0.9.0 on a host with systemd: the host's /proc and the mounts on it came with /, and the view's own /proc lies on top.
+    STACK = ["1 0 / ro master:1", "2 1 /proc ro master:5", "3 2 /proc/sys/fs/binfmt_misc rw master:13", "4 3 /proc/sys/fs/binfmt_misc ro master:15"]
+    VIEW = STACK + ["5 2 /proc rw"]
+
+    def setUp(self):
+        self.scope = {"re": re}
+        exec(G._MOUNT_TABLE, self.scope)
+
+    def hidden(self, *rows, new=None):
+        """What the table hides. Without new, every place is one where the view makes a mount of its own (and the host has the device 8:1)."""
+        return self.scope["mount_table"](table(*rows), dict.fromkeys((r.split()[2] for r in rows), ("tmpfs", "8:1")) if new is None else new)[1]
+
+    def test_mounts_under_a_mount_of_the_view_are_hidden(self):
+        mounts, hidden = self.scope["mount_table"](table(*self.VIEW), {"/proc": ("tmpfs", "0:2")})
+        self.assertEqual(hidden, {2, 3, 4})
+        self.assertEqual(mounts[2], ("/proc/sys/fs/binfmt_misc", ["rw", "relatime"], "tmpfs", "0:3", 3, 2))
+        for name, rows, want in (
+                ("a child of a mount whose root is covered", ["1 0 / ro", "2 1 /a rw", "3 2 /a/b/c rw", "4 2 /a ro"], {2, 3}),
+                ("the cover and a mount on it", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /a/b rw"], {2}),
+                ("a cover on a cover", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /a ro"], {2, 3}),
+                ("a cover on /", ["1 0 / ro", "2 1 /a rw", "3 1 / ro", "4 3 /a rw"], {1, 2}),
+                ("a root that is its own parent", ["1 1 / ro", "2 1 /a rw", "3 2 /a ro"], {2}),
+                ("a mount on an escaped place", ["1 0 / ro", "2 1 /a rw", "3 2 /a/x\\040y rw", "4 2 /a ro"], {2, 3})):
+            with self.subTest(name):
+                self.assertEqual(self.hidden(*rows), want)
+        self.assertEqual(self.hidden("1 0 / ro", "2 1 /a\\040b rw", "3 2 /a\\040b ro", new={"/a b": ("tmpfs", "8:1")}), {2})
+        self.assertEqual(self.scope["mount_table"](table("1 0 /a\\040b\\134 ro"), {})[0][0][0], "/a b\\")
+
+    def test_a_mount_that_came_from_the_host_hides_nothing(self):
+        # An unmount on the host takes the upper mount 3 away in the view too when 2 is a slave of the host's, although 3 has no propagation.
+        stack = ["1 0 / ro master:1", "2 1 /a rw master:2", "3 2 /a ro", "4 2 /a/b rw master:4"]
+        self.assertEqual(self.hidden(*stack, new={"/a": ("tmpfs", "8:1")}), {2, 4})
+        for name, new in (("a place where the view makes no mount", {"/proc": ("proc", "8:1"), "/a/b": ("tmpfs", "8:1")}),
+                          ("the device of the host", {"/a": ("tmpfs", "0:3")}), ("another type", {"/a": ("proc", "8:1")})):
+            with self.subTest(name):
+                self.assertEqual(self.hidden(*stack, new=new), set())
+        # The view's own mount 5 hides the copy 3 under it, but 2 is covered by the copy only.
+        self.assertEqual(self.hidden(*stack, "5 3 /a rw", new={"/a": ("tmpfs", "0:3")}), {3})
+
+    def test_nothing_else_hides_a_mount(self):
+        for name, rows in (
+                ("no new /proc", self.STACK),
+                ("a shared cover", self.STACK + ["5 2 /proc rw shared:9"]),
+                ("a cover with a master", self.STACK + ["5 2 /proc rw master:9"]),
+                ("an unbindable cover", self.STACK + ["5 2 /proc rw unbindable"]),
+                ("a cover on a directory above", ["1 0 / ro", "2 1 /a/b rw", "3 1 /a ro"]),
+                ("a cover on a directory of the mount", ["1 0 / ro", "2 1 /a rw", "3 2 /a/b/c rw", "4 2 /a/b ro"]),
+                ("a name that only starts the same", ["1 0 / ro", "2 1 /ab/c rw", "3 1 /a ro"]),
+                ("two mounts of one parent at one place", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 2 /a ro"]),
+                ("two roots", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "9 8 / ro"]),
+                ("a root that is not /", ["1 0 /r ro", "2 1 /r/a rw", "3 2 /r/a ro"]),
+                ("a child outside its parent", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /b ro"]),
+                ("a child whose name only starts like its parent's", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 3 /ab ro"]),
+                ("a loop of parents", ["1 0 / ro", "2 1 /a rw", "3 2 /a ro", "4 5 /b ro", "5 4 /b ro"])):
+            with self.subTest(name):
+                self.assertEqual(self.hidden(*rows), set())
+
+    def test_an_unreadable_table_is_an_error(self):
+        good = table("1 0 / ro")
+        self.scope["mount_table"](good, {})
+        for name, text in (
+                ("no separator", good.replace(" - ", " ")), ("nothing after the separator", "1 0 0:1 / / ro -\n"), ("an empty type", "1 0 0:1 / / ro - \n"),
+                ("a separator among the fields", "1 0 0:1 / / - ro t src rw\n"), ("an id that is no number", good.replace("1", "x", 1)),
+                ("a signed id", "+" + good), ("a parent that is no number", good.replace(" 0 ", " x ", 1)), ("a repeated id", good + good),
+                ("a relative place", table("1 0 a ro")), ("no text", ""), ("no final newline", good[:-1]), ("an empty line", good + "\n"),
+                ("only an empty line", "\n")):
+            with self.subTest(name), self.assertRaises((ValueError, IndexError)):
+                self.scope["mount_table"](text, {})
+
+    def check(self, *reads, writable=(), new=(), files=("", "")):
+        """Run the helper's check on these reads of the table (the last one repeats); new are the places where the view makes a tmpfs of its own,
+        files a pattern of paths and what a read of one gives, a text or an error. -> (the refusal or None, the mounts passed over)."""
+        reads = [r if isinstance(r, bytes) else r.encode() for r in reads]
+
+        def refuse(why):
+            raise G.Refused(why)
+
+        def fake_open(path, *args, **kw):
+            if re.fullmatch(files[0], path):
+                if isinstance(files[1], OSError):
+                    raise files[1]
+                return io.StringIO(files[1])
+            if path != "/proc/self/mountinfo":
+                return open(path, *args, **kw)
+            return mock.mock_open(read_data=reads.pop(0) if len(reads) > 1 else reads[0])(path, *args, **kw)
+
+        scope = {"os": os, "re": re, "open": fake_open, "refuse": refuse,
+                 "exp": {"tmpfs": list(new), "expose": [], "host_dev": dict.fromkeys(new, "8:1"), "writable": list(writable)}}
+        try:
+            exec(G._MOUNT_TABLE + G._CHECK_MOUNTS, scope)
+        except G.Refused as e:
+            return str(e), None
+        return None, scope["under"]
+
+    SAID = " is mounted read-write and is not a writable part of the view"
+
+    def test_every_refused_mount_is_named_once(self):
+        a, b, c = "2 1 /a rw", "3 1 /b rw", "4 1 /c rw"
+        self.assertEqual(self.check(table("1 0 / ro", a))[0], "/a (tmpfs)" + self.SAID)
+        self.assertEqual(self.check(table("1 0 / ro", a, b, c), writable=["/b"])[0], "/a (tmpfs)" + self.SAID + "; the same holds for /c (tmpfs)")
+        self.assertEqual(self.check(table("1 0 / ro", a), writable=["/a"]), (None, []))
+        rows = ["%d 1 /%s%03d rw" % (n, "m" * 40, n) for n in range(2, 202)]
+        said = self.check(table("1 0 / ro", *rows))[0]
+        self.assertLess(len(said), G.WHY_MAX)
+        self.assertEqual(int(re.search(r", (\d+) more$", said).group(1)) + said.count("(tmpfs)"), 200)
+        lines = [json.dumps({"phase": "refused", "why": said})]
+        self.assertEqual(G.parse(lines)[1], said)                                                 # nothing of it is cut on the way out
+
+    def test_a_table_that_changes_is_read_again(self):
+        one, two = table("1 0 / ro"), table("1 0 / ro", "2 1 /a ro")
+        self.assertEqual(self.check(one, two, two), (None, []))
+        self.assertEqual(self.check(one, two, one, two, one, two)[0], "the mount table of the view cannot be read")
+        self.assertEqual(self.check("garbage\n")[0], "the mount table of the view cannot be read")
+
+    def test_a_place_that_is_not_utf_8(self):
+        name = table("1 0 / ro", "2 1 /X ro").encode().replace(b"/X", b"/\xff\r")
+        self.assertEqual(self.check(name), (None, []))
+        self.assertEqual(self.check(name.replace(b"\r ro", b"\r rw"))[0], "/\\udcff\r (tmpfs)" + self.SAID)
+
+    def test_the_kernel_and_the_open_files_have_a_say(self):
+        d = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
+        os.mkdir(d + "/sub")
+        fd = os.open(d, os.O_PATH)
+        self.addCleanup(os.close, fd)
+        with open("/proc/self/fdinfo/%d" % fd) as f:
+            here, = [int(line.split()[1]) for line in f if line.startswith("mnt_id:")]
+        root, cover, low = ("%d" % (here + n) for n in (1, 2, 3))
+        base = [root + " 0 / ro", "%d %s %s ro" % (here, root, d), "%s %d %s ro" % (cover, here, d)]
+        # The table says hidden, and the kernel leads to the mount itself, or to a read-only one that is hidden with it.
+        self.assertEqual(self.check(table(base[0], base[1].replace(" ro", " rw"), base[2]), new=[d])[0], d + " (tmpfs)" + self.SAID)
+        self.assertEqual(self.check(table(*base, "%s %d %s/sub rw" % (low, here, d)), new=[d])[0], d + "/sub (tmpfs)" + self.SAID)
+        # The kernel finds nothing at the place, and a file of this process (fd) is on the hidden read-only mount above it.
+        gone = table(*base, "%s %d %s/gone rw" % (low, here, d))
+        me, real = str(os.getpid()), os.listdir
+        with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
+            self.assertEqual(self.check(gone, new=[d])[0],
+                             d + "/gone (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
+        free = table(root + " 0 / ro", "%s %s /nonexistent rw" % (low, root), "%s %s /nonexistent ro" % (cover, low))
+        self.assertEqual(self.check(free)[0], "/nonexistent (tmpfs)" + self.SAID)                # the same stack, but none of it is the view's
+        with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
+            self.assertEqual(self.check(free, new=["/nonexistent"]), (None, ["/nonexistent (tmpfs)"]))
+        for listing in ([], [me]):                                                                # the helper is not there, or its list is not readable
+            with mock.patch.object(os, "listdir", side_effect=[listing, PermissionError(13, "no")]):
+                self.assertEqual(self.check(free, new=["/nonexistent"])[0], "the open files of the helper cannot be listed")
+
+    def test_a_mount_id_that_cannot_be_read_is_refused(self):
+        d, me, other, real = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory())), str(os.getpid()), "99999999", os.listdir
+        no_id, no_list = "the mount of an open file cannot be read", "the open files of the helper cannot be listed"
+        # Ids that no mount has. The place opens, or does not: then the scan of the open files is the first to read an id.
+        opens, shut = (table("1 0 / ro", "4000000001 1 %s rw" % place, "4000000002 4000000001 %s ro" % place) for place in (d, "/nonexistent"))
+        bad = [("no id", "pos:\t0\n"), ("two ids", "mnt_id:\t7\nmnt_id:\t8\n"), ("an empty id", "mnt_id:\n"), ("an id that is no number", "mnt_id:\tx\n")]
+        listing = {"/proc": [me, other], "/proc/%s/fdinfo" % other: ["3"]}
+        self.enterContext(mock.patch.object(os, "listdir", lambda path: listing.get(path) or real(path)))
+        self.assertEqual(self.check(opens, new=[d]), (None, [d + " (tmpfs)"]))
+        self.assertEqual(self.check(shut, new=["/nonexistent"]), (None, ["/nonexistent (tmpfs)"]))
+        own, foreign = "/proc/%s/fdinfo/[0-9]+" % me, "/proc/%s/fdinfo/3" % other
+        for text, place, paths, cases in (
+                (opens, d, "/proc/self/fdinfo/[0-9]+", bad + [("no permission", PermissionError(13, "no"))]),
+                (shut, "/nonexistent", own, bad), (shut, "/nonexistent", foreign, bad)):
+            for name, what in cases:
+                with self.subTest(name, paths=paths):
+                    self.assertEqual(self.check(text, new=[place], files=(paths, what)), (no_id, None))
+        for paths, what, want in ((own, PermissionError(13, "no"), (no_list, None)),
+                                  (own, FileNotFoundError(2, "closed"), (None, ["/nonexistent (tmpfs)"])),
+                                  (foreign, PermissionError(13, "no"), (None, ["/nonexistent (tmpfs)"]))):
+            with self.subTest(paths=paths, what=what):
+                self.assertEqual(self.check(shut, new=["/nonexistent"], files=(paths, what)), want)
+        os_open = os.open
+        for link in ("cwd", "root", "exe"):
+            def deny(path, *args, link=link, **kw):
+                if path == ("/proc/%s/%s" % (me, link)).encode():
+                    raise PermissionError(13, "no")
+                return os_open(path, *args, **kw)
+
+            with self.subTest(link), mock.patch.object(os, "open", deny):
+                self.assertEqual(self.check(shut, new=["/nonexistent"]), (no_list, None))
+
+
+# Runs as root of a user namespace of its own, with its own mounts and /proc: makes one layout in the directory D, then runs the helper's check.
+HOLDERS = r"""
+import json, os, re, shutil, signal, subprocess, sys
+source, D, case = sys.argv[1:]
+def mount(*args):
+    subprocess.run(["mount", *args], check=True)
+class Refusal(Exception):
+    pass
+def refuse(why):
+    raise Refusal(why)
+low, other = D + "/low", D + "/other"
+os.mkdir(low)
+os.mkdir(other)
+allowed, child, keep, host_dev = [], None, None, {}
+def cover(place):
+    # The view's own new tmpfs at place, over whatever the "host" has there.
+    dev = os.stat(place).st_dev
+    host_dev[place] = "%d:%d" % (os.major(dev), os.minor(dev))
+    mount("-t", "tmpfs", "-o", "ro", "K", place)
+if case in ("ancestor", "rename"):
+    # A read-write mount E on a directory of the read-only mount P.
+    mount("-t", "tmpfs", "P", low)
+    inner = low + ("/sub" if case == "ancestor" else "/a/b/e")
+    os.makedirs(inner)
+    mount("-t", "tmpfs", "E", inner)
+    if case == "rename":
+        mount("--bind", low, other)               # a second way to write in P's file system: it can move a/b out from under a cover on a
+        allowed.append(other)
+    mount("-o", "remount,bind,ro", low)
+    if case == "ancestor":
+        keep = os.open(low, os.O_RDONLY | os.O_DIRECTORY)
+    cover(low if case == "ancestor" else low + "/a")
+else:
+    if case == "bytes":
+        low = os.fsdecode(os.fsencode(D) + b"/\xff low")
+        os.mkdir(low)
+    mount("-t", "tmpfs", "E", low)
+    if case == "descriptor":
+        keep = os.open(low, os.O_RDONLY | os.O_DIRECTORY)
+    elif case == "cwd":
+        os.chdir(low)
+    elif case == "bind":
+        mount("--bind", low, other)
+    elif case == "root":
+        r, w = os.pipe()
+        child = os.fork()
+        if child == 0:
+            os.chroot(low)                        # its working directory stays outside
+            os.write(w, b"x")
+            signal.pause()
+        os.read(r, 1)
+    elif case == "exe":
+        shutil.copy(shutil.which("sleep"), low + "/sleep")
+        child = subprocess.Popen([low + "/sleep", "60"]).pid
+    if case == "host":                            # a mount of the host's own, which it can take away again
+        mount("-t", "tmpfs", "-o", "ro", "U", low)
+    else:
+        cover(low)
+    if case == "shared":
+        mount("--make-shared", low)
+with open("/proc/self/mountinfo", errors="surrogateescape") as f:
+    for line in f:
+        parts = line.split(" ")
+        place = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4])
+        if "rw" in parts[5].split(",") and not place.startswith(D):
+            allowed.append(place)
+scope = {"os": os, "re": re, "refuse": refuse, "exp": {"tmpfs": list(host_dev), "expose": [], "host_dev": host_dev, "writable": allowed}}
+try:
+    exec(source, scope)
+    print(json.dumps([None, scope["under"]]))
+except Refusal as e:
+    print(json.dumps([str(e), None]))
+finally:
+    if child:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+"""
+
+
+# Plays the host, as root of a user namespace: a shared mount H with a read-write mount E on it, and a private mount U on H's root. While one step
+# of the real sandbox waits, the host unmounts U; the step then writes to E's place.
+GATE_SIDE = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import gate_sandbox as G
+work = "/mnt/work/"
+view = G.View(work + "clone", work + "home", work + "tmp", work + "pins")
+step = ": >started; n=0; while [ ! -e go ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; echo x >/mnt/low/sub/written"
+log = os.open(work + "log", os.O_WRONLY | os.O_CREAT, 0o600)
+print(json.dumps(G.run_sandboxed(G.parse_profile(G.DEFAULT_BYTES), view, ["/bin/sh", "-c", step], {"PATH": "/usr/bin:/bin"}, log)))
+"""
+HOST = r"""
+import json, os, subprocess, sys, time
+def mount(*args):
+    subprocess.run(["mount", *args], check=True)
+mount("--make-rshared", "/")
+if sys.argv[1] == "disk":                         # as on a host with a disk at /mnt: bubblewrap below 0.13 leaves it read-write under base
+    mount("-t", "tmpfs", "disk", "/mnt")
+mount("-t", "tmpfs", "base", "/mnt")
+os.makedirs("/mnt/work/clone/.git")
+for name in ("low", "work/home", "work/tmp", "work/pins"):
+    os.mkdir("/mnt/" + name)
+mount("-t", "tmpfs", "H", "/mnt/low")
+os.mkdir("/mnt/low/sub")
+mount("-t", "tmpfs", "E", "/mnt/low/sub")
+mount("-t", "tmpfs", "U", "/mnt/low")
+mount("--make-private", "/mnt/low")
+gate = subprocess.Popen(["unshare", "--user", "--map-user=1000", "--map-group=1000", sys.executable, "-I", "-c", *sys.argv[2:]],
+                        stdout=subprocess.PIPE, text=True)
+while gate.poll() is None and not os.path.exists("/mnt/work/clone/started"):
+    time.sleep(0.05)
+started = os.path.exists("/mnt/work/clone/started")
+subprocess.run(["umount", "/mnt/low"], check=True)
+open("/mnt/work/clone/go", "w").close()
+step = json.loads(gate.communicate()[0])
+with open("/mnt/work/log") as f:
+    print(json.dumps({"started": started, "step": step, "log": f.read(), "written": os.listdir("/mnt/low/sub")}))
+"""
+
+
+class MountHolders(unittest.TestCase):
+    """The check of the read-write mounts on real mounts, in a user namespace of the test. Skipped where there is none."""
+
+    ENTER = ["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--mount-proc", "--kill-child"]
+
+    @classmethod
+    def setUpClass(cls):
+        p = subprocess.run(cls.ENTER + ["mount", "-t", "tmpfs", "probe", "/proc/sys"], capture_output=True, text=True)
+        if p.returncode:
+            why = "no user namespace with mounts on this host: " + p.stderr.strip()
+            if REQUIRE:
+                raise AssertionError(why)
+            raise unittest.SkipTest(why)
+
+    def case(self, name):
+        d = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
+        p = subprocess.run(self.ENTER + [sys.executable, "-I", "-c", HOLDERS, G._MOUNT_TABLE + G._CHECK_MOUNTS, d, name], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, (name, p.stderr))
+        said, under = json.loads(p.stdout)
+        return d, said, under
+
+    def test_a_covered_mount_that_nothing_holds_is_passed_over(self):
+        d, said, under = self.case("covered")
+        self.assertEqual((said, under), (None, [d + "/low (tmpfs)"]))
+        d, said, under = self.case("bytes")
+        self.assertEqual((said, under), (None, [d + "/\\udcff low (tmpfs)"]))
+
+    def test_a_mount_that_a_process_holds_is_refused(self):
+        for name, place in (("descriptor", "/low"), ("cwd", "/low"), ("root", "/low"), ("exe", "/low"), ("ancestor", "/low/sub")):
+            with self.subTest(name):
+                d, said, _ = self.case(name)
+                self.assertEqual(said, d + place + " (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
+
+    def test_a_mount_that_a_path_can_lead_to_is_refused(self):
+        # rename: the cover lies on a directory, and a rename through the second mount would move the read-write mount out from under it.
+        # host: the cover is private, but the view did not make it.
+        for name, place in (("bind", "/other"), ("shared", "/low"), ("rename", "/low/a/b/e"), ("host", "/low")):
+            with self.subTest(name):
+                d, said, _ = self.case(name)
+                self.assertEqual(said, d + place + " (tmpfs) is mounted read-write and is not a writable part of the view")
+
+    def test_an_unmount_on_the_host_opens_nothing_to_a_step(self):
+        for at_mnt in ("nothing", "disk"):
+            with self.subTest(at_mnt):
+                p = subprocess.run(self.ENTER[:4] + ["--kill-child", sys.executable, "-I", "-c", HOST, at_mnt, GATE_SIDE, os.path.join(ROOT, "lib")],
+                                   capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                r = json.loads(p.stdout)
+                self.assertEqual(r["written"], [], r)
+                if r["started"]:                                                                  # bubblewrap from 0.13 left nothing read-write
+                    self.assertEqual(r["step"]["reason"], "exit", r)
+                    self.assertIn("Read-only file system", r["log"])
+                    continue
+                self.assertEqual(r["step"]["reason"], "no-containment", r)
+                self.assertIn(" is mounted read-write and is not a writable part of the view", r["step"]["detail"])
+                # Which name comes first depends on what the host has at /mnt.
+                for name in ["/mnt/low (tmpfs)", "/mnt/low/sub (tmpfs)"] + (["/mnt (tmpfs)"] if at_mnt == "disk" else []):
+                    self.assertIn(name, r["step"]["detail"])
+
+
 class StepBase(unittest.TestCase):
     """A real repository with one commit, its private clone (git clone --shared), the private HOME, TMPDIR and pins, as the gate makes them."""
 
@@ -779,6 +1241,21 @@ class NoneRunner(StepBase):
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("exit", 4, True))
         self.assertTrue(wait_gone("sleep 4103.5"))
 
+    def test_a_process_whose_first_thread_ended_is_a_left_process(self):
+        leave = {"x86_64": 60, "aarch64": 93}.get(os.uname().machine)
+        if not leave:
+            self.skipTest("the number of the system call is not known for this machine")
+        with open(os.path.join(self.pins, "left.py"), "w") as f:
+            f.write("import ctypes, fcntl, os, sys, threading, time\nf = open(sys.argv[1], 'w')\nfcntl.flock(f, fcntl.LOCK_EX)\nr, w = os.pipe()\n"
+                    "if os.fork():\n    os.read(r, 1)\n    os._exit(0)\n"
+                    "def rest():\n    while ') Z ' not in open('/proc/%%d/stat' %% os.getpid()).read():\n        time.sleep(0.01)\n"
+                    "    os.write(w, b'x')\n    time.sleep(20)\n    os._exit(0)\n"
+                    "threading.Thread(target=rest).start()\nctypes.CDLL(None).syscall(%d, 0)\n" % leave)
+        home = os.path.join(self.priv, "home")
+        r = self.step('exec python3 "$GATE_PINS/left.py" "%s/lock"' % home, G.parse_profile(G.NONE_BYTES))
+        self.assertTrue(lock_free(home), r)
+        self.assertEqual((r["reason"], r["left"]), ("left-processes", True))
+
 
 def runtime_dir():
     """The caller's runtime directory when it is set to a writable directory, else "". The live tests that need it make a directory of their
@@ -854,6 +1331,46 @@ class Live(StepBase):
         r = self.step("sleep 4204.5 </dev/null >/dev/null 2>&1 & exit 5")
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("exit", 5, True))
         self.assertFalse(alive("sleep 4204.5"))
+
+    def test_a_step_ends_only_when_what_it_left_is_gone(self):
+        home = os.path.join(self.priv, "home")
+        held = Held(home, 1)
+        r = self.step(held.script)
+        self.assertTrue(held.let_go(self), "the step returned while a process of it still held a lock")
+        self.assertEqual(r, {"reason": "left-processes", "exit": 0, "left": True, "detail": ""})
+
+    def test_a_process_that_does_not_go_away_is_an_error_after_a_bounded_wait(self):
+        held = Held(os.path.join(self.priv, "home"))
+        with one_second_for_the_dead():
+            start = time.monotonic()
+            r = self.step(held.script)
+            secs = time.monotonic() - start
+        self.assertFalse(held.let_go(self))
+        self.assertEqual(r, {"reason": "error", "exit": None, "left": False, "detail": "the helper did not report the step's end"})
+        self.assertIn("a process that was left behind is still there", self.logtext)
+        self.assertTrue(1 <= secs < 30, secs)
+
+    def test_every_kind_of_leftover_is_gone_when_the_step_ends(self):
+        lock = os.path.join(self.priv, "home", "lock")
+        clone, leave = {"x86_64": (56, 60), "aarch64": (220, 93)}.get(os.uname().machine, (None, None))
+        if not clone:
+            self.skipTest("the numbers of the system calls are not known for this machine")
+        start = ("import ctypes, fcntl, os, signal, sys, threading, time\nlibc = ctypes.CDLL(None)\nf = open(sys.argv[1], 'w')\n"
+                 "fcntl.flock(f, fcntl.LOCK_EX)\nr, w = os.pipe()\nif os.fork():\n    os.read(r, 1)\n    os._exit(0)\n")
+        for name, code in (
+                ("stopped", "os.write(w, b'x')\nos.kill(os.getpid(), signal.SIGSTOP)\n"),
+                ("forks", "os.write(w, b'x')\nwhile True:\n    if os.fork():\n        os._exit(0)\n"),
+                # A clone that sends its parent no signal at its end; the raw system call, as fork() always asks for SIGCHLD.
+                ("no signal", "if libc.syscall(%d, 0, 0, 0, 0, 0):\n    os._exit(0)\nos.write(w, b'x')\ntime.sleep(4206.5)\n" % clone),
+                ("zombies", "for _ in range(50):\n    os.fork() or os._exit(0)\nos.write(w, b'x')\ntime.sleep(4207.5)\n"),
+                ("leader gone", "threading.Thread(target=lambda: (time.sleep(0.2), os.write(w, b'x'), time.sleep(4208.5))).start()\n"
+                                "libc.syscall(%d, 0)\n" % leave)):
+            with self.subTest(name):
+                with open(os.path.join(self.pins, "left.py"), "w") as f:
+                    f.write(start + code)
+                r = self.step('exec python3 "$GATE_PINS/left.py" "%s"' % lock)
+                self.assertTrue(lock_free(os.path.dirname(lock)))
+                self.assertEqual(r, {"reason": "left-processes", "exit": 0, "left": True, "detail": ""}, self.logtext)
 
     def test_an_orphan_that_ended_is_gone_while_the_step_runs(self):
         self.assertEqual(self.step(ENDED_ORPHAN), {"reason": None, "exit": 0, "left": False, "detail": ""})
@@ -1105,6 +1622,27 @@ class Live(StepBase):
             self.assertEqual(r["reason"], "no-containment", (name, r))
             self.assertIn(said, r["detail"], name)
             self.assertFalse(os.path.exists(marker), "the step ran although the helper refused (%s)" % name)
+
+    def test_a_read_write_mount_is_accepted_only_under_a_mount_of_the_view(self):
+        q, area, real, marker = TMP + "/q", os.path.realpath(TMP), G.view_base, os.path.join(self.priv, "home", "ran")
+        low, cover = ["--tmpfs", q], ["--tmpfs", q, "--remount-ro", q]
+        said = " (tmpfs) is mounted read-write and is not a writable part of the view"
+        # under: mounts made before the view's own /proc and the tmpfs of the hidden areas, which then lie over them.
+        for under, over, refused in (
+                (["--tmpfs", area, "--tmpfs", area + "/low"], [], None), (["--tmpfs", "/proc/tty"], [], None),
+                ([], low, q + said), ([], low + cover, q + said),                                     # a cover that is not one of the view's hidden areas
+                ([], ["--tmpfs", q + "/low"] + cover, q + "/low" + said),
+                ([], low + ["--tmpfs", q + "2"], q + said + "; the same holds for " + q + "2 (tmpfs)")):
+            def base(v, p, under=under, over=over):
+                argv = real(v, p)
+                return argv[:3] + under + argv[3:] + over                                         # the first three bind /
+
+            with self.subTest(" ".join(under + over)), mock.patch.object(G, "view_base", base):
+                r = self.step('touch "%s"' % marker)
+                self.assertEqual((r["reason"], r["detail"]), ("no-containment", refused) if refused else (None, ""))
+                self.assertEqual(os.path.exists(marker), not refused)
+                if not refused:
+                    os.remove(marker)
 
     def test_a_step_that_kills_the_helper_is_an_error_not_a_pass(self):
         r = self.step("kill -9 $PPID; sleep 5")
