@@ -20,8 +20,8 @@ fast | par | 300 | 13 | python3 tests/test_canon.py | lib/canon.sh lib/canon.py
 fast | par | 300 | 1 | bash tests/test_canon_audit.sh
 fast | par | 300 | 5 | bash tests/test_canon_reach.sh | lib/canon.sh lib/canon.py lib/lib.sh
 full | par | 300 | 21 | python3 tests/test_tiers.py | lib/tiers.py
-full | par | 300 | 33 | bash tests/test_models.sh
-full | par | 700 | 158 | bash tests/test_no_default_provider.sh
+full | par | 300 | 33 | bash tests/test_models.sh | lib/model-defaults.json lib/agent.sh lib/project.sh lib/providers/*
+full | par | 700 | 158 | bash tests/test_no_default_provider.sh | lib/*.sh lib/*.py bin/qargi lib/providers/*
 # Cases reached 300 s at -j 6. Divide its 46 s budget and 41 s duration by guard corpus runs
 # until a whole run measures the steps. Allow slightly more for the working adapter's extra processes.
 full | par | 300 | 15 | python3 tests/test_provider.py CasesPackHook | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py lib/providers/* lib/member_policy.py lib/local_run.py lib/conformance/* tests/providers/*
@@ -59,13 +59,13 @@ fast | par | 300 | 5 | bash tests/conformance.sh codex | lib/conformance/run.sh 
 # other members worked on it (load average 5 to 11): adapters 174 s, codex 315 s, hidden 285 s, layouts 196 s (the whole file 380 s on an idle machine, 750 s alone
 # after a whole run at -j 6). Timeouts at least 2.5x the time under load (the whole file took 2068 s at load 20 to 30, about twice its parts). The budgets share the 179 s the step had, in proportion to the measures: ceil(x * 1.1) would add
 # about 890 s, more than the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has room for until the workflow follows.
-full | par | 1000 | 33 | bash tests/test_conformance_selftest.sh adapters
-full | par | 1700 | 59 | bash tests/test_conformance_selftest.sh codex
-full | par | 1500 | 53 | bash tests/test_conformance_selftest.sh hidden
-full | par | 1100 | 37 | bash tests/test_conformance_selftest.sh layouts
+full | par | 1000 | 33 | bash tests/test_conformance_selftest.sh adapters | tests/conformance.sh lib/conformance/* lib/providers/* lib/local.sh lib/local_run.py tests/providers/*
+full | par | 1700 | 59 | bash tests/test_conformance_selftest.sh codex | tests/conformance.sh lib/conformance/* lib/providers/* lib/local.sh lib/local_run.py tests/providers/*
+full | par | 1500 | 53 | bash tests/test_conformance_selftest.sh hidden | tests/conformance.sh lib/conformance/* lib/providers/* lib/local.sh lib/local_run.py tests/providers/*
+full | par | 1100 | 37 | bash tests/test_conformance_selftest.sh layouts | tests/conformance.sh lib/conformance/* lib/providers/* lib/local.sh lib/local_run.py tests/providers/*
 full | par | 300 | 43 | python3 tests/test_tierplan.py | lib/tierplan.py
 fast | par | 300 | 22 | bash tests/test_tier_hook.sh
-full | par | 300 | 17 | bash tests/test_tier_packet.sh
+full | par | 300 | 17 | bash tests/test_tier_packet.sh | lib/tiercontext.py lib/local.sh
 fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md lib/release_layout.py
 fast | par | 300 | 3 | python3 tests/test_completions.py | bin/qargi lib/commands.py lib/help.py completions/*
 full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py lib/guard.py lib/packs_mcp.py lib/member_policy.py lib/providers/*
@@ -94,7 +94,7 @@ full | par | 900 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/
 fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
 fast | par | 300 | 6 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/install_record.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
-full | par | 300 | 17 | bash tests/test_prompt.sh
+full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
 # reduced-concurrency TrimmedExpansions passed in 5.18s. Isolate both guard selections from the pool.
 # Two parts, each class in one of them (tests/test_ci.py checks it): a class added to the file is named here. The full tier's part has the budget and the duration
@@ -107,14 +107,14 @@ fast | par | 300 | 8 | python3 tests/test_guard_grant.py | lib/guard.py tests/te
 # contention with a longer serial tail; this establishes neither a root cause nor a performance guarantee.
 full | serial | 900 | 235 | bash tests/test_agent.sh | lib/agent.sh lib/packs_mcp.py lib/agent_copies.py
 full | par | 300 | 74 | bash tests/test_agent_cloud.sh | lib/agent*.sh
-full | par | 300 | 38 | bash tests/test_valued_opts.sh
+full | par | 300 | 38 | bash tests/test_valued_opts.sh | lib/*.sh bin/qargi
 fast | par | 300 | 14 | bash tests/test_role.sh | lib/role.py roles/*/ROLE.md
-full | par | 300 | 38 | bash tests/test_cloud_bases.sh
+full | par | 300 | 38 | bash tests/test_cloud_bases.sh | lib/model-defaults.json lib/provision.sh lib/lib.sh lib/guard.py lib/role.py provision/templates/base-system.md lib/providers/catalogs/*
 fast | par | 300 | 7 | bash tests/test_methodology.sh | lib/methodology.py methodologies/*
 full | par | 300 | 37 | bash tests/test_plain.sh | lib/methodology.py methodologies/* lib/project.sh lib/gitflow.sh lib/local.sh lib/attach.py lib/refusals.json lib/feature.sh lib/release.sh lib/branch.sh lib/upstream.sh lib/changelog.sh tests/fixtures/gitflow-same/*
 fast | par | 300 | 29 | bash tests/test_attach.sh | lib/attach.py lib/release_layout.py
 fast | par | 300 | 6 | bash tests/test_new.sh
-full | par | 300 | 62 | bash tests/test_adopt.sh
+full | par | 300 | 62 | bash tests/test_adopt.sh | lib/project.sh lib/methodology.py methodologies/* lib/release_pr.py lib/gates.py lib/attach.py
 # Measured by a member on this host (not the reference machine), from a git worktree with a scratch HOME: 286 s alone (207 checks, load average 4 to 7, other members
 # working); beside other work 523 to 638 s once the feature of 0.3.15 added cases, past the 480 s timeout it had. Timeout 1200 s; budget ceil(286 * 1.1) = 315 s.
 full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/owned_refs.py lib/release_layout.py
@@ -331,7 +331,7 @@ fast | par | 300 | 1 | python3 tests/role_seed_sim.py build
 fast | par | 300 | 1 | python3 tests/role_seed_sim.py write
 fast | par | 300 | 2 | python3 tests/role_seed_sim.py review
 fast | par | 300 | 2 | python3 tests/role_seed_sim.py test
-full | par | 438 | 97 | bash tests/test_open_providers.sh
+full | par | 438 | 97 | bash tests/test_open_providers.sh | tests/open-providers/* lib/provider*.py lib/provider*.sh lib/runtime_exec.py lib/packs*.py lib/packs*.sh lib/project_link.py lib/linker.py lib/render.py lib/agent.sh lib/local.sh lib/local_run.py lib/guard.py
 fast | par | 300 | 2 | bash tests/test_neutral.sh | *
 fast | par | 300 | 1 | bash tests/test_skill_budget.sh | skills/* packs/skills/*.md contract/*.md roles/*/ROLE.md agents/member.md agents/member.body.md provision/templates/*.md lib/providers/*.md lib/providers/*.json tests/skill-budget.txt tests/skill-dup-allowlist.txt tests/skill-verbs-allowlist.txt lib/commands.py
 fast | par | 300 | 1 | bash tests/test_prompts.sh | contract/* roles/*/ROLE.md agents/member.body.md packs/skills/* lib/providers/claude-code* skills/qargi-flow/SKILL.md skills/qargi-flow/checkpoint.md skills/qargi-verify/SKILL.md CONTRIBUTING.md
@@ -357,10 +357,10 @@ fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_us
 # with an upgrade of its regex library) and every run became slower: measured alone on an idle host, one shellcheck at a time (load average about 2), the four
 # steps take 75 s, 93 s, 109 s and 99 s (376 s together), and in a whole parallel run they were stopped at their former limits of 150 to 190 s. Timeouts about
 # three times the measures, for a loaded parallel run; the budgets the measures. The durations file keeps the seconds of the CI run, which uses shellcheck 0.9.0.
-full | par | 230 | 75 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
-full | par | 280 | 93 | shellcheck -x -S warning tests/test_[a-l]*.sh
-full | par | 330 | 109 | shellcheck -x -S warning tests/test_[m-q]*.sh
-full | par | 300 | 99 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
+full | par | 230 | 75 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh | lib/*.sh bin/qargi install.sh
+full | par | 280 | 93 | shellcheck -x -S warning tests/test_[a-l]*.sh | tests/test_[a-l]*.sh
+full | par | 330 | 109 | shellcheck -x -S warning tests/test_[m-q]*.sh | tests/test_[m-q]*.sh
+full | par | 300 | 99 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh | tests/test_[!a-q]*.sh tests/[!t]*.sh
 fast | par | 300 | 19 | bash tests/test_json_plans.sh | bin/qargi lib/jsonplan.py lib/help.py lib/commands.py
 fast | par | 300 | 1 | python3 tests/test_gates.py | lib/gates.py lib/commands.py lib/help.py lib/owner_sig.py lib/project.sh lib/backlog_graph.py lib/run_plan.py
 # The skip report of a whole-suite run (SUITE_SKIPS): what is a report and what is none, one file for each gate, the launcher, the reference and the runs of a head.
