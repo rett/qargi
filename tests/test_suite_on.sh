@@ -178,6 +178,13 @@ clean_a; forge .; echo "fake 1" > "$CTL/fail-run"; on names --again; { [ "$rc" =
 forge '.skips += ["net: no route"]'; on; on; { refused remote-verify-skips extra && kept; } && ok "a pass that was refused is judged again by the next call, and refused again" || no "judged again rc=$rc: $(out)"
 forge .; sed -i 's/"seconds": *[0-9]*/"seconds":7777/' "$D/document"; on; { refused remote-verdict-invalid signature && kept; } && ok "a document that was altered after it was signed is not taken" || no "altered rc=$rc: $(out)"
 forge '.result = "fail" | .failing_tests = ["FAIL: test_x"] | .failing_total = 1' "$T/other"; on; { [ "$rc" = 1 ] && saw 'failing: test_x \(1 of 1\)' && [ "$(jq -r .result "$(rec)")" = fail ]; } && ok "a fail is taken without a good signature: it refuses nothing" || no "unsigned fail rc=$rc: $(out)"
+ESC='\u001b[2J\u001b[32mfull suite: pass\u0007'; esc() { LC_ALL=C tr -cd '\033\007' | wc -c; }
+for e in ".gates = [{name: \"$ESC\", tier: \"feature\", result: \"fail\"}]" ".environment = {parts: {\"$ESC\": \"waived-failed\"}, codes: [\"$ESC\"]}"; do
+  forge '.result = "fail" | '"$e" "$T/other"; on; r1=$(out | esc); { refused remote-verdict-invalid document && saw 'does not have the form' && kept && [ "$r1" = 0 ]; } \
+    && ok "a fail with control characters where status shows its texts is refused: ${e%% *}" || no "control characters rc=$rc: $(out | cat -v)"
+  jq -c "$e" "$T/doc" > "$(rec)"; run $F status names; { [ "$rc" = 0 ] && [ "$(out | esc)" = 0 ] && saw '\?\[2J\?\[32mfull suite: pass\?'; } \
+    && ok "and status prints a question mark for those of a record" || no "status with control characters: $(out | cat -v)"
+done
 
 # --- 4. the newest run decides, and a fail refuses nothing later
 clean_a; clean_b; clean_ctl; echo 3 > "$CTL/rc"; on

@@ -434,6 +434,23 @@ class Judge(Scratch):
         self.assertEqual(self.refused("skips", "extra", lambda d: d["skips"].append("d"))["extra"], ["d"])
         self.refused("invalid", "document", lambda d: d.update(skips=[1]))
 
+    def test_what_is_shown_has_the_form_of_a_run(self):
+        gate = {"name": "unit tests (é)", "tier": "feature", "result": "fail", "seconds": 3}
+        env = {"parts": {"cpu": "waived-failed", "env": "applied"}, "codes": ["verify-env-cpu-readback"]}
+        good = {"result": "fail", "run": "gates", "mode": "-j 6, shard 1/2", "gates": [gate, {"name": "b", "tier": "release", "result": "not run"}], "environment": env}
+        self.assertTrue(self.judge(lambda d: d.update(copy.deepcopy(good)), key=self.other)["ok"])
+        esc = "\u001b[2J"
+        for member, value in ([("mode", esc), ("mode", None), ("run", esc), ("gates", {}), ("gates", ["x"])]
+                              + [("gates", [dict(gate, **g)]) for g in ({"name": esc}, {"name": "a\u009b"}, {"name": "a\nb"}, {"name": ""}, {"name": 1}, {"result": esc}, {"tier": esc},
+                                                                        {"seconds": esc}, {"more": 1})]
+                              + [("environment", dict(env, **e)) for e in ({"parts": {esc: "waived-failed"}}, {"parts": {"cpu": esc}}, {"parts": []}, {"codes": [esc]}, {"codes": ["a-b", 1]},
+                                                                           {"codes": "a-b"})]):
+            for result in ("fail", "pass"):
+                with self.subTest(member=member, value=value, result=result):
+                    got = self.refused("invalid", "document", lambda d, m=member, v=value, r=result: d.update(copy.deepcopy(good), result=r, **{m: v}))
+                    if (member, value) != ("gates", ["x"]):
+                        self.assertIn("member " + member, got["why"])
+
     def test_a_fail_needs_only_to_be_of_the_commit(self):
         def fail(d):
             d.update(result="fail", failing_tests=["FAIL: x\u001b"], failing_total=3, skips=None)

@@ -48,6 +48,7 @@ import time
 LIB = os.path.dirname(os.path.realpath(__file__))
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
+import gates as G  # noqa: E402
 import marshal_sign as S  # noqa: E402
 
 NS = "qargi-suite-run/1"
@@ -796,6 +797,25 @@ def meet(a, command, environment_id, signers):
     return {"ok": True}
 
 
+def malformed(doc):
+    """The first member of a document that this host shows and that does not have the form a run gives it, or None. A fail is taken without a signature, so its texts are those of
+    anyone who answered: the names of the gates have no control character, and every other text is one of known words or of a narrow pattern."""
+    if not isinstance(doc.get("mode"), str) or not re.fullmatch(r"[a-z0-9/, -]{0,200}", doc["mode"]):
+        return "mode"
+    if doc.get("run") not in ("command", "gates"):
+        return "run"
+    gates, env = doc.get("gates", []), doc.get("environment", {})
+    if not isinstance(gates, list) or not all(
+            isinstance(g, dict) and set(g) <= {"name", "tier", "result", "seconds"} and isinstance(g.get("name"), str) and g["name"] and not G.has_control(g["name"])
+            and g.get("tier") in G.TIERS and g.get("result") in ("pass", "fail", "not run") and ("seconds" not in g or whole(g["seconds"], 0, 10 ** 9)) for g in gates):
+        return "gates"
+    parts, codes = (env.get("parts", {}), env.get("codes", [])) if isinstance(env, dict) else (None, None)
+    if not isinstance(parts, dict) or not all(re.fullmatch(r"[a-z]{1,20}", k) and v in ("applied", "waived-failed", "off") for k, v in parts.items()) \
+            or not isinstance(codes, list) or not all(matches(CODE_RE, c) and len(c) <= 80 for c in codes):
+        return "environment"
+    return None
+
+
 def judge(a, want, reference, signers):
     """The document of an answer: is it a result of the commit under the identity asked for, and does a pass count here? A fail needs no signature: it refuses nothing."""
     try:
@@ -805,9 +825,10 @@ def judge(a, want, reference, signers):
     if not isinstance(doc, dict) or not set(doc) <= DOCUMENT_KEYS or doc.get("result") not in ("pass", "fail") or not whole(doc.get("seconds"), 0, 10 ** 9) \
             or not matches(NONCE_RE, doc.get("nonce")):
         return no("invalid", "document")
+    bad = malformed(doc)
+    if bad:
+        return no("invalid", "document", why="its member %s does not have the form that a run gives it" % bad)
     env = doc.get("environment", {})
-    if not isinstance(env, dict) or not isinstance(doc.get("gates", []), list):
-        return no("invalid", "document")
     for what, here, there in (("project", want["project"], doc.get("project")), ("commit", want["commit"], doc.get("sha")), ("tree", want["tree"], doc.get("tree")),
                               ("command", want["command"], doc.get("command")), ("environment", want["environment_id"], env.get("id"))):
         if here != there:
@@ -831,8 +852,7 @@ def judge(a, want, reference, signers):
     if doc["host"].get("qargi") != mine:
         q = doc["host"].get("qargi")
         return differs_no("qargi", qargi_text(mine), qargi_text(q) if qargi_ok(q) else None)
-    parts = env.get("parts") if isinstance(env.get("parts"), dict) else {}
-    waived = sorted(k for k, v in parts.items() if v == "waived-failed")
+    waived = sorted(k for k, v in env.get("parts", {}).items() if v == "waived-failed")
     if waived:
         return no("invalid", "waived", why=plain(", ".join(waived)))
     found = doc.get("doctor")

@@ -705,14 +705,14 @@ suite_env_status() {  # AGAIN: the command line that verifies again
 suite_env_waived_line() {
   local f l
   f=$(rec "$1"); [ -f "$f" ] || return 0
-  l=$(jq -r '(.environment // {}) as $e | [($e.parts // {}) | to_entries[] | select(.value == "waived-failed") | .key] as $p | if ($p | length) == 0 then empty else "\($p | join(", ")) waived-failed (\(($e.codes // []) | join(", ")))" end' "$f" 2>/dev/null) || return 0
+  l=$(jq -r '(.environment // {}) as $e | [($e.parts // {}) | to_entries[] | select(.value == "waived-failed") | .key] as $p | if ($p | length) == 0 then empty else "\($p | join(", ")) waived-failed (\(($e.codes // []) | join(", ")))" | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  verify.environment: $l: that run was made under a waiver"
 }
 # suite_env_note BRANCH -> " (verify.environment: cpu waived-failed)" for the end of a verdict line, when the last run of the branch had a waived part fail
 suite_env_note() {
   local f l
   f=$(rec "$1"); [ -f "$f" ] || return 0
-  l=$(jq -r '[((.environment // {}).parts // {}) | to_entries[] | select(.value == "waived-failed") | "\(.key) waived-failed"] | join(", ")' "$f" 2>/dev/null) || return 0
+  l=$(jq -r '[((.environment // {}).parts // {}) | to_entries[] | select(.value == "waived-failed") | "\(.key) waived-failed"] | join(", ") | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || printf ' (verify.environment: %s)' "$l"
 }
 # suite_env_prepare AGAIN BRANCH HEAD -> before the worktree of a verify: the attempt the launcher makes for the run (suite_env.py probe) and the waiver
@@ -1191,10 +1191,11 @@ suite_record() {
   jq -nc --arg s "$1" --arg r "$2" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$3" --slurpfile k <(suite_skips) --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
     '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end) + (if $k[0] == null then {} else {skips:$k[0]} end)'
 }
-# gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate
+# gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate. What is no visible character is
+# printed as a question mark, here and in the lines of verify.environment: a record may hold the texts of another host (feature verify --on)
 gates_line() {
   local f l; f=$(rec "$1"); [ -f "$f" ] || return 0
-  l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") end' "$f" 2>/dev/null) || return 0
+  l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  gates: $l"
 }
 # skips_line BRANCH -> "  lines not run: N ..." from the last record of BRANCH, when it holds `skips` (suite_skips); nothing for a run with no complete skip report. Lines and not
