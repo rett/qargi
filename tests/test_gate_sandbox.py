@@ -7,7 +7,7 @@ import os
 # hermetic removes QARGI_*, this test-only switch included.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import json, re, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
+import io, json, re, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -779,15 +779,19 @@ class MountTable(unittest.TestCase):
             with self.subTest(name), self.assertRaises((ValueError, IndexError)):
                 self.scope["mount_table"](text, {})
 
-    def check(self, *reads, writable=(), new=()):
-        """Run the helper's check on these reads of the table (the last one repeats); new are the places where the view makes a tmpfs of its own.
-        -> (the refusal or None, the mounts passed over)."""
+    def check(self, *reads, writable=(), new=(), files=("", "")):
+        """Run the helper's check on these reads of the table (the last one repeats); new are the places where the view makes a tmpfs of its own,
+        files a pattern of paths and what a read of one gives, a text or an error. -> (the refusal or None, the mounts passed over)."""
         reads = [r if isinstance(r, bytes) else r.encode() for r in reads]
 
         def refuse(why):
             raise G.Refused(why)
 
         def fake_open(path, *args, **kw):
+            if re.fullmatch(files[0], path):
+                if isinstance(files[1], OSError):
+                    raise files[1]
+                return io.StringIO(files[1])
             if path != "/proc/self/mountinfo":
                 return open(path, *args, **kw)
             return mock.mock_open(read_data=reads.pop(0) if len(reads) > 1 else reads[0])(path, *args, **kw)
@@ -841,7 +845,8 @@ class MountTable(unittest.TestCase):
         gone = table(*base, "%s %d %s/gone rw" % (low, here, d))
         me, real = str(os.getpid()), os.listdir
         with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
-            self.assertEqual(self.check(gone, new=[d])[0], d + "/gone (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
+            self.assertEqual(self.check(gone, new=[d])[0],
+                             d + "/gone (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
         free = table(root + " 0 / ro", "%s %s /nonexistent rw" % (low, root), "%s %s /nonexistent ro" % (cover, low))
         self.assertEqual(self.check(free)[0], "/nonexistent (tmpfs)" + self.SAID)                # the same stack, but none of it is the view's
         with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
@@ -849,6 +854,38 @@ class MountTable(unittest.TestCase):
         for listing in ([], [me]):                                                                # the helper is not there, or its list is not readable
             with mock.patch.object(os, "listdir", side_effect=[listing, PermissionError(13, "no")]):
                 self.assertEqual(self.check(free, new=["/nonexistent"])[0], "the open files of the helper cannot be listed")
+
+    def test_a_mount_id_that_cannot_be_read_is_refused(self):
+        d, me, other, real = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory())), str(os.getpid()), "99999999", os.listdir
+        no_id, no_list = "the mount of an open file cannot be read", "the open files of the helper cannot be listed"
+        # Ids that no mount has. The place opens, or does not: then the scan of the open files is the first to read an id.
+        opens, shut = (table("1 0 / ro", "4000000001 1 %s rw" % place, "4000000002 4000000001 %s ro" % place) for place in (d, "/nonexistent"))
+        bad = [("no id", "pos:\t0\n"), ("two ids", "mnt_id:\t7\nmnt_id:\t8\n"), ("an empty id", "mnt_id:\n"), ("an id that is no number", "mnt_id:\tx\n")]
+        listing = {"/proc": [me, other], "/proc/%s/fdinfo" % other: ["3"]}
+        self.enterContext(mock.patch.object(os, "listdir", lambda path: listing.get(path) or real(path)))
+        self.assertEqual(self.check(opens, new=[d]), (None, [d + " (tmpfs)"]))
+        self.assertEqual(self.check(shut, new=["/nonexistent"]), (None, ["/nonexistent (tmpfs)"]))
+        own, foreign = "/proc/%s/fdinfo/[0-9]+" % me, "/proc/%s/fdinfo/3" % other
+        for text, place, paths, cases in (
+                (opens, d, "/proc/self/fdinfo/[0-9]+", bad + [("no permission", PermissionError(13, "no"))]),
+                (shut, "/nonexistent", own, bad), (shut, "/nonexistent", foreign, bad)):
+            for name, what in cases:
+                with self.subTest(name, paths=paths):
+                    self.assertEqual(self.check(text, new=[place], files=(paths, what)), (no_id, None))
+        for paths, what, want in ((own, PermissionError(13, "no"), (no_list, None)),
+                                  (own, FileNotFoundError(2, "closed"), (None, ["/nonexistent (tmpfs)"])),
+                                  (foreign, PermissionError(13, "no"), (None, ["/nonexistent (tmpfs)"]))):
+            with self.subTest(paths=paths, what=what):
+                self.assertEqual(self.check(shut, new=["/nonexistent"], files=(paths, what)), want)
+        os_open = os.open
+        for link in ("cwd", "root", "exe"):
+            def deny(path, *args, link=link, **kw):
+                if path == ("/proc/%s/%s" % (me, link)).encode():
+                    raise PermissionError(13, "no")
+                return os_open(path, *args, **kw)
+
+            with self.subTest(link), mock.patch.object(os, "open", deny):
+                self.assertEqual(self.check(shut, new=["/nonexistent"]), (no_list, None))
 
 
 # Runs as root of a user namespace of its own, with its own mounts and /proc: makes one layout in the directory D, then runs the helper's check.
