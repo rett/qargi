@@ -4528,7 +4528,7 @@ START_NOTES = ("spawn", "member-out")
 def _run_runtime(run, project=None):
     """(project, runtime) of the run directory RUN, from the lead's registry alone (the line `local prepare` wrote; never from the run
     directory, which a member can write): the project the line records (the one asked for, else the one in effect, when it records none) and the
-    runtime it records, None for a line that has none (a run of the project's own runtime). Refused (exit 2) when the registry names no such run,
+    runtime it records, None for a line that has none (the project's own is then meant). Refused (exit 2) when the registry names no such run,
     the line's project is not the one asked for, or its runtime is not a name."""
     reg = os.path.join(_state_dir(), "local-runs.jsonl")
     want, row = os.path.realpath(run), None

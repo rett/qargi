@@ -339,9 +339,10 @@ class Review(Base):
             json.dump(d, f)
         return p
 
-    def write_review(self, facts=None, runtime="", **over):
+    def write_review(self, facts=None, runtime="", model="m1", profile="advisor"):
         args = ["review", "--project", "demo", "--run", "qargi.abc123", "--slug", "check-it", "--facts", facts or self.facts(), "--base", "develop",
-                "--base-sha", "1" * 40, "--role", "review", "--class", "read-only", "--runtime=" + runtime, "--model=m1"]
+                "--base-sha", "1" * 40, "--role", "review", "--class", "read-only", "--profile=" + profile, "--runtime=" + runtime,
+                "--model=" + model]
         self.assertEqual(W.write_main(args), 0)
         return H.read("demo", warn=False)[0][-1]
 
@@ -350,8 +351,36 @@ class Review(Base):
         self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), json.dumps(e))), [])
         self.assertEqual((e["entry_kind"], e["run"], e["slug"], e["verdict"], e["report_sha256"], e["base"], e["base_sha"]),
                          ("review", "qargi.abc123", "check-it", "accept", "f" * 64, "develop", "1" * 40))
-        self.assertEqual((e["role"], e["class"], e["runtime"], e["model"], e["vendor"], e["tests_run"]), ("review", "read-only", None, "m1", None, None))
+        self.assertEqual((e["role"], e["class"], e["profile"], e["runtime"], e["model"], e["vendor"], e["tests_run"]),
+                         ("review", "read-only", "advisor", "unknown", "m1", None, None))
         self.assertNotIn("report", e)
+
+    def test_what_the_registry_does_not_record_is_written_as_unknown(self):
+        e = self.write_review(runtime="", model="", profile="")
+        self.assertEqual((e["profile"], e["runtime"], e["model"], e["vendor"]), ("unknown", "unknown", "unknown", None))
+        self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), json.dumps(e))), [])
+
+    def test_show_names_the_profile_the_runtime_and_the_model(self):
+        e = self.write_review(runtime="no-such-runtime")
+        lines = H.show_text(e).splitlines()
+        i = lines.index("profile: advisor")
+        self.assertEqual(lines[i:i + 3], ["profile: advisor", "runtime: no-such-runtime", "model: m1"])
+
+    def test_an_entry_without_the_fields_is_read_as_unknown_and_left_as_it_is(self):
+        e = self.write_review()
+        for stored in ({k: v for k, v in e.items() if k not in ("profile", "runtime", "model")}, dict({k: v for k, v in e.items() if k != "profile"}, runtime=None, model=None)):
+            with self.subTest(stored=sorted(stored)):
+                before = dict(stored)
+                self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), json.dumps(stored))), [])
+                lines = H.show_text(stored).splitlines()
+                for want in ("profile: unknown", "runtime: unknown", "model: unknown"):
+                    self.assertEqual(lines.count(want), 1, lines)
+                self.assertEqual(stored, before)
+
+    def test_a_suite_entry_shows_no_profile_runtime_or_model(self):
+        text = H.show_text(self.write_suite(name="alpha", head="1" * 40, tree="2" * 40, result="pass", seconds=3))
+        for name in ("profile", "runtime", "model"):
+            self.assertNotIn(name + ":", text)
 
     def test_tests_run_is_kept_as_a_list_of_names_or_a_count(self):
         self.assertEqual(self.write_review(self.facts(tests_run=["python3 tests/test_x.py", "bash t.sh"]))["tests_run"], ["python3 tests/test_x.py", "bash t.sh"])

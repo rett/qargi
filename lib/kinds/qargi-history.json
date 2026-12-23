@@ -281,6 +281,15 @@
             "x-when": "entry_kind is review",
             "description": "The class of the role (read-only for a report-only run)."
           },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-text": true,
+            "x-when": "entry_kind is review",
+            "description": "The profile the run was prepared with (the role's name when none was chosen), as the registry records it; unknown when it records none. An entry without the field, or with null in it, says the same as unknown."
+          },
           "runtime": {
             "type": [
               "string",
@@ -288,7 +297,7 @@
             ],
             "x-text": true,
             "x-when": "entry_kind is review",
-            "description": "The runtime the run was prepared for, as the registry records it; null when it records none."
+            "description": "The runtime the run was prepared for, as the registry records it; unknown when it records none. Null in an entry says the same as unknown."
           },
           "model": {
             "type": [
@@ -297,7 +306,7 @@
             ],
             "x-text": true,
             "x-when": "entry_kind is review",
-            "description": "The model asked for at prepare, never one a runtime reported."
+            "description": "The model asked for at prepare, never one a runtime reported; unknown when nothing asked for one. Null in an entry says the same as unknown."
           },
           "vendor": {
             "type": [

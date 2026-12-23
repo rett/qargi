@@ -37,7 +37,7 @@
           "age_seconds": {"type": ["integer", "null"], "description": "Seconds since the run was prepared; null when the start time is not a number."},
           "applied": {"enum": ["yes", "no", "closed"], "description": "yes when `review apply` recorded the work, closed when `local close` took it as applied by hand."},
           "merged": {"enum": ["yes", "no", "unknown", "none"], "x-open": true, "description": "Whether the applied tip is on a branch other than agent/*: unknown for a run of a repository URL or a record that names no tip, none for a run that was closed by hand."},
-          "runtime": {"type": ["string", "null"], "description": "The runtime the registry names for the run; null for a run prepared before the project had extra runtimes."},
+          "runtime": {"type": ["string", "null"], "description": "The runtime the registry names for the run; null for a run whose project had no extra runtimes when it was prepared."},
           "state": {"enum": ["prepared", "waiting", "running", "ended", "unknown"], "x-open": true, "description": "Display only; see `about`."},
           "lock_wait_s": {"type": "integer", "description": "Whole seconds the runner waited for a sign-in lock, rounded up; 0 when none."},
           "repo_path_lead_stated": {"type": ["string", "null"], "description": "The repository path the lead's registry recorded for the run: lead-stated, never read from the run directory; null for a repository URL."},

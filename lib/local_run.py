@@ -1789,12 +1789,12 @@ DRIFT_EXIT = 6    # --drift-check: the run is not current for its runtime (the f
 
 def drift_check(run, project, runtime, cls):
     """None when the run may start on RUNTIME as prepared, else (why, detail). Only a run of a project with extra runtimes has something to drift from: its registry
-    line names the runtime it was prepared for, and its prepared request binds it. RUNTIME must still be the project's own or one of its enabled extra runtimes
+    line has model_confirmed (lib.sh reg_extras) and names the runtime it was prepared for, and its prepared request binds it. RUNTIME must still be the project's own or one of its enabled extra runtimes
     (not-enabled), an extra one must still be sealed, local and started by a command (not-usable), and the request must still hold (changed: the runtime's
-    definition, catalog, composition, the profile or the policy is not what it was at prepare). A line without a runtime, or a run without a request, has none."""
+    definition, catalog, composition, the profile or the policy is not what it was at prepare). A line without that key, or a run without a request, has none."""
     store = A.Store(run)
     row = store.registry()
-    if row is None or "lifecycle" not in row or "runtime" not in row:
+    if row is None or "lifecycle" not in row or "model_confirmed" not in row:
         return None
     request = store.show()["prepared"].get("request")
     if request is None:

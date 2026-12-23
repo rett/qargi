@@ -190,7 +190,7 @@ sc() { # NAME FILES...: a run with --scope lib/, a member series that changes th
   "$G" -C "$C" add -A; "$G" -C "$C" commit -q -m "change the files" -m "The files change because the task says so."
   mkdir -p "$RUN/out/patches"; "$G" -C "$C" format-patch -q -o "$RUN/out/patches" "$BSHA..HEAD"
   "$G" -C "$C" log --format='%H%x09%s' "$BSHA..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
+    | {status:"DONE", done:{command:"bash tests/check.sh", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
   echo "# series" > "$RUN/out/series.md"
 }
 sc inside lib/a.sh lib/sub/b.sh
@@ -202,11 +202,15 @@ out=$($Q review check "$RUN/out" 2>&1); rc=$?
 jq '.scope = ["lib/", "docs/"]' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
 $Q review check "$RUN/out" 2>&1 | grep -q 'outside SCOPE' && ok "the member's own scope[] does not widen the prepared SCOPE" || no "scope[] widened the limit"
 
-# --- the DONE of the task block is the check the lead set: review check fails a manifest whose done.command is another command (a missing one is a warning)
-sc doneok lib/a.sh
+# --- the DONE of the task block is the check the lead set: review check fails a manifest whose done.command is another command, and a DONE with none
+sc doneok lib/a.sh; cp "$RUN/out/manifest.json" "$T/doneok.json"
+jq 'del(.done)' "$T/doneok.json" > "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q 'WARN manifest has no done.command; the DONE of the task block is `bash tests/check.sh`' <<<"$out"; } && ok "a manifest with no done.command passes review check with a warning that names the DONE" || no "no done: rc=$rc $out"
-jq '.done = {command: "bash tests/check.sh", exit_code: 0}' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
+{ [ "$rc" = 1 ] && grep -q 'FAIL the manifest reports status DONE with no done.command and no done.exit_code: ' <<<"$out"; } && ok "a DONE manifest with no done fails review check, both parts of the proof named" || no "no done: rc=$rc $out"
+jq '.status = "finished" | del(.done.command)' "$T/doneok.json" > "$RUN/out/manifest.json"
+out=$($Q review check "$RUN/out" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q 'WARN manifest has no done.command; the DONE of the task block is `bash tests/check.sh`' <<<"$out"; } && ok "a manifest with another status and no done.command gets a warning that names the DONE" || no "no done, another status: rc=$rc $out"
+cp "$T/doneok.json" "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'done.command' <<<"$out"; } && ok "a manifest whose done.command is the DONE of the task block passes, with no warning" || no "same done: rc=$rc $out"
 jq '.done.command = "make test"' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"

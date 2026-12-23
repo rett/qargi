@@ -164,7 +164,7 @@ out=$($DA team check "$T/chk" 2>&1)
 echo "$out" | grep -q "verdict accept, status BLOCKED" && echo "$out" | grep -q "the lead reports BLOCKED: the build series is too large" && ! echo "$out" | grep -q "did not reach accept" && ok "final_verdict is read, and a BLOCKED status is reported with its reason" || no "final_verdict: $out"
 
 # a member with no commits (blocked, or nothing to change) is not a failure in a team
-rm -rf "$T/chk2"; mkdir -p "$T/chk2/build" "$T/chk2/lead"; echo '{"status":"DONE","commits":[],"gates":[{"name":"secret-scan","command":"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD","result":"pass","exit_code":0,"verdict_line":"secret-scan pass 0 commits, 0 allowed"}]}' > "$T/chk2/build/manifest.json"
+rm -rf "$T/chk2"; mkdir -p "$T/chk2/build" "$T/chk2/lead"; echo '{"status":"DONE","done":{"command":"true","exit_code":0},"commits":[],"gates":[{"name":"secret-scan","command":"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD","result":"pass","exit_code":0,"verdict_line":"secret-scan pass 0 commits, 0 allowed"}]}' > "$T/chk2/build/manifest.json"
 echo '{"team":"t","members":[],"verdict":"accept","rounds":0}' > "$T/chk2/lead/team.json"
 $DA team check "$T/chk2" >/dev/null 2>&1 && ok "a team member that returned no commits passes the team check" || no "empty member refused"
 $DA review check "$T/chk2/build" >/dev/null 2>&1 && no "a single run with DONE and no commits passed" || ok "a single run that claims DONE with no commits still fails"
@@ -174,7 +174,7 @@ rm -rf "$T/chk3" "$T/tw"; mkdir -p "$T/chk3/build/patches" "$T/chk3/lead"; print
 git init -q "$T/tw"; git -C "$T/tw" config user.name t; git -C "$T/tw" config user.email t@example.net; git -C "$T/tw" commit -q --allow-empty -m base
 mkdir -p "$T/tw/docs"; echo a > "$T/tw/docs/x.md"; git -C "$T/tw" add -A; git -C "$T/tw" commit -q -m "docs: add x" -m "A page outside the SCOPE of the task block."
 git -C "$T/tw" format-patch -q -o "$T/chk3/build/patches" HEAD~1..HEAD
-jq -n --arg s "$(git -C "$T/tw" rev-parse HEAD)" '{status:"DONE", commits:[{sha:$s, subject:"docs: add x"}], gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}]}' > "$T/chk3/build/manifest.json"
+jq -n --arg s "$(git -C "$T/tw" rev-parse HEAD)" '{status:"DONE", done:{command:"true", exit_code:0}, commits:[{sha:$s, subject:"docs: add x"}], gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}]}' > "$T/chk3/build/manifest.json"
 echo '{"team":"t","members":[],"verdict":"accept","rounds":0}' > "$T/chk3/lead/team.json"
 out=$(QARGI_SCOPE_WIDENED='[{"by":"x","at":"t","added":["docs"],"why":"x"}]' $DA team check "$T/chk3" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "outside SCOPE (internal/): docs/x.md" <<<"$out" && ! grep -q "scope widened" <<<"$out"; } \

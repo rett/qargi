@@ -87,4 +87,4 @@ A runtime's definition may declare **options**: opt-in changes to the file every
 
 ## Upgrading
 
-A project that has no extra runtime and no profile `runtime` sees no new word, key or line, and no open run goes stale. The shipped `codex` definition changed (it says what its sandbox does not confine, and its barrier note names the reads): an open `codex` run prepared before the upgrade, in a project whose own runtime is `codex`, is refused at `qargi local run`; prepare it again.
+A project that has no extra runtime and no profile `runtime` sees no new word or line in what the verbs print, and no open run goes stale. (The registry line of each run names its runtime in every project, for the [review history](../reference/history.md).) The shipped `codex` definition changed (it says what its sandbox does not confine, and its barrier note names the reads): an open `codex` run prepared before the upgrade, in a project whose own runtime is `codex`, is refused at `qargi local run`; prepare it again.

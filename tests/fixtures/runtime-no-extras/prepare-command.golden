@@ -43,10 +43,12 @@ exit 0
   "command_request": 1,
   "lead": null,
   "lifecycle": 1,
+  "model": "gpt-6-luna",
   "profile": "worker-fast",
   "project": "nxcommand",
   "repo": "REPO",
   "run": "RUN",
+  "runtime": "codex",
   "slug": "nxa",
   "tmpdir": "TMP"
 }
@@ -96,10 +98,12 @@ exit 0
   "command_request": 1,
   "lead": null,
   "lifecycle": 1,
+  "model": "gpt-6.2-sol",
   "profile": "review",
   "project": "nxcommand",
   "repo": "REPO",
   "run": "RUN",
+  "runtime": "codex",
   "slug": "nxb",
   "tmpdir": "TMP"
 }

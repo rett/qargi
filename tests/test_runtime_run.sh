@@ -347,7 +347,7 @@ out=$("$DA" provider notes spawn --run "$RUNO1" --project two 2>&1)
 mkproj late '{"local":"fakeown"}' null null "$ACC"
 prep late --slug e1
 LATE=$RUN
-{ ! regline "$LATE" | jq -e 'has("runtime")' >/dev/null; } && ok registry-no-extras-no-key || no "the line of a project without extras: $(regline "$LATE")"
+regline "$LATE" | jq -e '.runtime == "fakeown" and (.model | type == "string") and (has("model_confirmed") | not)' >/dev/null && ok registry-no-extras-names-runtime || no "the line of a project without extras: $(regline "$LATE")"
 jq '.models.extra_runtimes = {local: ["fakecx"]}' "$T/c/projects/late.json" > "$T/late.json" && mv "$T/late.json" "$T/c/projects/late.json"
 printf 'TASK: x\nDONE: y\n' > "$LATE/task.md"; out=$("$DA" local run "$LATE" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^ARGV=\["fakeown","exec"' <<<"$out" && READY "$LATE" >/dev/null; } && ok open-run-before-enable || no "an open run prepared before the enable: rc=$rc $out"

@@ -8,8 +8,9 @@ nothing else: no state, no token, no network, nothing written. It plans nothing 
 
 The validation and the ordering are those of lib/backlog_graph.py (its Invalid and require, the JSON reader that refuses constants and duplicate
 keys, the deterministic order of nodes, the strongly connected components); the DONE rule is the one `qargi local prepare` applies (the scanner of
-lib/done_words.py). Traversals use explicit queues and stacks, never Python recursion. A report is deterministic for a fixed byte stream, the
-roles and the files a DONE names.
+lib/done_words.py); two scopes are compared with the matcher `qargi review check` applies to a member's paths (lib/scope_match.py).
+Traversals use explicit queues and stacks, never Python recursion. A report is deterministic for a fixed byte stream, the roles and the files a DONE
+names.
 
 Exit status: 0 the plan is valid (notes are allowed), 1 it is not (a finding of severity error; with --json the document is printed all the same,
 its `valid` says which), 2 a wrong call or a file that cannot be read, 70 the document of --json failed the check of its own registry file (a defect
@@ -31,6 +32,7 @@ import backlog_graph as G  # noqa: E402
 import done_words as D  # noqa: E402
 import jsonkind as K  # noqa: E402
 import role as R  # noqa: E402
+import scope_match as S  # noqa: E402
 
 PLAN_KIND = "qargi-run-plan"
 CHECK_KIND = "qargi-run-plan-check"
@@ -49,7 +51,6 @@ MAX_ID = 40                                              # as a feature name (li
 # Files that almost every task changes. A node that lists one in its scope overlaps every other unordered node that lists it; a node that does not
 # list it is not assumed to write it: declare these in the scope of a task that changes them.
 SHARED = ("CHANGELOG.md", "man/qargi.1", "docs/reference/refusals.md", "tests/suite.txt", "tests/durations.txt")
-GLOB_CHARS = "*?[]{}\\"
 
 
 def slug(value, limit=MAX_ID):
@@ -117,54 +118,10 @@ def scope_entry(text):
     return parts
 
 
-def has_glob(segment):
-    return any(c in segment for c in GLOB_CHARS)
-
-
-def segment_overlap(a, b):
-    """Whether two path segments (a literal or a glob each) can name the same file name. Conservative: True unless they provably cannot."""
-    if a == b:
-        return True
-    ga, gb = has_glob(a), has_glob(b)
-    if not ga and not gb:
-        return False
-    if ga != gb:
-        glob, literal = (a, b) if ga else (b, a)
-        if "{" in glob or "\\" in glob or "[^" in glob or re.search(r"\[[:.=]", glob):
-            return True                         # not fnmatch's dialect (a brace, a backslash, `[^...]`, `[[:class:]]`): say overlap
-        return fnmatch.fnmatchcase(literal, glob)
-    # two globs: they cannot overlap when their fixed beginnings or their fixed ends disagree; otherwise they may
-    first = [min((s.index(c) for c in GLOB_CHARS if c in s)) for s in (a, b)]
-    last = [max((s.rindex(c) for c in GLOB_CHARS if c in s)) for s in (a, b)]
-    heads, tails = (a[:first[0]], b[:first[1]]), (a[last[0] + 1:], b[last[1] + 1:])
-    return (heads[0].startswith(heads[1]) or heads[1].startswith(heads[0])) and (tails[0].endswith(tails[1]) or tails[1].endswith(tails[0]))
-
-
 def scopes_overlap(parts_a, parts_b):
-    """Whether some path can match both entries. `**` as a whole segment matches any number of segments, and every entry also matches what lies
-    beneath it (a trailing `**`). A search over (position in a, position in b) with a stack and a visited set."""
-    a, b = parts_a + ["**"], parts_b + ["**"]
-    seen, todo = set(), [(0, 0)]
-    while todo:
-        i, j = todo.pop()
-        if (i, j) in seen:
-            continue
-        seen.add((i, j))
-        if i == len(a) and j == len(b):
-            return True
-        x = a[i] if i < len(a) else None
-        y = b[j] if j < len(b) else None
-        if x == "**":
-            todo.append((i + 1, j))
-            if j < len(b):
-                todo.append((i, j + 1))
-        if y == "**":
-            todo.append((i, j + 1))
-            if i < len(a):
-                todo.append((i + 1, j))
-        if x not in (None, "**") and y not in (None, "**") and segment_overlap(x, y):
-            todo.append((i + 1, j + 1))
-    return False
+    """Whether one path can be accepted through both entries, with the meaning of the matcher that later takes or refuses the change of a member
+    (lib/scope_match.py). An entry that names the root itself (`.`) overlaps every other."""
+    return not parts_a or not parts_b or S.can_meet("/".join(parts_a), "/".join(parts_b))
 
 
 def normal(text):
