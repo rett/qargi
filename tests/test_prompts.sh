@@ -46,11 +46,17 @@ has $W 'DONE verbatim on final HEAD' && has $W 'rerun it after any later change'
 
 # P4b: the rules the contract held for every class before it was split stay in both class parts (adapted to a run that writes nothing): lint and the
 # secret scan, coordinator-only gates, TMPDIR, no stash, the profile's example rules and no skipped check
-for k in 'without a profile lint gate' 'secret scanner over BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
+for k in 'without a profile lint gate' 'qargi secret-scan --project PROJECT --range BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
   has $W "$k" && has $RO "$k" && ok "both class parts of the contract hold: $k" || no "a class part of the contract lacks: $k"
 done
-has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents and a scanner that is missing, never as passed' \
+has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents, and a secret scan not run, skipped or not passing as failed, never as passed' \
+  && has $W 'is a failed check, never `not run` or `pass`' \
   && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card prevents or a missing scanner" || no "the read-only part's lint and secret-scan rule"
+
+has $RO 'Recorded by qargi for this run.*SECRET_SCAN=.*qargi ran the scan before you started' \
+  && has $RO 'Quote that whole line once under `# Checked` and do not run the scan yourself' \
+  && has $RO 'Report any recorded verdict other than a pass as failed' \
+  && ok "a reviewer quotes the recorded secret scan without rerunning it" || no "the recorded secret scan rule"
 
 # P5: one review vocabulary, in every text that describes a report
 F=contract/read-only.md
@@ -65,6 +71,17 @@ bad=$(grep -rlE 'CONFIRMED|PLAUSIBLE|not ready|ready with changes|High, Medium|\
 # P6: the advisor sign-off is a run: prepared, given a full task block, taken in with review check, closed with local clean
 FL=skills/qargi-flow/SKILL.md
 has $FL 'qargi local prepare --role review --profile advisor' && has $FL 'full task block' && has $FL "--done 'qargi review check ../out --lead'" && has $FL 'qargi review check OUT' && has $FL 'qargi local clean' && ok "the advisor sign-off prepares a review run, gives it a full task block, checks and closes it" || no "the advisor sign-off step of qargi-flow"
+# after a failed whole-suite run the lead may run the same head again: no text of the flow asks for a new commit first
+for f in $FL docs/flow/git-flow.md; do
+  has $f 'look at the failure first' && has $f 'may run (the suite again on )?the same head' && has $f 'affected checks and a review of the new head' && has $f 'needs? a passing run at the current head' \
+    && ok "$f says what follows a failed whole-suite run: look first, the same head may run again, the finish needs a pass at the current head" || no "$f does not say what follows a failed whole-suite run"
+done
+bad=$(grep -rliE 'never run a failed head|failed head is not run again' skills docs || true)
+[ -z "$bad" ] && ok "no text of the flow forbids a second whole run of a failed head" || no "a second whole run of a failed head is forbidden in: $bad"
+# --approved holds the owner's own words: the verdict goes into the message that asks the owner
+bad=$(grep -rlE 'audited `--approved`' skills docs || true)
+has $FL 'Quote it verbatim in the message that asks the owner for the finish, never in `--approved`' && [ -z "$bad" ] \
+  && ok "the advisor's verdict goes into the message that asks the owner, never into --approved" || no "the place of the advisor's verdict: $bad"
 ! has $FL 'spawn it on that file' && ok "the advisor is not spawned on a bare file" || no "qargi-flow still spawns the advisor on a file with no run"
 # a reviewer's DONE is the check with --lead (a revise verdict is a good report, exit 1 without it), and a verdict is never changed to pass a check
 for f in contract/read-only.md skills/qargi-task/SKILL.md; do

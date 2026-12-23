@@ -40,7 +40,9 @@ out=$($REL finish 0.2.0 2>&1); grep -q "could not take the lock" <<<"$out" && no
 # the intent record and the ref journal take the same kind of lock: the functions of lib/gitflow.sh, run as they are
 LIBD=${DA%/bin/qargi}/lib
 { sed -n '/^intent_file()/,/^intent_unlock()/p' "$LIBD/gitflow.sh"; sed -n '/^journal_line()/,/^}/p' "$LIBD/gitflow.sh"
+  sed -n '/^git_common()/,/^}/p' "$LIBD/lib.sh"
   sed -n '/^lock_check()/,/^}/p; /^lock_held()/p; /^lock_ok()/,/^}/p; /^lock_open()/,/^}/p; /^lock_open9()/p' "$LIBD/lib.sh"; } > "$T/lockfns.sh"   # the opening of a lock, which those functions call
+export LOCK_REPO=$R
 cat > "$T/lockrun.sh" <<'S'
 set -u
 die() { echo "die: $*"; exit 1; }
@@ -51,8 +53,8 @@ DA_STATE=$1; PROJ=app; . "$2"
 case $3 in
   intent) intent_write k '{"a":1}';;
   pidlock) pid_lock "$1/finish-intent/app-k.json.run" "finish of k"; echo "locked=$INTENT_LOCK";;
-  journal) journal_line "$1" refs/heads/x "" abc123 test:verb "";;
-  journal-rc) journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$1" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
+  journal) journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb "";;
+  journal-rc) journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$LOCK_REPO" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
 esac
 S
 for how in intent journal; do
@@ -106,7 +108,7 @@ left=$(ls "$CF" | sort | paste -sd' ')
 
 # --- a hotfix is not refused by a release.preflight that needs content only the hotfix brings: start does not run it for a hotfix (the plan says
 # so and when it runs), push runs it in a copy of the branch, before anything is pushed
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 mk hot with-origin
 jq '.release = {preflight: ["test", "-f", "FIXED"]}' "$T/c/projects/hot.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/hot.json"
 out=$($REL start 0.1.1 --hotfix 2>&1); rc=$?
@@ -138,7 +140,6 @@ t=$($REL push 0.1.1 --hotfix | tok); out=$($REL push 0.1.1 --hotfix --plan "$t" 
 out=$($REL start 0.1.2 2>&1); grep -q "release.preflight failed" <<<"$out" && ok "a release (not a hotfix) still runs release.preflight, not release.hotfix_preflight" || no "release start with hotfix_preflight set: $out"
 
 # --- the cut: one plan and one approval for start, push, finish and site (publish has its own plan)
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; *"release view"*) echo "release not found" >&2; exit 1;; esac\n' "$T" > "$T/gh"
 cutstate() { jq -r '[.steps[] as $s | $s + ":" + (if .done[$s] then "done" else "pending" end)] | join(" ")' "$T/s/release/$QARGI_PROJECT-0.2.0.cut.json"; }
 mk cut with-origin
 : > "$T/gh.log"
@@ -220,6 +221,96 @@ t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved "pushin
 git -C "$R" update-ref refs/heads/master "$(git -C "$R" commit-tree -p master -m moved 'master^{tree}')"
 out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "does not cover finish" <<<"$out" && grep -q "master is at" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && grep -q '^qargi-refusal/1 {"code":"cut-branch-moved","exit":1,"verb":"release finish"' <<<"$out" && ok "master moved since the plan: finish under the cut is refused with cut-branch-moved, nothing is tagged" || no "finish after master moved: rc=$rc $out"
+
+# right after a push GitHub can still report the pull request at its old head (the file pr.lag of the fixture). The push waits a short time for that one difference (sleep is a
+# fake that notes its seconds). When the wait ends first, the push has failed, and the same command goes on from the head this cut pushed, and from no other head or number
+mkdir -p "$T/naps"; printf '#!/bin/sh\necho "$1" >> "%s/naps.log"\n' "$T" > "$T/naps/sleep"; chmod +x "$T/naps/sleep"
+lagpush() { : > "$T/naps.log"; out=$(PATH=$T/naps:$PATH $REL push 0.2.0 --plan "$ct" 2>&1); rc=$?; }
+lagfix() { echo "- $1" >> "$w/CHANGELOG.md"; git -C "$w" commit -q -a -m "$1"; git -C "$R" rev-parse release/0.2.0; }
+lagget() { jq -r "$1" "$T/s/release/lag-0.2.0.cut.json"; }
+tip() { git -C "$O" rev-parse refs/heads/release/0.2.0; }
+mk lag with-origin
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$ct" >/dev/null 2>&1; $REL push 0.2.0 --plan "$ct" >/dev/null 2>&1; h0=$(tip)
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p')
+h1=$(lagfix first); echo "$h0 2" > "$T/pr.lag"; lagpush
+[ "$rc" = 0 ] && grep -q "updated PR #1" <<<"$out" && [ "$(paste -sd' ' "$T/naps.log")" = "1 2" ] && [ "$(lagget .done.push.head)" = "$h1" ] && [ "$(lagget '.sent // "none"')" = none ] \
+  && ok "a push waits while GitHub still reports the old head, then confirms the new one" || no "short lag: rc=$rc $(cat "$T/naps.log") $out"
+h2=$(lagfix second); echo "$h1 99" > "$T/pr.lag"; lagpush
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-identity".*"detail":"phase=after-push"' <<<"$out" && grep -q "still reports pull request #1 at ${h1:0:12}.*release push 0.2.0 --plan $ct" <<<"$out" && [ "$(tip)" = "$h2" ] \
+  && awk '{ s += $1 } END { exit !(s > 0 && s <= 15) }' "$T/naps.log" && [ "$(lagget .done.push.head)" = "$h1" ] && ok "the wait is bounded: the push fails, says the branch was pushed and names the retry" || no "long lag: rc=$rc $(cat "$T/naps.log") $out"
+lagpush
+[ "$rc" = 1 ] && grep -q '"detail":"phase=before-push"' <<<"$out" && [ ! -s "$T/naps.log" ] && ok "a retry before GitHub has caught up is refused before the push, without a wait" || no "early retry: rc=$rc $out"
+rm "$T/pr.lag"
+out=$(PR_TEST_NUM=9 $REL push 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(lagget .done.push.head)" = "$h1" ] && ok "a retry does not take another pull request at the pushed head" || no "retry, other number: rc=$rc $out"
+lagpush
+[ "$rc" = 0 ] && [ "$(lagget .done.push.head)" = "$h2" ] && [[ $(lagget .done.push.pr_scope) == *" $h2 #1" ]] && [ "$(lagget .done.push.via)" = cut ] && [ "$(lagget '.sent // "none"')" = none ] \
+  && ok "a retry under the same cut goes on from the head this cut pushed" || no "retry: rc=$rc $out"
+h3=$(lagfix third); echo "$h2 99" > "$T/pr.lag"; lagpush; rm "$T/pr.lag"
+h4=$(lagfix fourth); git -C "$w" push -q origin release/0.2.0; lagpush
+[ "$rc" = 1 ] && [ "$h3" != "$h4" ] && [ "$(lagget .sent.head)" = "$h3" ] && grep -q '"code":"cut-not-covering"' <<<"$out" && [ "$(lagget .done.push.head)" = "$h2" ] \
+  && ok "a head on origin that this cut did not push is refused, though it pushed the one before" || no "foreign head: rc=$rc $out"
+
+# a project on another forge: the cut's approval does not cover the push there, so the plan and every next step name a command that works, and the cut goes on from
+# the push's own plan to a finish with the owner's words on the checks
+mk forge with-origin
+jq '.repo.url="https://forge.example.net/acme/x"' "$T/c/projects/forge.json" > "$T/ans" && mv "$T/ans" "$T/c/projects/forge.json"
+fgdone() { jq -r '.done | keys | join(",")' "$T/s/release/forge-0.2.0.cut.json"; }
+touch "$T/gh.log"; calls=$(wc -l < "$T/gh.log")
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out")
+grep '^2\. push: ' <<<"$out" | grep -q "takes its own plan and approval (qargi release push 0.2.0).*open the pull request.*yourself" && ! grep '^2\. push: ' <<<"$out" | grep -q "goes on under this approval" \
+  && grep -Fq 'qargi release finish 0.2.0 --ignore-checks "WORDS" --plan TOKEN' <<<"$out" && ok "another forge: the plan of the cut says that the push takes its own plan, and how finish goes on" || no "forge plan: $out"
+$REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1
+out=$($REL start 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "^next: qargi release push 0.2.0 (with its own plan" <<<"$out" && ! grep -q "release push 0.2.0 --plan $ct" <<<"$out" && ok "another forge: start names the push without the cut's token" || no "forge start: rc=$rc $out"
+out=$($REL push 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"cut-not-covering","exit":1,"verb":"release push",.*"detail":"step=push"' <<<"$out" && [ -z "$(git -C "$R" ls-remote origin refs/heads/release/0.2.0)" ] && [ "$(fgdone)" = start ] \
+  && ok "another forge: the cut's token does not push" || no "forge push under the cut: rc=$rc $out"
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); echo "- inside" >> "$w/CHANGELOG.md"; git -C "$w" commit -q -a -m "inside the cut"
+out=$($REL push 0.2.0 2>&1); grep -q "change only the paths the cut's plan named, but" <<<"$out" && ! grep -q "goes on under the cut's approval" <<<"$out" \
+  && ok "another forge: the plan of the push does not send a fix to the cut's token" || no "forge push plan with a fix: $out"
+out=$($REL fix 0.2.0 --record 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "^inside the cut: .*push takes its own plan (qargi release push 0.2.0)" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "another forge: a recorded fix names the push's own plan too" || no "forge fix --record: rc=$rc $out"
+t=$($REL push 0.2.0 | tok); out=$($REL push 0.2.0 --plan "$t" --approved "push it" 2>&1); rc=$?
+next="qargi release finish 0.2.0 --ignore-checks \"WORDS\" --plan $ct"
+[ "$rc" = 0 ] && [ "$(git -C "$O" rev-parse refs/heads/release/0.2.0)" = "$(git -C "$R" rev-parse release/0.2.0)" ] && grep -q "open the pull request into master yourself" <<<"$out" && grep -Fq "$next" <<<"$out" && [ "$(fgdone)" = fix,push,start ] \
+  && ok "another forge: the push's own plan pushes the branch and names the finish that can work" || no "forge own push: rc=$rc $out"
+out=$($REL status 0.2.0 2>&1); grep -Fq "$next" <<<"$out" && ! grep -q "cannot confirm the pull request" <<<"$out" && ok "another forge: status names the same finish" || no "forge status: $out"
+git -C "$w" commit -q --allow-empty -m later; out=$($REL status 0.2.0 2>&1); git -C "$w" reset -q --hard HEAD~1
+grep -q "^next: qargi release push 0.2.0 (with its own plan.*a branch-only push needs its own plan" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "another forge: a later fix goes to the push's own plan again" || no "forge status, later fix: $out"
+m0=$(git -C "$O" rev-parse master)
+out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-checks".*"detail":"phase=plan checks=unsupported"' <<<"$out" && grep -q "release verify 0.2.0" <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "another forge: finish without words on the checks is refused" || no "forge finish without words: rc=$rc $out"
+out=$($REL finish 0.2.0 --ignore-checks "reviewed on the forge" --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"detail":"phase=plan checks=unsupported"' <<<"$out" && grep -q "run qargi release verify 0.2.0" <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] \
+  && ok "another forge: words without a local pass of the released head are refused" || no "forge finish without a local pass: rc=$rc $out"
+$REL verify 0.2.0 >/dev/null 2>&1 || no "verify the release head of the other forge"
+out=$($REL finish 0.2.0 --ignore-checks "reviewed on the forge" --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(git -C "$O" rev-parse -q --verify refs/tags/0.2.0)" ] && [ "$(fgdone)" = finish,fix,push,start ] && grep '"verb":"release:finish"' "$T/s/audit.log" | tail -1 | grep -q "reviewed on the forge" \
+  && [ "$(wc -l < "$T/gh.log")" = "$calls" ] && ok "another forge: the command the cut named finishes the release, and GitHub was never asked" || no "forge finish: rc=$rc $out"
+
+# a fix that is committed and not pushed: finish cannot go on, whatever plan it has, so status names the push that can: under the cut when it covers the fix, else its own
+mk unpushed with-origin
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$ct" >/dev/null 2>&1; $REL push 0.2.0 --plan "$ct" >/dev/null 2>&1; h0=$(tip)
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); h1=$(lagfix inside)
+out=$($REL status 0.2.0 2>&1)
+grep -q "^next in the cut $ct: qargi release push 0.2.0 --plan $ct (release/0.2.0 is at ${h1:0:7}, and the cut last pushed ${h0:0:7}" <<<"$out" && grep -q "^warning: .*push it (qargi release push 0.2.0) and wait for the checks" <<<"$out" \
+  && ! grep -q "separate finish plan\|release finish 0.2.0 --plan" <<<"$out" && ok "status sends an unpushed fix that the cut covers to the push under the cut" || no "status, unpushed fix: $out"
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-identity".*"detail":"phase=plan"' <<<"$out" && grep "^  more: " <<<"$out" | grep -q "push it (qargi release push 0.2.0) and wait for the checks" && [ -z "$(tok <<<"$out")" ] \
+  && ok "the finish plan is still refused, and says to push the fix" || no "finish, unpushed fix: rc=$rc $out"
+out=$(PR_TEST_NUM=9 $REL status 0.2.0 2>&1)
+grep -q "^next: qargi release push 0.2.0 (with its own plan" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "with another pull request open, status does not offer the cut's token for the push" || no "status, unpushed fix, other PR: $out"
+out=$(PR_TEST_BASE=develop $REL status 0.2.0 2>&1)
+! grep -q -- "--plan $ct\|push it (" <<<"$out" && ok "a pull request with another base is not put down to an unpushed fix" || no "status, unpushed fix, other base: $out"
+out=$($REL push 0.2.0 --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(tip)" = "$h1" ] && $REL status 0.2.0 2>&1 | grep -q "^next in the cut $ct: qargi release finish 0.2.0 --plan $ct" && ok "the command status named pushes the fix, and finish is next again" || no "push of the unpushed fix: rc=$rc $out"
+echo x > "$w/fix.txt"; git -C "$w" add fix.txt; git -C "$w" commit -q -m outside
+out=$($REL status 0.2.0 2>&1)
+grep -q "^next: qargi release push 0.2.0 (with its own plan.*change a path the cut's plan did not name" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "an unpushed fix outside the cut is sent to the push's own plan" || no "status, fix outside: $out"
 
 # --- the approval of the cut is bound to the lead that recorded it (the marshal's identity: QARGI_LEAD, else user@host). Another lead is refused every
 # step under it, before anything moves, and is told the remedy; a step by its own plan and approval is not bound. Defence in depth only: QARGI_LEAD is
@@ -475,10 +566,19 @@ out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lt=$(tok <<<"$out")
 grep -q "^4. site: build the documentation site of the tag 0.2.0 and commit it on gh-pages (the repository has no origin, so this cut does not cover pushing it" <<<"$out" && ok "the plan of a cut with no origin says the cut does not cover pushing the site" || no "step 4 without origin: $out"
 $REL plan 0.2.0 --date 2026-03-04 --plan "$lt" --approved "ship it" >/dev/null 2>&1
 [ "$(jq -r '.site_push' "$T/s/release/lateorigin-0.2.0.cut.json")" = false ] && ok "the approval of a cut with no origin records site_push false" || no "site_push without origin: $(cat "$T/s/release/lateorigin-0.2.0.cut.json")"
-$REL start 0.2.0 --plan "$lt" >/dev/null 2>&1; $REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL start 0.2.0 --plan "$lt" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $lt: qargi release finish 0.2.0 --plan $lt" <<<"$out" \
+  && ok "start suggests finishing locally with the cut token" || no "local start: rc=$rc $out"
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "next in the cut $lt: qargi release finish 0.2.0 --plan $lt" <<<"$out" \
+  && ok "status still suggests the cut token while the finish is local" || no "local status: rc=$rc $out"
 LO=$T/lateorigin-origin.git; git init -q --bare "$LO"; git -C "$R" remote add origin "$LO"; git -C "$R" push -q origin master develop gh-pages
 G0=$(git -C "$R" rev-parse gh-pages)
 git -C "$R" push -q origin release/0.2.0
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'origin was added.*separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|release finish .*--plan' <<<"$out" \
+  && ok "status withholds the cut token when origin appears" || no "late origin status: rc=$rc $out"
 # the plan said nothing is pushed, so an origin added since is a push the approval did not cover: finish under the cut is refused before it merges, tags or pushes anything, and the
 # release takes its own plan
 out=$($REL finish 0.2.0 --plan "$lt" 2>&1); rc=$?
@@ -492,6 +592,9 @@ out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lo=$(tok <<<"$out")
 $REL plan 0.2.0 --date 2026-03-04 --plan "$lo" --approved "ship it" >/dev/null 2>&1
 $REL start 0.2.0 --plan "$lo" >/dev/null 2>&1; $REL push 0.2.0 --plan "$lo" >/dev/null 2>&1
 git -C "$T/lostorigin" remote remove origin
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'origin was removed.*separate finish plan' <<<"$out" && ! grep -Eq 'next in the cut|release finish .*--plan' <<<"$out" \
+  && ok "status withholds the cut token when the required origin disappears" || no "lost origin status: rc=$rc $out"
 out=$($REL finish 0.2.0 --plan "$lo" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$T/lostorigin" tag -l 0.2.0)" ] && [ "$(git -C "$T/lostorigin" rev-parse master)" = "$(git -C "$T/lostorigin-origin.git" rev-parse master)" ] \
   && ok "a cut planned with an origin and the origin removed later: finish under the cut is refused before anything is merged or tagged" || no "lost origin: rc=$rc $out"
@@ -512,6 +615,7 @@ $REL plan 0.2.0 --date 2026-03-04 --plan "$nt" --approved "ship it" >/dev/null 2
 jq '.steps = ["start", "finish", "site"]' "$T/s/release/nopushstep-0.2.0.cut.json" > "$T/x.json" && mv "$T/x.json" "$T/s/release/nopushstep-0.2.0.cut.json"
 [ "$(jq -r '.site_push' "$T/s/release/nopushstep-0.2.0.cut.json")" = true ] || no "(setup) site_push is not true in the record"
 $REL start 0.2.0 --plan "$nt" >/dev/null 2>&1; git -C "$R" push -q origin release/0.2.0
+echo release/0.2.0 > "$T/nopushstep.pr"   # the pull request was opened by hand too
 out=$($REL finish 0.2.0 --plan "$nt" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.2.0)" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] \
   && ok "a record whose steps have no push, with an origin: finish under the cut is refused before anything moves" || no "finish under a record with no push step: rc=$rc $out"
@@ -739,7 +843,7 @@ wait_until '[ -e "$T/dmark" ]' 10 && kill -TERM "$dpid"; : > "$T/dgo"; wait "$dp
 mk d5 with-origin
 rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 || no "(setup) start d5"
 : > "$T/gh.log"; before=$(dsnap); $REL push 0.2.0 --dry-run >"$T/do" 2>"$T/de"; rc=$?
-[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && grep -q "^invalidated by: project, branch, head, push-dest$" "$T/do" && [ "$before" = "$(dsnap)" ] && ! grep -q "pr create" "$T/gh.log" && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
+[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && grep -q "^invalidated by: project, branch, head, push-dest, pull-request$" "$T/do" && [ "$before" = "$(dsnap)" ] && ! grep -q "pr create" "$T/gh.log" && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
   && ok "push --dry-run: the plan, what invalidates it, '0 would refuse'; nothing is pushed, no pull request is created, nothing changed" || no "push dry run: rc=$rc $(cat "$T/do" "$T/de")"
 pt=$(tok < "$T/do"); [ "$pt" = "$($REL push 0.2.0 | tok)" ] && ok "the token of the dry run is the plain plan's" || no "push dry token"
 before=$(dsnap); $REL push 0.2.0 --dry-run --plan "$pt" >"$T/do" 2>"$T/de"; rc=$?

@@ -272,6 +272,8 @@ $DA project adopt alpha --methodology nosuch >/dev/null 2>&1 && no "an unknown m
 for f in AGENTS.md CLAUDE.md CONTRIBUTING.md .github/workflows/test.yml; do
   git -C "$A" show "agent/adopt-gitflow:$f" | grep -q "declared gates" && no "gates: $f names gates in a project without any"
 done
+git -C "$A" show agent/adopt-gitflow:.github/workflows/test.yml | grep -qx '# qargi-release-checks: \["test"\]' && git -C "$A" show agent/adopt-gitflow:.github/workflows/test.yml | grep -qxF "$(python3 -I "${DA%/bin/qargi}/lib/release_pr.py" run-name)" \
+  && ok "the CI workflow adopt writes has the release-checks line and the run-name line that a release on GitHub reads" || no "adopt release lines: $(git -C "$A" show agent/adopt-gitflow:.github/workflows/test.yml | grep -n 'qargi\|run-name')"
 git -C "$A" show agent/adopt-gitflow:.github/workflows/test.yml | grep -qx "  test:" && git -C "$A" show agent/adopt-gitflow:CONTRIBUTING.md | grep -q 'merged into `develop`: `make test`\.$' && ok "gates: without gates the files name the test command and the CI has the one job test" || no "gates absent: the files changed"
 Gd=$T/gdemo; git init -q -b main "$Gd"; printf '# Gdemo\n' > "$Gd/README.md"; git -C "$Gd" add -A; git -C "$Gd" commit -q -m first
 attach gdemo "$Gd"
@@ -286,6 +288,8 @@ done
 wf=$(sh_ .github/workflows/test.yml)
 grep -qx "    name: 'lint'" <<<"$wf" && grep -qx "    name: 'unit'" <<<"$wf" && grep -qx "    name: 'pack'" <<<"$wf" && grep -qx '          make check' <<<"$wf" && ! grep -qx '  test:' <<<"$wf" && [ "$(grep -c 'runs-on' <<<"$wf")" = 3 ] \
   && ok "gates: the CI workflow has one job for each gate, named after it" || no "gates workflow: $wf"
+grep -qx '# qargi-release-checks: \["lint", "unit", "pack"\]' <<<"$wf" && grep -qxF "$(python3 -I "${DA%/bin/qargi}/lib/release_pr.py" run-name)" <<<"$wf" \
+  && ok "gates: the workflow lists every gate as a job the release needs, and has the run-name line" || no "gates release lines: $(grep -n 'qargi\|run-name' <<<"$wf")"
 mkdir -p "$T/tree/.github/workflows"; sh_ .github/workflows/test.yml > "$T/tree/.github/workflows/test.yml"
 python3 "${DA%/bin/qargi}/lib/gates.py" scan "$T/c/projects/gdemo.json" "$T/tree" >"$T/scan.out" 2>&1 && [ ! -s "$T/scan.out" ] && ok "gates: the scan of the written workflow finds every job matched by a gate" || no "gates scan: $(cat "$T/scan.out")"
 rm -rf "$T"

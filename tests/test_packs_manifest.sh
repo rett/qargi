@@ -384,9 +384,11 @@ o=1; for opt in "--ref main" "--path sub" "--name x" "--commit 01234567890123456
 done; [ "$o" = 1 ] && ok "every option but --all and --json is refused (exit 2), --ref and --path among them"
 
 # --- it prints no content, no credential, no path of the state
-printf 'ghp_abcdefghijklmnopqrstuvwxyz0123456789 and sk-ant-secret\n' > "$SD/sub/creds.md"
+# the credential-looking string is joined here, so that no line of this file holds one that a secret scan reports
+tok="gh""p_""abcdefghijklmnopqrstuvwxyz0123456789"
+printf '%s and sk-ant-secret\n' "$tok" > "$SD/sub/creds.md"
 all=$(man --json; man; man alpha build --json; man alpha build 2>&1)
-{ ! grep -q 'SECRET-PAYLOAD-7731\|ghp_abcdef\|sk-ant-secret\|the SECRET' <<<"$all" && ! grep -qF "$T" <<<"$all" && ! grep -q '/home/\|vlt_' <<<"$all"; } && ok "no file content, no credential and no path outside the pack names is printed" || no "leak: $(grep -n "$T\|SECRET" <<<"$all" | head -3)"
+{ ! grep -q 'SECRET-PAYLOAD-7731\|ghp_abcdef\|'"$tok"'\|sk-ant-secret\|the SECRET' <<<"$all" && ! grep -qF "$T" <<<"$all" && ! grep -q '/home/\|vlt_' <<<"$all"; } && ok "no file content, no credential and no path outside the pack names is printed" || no "leak: $(grep -n "$T\|SECRET" <<<"$all" | head -3)"
 rm -f "$SD/sub/creds.md"
 
 # --- nothing is written: no configuration, state, plan or audit line, and no library made where there is none

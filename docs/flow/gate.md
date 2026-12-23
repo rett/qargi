@@ -1,0 +1,198 @@
+# The exact-tree gate
+
+`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/1`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite a second implementation must pass. This page follows revision 2 of the specification with the changes agreed for revision 3: the runtime directories and the private network of a step, the nested user namespaces, the chown rule, CI's check of the subject objects and the one pair of fixtures that exclude each other.
+
+In this version the gate is a verb of its own. The flow verbs (`feature verify`, `feature finish`, `release`) still run the whole suite and read their own records; they do not read or write check records yet.
+
+- [The rules](#the-rules)
+- [The key of a record](#the-key-of-a-record)
+- [The checks file](#the-checks-file)
+- [The signing key and the trust set](#the-signing-key-and-the-trust-set)
+- [Steps and the sandbox](#steps-and-the-sandbox)
+- [Sandbox profiles](#sandbox-profiles)
+- [The ledger](#the-ledger)
+- [Record refs](#record-refs)
+- [Gate merge](#gate-merge)
+- [Verdicts and exit codes](#verdicts-and-exit-codes)
+- [Running a second implementation](#running-a-second-implementation)
+- [Stated limits](#stated-limits)
+
+## The rules
+
+- A pass counts only for the exact key it ran on.
+- The first failed step stops the run, and no later step starts.
+- A fail is final: there are no reruns, and no review, flag or decision turns a fail into a pass. The way forward is a different key, which means a new commit (a new tree) or another base.
+- No verb has a force, skip, retry, keep-going or override option, and an unknown option is a usage error (exit 2).
+
+## The key of a record
+
+A record belongs to one key, `(tree, base, checks digest, env)`:
+
+- `tree` is the tree of the subject commit and `base` is the subject's first parent (`root` for a root commit). For a merge commit the base is the target branch's head before the merge, so a pass on one base does not count on another.
+- The checks digest is the sha256 of the checks file and the pins (below).
+- `env` is the id of the declared run environment, `none` when the project declares none. It must be listed in the trust set. A call gives it with `--env`; qargi's flow uses the id of the project answer `verify.environment`.
+
+The commit id, the branch names, the time, the host and the sandbox profile are not part of the key.
+
+The tree, the base and the trust set are read from the objects as stored. Every git command of the gate runs with `--no-replace-objects` (the caller's `GIT_*` variables are removed first), so a replace ref (`git replace`) never puts another commit, tree or blob in place of the subject's. A graft file changes the parents git reads whatever that setting says, so every verb refuses a repository whose graft file (`.git/info/grafts`) is not empty, with exit 2 and nothing written, as `qargi feature finish` does.
+
+## The checks file
+
+One step per line, `NAME COMMAND`, with `#` comment lines and `!ignored PATH` lines. The file is printable ASCII and LF only, at most 65536 bytes, with at least one step and unique step names. A step runs as `bash -e -o pipefail -c COMMAND` (`sh -e -c COMMAND` where there is no bash), with its working directory at the root of a private clone. The shell's `-e` does not apply inside `if`, `&&` and the like, so a check that needs certainty is a script that tests each status itself.
+
+```
+# checks.txt
+!ignored build/
+build make build
+test "$GATE_PINS/run-tests.sh"
+```
+
+- `!ignored PATH` declares a path (a file, or a directory when it ends in `/`) under which a step may leave ignored files. An ignored file anywhere else fails the step (`ignored-outside`), and so does an ignored entry that is neither a regular file nor a symlink (`ignored-special`).
+- `--pin FILE` names a file outside the tree that a step runs as `"$GATE_PINS/NAME"`. A pin is copied, made read-only and hashed. Give `--pin` once for each file.
+- The checks and the pins are copied into a private directory first, and everything (the hash, the parse, the run) uses the copies, so what ran is what was hashed.
+
+## The signing key and the trust set
+
+A record is signed with an ed25519 key with no passphrase, in a regular file with no group or other permission bits (`ssh-keygen -Y sign`, with no agent). qargi reuses the marshal's key, `$QARGI_CONF/credentials/marshal_ed25519`, which `qargi marshal key init` makes. `--key FILE` or `CHECK_RECORD_KEY` names another. `qargi gate key` prints the resolved path, the principal (the comment of the key, `qargi-` and 16 characters of the instance id) and the line to put in the project's signers file, `PRINCIPAL namespaces="check-record/1" ssh-ed25519 KEY`.
+
+The marshal and the gate sign in different ssh namespaces (`qargi-marshal` and `check-record/1`), so a signature of one is never a signature of the other. One key therefore needs one signers line for each namespace, in two places: the marshal's line goes to `$QARGI_STATE/marshal/PROJECT.signers` (`qargi marshal signers add`), which never goes into the repository, and the gate's line goes to `.check-record/allowed_signers`, which is tracked.
+
+The trust set is three tracked files under `.check-record/`, read from a revision the verifier already trusts and never from the subject's own tree: the base commit for `run` and `check`, the target branch head for `merge`.
+
+| File | Lines |
+|---|---|
+| `allowed_signers` | `PRINCIPAL namespaces="check-record/1" ssh-ed25519 KEY` |
+| `sandbox_profiles` | `ID SHA256`: a profile id and the sha256 of its canonical bytes; one id may have several lines, one for each machine layout |
+| `envs` | one env id on each line |
+
+Blank lines and `#` lines are ignored, a repeated line makes a file invalid, and a line for `none` must carry the sha256 of the built-in profile. A change to the trust set is gated by the trust set already in place. The commit that first adds it cannot be gated, since no trusted revision holds one: it lands outside the gate, and CI accepts it only when the owner signed it. Until a trusted revision holds a valid trust set, `run`, `check` and `merge` exit 2 and write nothing. `--trust DIR` (or `CHECK_RECORD_TRUST`) names a directory with the three files instead; a root commit needs it.
+
+A project whose records go to CI lists `default` and its own profiles in `sandbox_profiles` and should not list `none`, since CI never accepts a record written under it.
+
+## Steps and the sandbox
+
+Every step runs in a private clone of the repository (`git clone --shared`), never in the repository or one of its worktrees, with an environment built from an allowlist: `PATH` of the caller, a private empty `HOME` and `TMPDIR`, the `env.set` and `env.pass` entries of the profile, and `GATE_COMMIT`, `GATE_TREE`, `GATE_BASE`, `GATE_FROM`, `GATE_PINS`, `GATE_ENV` and `GATE_STEP`. When the command of a step ends, every process it left behind is killed, and the gate goes on when they are gone and hold no lock, port or open file any more (see below for the profile `none`). After each step the gate checks that no process of the step was left, that the tracked and untracked files and the index are unchanged, that no ignored file lies outside the declared paths and that the clone's own configuration, hooks and refs are unchanged. The first check that fails ends the run and gives the step's reason (`exit`, `left-processes`, `worktree-changed`, `ignored-outside`, `ignored-special`, `repo-changed`, `no-containment` or `error`).
+
+Those checks run git outside the sandbox, with the gate's rights, in a working tree the step could write. For a submodule git status would go into the nested repository at its path and run git there with that repository's configuration, so the gate refuses a tree that holds a gitlink (a submodule entry, mode 160000): `run` and `merge` exit 2 and write nothing.
+
+Under every profile but `none` a step runs in bubblewrap, in new user, mount, pid and network namespaces, and sees this:
+
+- `/` read-only, a new `/proc` and a minimal `/dev`.
+- An empty tmpfs over `$HOME`, `/tmp`, `/var/tmp`, `/dev/shm`, `/run`, `/var/run`, `/run/user` and `$XDG_RUNTIME_DIR` (when set), and over the signing key's directory, the ledger, the profiles directory, qargi's state and configuration, the private directory and the repository's working tree and git directory, wherever each lies. When `--repo` is a linked worktree, the main working tree beside the common git directory is hidden as well. Only the paths a profile lists in `expose` come back, read-only.
+- The repository's object directories, read-only, and the private clone: its working tree writable and its `.git` read-only.
+- The run's private `HOME` and `TMPDIR`, the pins read-only at `$GATE_PINS`, and the profile's `ro` and `overlay` binds.
+
+Before a step starts, a helper inside the sandbox checks the view. It refuses (`no-containment`) when a mount outside the writable parts is read-write, and names every such mount: `PLACE (TYPE) is mounted read-write and is not a writable part of the view`. Bubblewrap below 0.13, or a kernel below 5.12, leaves a host mount read-write when another mount lies over it, for example the automount of `/proc/sys/fs/binfmt_misc`. The helper passes over such a mount only when it lies under a mount that the view itself made (its new `/proc`, or the new tmpfs of a hidden area), one that covers the root of the mount itself or of a mount above it, and the kernel does not lead to it by path. A mount of the host that lies over it does not count, not even one without propagation: the host can unmount it while the step runs, and the mount below would then be in reach. With such a stack of host mounts outside the hidden areas, bubblewrap below 0.13 cannot run a step. If a process of the view holds a file, a working directory or a root under there, the helper refuses with `PLACE (TYPE) is mounted read-write under another mount and a process of the view holds a file under that mount`. It also refuses when it cannot read what it needs for this check: `the mount table of the view cannot be read`, `the mount of an open file cannot be read` or `the open files of the helper cannot be listed`. The member sandbox makes the same check.
+
+The step has no capability (every set is empty, `no_new_privs` is set), runs as the caller's own uid and gid and no other, and cannot call `setgroups`. A caller of uid 0 is refused (exit 2). Nested user namespaces are disabled, so `unshare -r` and a `mount` in a step fail (`mount` with `EPERM`), and a `chown` to another id fails with `EPERM` or `EINVAL` and changes nothing. The network namespace is private, with the loopback interface up and nothing else: a step has no network, and a unix socket (an abstract one included) of the host is out of reach. A profile that asks for the host network is refused. A check that needs downloaded modules or a toolchain reads them from a `ro` or `overlay` bind of a cache that was filled beforehand. The sandbox is tied to the gate's life: when the gate dies, bubblewrap kills every process of it. A process that is still there 30 seconds after it was killed, for example in an uninterruptible sleep on a dead network mount, is not waited for any longer: the step fails with the reason `error`, and the log says `a process that was left behind is still there 30 seconds after SIGKILL`.
+
+Under the profile `none` there is no sandbox. A step runs in a new session, and the leftovers of its session are killed with SIGKILL. The gate waits for them to be gone, for about two seconds. The step then runs with the gate's rights and can read the signing key, so a record written under `none` is for local use only and CI never accepts one.
+
+`bwrap` (the package `bubblewrap`) is installed by `make bootstrap`. What it can do on a host is found by probe, never by its version number: `qargi doctor` and `make doctor` print `ok` or `expected` lines (see [Checking the host](../install-and-upgrade/README.md#checking-the-host)). Where unprivileged user namespaces are restricted (an AppArmor setting, for example) the gate refuses every profile but `none` with exit 2. Where bwrap cannot overlay, it refuses only a profile with an overlay bind, and it does not bind the path read-only or read-write in its place.
+
+## Sandbox profiles
+
+A profile is the canonical JSON (sorted keys, no whitespace, ASCII only) of an object with the fields `schema` (`check-record-sandbox/1`), `id`, `network` (`loopback`), `unshare` (names from `cgroup`, `ipc`, `net`, `pid`, `uts`, which must hold `pid` and `net`), `binds`, `env` and, optionally, `expose`. Its sha256 is the sha256 of those bytes, and the record names it as `runner.sandbox = {id, sha256}`.
+
+- `binds` lists `{"mode": "ro" | "overlay", "path": PATH}`, sorted by path. An overlay's upper layer is a new directory of the run, thrown away at its end, and the host directory is unchanged.
+- `env.set` lists `{"name", "value"}` entries and `env.pass` names variables to pass on from the caller (at most 16). `HOME`, `TMPDIR`, `GATE_LEDGER`, `SSH_AUTH_SOCK`, `XDG_RUNTIME_DIR` and every name that starts with `GATE_`, `GIT_` or `CHECK_RECORD_` is refused, and `PATH` can be set but not passed.
+- `expose` lists at most 16 absolute paths under `/run`, `/var/run`, `/tmp` or `$XDG_RUNTIME_DIR`, sorted by path, that the step sees read-only through the tmpfs over those roots. A path that is a whole root, a protected path and a path that is or contains `$XDG_RUNTIME_DIR` (one inside it is allowed) are refused. The field is part of the canonical bytes and the sha256, and is left out when empty (a file that holds `"expose":[]` is refused as not canonical).
+- A path in `binds` or `expose` must be absolute and exist, and must not be `$HOME` or an ancestor of it, or be, contain or lie inside a protected path.
+
+`none` and `default` are built in: `default` is `{"binds":[],"env":{"pass":[],"set":[]},"id":"default","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}`, sha256 `aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac`, and `none` has sha256 `e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe`. Every other profile is a file `ID.json` in the profiles directory, `--profiles DIR`, else `CHECK_RECORD_PROFILES`, else `$QARGI_CONF/check-record/profiles`. A file `none.json` is refused. `--sandbox ID` selects the profile and defaults to `default`; the gate never falls back to another profile, `none` least of all. The id and sha256 must be listed together in `sandbox_profiles`. Paths are machine-specific, so a project with a toolchain bind lists one line for each machine layout. `tests/conformance/check-record/profile.py write` writes a profile in canonical form and prints its sha256.
+
+## The ledger
+
+The records are files in the ledger, `--ledger DIR`, else `GATE_LEDGER`, else `$QARGI_STATE/check-records`:
+
+```
+LEDGER/check-record-1/
+    append.lock  HEAD
+    <tree>/<base or root>/<checks digest>/<env>/
+        lock
+        0000.pending.json  0000.pending.json.sig  0000.log
+        0001.pass.json     0001.pass.json.sig
+```
+
+- A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. Any error between the pending record and the first step (the log, the clone, its clean check, the view of the sandbox, a defect of the gate itself) writes an `aborted` record, which is no verdict, and the key starts again. An error after the first step has started is a final fail. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`.
+- A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledger_seq` and `ledger_prev`, with `HEAD` naming the last), and the previous record of its tree (`tree_prev`), so a deleted record shows when a later one names it.
+- A run holds an exclusive lock on the key directory, so two runs of one key never run together (`busy`), and the wait for the ledger-wide append lock is bounded at 60 seconds.
+- `check` reads the ledger and verifies every record (canonical form, fields, chains, signature against the trusted signers, the profile and env on their allowlists, the subject and the digest). It writes nothing, not even a lock file.
+- `gc-subjects` removes the subject refs `refs/check-record/subject/RUN` of runs that ended. A run keeps its subject reachable under that ref for as long as it runs, so a prune cannot take the objects; a run that died leaves the ref, and `gc-subjects` removes it once the run has an ending record.
+
+## Record refs
+
+`--remote REMOTE` makes a run fetch `refs/check-record/1/TREE` from the remote before it reads the verdict, so that every record names the latest known record of the tree, and push the records after its last record.
+
+The standing rule, which no verb relaxes: the gate may push signed check records to `refs/check-record/1/TREE` at any time without asking, and only there. It never pushes a branch or a tag, and never forces: each push is a fast-forward of that one ref, retried at most five times on a non-fast-forward rejection. Whatever the push does is reported on standard error and never changes the status line or the exit code. A pull request, a branch or a tag still needs the owner's words.
+
+- The ref points at a commit whose tree holds `<base or root>/<digest>/<env>/<principal>/NNNN.RESULT.json` and its `.sig`, byte for byte as in the ledger. Logs, locks and `HEAD` are never pushed. The push builds the union of the fetched tree and the ledger's records; when a path would get other bytes it pushes nothing and says so.
+- The remote's own branch and tag rules do not cover `refs/check-record/*`, so anyone who can push to the remote can rewrite or delete the ref. A deleted record shows when a later record names it in `tree_prev`; nothing prevents it.
+- A machine that runs without fetching first starts a second root for the tree. CI treats that root as late and refuses every pass that descends from it for good, which is intended: always give `--remote` where the project has one.
+- The ref snapshots of `qargi local verify` and `qargi local clean` leave out the refs under `refs/check-record/`, as they leave out `refs/qargi/`, and the marshal reads only its own refs under `refs/qargi/r2/`, so what a gate writes into a repository never changes what they see. A ref under `refs/check-record-x/` is still compared.
+
+## Gate merge
+
+`qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE -- MERGER...` lands a merge only when the exact merge tree has a pass:
+
+1. It builds the merge commit M of `--into` and `--from` (parents exactly the two heads) in a temporary worktree with hooks off, and keeps it under `refs/check-record/preview/M` until the verb exits. A conflict, or a source already merged, is `refused` and records nothing.
+2. It refuses the merge when its tree, base and env have a fail under any checks digest (`fail`), else an invalid (`invalid`) or a running (`busy`) key. Nothing is run or recorded.
+3. It runs M as `run` does, with its own key.
+4. It resolves both branches again and verifies the verdict again. A branch that moved, or a verdict other than `pass`, is `refused`.
+5. It runs the merger command after `--`, outside the sandbox, with the caller's environment minus every `GIT_*` and `CHECK_RECORD_*` variable. Every `{expect-tree}` argument is replaced by the tree of M and every `{expect-base}` by the target's head. The merger must build its own merge, refuse with a non-zero exit before any ref moves when its tree differs, and move the target with a compare-and-swap. `qargi feature merge` and `qargi feature finish` with `--expect-tree TREE` are such mergers.
+6. It confirms that the target is a commit with the expected tree and parents. `merged` is exit 0; a target that holds something else is `mismatch`, exit 1, and the branch holds an ungated tree.
+
+## Verdicts and exit codes
+
+| Verb | Who | Does |
+|---|---|---|
+| `qargi gate run` | the lead | runs the checks on one commit and records the result, unless the key already has a verdict |
+| `qargi gate check` | anyone, a member included | prints the verdict of a key; writes nothing |
+| `qargi gate merge` | the lead | gates a merge and lands it |
+| `qargi gate gc-subjects` | the lead | removes the subject refs of ended runs |
+| `qargi gate key` | the lead | prints the signing key's path, principal and signers line |
+
+`run`, `merge`, `gc-subjects` and `key` sign with, or touch the records of, the lead's key, so a member's guard refuses them (`member-lead-verb`).
+
+The verdict of a key is the first row that holds: `fail` (a valid fail record, whatever else the directory holds), `invalid` (a record that is not valid, or a name that is not one), `busy` (an unfinished pending record whose lock is held), `fail` (an unfinished pending record whose lock is free: a dead run), `pass` (the last record is a valid pass), `none` (no record, or the last is `aborted`). `invalid` is no verdict: a person inspects the ledger.
+
+On exit 0 or 1 the last line of standard output is `check-record/1 WORD tree=TREE base=BASE|root digest=DIGEST env=ENV`, with a word of `pass`, `fail`, `busy`, `none`, `invalid`, `refused`, `error`, `merged` or `mismatch`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | `pass` (`run`, `check`) or `merged` (`merge`) |
+| 1 | any other word |
+| 2 | no key could be formed, or the call or its configuration is wrong: nothing is written and no status line is printed |
+| 128 plus the signal | the gate was stopped by SIGTERM, SIGINT or SIGHUP; no status line |
+
+## Running a second implementation
+
+The conformance suite is `tests/conformance/check-record`: one fixture for each rule, in groups C to Z, run against any program that provides the verbs and the command line of the specification. It needs bash, git, `ssh-keygen`, python3, `timeout` and `setsid`, and the user, mount, pid and network namespaces for the sandboxed groups. Run it as a normal user: a caller of uid 0 is refused by every sandboxed run, so as root only fixture T24 means anything.
+
+```sh
+GATE_IMPL='sh /abs/path/gate.sh' bash tests/conformance/check-record/run.sh -j 4
+```
+
+- `GATE_IMPL` is the command prefix, and its path must be absolute: the suite runs each fixture in a directory of its own, so a relative path finds nothing. Each fixture calls `$GATE_IMPL VERB ...` with the options of the specification and nothing else, and the suite removes `GATE_SECOND_IMPL` from the environment of every call.
+- `--group C,D` and `--only C05` select fixtures, `--list` prints their ids and needs no implementation, and `--selftest` checks the harness itself (the repositories, the digest, the profile hashes, the hooks).
+- `GATE_NO_OVERLAY_ENV=NAME=VALUE` names the implementation's switch that makes its overlay probe fail (qargi's is `QARGI_GATE_TEST_NO_OVERLAY=1`), and `CR_PASS_ENV=GATE_NO_OVERLAY_ENV` passes it on to the fixtures. Fixture Z29 needs it; without it Z29 is skipped and the skip counts.
+- Fixture Z06 needs a directory that the sandbox does not hide, and takes the suite's own directory when the scratch directory lies under `/tmp`, `/var/tmp` or `/dev/shm` (or the fixture's home). Keep the checkout of the suite out of those directories: from there Z06 is skipped, and the skip counts.
+- Every record an implementation writes is also read by the independent verifier `tests/conformance/check-record/verify-record.py`, and the ledger is audited.
+- The last line is `result: conformant`, `result: conformant without sandbox` or `result: not conformant (N)`, and only the last exits 1. A fixture that needs a missing capability (namespaces, overlay) is skipped, not failed, with the probe's reason, and any skip in a sandboxed fixture gives `conformant without sandbox`, which does not qualify an implementation to write records that CI accepts. C02 (needs a user that is not root) and T24 (needs root) exclude each other, so a skip of one of them never counts.
+
+Inside qargi's own suite, `bash tests/test_check_record_conformance.sh qargi GROUP` runs one group against `bin/qargi gate` (one step of `tests/suite.txt` for each group) and fails when bwrap passes its probe on the machine but a sandbox fixture was skipped. A second implementation is run through the same wrapper, which prints a skip and passes when the variable is not set:
+
+```sh
+GATE_SECOND_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_conformance.sh second'
+```
+
+## Stated limits
+
+- A step runs as the same user as the gate. Under a sandbox profile the key, the ledger, qargi's state, the repository (but its objects), `$HOME` and the caller's environment are out of its reach, and it holds no capability. What remains is an escape through a fault of the kernel or of bubblewrap, and whatever a profile binds or exposes.
+- A step keeps the caller's supplementary groups, which an unprivileged user namespace cannot drop. A path that is left visible in the view and that a group grants access to, a file or a socket, stays reachable. A read-only bind does not stop `connect()` to an exposed socket, so `expose` is the only way to reach a socket under `/run`, `/var/run`, `/tmp` or `$XDG_RUNTIME_DIR`, and a profile that exposes one gives it to every step.
+- There is no step timeout: a hanging step hangs the run, and killing the gate leaves an interrupted fail.
+- A pass under one allowlisted profile counts for every profile, and a record under `none` takes the key. Checks should depend only on the tree, the base, the pins and the environment.
+- The cpu part of `verify.environment` runs in a systemd scope, which cannot run inside the sandbox.
+- A machine fault that stops the sandbox from being set up after the availability check passed is a final fail with the reason `no-containment`, and the lead needs a new commit.
+- The private clone runs no filter driver, so a tree whose files need a smudge filter is checked as stored.
+- A tree with a submodule cannot be gated.

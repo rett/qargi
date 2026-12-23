@@ -1,0 +1,119 @@
+{
+  "registry": 2,
+  "kind": "qargi-lead-state",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.24",
+  "stream": "stdout",
+  "verbs": ["lead state export --out DIR --json", "lead state import DIR --json"],
+  "about": "The manifest of a bundle of the lead's state, `format` qargi.lead-state/1: `qargi lead state export --out DIR` writes it as DIR/manifest.json, last, and prints it with --json; `qargi lead state import DIR` verifies it before it writes anything and, without --plan, prints its plan and a plan token (with --json not this document but the plan object every gated verb prints with --json, lib/jsonplan.py: verb, plan, token, apply, exit); with --plan TOKEN --approved WORDS it keeps a copy as the record of the import in $QARGI_STATE/lead-state/ with each completed step marked in `steps` and the object `import` added, and prints that record with --json. `files` lists every file of the bundle but the manifest itself, sorted by path: its path in the bundle, sha256 and length, its class (the step of an import that writes it), where it goes, as `root` (QARGI_HOME, REPO or WORK) and `rel` below that root, and for a file of the pack library its `mode`, so that the bundle names no absolute path, host name or OS user and resolves inside any sandbox that sets the three roots (a rel below config/ and state/ resolves through QARGI_CONF and QARGI_STATE as every verb resolves them; the handoff note has no root and stays in the bundle). An import writes only the places of a closed list per class and refuses a path that leaves its root, a link, a file the manifest does not list and a file whose length or sha256 differs. `refs` are the refs of repo.bundle and the local refs the remote already holds the commits of (`bundled` false: the import makes them from commits the repository has); `remote` names the remote the bundle's prerequisites were checked against and lists them. `placeholders` names the strings of the answers (and of the marshal switch) in which the export put ${QARGI_HOME}, ${REPO} or ${WORK}: an import expands those and no other. `audit` is the sha256 and length of the audit log, which is never copied; `not_copied` says what a bundle never holds (the instance id, keys and tokens, plans, grants, the audit log, the handoff stamp, the env state, the runs) and `left_out` what this export did not copy and why. `steps` are the steps of an import in their order, each with the rule it applies to what is already there and the number of its entries; none is done in an export.",
+  "writes": {
+    "lead state export --out DIR --json": [
+      {"target": "qargi-setup", "when": "the setup of lib/lib.sh, and the packs library that the render check of the handoff note makes when it is missing"},
+      {"target": "lead-state-bundle", "when": "the bundle, into DIR when it is new or empty and outside every repository and the qargi directories; nothing when the export is refused or fails"}
+    ],
+    "lead state import DIR --json": [
+      {"target": "audit-log", "when": "with --plan TOKEN --approved WORDS, once the plan made again under the locks is the one the token names: the line lead-state-import with the bundle's digest and the owner's words, before the first write of the import"},
+      {"target": "qargi-setup", "when": "the setup of lib/lib.sh"},
+      {"target": "lead-state-import", "when": "with --plan TOKEN --approved WORDS, after the manifest, the root commit, every file, every target and every ref are verified: the record of the import, then for each step not done yet what it writes; without --plan nothing"}
+    ]
+  },
+  "forms": {"ignore": ["--project", "--repo"], "precedence": ["--out"]},
+  "history": [{"schema": 1, "since": "0.3.24", "change": "first draft"}],
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "format", "project", "root_commit", "source", "tool_version", "created", "roots", "files", "refs", "audit", "not_copied", "left_out", "steps"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-lead-state"},
+      "format": {"const": "qargi.lead-state/1", "description": "The format of the bundle, the name the design gives it."},
+      "project": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$", "description": "The project whose lead's state the bundle holds."},
+      "root_commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "A commit without parents of the project's repository (the first in sort order of its first long-lived branch, else of HEAD): an import refuses a repository that does not hold it as a commit without parents."},
+      "source": {"$ref": "#/$defs/source"},
+      "tool_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "The version of the qargi that exported the bundle."},
+      "created": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "When the export was made (UTC)."},
+      "roots": {"type": "array", "items": {"enum": ["QARGI_HOME", "REPO", "WORK"]}, "x-ordered": true, "description": "The three named roots every path is relative to, in this order."},
+      "files": {"type": "array", "items": {"$ref": "#/$defs/file"}, "x-ordered": true, "description": "One entry for each file of the bundle but manifest.json, sorted by path."},
+      "refs": {"type": "array", "items": {"$ref": "#/$defs/ref"}, "x-ordered": true, "description": "The local branches (and pending release refs) that the project's remote does not hold by the same name at the same commit."},
+      "remote": {"type": ["object", "null"], "required": ["name", "verified", "prerequisites"], "properties": {"name": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "The project's remote in the exported repository (the one whose URL is the answer repo.url, else origin); null when there is none."}, "verified": {"type": "boolean", "description": "True when the remote was asked (git ls-remote) and the bundle takes for granted only the tips it advertised; false when it could not be asked and its remote-tracking refs stood in (left_out says so)."}, "prerequisites": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}, "x-ordered": true, "description": "The commits repo.bundle needs and does not hold (the prerequisites of its header), sorted: an import checks that the repository has each before it fetches."}}, "description": "The remote the bundle's prerequisites were checked against."},
+      "placeholders": {"type": "array", "items": {"$ref": "#/$defs/placeholder"}, "x-ordered": true, "description": "The strings of the answers and of the marshal switch in which the export put a placeholder for a root: an import expands those, and a placeholder written anywhere else stays as it is."},
+      "audit": {"type": ["object", "null"], "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "bytes": {"type": "integer"}}, "required": ["sha256", "bytes"], "description": "The sha256 and length of the audit log, which stays with the instance; null when there is none."},
+      "not_copied": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "What a bundle never holds, and why: the same list in every bundle."},
+      "left_out": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "What this export found and did not copy (a symbolic link, a file too large, a memory tier outside QARGI_HOME/memory, the seat marker, the push grant, an answer whose key names a secret, the state a bundle does not carry), and why; and that the records keep the paths, host and user names of the seat that made them."},
+      "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}, "x-ordered": true, "description": "The steps of an import, in the order it runs them: repo, answers, library, marshal, records, release, checks, memory, handoff. In an export none is done; in the record of an import a step is done once it completed, and is never run again."},
+      "import": {"$ref": "#/$defs/import"}
+    },
+    "$defs": {
+      "source": {
+        "type": "object",
+        "required": ["instance", "lead"],
+        "properties": {
+          "instance": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "The instance id of the state the bundle was exported from (a fact: the file of the id is never copied); null when that state has none."},
+          "lead": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "The lead id of the export (QARGI_LEAD, else the instance id); null when there is neither."}
+        }
+      },
+      "file": {
+        "type": "object",
+        "required": ["path", "sha256", "bytes", "class", "root", "rel"],
+        "properties": {
+          "path": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.?(/|$))[^/\\x00-\\x1f\\\\]+(/[^/\\x00-\\x1f\\\\]+)*$", "description": "The path of the file in the bundle: config/ (answers and libraries), records/ (the state below state/), memory/, handoff.json, handoff.md or repo.bundle."},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "bytes": {"type": "integer"},
+          "class": {"enum": ["repo", "answers", "library", "marshal", "records", "release", "checks", "memory", "handoff"], "description": "The step of an import that writes the file."},
+          "root": {"type": ["string", "null"], "enum": ["QARGI_HOME", "REPO", "WORK", null], "description": "The root the file goes below; null for the handoff note, which stays in the bundle."},
+          "rel": {"type": ["string", "null"], "pattern": "^(?!/)(?!(.*/)?\\.\\.?(/|$))([^/\\x00-\\x1f\\\\]+(/[^/\\x00-\\x1f\\\\]+)*)?$", "description": "The path below the root; empty for repo.bundle, whose root is the repository; null for the handoff note."},
+          "mode": {"enum": ["0600", "0700"], "description": "A file of the pack library only: 0700 when its owner may execute it (an executable of a pack), else 0600; an import writes the file with that mode."}
+        }
+      },
+      "placeholder": {
+        "type": "object",
+        "required": ["path", "pointer"],
+        "properties": {
+          "path": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.?(/|$))[^/\\x00-\\x1f\\\\]+(/[^/\\x00-\\x1f\\\\]+)*$", "description": "The path in the bundle of the answers or switch file."},
+          "pointer": {"type": "string", "pattern": "^(/([^/~]|~[01])*)+$", "description": "The JSON pointer (RFC 6901) of the string in that file."}
+        }
+      },
+      "ref": {
+        "type": "object",
+        "required": ["ref", "sha", "bundled"],
+        "properties": {
+          "ref": {"type": "string", "pattern": "^refs/(heads|qargi/pending)/[^\\x00-\\x20~^:?*\\[\\\\]+$", "description": "The full name of the ref."},
+          "sha": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+          "bundled": {"type": "boolean", "description": "True when repo.bundle carries the ref; false when the remote-tracking refs hold its commit, so the bundle needs none."}
+        }
+      },
+      "item": {
+        "type": "object",
+        "required": ["what", "why"],
+        "properties": {
+          "what": {"type": "string", "x-text": true},
+          "why": {"type": "string", "x-text": true}
+        }
+      },
+      "step": {
+        "type": "object",
+        "required": ["name", "rule", "files", "done", "at"],
+        "properties": {
+          "name": {"enum": ["repo", "answers", "library", "marshal", "records", "release", "checks", "memory", "handoff"]},
+          "rule": {"enum": ["fast-forward", "merge", "withhold", "create", "archive", "extend", "report"], "description": "What the step does with what is already there. fast-forward (repo): a ref is created, left when it is at the commit, moved forward when it is an ancestor and no work tree has it checked out, and never to a commit unrelated to the remote-tracking branch of its name; anything else is refused. merge (answers, library): this seat's answers win and the bundle adds what they lack, the gated and owner answers and the seat marker keep this seat's value; links are added to this seat's; approvals, seals and acceptances are withheld unless this seat holds the same; another file is written where none is and kept where this seat's differs. withhold (marshal): the signers, the switch and the accepted marks are written only where this seat holds the same file. create (records, memory): a file is written where none is, an identical one is left, a different one is kept and named in the record. archive (release): the records are written below the import's own archive, where no release verb reads them. extend (checks): as create, and the lines of an append-only log that this seat lacks are appended under its lock. report (handoff): nothing is written; the step prints what the new session believes."},
+          "files": {"type": "integer", "description": "The number of entries of the step: refs for repo, files for the others."},
+          "done": {"type": "boolean"},
+          "at": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "When the step completed; null while it is not done."}
+        }
+      },
+      "import": {
+        "type": "object",
+        "required": ["bundle", "started", "finished"],
+        "properties": {
+          "bundle": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The sha256 of the bundle's manifest.json: the record belongs to that bundle alone."},
+          "started": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+          "finished": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "When the last step completed; null while one is left."},
+          "plans": {"type": "array", "items": {"type": "object", "required": ["token", "at"], "properties": {"token": {"type": "string", "pattern": "^[0-9a-f]{12}$"}, "at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"}}}, "x-ordered": true, "description": "The plan token of each run that applied a plan, and when: an interrupted import is planned and approved again."},
+          "kept": {"type": "array", "items": {"type": "string", "x-text": true}, "x-ordered": true, "description": "The targets where this seat's file differed and was kept: the bundle's was not written."},
+          "withheld": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "What the import did not take because only the owner gives it on this seat (the signers, the switch, the accepted marks), and why."},
+          "left_out": {"type": "array", "items": {"$ref": "#/$defs/item"}, "x-ordered": true, "description": "The files of the bundle the import did not write because no place of this seat takes them (a note of a memory tier this seat's answers do not place), and why."}
+        }
+      }
+    }
+  }
+}

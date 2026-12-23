@@ -88,6 +88,7 @@ except locale.Error:
 SECRET_SKILL = (rb"sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY")
 SECRET_TOOL = (rb"sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|Bearer [A-Za-z0-9._-]{20,}")
 SCRIPT_SUFFIX = (b".sh", b".py", b".js", b".rb")
+SKILL_ENTRY = "SKILL.md"            # the file of a skill, as the runtimes name it (resources.skills.entry of lib/providers/*.json)
 SIMPLE = r"[A-Za-z0-9._-]*"
 POLICY_WORDS = ("always_allow", "always_ask", "auto")
 UNATTENDED = ("always_allow", "auto")                             # the policies under which a tool runs with nobody asked
@@ -374,6 +375,33 @@ def walk(root):
                 rec[2] = len(kids)
                 stack.append((iter(kids), rel + b"/"))
     return res
+
+
+def nested_skill_md(rels):
+    """The one rule of a skill pack's SKILL.md files: of the paths RELS (relative to the pack's top folder, `/` between parts, text or bytes;
+    the directories left out), those whose last part is SKILL.md in any letter case, other than the top folder's own SKILL.md, sorted by
+    their bytes. A client lists a SKILL.md below a skill's top folder as a skill of its own, and a case-insensitive file system or client
+    opens skill.md for SKILL.md, so each of these would show a member a skill that no qargi list names. Import, seal, the review (and with
+    it check), the render and the member snapshot all ask this function, so they cannot differ."""
+    want = SKILL_ENTRY.casefold()
+    found = []
+    for r in rels:
+        s = to_s(r) if isinstance(r, bytes) else r
+        if s != SKILL_ENTRY and s.rsplit("/", 1)[-1].casefold() == want:
+            found.append(s)
+    return sorted(found, key=lambda s: s.encode("utf-8", "surrogateescape"))
+
+
+def nested_skill_md_at(root):
+    """nested_skill_md of every entry under the directory ROOT that is not a directory (walk: nothing followed)."""
+    return nested_skill_md(r for r, st, _ in walk(to_b(root)) if not stat.S_ISDIR(st.st_mode))
+
+
+def nested_skill_text(found):
+    """The paths nested_skill_md found as one comma-separated line: each escaped (esc), a comma in it written %2C, without a control
+    character, at most 200 characters, as the path-list field of the refusal skill-md-nested takes it and as the render and the member
+    snapshot print it."""
+    return ",".join(re.sub(r"[\x00-\x1f\x7f]", "?", esc(s).replace(",", "%2C"))[:200] for s in found)
 
 
 def kind_char(mode):
@@ -685,6 +713,10 @@ def skill_review(p, c, name=None):
         o.append("FAIL: .pack.json is qargi's own record and only the top level of a library pack holds it; remove or rename these:\n")
         o.append(nested + "\n")
         rc = 1
+    for r in nested_skill_md_at(p):
+        o.append("FAIL: [skill-md-nested] %s: a skill pack holds one SKILL.md, at its top folder; a client would list this one as a skill that "
+                 "no qargi list names: remove or rename it\n" % esc(r))
+        rc = 1
     o.append("files: %d, %d bytes\n" % (n, size))
     if not (n <= 100 and size <= 2000000):
         o.append("FAIL: more than 100 files or 2 MB\n")
@@ -990,7 +1022,8 @@ def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
     """(text, status): the canonical review of the pack at P, one for every path that takes a pack in or delivers it. It holds every line the
     review of lib/packs.sh printed (the declaration, the front matter, the text policy, nested records, the file count and size, the file list,
     scripts, URLs and network commands mentioned, secrets; for a tool the document's findings, write_ok, the tools and their policies, the vault id
-    form, secrets) and adds the strict reader's findings, script hashes and line counts, the executable files, and for a tool the endpoint, the
+    form, secrets) and adds the strict reader's findings, [skill-md-nested] for each SKILL.md below a skill's top folder (nested_skill_md),
+    script hashes and line counts, the executable files, and for a tool the endpoint, the
     vault bindings, whether a listing is recorded and [tool-unlisted-unattended]. C is the declaration (default: the record's), TL the tool_list
     (default: the record's), NAME the pack's name (default: the base name of P; an import stages a pack under another name), ORIGIN the origin type
     (default: the record's)."""

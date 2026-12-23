@@ -10,14 +10,22 @@ list (never a shell), with a timeout, in a scratch directory of mode 0700. The p
                                no form for raises ValueError
   signed_payload(project, feature, kind, rev, parent, lead, record) -> bytes  the bytes that are signed; a reader rebuilds them
                                from the commit and the record every time, nothing of them is stored
-  sign(payload, keyfile, ns)   armored signature text (SignError when it cannot sign)
-  verify(payload, armored, signers_file, principal, ns) -> (ok, why)  never raises
+  sign(payload, keyfile, ns)   armored signature text (SignError when it cannot sign; a key file that is no OpenSSH ssh-ed25519 private key, a
+                               security key (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256) above all, is refused before the key tool is started)
+  verify(payload, armored, signers_file, principal, ns) -> (ok, why)  never raises; a signature that is not ssh-ed25519 (a security key's,
+                               whatever the signers file lists and OpenSSH says) is never good: an automated signer cannot be asked for a touch
+  signature_kind(armor) / private_key_type(file bytes)   what a signature or a private key file names, read from its own bytes
+  max_payload(ns)              the largest payload of a namespace: MAX_MESSAGE, and 1 MiB for check-record/1 (CHECK_RECORD_NS, whose
+                               records are files of up to 1 MiB); the signature namespace binds a signature to its record type, so a
+                               marshal signature is no check record's signature, and the reverse
   armor_from_message(message)  the one signature block of a commit message -> (armor, why)
   keygen(keyfile, principal)   a new ed25519 key (0600, never overwrites) -> the allowed signers line; the principal is given (marshal.sh
                                passes qargi- and the first 16 characters of the instance id, lib/instance_id.py)
   old_default_principal()      the principal 0.3.10 gave a key made without one: the sanitized OS user and short host name joined by @; a key
                                that has it is refused (marshal-key-old), never written with
-  signers_add(file, line) / signers_remove(file, principal) / signers_list(file)   atomic edits of the allowed signers file
+  signers_add(file, line, ns) / signers_remove(file, principal, ns) / signers_list(file, ns)   atomic edits of the allowed signers
+                               file; only the lines of namespace `ns` (default qargi-marshal) are ours, every other line is kept as written
+  signer_re(ns)                the pattern of one allowed signers line of `ns` (SignError for a malformed namespace)
   record_ident(record, parent) -> (rev, record_sha256, parent) or None   what a signature covers of a record: two commits with the same
                                identity carry the same signed record, whatever their own oids (committer dates, formatting) are
   hw_load(file) / hw_record(file, name, rev, oid) / hw_check(marks, name, rev, oid, is_ancestor, same) / hw_drop(file, name)
@@ -28,28 +36,33 @@ for one call of it (default 10).
 
 Command line (the shell and the tests; python3 -I, standard library only):
   keygen --key F --principal P                           create the key, print the signers line
-  sign --key F [--ns NS]                                 payload on stdin, armored signature on stdout
+  sign --key F [--ns NS]                                 payload on stdin (at most max_payload(NS) bytes), armored signature on stdout
   verify --signers F --principal P --sig FILE [--ns NS]  payload on stdin; exit 0 ok, 1 not verified (why on stderr)
-  signers add --file F --line L | remove --file F --principal P | list --file F
+  signers add --file F --line L | remove --file F --principal P | list --file F   each with [--ns NS] (default qargi-marshal)
   payload --project P --feature F --kind features|done --rev N [--parent OID] [--lead ID] --record FILE   the bytes to sign
 Exit status 2: the call itself is wrong (message on stderr)."""
-import argparse, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
+import argparse, base64, binascii, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'
+CHECK_RECORD_NS = 'check-record/1'   # the signature namespace of a check record (spec check-record/1, section 10)
 PAYLOAD_NS = 'qargi-marshal-r2'   # the `ns` the payload names (the ssh signature namespace stays NS, so the signers files keep their lines): records of refs/qargi/r2/ are signed over it, and a signature of one is no signature of the same record on a ref of the namespace before
 PAYLOAD_V = 1
 KINDS = ('features', 'done')
 MAX_ARMOR = 2048          # the signature block
-MAX_MESSAGE = 8192        # a commit message with a signature in it; also the largest payload
+MAX_MESSAGE = 8192        # a commit message with a signature in it; also the largest payload of a namespace not in MAX_PAYLOAD
+MAX_PAYLOAD = {NS: MAX_MESSAGE, CHECK_RECORD_NS: 1024 * 1024}   # a check record is a file of at most 1 MiB, signed whole
 MAX_FILE = 1024 * 1024    # a signers file or a high-water mark file
 PRINCIPAL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}')
-NS_RE = re.compile(r'[a-z0-9][a-z0-9.-]{0,63}')
+NS_MAX = 64
+# Segments joined by '/' (no empty segment, no leading or trailing '/'), at most NS_MAX characters in all. Nothing the allowed signers
+# format reads as a pattern or a separator ('*', '?', '!', ',', '"') and no white space.
+NS_RE = re.compile(r'(?=[a-z0-9./-]{1,%d}\Z)[a-z0-9][a-z0-9.-]{0,%d}(?:/[a-z0-9][a-z0-9.-]{0,%d})*' % (NS_MAX, NS_MAX - 1, NS_MAX - 1))
 OID_RE = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')
 NAME_RE = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*')
 B64_RE = re.compile(r'[A-Za-z0-9+/]+={0,2}')
 BEGIN = '-----BEGIN SSH SIGNATURE-----'
 END = '-----END SSH SIGNATURE-----'
-SIGNER_RE = re.compile(r'(?P<p>%s) namespaces="%s" (?P<t>ssh-ed25519) (?P<k>[A-Za-z0-9+/]+={0,2})(?: [^\x00-\x1f\x7f]*)?' % (PRINCIPAL_RE.pattern, NS))
+_SIGNER_RES = {}
 
 
 class SignError(Exception):
@@ -58,6 +71,28 @@ class SignError(Exception):
 
 def principal_ok(p):
     return isinstance(p, str) and PRINCIPAL_RE.fullmatch(p) is not None
+
+
+def _ns_ok(ns):
+    return isinstance(ns, str) and NS_RE.fullmatch(ns) is not None
+
+
+def max_payload(ns):
+    """The largest payload signed or verified under `ns`: its MAX_PAYLOAD entry, else MAX_MESSAGE (also for what is not a namespace,
+    which sign and verify then refuse)."""
+    return MAX_PAYLOAD.get(ns, MAX_MESSAGE) if isinstance(ns, str) else MAX_MESSAGE
+
+
+def signer_re(ns=NS):
+    """The pattern of one allowed signers line of namespace `ns`: `PRINCIPAL namespaces="NS" ssh-ed25519 KEY [COMMENT]`. A
+    malformed namespace raises SignError: it never becomes part of a pattern."""
+    if not _ns_ok(ns):
+        raise SignError('%r is not a namespace' % (ns,))
+    r = _SIGNER_RES.get(ns)
+    if r is None:
+        r = _SIGNER_RES[ns] = re.compile(r'(?P<p>%s) namespaces="%s" (?P<t>ssh-ed25519) (?P<k>[A-Za-z0-9+/]+={0,2})(?: [^\x00-\x1f\x7f]*)?'
+                                         % (PRINCIPAL_RE.pattern, re.escape(ns)))
+    return r
 
 
 def timeout_secs():
@@ -153,6 +188,72 @@ def parse_armor(armored):
     if not all(B64_RE.fullmatch(ln) for ln in lines[1:-1]):
         return '', 'the signature body is not base64'
     return '\n'.join(lines) + '\n', ''
+
+
+ED25519 = 'ssh-ed25519'
+
+
+def _wire_strings(blob, count):
+    """The first `count` SSH strings of `blob` (uint32 length, bytes) -> (list, rest), or None when it is short."""
+    out, o = [], 0
+    for _ in range(count):
+        if o + 4 > len(blob):
+            return None
+        n = int.from_bytes(blob[o:o + 4], 'big')
+        if o + 4 + n > len(blob):
+            return None
+        out.append(blob[o + 4:o + 4 + n])
+        o += 4 + n
+    return out, blob[o:]
+
+
+def _is_ed25519_blob(blob):
+    """Is `blob` exactly one ssh-ed25519 public key: string(type), string(32-byte key), nothing after?"""
+    p = _wire_strings(blob, 2)
+    return bool(p) and p[0][0] == ED25519.encode() and len(p[0][1]) == 32 and p[1] == b''
+
+
+def signature_kind(arm):
+    """(key type, algorithm) a signature block (as parse_armor returns it) names, or None when it is not a well-formed SSHSIG. A
+    security-key signature names sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com; nothing here accepts either."""
+    try:
+        blob = base64.b64decode(''.join(arm.strip().split('\n')[1:-1]), validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if blob[:6] != b'SSHSIG' or len(blob) < 10 or int.from_bytes(blob[6:10], 'big') != 1:
+        return None
+    p = _wire_strings(blob[10:], 5)
+    if not p:
+        return None
+    key, _ns, _reserved, _hash, sig = p[0]
+    k, s = _wire_strings(key, 1), _wire_strings(sig, 1)
+    if not k or not s:
+        return None
+    ktype, alg = k[0][0].decode('ascii', 'replace'), s[0][0].decode('ascii', 'replace')
+    if ktype == ED25519 and not _is_ed25519_blob(key):
+        return None
+    return ktype, alg
+
+
+def private_key_type(data):
+    """The key type an OpenSSH private key file (`data`, bytes) names in its public part, or None when it is not one. The public part
+    is plain text even when the private part is encrypted, so a key of a security key (a stub that asks a device) is told apart."""
+    lines = data.decode('ascii', 'replace').strip().split('\n')
+    if len(lines) < 3 or lines[0] != '-----BEGIN OPENSSH PRIVATE KEY-----' or lines[-1] != '-----END OPENSSH PRIVATE KEY-----':
+        return None
+    try:
+        blob = base64.b64decode(''.join(lines[1:-1]), validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    magic = b'openssh-key-v1\0'
+    if not blob.startswith(magic):
+        return None
+    head = _wire_strings(blob[len(magic):], 3)       # cipher name, kdf name, kdf options
+    if not head or len(head[1]) < 4 or int.from_bytes(head[1][:4], 'big') != 1:
+        return None
+    pub = _wire_strings(head[1][4:], 1)              # the one public key
+    k = _wire_strings(pub[0][0], 1) if pub else None
+    return k[0][0].decode('ascii', 'replace') if k else None
 
 
 def armor_from_message(message):
@@ -293,15 +394,12 @@ def _atomic_write(path, data):
         pass
 
 
-def _ns_ok(ns):
-    return isinstance(ns, str) and NS_RE.fullmatch(ns) is not None
-
-
 def sign(payload, keyfile, ns=NS):
-    """Sign `payload` (bytes) with the private key in `keyfile` -> the armored signature text. The key must be a regular file,
-    not a symlink, with no group or other access; the tool is given its path, never its contents."""
-    if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > MAX_MESSAGE:
-        raise SignError('nothing to sign, or more than %d bytes' % MAX_MESSAGE)
+    """Sign `payload` (bytes, at most max_payload(ns)) with the private key in `keyfile` -> the armored signature text. The key must
+    be a regular file, not a symlink, with no group or other access; the tool is given its path, never its contents."""
+    cap = max_payload(ns)
+    if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > cap:
+        raise SignError('nothing to sign, or more than %d bytes' % cap)
     if not _ns_ok(ns):
         raise SignError('%r is not a namespace' % (ns,))
     keyfile = os.path.abspath(keyfile)
@@ -313,12 +411,19 @@ def sign(payload, keyfile, ns=NS):
         raise SignError('the key %s is not a regular file (a symlink is refused)' % keyfile)
     if st.st_mode & 0o077:
         raise SignError('the key %s is accessible to others (mode %o): chmod 600' % (keyfile, stat.S_IMODE(st.st_mode)))
+    ktype = private_key_type(_read_regular(keyfile, 16384))
+    if ktype != ED25519:
+        raise SignError('the key %s is %s: only an ssh-ed25519 software key signs here (a security key never does)'
+                        % (keyfile, 'not an OpenSSH private key' if ktype is None else 'of type %s' % ktype))
     rc, out, err, to = _run(['-Y', 'sign', '-f', keyfile, '-n', ns], bytes(payload))
     if rc != 0:
         raise SignError('signing failed: ' + _why(rc, err, to))
     arm, why = parse_armor(out)
     if not arm:
         raise SignError('the key tool returned no usable signature: ' + why)
+    kind = signature_kind(arm)
+    if kind != (ED25519, ED25519):
+        raise SignError('the key tool returned a signature that is not ssh-ed25519')
     return arm
 
 
@@ -338,11 +443,16 @@ def _verify(payload, armored, signers_file, principal, ns):
         return False, 'the signer %r is not a valid id' % (principal if isinstance(principal, str) and len(principal) < 40 else '...')
     if not _ns_ok(ns):
         return False, '%r is not a namespace' % (ns,)
-    if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > MAX_MESSAGE:
-        return False, 'the signed payload is empty or over %d bytes' % MAX_MESSAGE
+    cap = max_payload(ns)
+    if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > cap:
+        return False, 'the signed payload is empty or over %d bytes' % cap
     arm, why = parse_armor(armored)
     if not arm:
         return False, why
+    kind = signature_kind(arm)
+    if kind != (ED25519, ED25519):
+        return False, ('the signature is not an ssh-ed25519 one%s: only a software key signs automated records, never a security key'
+                       % ('' if kind is None else ' (%s)' % kind[0]))
     signers = _read_regular(signers_file)  # a copy is verified against: the file cannot change between the two calls
     d = tempfile.mkdtemp(prefix='marshal-sign.')
     try:
@@ -420,40 +530,44 @@ def _signer_lines(path):
     return data.decode('utf-8', 'replace').splitlines()
 
 
-def _principal_of(line):
-    m = SIGNER_RE.fullmatch(line)
+def _principal_of(line, ns=NS):
+    m = signer_re(ns).fullmatch(line)
     return m.group('p') if m else None
 
 
-def signers_list(path):
-    """[(principal, keytype, key)] of the lines in the file that are in our format; other lines are left out."""
+def signers_list(path, ns=NS):
+    """[(principal, keytype, key)] of the lines in the file that are in our format for namespace `ns`; other lines are left out."""
+    rx = signer_re(ns)
     out = []
     for ln in _signer_lines(path):
-        m = SIGNER_RE.fullmatch(ln)
+        m = rx.fullmatch(ln)
         if m:
             out.append((m.group('p'), m.group('t'), m.group('k')))
     return out
 
 
-def signers_add(path, line):
-    """Add one signers line (`PRINCIPAL namespaces="qargi-marshal" ssh-ed25519 KEY`). A principal that is already listed is an
-    error: remove it first (a key is replaced, never silently). Atomic."""
-    if not isinstance(line, str) or not SIGNER_RE.fullmatch(line.strip()):
-        raise SignError('not a signers line: PRINCIPAL namespaces="%s" ssh-ed25519 KEY' % NS)
+def signers_add(path, line, ns=NS):
+    """Add one signers line of namespace `ns` (`PRINCIPAL namespaces="qargi-marshal" ssh-ed25519 KEY` by default). A principal that
+    is already listed for `ns` is an error: remove it first (a key is replaced, never silently). Atomic."""
+    rx = signer_re(ns)
+    if not isinstance(line, str) or not rx.fullmatch(line.strip()):
+        raise SignError('not a signers line: PRINCIPAL namespaces="%s" ssh-ed25519 KEY' % ns)
     line = line.strip()
     lines = _signer_lines(path)
-    who = SIGNER_RE.fullmatch(line).group('p')
-    if any(_principal_of(x) == who for x in lines):
+    who = rx.fullmatch(line).group('p')
+    if any(_principal_of(x, ns) == who for x in lines):
         raise SignError('%s is already listed: remove it first' % who)
     _atomic_write(path, ('\n'.join(lines + [line]) + '\n').encode('utf-8'))
 
 
-def signers_remove(path, principal):
-    """Drop every line of `principal` (a revoked key); every other line is kept as written. -> True when there was one."""
+def signers_remove(path, principal, ns=NS):
+    """Drop every line of `principal` in namespace `ns` (a revoked key); every other line is kept as written. -> True when there
+    was one."""
     if not principal_ok(principal):
         raise SignError('%r is not a valid signer id' % (principal,))
+    signer_re(ns)
     lines = _signer_lines(path)
-    keep = [x for x in lines if _principal_of(x) != principal]
+    keep = [x for x in lines if _principal_of(x, ns) != principal]
     if len(keep) == len(lines):
         return False
     _atomic_write(path, (('\n'.join(keep) + '\n') if keep else '').encode('utf-8'))
@@ -613,6 +727,7 @@ def _cli(argv):
     sn.add_argument('--file', required=True)
     sn.add_argument('--line')
     sn.add_argument('--principal')
+    sn.add_argument('--ns', default=NS)
     hw = sub.add_parser('hw')
     hw.add_argument('op', choices=('show', 'drop'))
     hw.add_argument('--file', required=True)
@@ -633,9 +748,9 @@ def _cli(argv):
     if a.cmd == 'keygen':
         out.write((keygen(a.key, a.principal) + '\n').encode('ascii'))
     elif a.cmd == 'sign':
-        out.write(sign(sys.stdin.buffer.read(MAX_MESSAGE + 1), a.key, a.ns).encode('ascii'))
+        out.write(sign(sys.stdin.buffer.read(max_payload(a.ns) + 1), a.key, a.ns).encode('ascii'))
     elif a.cmd == 'verify':
-        ok, why = verify(sys.stdin.buffer.read(MAX_MESSAGE + 1), _read_regular(a.sig, MAX_MESSAGE), a.signers, a.principal, a.ns)
+        ok, why = verify(sys.stdin.buffer.read(max_payload(a.ns) + 1), _read_regular(a.sig, MAX_MESSAGE), a.signers, a.principal, a.ns)
         if not ok:
             sys.stderr.write('marshal_sign: %s\n' % why)
             return 1
@@ -643,14 +758,14 @@ def _cli(argv):
         if a.op == 'add':
             if a.line is None:
                 raise SignError('signers add needs a line')
-            signers_add(a.file, a.line)
+            signers_add(a.file, a.line, a.ns)
         elif a.op == 'remove':
             if a.principal is None:
                 raise SignError('signers remove needs a principal')
-            if not signers_remove(a.file, a.principal):
+            if not signers_remove(a.file, a.principal, a.ns):
                 sys.stderr.write('marshal_sign: %s is not listed\n' % a.principal)
         else:
-            for p, t, key in signers_list(a.file):
+            for p, t, key in signers_list(a.file, a.ns):
                 out.write(('%s %s %s\n' % (p, t, key)).encode('ascii'))
     elif a.cmd == 'hw':
         return _cli_hw(a)

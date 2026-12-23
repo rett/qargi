@@ -8,6 +8,10 @@
 #                                            how much of this session's context is in use (read-only, lib/lead_usage.py)
 #   lead.sh compact-check [--project P] [--advise] [--json]
 #                                            exit 0 when a compact is safe now, 1 when not, with the reasons and what to re-read after it
+#   lead.sh state export --out DIR [--project P] [--json]
+#   lead.sh state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]
+#   lead.sh move-check [--project P] [--json]
+#                                            the lead's state as a bundle a new seat imports, and whether a move would lose anything (lib/lead_state.py)
 #
 # grant and revoke are interactive: each step prints its plan and asks you at the terminal, and your
 # answer is the approval that is recorded. They never run without a terminal; an agent uses the
@@ -36,6 +40,36 @@ case $verb in
     done
     [ -n "$ctx_proj" ] || ctx_proj=$(pymod help infer)
     pymod lead_usage "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$ctx_proj" ${ctx_args[@]+"${ctx_args[@]}"}; exit $?;;
+  state|move-check)
+    # the lead's state as a bundle a new seat imports (lib/lead_state.py): export and move-check only read (export writes the bundle into
+    # --out DIR); import prints its plan and a plan token, and with --plan TOKEN --approved WORDS writes what the plan says, after verifying all of it
+    shift
+    st_verb=move-check st_proj='' st_dir='' st_args=()
+    st_usage="usage: qargi lead state export --out DIR [--project P] [--json]; qargi lead state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]; qargi lead move-check [--project P] [--json]"
+    if [ "$verb" = state ]; then
+      st_verb=${1:-}; shift || true
+      case $st_verb in export|import) ;; *) usage_die "$st_usage";; esac
+    fi
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --project) [ "$st_verb" != import ] || usage_die "import takes the project from the bundle: $st_usage"
+                   need_val "$1" $#; st_proj=$2; shift 2;;
+        --out) [ "$st_verb" = export ] || usage_die "$st_usage"; need_val "$1" $#; st_args+=(--out "$2"); shift 2;;
+        --repo) [ "$st_verb" = import ] || usage_die "$st_usage"; need_val "$1" $#; st_args+=(--repo "$2"); shift 2;;
+        --plan|--approved) [ "$st_verb" = import ] || usage_die "$st_usage"; need_val "$1" $#; st_args+=("$1" "$2"); shift 2;;
+        --json) st_args+=(--json); shift;;
+        -*) usage_die "unknown option $1: $st_usage";;
+        *) { [ "$st_verb" = import ] && [ -z "$st_dir" ]; } || usage_die "$st_usage"; st_dir=$1; shift;;
+      esac
+    done
+    if [ "$st_verb" = import ]; then
+      [ -n "$st_dir" ] || usage_die "$st_usage"
+      pymod lead_state import "$st_dir" --state "$DA_STATE" --conf "$DA_CONF" ${st_args[@]+"${st_args[@]}"}; exit $?
+    fi
+    [ -n "$st_proj" ] || st_proj=$(pymod help infer)
+    [ -n "$st_proj" ] || usage_die "which project? Give --project NAME or run this inside its repository"
+    valid_project "$st_proj" || usage_die "not a project name: $st_proj"
+    pymod lead_state "$st_verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$st_proj" ${st_args[@]+"${st_args[@]}"}; exit $?;;
 esac
 PROJECT=${2:-}; shift 2 || true
 valid_project "$PROJECT" || usage_die "usage: lead.sh grant|status|revoke PROJECT"

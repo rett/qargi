@@ -24,7 +24,7 @@ runs() { find "$T" -maxdepth 1 -name 'qargi.??????' | wc -l; }
 prep() { local out; out=$($Q local prepare --repo "$R" --base main --scratch "$T" "$@" 2>&1) || { echo "$out"; return 1; }
   PREP=$out; RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TMPD=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out"); BSHA=$(sed -n '1,/^$/s/^BASE_SHA=//p' <<<"$out"); }
 # norm FILE: the paths and the SHA of a run replaced, so the golden file holds nothing of this machine
-norm() { sed -e "s|$RUN|<RUN>|g" -e "s|$TMPD|<TMP>|g" -e "s|$BSHA|<BASE_SHA>|g" "$1"; }
+norm() { sed -e "s|$RUN|<RUN>|g" -e "s|$TMPD|<TMP>|g" -e "s|$BSHA|<BASE_SHA>|g" -e "s|^BOX: $PWD/bin/qargi |BOX: <TOOL>/bin/qargi |" "$1"; }
 golden() { # NAME FILE: compare the normalised task block with tests/golden/NAME
   if [ -n "${UPDATE_GOLDEN:-}" ]; then mkdir -p "$GOLD"; norm "$2" > "$GOLD/$1"; fi
   if norm "$2" | diff -u "$GOLD/$1" - > "$T/golden.diff" 2>&1; then ok "task.md matches tests/golden/$1"; else no "task.md differs from tests/golden/$1"; head -30 "$T/golden.diff"; fi
@@ -51,7 +51,8 @@ grep -q '^SCOPE: none$' "$RUN/task.md" && ok "without --scope the block says SCO
 
 # --- the card is chosen by the runtime the run is prepared for and the role's class: a read-only run of a runtime that returns the member's final message as the
 # report (the shipped codex: -o {final_message}, a read-only sandbox) gets the card that says so and asks for no write, OUT and TMP included; a write run of it gets the
-# write card with the final message as the report; every run of the runtime held by the guard's hook (the golden files above) gets the card of its class. The copy of the tool moves the place codex's sandbox hides (/dev) to a
+# write card with the final message as the report. The in-session runs above get their class card and the shell envelope.
+# The copy of the tool moves the place codex's sandbox hides (/dev) to a
 # directory of the test, so a review run can be prepared wherever this test's directory lies, and declares the members' sign-in as a plain link to a fake one
 # (a run is prepared, never started: nothing reaches the vendor).
 CXHID=$(realpath "$T")/cxhid; copy_tool . "$T/tool"
@@ -77,10 +78,18 @@ if cxprep --slug cxbuild --role build; then
     && grep -qF 'patches and manifest go in OUT' <<<"$card" && ! grep -qF 'patches, report and manifest' <<<"$card"; } \
     && ok "that card says the final message is the report and patches still go in OUT" || no "codex build card text: $card"
 else no "prepare of a codex build run failed"; fi
+guard_card() {
+  local card base
+  card=$(cardof "$RUN/task.md")
+  base=$(python3 -I lib/rolecard.py card "$1" --run "$RUN")
+  { [ "$card" = "$(python3 -I lib/rolecard.py run-card "$1" "$RUN" claude-code fixproj)" ] &&
+    [[ "$card" == "$base"$'\n'* ]] && grep -Fxq "BOX: $Q __box $RUN <<'QARGI_BOX'" <<<"$card"; } \
+    && ok "the in-session $1 card keeps the class limits and names this run's shell envelope" || no "guard $1 card: $card"
+}
 prep --slug ccrev --role review --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a claude-code review run failed"
-[ "$(cardof "$RUN/task.md")" = "$(python3 -I lib/rolecard.py card review --run "$RUN")" ] && ok "a review run of the runtime held by the guard's hook carries the read-only card of its class, unchanged" || no "guard review card: $(cardof "$RUN/task.md")"
+guard_card review
 prep --slug ccbuild --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a claude-code build run failed"
-[ "$(cardof "$RUN/task.md")" = "$(python3 -I lib/rolecard.py card build --run "$RUN")" ] && ok "a build run of the runtime held by the guard's hook carries the write card of its class, unchanged" || no "guard build card: $(cardof "$RUN/task.md")"
+guard_card build
 
 # --- a run without the flags is as before: no task.md
 prep --slug plain || no "plain prepare failed"
@@ -181,7 +190,7 @@ sc() { # NAME FILES...: a run with --scope lib/, a member series that changes th
   "$G" -C "$C" add -A; "$G" -C "$C" commit -q -m "change the files" -m "The files change because the task says so."
   mkdir -p "$RUN/out/patches"; "$G" -C "$C" format-patch -q -o "$RUN/out/patches" "$BSHA..HEAD"
   "$G" -C "$C" log --format='%H%x09%s' "$BSHA..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
+    | {status:"DONE", done:{command:"bash tests/check.sh", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
   echo "# series" > "$RUN/out/series.md"
 }
 sc inside lib/a.sh lib/sub/b.sh
@@ -193,11 +202,15 @@ out=$($Q review check "$RUN/out" 2>&1); rc=$?
 jq '.scope = ["lib/", "docs/"]' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
 $Q review check "$RUN/out" 2>&1 | grep -q 'outside SCOPE' && ok "the member's own scope[] does not widen the prepared SCOPE" || no "scope[] widened the limit"
 
-# --- the DONE of the task block is the check the lead set: review check fails a manifest whose done.command is another command (a missing one is a warning)
-sc doneok lib/a.sh
+# --- the DONE of the task block is the check the lead set: review check fails a manifest whose done.command is another command, and a DONE with none
+sc doneok lib/a.sh; cp "$RUN/out/manifest.json" "$T/doneok.json"
+jq 'del(.done)' "$T/doneok.json" > "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q 'WARN manifest has no done.command; the DONE of the task block is `bash tests/check.sh`' <<<"$out"; } && ok "a manifest with no done.command passes review check with a warning that names the DONE" || no "no done: rc=$rc $out"
-jq '.done = {command: "bash tests/check.sh", exit_code: 0}' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
+{ [ "$rc" = 1 ] && grep -q 'FAIL the manifest reports status DONE with no done.command and no done.exit_code: ' <<<"$out"; } && ok "a DONE manifest with no done fails review check, both parts of the proof named" || no "no done: rc=$rc $out"
+jq '.status = "finished" | del(.done.command)' "$T/doneok.json" > "$RUN/out/manifest.json"
+out=$($Q review check "$RUN/out" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q 'WARN manifest has no done.command; the DONE of the task block is `bash tests/check.sh`' <<<"$out"; } && ok "a manifest with another status and no done.command gets a warning that names the DONE" || no "no done, another status: rc=$rc $out"
+cp "$T/doneok.json" "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'done.command' <<<"$out"; } && ok "a manifest whose done.command is the DONE of the task block passes, with no warning" || no "same done: rc=$rc $out"
 jq '.done.command = "make test"' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
@@ -209,7 +222,7 @@ prep --slug donetext --task-file "$T/task-done.txt" --done 'bash tests/check.sh'
 mkdir -p "$RUN/out/patches"; G=$RUN/git; C=$RUN/clone; mkdir -p "$C/lib"; echo x > "$C/lib/a.sh"; "$G" -C "$C" add -A; "$G" -C "$C" commit -q -m "change a file" -m "The file changes because the task says so."
 "$G" -C "$C" format-patch -q -o "$RUN/out/patches" "$BSHA..HEAD"; echo "# series" > "$RUN/out/series.md"
 "$G" -C "$C" log --format='%H%x09%s' "$BSHA..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-  | {status:"DONE", done:{command:"bash tests/check.sh", exit_code:0}, commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
+  | {status:"DONE", done:{command:"bash tests/check.sh", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "a DONE: line in the task text does not stand for the DONE of the block" || no "done in task text: rc=$rc $out"
 # a run that returns no commits is held to the same command
@@ -284,5 +297,25 @@ for to in '' $'Another task, which no check read.\n'; do
       || no "task file $label after its first read: rc=$rc runs $before/$(runs) $out"
   fi
 done
+
+# --- SKILLS: and CHECKOUT_SKILLS=. A run given no managed member skills (here the opt-in is off) has no SKILLS line, and a clone that commits nothing under
+# .agents/skills prints no CHECKOUT_SKILLS line. A clone that commits skills there at the base is listed (each entry that is not a plain file, and the name its
+# SKILL.md front matter gives when that differs), and with nothing selected there is no collision to refuse
+! grep -q '^SKILLS:' "$G1/task.md" && ok "a run given no managed member skills has no SKILLS line in its task block" || no "SKILLS line without delivery: $(grep '^SKILLS:' "$G1/task.md")"
+prep --slug nockskills --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a run whose clone commits no skills failed"
+! grep -q '^CHECKOUT_SKILLS=' <<<"$PREP" && ok "a clone that commits no skills under .agents/skills prints no CHECKOUT_SKILLS line" || no "CHECKOUT_SKILLS without skills: $PREP"
+git -C "$R" checkout -q -b with-skills
+mkdir -p "$R/.agents/skills/quiet-flag" "$R/.agents/skills/plain"
+printf -- '---\nname: quiet-flag\ndescription: Offline fixture\n---\nBody.\n' > "$R/.agents/skills/quiet-flag/SKILL.md"
+printf -- '---\nname: renamed-skill\ndescription: Offline fixture\n---\nBody.\n' > "$R/.agents/skills/plain/SKILL.md"
+printf 'Not a skill.\n' > "$R/.agents/skills/README.md"
+git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.net commit -q -m skills && git -C "$R" checkout -q main
+if prep --slug ckskills --base with-skills --role build --task-file "$T/task.txt" --done 'bash tests/check.sh'; then
+  grep -qx 'CHECKOUT_SKILLS=plain,quiet-flag,renamed-skill' <<<"$PREP" && ok "prepare lists the skills the clone commits under .agents/skills at the base (CHECKOUT_SKILLS=), front-matter names included" \
+    || no "CHECKOUT_SKILLS line: $(grep '^CHECKOUT_SKILLS' <<<"$PREP")"
+  ! grep -q '^SKILLS:' "$RUN/task.md" && ok "with no managed skills selected, a committed skill refuses nothing and the block has no SKILLS line" || no "SKILLS line: $(grep '^SKILLS:' "$RUN/task.md")"
+  jq -e '.prepared.checkout_skills == ["plain","quiet-flag","renamed-skill"]' "$T/s/attempts/${RUN##*/}/state.json" >/dev/null \
+    && ok "the lifecycle record of the run holds the listed names (dispatch.json repeats them)" || no "checkout_skills in the record: $(jq -c .prepared "$T/s/attempts/${RUN##*/}/state.json" 2>&1)"
+else no "prepare of a run whose clone commits skills, with none selected, failed"; fi
 
 exit $fail

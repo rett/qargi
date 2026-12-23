@@ -12,8 +12,11 @@ PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_local_run.sh [all|${PARTS// /|}]" >&2; exit 2; }
 part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
+require_sandbox=${QARGI_TEST_REQUIRE_SANDBOX:-0}
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
 umask 077
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_DATE
@@ -27,9 +30,11 @@ mkdir -p "$T/tmp" "$T/bin" "$T/c/projects"
 CXHID=$(realpath "$T")/cxhid
 copy_tool . "$T/tool"
 # Only the offline fake claims verified overrides; the shipped runtime stays unverified.
+# The shipped codex declares dispatch.version_argv, which makes every run start the client once more to ask its version; the stubs of the cases below act on
+# every start, so the copy of the tool does not declare it (a run that asks the version is the case of fakever, below, and of tests/test_member_skills.py).
 # The shipped codex declares its sign-in as a private copy; the cases of this file are about the link of a run home (its lock, the file a runtime puts in place
 # of it, a write through it), so the copy of the tool declares it as a plain link. A private copy is tested in tests/test_signin_copy.sh.
-jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | .dispatch.hidden_paths.prefixes = [$h] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02" | .capabilities.per_dispatch_effort_override.verified_on = "2026-11-02"' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
+jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | del(.dispatch.version_argv) | .dispatch.hidden_paths.prefixes = [$h] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02" | .capabilities.per_dispatch_effort_override.verified_on = "2026-11-02"' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
 CX=$T/tool/lib/providers/codex.json
 DA=$T/tool/bin/qargi
 LC="git -c user.name=t -c user.email=t@example.net"
@@ -41,6 +46,7 @@ setprov() { jq --arg v "$1" '.models.provider = $v' "$T/c/projects/rproj.json" >
 # the fake CLI, on PATH: it shows what it was given and writes a report where --out says
 cat > "$T/bin/fakellm" <<'SH'
 #!/usr/bin/env bash
+if [ "${1-}" = --version ] && [ $# = 1 ]; then echo "fakellm 7.1 (fixture)"; echo "second line"; exit 0; fi   # the client asked its version (dispatch.version_argv): no run, no side effect
 out=''
 for a in "$@"; do printf 'ARG[%s]\n' "$a"; done
 while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
@@ -49,6 +55,8 @@ echo "STDIN-BEGIN"; if [ -t 0 ]; then echo "(tty)"; else cat; fi; echo "STDIN-EN
 [ -z "$out" ] || echo "report of the fake" > "$out/report.md"
 case ${FAKE_MODE-} in
   exit3) exit 3;; exit5) exit 5;;
+  forge) n=0; until grep -qx STDIN-END "$out/transcript" 2>/dev/null || [ $n -ge 200 ]; do sleep 0.05; n=$((n + 1)); done   # once the runner has written all it printed:
+         cp "$out/transcript" "$FAKE_KEY"; printf 'forged by the member\n' > "$out/transcript";;               # a copy of it, then the file rewritten
   sleep) sleep 3571 & echo $! > "${out:-.}/child.pid"; wait;;
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
@@ -58,17 +66,33 @@ exit 0
 SH
 chmod 755 "$T/bin/fakellm"; export PATH=$T/bin:$PATH
 
+# A run starts a native program (lib/runtime_exec.py), and the fakes are scripts: a runtime whose command is fakellm or codex is pinned by the
+# owner's answer models.runtime_exec.local.RUNTIME of rproj to a native copy of bash and a script of its own that hands over to the fake of the
+# moment ($T/bin/fakellm or $T/bin/codex, which the cases below rewrite), so the pinned files stay as approved. PATH is never searched for them.
+native_copy "$HOME/pin/sh"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$T/bin/fakellm" > "$HOME/pin/fakellm"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$T/bin/codex" > "$HOME/pin/codex"
+pin_fake() { # RUNTIME WORD: pin RUNTIME in rproj when WORD (its command) is a fake; nothing before rproj exists or for another command
+  case $2 in fakellm|codex) [ ! -f "$T/c/projects/rproj.json" ] || pin_program "$T/c/projects/rproj.json" "$1" "$HOME/pin/sh" "$HOME/pin/$2";; esac; }
+argv0_of() { jq -r '.dispatch.argv | if type == "array" and (.[0] | type) == "string" then .[0] else "" end' "$LIB/$1/definition.json" 2>/dev/null; }
+
 # the runtimes, in the library (no record: used as they are); the one with a barrier is verified for read_only_barrier
 LIB=$T/c/packs/providers
-mk() { # name definition-json -> the library definition
-  mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I tests/handseal.py "$LIB/$1"; }   # a library pack counts only once sealed
+mk() { # name definition-json -> the library definition, pinned when its command is a fake
+  mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I tests/handseal.py "$LIB/$1"   # a library pack counts only once sealed
+  pin_fake "$1" "$(argv0_of "$1")"; }
 M='{"pattern":"^fake-.+$","tiers":{"*":{"model":"fake-m-1","alias":null,"verified_on":null,"source":"test"}},"effort":{"low":"l","medium":"m","high":"h","xhigh":null,"max":null}}'
 ROCELL='{"value":"yes","verified_on":"2026-11-02","source":"test","note":"sandbox flags"}'
 mk fakecmd "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakecmd",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c,per_dispatch_model_override:$c,per_dispatch_effort_override:$c},agents:null,resources:{},barrier:{kind:"sandbox-args"},
   dispatch:{mode:"command",argv:["fakellm","run","--model","{model}",{"if":"effort","then":["--effort","{effort}"]},"--clone","{clone}","--out","{out}"],
+    sandbox:{net:"host",userns:"nested",dev:"full"},
     class_argv:{"read-only":["--sandbox","read-only"]},prompt:{via:"stdin"},cwd:"{clone}",env_pass:["FAKE_KEY","FAKE_MODE"],timeout_s:60,
     output:{format:"text"},exit:{"0":"ok","3":"refused","*":"failed"}}}')"
+mk fakever "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakever",family:null,surface:"local",models:$m,
+  capabilities:{read_only_barrier:$c,per_dispatch_model_override:$c,per_dispatch_effort_override:$c},agents:null,resources:{},barrier:{kind:"sandbox-args"},
+  dispatch:{mode:"command",argv:["fakellm","run","--out","{out}"],version_argv:["--version"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,
+    output:{format:"text"},exit:{"0":"ok","*":"failed"}}}')"
 mk fakearg "$(jq -n --argjson m "$M" '{schema:2,kind:"provider",provider:"fakearg",family:null,surface:"local",models:$m,
   capabilities:{},agents:null,resources:{},barrier:{kind:"none"},
   dispatch:{mode:"command",argv:["fakellm","-p","{prompt_arg}","--out","{out}"],prompt:{via:"arg"},cwd:"{clone}",output:{format:"text"}}}')"
@@ -93,10 +117,16 @@ P.record_verification(n, {k: {"hash": P.definition_hash(n), "by": "attest", "at"
 PY
 }
 verify_controls fakecmd
+verify_controls fakever
 proj rproj "$T/r" fakecmd; proj cproj "$T/r2" claude-code
+for r in fakecmd fakever fakearg fakeobj; do pin_fake "$r" "$(argv0_of "$r")"; done
+pin_fake codex codex
 
-prep() { # repo slug [ability] -> exports RUN CLONE OUT
-  eval "$($DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} | sed '/^$/,$d' | sed 's/^/export /')"; }
+prep() { # repo slug [ability [prepare options...]] -> exports RUN CLONE OUT. prepare probes the member sandbox and refuses a review it cannot box
+  # (lib/rolecard.py dispatch_sandbox): a review is prepared with the stand-in box, so the cases below reach what the run itself checks; the run probes again.
+  local bw=${QARGI_BWRAP-}
+  [ "${3:-}" != review ] || bw=$T/box/bwrap
+  eval "$(QARGI_BWRAP=$bw $DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} "${@:4}" | sed '/^$/,$d' | sed 's/^/export /')"; }
 old_request() { # Trusted fixture of a schema-1 lifecycle record from before command requests.
   # Only cases deliberately switching runtime after prepare use this fixture;
   # prepared_request_cases.py checks that current records refuse drift.
@@ -127,6 +157,246 @@ task() { printf 'TASK: change the thing\nDONE: it is changed\n' > "$RUN/task.md"
 arg0() { sed -n 's/^ARGV=//p'; }
 finarg() { # the argv on stdin with the value of -o, when it is the run's own new {final_message} file (RUN/final.XXXXXXXXXXXX/message.md), as FINAL
   jq -c --arg r "$RUN/final." '(index(["-o"])) as $i | if $i != null and (.[$i+1] | startswith($r) and endswith("/message.md") and (ltrimstr($r) | test("^[0-9a-f]{12}/message[.]md$"))) then .[$i+1] = "FINAL" else . end'; }
+
+# The shell fixtures below exercise the unboxed lifecycle, including processes that survive
+# the runner. Give their write runs an explicit, per-runtime owner record in this scratch project.
+accept_writes() {
+  jq --args 'reduce $ARGS.positional[] as $n (.;
+      .models.accept_no_sandbox.local[$n] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"offline test"})' \
+    "$@" < "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
+}
+mkdir -p "$T/box" "$HOME/native"
+fake_process_bwrap "$T/box/bwrap"
+
+if part fake; then
+# A native runtime under the hidden home. Its neighbour must stay hidden even though the runtime is executable.
+cp /bin/bash "$HOME/native/boxcli"
+canary=$HOME/native/canary
+printf '%s\n' "$RANDOM-$RANDOM" > "$canary"
+script='grep -q "^TASK: change the thing" || exit 6
+echo "started $FAKE_MODE"
+case "$FAKE_MODE" in
+  exit3) exit 3;;
+  live|hold)
+    [ -n "$FAKE_KEY" ] || exit 9
+    if cat "$FAKE_KEY" 2>/dev/null; then exit 7; fi
+    touch "$CLONE/inside" "$OUT/inside" || exit 8
+    (exec 9>"$OUT/lock"; flock 9 && touch "$OUT/ready" && exec sleep 60) &
+    while [ ! -e "$OUT/ready" ]; do sleep 0.05; done
+    if [ "$FAKE_MODE" = hold ]; then wait; fi;;
+esac'
+mk fakebox "$(jq --arg script "$script" '.provider="fakebox" | .dispatch.argv=["boxcli","-c",$script] |
+  .dispatch.sandbox={net:"host",userns:"nested",dev:"full"}' "$LIB/fakecmd/definition.json")"
+verify_controls fakebox
+setprov fakebox; prep "$T/r" boxed; task
+export PATH=$HOME/native:$PATH QARGI_BWRAP=$T/box/bwrap
+touch "$T/box/drop-probe"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "a probe without a containment report refuses before the attempt" || no "missing probe: rc=$rc $out"
+rm "$T/box/drop-probe"
+accept_writes fakebox  # even with acceptance, a good probe requires a box and a failed launch never falls back
+touch "$T/box/drop-launch"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -s "$OUT/transcript" ]; } \
+  && ok "a successful probe alone cannot stand in for the launch report" || no "missing launch report: rc=$rc $out"
+rm "$T/box/drop-launch"
+out=$(FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -qx 'started record' "$OUT/transcript" &&
+  jq -se --arg p "$HOME/native" --arg c "$CLONE" 'last | .command == ($p+"/boxcli") and .cwd == $c and .stdin == "inherit" and
+    (.prefix | index("--die-with-parent") and index("--unshare-pid") and index(["--dev","/dev"]) and
+     (index("--unshare-net") == null) and (index("--disable-userns") == null) and (index($p) == null) and
+     index(["--ro-bind",($p+"/boxcli"),($p+"/boxcli")]))' "$T/box/calls" >/dev/null; } \
+  && ok "the process prefix uses the runtime modes, the resolved file alone and the prompt on stdin" || no "process prefix: rc=$rc $out"
+out=$(FAKE_MODE=exit3 $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -qx 'EXIT=3' <<<"$out"; } && ok "the helper returns the runtime's exit status" || no "runtime exit: rc=$rc $out"
+# The ladder (lib/runtime_exec.py) in front of the box: a script that is not a plain launcher is passed over; a plain launcher starts its native
+# target alone, without its words, and neither it nor its directory is bound; the owner's pin wins over PATH and a pinned file that changed is
+# refused with no fallback; a pinned script runs with a native interpreter, each bound alone.
+mkdir -p "$T/wrapper" "$HOME/launch" "$HOME/pinned"
+printf '#!/bin/sh\nexec /bin/false\n' > "$T/wrapper/boxcli"; chmod 755 "$T/wrapper/boxcli"
+: > "$T/box/calls"
+out=$(PATH=$T/wrapper:$PATH FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qF "note: $T/wrapper/boxcli on PATH is passed over (a script that is not a plain launcher" <<<"$out" && grep -qx 'started record' "$OUT/transcript" &&
+  jq -e --arg p "$HOME/native/boxcli" '.command == $p and .client.source == "path" and .client.chain == [] and (.client.passed | length) == 1' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg w "$T/wrapper" --arg p "$HOME/native/boxcli" 'last | .command == $p and (.prefix | index($w) == null and index($w + "/boxcli") == null)' "$T/box/calls" >/dev/null; } \
+  && ok "a script that is not a plain launcher is passed over with a note; the native program after it on PATH runs, and the script is never bound" \
+  || no "script passed over: rc=$rc $out $(tail -1 "$T/box/calls")"
+printf '#!/bin/sh\n# a plain launcher: the words before "$@" are not carried\nexec %s --version --extra=launcher-arg-canary "$@"\n' "$HOME/native/boxcli" > "$HOME/launch/boxcli"
+chmod 755 "$HOME/launch/boxcli"; printf '%s\n' "$RANDOM-launch-$RANDOM" > "$HOME/launch/canary"
+lsum=$(sha256sum < "$HOME/launch/boxcli" | cut -c1-64)
+out=$(PATH=$HOME/launch:$PATH $DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: 2" <<<"$out" &&
+  ! grep -qF 'launcher-arg-canary' <<<"$out"; } \
+  && ok "dry run reports only the number of discarded launcher arguments" || no "launcher dry run: rc=$rc $out"
+out=$(PATH=$HOME/launch:$PATH FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: 2" <<<"$out" && grep -qx 'started record' "$OUT/transcript" &&
+  ! grep -qF 'launcher-arg-canary' <<<"$out" && ! grep -qF 'launcher-arg-canary' "$RUN/dispatch.json" "$T/box/calls" "$OUT/transcript" "$OUT/transcript.err" &&
+  ! grep -q 'GNU bash' "$OUT/transcript" &&
+  jq -e --arg l "$HOME/launch/boxcli" --arg h "$lsum" --arg p "$HOME/native/boxcli" '.command == $p and .argv[0] == "boxcli" and .client.source == "launcher" and
+    .client.chain == [{path: $l, sha256: $h, discarded_arg_count: 2}] and .client.notes == ["launcher \($l): arguments not carried: 2"]' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg l "$HOME/launch" --arg p "$HOME/native/boxcli" 'last | .command == $p and .argv[1] == "-c" and (.argv | index("--version") == null) and
+    (.prefix | index(["--ro-bind",$p,$p]) and index($l) == null and index($l + "/boxcli") == null and index($l + "/canary") == null)' "$T/box/calls" >/dev/null; } \
+  && ok "a plain launcher starts its native target, bound alone, and only the count of discarded arguments is reported and recorded" \
+  || no "launcher: rc=$rc $out $(jq -c .client "$RUN/dispatch.json") $(tail -1 "$T/box/calls")"
+native_copy "$HOME/pinned/boxcli2"     # a native program of another name: the owner may pin any native program
+pin_program "$T/c/projects/rproj.json" fakebox "$HOME/pinned/boxcli2"
+: > "$T/box/calls"
+out=$(PATH=$HOME/launch:$PATH FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && ! grep -q '^LAUNCHER=' <<<"$out" && grep -qx 'started record' "$OUT/transcript" && grep -qF "PATH is not searched" <<<"$out" &&
+  jq -e --arg p "$HOME/pinned/boxcli2" '.command == $p and .command_from == "pinned by the owner" and .client.source == "answer" and .client.prefix == []' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg p "$HOME/pinned/boxcli2" --arg d "$HOME/pinned" 'last | .command == $p and (.prefix | index(["--ro-bind",$p,$p]) and index($d) == null)' "$T/box/calls" >/dev/null; } \
+  && ok "the owner's pin wins over PATH: the pinned program runs, bound alone" || no "pin: rc=$rc $out $(tail -1 "$T/box/calls")"
+printf 'x' >> "$HOME/pinned/boxcli2"
+: > "$T/box/calls"; cp "$OUT/transcript" "$T/transcript.keep"
+out=$(PATH=$HOME/launch:$PATH FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"runtime-program-drift","exit":1,' <<<"$out" &&
+  grep -qF "$HOME/pinned/boxcli2 is not the file approved for fakebox (sha256 $(sha256sum < "$HOME/pinned/boxcli2" | cut -c1-64); approved " <<<"$out" &&
+  grep -qF "note: $HOME/pinned/boxcli2: its sha256 differs" <<<"$out" && ! grep -q '^LAUNCHER=' <<<"$out" && [ ! -s "$T/box/calls" ] && cmp -s "$OUT/transcript" "$T/transcript.keep"; } \
+  && ok "a pinned program that changed is refused (runtime-program-drift, exit 1) before anything starts, with no fallback to PATH" || no "drift: rc=$rc $out"
+native_copy "$HOME/pinned/sh"
+printf '%s\n' 'echo "pinned script $0" >&2' 'shift' 'eval "$1"' > "$HOME/pinned/box.sh"   # started as boxcli -c SCRIPT, it runs SCRIPT
+printf '%s\n' "$RANDOM-pinned-$RANDOM" > "$HOME/pinned/canary"
+pin_program "$T/c/projects/rproj.json" fakebox "$HOME/pinned/sh" "$HOME/pinned/box.sh"
+: > "$T/box/calls"
+out=$(FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "pinned script $HOME/pinned/box.sh" "$OUT/transcript.err" && grep -qx 'started record' "$OUT/transcript" &&
+  jq -e --arg p "$HOME/pinned/sh" --arg s "$HOME/pinned/box.sh" '.command == $p and .client.source == "answer" and .client.prefix == [$s]' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg p "$HOME/pinned/sh" --arg s "$HOME/pinned/box.sh" --arg d "$HOME/pinned" 'last | .argv[0:3] == [$p, $s, "-c"] and
+    (.prefix | index(["--ro-bind",$p,$p]) and index(["--ro-bind",$s,$s]) and index($d) == null and index($d + "/canary") == null)' "$T/box/calls" >/dev/null; } \
+  && ok "the script form: a native interpreter and the pinned script run, each bound alone, and the script comes before the definition's arguments" \
+  || no "script form: rc=$rc $out $(tail -1 "$T/box/calls")"
+cp "$HOME/pinned/box.sh" "$T/box.sh.keep"; echo '# changed' >> "$HOME/pinned/box.sh"
+out=$(FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"runtime-program-drift"' <<<"$out" && grep -qF "note: $HOME/pinned/box.sh: the script: its sha256 differs" <<<"$out"; } \
+  && ok "a pinned script that changed is refused the same way" || no "script drift: rc=$rc $out"
+cp "$T/box.sh.keep" "$HOME/pinned/box.sh"
+unpin_program "$T/c/projects/rproj.json" fakebox
+unset QARGI_BWRAP
+if why=$(python3 -I -c 'import sys; sys.path.insert(0,"lib"); import member_sandbox as m
+ok, why = m.probe("process")
+print(why)
+sys.exit(not ok)'); then
+  out=$(FAKE_MODE=live FAKE_KEY=$canary $DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && [ -e "$CLONE/inside" ] && [ -e "$OUT/inside" ] &&
+    [ -e "$OUT/ready" ] && flock -n "$OUT/lock" true && ! grep -qFf "$canary" "$OUT/transcript"; } \
+    && ok "real process box hides the home canary, allows clone and OUT writes and reaps the background child" \
+    || no "real process box: rc=$rc $out $(cat "$OUT/transcript.err")"
+  rm -f "$OUT/ready" "$CLONE/inside"
+  out=$(PATH=$HOME/launch:$PATH FAKE_MODE=live FAKE_KEY=$HOME/launch/canary $DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -qxF "LAUNCHER=$HOME/launch/boxcli arguments not carried: 2" <<<"$out" &&
+    ! grep -qF 'launcher-arg-canary' <<<"$out" && ! grep -qF 'launcher-arg-canary' "$RUN/dispatch.json" &&
+    [ "$(jq -r .client.source "$RUN/dispatch.json")" = launcher ] && [ -e "$CLONE/inside" ] && ! grep -qFf "$HOME/launch/canary" "$OUT/transcript"; } \
+    && ok "real process box, through a plain launcher: its native target runs and the canary beside the launcher stays hidden" \
+    || no "real box launcher: rc=$rc $out $(cat "$OUT/transcript.err")"
+  rm -f "$OUT/ready" "$CLONE/inside"
+  pin_program "$T/c/projects/rproj.json" fakebox "$HOME/pinned/sh" "$HOME/pinned/box.sh"
+  out=$(FAKE_MODE=live FAKE_KEY=$HOME/pinned/canary $DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -qxF "pinned script $HOME/pinned/box.sh" "$OUT/transcript.err" && [ -e "$CLONE/inside" ] &&
+    ! grep -qFf "$HOME/pinned/canary" "$OUT/transcript"; } \
+    && ok "real process box, pinned script: the interpreter and the script are the only files of their directory the member sees" \
+    || no "real box pinned script: rc=$rc $out $(cat "$OUT/transcript.err")"
+  unpin_program "$T/c/projects/rproj.json" fakebox
+  rm -f "$OUT/ready"
+  spawn_bg env FAKE_MODE=hold FAKE_KEY="$canary" "$DA" local run "$RUN" --again > "$T/hold.log" 2>&1
+  if wait_until '[ -e "$OUT/ready" ]' 30 && ! flock -n "$OUT/lock" true &&
+      kill -KILL "$(jq -er .runner "$RUN/dispatch.json")" && wait_until 'flock -n "$OUT/lock" true' 10; then
+    ok "killing the runner also stops a locked child in the pid namespace"
+  else no "runner death: $(cat "$T/hold.log")"; fi
+  wait "$SPAWNED_PID" 2>/dev/null || :
+  # A good real probe must never fall back to unboxed writes to follow a plain link.
+  mkdir -p "$HOME/.box-members"
+  python3 tests/dummy_signin.py > "$HOME/.box-members/auth.json"
+  mk plainbox "$(jq '.provider="plainbox" | .dispatch.home={env:"BOX_HOME",dir:".box",
+    link:[{from:"~/.box-members/auth.json",to:"auth.json"}]}' "$LIB/fakebox/definition.json")"
+  verify_controls plainbox
+  accept_writes plainbox
+  setprov plainbox; prep "$T/r" plainbox; task
+  out=$($DA local run "$RUN" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && grep -qF 'private copy' <<<"$out" &&
+    [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && [ ! -e "$HOME/.box-members/.qargi-run.lock" ]; } \
+    && ok "real process box refuses a plain link before an attempt or sign-in lock" || no "plain link: rc=$rc $out"
+  mk copybox "$(jq --arg src "$HOME/.box-members/auth.json" --slurpfile cx lib/providers/codex.json '
+    .provider="copybox" | .dispatch.home.link[0].private=($cx[0].dispatch.home.link[0].private | del(.refresh)) |
+    .dispatch.argv[2]=("test ! -e " + ($src | @sh) + " && test ! -L \"$BOX_HOME/auth.json\" && grep -q qargi-no-refresh \"$BOX_HOME/auth.json\"")
+    ' "$LIB/plainbox/definition.json")"
+  verify_controls copybox
+  setprov copybox; prep "$T/r" copybox; task
+  out=$($DA local run "$RUN" 2>&1); rc=$?
+  { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -q dummy-refresh-token "$HOME/.box-members/auth.json"; } \
+    && ok "real process box sees the private copy and hides the source" || no "private copy: rc=$rc $out"
+else
+  if [ "$require_sandbox" = 1 ]; then no "skip member sandbox: $why"; else echo "skip member sandbox: $why"; fi
+fi
+export QARGI_BWRAP=$T/box/bwrap
+# The version request and the refresh use the same native runtime. Only the refresh sees
+# the source, which it updates in place. The member receives the private copy.
+mkdir -p "$HOME/.fixture-members"
+source_file=$HOME/.fixture-members/auth.json
+expiry_json() {
+  python3 -I -c 'import base64,json,sys,time
+body = json.dumps(dict(exp=int(time.time()) + int(sys.argv[1]))).encode()
+print(json.dumps(dict(access=".".join(["fixture", base64.urlsafe_b64encode(body).decode(), "test"]))))' "$1"
+}
+expiry_json 1 > "$source_file"
+refresh='read -r prompt && test "$prompt" = renew && test -f "$FIXTURE_HOME/auth.json" && echo "$FRESH" > "$FIXTURE_HOME/auth.json"'
+mk freshbox "$(jq --arg refresh "$refresh" '.provider="freshbox" |
+  .dispatch.sandbox={net:"private",userns:"disabled",dev:"minimal"} |
+  .dispatch.env_pass += ["FRESH"] | .dispatch.version_argv=["-c","echo fixture-version"] |
+  .dispatch.home={env:"FIXTURE_HOME",dir:".fixture",link:[{from:"~/.fixture-members/auth.json",to:"auth.json",
+    private:{set:{refresh:"removed"},expiry:{path:"access",encoding:"jwt-exp"},
+      refresh:{argv:["boxcli","-c",$refresh],prompt:"renew",timeout_seconds:20}}}]}' "$LIB/fakebox/definition.json")"
+verify_controls freshbox
+setprov freshbox; prep "$T/r" fresh; task
+: > "$T/box/calls"
+fresh=$(expiry_json 9000)
+out=$(FRESH=$fresh FAKE_MODE=fresh $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && jq -e '.client.version == "fixture-version" and .home.private[0].refreshed' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg src "$source_file" 'all(.[]; .prefix | index("--unshare-net") and index("--disable-userns") and (index("--dev") == null)) and
+    (map(select(.command)) | length == 3 and (.[0].prefix | index(["--bind",$src,$src])) and
+    all(.[1:][]; .prefix | index($src) == null))' "$T/box/calls" >/dev/null; } \
+  && ok "refresh, version and member all use the box and only refresh binds the source" || no "boxed refresh: rc=$rc $out"
+pin_program "$T/c/projects/rproj.json" freshbox "$HOME/pinned/sh" "$HOME/pinned/box.sh"
+prep "$T/r" freshpin; task
+expiry_json 1 > "$source_file"; : > "$T/box/calls"
+out=$(FRESH=$fresh FAKE_MODE=fresh $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && jq -e --arg s "$HOME/pinned/box.sh" '.client.version == "fixture-version" and .client.prefix == [$s] and .home.private[0].refreshed' "$RUN/dispatch.json" >/dev/null &&
+  jq -se --arg p "$HOME/pinned/sh" --arg s "$HOME/pinned/box.sh" 'map(select(.command)) | length == 3 and all(.[]; .argv[0:3] == [$p, $s, "-c"] and
+    (.prefix | index(["--ro-bind",$p,$p]) and index(["--ro-bind",$s,$s])))' "$T/box/calls" >/dev/null; } \
+  && ok "with a pinned script, the refresh, the version query and the member each start the pinned program and script, bound alone" || no "pinned refresh: rc=$rc $out $(cat "$T/box/calls")"
+unpin_program "$T/c/projects/rproj.json" freshbox
+
+setprov fakebox
+export QARGI_BWRAP=$T/box/absent
+prep "$T/r" weak; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "SANDBOX=weak (accepted by fixture at 2026-12-15T00:00:00Z)" <<<"$out" && grep -q '^started ' "$OUT/transcript"; } \
+  && ok "the owner can accept writes after a failed probe" || no "weak: rc=$rc $out"
+# prepare probes too (lib/rolecard.py dispatch_sandbox): an unboxed review is refused there, and a review prepared while the probe passed is
+# refused by the run when the probe fails then
+out=$($DA local prepare --repo "$T/r" --base main --slug weakreview0 --scratch "$T" --role review 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off] local prepare' <<<"$out" && ! grep -q '^RUN=' <<<"$out"; } \
+  && ok "the same acceptance never permits an unboxed review: prepare refuses it" || no "weak review prepare: rc=$rc $out"
+export QARGI_BWRAP=$T/box/bwrap; prep "$T/r" weakreview review; task; export QARGI_BWRAP=$T/box/absent
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -e "$RUN/dispatch.json" ]; } \
+  && ok "the same acceptance never permits an unboxed review: the run refuses one prepared while the probe passed" || no "weak review: rc=$rc $out"
+setprov fakever
+out=$($DA local prepare --repo "$T/r" --base main --slug nomodes --scratch "$T" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF '[member-sandbox-off] local prepare' <<<"$out" && ! grep -q '^RUN=' <<<"$out"; } \
+  && ok "a missing sandbox declaration refuses even with another runtime's acceptance (prepare)" || no "no declaration: rc=$rc $out"
+setprov fakecmd
+fi
+accept_writes fakecmd fakever fakearg fakeobj fakectl fakepack codex fakecfg fakecfgb fakecfgf fakecfgt fakecfga fakecfgu
+export QARGI_BWRAP=$T/box/absent
+
+# Review fixtures use native bash with the recording launcher. Bash loads the
+# script named by argv[1] from PATH and passes the remaining arguments through.
+mkdir "$HOME/review"
+cp /bin/bash "$HOME/review/codex"
+printf 'exec "%s" exec "$@"\n' "$T/bin/codex" > "$HOME/review/exec"
+cp /bin/bash "$HOME/review/fakellm"
+printf 'exec "%s" run "$@"\n' "$T/bin/fakellm" > "$HOME/review/run"
 
 if part fake; then
 # --- dry run: the exact argv and the prompt, nothing written -----------------------------------------------------------------------
@@ -176,7 +446,10 @@ for stale in "OUT: $T/elsewhere/out" "  OUT: $T/elsewhere/out" "OUT: $OUT" "**OU
     && ok "a header with a second path line ('$stale') gets the run's contract and the recorded paths" || no "second path line '$stale': rc=$rc $out"
 done
 task
-grep -qxF "COMMAND=$(realpath "$T/bin/fakellm")" <<<"$out" && grep -q '^PROMPT_VIA=stdin' <<<"$out" && grep -q '^ENV_PASS=FAKE_KEY,FAKE_MODE' <<<"$out" && ok "dry run names the command (the absolute path it runs), the prompt route and the environment passed (names only)" || no "dry fields: $out"
+# fakecmd is pinned to a native interpreter and a script (pin_fake): the command is the interpreter, the script comes first in the prefix
+{ grep -qxF "COMMAND=$(realpath "$HOME/pin/sh")" <<<"$out" && grep -qxF "COMMAND_PREFIX=$(jq -nc --arg s "$(realpath "$HOME/pin/fakellm")" '[$s]')" <<<"$out" \
+  && grep -q '^PROMPT_VIA=stdin' <<<"$out" && grep -q '^ENV_PASS=FAKE_KEY,FAKE_MODE' <<<"$out"; } \
+  && ok "dry run names the command (the absolute path it runs, with the pinned script before the arguments), the prompt route and the environment passed (names only)" || no "dry fields: $out"
 
 out=$($DA local run "$RUN" --dry-run --effort high --model deep 2>&1); rc=$?
 want=$(jq -nc --arg c "$CLONE" --arg o "$OUT" '["fakellm","run","--model","fake-m-1","--effort","h","--clone",$c,"--out",$o]')
@@ -214,7 +487,8 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 rm -f "$OUT"; mkdir "$OUT"
 # A private request selects without the ability mirror; task text is still opened without waiting for a writer.
 prep "$T/r" lk-ab; task; rm -f "$RUN/ability"
-out=$(python3 -I lib/local_run.py "$RUN" --project rproj --runtime fakecmd --class write --dry-run 2>&1); rc=$?
+# (the copy of the tool that prepared the run checks its request: its codex definition is not the checkout's)
+out=$(python3 -I "$T/tool/lib/local_run.py" "$RUN" --project rproj --runtime fakecmd --class write --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^MODEL=fake-m-1$' <<<"$out" && ! grep -q Traceback <<<"$out"; } && ok "private command requests do not select from the ability mirror, even when absent" || no "no ability mirror: rc=$rc $out"
 echo build > "$RUN/ability"; rm -f "$RUN/task.md"; mkfifo "$RUN/task.md"
 out=$(timeout 30 $DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -242,8 +516,60 @@ grep -q "^MEMBERMARK=$RUN\$" "$tr" && ok "it carries the member mark QARGI_MEMBE
 [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -r '.argv | join(" ")' "$RUN/dispatch.json")" = "fakellm run --model fake-m-1 --effort h --clone $CLONE --out $OUT" ] && ! grep -q 'envval-k1' "$RUN/dispatch.json" \
   && ok "dispatch.json records the argv and the outcome, not an environment value" || no "dispatch.json: $(jq -c . "$RUN/dispatch.json" 2>&1) (wanted outcome ok, argv: fakellm run --model fake-m-1 --clone $CLONE --out $OUT)"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes after the run" || no "verify after run"
+# dispatch.json binds the run's transcript and report by hash; a run with no managed skills has no skills key, and one with no version_argv a client
+# with what the run started (the resolution) and no version
+{ [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$tr" | cut -c1-64)" ] && [ "$(jq -r .report_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$OUT/report.md" | cut -c1-64)" ] \
+  && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":"unset"}' ] && [ "$(jq 'has("skills") or (.client | has("version") or has("argv"))' "$RUN/dispatch.json")" = false ] \
+  && jq -e --arg e "$(realpath "$HOME/pin/sh")" --arg h "$(sha256sum < "$HOME/pin/sh" | cut -c1-64)" --arg s "$(realpath "$HOME/pin/fakellm")" \
+    '.client == {executable: $e, sha256: $h, source: "answer", prefix: [$s], chain: [], passed: [], notes: []}' "$RUN/dispatch.json" >/dev/null; } \
+  && ok "dispatch.json holds the sha256 of the transcript and of the report, catalog_settings an object with both features unset, no skills key, and a client that names what started and no version" || no "hashes: $(jq -c . "$RUN/dispatch.json")"
+for what in transcript report.md; do
+  cp -- "$OUT/$what" "$T/hash.keep"; echo changed-after-the-run >> "$OUT/$what"
+  vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+  { [ "$vrc" = 1 ] && grep -qF "$OUT/$what changed after the run" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+    && ok "a $what changed after the run fails verify, named" || no "changed $what: rc=$vrc $vout"
+  cp -- "$T/hash.keep" "$OUT/$what"
+done
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes again once they are as the run left them" || no "verify after restoring"
+cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; jq 'del(.transcript_sha256, .report_sha256)' "$T/dispatch.hashes" > "$RUN/dispatch.json"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 0 ] && [ "$(grep -c 'records no transcript or report hash' <<<"$vout")" = 1 ]; } \
+  && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
+cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
+# the transcript's hash is of the member's output as the runner wrote it (a pipe, never the file): a member that rewrites OUT/transcript while it runs
+# (a write-class sandbox may write OUT) leaves a file that differs from it, which the run notes and verify names
+RUNW=$RUN OUTW=$OUT CLONEW=$CLONE; prep "$T/r" w2f; task
+out=$(FAKE_MODE=forge FAKE_KEY="$T/forge-seen" $DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ "$(cat "$OUT/transcript")" = "forged by the member" ] && grep -q '^STDIN-END$' "$T/forge-seen" \
+  && [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$T/forge-seen" | cut -c1-64)" ] && [ "$(jq 'has("transcript_error")' "$RUN/dispatch.json")" = false ] \
+  && grep -qF "$OUT/transcript is not what the runner wrote from the member's output" "$T/err" && grep -q 'changed while the member ran' "$T/err"; } \
+  && ok "a transcript the member rewrote during its run: transcript_sha256 is of the stream the runner wrote, not of the forged file, and the run says so" \
+  || no "forged transcript: rc=$rc $out $(cat "$T/err") $(jq -c . "$RUN/dispatch.json")"
+vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$vrc" = 1 ] && grep -qF "$OUT/transcript changed after the run (or while the member ran" <<<"$vout" && ! grep -q Traceback <<<"$vout"; } \
+  && ok "and verify fails on it, naming the transcript" || no "forged transcript verify: rc=$vrc $vout"
+cp -- "$T/forge-seen" "$OUT/transcript"
+$DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
+RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
+
+# a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
+RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
+out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
+# (fakever is pinned like fakecmd: the executable is the native interpreter, and its script comes before the version arguments)
+{ [ "$rc" = 0 ] && [ "$(jq -cS .client "$RUN/dispatch.json")" = "$(jq -ncS --arg e "$(realpath "$HOME/pin/sh")" --arg h "$(sha256sum < "$HOME/pin/sh" | cut -c1-64)" --arg s "$(realpath "$HOME/pin/fakellm")" \
+    '{argv:["--version"],executable:$e,sha256:$h,version:"fakellm 7.1 (fixture)",source:"answer",prefix:[$s],chain:[],passed:[],notes:[]}')" ] \
+  && ! grep -q 'second line' "$RUN/dispatch.json" && grep -q '^ARG\[run\]' "$OUT/transcript" && ! grep -q '^ARG\[--version\]' "$OUT/transcript"; } \
+  && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
+cp -- "$T/bin/fakellm" "$T/fakellm.keep"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ] \
+  && [ "$(jq -r .client.sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$HOME/pin/sh" | cut -c1-64)" ]; } \
+  && ok "a client that cannot say its version is recorded as version null with the reason, and the run goes on" || no "client version failure: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out"
+cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"; rm -f "$T/fakellm.keep"
+setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
 # the run's temporary directory is the registry's (as `local clean` reads it), never the run's own tmpdir file, which a member can write
 REGTMP=$(jq -r --arg r "$RUN" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl" | tail -1)
@@ -380,11 +706,13 @@ jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && m
 
 # a runtime whose definition claims read_only_barrier (and the owner attested it) with barrier kind none and no read-only arguments in its
 # dispatch: nothing would hold the member, so the capability reads as no, however it was attested (a fail-closed answer): the read-only run is refused
-# like any barrier-less one, and the refusal says the claim has nothing behind it
+# like any barrier-less one, and the refusal says the claim has nothing behind it. These fakes, and the ones below, declare the modes of the member
+# box (dispatch.sandbox): prepare refuses a review of a runtime that declares none, before the barrier these cases are about is reached
 mk fakeclaim "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakeclaim",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c},agents:null,resources:{},barrier:{kind:"none"},
-  dispatch:{mode:"command",argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
+  dispatch:{mode:"command",sandbox:{net:"host",userns:"nested",dev:"full"},argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
 verify_ro fakeclaim
+accept_writes fakeclaim   # its write runs go on unboxed, as the fakes' above (the box is absent here); a read-only run never does
 setprov fakeclaim; prep_unheld_review rv2c; task
 [ "$(python3 -I lib/provider.py effective fakeclaim local read_only_barrier 2>&1)" = no ] && ok "fail-open claim: the attested claim with nothing behind it reads as no" || no "fail-open setup: $(python3 -I lib/provider.py effective fakeclaim local read_only_barrier 2>&1)"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -409,8 +737,8 @@ for v in write empty; do
   esac
   mk "fakeclaim$v" "$(jq -n --arg n "fakeclaim$v" --argjson ca "$CA" --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:$n,family:null,surface:"local",models:$m,
     capabilities:{read_only_barrier:$c},agents:null,resources:{},barrier:{kind:"none"},
-    dispatch:{mode:"command",argv:["fakellm","run","--model","{model}","--out","{out}"],class_argv:$ca,prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
-  verify_ro "fakeclaim$v"
+    dispatch:{mode:"command",sandbox:{net:"host",userns:"nested",dev:"full"},argv:["fakellm","run","--model","{model}","--out","{out}"],class_argv:$ca,prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
+  verify_ro "fakeclaim$v"; accept_writes "fakeclaim$v"
   setprov "fakeclaim$v"; prep_unheld_review "rv2$v"; task
   out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
   { [ "$rc" = 2 ] && grep -q "fakeclaim$v" <<<"$out" && grep -q "qargi provider accept fakeclaim$v --surface local --no-barrier" <<<"$out" && ! grep -q '^ARGV=' <<<"$out"; } \
@@ -423,14 +751,15 @@ HOOK='{"input":"json-stdin","tool_pointer":"/event/tool","command_pointer":"/eve
   "tool_names":{"shell":["run_shell"],"write":["patch_file"],"read":["open_file"]},"deny":{"exit":2,"stream":"stderr"},"allow":{"exit":0}}'
 mk fakehook "$(jq -n --argjson m "$M" --argjson c "$ROCELL" --argjson h "$HOOK" '{schema:2,kind:"provider",provider:"fakehook",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c},agents:null,resources:{},barrier:{kind:"hook",hook:$h},
-  dispatch:{mode:"command",argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
+  dispatch:{mode:"command",sandbox:{net:"host",userns:"nested",dev:"full"},argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
 mk fakehookargs "$(jq -n --argjson m "$M" --argjson c "$ROCELL" --argjson h "$HOOK" '{schema:2,kind:"provider",provider:"fakehookargs",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c},agents:null,resources:{},barrier:{kind:"hook",hook:$h},
-  dispatch:{mode:"command",argv:["fakellm","run","--model","{model}","--out","{out}"],class_argv:{"read-only":["--ro"]},prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
+  dispatch:{mode:"command",sandbox:{net:"host",userns:"nested",dev:"full"},argv:["fakellm","run","--model","{model}","--out","{out}"],class_argv:{"read-only":["--ro"]},prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
 mk fakeadapt "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakeadapt",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c},agents:null,resources:{},barrier:{kind:"adapter"},adapter:"adapter",adapter_verbs:["resolve","dispatch-local","barrier-check"],
-  dispatch:{mode:"command",argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
+  dispatch:{mode:"command",sandbox:{net:"host",userns:"nested",dev:"full"},argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
 for n in fakehook fakehookargs fakeadapt; do verify_ro "$n"; done
+accept_writes fakehook fakehookargs fakeadapt
 for n in fakehook fakeadapt; do
   setprov "$n"; prep "$T/r" "rv6$n" review; task
   out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -459,7 +788,7 @@ setprov fakeobj
 # barrier: the capability is true of the composition but the run would start with full write access.
 mk fakenobar "$(jq -n --argjson m "$M" '{schema:2,kind:"provider",provider:"fakenobar",family:null,surface:"local",models:$m,
   capabilities:{},agents:null,resources:{},barrier:{kind:"none"},
-  dispatch:{mode:"command",argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
+  dispatch:{mode:"command",sandbox:{net:"host",userns:"nested",dev:"full"},argv:["fakellm","run","--model","{model}","--out","{out}"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,output:{format:"text"}}}')"
 mk sandext "$(jq -n '{schema:2,kind:"extension",extension:"sandext",description:"a sandbox-args barrier",extends:"fakenobar",surface:"local",provides:["read_only_barrier"],
   adds:{capabilities:{read_only_barrier:{value:"yes",note:"sandbox flags"}},barrier:{kind:"sandbox-args"}}}')"
 mk skillext "$(jq -n '{schema:2,kind:"extension",extension:"skillext",description:"a skills directory",extends:"fakenobar",surface:"local",provides:["skills"],
@@ -473,6 +802,7 @@ P.record_verification(x, {"read_only_barrier": {"hash": P.extension_hash(x, b, "
 PY
 }
 attest_ext sandext fakenobar
+accept_writes fakenobar
 jq '.models.provider = "fakenobar" | .models.extensions = ["sandext", "skillext"]' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 [ "$(python3 -I lib/provider.py effective fakenobar local read_only_barrier --project rproj 2>&1)" = yes ] && ok "extension barrier: the composition counts the attested barrier as yes" || no "extension barrier setup: $(python3 -I lib/provider.py effective fakenobar local read_only_barrier --project rproj 2>&1)"
 prep "$T/r" rv3 review; task
@@ -503,6 +833,8 @@ setprov fakecmd
 # --- a runtime whose sandbox hides part of the filesystem (dispatch.hidden_paths): a run whose member would not see a path it works with is ----
 # refused, by prepare before it makes anything and by local run before it starts anything. The hidden place is HID, a directory of this test.
 HID=$(realpath "$T")/hid; mkdir -p "$HID" "$T/ok"; ln -s "$HID" "$T/lnk"
+# prepare probes the member box and refuses a review it cannot box, before the hidden paths: these runs are prepared with the stand-in box
+export QARGI_BWRAP=$T/box/bwrap
 mk fakehid "$(jq --arg h "$HID" '.provider = "fakehid" | .dispatch.hidden_paths = {prefixes: [$h], shown: {write: ["clone", "out", "tmp"]}, note: "the sandbox mounts its own hid"}' "$LIB/fakecmd/definition.json")"
 mk fakehidtmp "$(jq --arg h "$HID" '.provider = "fakehidtmp" | .dispatch.hidden_paths = {prefixes: [$h], note: "the sandbox binds nothing in"}' "$LIB/fakecmd/definition.json")"
 verify_ro fakehid
@@ -585,6 +917,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
   && ok "and a real run with that link starts nothing and records no attempt" || no "tmp link elsewhere, run: rc=$rc $out $(ls "$RUN" "$OUT")"
 rm -f "$TMP"; mv "$AWAY" "$TMP"
 setprov fakecmd
+export QARGI_BWRAP=$T/box/absent
 
 fi
 
@@ -601,7 +934,7 @@ if part codex; then
 setprov codex; prep "$T/r" cx1; task
 out=$($DA local run "$RUN" --dry-run 2>"$T/err"); rc=$?
 want=$(jq -nc --arg c "$CLONE" --arg o "$OUT" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6.1-terra","-c","model_reasoning_effort=high","-o","FINAL","--sandbox","workspace-write","--add-dir",$o,"--add-dir",($c + "/.git")]')
-{ [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | finarg)" = "$want" ] && grep -qxF "COMMAND=$(realpath "$T/bin/codex")" <<<"$out" && grep -q '^PROMPT_VIA=stdin$' <<<"$out" && grep -q '^CLASS=write$' <<<"$out"; } \
+{ [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | finarg)" = "$want" ] && grep -qxF "COMMAND=$(realpath "$HOME/pin/sh")" <<<"$out" && grep -qxF "COMMAND_PREFIX=$(jq -nc --arg s "$(realpath "$HOME/pin/codex")" '[$s]')" <<<"$out" && grep -q '^PROMPT_VIA=stdin$' <<<"$out" && grep -q '^CLASS=write$' <<<"$out"; } \
   && ok "codex, write: codex exec in the clone, the balanced model, the last message to the run's own new file, the workspace-write sandbox with OUT and the clone's .git added" || no "codex write argv: rc=$rc [$(arg0 <<<"$out")] want [$want] $(cat "$T/err")"
 # the clone's .git is a writable root of the sandbox: one an earlier run left as a link (to anywhere) refuses the run, so the grant never leaves the run
 mv "$CLONE/.git" "$CLONE/.git.real"; ln -s "$CLONE/.git.real" "$CLONE/.git"
@@ -612,24 +945,27 @@ rm -f "$CLONE/.git"; mv "$CLONE/.git.real" "$CLONE/.git"
 out=$($DA local run "$RUN" --dry-run --model fast --effort max 2>&1); rc=$?
 want=$(jq -nc --arg c "$CLONE" --arg o "$OUT" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6-luna","-c","model_reasoning_effort=max","-o","FINAL","--sandbox","workspace-write","--add-dir",$o,"--add-dir",($c + "/.git")]')
 { [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | finarg)" = "$want" ] && ! grep -q '^NOTE=effort' <<<"$out"; } && ok "codex: a tier is passed as the catalog's id and an effort as -c model_reasoning_effort" || no "codex model and effort: rc=$rc [$(arg0 <<<"$out")] want [$want]"
-if [ "$(command -v codex)" = "$T/bin/codex" ]; then out=$($DA local run "$RUN" 2>"$T/err"); rc=$?; else rc=x; out="the first codex on PATH is $(command -v codex), not the fake: the real run is not made"; : > "$T/err"; fi
+# codex is pinned in rproj (pin_fake): the run starts the copy of bash and the script that starts the fake, never a codex found on PATH
+cxcmd=$($DA local run "$RUN" --dry-run 2>/dev/null | sed -n 's/^COMMAND=//p')
+if [ "$cxcmd" = "$(realpath "$HOME/pin/sh")" ]; then out=$($DA local run "$RUN" 2>"$T/err"); rc=$?; else rc=x; out="the run would start $cxcmd, not the pinned copy: the real run is not made"; : > "$T/err"; fi
 { [ "$rc" = 0 ] && grep -q '^ARG\[--sandbox\]$' "$OUT/transcript" && grep -q '^ARG\[workspace-write\]$' "$OUT/transcript" \
   && sed -n '/^STDIN-BEGIN/,/^STDIN-END/p' "$OUT/transcript" | grep -q 'TASK: change the thing'; } && ok "codex: a real run of the fake gets the argv as separate arguments and the prompt on its standard input" || no "codex run: rc=$rc $out $(cat "$T/err")"
 { grep -q '^USAGE=none: no line of the transcript is a usage report' <<<"$out" && [ "$(jq -c .usage.events "$RUN/dispatch.json")" = 0 ]; } \
   && ok "a transcript with no usage event says so (USAGE=none) and records 0 events" || no "usage none: $(grep '^USAGE' <<<"$out") $(jq -c .usage "$RUN/dispatch.json" 2>&1)"
-out=$($DA local prepare --repo "$T/r" --base main --slug cxr0 --scratch "$T" --role review 2>&1); rc=$?
+# (a review is prepared with the stand-in box: prepare refuses one it cannot box before the barrier, as prep says)
+out=$(QARGI_BWRAP=$T/box/bwrap $DA local prepare --repo "$T/r" --base main --slug cxr0 --scratch "$T" --role review 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out" && ! grep -q 'no-barrier' <<<"$out"; } \
   && ok "codex, read-only: its sandbox barrier is dated (partial), so prepare takes the review role with no acceptance" || no "codex ro prepare: rc=$rc $out"
 prep "$T/r" cxr review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
-want=$(jq -nc --arg c "$CLONE" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6.1-sol","-c","model_reasoning_effort=high","-o","FINAL","--sandbox","read-only"]')
+want=$(jq -nc --arg c "$CLONE" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6.2-sol","-c","model_reasoning_effort=high","-o","FINAL","--sandbox","read-only"]')
 { [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | finarg)" = "$want" ] && grep -q '^CLASS=read-only$' <<<"$out" && ! grep -q -e '--add-dir' -e '[.]git' <<<"$(arg0 <<<"$out")" \
   && grep -q '^NOTE=codex has only a partial read-only barrier on local' <<<"$out"; } \
   && ok "codex, read-only: the read-only sandbox, no write group (no writable directory, the clone's .git included) and the partial barrier's note" || no "codex ro argv: rc=$rc [$(arg0 <<<"$out")] want [$want] $out"
 # its sandbox hides /dev (here CXHID, the copy's place for it): a review run there would see neither its clone nor its contract, and a build run
 # no contract; a run outside whose TMP would lie there (as prepare puts TMP on /dev/shm) has its TMP on disk instead
 mkdir -p "$CXHID"
-out=$($DA local prepare --repo "$T/r" --base main --slug cxh1 --scratch "$CXHID" --role review 2>&1); rc=$?
+out=$(QARGI_BWRAP=$T/box/bwrap $DA local prepare --repo "$T/r" --base main --slug cxh1 --scratch "$CXHID" --role review 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "this read-only run of codex" <<<"$out" && grep -qF "CLONE $CXHID/qargi.XXXXXX/clone lies under $CXHID" <<<"$out" \
   && grep -q 'mounts a /dev of its own' <<<"$out" && [ -z "$(ls -A "$CXHID")" ]; } \
   && ok "codex: prepare refuses a review run where its sandbox hides the run, and makes nothing" || no "codex hidden ro: rc=$rc $out"
@@ -637,14 +973,14 @@ out=$($DA local prepare --repo "$T/r" --base main --slug cxh2 --scratch "$CXHID"
 { [ "$rc" = 2 ] && grep -qF "CONTRACT $CXHID/qargi.XXXXXX/contract" <<<"$out" && ! grep -q '^  CLONE' <<<"$out"; } \
   && ok "codex: and a build run there, whose clone, OUT and TMP the sandbox binds in but whose contract it hides" || no "codex hidden write: rc=$rc $out"
 for r in build review; do
-  out=$(QARGI_RUN_TMP=$CXHID $DA local prepare --repo "$T/r" --base main --slug "cxh3$r" --scratch "$T" --role "$r" 2>&1); rc=$?
+  out=$(QARGI_BWRAP=$T/box/bwrap QARGI_RUN_TMP=$CXHID $DA local prepare --repo "$T/r" --base main --slug "cxh3$r" --scratch "$T" --role "$r" 2>&1); rc=$?
   { [ "$rc" = 0 ] && grep -q '^TMP=.*/qargi[.][A-Za-z0-9]*/[t]mp$' <<<"$out" && ! grep -q "^TMP=$CXHID" <<<"$out" && grep -qF 'qargi: note: TMP is ' <<<"$out" && grep -qF "the sandbox of codex hides $CXHID from the member" <<<"$out"; } \
     && ok "codex: a $r run whose TMP place is hidden gets its TMP on disk in the run" || no "codex hidden tmp $r: rc=$rc $out"
 done
 # a copy with the barrier's date removed (in the library, with no record either): the claim counts as none, so the review role needs the acceptance
 mk codexundated "$(jq '.provider = "codexundated" | del(.resources.contract_addenda) | .capabilities.read_only_barrier.verified_on = null' "$CX")"
 setprov codexundated
-out=$($DA local prepare --repo "$T/r" --base main --slug cxu0 --scratch "$T" --role review 2>&1); rc=$?
+out=$(QARGI_BWRAP=$T/box/bwrap $DA local prepare --repo "$T/r" --base main --slug cxu0 --scratch "$T" --role review 2>&1); rc=$?
 { [ "$rc" != 0 ] && grep -q 'qargi provider accept codexundated --surface local --no-barrier --project rproj' <<<"$out"; } \
   && ok "codex undated, read-only: the barrier counts as none and prepare refuses the review role with the accept command" || no "codex undated ro prepare: rc=$rc $out"
 jq '.models.accept_no_barrier = {local: {by: "owner", at: "2026-11-11", reason: "test"}}' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
@@ -655,16 +991,18 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
   && ok "and local run refuses it too, once the acceptance it was prepared under is gone" || no "codex undated ro: rc=$rc $out"
 jq '.models.accept_no_barrier = {local: {by: "owner", at: "2026-11-11", reason: "test"}}' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
-want=$(jq -nc --arg c "$CLONE" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6.1-sol","-c","model_reasoning_effort=high","-o","FINAL","--sandbox","read-only"]')
+want=$(jq -nc --arg c "$CLONE" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6.2-sol","-c","model_reasoning_effort=high","-o","FINAL","--sandbox","read-only"]')
 { [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | finarg)" = "$want" ] && grep -q '^CLASS=read-only$' <<<"$out"; } \
   && ok "codex undated, read-only (accepted): the same read-only sandbox" || no "codex undated ro argv: rc=$rc [$(arg0 <<<"$out")] want [$want]"
 jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 # copies in the library, attested: with the read-only group the barrier holds (partial, with its note); without it a read-only run is refused
 fi
 # (a fixture of the codex and report parts: it runs in every part)
-mk codexro "$(jq '.provider = "codexro" | del(.resources.contract_addenda)' "$CX")"
+mk codexro "$(jq --slurpfile cx lib/providers/codex.json '.provider = "codexro" | del(.resources.contract_addenda) |
+  .dispatch.home.link = $cx[0].dispatch.home.link' "$CX")"
 mk codexnoro "$(jq '.provider = "codexnoro" | del(.resources.contract_addenda) | .dispatch.argv |= map(select((type == "object" and .class == "read-only") | not))' "$CX")"
 verify_controls codexro; verify_ro codexnoro
+accept_writes codexro codexnoro   # their write runs go on unboxed, as codex's (the box is absent here)
 if part codex; then
 setprov codexro; prep "$T/r" cxr2 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -855,7 +1193,7 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 rm -f "$MEM/auth.json"; rm -rf "$HOME/.ssh"; mv "$MEM/auth.keep" "$MEM/auth.json"
 # a definition whose run home breaks a rule is refused before anything runs (the rules are provider.home_problems, tested in test_provider.py)
 mk codexbad "$(jq '.provider = "codexbad" | del(.resources.contract_addenda) | .dispatch.home.link[0].from = "~/.ssh/id_ed25519"' "$CX")"
-setprov codexbad; prep "$T/r" hm2; task
+accept_writes codexbad; setprov codexbad; prep "$T/r" hm2; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q "never linked into a run: the user's ssh keys" <<<"$out" && ! grep -q '^ARGV=' <<<"$out"; } && ok "a run home that links an ssh key is refused" || no "home bad definition: rc=$rc $out"
 
@@ -916,7 +1254,8 @@ wait_until 'grep -q "waiting for it to end" "$T/lk2.out"' 30
 # hermetic: allow sleep (a negative check: what follows asserts that nothing has started, so there is no event to poll for, only a moment to let a wrongly started member show)
 sleep 1
 { grep -qxF 'qargi: note: another codex member run holds the lock ~/.codex-members/.qargi-run.lock (one run at a time per sign-in); waiting for it to end' "$T/lk2.out" \
-  && [ ! -s "$T/lk2.rc" ] && [ ! -e "$LK2/out/transcript" ] && [ ! -e "$LK2/home/.codex/auth.json" ] && [ "$(jq -r .outcome "$LK2/dispatch.json")" = running ] && ! grep -qF "$HOME" "$T/lk2.out"; } \
+  && [ ! -s "$T/lk2.rc" ] && [ ! -e "$LK2/out/transcript" ] && [ ! -e "$LK2/home/.codex/auth.json" ] && [ "$(jq -r .outcome "$LK2/dispatch.json")" = running ] \
+  && ! grep -v '^qargi: note: the run starts .*, pinned for codex by ' "$T/lk2.out" | grep -qF "$HOME"; } \
   && ok "a second run waits with a printed notice: its member is not started and its run home holds no link while the first runs" || no "second run waits: $(cat "$T/lk2.out") $(ls -A "$LK2/out" "$LK2/home")"
 # a signal ends the wait: the run is interrupted, holds nothing, and the first run goes on
 ( $DA local run "$LK3" > "$T/lk3.out" 2>&1; echo $? > "$T/lk3.rc" ) &
@@ -988,6 +1327,8 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(tomljson "$CFG" | jq -cS .)" = "$BASE" ] && [ "$(stat -c %a "$CFG")" = 600 ] \
   && [ "$(jq -cS .run_config "$RUN/dispatch.json")" = "$(jq -ncS --arg f "$CFG" --argjson b "$BASE" '{file:$f,role:"build",tools:[],baseline:$b}')" ]; } \
   && ok "and the run writes the baseline alone over what an earlier run or a member left there (no server, no trust entry)" || no "no mcp run: rc=$rc $out $(cat "$CFG")"
+[ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":"unset"}' ] \
+  && ok "the shipped codex's run sets neither catalog feature: both are recorded unset" || no "codex catalog_settings: $(jq -c .catalog_settings "$RUN/dispatch.json")"
 NOMCP=$(settings "$CFG")
 jq -e '.approval_policy == "never" and .sandbox_workspace_write.network_access == false and .sandbox_workspace_write.exclude_slash_tmp == true
   and .web_search == "disabled" and .features.hooks == false and .features.apps == false and .features.plugins == false and .skills.bundled.enabled == false
@@ -1020,15 +1361,19 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(cat "$T/victim2")" = precious ] && [ ! -L "$CFG" ] && [ "$(tomljson "$CFG" | jq -cS .mcp_servers)" = "$want" ]; } \
   && ok "a link in place of the run's MCP file is replaced by the file, and what it pointed to is untouched" || no "mcp planted link: rc=$rc $out; victim=$(cat "$T/victim2")"
 # the read-only class: the declared reads only
+cp "$CX" "$T/plain.json"
+jq --slurpfile cx lib/providers/codex.json '.dispatch.home.link = $cx[0].dispatch.home.link' "$T/plain.json" > "$CX"
+python3 tests/dummy_signin.py > "$MEM/auth.json"
 jq '.models.accept_no_barrier = {local: {by: "owner", at: "2026-11-11", reason: "test"}}' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 prep "$T/r" mc2 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^RUN_CONFIG_TOOLS=mcp__cx__getStatus,mcp__cx__platform_list_items$' <<<"$out"; } \
   && ok "codex, read-only: the run's MCP file lists only the declared reads (no auto tool, no write-like one)" || no "mcp ro dry: rc=$rc $(grep '^RUN_CONFIG' <<<"$out")"
-out=$($DA local run "$RUN" 2>&1); rc=$?
+out=$(PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap $DA local run "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(tomljson "$RUN/home/.codex/config.toml" | jq -c '.mcp_servers.cx.enabled_tools')" = '["getStatus","platform.list_items"]' ] \
   && [ "$(settings "$RUN/home/.codex/config.toml")" = "$NOMCP" ] \
   && ok "and the file the read-only run gets holds just those, with the same settings as a write run" || no "mcp ro run: rc=$rc $out"
+mv "$T/plain.json" "$CX"
 # the role is the lead's registry's, never the run's own ability file
 prep "$T/r" mc3 review; task; echo build > "$RUN/ability"
 out=$($DA local run "$RUN" --dry-run 2>&1)
@@ -1037,6 +1382,7 @@ jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && m
 # --- default-off managed delivery: the lead's skills, linked where a Codex lead session finds them (~/.codex/skills, ~/.agents/skills, and
 # untracked in the lead's checkout under .agents/skills), are in none of the places Codex reads skills from in a run (CODEX_HOME/skills, HOME/.agents/skills,
 # the clone's .agents/skills), and the run's configuration turns the bundled skills off. The fake codex lists every skill it could load.
+# (codex is pinned in rproj to a script that hands over to $T/bin/codex: the fake below takes its place for this run, and the fake before comes back after)
 mkdir -p "$T/skillbin" "$HOME/.codex/skills" "$HOME/.agents/skills" "$T/r/.agents/skills"
 ln -s "$PWD/skills/qargi-flow" "$HOME/.codex/skills/qargi-flow"; ln -s "$PWD/skills/qargi-verify" "$HOME/.agents/skills/qargi-verify"
 ln -s "$PWD/skills/qargi-task" "$T/r/.agents/skills/qargi-task"
@@ -1050,7 +1396,9 @@ echo "SKILLROOTS-CHECKED"
 SH
 chmod 755 "$T/skillbin/codex"
 setprov codex; prep "$T/r" sk1; task
-out=$(PATH=$T/skillbin:$PATH $DA local run "$RUN" 2>&1); rc=$?
+cp "$T/bin/codex" "$T/codex.keep"; cp "$T/skillbin/codex" "$T/bin/codex"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+cp "$T/codex.keep" "$T/bin/codex"; rm -f "$T/codex.keep"
 { [ "$rc" = 0 ] && grep -q '^SKILLROOTS-CHECKED$' "$OUT/transcript" && ! grep -q '^SKILL=' "$OUT/transcript" && [ ! -e "$CLONE/.agents" ] \
   && [ "$(tomljson "$RUN/home/.codex/config.toml" | jq -c .skills)" = '{"bundled":{"enabled":false}}' ]; } \
   && ok "default-off delivery excludes these untracked lead links (qargi-flow, qargi-verify, qargi-task), and bundled skills are off" || no "member skills: rc=$rc $(grep -E '^SKILL' "$OUT/transcript")"
@@ -1083,11 +1431,77 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 setprov fakecfg; prep "$T/r" mc6; task
 out=$($DA local run "$RUN" --dry-run 2>&1)
 { ! grep -q -- '--mcp-file' <<<"$(arg0 <<<"$out")" && grep -q '^RUN_CONFIG=none' <<<"$out" && ! grep -q '^RUN_CONFIG_BASELINE=' <<<"$out"; } && ok "and without a baseline or a tool for the role the flag is left out" || no "fakecfg none: $out"
+# catalog_settings reads what the run's configuration file sets (never the client): a baseline that sets one of the two features shows its value, in the
+# file's own format, and the other stays unset; the shipped codex's run sets neither
+mk fakecfgf "$(jq '.provider = "fakecfgf" | .dispatch.run_config.baseline = {features: {omit_skill_descriptions: true, other: 1}}' "$LIB/fakecfg/definition.json")"
+setprov fakecfgf; prep "$T/r" mc7; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":"unset","omit_skill_descriptions":true}' ]; } \
+  && ok "catalog_settings records the value a baseline set for one feature (json file) and unset for the other" || no "catalog_settings json: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgt "$(jq '.provider = "fakecfgt" | .resources.mcp.format = "toml" | .dispatch.run_config.file = "mcp.toml" | .dispatch.run_config.baseline = {features: {compress_skill_paths: false}}' "$LIB/fakecfg/definition.json")"
+setprov fakecfgt; prep "$T/r" mc8; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unset"}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml"; } \
+  && ok "catalog_settings reads a TOML configuration file too: a feature set to false is recorded as false, not unset" || no "catalog_settings toml: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json") $(cat "$RUN/config/mcp.toml" 2>&1)"
+# the run's argv is read too, over the file as the client applies it: a -c features.NAME=VALUE and an --enable NAME show their value, where the file says
+# false or nothing; a -c whose value does not parse gives unparsed
+mk fakecfga "$(jq '.provider = "fakecfga" | .dispatch.argv |= [.[0], "-c", "features.omit_skill_descriptions=true", "--enable", "compress_skill_paths"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfga; prep "$T/r" mc9; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":true,"omit_skill_descriptions":true}' ] && grep -q '^compress_skill_paths = false' "$RUN/config/mcp.toml" \
+  && grep -q '^ARG\[features.omit_skill_descriptions=true\]$' "$OUT/transcript"; } \
+  && ok "catalog_settings records a feature the argv sets (-c, --enable), over the file's false" || no "catalog_settings argv: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+mk fakecfgu "$(jq '.provider = "fakecfgu" | .dispatch.argv |= [.[0], "--config", "features.omit_skill_descriptions=not a value"] + .[1:]' "$LIB/fakecfgt/definition.json")"
+setprov fakecfgu; prep "$T/r" mc10; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -cS .catalog_settings "$RUN/dispatch.json")" = '{"compress_skill_paths":false,"omit_skill_descriptions":"unparsed"}' ]; } \
+  && ok "an argv value that does not parse is recorded unparsed, never unset" || no "catalog_settings argv unparsed: rc=$rc $out $(jq -c .catalog_settings "$RUN/dispatch.json")"
+# a configuration file that does not parse is unparsed for both features (qargi writes the file itself, so this is the function on its own), unless the argv sets one
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+bad = {"data": b"[features\nomit_skill_descriptions = ", "format": "toml"}
+print(json.dumps([L.catalog_settings(bad), L.catalog_settings(bad, ["x", "-c", "features.compress_skill_paths=false"]),
+                  L.catalog_settings({"data": b"[1]", "format": "json"}), L.catalog_settings(None, ["x", "-c", "model_reasoning_effort=low"])], sort_keys=True))
+PY
+)
+[ "$got" = '[{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": false, "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}, {"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}]' ] \
+  && ok "a configuration file that does not parse gives unparsed, not unset; an argv override still shows; another -c key changes nothing" || no "catalog_settings unparsed file: $got"
+# the edges: a features table in -c (what it leaves out and the file set is not known, as the client may replace the table or merge into it; what nothing set stays
+# unset), and a profile (no shipped definition uses one, so what a profile sets, or a profile the run selects, is unparsed, over any later top-level setting)
+got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as L
+t = {"data": b"[features]\nomit_skill_descriptions = true\n", "format": "toml"}
+p = {"data": b"[profiles.x.features]\ncompress_skill_paths = true\n", "format": "toml"}
+P = lambda *a: {"data": b"profile = 'x'\n[profiles.x]\nmodel = 'm'\n", "format": "toml"}
+print(json.dumps([
+    L.catalog_settings(None, ["x", "-c", "features={compress_skill_paths=true}"]),
+    L.catalog_settings(t, ["x", "-c", "features={compress_skill_paths=true}"]),
+    L.catalog_settings(t, ["x", "-c", "features={omit_skill_descriptions=false}"]),
+    L.catalog_settings(None, ["x", "-c", "features={omit_skill_descriptions=true, compress_skill_paths=false}"]),
+    L.catalog_settings(None, ["x", "-c", "features={omit_skill_descriptions=}"]),
+    L.catalog_settings(p),
+    L.catalog_settings(p, ["x", "-c", "features.compress_skill_paths=false"]),
+    L.catalog_settings(None, ["x", "-c", "profiles.q.features.omit_skill_descriptions=true"]),
+    L.catalog_settings(None, ["x", "-c", "profiles.q.model=\"m\""]),
+    L.catalog_settings(None, ["x", "--profile", "q"]),
+    L.catalog_settings(None, ["x", "-p", "q"]),
+    L.catalog_settings(None, ["x", "-c", "profile=\"q\""]),
+    L.catalog_settings(P()),
+], sort_keys=True))
+PY
+)
+U='{"compress_skill_paths": "unparsed", "omit_skill_descriptions": "unparsed"}'; N='{"compress_skill_paths": "unset", "omit_skill_descriptions": "unset"}'
+[ "$got" = "[{\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": true, \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": false}, {\"compress_skill_paths\": false, \"omit_skill_descriptions\": true}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unparsed\", \"omit_skill_descriptions\": \"unset\"}, {\"compress_skill_paths\": \"unset\", \"omit_skill_descriptions\": \"unparsed\"}, $N, $U, $U, $U, $U]" ] \
+  && ok "catalog_settings: a -c features table gives what it names (what the file set and it leaves out is unparsed), and a profile's feature, or a selected profile, is unparsed" || no "catalog_settings edges: $got"
 rm -f "$T/bin/codex"
-# without the fake, the first codex on PATH is the stub of tests/hermetic.sh: a real codex installed on the machine never runs in a test
+# without the fake, the first codex on PATH is the native stop of tests/hermetic.sh: a real codex installed on the machine never runs in a test
 out=$(codex exec 2>&1); rc=$?
-{ [ "$(command -v codex)" = "$HERMETIC/bin/codex" ] && [ "$rc" = 127 ] && grep -q 'the real codex is not available' <<<"$out"; } \
-  && ok "with no fake, codex is the hermetic stub, which fails" || no "codex stub: $(command -v codex) rc=$rc $out"
+{ [ "$(command -v codex)" = "$HERMETIC/stop/codex" ] && [ "$rc" = 127 ] && grep -q 'the real codex is not available' <<<"$out"; } \
+  && ok "with no fake, codex is the hermetic native stop, which fails" || no "codex stop: $(command -v codex) rc=$rc $out"
 setprov fakecmd
 
 fi
@@ -1188,17 +1602,25 @@ c='' a=("\$@")
 while [ \$# -gt 0 ]; do [ "\$1" = -C ] && c=\$2; shift; done
 if [ -f "$T/stub-patch" ]; then mkdir -p "\$(dirname "\$c")/out/patches"; printf 'From 0 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\nx\n' > "\$(dirname "\$c")/out/patches/0001-x.patch"; fi
 if [ -f "$T/stub-final" ]; then QARGI_STUB_FINAL=\$(cat "$T/stub-final"); export QARGI_STUB_FINAL; fi
+export QARGI_STUB_LOG="$T/review-prompts"
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
+save_path=$PATH
+export PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap
+python3 tests/dummy_signin.py > "$MEM/auth.json"
 setprov codexro; prep "$T/r" pk1 review; task
 BSHA=$(git -C "$T/r" rev-parse main)
 out=$($DA local run "$RUN" --effort low 2>&1); rc=$?
+scan=$(jq -r .secret_scan "$RUN/dispatch.json")
+{ [ "$scan" = "secret-scan pass 0 commits, 0 allowed" ] && grep -Fxq "SECRET_SCAN=$scan" <<<"$out" && jq -e --arg line "SECRET_SCAN=$scan" '.stdin | split("## Recorded by qargi for this run") | last | split("\n") | index($line) != null' "$T/review-prompts" >/dev/null; } \
+  && ok "the no-write reviewer gets the recorded range verdict in the prompt" || no "review scan: $scan"
 { [ "$rc" = 0 ] && cmp -s tests/providers/codex/final-message.md "$OUT/report.md" && grep -q "^MANIFEST=$OUT/manifest.json (written by the lead: status DONE" <<<"$out" \
   && [ "$(jq -r .manifest.state "$RUN/dispatch.json")" = written ]; } && ok "e2e: a read-only codex run (the stub) returns its report as OUT/report.md and the lead writes OUT/manifest.json" || no "e2e run: rc=$rc $out"
-jq -e --arg b "$BSHA" --arg id "${RUN##*/}" '.status == "DONE" and .commits == [] and .gates == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
+jq -e --arg b "$BSHA" --arg id "${RUN##*/}" --arg scan "$scan" '.status == "DONE" and .commits == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
+  and .gates == [{name:"secret-scan",command:("qargi secret-scan --project rproj --range " + $b + "..HEAD"),result:"pass",exit_code:0,verdict_line:$scan}]
   and .base == {branch: "main", sha: $b} and .artifacts == [{path: "report.md", kind: "report"}] and (has("verdict") | not)
-  and .run.id == $id and .run.role == "review" and .run.runtime == "codexro" and .run.class == "read-only" and .run.model == "gpt-6.1-sol"
+  and .run.id == $id and .run.role == "review" and .run.runtime == "codexro" and .run.class == "read-only" and .run.model == "gpt-6.2-sol"
   and .run.effort == "low" and .run.effort_native == "low" and .run.outcome == "ok" and .run.exit == 0 and .run.packaged_by == "qargi local run"' "$OUT/manifest.json" >/dev/null \
   && ok "the manifest is the minimal report-only one, with the run's id, role, runtime, class, model, effort and base from the lead's record; no test, no verdict" || no "e2e manifest: $(cat "$OUT/manifest.json")"
 out=$($DA local verify "$RUN" 2>&1); rc=$?
@@ -1210,7 +1632,29 @@ out=$($DA local clean "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$pkrun" ]; } && ok "e2e: qargi local clean closes it" || no "e2e clean: rc=$rc $out"
 # a rerun that returns no report leaves neither the report nor the lead's manifest of the earlier run as this run's
 prep "$T/r" pk2 review; task
+mkdir -p "$QARGI_CONF/secret-scan"
+cp "$T/review-prompts" "$T/prompts.before"
+state="$QARGI_STATE/attempts/${RUN##*/}/state.json"
+cp "$state" "$T/state.before"
+printf 'malformed\n' > "$QARGI_CONF/secret-scan/rproj.allow"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^secret-scan fail: allowlist:' <<<"$out" && cmp -s "$state" "$T/state.before" \
+  && cmp -s "$T/review-prompts" "$T/prompts.before" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/manifest.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "a failed scan starts no reviewer and consumes no attempt" || no "failed review scan: rc=$rc $out"
+rm -f "$QARGI_CONF/secret-scan/rproj.allow"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 0 ] && [ -f "$OUT/manifest.json" ] || no "pk2 first run: rc=$rc $out"
+sha256sum "$state" "$T/review-prompts" "$RUN/dispatch.json" "$OUT/report.md" "$OUT/manifest.json" > "$T/before.retry"
+printf 'malformed\n' > "$QARGI_CONF/secret-scan/rproj.allow"
+out=$($DA local run "$RUN" --again 2>&1); rc=$?
+rm -f "$QARGI_CONF/secret-scan/rproj.allow"
+{ [ "$rc" = 1 ] && grep -q '^secret-scan fail: allowlist:' <<<"$out" && sha256sum -c --status "$T/before.retry"; } \
+  && ok "a failed scan on retry preserves the previous attempt" || no "failed scan retry: rc=$rc $out"
+cp "$RUN/dispatch.json" "$T/passed.dispatch"
+jq '.secret_scan="secret-scan fail: nothing was scanned"' "$T/passed.dispatch" > "$RUN/dispatch.json"
+out=$($DA review check "$OUT" --lead 2>&1); rc=$?
+cp "$T/passed.dispatch" "$RUN/dispatch.json"
+{ [ "$rc" = 1 ] && grep -q 'secret scan recorded in dispatch.json did not pass' <<<"$out"; } \
+  && ok "review check refuses a claimed pass over a recorded failure" || no "review check on failed scan: rc=$rc $out"
 : > "$T/stub-final"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$OUT/report.md" ] && [ ! -e "$OUT/manifest.json" ] && [ -f "$OUT/report.md.previous" ] && [ -f "$OUT/manifest.json.previous" ] \
@@ -1221,6 +1665,13 @@ out=$($DA review check "$OUT" 2>&1); rc=$?
 out=$($DA local verify "$RUN" 2>&1); grep -q 'holds no report' <<<"$out" && ok "missing report: local verify says OUT holds no report" || no "pk2 verify: $out"
 out=$($DA local clean "$RUN" 2>&1); rc=$?
 { [ "$rc" != 0 ] && grep -q 'holds no manifest' <<<"$out" && [ -d "$RUN" ]; } && ok "missing report: local clean refuses it, as before" || no "pk2 clean: rc=$rc $out"
+printf 'DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n' | $DA review save "$RUN" >/dev/null || no "pk2 external save"
+out=$($DA review check "$OUT" --lead 2>&1); rc=$?
+rm -f "$RUN/dispatch.json"
+verify_out=$($DA local verify "$RUN" 2>&1); vrc=$?
+after=$($DA review check "$OUT" --lead 2>&1); arc=$?
+{ [ "$rc" != 0 ] && [ "$vrc" != 0 ] && [ "$arc" != 0 ] && grep -q 'no private report scan' <<<"$verify_out" && [ ! -e "$QARGI_STATE/runs/${RUN##*/}" ]; } \
+  && ok "an empty scanned dispatch cannot gain verification through review save" || no "pk2 substitution: $out $verify_out $after"
 rm -f "$T/stub-final"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ -f "$OUT/manifest.json" ] && [ ! -e "$OUT/manifest.json.previous" ] && [ ! -e "$OUT/report.md.previous" ] && grep -q '^PREVIOUS_MANIFEST=replaced' <<<"$out"; } \
@@ -1268,6 +1719,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "the manifest of an earlier run ($OUT/manifest.json) is not a plain file of its own" <<<"$out" && [ "$(cat "$T/victim4")" = precious ] && [ ! -e "$RUN/dispatch.json" ]; } \
   && ok "a link as the manifest of a read-only run refuses the run; what it points to is untouched" || no "pk4 link: rc=$rc $out"
 rm -f "$OUT/manifest.json" "$T/victim4" "$T/bin/codex"
+export PATH=$save_path QARGI_BWRAP=$T/box/absent
 
 # --- a write run of codex returns the normal series: the member commits in its clone (its .git is a writable root of the sandbox) and collects ---
 # End to end with the conformance stub in place of the command: before the stub writes the last message, the fake does what a build member does with
@@ -1286,14 +1738,19 @@ b=\$(awk '\$1 == "local" && \$2 == "refs/heads/main" {print \$3}' "\$r/refs.befo
   mkdir -p "\$o/patches"; "\$GIT" format-patch -q --binary -o "\$o/patches" "\$b..HEAD"
   s=\$("\$GIT" rev-parse HEAD)
   jq -n --arg b "\$b" --arg s "\$s" '{status: "DONE", base: {branch: "main", sha: \$b}, branch: "agent/wx1", scope: ["CHANGED.txt"],
-    done: {command: "grep -qx ok CHANGED.txt", exit_code: 0, output_tail: ""}, gates: [], commits: [{sha: \$s, subject: "Changed: the file the task asks for"}],
+    done: {command: "grep -qx ok CHANGED.txt", exit_code: 0, output_tail: ""}, gates: [{name: "secret-scan", command: "qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result: "pass", exit_code: 0, verdict_line: "secret-scan pass 1 commits, 0 allowed"}],
+    commits: [{sha: \$s, subject: "Changed: the file the task asks for"}],
     commit_advice: [{sha: \$s, subject: "Changed: the file the task asks for", why_separate: "one change", depends_on: [], builds_alone: true}],
     patch_groups: [{name: "the change", why: "the task", commits: [\$s]}], touched_paths: [{path: "CHANGED.txt", reason: "the task"}]}' > "\$o/manifest.json"
   printf '0001 Changed: the file the task asks for\n' > "\$o/series.md" ) || exit 9
 exec "$STUBX" "\${a[@]}"
 SH
 chmod 755 "$T/bin/codex"
-setprov codex; prep "$T/r" wx1; printf 'BASE: main\nSCOPE: CHANGED.txt\n\nTASK: add CHANGED.txt holding ok\n\nDONE: grep -qx ok CHANGED.txt\n' > "$RUN/task.md"
+setprov codex
+printf 'add CHANGED.txt holding ok\n' > "$T/write-task"
+prep "$T/r" wx1 build --task-file "$T/write-task" --scope CHANGED.txt --done 'grep -qx ok CHANGED.txt'
+grep -qF 'Untracked files alone allow success but block ordinary cleanup. Commit and collect them too.' "$RUN/task.md" \
+  && ok "the Codex task explains how to preserve untracked work" || no "untracked work guidance missing from the task"
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ -f "$OUT/patches/0001-Changed-the-file-the-task-asks-for.patch" ] && [ -f "$OUT/manifest.json" ] && [ -f "$OUT/report.md" ] \
   && [ "$(jq -c --arg g "$CLONE/.git" '.argv | index(["--add-dir", $g]) != null' "$RUN/dispatch.json")" = true ] \
@@ -1340,7 +1797,9 @@ out=$($DA review check "$OUT" 2>&1); rc=$?
 mv "$T/wu-report.keep" "$OUT/report.md"
 echo tracked untracked blocked > "$T/wu-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
-out=$($DA review check "$OUT" 2>&1); rc2=$?
+# Exercise the fixture lead's lifecycle check even when the checkout and TMP
+# are both inside a member run. All inputs and state have absolute fixture paths.
+out=$(cd / && "$DA" review check "$OUT" 2>&1); rc2=$?
 { [ "$rc" = 2 ] && [ "$rc2" = 0 ] && grep -q '^OK no commits (status BLOCKED): the commit was refused$' <<<"$out" && grep -q '^NOTE .*holds 1 uncommitted change(s) to tracked files (tracked.txt); the run is BLOCKED' <<<"$out" \
   && grep -q '^WARN .*holds 1 untracked file(s) no commit has (new.txt)' <<<"$out" \
   && grep -q 'structural validation of unsuccessful-attempt output is not acceptance' <<<"$out"; } \
@@ -1352,6 +1811,7 @@ out=$($DA review apply "$RUN" 2>&1); rc=$?
 git -C "$CLONE" checkout -q tracked.txt; echo untracked > "$T/wu-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^OUTCOME=ok$' <<<"$out" && grep -qF "WORKTREE=untracked: $CLONE holds 1 untracked file(s) no commit has and OUT holds no patches: new files never added are reported, not a refusal (the refusal covers changes to tracked files)" <<<"$out" \
+  && grep -qF 'Ordinary cleanup preserves the run while these files remain.' <<<"$out" \
   && [ "$(jq -c '.worktree.refused' "$RUN/dispatch.json")" = false ]; } && ok "untracked files alone are said (WORKTREE=untracked), not a refusal" || no "untracked only: rc=$rc $out"
 rm -f "$CLONE/new.txt"; : > "$T/wu-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
@@ -1388,13 +1848,29 @@ printf '\n[filter "x=y"]\n clean = touch %s; cat\n' "$T/filter-ran" >> "$CLONE/.
 got=$(PATH="$T/fgit:$PATH" python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; print(L.worktree_changes(sys.argv[1]))' "$CLONE" 2>&1)
 [ "$got" = "(['tracked.txt'], [])" ] && [ ! -e "$T/filter-ran" ] \
   && ok "a driver name with equals is safely omitted from the private inspection config" || no "filter name with equals: $got $(cat "$T/fgit.log")"
+# Cleanup inspects the current clone, even when dispatch recorded something else.
+dirty_clean_refused() {
+  local tracked=$1 untracked=$2 before out rc tmp
+  tmp=$(cat "$RUN/tmpdir")
+  before=$(find "$RUN" "$tmp" "$QARGI_STATE" -type f -exec sha256sum {} + | sort)
+  out=$($DA local clean "$RUN" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF "$CLONE holds $untracked untracked file(s) and $tracked uncommitted change(s) to tracked files" <<<"$out" \
+    && grep -qF 'Copy the work outside the run' <<<"$out" && grep -qF 'Never run git' <<<"$out" && grep -qF -- '--discard' <<<"$out" \
+    && [ ! -e "$T/filter-ran" ] && [ -d "$tmp" ] && [ -d "$RUN" ] \
+    && [ "$before" = "$(find "$RUN" "$tmp" "$QARGI_STATE" -type f -exec sha256sum {} + | sort)" ]; } \
+    && ok "clean preserves every byte with $tracked tracked and $untracked untracked, without running member configuration" || no "dirty clean: rc=$rc $out"
+}
+dirty_clean_refused 1 0
+printf 'new\n' > "$CLONE/new.txt"
+dirty_clean_refused 1 1
+cp "$CLONE/tracked.txt" "$T/preserved-tracked"
 git -C "$CLONE" config --remove-section filter.evil; git -C "$CLONE" config --remove-section filter.a.b; git -C "$CLONE" config --remove-section 'filter.x=y'
 git -C "$CLONE" checkout -q tracked.txt; rm -rf "$T/fgit" "$T/fgit.log" "$T/fgit.config" "$T/wu-mode" "$T/wu-final.md" "$T/bin/codex"
-# a new file never added is not a refusal, so a clean of such a run removes it: never silently
-printf 'new\n' > "$CLONE/new.txt"
+dirty_clean_refused 0 1
+mv "$CLONE/new.txt" "$T/preserved-new"
 out=$($DA local clean "$RUN" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ ! -e "$RUN" ] && grep -qF "qargi: warning: removed with the run what no commit had: $RUN/clone held 1 untracked file(s) (new files never added) and 0 uncommitted change(s) to tracked files" <<<"$out"; } \
-  && ok "local clean warns that it removes a new file of the clone no commit has" || no "clean untracked: rc=$rc $out"
+{ [ "$rc" = 0 ] && [ ! -e "$RUN" ] && [ "$(cat "$T/preserved-new")" = new ] && [ "$(cat "$T/preserved-tracked")" = c ]; } \
+  && ok "clean succeeds on the same run after preserving the work and clearing the clone" || no "clean after preservation: rc=$rc $out"
 
 # --- what git in the clone would run: the clone's .git (config, hooks/, info/) is compared before and after a run whose member can write it ---
 # fakecmd gives its write class no sandbox arguments, so nothing of the runtime holds the .git (unsandboxed); its read-only class has its sandbox flags
@@ -1409,7 +1885,7 @@ out=$(FAKE_MODE=gitcfg FAKE_KEY="$T/gitdir-ran" $DA local run "$RUN" --again 2>&
   && ok "a member that sets core.fsmonitor and adds a hook: GITDIR= names the key and the hook (never a value), dispatch.json records them, and nothing of them ran" \
   || no "git config change: rc=$rc $out $(jq -c .git_dir "$RUN/dispatch.json")"
 prep "$T/r" gd2 review; task
-out=$(FAKE_MODE=gitcfg FAKE_KEY="$T/gitdir-ran" $DA local run "$RUN" 2>&1); rc=$?
+out=$(PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap FAKE_MODE=gitcfg FAKE_KEY="$T/gitdir-ran" $DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r 'has("git_dir")' "$RUN/dispatch.json")" = false ] && ! grep -q '^GITDIR=' <<<"$out"; } \
   && ok "a class whose own sandbox arguments do not grant the .git is not compared (its sandbox holds it)" || no "read-only not watched: rc=$rc $out"
 rm -f "$T/gitdir-ran"
@@ -1448,7 +1924,7 @@ ir_start() { # [launcher...]: local run --again in the background; waits for the
   wait_until '[ -s "$T/ir-child" ] && [ -s "$T/ir-member" ] && [ "$(jq -r .member "$RUN/dispatch.json" 2>/dev/null)" = "$(cat "$T/ir-member")" ]' 30
 }
 ir_after() { # SIGNAL CODE: the run ended interrupted by SIGNAL with exit CODE, its processes are gone, the link removed, the source unchanged
-  wait_until '[ -s "$T/ir.rc" ]' 30
+  wait_until '[ -s "$T/ir.rc" ]' 45  # allow both watches (5 + 30 seconds) and cleanup
   { [ "$(cat "$T/ir.rc")" = "$2" ] && grep -q "^OUTCOME=interrupted (SIG$1: the member's process group was stopped)\$" "$T/ir.out" \
     && [ "$(jq -c '[.outcome, .signal]' "$RUN/dispatch.json")" = "[\"interrupted\",\"SIG$1\"]" ] && gone "$(cat "$T/ir-member")" && gone "$(cat "$T/ir-child")" \
     && [ ! -e "$LINK" ] && [ ! -L "$LINK" ] && [ "$(sha256sum < "$MEM/auth.json")" = "$ISUM" ] && ! grep -q 'interrupt"' "$T/ir.out" "$RUN/dispatch.json"; } \
@@ -1472,8 +1948,9 @@ import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "tool", "lib"))
 import local_run as L
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-from attempt_fixture import wire
+from attempt_fixture import as_run, wire
 wire(L)
+as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
 earlier = json.load(open(os.path.join(sys.argv[1], "dispatch.json")))["member"]
 groups = L.group_left
 L.group_left = lambda pg: groups(pg) if pg == earlier else [pg]
@@ -1497,7 +1974,7 @@ else no "stubborn: the member did not start: $(cat "$T/ir.out")"; fi
 # a group that cannot be emptied is never said to be stopped: the count of what is left is said (group_left stands in for processes that survive KILL)
 got=$(python3 -I -c 'import subprocess, sys; sys.path.insert(0, "lib"); import local_run as L
 p = subprocess.Popen(["sleep", "30"], start_new_session=True); L.group_left = lambda pg: [pg, 1]
-n = L.kill_group(p, grace=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
+n = L.kill_group(p, grace=0.1, kill_watch=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
 [ "$got" = "2 -15 the member's process group remains busy or unknown after TERM and KILL | the member's process group remains busy or unknown after TERM and KILL | the member's process group was stopped" ] \
   && ok "survivors of TERM and KILL are counted and said, never called a stopped group" || no "survivors: $got"
 # a background job of a script starts with SIGINT ignored, which the runner keeps (as under nohup): this launcher restores it first, as a terminal has it
@@ -1527,8 +2004,12 @@ out=$(timeout 120 $DA local run "$RUN" --again --timeout 1 2>&1); rc=$?
   && [ "$(jq -c '[.outcome, .timed_out]' "$RUN/dispatch.json")" = '["failed",true]' ]; } \
   && ok "the bound: the member and its child are killed and the run home's link is removed" || no "timeout: rc=$rc $out"
 # the command cannot be started: the earlier outcome does not stay, dispatch.json says transport with the error, and the link is removed
-printf '#!/nonexistent/interpreter\n' > "$T/bin/codex"
-out=$($DA local run "$RUN" --again 2>&1); rc=$?
+# (a pinned program is checked against its sha256 before it starts, so the program that cannot be started is a native file first on PATH, with
+# codex's pin taken off for this case: the first bytes of a native program, cut short, which the kernel refuses to execute)
+unpin_program "$T/c/projects/rproj.json" codex
+mkdir -p "$T/badexec"; head -c 64 "$HOME/pin/sh" > "$T/badexec/codex"; chmod 755 "$T/badexec/codex"
+out=$(PATH="$T/badexec:$PATH" $DA local run "$RUN" --again 2>&1); rc=$?
+rm -rf "$T/badexec"; pin_fake codex codex
 { [ "$rc" = 4 ] && grep -q '^qargi: could not start codex: ' <<<"$out" && grep -q '^OUTCOME=transport$' <<<"$out" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = transport ] \
   && jq -e '.error | startswith("could not start codex: ")' "$RUN/dispatch.json" >/dev/null && [ "$(jq -r .exit "$RUN/dispatch.json")" = null ] && [ ! -L "$LINK" ] && [ ! -e "$LINK" ] \
   && [ -z "$(find "$RUN" -maxdepth 1 -name 'final.*')" ]; } \
@@ -1553,7 +2034,7 @@ SH
 chmod 755 "$T/bin/codex"
 if ir_start; then
   kill -KILL "$(jq -r .runner "$RUN/dispatch.json")"; wait_until '[ -s "$T/ir.rc" ]' 30
-  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && ! gone "$(cat "$T/ir-member")"; } && ok "SIGKILL: the start record stays (running), the link stays, the member runs on" || no "sigkill state: $(jq -c . "$RUN/dispatch.json")"
+  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && ! gone "$(cat "$T/ir-member")"; } && ok "SIGKILL: the start record stays (running), the link stays, a member that prints nothing runs on" || no "sigkill state: $(jq -c . "$RUN/dispatch.json")"
   out=$($DA local run "$RUN" --again 2>&1); rc=$?
   { [ "$rc" = 2 ] && grep -q "member process group is busy" <<<"$out"; } \
     && ok "the next start refuses while the recorded member group of the killed runner still runs" || no "sigkill member alive: rc=$rc $out"
@@ -1581,6 +2062,30 @@ if ir_start; then
   { [ "$rc" = 0 ] && [ ! -e "$ir2" ] && grep -qF "removed with the run what its run home held: $LINK (a link a start" <<<"$out" && [ "$(sha256sum < "$MEM/auth.json")" = "$ISUM" ]; } \
     && ok "local clean --discard removes a SIGKILLed run with its link (the link only: the sign-in file is untouched)" || no "sigkill clean: rc=$rc $out"
 else no "SIGKILL 2: the member did not start: $(cat "$T/ir.out")"; fi
+# a member that keeps printing ends with its runner: the runner reads the member's output, and the member's next write after the SIGKILL gets SIGPIPE.
+# The start record and the link stay, the start refuses nothing (no process left), and --again ends the run clean
+cat > "$T/bin/codex" <<SH
+#!/usr/bin/env bash
+cat > /dev/null
+[ "\$(cat "$T/ir-mode" 2>/dev/null)" = quick ] && exit 0
+echo \$\$ > "$T/ir-member"; echo \$\$ > "$T/ir-child"
+while :; do echo '{"type":"item.completed"}'; sleep 0.1; done
+SH
+chmod 755 "$T/bin/codex"
+prep "$T/r" ir3; task; LINK=$RUN/home/.codex/auth.json
+if IR_MODE=print ir_start; then
+  kill -KILL "$(jq -r .runner "$RUN/dispatch.json")"; wait_until '[ -s "$T/ir.rc" ]' 30
+  wait_until 'gone "$(cat "$T/ir-member")"' 10 \
+    && ok "SIGKILL of the runner: a member that keeps printing is gone at its next write (SIGPIPE), with no one to stop it" || no "sigpipe: the member still runs"
+  { [ "$(jq -r .outcome "$RUN/dispatch.json")" = running ] && [ -L "$LINK" ] && [ "$(jq -r '.transcript_sha256 // "none"' "$RUN/dispatch.json")" = none ]; } \
+    && ok "and the start record stays (running, no transcript_sha256) and so does the link" || no "sigpipe state: $(jq -c . "$RUN/dispatch.json")"
+  [ -s "$OUT/transcript" ] && ok "and the transcript holds what the runner copied before it was killed" || no "sigpipe transcript: $(ls -l "$OUT")"
+  echo quick > "$T/ir-mode"
+  out=$($DA local run "$RUN" --again 2>&1); rc=$?
+  { [ "$rc" = 0 ] && [ ! -L "$LINK" ] && [ ! -e "$LINK" ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ]; } \
+    && ok "--again after it replaces the link and ends the run clean" || no "sigpipe again: rc=$rc $out"
+else no "SIGKILL 3: the member did not start: $(cat "$T/ir.out")"; fi
+for p in "$T/ir-member" "$T/ir-child"; do [ ! -s "$p" ] || kill -KILL "$(cat "$p")" 2>/dev/null; done
 rm -f "$T/ir-child" "$T/ir-member" "$T/ir.rc" "$T/ir.out" "$T/ir-mode" "$T/bin/codex"; rm -rf "$MEM"
 fi
 
@@ -1594,6 +2099,9 @@ rm -rf "$HOME/.codex"
 
 if part request; then
 # --- an in-session runtime is not started here ----------------------------------------------------------------------------------------
+# (prepare probes the member box first: the owner's acceptance of unboxed writes lets it make the run, so the refusal below is local run's)
+jq '.models.accept_no_sandbox.local["claude-code"] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"offline test"}' "$T/c/projects/cproj.json" > "$T/p.tmp" \
+  && mv "$T/p.tmp" "$T/c/projects/cproj.json"
 prep "$T/r2" c1; task
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'dispatch the member with the Agent tool' <<<"$out" && grep -q 'claude-code' <<<"$out" && [ ! -e "$RUN/dispatch.json" ]; } && ok "claude-code (in-session): refused, dispatch with the Agent tool" || no "in-session: rc=$rc $out"
@@ -1664,42 +2172,48 @@ bad fakeb9 '{"mode":"command","argv":["fakellm"],"prompt":{"via":"stdin"},"timeo
 
 # --- the command runs as the real program of its name on the lead's PATH: a wrapper or a shim linked to a program of another name (a version
 # manager's multi-call program, which under the run's HOME would look for the tool there) is passed over, and the member's PATH is unchanged ---
+# The PATH ladder (lib/runtime_exec.py) is what these cases are about, so fakecmd is not pinned here: the programs it finds are native copies of
+# bash, which run the script named by their first argument from PATH ($HOME/review/run hands over to the fake), and the fake itself is a script
+# (passed over). nofake is the test's PATH without the fake's directory and without HOME/review: nothing named fakellm is native on it.
 setprov fakecmd
 w6=("$RUN" "$CLONE" "$OUT"); prep "$T/r" rs1; task                      # a run of its own; the checks below go on with w6
+unpin_program "$T/c/projects/rproj.json" fakecmd
 mkdir -p "$T/vm" "$T/wrap" "$T/same" "$T/ext" "$T/real" "$T/noexec"
 printf '#!/bin/sh\necho "the wrapper ran as $0" > "%s"\nexit 9\n' "$T/wrapper-ran" > "$T/vm/vmgr"; chmod 755 "$T/vm/vmgr"
 ln -s "$T/vm/vmgr" "$T/wrap/fakellm"
-cp "$T/bin/fakellm" "$T/real/fakellm"; cp "$T/bin/fakellm" "$T/real/fakellm.js"
+native_copy "$T/real/fakellm"; native_copy "$T/real/fakellm.js"
 ln -s "$T/real/fakellm" "$T/same/fakellm"; ln -s "$T/real/fakellm.js" "$T/ext/fakellm"
 printf '#!/bin/sh\nexit 0\n' > "$T/noexec/fakellm"; chmod 644 "$T/noexec/fakellm"
-nofake=$(tr ':' '\n' <<<"$PATH" | grep -vxF "$T/bin" | paste -sd: -)     # the PATH of the test without the fake's directory
-realfake=$(realpath "$T/bin/fakellm")
-out=$(PATH="$T/wrap:$PATH" $DA local run "$RUN" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qxF "COMMAND=$realfake" <<<"$out" && grep -qF "NOTE=$T/wrap/fakellm on PATH is passed over (it resolves to $(realpath "$T/vm/vmgr"), a program named vmgr, not fakellm" <<<"$out"; } \
-  && ok "a wrapper linked to a program of another name first on PATH is passed over with a note; the real program second is the command" || no "wrapper first: rc=$rc $out"
-out=$(PATH="$T/wrap:$PATH" $DA local run "$RUN" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ ! -e "$T/wrapper-ran" ] && grep -qxF "SELF0=$realfake" "$OUT/transcript" && [ "$(jq -r .command "$RUN/dispatch.json")" = "$realfake" ] \
+nofake=$(tr ':' '\n' <<<"$PATH" | grep -vxF -e "$T/bin" -e "$HOME/review" | paste -sd: -)
+nativefake=$(realpath "$HOME/review/fakellm")
+out=$(PATH="$T/wrap:$HOME/review:$PATH" $DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "COMMAND=$nativefake" <<<"$out" && grep -qF "NOTE=$T/wrap/fakellm on PATH is passed over (it resolves to $(realpath "$T/vm/vmgr"), a program named vmgr, not fakellm" <<<"$out"; } \
+  && ok "a wrapper linked to a program of another name first on PATH is passed over with a note; the native program second is the command" || no "wrapper first: rc=$rc $out"
+out=$(PATH="$T/wrap:$HOME/review:$PATH" $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$T/wrapper-ran" ] && grep -q '^ARG\[run\]$' "$OUT/transcript" && [ "$(jq -r .command "$RUN/dispatch.json")" = "$nativefake" ] \
   && [ "$(jq -r '.argv[0]' "$RUN/dispatch.json")" = fakellm ] && grep -q "^MEMBERPATH=$T/wrap:" "$OUT/transcript" && grep -q 'note: .*wrap/fakellm on PATH is passed over' <<<"$out"; } \
-  && ok "a run starts the real program by its absolute path (recorded as command in dispatch.json), never the wrapper; the member's PATH is the lead's, wrapper first" \
+  && ok "a run starts the native program by its absolute path (recorded as command in dispatch.json), never the wrapper; the member's PATH is the lead's, wrapper first" \
   || no "wrapper run: rc=$rc $out $(cat "$T/wrapper-ran" 2>/dev/null) $(head -3 "$OUT/transcript" 2>/dev/null)"
 out=$(PATH="$T/wrap:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 3 ] && grep -qF "passed over: $T/wrap/fakellm (it resolves to $(realpath "$T/vm/vmgr"), a program named vmgr, not fakellm" <<<"$out" \
-  && grep -q 'a run never starts a wrapper' <<<"$out" && ! grep -q '^COMMAND=' <<<"$out" && [ ! -e "$T/wrapper-ran" ]; } \
-  && ok "a wrapper alone on PATH is refused (exit 3), naming the entry and why" || no "wrapper only: rc=$rc $out"
+{ [ "$rc" = 3 ] && grep -qF '[runtime-program-unresolved]' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"runtime-program-unresolved","exit":3,' <<<"$out" && grep -qF "no native program for 'fakellm' of runtime fakecmd" <<<"$out" \
+  && grep -qxF "qargi: note: $T/wrap/fakellm on PATH is passed over (it resolves to $(realpath "$T/vm/vmgr"), a program named vmgr, not fakellm: a wrapper or a shim, which under the run's home would look for the tool there)" <<<"$out" \
+  && grep -qF -- '--executable PATH' <<<"$out" && ! grep -q '^COMMAND=' <<<"$out" && [ ! -e "$T/wrapper-ran" ]; } \
+  && ok "a wrapper alone on PATH is refused (runtime-program-unresolved, exit 3), naming the entry and why, and the pin that would do" || no "wrapper only: rc=$rc $out"
 out=$(PATH="$T/same:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "COMMAND=$(realpath "$T/real/fakellm")" <<<"$out" && ! grep -q 'passed over' <<<"$out"; } \
   && ok "a link to a program of the same name is accepted and its real path is the command" || no "same-name link: rc=$rc $out"
 out=$(PATH="$T/ext:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "COMMAND=$(realpath "$T/real/fakellm.js")" <<<"$out"; } \
   && ok "a link to the name with an extension (a launcher fakellm.js) is accepted" || no "extension link: rc=$rc $out"
-mkdir -p "$T/rel"; cp "$T/bin/fakellm" "$T/real/fakellm-x86_64-unknown-linux-musl"; ln -s "$T/real/fakellm-x86_64-unknown-linux-musl" "$T/rel/fakellm"
+mkdir -p "$T/rel"; native_copy "$T/real/fakellm-x86_64-unknown-linux-musl"; ln -s "$T/real/fakellm-x86_64-unknown-linux-musl" "$T/rel/fakellm"
 out=$(PATH="$T/rel:$nofake" $DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "COMMAND=$(realpath "$T/real/fakellm-x86_64-unknown-linux-musl")" <<<"$out" && ! grep -q 'passed over' <<<"$out"; } \
   && ok "a link to the name with a suffix after a dash (a release binary fakellm-x86_64-unknown-linux-musl) is accepted" || no "suffix link: rc=$rc $out"
-out=$(PATH="$T/noexec:$PATH" $DA local run "$RUN" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qxF "COMMAND=$realfake" <<<"$out" && grep -qF "NOTE=$T/noexec/fakellm on PATH is passed over (not executable)" <<<"$out"; } \
+out=$(PATH="$T/noexec:$HOME/review:$PATH" $DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "COMMAND=$nativefake" <<<"$out" && grep -qF "NOTE=$T/noexec/fakellm on PATH is passed over (not executable)" <<<"$out"; } \
   && ok "a file of that name that is not executable is passed over with a note" || no "noexec: rc=$rc $out"
 rm -rf "$T/vm" "$T/wrap" "$T/same" "$T/ext" "$T/rel" "$T/real" "$T/noexec" "$T/wrapper-ran"
+pin_fake fakecmd fakellm
 RUN=${w6[0]} CLONE=${w6[1]} OUT=${w6[2]}
 # a pack somebody put in the library by hand (no record: nobody read it, nobody sealed it) is not loaded, so its argv never runs
 mkdir -p "$LIB/handrun"
@@ -1712,7 +2226,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 
 # --- the run itself ---------------------------------------------------------------------------------------------------------------------
 setprov fakecmd
-# the start record cannot be rewritten once the member has started (here: the runner's second write of dispatch.json fails): the run is refused and
+# the start record cannot be rewritten once the member has started (here: the runner's write of dispatch.json that records the member fails): the run is refused and
 # the member's process group is stopped, never left running after the runner has gone
 got=$(env FAKE_MODE=sleep python3 -I - "$T/tool/lib" "$RUN" <<'PY' 2>&1
 import os, sys; sys.path.insert(0, sys.argv[1])
@@ -1720,10 +2234,11 @@ import local_run as L
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
 from attempt_fixture import wire
 wire(L)
+import json
 run, orig, n = os.path.realpath(sys.argv[2]), L.write_private, [0]
 def wp(path, text):
-    n[0] += 1
-    if n[0] == 2:
+    if not n[0] and json.loads(text).get("member"):   # the write that records the started member (the client record may be written before it)
+        n[0] += 1
         raise L.Stop("cannot write the run record (injected)", 2)
     return orig(path, text)
 L.write_private = wp
@@ -1762,8 +2277,8 @@ for cleanup_fails in (False, True, "unknown"):
                      "links":[("signin", source), ("refresh", source)], "missing":[], "residue":[], "start":{}}
         return p
     def wp(path, text):
-        writes[0] += 1
-        if writes[0] == 2:
+        if not writes[0] and json.loads(text).get("member"):   # the write that records the started member, as in the case above
+            writes[0] += 1
             raise original
         return write(path, text)
     def kill(proc):
@@ -1887,7 +2402,7 @@ signals = []
 with patch.object(L.os, "killpg", side_effect=lambda pg, sig: signals.append(sig)), \
      patch.object(L, "group_left", side_effect=PermissionError("fixture unreadable group")):
     try:
-        stop(Mock(pid=12345), grace=0)
+        stop(Mock(pid=12345), grace=0, kill_watch=0)
         raise AssertionError("unknown group reported stopped")
     except PermissionError:
         pass

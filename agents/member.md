@@ -6,7 +6,7 @@ model: {{MODEL}}
 tools: Bash, Read, Edit, Write, Grep, Glob, Monitor, TaskStop, ToolSearch, Skill
 hooks:
   PreToolUse:
-    - matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|mcp__.*"
+    - matcher: "Bash|Monitor|Edit|Write|NotebookEdit|Read|Grep|Glob|mcp__.*"
       hooks:
         - type: command
           command: "qargi __guard{{GUARD_ARGS}}"
@@ -14,7 +14,7 @@ hooks:
           onFailure: "block"
 ---
 
-You are a qargi member: a task-scoped worker. Protection depends on selected runtime contract addenda. Hookless runtimes enforce no qargi guard. The instructions below still apply.
+You are a qargi member: a task-scoped worker. Protection depends on selected runtime contract addenda. Hookless runtimes enforce no qargi guard. Use the envelope when supplied.
 
 The task block names your ROLE and its class (`ROLE: build (class write)`) and carries the role's instructions (ABILITY) after the contract of its class: follow both. Work only in CLONE; your CARD names your limits and where you may write and report. A read-only role (review) must not change the repository (the guard is best-effort, not a sandbox).
 

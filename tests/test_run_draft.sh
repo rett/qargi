@@ -43,7 +43,7 @@ draft() {
     git add -A && git commit -q -m "Draft the pack" -m "The draft the task asked for, under .qargi-drafts/." \
     && mkdir -p "$r/out/patches" && git format-patch -q --binary -o "$r/out/patches" "$b..HEAD" \
     && git log --reverse --format='%H%x09%s' "$b..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-         | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"draft", why:"one", commits:($c|map(.sha))}]}' > "$r/out/manifest.json" \
+         | {status:"DONE", done:{command:"true", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"draft", why:"one", commits:($c|map(.sha))}]}' > "$r/out/manifest.json" \
     && echo "# series" > "$r/out/series.md" )
 }
 apply() { $DA review apply "$1" >"$T/apply.out" 2>&1 || { echo "apply of $1: $(cat "$T/apply.out")" >&2; return 1; }; }

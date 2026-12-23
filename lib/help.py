@@ -140,13 +140,16 @@ def show_overview():
     return "\n".join(out)
 
 
-def global_opts(own):
-    """The options of every verb that the verb (or command) does not describe itself."""
+def global_opts(own, spec=None):
+    """The options of every verb that the verb (or command) does not describe itself; none for a command whose spec has "global_opts": False
+    (a command that refuses them, as the gate and the render gate refuse --json)."""
+    if spec is not None and spec.get("global_opts") is False:
+        return []
     return [o for o in C.GLOBAL_OPTS if o["flag"] not in [x["flag"] for x in own]]
 
 
-def global_opts_block(own):
-    g = global_opts(own)
+def global_opts_block(own, spec=None):
+    g = global_opts(own, spec)
     return (["", "Global options:"] + opts_block(g, 2)) if g else []
 
 
@@ -165,7 +168,7 @@ def show_command(cmd, verb=None):
             out += ["", wrap("PROJECT can be left out inside the project's repository, or set QARGI_PROJECT.")]
         if v["opts"]:
             out += ["", "Options:"] + opts_block(v["opts"], 2)
-        out += global_opts_block(v["opts"])
+        out += global_opts_block(v["opts"], spec)
         if v["examples"]:
             out += ["", "Examples:"] + ["  " + e for e in v["examples"]]
         return "\n".join(out)
@@ -190,7 +193,7 @@ def show_command(cmd, verb=None):
         ex = spec.get("examples", [])
         if allopts:
             out += ["", "Options:"] + opts_block(allopts, 2)
-    out += global_opts_block(allopts if vs else spec.get("opts", []))
+    out += global_opts_block(allopts if vs else spec.get("opts", []), spec)
     if ex:
         out += ["", "Examples:"] + ["  " + e for e in ex]
     return "\n".join(out)
@@ -916,7 +919,7 @@ def _candidates(cur, prev):
     else:
         args = [tuple(a) for a in spec.get("usage", [])]
         opts, rest = spec.get("opts", []), prev[1:]
-    flags = {o["flag"]: o for o in list(opts) + global_opts(opts)}
+    flags = {o["flag"]: o for o in list(opts) + global_opts(opts, spec)}
     pos, used, i = 0, set(), 0
     while i < len(rest):
         t = rest[i]
@@ -1033,7 +1036,7 @@ def cloud_binding(words):
 
 # ---- the coordinator label (QARGI_ACTOR; qargi help coordinator) ----------------------------------------------------------
 # The label is attribution: unauthenticated, no identity, no authority. It only narrows. The decision is made here, once, from the data
-# of lib/commands.py (ACTOR_VERBS, ACTOR_OPTS, ACTOR_ANY_OPTS), before any verb runs, so a refused verb has changed nothing.
+# of lib/commands.py (ACTOR_VERBS, ACTOR_SUBVERBS, ACTOR_OPTS, ACTOR_ANY_OPTS), before any verb runs, so a refused verb has changed nothing.
 ACTOR_FORM = "<lead-id>:coord:<feature>:<n>"
 ACTOR_MAX = 128          # the marshal's cap on an identity (marshal_store.ID_RE)
 ACTOR_FEATURE_MAX = 40   # the longest feature name qargi accepts (lib/feature.sh)
@@ -1140,7 +1143,8 @@ def _run_record(reg, word, parent=False):
 def actor_gate(argv):
     """The narrowing of a session that carries a coordinator label. argv is the command line after `qargi` (area, verb, arguments). Returns 0 to go on,
     2 with the message on standard error when the label is not valid or the command line is not a coordinator's. No label (unset or empty): 0, nothing
-    read. Help requests, the run-event hooks (which must never fail) and a command line with no verb (the script prints its usage) are let through."""
+    read. Help requests, the run-event hooks (which must never fail) and a command line with no verb (the script prints its usage) are let through. A verb
+    that takes a subcommand (lib/commands.py ACTOR_SUBVERBS) is let through only when the first word after it is a listed subcommand, or there is no word."""
     label = os.environ.get("QARGI_ACTOR", "")
     if not label or argv[:1] == ["hook"]:     # a run-event hook never fails, whatever the label
         return 0
@@ -1164,6 +1168,10 @@ def actor_gate(argv):
     names = C.ACTOR_VERBS.get((area, verb))
     if names is None:
         print(actor_refusal(label, "run " + where), file=sys.stderr)
+        return 2
+    subs = C.ACTOR_SUBVERBS.get((area, verb))
+    if subs is not None and body and body[0] not in subs:    # fail closed: the script dispatches on its first word, and only the listed ones are a coordinator's
+        print(actor_refusal(label, "run %s %s" % (where, body[0] or '""')), file=sys.stderr)
         return 2
     for w in body:
         for o in C.ACTOR_ANY_OPTS:

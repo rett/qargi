@@ -7,5 +7,6 @@ DONE
 # Checked
 
 - ls (exit 0)
+- SECRET_SCAN=secret-scan pass 0 commits, 0 allowed
 
 verdict: accept

@@ -431,15 +431,75 @@
       "message": "{count} changelog fragments are left unfolded, or the released section of the changelog is empty",
       "next": {"lead": "fold them in the fix worktree, commit, then run qargi release fix VER --record", "host": "fold them in the fix worktree, commit, then run qargi release fix VER --record"}
     },
+    "release-pr-identity": {
+      "rule": "The release branch and pull request must match the expected repository, target, head and pull request number",
+      "why": "checks or approval for another pull request cannot authorize this release",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "phase": "enum:before-push,after-push,plan,apply,resume,final"},
+      "message": "{verb} could not confirm the release pull request identity",
+      "next": {"lead": "check the branch on origin and the open pull requests into master, then inspect release status before retrying", "host": "check the branch on origin and the open pull requests into master, then inspect release status before retrying"}
+    },
+    "release-pr-checks": {
+      "rule": "Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read, and checks that all passed on a head without a workflow, can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head",
+      "why": "the release needs evidence that the tests passed on the exact head being released",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "phase": "enum:plan,apply,resume,final", "checks": "label"},
+      "message": "release finish lacks passing pull request checks ({checks})",
+      "next": {"lead": "check release status, resolve the CI problem and plan the finish again. When checks are rejected and the released head has a workflow, it may lack the two lines that docs/flow/git-flow.md asks for", "host": "check release status, resolve the CI problem and plan the finish again. When checks are rejected and the released head has a workflow, it may lack the two lines that docs/flow/git-flow.md asks for"}
+    },
+    "push-recovery-destination": {
+      "rule": "Recovery must check the destination of the attempted release push",
+      "why": "another repository cannot establish whether the signed tag and branches reached that destination",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "cannot confirm the attempted push at its recorded destination: restore origin's push address before recovery",
+      "next": {"lead": "check the original push address and retry release finish there", "host": "check the original push address and retry release finish there"}
+    },
+    "tag-foreign": {
+      "rule": "An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository",
+      "why": "a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit), here or at the publication repository where publish creates the release, is not the one the owner signed: the steps after finish (assets, sign, site, publish) would build, sign or publish another tag, and deleting it could lose someone's work",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tag": "name"},
+      "message": "the tag {tag} is not the object the owner signed and the release recorded: it is neither used nor deleted",
+      "next": {"lead": "look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed", "host": "look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed"}
+    },
+    "push-dest-multiple": {
+      "rule": "The push of an owner-signed release goes to one receiving repository",
+      "why": "master, the second target and the tag go in one atomic push, and git makes a push all or none at one receiving repository only",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "count": "count"},
+      "message": "origin pushes to {count} addresses, and the push of an owner-signed release goes to one",
+      "next": {"lead": "give origin one push address (git remote set-url --push origin ADDRESS), then run {verb} again; nothing was changed", "host": "give origin one push address (git remote set-url --push origin ADDRESS), then run {verb} again; nothing was changed"}
+    },
+    "push-uncertain": {
+      "rule": "A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing",
+      "why": "a lost answer or a death after the push leaves origin with the new refs, the old ones or a mix of them, and only the first two say what comes next",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tag": "name"},
+      "message": "the push address holds neither what the finish of {tag} pushes nor what was there before",
+      "next": {"lead": "look at origin; once it holds the three new ids or the three old ones, run {verb} again; every ref here and the record are kept", "host": "look at origin; once it holds the three new ids or the three old ones, run {verb} again; every ref here and the record are kept"}
+    },
     "feature-runs-open": {
       "rule": "A feature is finished when none of its runs is open",
-      "why": "an open run holds patches that are not taken in",
+      "why": "finishing now could leave work, reports or unreadable run records unresolved",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "count": "count", "runs": "name-list"},
       "message": "{count} run(s) of this feature are still open: {runs}",
-      "next": {"lead": "take each run in (qargi local verify, then merge it), or close it: qargi local clean RUN once its work is merged (--discard drops it on purpose), qargi local close RUN --applied-by-am when its patches were applied by hand; then run {verb} again", "host": "take each run in (qargi local verify, then merge it), or close it: qargi local clean RUN once its work is merged (--discard drops it on purpose), qargi local close RUN --applied-by-am when its patches were applied by hand; then run {verb} again"}
+      "next": {"lead": "follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records", "host": "follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records"}
     },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",
@@ -450,6 +510,96 @@
       "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
       "message": "{count} run(s) of {branch} have no passing verify: {runs}",
       "next": {"lead": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed", "host": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed"}
+    },
+    "merge-tree-unexpected": {
+      "rule": "A merge given --expect-tree moves a ref only when the merge has that tree",
+      "why": "a pass counts only for the exact tree it ran on, and --expect-tree names the tree the gates passed; a merge of another tree would put on the branch a tree no gate passed",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha"},
+      "message": "{verb}: the merge of {branch} has the tree {tree}, not {expected} (--expect-tree); nothing was moved",
+      "next": {"lead": "find why the merge differs (the branches moved since the gates ran, a conflict resolved by hand, a replace ref, a hook), run the gates on the tree the merge has, then run {verb} again with --expect-tree naming the tree that passed; nothing was moved, tagged or pushed", "host": "find why the merge differs (the branches moved since the gates ran, a conflict resolved by hand, a replace ref, a hook), run the gates on the tree the merge has, then run {verb} again with --expect-tree naming the tree that passed; nothing was moved, tagged or pushed"}
+    },
+    "finish-tree-unverified": {
+      "rule": "feature finish moves develop only to a merge whose tree is the tree the whole suite passed on",
+      "why": "a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged and the tree the whole-suite record of the feature holds, or develop would get a tree the suite never ran on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha", "against": "enum:head,record-tree"},
+      "message": "{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); this run moved nothing",
+      "next": {"lead": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here", "host": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here"}
+    },
+    "finish-suite-unproven": {
+      "rule": "feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges",
+      "why": "a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, a pass whose record holds no tree (an older qargi wrote it, so it shows no tree the suite ran on), or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing",
+      "next": {"lead": "run qargi feature verify NAME on the head and let it pass (a record with no tree is verified again too), then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head", "host": "run qargi feature verify NAME on the head and let it pass (a record with no tree is verified again too), then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head"}
+    },
+    "finish-develop-behind-origin": {
+      "rule": "feature finish merges into develop only when develop holds what origin/develop holds",
+      "why": "the push of develop would be refused, or would leave out the commits origin has, and the whole-suite run of the feature never saw them; origin is asked with git ls-remote and never fetched before the token and the tree gates, so a tip this repository does not have cannot be shown to be in develop",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tip": "sha", "cause": "enum:tip-not-here,tip-not-in-develop"},
+      "message": "{verb}: develop is behind or differs from origin/develop, which is at {tip} ({cause}); nothing was fetched or changed",
+      "next": {"lead": "reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches", "host": "reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches"}
+    },
+    "finish-head-replaced": {
+      "rule": "feature finish takes its steps only for a feature head that has no replace ref",
+      "why": "a replace ref can keep the root tree of the verified head and change its parents or its message: git then merges and compares a commit other than the one the suite ran on, so the trees agree while the merge takes older contents",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing",
+      "next": {"lead": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again", "host": "find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again"}
+    },
+    "finish-graft-file": {
+      "rule": "feature finish takes its steps only in a repository that has no graft file",
+      "why": "a graft file (info/grafts) changes the parents git reads for a commit even with replace objects off: the ancestry check, which reads the stored commits, would find develop in a feature head that does not hold it, and the merge into develop would drop what develop gained while its tree is still the tree the suite passed on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref"},
+      "message": "{verb}: the repository has a graft file, which changes the parents git reads for {branch} and develop; this run moved nothing",
+      "next": {"lead": "find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again", "host": "find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again"}
+    },
+    "finish-secret-scan": {
+      "rule": "feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes",
+      "why": "a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push of each branch the finish pushes can send, up to its new tip: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url); for a branch the repository pushed to lacks, from the commits it has on any ref; else the whole history of the new tip; and when nothing is pushed, from the branch before the merge to the merge. gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the intent record, a tag, the push or any ref",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "base": "sha", "tip": "sha", "outcome": "enum:findings,not-run", "not_allowed": "count", "verdict": "name"},
+      "message": "{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved",
+      "next": {"lead": "with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan", "host": "with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan"}
+    },
+    "push-secret-scan": {
+      "rule": "a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes",
+      "why": "a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "base": "sha", "tip": "sha", "outcome": "enum:findings,not-run", "not_allowed": "count", "verdict": "name"},
+      "message": "{verb}: the secret scan of the commits a push of {branch} sends ({base}..{tip}) did not pass: {verdict}; nothing was pushed",
+      "next": {"lead": "with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again, or the verb that pushes the branch. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan", "host": "with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again, or the verb that pushes the branch. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan"}
+    },
+    "verify-tree-unknown": {
+      "rule": "feature verify and release verify run the suite and record a result only on a checkout whose tree they established",
+      "why": "a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it)",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "cause": "enum:checkout-changed,status-failed,tree-unread"},
+      "message": "{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded",
+      "next": {"lead": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was", "host": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was"}
     },
     "suite-queue-busy": {
       "rule": "A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out",
@@ -581,6 +731,26 @@
       "message": "the sign-in {path} for {name} member runs ends in {left} s, less than the run's bound of {bound} s (set by {bound_from}) plus a margin of {margin} s ({cause}): no member is started",
       "next": {"lead": "sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said", "host": "sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said"}
     },
+    "runtime-program-unresolved": {
+      "rule": "A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned",
+      "why": "a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs",
+      "class": "runtime-lookup",
+      "exit": 3,
+      "status": "live",
+      "fields": {"verb": "verb", "exe": "name", "runtime": "label", "passed": "path-list"},
+      "message": "{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... \"$@\") or the program the owner named",
+      "next": {"lead": "the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)", "host": "the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)"}
+    },
+    "runtime-program-drift": {
+      "rule": "A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH",
+      "why": "the pin (models.runtime_exec.local.RUNTIME) names the one program, and the one script, the owner approved by their sha256; a changed file is not the approved one, and a run that fell back to PATH would start a file nobody approved",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "runtime": "label", "have": "name", "want": "name", "by": "name", "at": "name"},
+      "message": "{path} is not the file approved for {runtime} (sha256 {have}; approved {want} by {by} at {at})",
+      "next": {"lead": "the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear", "host": "the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear"}
+    },
     "lane-busy": {
       "rule": "A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then",
       "why": "the runs that share a plain sign-in link run one at a time, one holding the lock beside the sign-in for as long as its member runs (an hour for codex); a run started with --wait SECONDS has said how long it will queue (for that lock, and for the lock the refresh of a private sign-in takes before the run is recorded), and when the lane is still held at the bound it refuses before anything is recorded or made, so the lead can start it later or elsewhere without --again",
@@ -620,6 +790,396 @@
       "fields": {"verb": "verb", "run": "path", "reason": "enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason"},
       "message": "qargi review widen refuses {run} ({reason}); nothing was changed",
       "next": {"lead": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in", "host": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in"}
+    },
+    "clean-report-patches": {
+      "rule": "A read-only run returns a report",
+      "why": "patches may contain work the report cannot preserve",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed",
+      "next": {"lead": "preserve the patches outside the run and inspect the report before cleaning", "host": "preserve the patches outside the run and inspect the report before cleaning"}
+    },
+    "clean-report-missing": {
+      "rule": "A read-only run needs a usable report",
+      "why": "cleaning could lose the only remaining evidence of the review",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "{out} holds no manifest and no usable report.md or NAME-report.md. The run is kept",
+      "next": {"lead": "recover the member's report before cleaning", "host": "recover the member's report before cleaning"}
+    },
+    "clean-report-invalid": {
+      "rule": "The report and its paired manifest must be unambiguous",
+      "why": "cleanup cannot establish which findings to keep",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "missing, invalid or ambiguous report or paired manifest in {out}, so the run is kept",
+      "next": {"lead": "preserve the output and inspect the report and its manifest", "host": "preserve the output and inspect the report and its manifest"}
+    },
+    "clean-manifest-missing": {
+      "rule": "A write run needs a manifest before ordinary cleanup",
+      "why": "a report alone cannot account for the returned patches",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "{out} holds no manifest",
+      "next": {"lead": "collect the work first, or use --discard to drop a run that produced none", "host": "collect the work first, or use --discard to drop a run that produced none"}
+    },
+    "clean-output-link": {
+      "rule": "Cleanup requires the run's own output directory",
+      "why": "a link could point to unrelated evidence",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "linked output directory at {out}. The run is kept",
+      "next": {"lead": "preserve the run and inspect the link without following it", "host": "preserve the run and inspect the link without following it"}
+    },
+    "clean-saved-report": {
+      "rule": "A saved report survives loss of its run directory",
+      "why": "the saved copy may be the only copy of the findings",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "saved": "path"},
+      "message": "{run} is gone (directory gone), saved report in {saved}",
+      "next": {"lead": "verify the saved copy and preserve the report before discarding the run", "host": "verify the saved copy and preserve the report before discarding the run"}
+    },
+    "clean-merge-repo": {
+      "rule": "The merge check needs a local repository",
+      "why": "only a local branch can establish that the applied work has landed",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "cannot check the apply merge without a local repository for {run}",
+      "next": {"lead": "preserve the run and check the original repository", "host": "preserve the run and check the original repository"}
+    },
+    "clean-apply-unmerged": {
+      "rule": "Cleanup requires a confirmed merge of the privately recorded apply",
+      "why": "a reused branch can name a different commit",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "tip": "sha"},
+      "message": "cleanup of {run} requires a confirmed merge of {tip}",
+      "next": {"lead": "preserve the run and inspect the applied commit before cleaning", "host": "preserve the run and inspect the applied commit before cleaning"}
+    },
+    "clean-commits-uncovered": {
+      "rule": "The collected history must cover every local branch and HEAD",
+      "why": "uncollected commits may be the only copy of the work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"clone": "path", "count": "count"},
+      "message": "{clone} holds {count} commit(s) on HEAD or other local branches outside the collected history. They were never applied or coverage cannot be proved. The run is kept",
+      "next": {"lead": "preserve that work before cleaning", "host": "preserve that work before cleaning"}
+    },
+    "clean-commits-unknown": {
+      "rule": "Ordinary cleanup requires inspectable clone history",
+      "why": "unreadable history can hide uncollected commits",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"clone": "path"},
+      "message": "cannot inspect commits in {clone}, state is unknown, so the run is kept",
+      "next": {"lead": "preserve the clone and resolve the inspection failure", "host": "preserve the clone and resolve the inspection failure"}
+    },
+    "clean-refs-unknown": {
+      "rule": "Cleanup needs a completed observation under known ref authority",
+      "why": "a failed observation cannot establish which refs moved",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "cannot establish ref authority or complete observation for {run}. The run is kept",
+      "next": {"lead": "preserve the evidence and resolve the observation failure before retrying", "host": "preserve the evidence and resolve the observation failure before retrying"}
+    },
+    "clean-diagnostics-unpublished": {
+      "rule": "Ordinary cleanup requires publication of the ref diagnostics",
+      "why": "the evidence of a successful comparison would be lost",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "ref diagnostics for {run} were not published. The run is kept.",
+      "next": {"lead": "inspect the diagnostic paths and retry clean", "host": "inspect the diagnostic paths and retry clean"}
+    },
+    "archive-apply-missing": {
+      "rule": "Archive removal requires a completed private apply",
+      "why": "an archive of output does not cover work in the clone",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "archive removal requires a completed private apply for {run}",
+      "next": {"lead": "preserve the run and inspect the private apply record", "host": "preserve the run and inspect the private apply record"}
+    },
+    "archive-authority-changed": {
+      "rule": "Only the archived legacy write run may be removed",
+      "why": "a different run or changed authority invalidates the archive decision",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "archive authority changed for {run}",
+      "next": {"lead": "preserve the run and compare the archive and registration", "host": "preserve the run and compare the archive and registration"}
+    },
+    "archive-run-gone": {
+      "rule": "The archived run must remain present until removal",
+      "why": "removing its record after scratch loss could destroy the remaining copy",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "archived run disappeared ({run})",
+      "next": {"lead": "preserve its saved evidence and inspect the archive", "host": "preserve its saved evidence and inspect the archive"}
+    },
+    "archive-refs-incomplete": {
+      "rule": "Archive removal needs a complete ref comparison",
+      "why": "an interruption is not evidence of ref drift",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"status": "count"},
+      "message": "ref observation did not complete (exit {status})",
+      "next": {"lead": "preserve the archive and retry the comparison", "host": "preserve the archive and retry the comparison"}
+    },
+    "verify-output-link": {
+      "rule": "Verification requires the run's own output directory",
+      "why": "a link could substitute another product",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"out": "path"},
+      "message": "linked output directory, cannot verify {out}",
+      "next": {"lead": "inspect the link and recover the original output", "host": "inspect the link and recover the original output"}
+    },
+    "verify-generation-unsaved": {
+      "rule": "Passing verification requires a saved generation",
+      "why": "the ref observation must remain bound to the verified output",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "saving verification failed for {run}. Re-verification required",
+      "next": {"lead": "preserve the evidence and verify again once the generation can be saved", "host": "preserve the evidence and verify again once the generation can be saved"}
+    },
+    "verify-saved-report": {
+      "rule": "A recovered report must match the private record",
+      "why": "an unrelated report cannot stand in for the verified review",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "cannot recover the saved report of {run}",
+      "next": {"lead": "preserve the copy and inspect the report and registry evidence", "host": "preserve the copy and inspect the report and registry evidence"}
+    },
+    "verify-legacy-unsaved": {
+      "rule": "A legacy verification must save a consistent copy before recording success",
+      "why": "replacing a conflicting collection or marking an incomplete copy verified would lose evidence",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "this verify marked nothing verified for {run}",
+      "next": {"lead": "preserve the existing evidence and resolve the refusal above", "host": "preserve the existing evidence and resolve the refusal above"}
+    },
+    "close-verify-missing": {
+      "rule": "Manual close needs a passing verify of the current generation",
+      "why": "a previous verification cannot cover replacement patches",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} has no passing verify of the current saved generation",
+      "next": {"lead": "run qargi local verify on the run first", "host": "run qargi local verify on the run first"}
+    },
+    "close-output-changed": {
+      "rule": "Manual close requires the verified output to match",
+      "why": "the manual application may have omitted later changes",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "output of {run} differs from its saved generation",
+      "next": {"lead": "preserve the changed output before manual close", "host": "preserve the changed output before manual close"}
+    },
+    "close-legacy-evidence": {
+      "rule": "Legacy manual close needs matching private evidence and no apply",
+      "why": "a manual close could mask missing patches or a pending merge",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} needs a matching private verified copy and no apply evidence before manual close",
+      "next": {"lead": "preserve the run and inspect its saved series and any apply record", "host": "preserve the run and inspect its saved series and any apply record"}
+    },
+    "close-diagnostics-unpublished": {
+      "rule": "Manual close requires publication of the ref diagnostics",
+      "why": "the comparison must remain available after close",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "ref diagnostics for {run} were not published. The run stays open.",
+      "next": {"lead": "inspect the diagnostic paths and retry close", "host": "inspect the diagnostic paths and retry close"}
+    },
+    "apply-checkout-remains": {
+      "rule": "An interrupted apply checkout must be accounted for",
+      "why": "it can contain independent work even after the branch disappears",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"path": "path"},
+      "message": "interrupted checkout remains at {path}",
+      "next": {"lead": "preserve the run and inspect the checkout", "host": "preserve the run and inspect the checkout"}
+    },
+    "apply-children-unknown": {
+      "rule": "Recovery requires evidence that Git children have stopped",
+      "why": "an orphaned process may still be writing the branch or checkout",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "unfinished apply of {run}, Git-child liveness is unknown",
+      "next": {"lead": "preserve its evidence and check for active Git children before manual recovery", "host": "preserve its evidence and check for active Git children before manual recovery"}
+    },
+    "apply-invalid-branch": {
+      "rule": "An interrupted apply must name a valid branch",
+      "why": "an invalid ref cannot identify the branch to recover",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"record": "path"},
+      "message": "invalid interrupted branch in {record}",
+      "next": {"lead": "preserve the record and inspect the interrupted apply", "host": "preserve the record and inspect the interrupted apply"}
+    },
+    "apply-evidence-conflict": {
+      "rule": "Recovery must match the private apply and saved collection",
+      "why": "a conflicting series or run identity could cause recovery of unrelated work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "conflicting apply evidence for {branch} in {record}",
+      "next": {"lead": "preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery", "host": "preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery"}
+    },
+    "apply-built-moved": {
+      "rule": "A built branch must still name the recorded tip",
+      "why": "finishing the apply would record the wrong work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "branch": "ref", "tip": "sha", "record": "path"},
+      "message": "an earlier apply of {run} built {branch} at {tip} and was cut off before it finished, but the branch moved or disappeared",
+      "next": {"lead": "preserve the branch and {record}. Inspect the change before manual recovery", "host": "preserve the branch and {record}. Inspect the change before manual recovery"}
+    },
+    "apply-retry-branch": {
+      "rule": "A retry must name the interrupted branch",
+      "why": "another branch cannot resume the recorded apply",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "different retry branch",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-worktrees-unknown": {
+      "rule": "The worktree listing must establish checkout ownership",
+      "why": "an incomplete or ambiguous listing cannot exclude another checkout",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot inspect worktree list",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-base-changed": {
+      "rule": "The interrupted branch must still point at its base",
+      "why": "an advanced branch may contain new commits",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "interrupted branch advanced or cannot be read",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-checkout-missing": {
+      "rule": "A retry that unwinds a branch requires its own checkout",
+      "why": "the branch alone cannot prove ownership",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "missing interrupted checkout",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-checkout-unverified": {
+      "rule": "The interrupted checkout must still hold the recorded branch at its base with a readable index",
+      "why": "a replaced checkout could contain unrelated work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot inspect interrupted checkout",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-index-flags": {
+      "rule": "The interrupted index must expose tracked changes",
+      "why": "a clean status can omit files marked skip-worktree or assume-unchanged",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "index flags can hide tracked edits",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-checkout-dirty": {
+      "rule": "Only a proven clean interrupted checkout may be removed",
+      "why": "ignored and untracked files may be independent work",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot prove a clean interrupted checkout at the recorded base",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-branch-raced": {
+      "rule": "The branch must still match its base at deletion",
+      "why": "a concurrent update could be lost",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "branch changed during recovery",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-branch-absence": {
+      "rule": "A missing branch must have no remaining checkout registration",
+      "why": "a leftover registration or failed ref lookup leaves ownership uncertain",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "record": "path"},
+      "message": "cannot establish that the interrupted branch is absent",
+      "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
+    },
+    "apply-not-done": {
+      "rule": "review apply applies only a series whose verified manifest says status DONE",
+      "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "out": "path", "status": "enum:blocked,other,none", "stage": "enum:before-verify,after-verify"},
+      "message": "{verb}: the manifest of {out} says status {status}, not DONE: only a series whose verified manifest says DONE is applied; nothing was applied ({stage})",
+      "next": {"lead": "a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw", "host": "a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw"}
     },
     "prepare-tmp-replaced": {
       "rule": "A run is recorded with the TMP that prepare made for it",
@@ -770,6 +1330,63 @@
         {"verbs": ["guard"], "text": "[member-run-record] qargi guard: PATH is the run directory: a copy, an extraction, a link or a move into it can make any file of the run's record; name the files in out/ or the clone. A review reads the work and writes its report to OUT."},
         {"verbs": ["guard"], "text": "[member-run-record] qargi guard: PATH is the run directory (or holds it): its record and its clone are not for a member to remove or move. A review reads the work and writes its report to OUT."},
         {"verbs": ["guard"], "text": "[member-run-record] qargi guard: WHAT on PATH could name NAME, a record of the run (the coordinator wrote it), through a glob, a variable or a substitution the guard cannot read; write the path out."}
+      ]
+    },
+    "member-box-envelope": {
+      "rule": "Under the member sandbox a member's shell command runs only inside its envelope",
+      "why": "the box holds the shell: a command outside it would run as the lead's user, with everything that user can reach",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a shell command outside the envelope of the member sandbox",
+      "next": {"lead": "write the command between the BOX: line of your CARD and a last line QARGI_BOX", "host": "write the command between the BOX: line of your CARD and a last line QARGI_BOX"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-box-envelope] qargi guard: this command is not the envelope, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."},
+        {"verbs": ["guard"], "text": "[member-box-envelope] qargi guard: a line of the envelope's body is its closing line TAG, which would end the body early and run the rest outside the box, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."}
+      ]
+    },
+    "member-box-run": {
+      "rule": "A member works only in an open run of its own project and role",
+      "why": "the box shows one run: a run the lead's registry does not name as written, a closed one, one of another project or role, a write run for a read-only member or another run than the one the call is made in is not the member's",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a member may not work in this run",
+      "next": {"lead": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP", "host": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."},
+        {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows."}
+      ]
+    },
+    "member-box-path": {
+      "rule": "Under the member sandbox a file tool reaches only what the box of the member's run shows",
+      "why": "the guard holds the file tools to the view the box gives the shell: the clone, OUT and TMP of the run and what the box binds read-only",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a file tool may not reach this path under the member sandbox",
+      "next": {"lead": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope", "host": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: the box of the run RUN does not show PATH (resolved: FULL), and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows; read the clone, OUT or TMP of your run."},
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: the box of the run RUN does not let a member write PATH (resolved: FULL), and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows; write in the clone, OUT or TMP of your run."},
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: PATH lies in no run of the lead's registry and this call is made in none, and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows; name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope."},
+        {"verbs": ["guard"], "text": "[member-box-path] qargi guard: the call of TOOL names no path, and the member sandbox holds the members of project PROJECT, so it is not available to an agent."}
+      ]
+    },
+    "member-hook-stale": {
+      "rule": "A member's hook command names its project and roles",
+      "why": "without the project the guard cannot tell whether the member sandbox holds the member, so a member file rendered before every hook command named it is refused in a member's run",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a hook command that names no project may not run in a member's run",
+      "next": {"lead": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)", "host": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-hook-stale] qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (QARGI_MEMBER_RUN is set), so the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed (qargi agent refresh NAME --project P), which writes its project and roles into the hook command."}
       ]
     },
     "seat-record-invalid": {
@@ -1073,14 +1690,39 @@
       "next": {"lead": "run it in the owner's own session, not in the lead's", "host": "run it in the owner's own session, not in the lead's"}
     },
     "member-sandbox-off": {
-      "rule": "A member is dispatched only into a sandbox (dispatch)",
+      "rule": "Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime",
       "why": "a member without one could reach what the lead holds",
       "class": "seat-door",
       "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb} cannot sandbox this member. Reviews always require a sandbox",
+      "next": {"lead": "check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox", "host": "check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox"}
+    },
+    "push-refused": {
+      "rule": "A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107)",
+      "why": "the relay pushes for the lead outside every sandbox, so its checks decide what the remote takes; a verb that went on after a refusal would move local branches for a push that never happened",
+      "class": "seat-door",
+      "exit": 1,
+      "status": "planned",
+      "fields": {
+        "verb": "verb",
+        "relay_code": "enum:intake-refused,policy-ref-closed,policy-delete-closed,develop-needs-owner-finish,lease-stale,objects-unavailable,objects-too-large,objects-fsck,objects-not-commit,policy-not-fast-forward,policy-develop-shape,secret-scan-found,secret-scan-unavailable,gate-no-pass,grant-refused,seat-moved,remote-rejected",
+        "intake_code": "enum:null,content-too-large,content-invalid",
+        "checks": "label-list"
+      },
+      "message": "the relay refused the push request from {verb} ({relay_code}, intake {intake_code}, failed checks {checks}). Nothing local moved",
+      "next": {"lead": "read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way", "host": "read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way"}
+    },
+    "push-remote-unreachable": {
+      "rule": "A push request whose remote the relay could not ask changed nothing and may be tried again (R107)",
+      "why": "the relay could not reach the remote, so nothing was pushed; the same command run again writes the same request",
+      "class": "seat-push",
+      "exit": 3,
       "status": "planned",
       "fields": {"verb": "verb"},
-      "message": "{verb} is refused: the sandbox of the member is off, so the dispatch is refused",
-      "next": {"lead": "report it to the owner; do not work round it", "host": "report it to the owner; do not work round it"}
+      "message": "{verb} is refused: the relay could not ask the remote, so nothing was pushed and nothing local moved",
+      "next": {"lead": "run the same command again once the remote is reachable; it writes the same request and reads its result", "host": "run the same command again once the remote is reachable; it writes the same request and reads its result"}
     },
     "project-remove-unknown": {
       "rule": "qargi project remove, set, unset and id name a project with stored answers",
@@ -1464,6 +2106,19 @@
         {"verbs": ["skill lint", "skill import", "skill update", "skill seal", "packs check", "packs link"], "text": "qargi: refused [skill-meta-invalid] VERB: the front matter of skill NAME breaks RULE at FILE line LINE"}
       ]
     },
+    "skill-md-nested": {
+      "rule": "A skill pack holds one SKILL.md, the one at its top folder",
+      "why": "a client lists a SKILL.md below a skill's top folder as a skill of its own, so a member would be shown a skill that no qargi list names: the approval hash covers its bytes, but its name is never shown for review; the file name is matched in any letter case, as a case-insensitive file system or client opens it",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "paths": "path-list"},
+      "message": "{verb}: skill pack {name} holds a SKILL.md below its top folder: {paths}",
+      "next": {"lead": "remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again", "host": "remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again"},
+      "sites": [
+        {"verbs": ["skill import", "skill update", "skill seal", "packs apply", "packs render", "packs load"], "text": "qargi: refused [skill-md-nested] VERB: skill pack NAME holds a SKILL.md below its top folder: PATHS"}
+      ]
+    },
     "medium-invalid": {
       "rule": "A medium pack is the format its one validator reads, and nothing more",
       "why": "a field the validator does not know is a promise nobody checks; a pack that names a credential, sets its own cap or accepts its own output would take a decision that is the owner's, and a judge without anchors gives scores nobody has proved",
@@ -1502,6 +2157,16 @@
       "sites": [
         {"verbs": ["medium check", "medium judge", "local prepare"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
       ]
+    },
+    "member-skills-name-collision": {
+      "rule": "A run's managed member skills share no name with a skill its checkout commits",
+      "why": "a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {"names": "name-list"},
+      "message": "the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered",
+      "next": {"lead": "the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again", "host": "the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again"}
     },
     "medium-member-exec": {
       "rule": "A member's run checks no medium that declares an executable check",
@@ -1774,6 +2439,709 @@
       "next": {"lead": "review it and approve it with qargi skill seal {name} or qargi tool seal {name} (a plan, its token and the owner's words), then run {verb} again", "host": "review it and approve it with qargi skill seal {name} or qargi tool seal {name} (a plan, its token and the owner's words), then run {verb} again"},
       "sites": [
         {"verbs": ["skill link", "tool link", "packs check", "packs render", "packs load", "packs member-skills"], "text": "qargi: refused [library-unapproved] VERB: pack NAME has no approval"}
+      ]
+    },
+    "signers-missing": {
+      "rule": "The owner signers file exists at one of its two fixed places",
+      "why": "the owner's signatures are verified only against that file; without it there is no key to accept, and no answer or variable names another place",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "there is no owner signers file",
+      "next": {"lead": "install the file at /etc/qargi/owner_signers (with sudo), or at owner_signers in the qargi home on a host without it; docs/reference/owner-signers.md has the format", "host": "install the file at /etc/qargi/owner_signers (with sudo), or at owner_signers in the qargi home on a host without it; docs/reference/owner-signers.md has the format"},
+      "sites": [
+        {"verbs": ["owner signers status"], "text": "qargi owner signers status: refused: signers-missing: REASON"},
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [signers-missing]: REASON"}
+      ]
+    },
+    "signers-unsafe": {
+      "rule": "The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others",
+      "why": "a file that others can rewrite would let them list a key as the owner's; the place and its protection are what make the list the owner's",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the owner signers file or a directory above it is not safe to read",
+      "next": {"lead": "make the file a regular file with one link, owned by root (or by this user for the home file), not writable by group or others, in directories that are the same", "host": "make the file a regular file with one link, owned by root (or by this user for the home file), not writable by group or others, in directories that are the same"},
+      "sites": [
+        {"verbs": ["owner signers status"], "text": "qargi owner signers status: refused: signers-unsafe: REASON"},
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [signers-unsafe]: REASON"}
+      ]
+    },
+    "signers-grammar": {
+      "rule": "Every line of the owner signers file follows the grammar of the file",
+      "why": "a line read loosely (a pattern, a certificate authority, an option qargi does not know, a key listed twice) could accept more keys than the owner meant, so one broken line refuses the whole file",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "a line of the owner signers file breaks the grammar",
+      "next": {"lead": "fix the line the message names (docs/reference/owner-signers.md has the grammar), then run the verb again", "host": "fix the line the message names (docs/reference/owner-signers.md has the grammar), then run the verb again"},
+      "sites": [
+        {"verbs": ["owner signers status"], "text": "qargi owner signers status: refused: signers-grammar: REASON"},
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [signers-grammar]: REASON"}
+      ]
+    },
+    "signers-not-distinct": {
+      "rule": "An owner key is never also a key of an automated signer",
+      "why": "the marshal, the gate and the render signers sign without a person; a key they share with the owner would let a machine pass for the owner",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "an owner key is also the key of an automated signer",
+      "next": {"lead": "remove the key from the owner signers file, or give the automated signer another key, then run the verb again", "host": "remove the key from the owner signers file, or give the automated signer another key, then run the verb again"},
+      "sites": [
+        {"verbs": ["owner signers status"], "text": "qargi owner signers status: refused: signers-not-distinct: REASON"},
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [signers-not-distinct]: REASON"},
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [signers-not-distinct]: REASON"}
+      ]
+    },
+    "sig-armor": {
+      "rule": "A signature is ASCII text with LF line ends, in a fixed size, in the armour of an SSH signature",
+      "why": "the signature is read before anything is verified; text that is not in the one armour qargi reads is refused rather than interpreted",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the signature is not in the armour of an SSH signature",
+      "next": {"lead": "sign again with qargi (ssh-keygen -Y sign writes the armour); do not edit the signature", "host": "sign again with qargi (ssh-keygen -Y sign writes the armour); do not edit the signature"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-armor]: REASON"}
+      ]
+    },
+    "sig-malformed": {
+      "rule": "A signature is exactly the SSHSIG wire format and uses the whole of its bytes",
+      "why": "the bytes are parsed by qargi before ssh-keygen sees them; one that has trailing bytes, a wrong length or a part of another shape could be read differently by two parsers",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the signature is not well formed",
+      "next": {"lead": "sign again with qargi; the reason names the part that is wrong", "host": "sign again with qargi; the reason names the part that is wrong"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-malformed]: REASON"}
+      ]
+    },
+    "sig-kind": {
+      "rule": "An owner signature is made by a key of an owner type",
+      "why": "a certificate or a WebAuthn signature carries more than a key (a certificate authority, an origin); only sk-ssh-ed25519, sk-ecdsa-sha2-nistp256 and ssh-ed25519 are accepted",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the key is not of an owner key type",
+      "next": {"lead": "sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com, or a software ssh-ed25519 key", "host": "sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com, or a software ssh-ed25519 key"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-kind]: REASON"}
+      ]
+    },
+    "sig-mismatch": {
+      "rule": "The algorithm of a signature is the type of its key",
+      "why": "a signature whose algorithm is another than its key's would be checked by one tool as one thing and read by qargi as another",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the signature algorithm is not the type of its key",
+      "next": {"lead": "sign again with the owner key; do not rewrite a signature", "host": "sign again with the owner key; do not rewrite a signature"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-mismatch]: REASON"}
+      ]
+    },
+    "sig-namespace": {
+      "rule": "A signature is made in the namespace the check asks for, and the key is listed for it",
+      "why": "a signature made for one use (a tag, a file, a grant) must not be accepted for another; the namespace is part of what the key signed",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the signature is in another namespace than the one asked for, or the key is not listed for it",
+      "next": {"lead": "sign in the right namespace, or list the key for it in the owner signers file (docs/reference/owner-signers.md)", "host": "sign in the right namespace, or list the key for it in the owner signers file (docs/reference/owner-signers.md)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-namespace]: REASON"}
+      ]
+    },
+    "sig-reserved": {
+      "rule": "The namespace git is used only for signed tag and commit objects",
+      "why": "a file signature that is valid as a tag would let a signed file pass for a signed release; release files have a namespace of their own",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the namespace git is reserved for tag and commit objects",
+      "next": {"lead": "sign files in the namespace qargi-release-file/1 (qargi release sign does)", "host": "sign files in the namespace qargi-release-file/1 (qargi release sign does)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sig-reserved]: REASON"}
+      ]
+    },
+    "sig-type": {
+      "rule": "A key type signs only the namespaces whose row admits it",
+      "why": "a grant needs a security key: a software key, which shows no touch, never signs one",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "this type of key does not sign in this namespace",
+      "next": {"lead": "sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com", "host": "sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-type]: REASON"}
+      ]
+    },
+    "sig-principal": {
+      "rule": "The owner signers file lists a key for the project's owner principal",
+      "why": "a signature counts only for the principal the project's answer owner.principal names; a file that lists nobody by that name accepts nothing",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the owner signers file lists no key for the owner principal",
+      "next": {"lead": "list the owner's keys under the principal of owner.principal, or set the answer to the principal the file uses (docs/reference/owner-signers.md)", "host": "list the owner's keys under the principal of owner.principal, or set the answer to the principal the file uses (docs/reference/owner-signers.md)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-principal]: REASON"}
+      ]
+    },
+    "sig-key": {
+      "rule": "The key of a signature is listed for the principal and the namespace",
+      "why": "a key that is not in the file now is not the owner's now: removing a line retires the key, whatever it signed before",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the key is not listed in the owner signers file (currently unlisted)",
+      "next": {"lead": "list the key (with sudo), or sign with a key that is listed; the tag of a retired key stays recognised by release status through the owner receipt of the release", "host": "list the key (with sudo), or sign with a key that is listed; the tag of a retired key stays recognised by release status through the owner receipt of the release"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-key]: REASON"}
+      ]
+    },
+    "sig-expired": {
+      "rule": "The line of the key in the owner signers file has not passed its valid-before date",
+      "why": "valid-before ends a line at 00:00:00 UTC of its day; a signature checked after that is not the owner's",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the line of the key is past its valid-before date",
+      "next": {"lead": "renew the line (with sudo) or sign with a key whose line is valid", "host": "renew the line (with sudo) or sign with a key whose line is valid"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-expired]: REASON"}
+      ]
+    },
+    "sig-application": {
+      "rule": "A security key's application is the one the project's owner answer names",
+      "why": "owner.application and owner.grant_application say which credential of the owner's keys counts; a key made for another application is another credential",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the application of the security key is not the one the project names",
+      "next": {"lead": "use the key made for the application named by owner.application (or owner.grant_application for grants), or change the answer (a plan token and the owner's words)", "host": "use the key made for the application named by owner.application (or owner.grant_application for grants), or change the answer (a plan token and the owner's words)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-application]: REASON"}
+      ]
+    },
+    "sig-invalid": {
+      "rule": "ssh-keygen verifies the signature against the same signers at the same time",
+      "why": "qargi checks a signature itself and then has the system key tool authenticate the same bytes: one that fails is not a signature of what was asked for",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "ssh-keygen does not verify the signature",
+      "next": {"lead": "sign again over the exact bytes; the reason is ssh-keygen's own", "host": "sign again over the exact bytes; the reason is ssh-keygen's own"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-invalid]: REASON"}
+      ]
+    },
+    "sig-tool-key": {
+      "rule": "The key ssh-keygen names as the one it verified with is the key the signature carries",
+      "why": "the receipt reports the key qargi's own parser read; a key tool that verifies with another key (another listed key of the same principal) would make the receipt name a key that did not sign",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "ssh-keygen verified the signature with another key than the one the signature carries",
+      "next": {"lead": "check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key", "host": "check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-tool-key]: REASON"}
+      ]
+    },
+    "sig-flags": {
+      "rule": "A security key's signature reports the touch and the PIN its namespace needs",
+      "why": "OpenSSH does not enforce the flags of an SSHSIG, so qargi reads them from the signed bytes: a tag or a release file needs the touch and the PIN, a grant the touch",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the security key did not report the touch or the PIN that the namespace needs",
+      "next": {"lead": "sign again and touch the key and give its PIN when asked; a key made without a PIN cannot sign a release", "host": "sign again and touch the key and give its PIN when asked; a key made without a PIN cannot sign a release"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [sig-flags]: REASON"}
+      ]
+    },
+    "sign-request-none": {
+      "rule": "A signature is taken in only for an open request that qargi wrote",
+      "why": "the signature is checked against the payload qargi recorded when it wrote the request; with no request recorded there is nothing it could be a signature of",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the release has no signature request, so the signature has nothing to answer",
+      "next": {"lead": "write the request first (qargi release sign-tag VERSION --request, or qargi release sign VERSION --request), sign what it wrote on the signing machine, then give the signature", "host": "write the request first (qargi release sign-tag VERSION --request, or qargi release sign VERSION --request), sign what it wrote on the signing machine, then give the signature"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-request-none]: REASON"}
+      ]
+    },
+    "sign-request-expired": {
+      "rule": "A signature request is open for 72 hours",
+      "why": "a request is the owner's one look at one payload; a signature that arrives long after it was asked for answers a state that may be gone, and a clock that is ahead of the host's would stretch the time",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the request has expired",
+      "next": {"lead": "write a new request (--request; sign-tag also takes --renew) and sign what it wrote; a signature of the old one is not used", "host": "write a new request (--request; sign-tag also takes --renew) and sign what it wrote; a signature of the old one is not used"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-request-expired]: REASON"}
+      ]
+    },
+    "sign-request-stale": {
+      "rule": "A signature is taken in only when nothing moved since the request",
+      "why": "the owner signed a payload for the release as it was then: the tag's merges and branches, or the tag object and every listed file; if any of it changed, the signature is of something else and is not used",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the release is not as it was when the request was written",
+      "next": {"lead": "write a new request (--request) and sign what it wrote; the reason names what moved", "host": "write a new request (--request) and sign what it wrote; the reason names what moved"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-request-stale]: REASON"}
+      ]
+    },
+    "sign-request-mismatch": {
+      "rule": "The payload rebuilt from the record is the payload that was requested",
+      "why": "the request is rebuilt from qargi's record when the signature is taken in; a record that was altered would give a payload other than the one the owner was shown",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the payload rebuilt from the record is not the one requested",
+      "next": {"lead": "do not edit the record or the request files; write a new request (--request, with --renew for sign-tag) and sign again", "host": "do not edit the record or the request files; write a new request (--request, with --renew for sign-tag) and sign again"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-request-mismatch]: REASON"}
+      ]
+    },
+    "sign-request-used": {
+      "rule": "A request is used once",
+      "why": "a signature taken in for a request is bound to it; another signature, or the same request used after the finish moved on, would sign what the record no longer holds",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the request was used already, by this signature or by another",
+      "next": {"lead": "nothing was changed; run the verb that comes next (release finish, publish), or write a new request for a release that needs signing again", "host": "nothing was changed; run the verb that comes next (release finish, publish), or write a new request for a release that needs signing again"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-request-used]: REASON"}
+      ]
+    },
+    "sign-on-host-off": {
+      "rule": "A project whose owner.signing is request signs only on the owner's signing machine",
+      "why": "the owner answer owner.signing request is the project's off switch for signing with a key on the host that prepares the release: a hardware key plugged into the host has its PIN typed there, which the request flow exists to avoid; the refusal comes before any key file, terminal or tool is touched, and a request (--request) and a signature made elsewhere (--signature FILE) are not affected",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb} does not sign with a key on this host: owner.signing is request for this project",
+      "next": {"lead": "write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)", "host": "write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-on-host-off]: REASON"}
+      ]
+    },
+    "keygen-missing": {
+      "rule": "A system ssh-keygen exists at one of its fixed paths",
+      "why": "the key tool is taken from a fixed list of system paths, never from PATH, so that no one can put a substitute in front of it",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "no ssh-keygen was found at its fixed system paths",
+      "next": {"lead": "install OpenSSH so that /usr/bin/ssh-keygen exists", "host": "install OpenSSH so that /usr/bin/ssh-keygen exists"},
+      "sites": [
+        {"verbs": ["owner signers status"], "text": "qargi owner signers status: refused: keygen-missing: REASON"},
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [keygen-missing]: REASON"}
+      ]
+    },
+    "keygen-unsafe": {
+      "rule": "The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others",
+      "why": "a key tool that this user or others can replace could accept any signature; the first path that exists is judged and there is no fallback",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the system ssh-keygen is not safe to use",
+      "next": {"lead": "make the file and its directories root's and not writable by group or others", "host": "make the file and its directories root's and not writable by group or others"},
+      "sites": [
+        {"verbs": ["owner signers status"], "text": "qargi owner signers status: refused: keygen-unsafe: REASON"},
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [keygen-unsafe]: REASON"}
+      ]
+    },
+    "git-missing": {
+      "rule": "A system git exists at one of its fixed paths",
+      "why": "the git that reads a tag or a commit to be verified is taken from a fixed list of system paths, never from PATH",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "no git was found at its fixed system paths",
+      "next": {"lead": "install git so that /usr/bin/git exists", "host": "install git so that /usr/bin/git exists"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [git-missing]: REASON"}
+      ]
+    },
+    "git-unsafe": {
+      "rule": "The system git and every directory to it are owned by root and cannot be written by group or others",
+      "why": "a git that this user or others can replace could return any bytes for an object id; the first path that exists is judged and there is no fallback",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the system git is not safe to use",
+      "next": {"lead": "make the file and its directories root's and not writable by group or others", "host": "make the file and its directories root's and not writable by group or others"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [git-unsafe]: REASON"}
+      ]
+    },
+    "sign-context": {
+      "rule": "The owner signs at their own terminal, never in a member run, a nested call or a coordinator session",
+      "why": "an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign; the signing verb refuses it itself (not a member's guard), and it exits 2, as a guard's deny does",
+      "class": "owner-context",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a member run, a nested call or a coordinator session cannot sign with an owner key",
+      "next": {"lead": "run the verb yourself, at your own terminal, outside qargi's runs", "host": "run the verb yourself, at your own terminal, outside qargi's runs"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-context]: REASON"}
+      ]
+    },
+    "sign-checkout": {
+      "rule": "Owner signing runs only from the installed tool",
+      "why": "a checkout can be changed by the work under test; the code that shows what is signed and runs the signing is the installed code",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the code runs from a checkout, or no installed tool root is recorded",
+      "next": {"lead": "install qargi with install.sh --user and run the verb from the installed tool", "host": "install qargi with install.sh --user and run the verb from the installed tool"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-checkout]: REASON"}
+      ]
+    },
+    "sign-terminal": {
+      "rule": "Owner signing has a terminal on standard input",
+      "why": "the device's touch and PIN, or the passphrase, are asked by ssh-keygen on the owner's own terminal; there is no other way to ask",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "standard input is not a terminal",
+      "next": {"lead": "run the verb at your own terminal", "host": "run the verb at your own terminal"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-terminal]: REASON"}
+      ]
+    },
+    "sign-payload": {
+      "rule": "Owner signing shows what it signs, from the bytes, and signs only a payload it can describe",
+      "why": "the owner is asked to sign what the display says; a payload qargi cannot describe would be signed unseen",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the payload to sign is not one qargi can describe",
+      "next": {"lead": "this is a defect of the caller, not of the owner's input: report it", "host": "this is a defect of the caller, not of the owner's input: report it"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-payload]: REASON"}
+      ]
+    },
+    "sign-failed": {
+      "rule": "ssh-keygen signs, in time, and writes one regular file",
+      "why": "a signature that was not made, or was made late or elsewhere, is not returned; nothing is recorded",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "ssh-keygen did not sign",
+      "next": {"lead": "run the verb again; the reason is ssh-keygen's (the key, the PIN, the touch, the time)", "host": "run the verb again; the reason is ssh-keygen's (the key, the PIN, the touch, the time)"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [sign-failed]: REASON"}
+      ]
+    },
+    "owner-key": {
+      "rule": "The key file is an OpenSSH private key of an owner type, listed live for the owner",
+      "why": "signing with a file that is not the owner's key (another type, another principal, an automated key) would produce a signature that no check accepts, or one that should not exist",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the key file is not an owner key that the signers file lists",
+      "next": {"lead": "give --key the handle file of a listed owner key; qargi owner signers status shows what is listed", "host": "give --key the handle file of a listed owner key; qargi owner signers status shows what is listed"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [owner-key]: REASON"}
+      ]
+    },
+    "owner-key-unprotected": {
+      "rule": "A software owner key is passphrase-encrypted, mode 0600 and outside every repository and qargi directory",
+      "why": "a software key has no device; its passphrase and its place are all that keep another process from signing with it",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the software owner key is not protected",
+      "next": {"lead": "encrypt it with a passphrase, make it 0600 with one link, and keep it outside the repositories, the run directories and qargi's own directories", "host": "encrypt it with a passphrase, make it 0600 with one link, and keep it outside the repositories, the run directories and qargi's own directories"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign"], "text": "qargi: the owner signature is refused [owner-key-unprotected]: REASON"}
+      ]
+    },
+    "object-read": {
+      "rule": "Git reads the object, in time and within bounds",
+      "why": "the object to verify is read through a fixed system git from a private directory with replacement objects off; a read that fails or runs over is not a verification",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "git could not read the object",
+      "next": {"lead": "look at the repository and the id, then run the verb again", "host": "look at the repository and the id, then run the verb again"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-read]: REASON"}
+      ]
+    },
+    "object-id": {
+      "rule": "The object id is a full id, and the bytes read hash to it",
+      "why": "an abbreviation, a ref or a name could mean another object later; the id is recomputed from the bytes, so a replaced, altered or foreign object does not pass",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the id is not a full object id of this repository, or the bytes git read are not that object",
+      "next": {"lead": "give the full id of the object; a substituted object is not accepted", "host": "give the full id of the object; a substituted object is not accepted"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-id]: REASON"}
+      ]
+    },
+    "object-grafts": {
+      "rule": "The repository has no grafts file that rewrites its history",
+      "why": "a graft changes the parents git reports, so the history that was verified would not be the history that is there",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the repository has a grafts file",
+      "next": {"lead": "remove the grafts file (git's info/grafts) or verify another clone", "host": "remove the grafts file (git's info/grafts) or verify another clone"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-grafts]: REASON"}
+      ]
+    },
+    "object-type": {
+      "rule": "A release tag is an annotated tag object, and the bootstrap is a commit",
+      "why": "a lightweight tag is a name for a commit and carries no signature to verify",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the object is not of the type asked for",
+      "next": {"lead": "make the annotated tag with qargi release sign-tag", "host": "make the annotated tag with qargi release sign-tag"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-type]: REASON"}
+      ]
+    },
+    "object-shape": {
+      "rule": "A tag object has the header qargi expects, in that order",
+      "why": "the payload that is signed is every byte before the signature, so a header with other lines or another order could hide what was signed",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the tag object is not of the exact shape of a signed release tag",
+      "next": {"lead": "make the tag with qargi release sign-tag", "host": "make the tag with qargi release sign-tag"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-shape]: REASON"}
+      ]
+    },
+    "object-target": {
+      "rule": "The tag is of type commit and names the commit it was asked for",
+      "why": "a signature on a tag of another commit says nothing of the release's commit",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the tag points at another object than the release's commit",
+      "next": {"lead": "look at the tag (git show TAG), then make the tag with qargi release sign-tag on the commit the release names", "host": "look at the tag (git show TAG), then make the tag with qargi release sign-tag on the commit the release names"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-target]: REASON"}
+      ]
+    },
+    "object-tag-name": {
+      "rule": "The tag is named as the release",
+      "why": "a signed tag of another name is another release's tag",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the tag is named something else than the release",
+      "next": {"lead": "look at the tag (git show TAG), then make the tag with qargi release sign-tag", "host": "look at the tag (git show TAG), then make the tag with qargi release sign-tag"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-tag-name]: REASON"}
+      ]
+    },
+    "object-sig": {
+      "rule": "A signed Git object holds exactly one SSH signature, the last bytes of the object",
+      "why": "the payload is every byte before the signature block; more than one block, or one that is not last or not an SSH signature, leaves bytes that were not signed",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the object has no signature, more than one, or one that is not an SSH signature",
+      "next": {"lead": "make the tag with qargi release sign-tag", "host": "make the tag with qargi release sign-tag"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-sig]: REASON"}
+      ]
+    },
+    "object-trust": {
+      "rule": "The signers, the principal, the application, the key tool and git lie outside the repository being verified",
+      "why": "inputs that the repository can change would let the thing under test decide how it is judged",
+      "class": "owner-signature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "a trust input lies inside the repository being verified",
+      "next": {"lead": "keep the signers file, the key tool and git outside the repository and its work tree", "host": "keep the signers file, the key tool and git outside the repository and its work tree"},
+      "sites": [
+        {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [object-trust]: REASON"}
+      ]
+    },
+    "lead-state-member-run": {
+      "rule": "The lead's state is exported and imported by the lead, never in a member's run",
+      "why": "a bundle holds the lead's records, answers and unpushed work, and an import writes into the lead's state and repository; a member returns its findings in its task output",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb} is not available in a member run",
+      "next": {"lead": "run it in the lead's own session, outside every run directory of qargi local prepare", "host": "run it in the lead's own session, outside every run directory of qargi local prepare"}
+    },
+    "lead-state-out-invalid": {
+      "rule": "A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories",
+      "why": "a bundle holds goals, plans, records and unpushed work that must not end up in a repository or among the state it was made from, and an export never writes over a file",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "why": "enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository"},
+      "message": "{verb}: the directory {path} cannot take the bundle ({why}); nothing was written",
+      "next": {"lead": "name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again", "host": "name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again"}
+    },
+    "lead-state-unportable": {
+      "rule": "The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree",
+      "why": "a bundle resolves inside any sandbox that sets the three roots; a path of this machine outside them would point nowhere, or somewhere else, in the new seat",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "answer": "name", "path": "path"},
+      "message": "{verb}: the answer {answer} names {path}, outside QARGI_HOME, the repository and the work tree; nothing was written",
+      "next": {"lead": "move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again", "host": "move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again"}
+    },
+    "lead-state-manifest-invalid": {
+      "rule": "An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state",
+      "why": "the manifest says what the bundle holds and where each file goes; a bundle without a valid one is untrusted data that names nothing an import may write",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs,placeholders"},
+      "message": "{verb}: the bundle's manifest is not valid ({why}); nothing was written",
+      "next": {"lead": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one", "host": "export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one"}
+    },
+    "lead-state-project-mismatch": {
+      "rule": "A bundle is imported only into a repository of the project it was exported from",
+      "why": "the root commit names the project's history; refs, records and answers of one project imported into another repository would describe work that is not there",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:no-repository,root-commit"},
+      "message": "{verb}: the repository is not one of the bundle's project ({why}); nothing was written",
+      "next": {"lead": "run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit", "host": "run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit"}
+    },
+    "lead-state-digest-mismatch": {
+      "rule": "Every file of a bundle has the length and the sha256 its manifest says",
+      "why": "a file that differs from the manifest was changed or cut after the export, and an import takes in nothing it cannot verify",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: {path} of the bundle is missing or is not what the manifest says",
+      "next": {"lead": "copy the whole bundle again from the seat it comes from, or export it again, then import", "host": "copy the whole bundle again from the seat it comes from, or export it again, then import"}
+    },
+    "lead-state-entry-refused": {
+      "rule": "An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link",
+      "why": "a bundle is data: a path that leaves its root, a link, a file the manifest does not name or a place no class may write could make an import write where the lead's state does not live",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path", "why": "enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path"},
+      "message": "{verb}: {path} is refused ({why}); nothing was written by this step",
+      "next": {"lead": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target", "host": "export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target"}
+    },
+    "lead-state-conflict": {
+      "rule": "An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path",
+      "why": "a different ref, a stored repo.path that names another repository, or a file that appeared or cannot be read at the target holds work or state of this seat that the import would destroy",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: {path} is there and differs from the bundle's; nothing was written over it",
+      "next": {"lead": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped", "host": "compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped"}
+    },
+    "lead-state-secret": {
+      "rule": "A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written",
+      "why": "a bundle is copied to another seat and may be read by whoever holds it; a token or key in a note, a record or the library would travel with it, and a scan that did not run proves nothing",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:finding,not-run"},
+      "message": "{verb}: the secret scan of the bundle did not pass ({why}); nothing was written",
+      "next": {"lead": "remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again", "host": "remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again"}
+    },
+    "lead-state-bundle-invalid": {
+      "rule": "repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made",
+      "why": "unverified objects or refs that differ from the manifest would put commits in the repository that nobody exported",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:verify,heads,fetch,commit-absent"},
+      "message": "{verb}: repo.bundle cannot be taken in ({why}); no ref was made",
+      "next": {"lead": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again", "host": "fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again"}
+    },
+    "lead-state-library-refused": {
+      "rule": "An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation",
+      "why": "a pack name another kind holds, a record or an acceptances file the import cannot read could carry an approval or count where it should not, and a library half replaced would mix two generations",
+      "class": "lead-state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "why": "enum:name-clash,record-invalid,acceptances-invalid,lock"},
+      "message": "{verb}: the bundle's pack library cannot be taken in ({why}); nothing was written",
+      "next": {"lead": "read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again", "host": "read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again"}
+    },
+    "owner-answer-unapproved": {
+      "rule": "A change of an owner answer takes a plan token and the owner's words",
+      "why": "owner.principal, owner.application, owner.grant_application, owner.signing, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, where the owner's key may sign (owner.signing), whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the change of an owner answer has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored", "host": "show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored"},
+      "sites": [
+        {"verbs": ["project set", "project unset"], "text": "qargi: owner-answer-unapproved: PATH would change N of the owner answers of PROJECT (who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured); it takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init", "project new", "project attach"], "text": "qargi: owner-answer-unapproved: the answers would change N of the owner answers of PROJECT, which no whole answers file stores: leave them in the file as they are stored, and change them with qargi project set|unset, which takes a plan token and the owner's words; nothing stored"}
       ]
     }
   }

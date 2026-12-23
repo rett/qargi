@@ -285,7 +285,7 @@ COORD_ALLOWED = {
     "provider": "list show check addenda notes model", "noticed": "list", "team": "brief check contract", "memory": "lint get tiers check",
     "canon": "check plan audit", "credential": "check", "discover": "sources search recommend show", "lead": "usage compact-check status",
     "supervise": "status hooks", "local": "list prepare run verify clean", "review": "check", "plan": "show",
-    "artifact": "check",
+    "artifact": "check", "owner": "signers",
 }
 LABEL = "lead-1:coord:alpha:1"
 sys.path.insert(0, ROOT + "/lib")
@@ -378,6 +378,15 @@ class ActorVerbTable(unittest.TestCase):
             self.assertEqual(gate(argv), (0, ""), argv)
         self.assertEqual(gate(["role", "card", "build"], None), (0, ""))
 
+    def test_owner_signers_status_is_a_coordinator_verb_that_narrows_nothing(self):
+        """owner signers status only reads the owner signers file (no file written, no audit line, no key asked for), so a coordinator may run it, with its options."""
+        self.assertEqual(C.ACTOR_VERBS[("owner", "signers")], "")
+        self.assertTrue(any("owner signers status" in para for para in C.TOPICS["coordinator"][1]))
+        for argv in (["owner", "signers", "status"], ["owner", "signers", "status", "--json"], ["owner", "signers", "status", "--project", "acme"]):
+            self.assertEqual(gate(argv), (0, ""), argv)
+        self.assertEqual(gate(["owner", "signers", "status"], None), (0, ""))
+        self.assertEqual(gate(["owner", "signers", "status", "--approved"])[0], 2)
+
     def test_exactly_the_listed_verbs_are_allowed_and_every_other_is_refused_by_name(self):
         allowed = {(a, v) for a, words in COORD_ALLOWED.items() for v in (words.split() or [""])}
         self.assertEqual(set(C.ACTOR_VERBS), allowed)
@@ -422,7 +431,8 @@ class ActorVerbTable(unittest.TestCase):
 
     def test_the_label_is_not_an_identity_the_verbs_compare(self):
         # nothing of the marshal, the leases or the approvals reads it: only help.py (the gate and its parser), lib.sh (actor_label) and local.sh (the run's record) name it,
-        # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label
+        # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label;
+        # owner_sig.py, release.sh and release_sign.py name it only to refuse owner signing when it is set (a coordinator session never signs with an owner key: fail closed), never to compare it
         import glob
         users = []
         for f in glob.glob(os.path.join(glob.escape(ROOT), "lib", "*")):
@@ -431,7 +441,110 @@ class ActorVerbTable(unittest.TestCase):
                     if "QARGI_ACTOR" in h.read():
                         users.append(os.path.basename(f))
         users.sort()
-        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh"])
+        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "release.sh", "release_sign.py"])
+
+
+def _read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def _main_of(rel):
+    """The source of the function main of a python file of the tool, and its syntax tree."""
+    import ast
+    src = _read(rel)
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.FunctionDef) and node.name == "main":
+            return ast.get_source_segment(src, node), node
+    raise AssertionError("no main in " + rel)
+
+
+def _argparse_choices(rel, dest):
+    """The choices of the positional argument DEST that main of a python file declares (parser.add_argument(DEST, choices=...))."""
+    import ast
+    for call in ast.walk(_main_of(rel)[1]):
+        if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "add_argument" and call.args
+                and isinstance(call.args[0], ast.Constant) and call.args[0].value == dest):
+            for kw in call.keywords:
+                if kw.arg == "choices":
+                    return set(ast.literal_eval(kw.value))
+    raise AssertionError("no positional %s with choices in main of %s" % (dest, rel))
+
+
+def _dispatched(area, verb):
+    """The subcommands the script of AREA VERB dispatches on, read from its source: the words it runs, so a table entry that names none of them fails."""
+    import re
+    if (area, verb) == ("owner", "signers"):       # lib/owner_sig.py main: if argv[:2] != ["signers", "status"]: usage
+        return set(re.findall(r'\["signers", "([a-z][a-z-]*)"\]', _main_of("lib/owner_sig.py")[0]))
+    if (area, verb) == ("project", "profile"):     # lib/project.sh, the case profile): [ "${1:-}" = check ] || usage_die
+        m = re.search(r"\n  profile\)\n(.*?)\n  [^ \n].*?\)", _read("lib/project.sh"), re.S)
+        assert m, "no profile) case in lib/project.sh"
+        return set(re.findall(r'\[ "\$\{1:-\}" = ([a-z][a-z-]*) \]', m.group(1)))
+    if (area, verb) == ("backlog", "graph"):       # lib/backlog.sh hands graph to lib/backlog_graph.py, whose first positional is the subcommand
+        return _argparse_choices("lib/backlog_graph.py", "command")
+    if (area, verb) == ("flow", "plan"):           # lib/run_plan.py: qargi flow plan ACTION FILE
+        return _argparse_choices("lib/run_plan.py", "action")
+    raise AssertionError("no reader of the dispatch of %s %s: add one here" % (area, verb))
+
+
+class ActorSubverbTable(unittest.TestCase):
+    """A verb of the coordinator table that dispatches on the word after it (lib/commands.py ACTOR_SUBVERBS) is allowed only with the listed
+    subcommands: any other is refused as an unlisted verb is, so a write subcommand added later is the lead's until it is listed."""
+
+    def test_every_entry_names_a_subcommand_its_script_dispatches_on(self):
+        self.assertTrue(C.ACTOR_SUBVERBS)
+        for (area, verb), subs in C.ACTOR_SUBVERBS.items():
+            self.assertEqual(C.ACTOR_VERBS.get((area, verb)), "", (area, verb))     # an allowed verb that narrows nothing else
+            self.assertIsInstance(subs, tuple, (area, verb))
+            self.assertTrue(subs, (area, verb))
+            have = _dispatched(area, verb)
+            self.assertTrue(have, (area, verb))
+            for s in subs:
+                self.assertIn(s, have, (area, verb, s))
+            declared = C.COMMANDS[area]["verbs"][verb]["args"][0][1]
+            if isinstance(declared, tuple):                                             # the table of commands lists the words too
+                self.assertLessEqual(set(subs), set(declared), (area, verb))
+
+    def test_every_allowed_verb_that_takes_a_subcommand_is_an_entry(self):
+        """An allowed verb whose first argument is a subcommand or an action (a fixed word) must say which of them a coordinator may run."""
+        for (area, verb) in C.ACTOR_VERBS:
+            if not verb:
+                continue
+            args = C.COMMANDS[area]["verbs"][verb]["args"]
+            if args and (isinstance(args[0][1], tuple) or args[0][0].strip("[]") in ("SUBCOMMAND", "ACTION")):
+                self.assertIn((area, verb), C.ACTOR_SUBVERBS, (area, verb))
+
+    def test_owner_signers_status_passes_and_another_subcommand_is_refused(self):
+        for argv in (["owner", "signers", "status"], ["owner", "signers", "status", "--json"], ["owner", "signers", "status", "--project", "acme"]):
+            self.assertEqual(gate(argv), (0, ""), argv)
+        rc, err = gate(["owner", "signers", "bogus"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(err.count("\n"), 1, err)
+        self.assertIn("refused under the coordinator label %s:" % LABEL, err)
+        self.assertIn("a coordinator does not run owner signers bogus;", err)
+        self.assertIn("the lead runs it", err)
+        for argv in (["owner", "signers", "add", "k"], ["owner", "signers", "Status"], ["owner", "signers", "status2"], ["owner", "signers", "--json", "status"],
+                     ["owner", "signers", "--json"], ["owner", "signers", ""], ["owner", "signers", "bogus", "status"]):
+            self.assertEqual(gate(argv)[0], 2, argv)
+        self.assertIn('a coordinator does not run owner signers "";', gate(["owner", "signers", ""])[1])
+        self.assertEqual(gate(["owner", "signers", "bogus"], None), (0, ""))        # no label: nothing is narrowed
+
+    def test_no_subcommand_is_let_through(self):
+        """With no word after the verb the script prints its usage, as with a command line with no verb."""
+        for key in C.ACTOR_SUBVERBS:
+            self.assertEqual(gate(list(key)), (0, ""), key)
+
+    def test_each_listed_subcommand_passes_and_any_other_is_refused(self):
+        for (area, verb), subs in C.ACTOR_SUBVERBS.items():
+            for s in subs:
+                self.assertEqual(gate([area, verb, s, "x"]), (0, ""), (area, verb, s))
+            rc, err = gate([area, verb, "bogus"])
+            self.assertEqual(rc, 2, (area, verb))
+            self.assertIn("a coordinator does not run %s %s bogus;" % (area, verb), err)
+        self.assertEqual(gate(["backlog", "graph", "why", "--graph", "g.json", "--node", "backlog:x"]), (0, ""))
+        self.assertEqual(gate(["flow", "plan", "check", "plan.json", "--json"]), (0, ""))
+        self.assertEqual(gate(["project", "profile", "check", "acme", "--profile", "p.md"]), (0, ""))
+        self.assertEqual(gate(["project", "profile", "fix", "acme"])[0], 2)
 
 
 class ActorFeatureNarrowing(unittest.TestCase):

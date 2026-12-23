@@ -18,8 +18,11 @@ qargi: refused [plan-stale] ...
 `detail` is qargi's own text: the typed fields as `key=value`. A value that a lead chose (a ref, a path or a name) appears in the human
 lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
-after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny or a verb that does not
-apply, 3 for a remote of the shared records that could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`
+after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
+apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
+could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)
+and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),
+77 for a refusal of the lead seat. `notice`
 prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that
 will apply later.
 
@@ -70,12 +73,36 @@ compares them with that page.
 | [`draft-not-mergeable`](#draft-not-mergeable) | draft | 1 | live | A branch that adds a path under .qargi-drafts/ is not merged |
 | [`feature-runs-open`](#feature-runs-open) | feature | 1 | live | A feature is finished when none of its runs is open |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
+| [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
+| [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
+| [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
+| [`finish-develop-behind-origin`](#finish-develop-behind-origin) | feature | 1 | live | feature finish merges into develop only when develop holds what origin/develop holds |
+| [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
+| [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
+| [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
+| [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
+| [`member-box-envelope`](#member-box-envelope) | guard | 2 | live | Under the member sandbox a member's shell command runs only inside its envelope |
+| [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
+| [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
+| [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
+| [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
+| [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
+| [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
+| [`lead-state-manifest-invalid`](#lead-state-manifest-invalid) | lead-state | 1 | live | An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state |
+| [`lead-state-project-mismatch`](#lead-state-project-mismatch) | lead-state | 1 | live | A bundle is imported only into a repository of the project it was exported from |
+| [`lead-state-digest-mismatch`](#lead-state-digest-mismatch) | lead-state | 1 | live | Every file of a bundle has the length and the sha256 its manifest says |
+| [`lead-state-entry-refused`](#lead-state-entry-refused) | lead-state | 1 | live | An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link |
+| [`lead-state-conflict`](#lead-state-conflict) | lead-state | 1 | live | An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path |
+| [`lead-state-secret`](#lead-state-secret) | lead-state | 1 | live | A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written |
+| [`lead-state-bundle-invalid`](#lead-state-bundle-invalid) | lead-state | 1 | live | repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made |
+| [`lead-state-library-refused`](#lead-state-library-refused) | lead-state | 1 | live | An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation |
 | [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
 | [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
 | [`origin-unreachable`](#origin-unreachable) | library | 1 | live | An origin that does not answer changes nothing and is reported as not known |
@@ -94,7 +121,52 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
+| [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
+| [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
+| [`signers-grammar`](#signers-grammar) | owner-signature | 1 | live | Every line of the owner signers file follows the grammar of the file |
+| [`signers-not-distinct`](#signers-not-distinct) | owner-signature | 1 | live | An owner key is never also a key of an automated signer |
+| [`sig-armor`](#sig-armor) | owner-signature | 1 | live | A signature is ASCII text with LF line ends, in a fixed size, in the armour of an SSH signature |
+| [`sig-malformed`](#sig-malformed) | owner-signature | 1 | live | A signature is exactly the SSHSIG wire format and uses the whole of its bytes |
+| [`sig-kind`](#sig-kind) | owner-signature | 1 | live | An owner signature is made by a key of an owner type |
+| [`sig-mismatch`](#sig-mismatch) | owner-signature | 1 | live | The algorithm of a signature is the type of its key |
+| [`sig-namespace`](#sig-namespace) | owner-signature | 1 | live | A signature is made in the namespace the check asks for, and the key is listed for it |
+| [`sig-reserved`](#sig-reserved) | owner-signature | 1 | live | The namespace git is used only for signed tag and commit objects |
+| [`sig-type`](#sig-type) | owner-signature | 1 | live | A key type signs only the namespaces whose row admits it |
+| [`sig-principal`](#sig-principal) | owner-signature | 1 | live | The owner signers file lists a key for the project's owner principal |
+| [`sig-key`](#sig-key) | owner-signature | 1 | live | The key of a signature is listed for the principal and the namespace |
+| [`sig-expired`](#sig-expired) | owner-signature | 1 | live | The line of the key in the owner signers file has not passed its valid-before date |
+| [`sig-application`](#sig-application) | owner-signature | 1 | live | A security key's application is the one the project's owner answer names |
+| [`sig-invalid`](#sig-invalid) | owner-signature | 1 | live | ssh-keygen verifies the signature against the same signers at the same time |
+| [`sig-tool-key`](#sig-tool-key) | owner-signature | 1 | live | The key ssh-keygen names as the one it verified with is the key the signature carries |
+| [`sig-flags`](#sig-flags) | owner-signature | 1 | live | A security key's signature reports the touch and the PIN its namespace needs |
+| [`sign-request-none`](#sign-request-none) | owner-signature | 1 | live | A signature is taken in only for an open request that qargi wrote |
+| [`sign-request-expired`](#sign-request-expired) | owner-signature | 1 | live | A signature request is open for 72 hours |
+| [`sign-request-stale`](#sign-request-stale) | owner-signature | 1 | live | A signature is taken in only when nothing moved since the request |
+| [`sign-request-mismatch`](#sign-request-mismatch) | owner-signature | 1 | live | The payload rebuilt from the record is the payload that was requested |
+| [`sign-request-used`](#sign-request-used) | owner-signature | 1 | live | A request is used once |
+| [`sign-on-host-off`](#sign-on-host-off) | owner-signature | 1 | live | A project whose owner.signing is request signs only on the owner's signing machine |
+| [`keygen-missing`](#keygen-missing) | owner-signature | 1 | live | A system ssh-keygen exists at one of its fixed paths |
+| [`keygen-unsafe`](#keygen-unsafe) | owner-signature | 1 | live | The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others |
+| [`git-missing`](#git-missing) | owner-signature | 1 | live | A system git exists at one of its fixed paths |
+| [`git-unsafe`](#git-unsafe) | owner-signature | 1 | live | The system git and every directory to it are owned by root and cannot be written by group or others |
+| [`sign-checkout`](#sign-checkout) | owner-signature | 1 | live | Owner signing runs only from the installed tool |
+| [`sign-terminal`](#sign-terminal) | owner-signature | 1 | live | Owner signing has a terminal on standard input |
+| [`sign-payload`](#sign-payload) | owner-signature | 1 | live | Owner signing shows what it signs, from the bytes, and signs only a payload it can describe |
+| [`sign-failed`](#sign-failed) | owner-signature | 1 | live | ssh-keygen signs, in time, and writes one regular file |
+| [`owner-key`](#owner-key) | owner-signature | 1 | live | The key file is an OpenSSH private key of an owner type, listed live for the owner |
+| [`owner-key-unprotected`](#owner-key-unprotected) | owner-signature | 1 | live | A software owner key is passphrase-encrypted, mode 0600 and outside every repository and qargi directory |
+| [`object-read`](#object-read) | owner-signature | 1 | live | Git reads the object, in time and within bounds |
+| [`object-id`](#object-id) | owner-signature | 1 | live | The object id is a full id, and the bytes read hash to it |
+| [`object-grafts`](#object-grafts) | owner-signature | 1 | live | The repository has no grafts file that rewrites its history |
+| [`object-type`](#object-type) | owner-signature | 1 | live | A release tag is an annotated tag object, and the bootstrap is a commit |
+| [`object-shape`](#object-shape) | owner-signature | 1 | live | A tag object has the header qargi expects, in that order |
+| [`object-target`](#object-target) | owner-signature | 1 | live | The tag is of type commit and names the commit it was asked for |
+| [`object-tag-name`](#object-tag-name) | owner-signature | 1 | live | The tag is named as the release |
+| [`object-sig`](#object-sig) | owner-signature | 1 | live | A signed Git object holds exactly one SSH signature, the last bytes of the object |
+| [`object-trust`](#object-trust) | owner-signature | 1 | live | The signers, the principal, the application, the key tool and git lie outside the repository being verified |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
+| [`skill-md-nested`](#skill-md-nested) | packs | 1 | live | A skill pack holds one SKILL.md, the one at its top folder |
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
 | [`generator-invalid`](#generator-invalid) | packs | 1 | live | A generator pack is the format its one validator reads, and nothing more |
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
@@ -130,14 +202,23 @@ compares them with that page.
 | [`runtime-not-enabled`](#runtime-not-enabled) | project-rule | 1 | live | A run uses a runtime the project enabled |
 | [`runtime-profile-model`](#runtime-profile-model) | project-rule | 1 | live | A profile's model belongs to the runtime the profile is resolved in |
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
+| [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
+| [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
+| [`release-pr-identity`](#release-pr-identity) | release | 1 | live | The release branch and pull request must match the expected repository, target, head and pull request number |
+| [`release-pr-checks`](#release-pr-checks) | release | 1 | live | Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read, and checks that all passed on a head without a workflow, can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head |
+| [`push-recovery-destination`](#push-recovery-destination) | release | 1 | live | Recovery must check the destination of the attempted release push |
+| [`tag-foreign`](#tag-foreign) | release | 1 | live | An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository |
+| [`push-dest-multiple`](#push-dest-multiple) | release | 1 | live | The push of an owner-signed release goes to one receiving repository |
+| [`push-uncertain`](#push-uncertain) | release | 1 | live | A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing |
 | [`research-online-needed`](#research-online-needed) | research | 1 | live | A verb reaches the network only when it is given --online |
 | [`research-host-not-listed`](#research-host-not-listed) | research | 1 | live | Research and discovery reach only the hosts their source lists, at every hop |
 | [`research-address-refused`](#research-address-refused) | research | 1 | live | A request goes only to a public address, the one that was checked |
 | [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
 | [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report, or the registry entry a draft was written for, describes the entry being imported |
 | [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
+| [`runtime-program-unresolved`](#runtime-program-unresolved) | runtime-lookup | 3 | live | A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
 | [`transfer-open`](#transfer-open) | seat-door | 1 | planned | A new assignment waits while a transfer is open (R43) |
@@ -157,7 +238,8 @@ compares them with that page.
 | [`symlink-refused`](#symlink-refused) | seat-door | 1 | planned | No path of the seat's stores is a symbolic link (R88) |
 | [`caretaker-not-vacant`](#caretaker-not-vacant) | seat-door | 1 | planned | A caretaker order waits for a vacant seat (R75) |
 | [`host-in-sandbox`](#host-in-sandbox) | seat-door | 1 | planned | qargi host runs only outside every sandbox, with a passed proof (R33, R103) |
-| [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | planned | A member is dispatched only into a sandbox (dispatch) |
+| [`member-sandbox-off`](#member-sandbox-off) | seat-door | 1 | live | Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime |
+| [`push-refused`](#push-refused) | seat-door | 1 | planned | A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107) |
 | [`seat-record-invalid`](#seat-record-invalid) | seat-gate | 77 | planned | The answers file of a seated project is readable and its marker valid (R54) |
 | [`seat-record-missing`](#seat-record-missing) | seat-gate | 77 | planned | A seated project has its assignment file and its projection (R55) |
 | [`records-disagree`](#records-disagree) | seat-gate | 77 | planned | The assignment file and the projection agree on the holder (R56) |
@@ -169,12 +251,53 @@ compares them with that page.
 | [`not-assigned`](#not-assigned) | seat-gate | 77 | planned | A verb of class owner is not run by an assigned lead (R59) |
 | [`caretaker-denied`](#caretaker-denied) | seat-gate | 77 | planned | A caretaker runs no lead verb that writes (R63) |
 | [`gate-error`](#gate-error) | seat-gate | 77 | planned | A gate that cannot answer refuses (R67) |
+| [`push-remote-unreachable`](#push-remote-unreachable) | seat-push | 3 | planned | A push request whose remote the relay could not ask changed nothing and may be tried again (R107) |
 | [`runtime-drift`](#runtime-drift) | state | 1 | live | A run starts on the runtime it was prepared for |
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
+| [`runtime-program-drift`](#runtime-program-drift) | state | 1 | live | A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
+| [`clean-report-patches`](#clean-report-patches) | state | 1 | live | A read-only run returns a report |
+| [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
+| [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
+| [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
+| [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
+| [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
+| [`clean-apply-unmerged`](#clean-apply-unmerged) | state | 1 | live | Cleanup requires a confirmed merge of the privately recorded apply |
+| [`clean-commits-uncovered`](#clean-commits-uncovered) | state | 1 | live | The collected history must cover every local branch and HEAD |
+| [`clean-commits-unknown`](#clean-commits-unknown) | state | 1 | live | Ordinary cleanup requires inspectable clone history |
+| [`clean-refs-unknown`](#clean-refs-unknown) | state | 1 | live | Cleanup needs a completed observation under known ref authority |
+| [`clean-diagnostics-unpublished`](#clean-diagnostics-unpublished) | state | 1 | live | Ordinary cleanup requires publication of the ref diagnostics |
+| [`archive-apply-missing`](#archive-apply-missing) | state | 1 | live | Archive removal requires a completed private apply |
+| [`archive-authority-changed`](#archive-authority-changed) | state | 1 | live | Only the archived legacy write run may be removed |
+| [`archive-run-gone`](#archive-run-gone) | state | 1 | live | The archived run must remain present until removal |
+| [`archive-refs-incomplete`](#archive-refs-incomplete) | state | 1 | live | Archive removal needs a complete ref comparison |
+| [`verify-output-link`](#verify-output-link) | state | 1 | live | Verification requires the run's own output directory |
+| [`verify-generation-unsaved`](#verify-generation-unsaved) | state | 1 | live | Passing verification requires a saved generation |
+| [`verify-saved-report`](#verify-saved-report) | state | 1 | live | A recovered report must match the private record |
+| [`verify-legacy-unsaved`](#verify-legacy-unsaved) | state | 1 | live | A legacy verification must save a consistent copy before recording success |
+| [`close-verify-missing`](#close-verify-missing) | state | 1 | live | Manual close needs a passing verify of the current generation |
+| [`close-output-changed`](#close-output-changed) | state | 1 | live | Manual close requires the verified output to match |
+| [`close-legacy-evidence`](#close-legacy-evidence) | state | 1 | live | Legacy manual close needs matching private evidence and no apply |
+| [`close-diagnostics-unpublished`](#close-diagnostics-unpublished) | state | 1 | live | Manual close requires publication of the ref diagnostics |
+| [`apply-checkout-remains`](#apply-checkout-remains) | state | 1 | live | An interrupted apply checkout must be accounted for |
+| [`apply-children-unknown`](#apply-children-unknown) | state | 1 | live | Recovery requires evidence that Git children have stopped |
+| [`apply-invalid-branch`](#apply-invalid-branch) | state | 1 | live | An interrupted apply must name a valid branch |
+| [`apply-evidence-conflict`](#apply-evidence-conflict) | state | 1 | live | Recovery must match the private apply and saved collection |
+| [`apply-built-moved`](#apply-built-moved) | state | 1 | live | A built branch must still name the recorded tip |
+| [`apply-retry-branch`](#apply-retry-branch) | state | 1 | live | A retry must name the interrupted branch |
+| [`apply-worktrees-unknown`](#apply-worktrees-unknown) | state | 1 | live | The worktree listing must establish checkout ownership |
+| [`apply-base-changed`](#apply-base-changed) | state | 1 | live | The interrupted branch must still point at its base |
+| [`apply-checkout-missing`](#apply-checkout-missing) | state | 1 | live | A retry that unwinds a branch requires its own checkout |
+| [`apply-checkout-unverified`](#apply-checkout-unverified) | state | 1 | live | The interrupted checkout must still hold the recorded branch at its base with a readable index |
+| [`apply-index-flags`](#apply-index-flags) | state | 1 | live | The interrupted index must expose tracked changes |
+| [`apply-checkout-dirty`](#apply-checkout-dirty) | state | 1 | live | Only a proven clean interrupted checkout may be removed |
+| [`apply-branch-raced`](#apply-branch-raced) | state | 1 | live | The branch must still match its base at deletion |
+| [`apply-branch-absence`](#apply-branch-absence) | state | 1 | live | A missing branch must have no remaining checkout registration |
+| [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
@@ -413,11 +536,11 @@ compares them with that page.
 ### feature-runs-open
 
 - Rule: A feature is finished when none of its runs is open.
-- Why: an open run holds patches that are not taken in.
+- Why: finishing now could leave work, reports or unreadable run records unresolved.
 - Exit 1, live.
 - Fields: `verb` (verb), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of this feature are still open: {runs}`
-- Next, for a lead: take each run in (qargi local verify, then merge it), or close it: qargi local clean RUN once its work is merged (--discard drops it on purpose), qargi local close RUN --applied-by-am when its patches were applied by hand; then run {verb} again
+- Next, for a lead: follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records
 
 ### feature-merge-unverified
 
@@ -427,6 +550,87 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of {branch} have no passing verify: {runs}`
 - Next, for a lead: run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed
+
+### merge-tree-unexpected
+
+- Rule: A merge given --expect-tree moves a ref only when the merge has that tree.
+- Why: a pass counts only for the exact tree it ran on, and --expect-tree names the tree the gates passed; a merge of another tree would put on the branch a tree no gate passed.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `tree` (sha), `expected` (sha).
+- Message: `{verb}: the merge of {branch} has the tree {tree}, not {expected} (--expect-tree); nothing was moved`
+- Next, for a lead: find why the merge differs (the branches moved since the gates ran, a conflict resolved by hand, a replace ref, a hook), run the gates on the tree the merge has, then run {verb} again with --expect-tree naming the tree that passed; nothing was moved, tagged or pushed
+
+### finish-tree-unverified
+
+- Rule: feature finish moves develop only to a merge whose tree is the tree the whole suite passed on.
+- Why: a pass counts only for the exact tree it ran on: the merge into develop must have the tree of the feature head that was merged and the tree the whole-suite record of the feature holds, or develop would get a tree the suite never ran on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `tree` (sha), `expected` (sha), `against` (enum:head,record-tree).
+- Message: `{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); this run moved nothing`
+- Next, for a lead: find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here
+
+### finish-suite-unproven
+
+- Rule: feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges.
+- Why: a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, a pass whose record holds no tree (an older qargi wrote it, so it shows no tree the suite ran on), or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: the whole-suite record of {branch} is no pass at the feature head {head}; this run moved nothing`
+- Next, for a lead: run qargi feature verify NAME on the head and let it pass (a record with no tree is verified again too), then run {verb} again; a finish that was cut off is completed by the same command once the record passes at its head
+
+### finish-develop-behind-origin
+
+- Rule: feature finish merges into develop only when develop holds what origin/develop holds.
+- Why: the push of develop would be refused, or would leave out the commits origin has, and the whole-suite run of the feature never saw them; origin is asked with git ls-remote and never fetched before the token and the tree gates, so a tip this repository does not have cannot be shown to be in develop.
+- Exit 1, live.
+- Fields: `verb` (verb), `tip` (sha), `cause` (enum:tip-not-here,tip-not-in-develop).
+- Message: `{verb}: develop is behind or differs from origin/develop, which is at {tip} ({cause}); nothing was fetched or changed`
+- Next, for a lead: reconcile them first: git fetch origin, then bring develop to what origin/develop holds (a fast-forward, or a merge of origin/develop into develop); when develop moved, run qargi feature sync NAME and qargi feature verify NAME, then run {verb} again. A dry run reports this as the apply does, and neither fetches
+
+### finish-head-replaced
+
+- Rule: feature finish takes its steps only for a feature head that has no replace ref.
+- Why: a replace ref can keep the root tree of the verified head and change its parents or its message: git then merges and compares a commit other than the one the suite ran on, so the trees agree while the merge takes older contents.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: the verified feature head {head} of {branch} has a replace ref; this run moved nothing`
+- Next, for a lead: find who made the replace ref (git replace --list) and why, remove it (git replace -d HEAD), then run {verb} again
+
+### finish-graft-file
+
+- Rule: feature finish takes its steps only in a repository that has no graft file.
+- Why: a graft file (info/grafts) changes the parents git reads for a commit even with replace objects off: the ancestry check, which reads the stored commits, would find develop in a feature head that does not hold it, and the merge into develop would drop what develop gained while its tree is still the tree the suite passed on.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: the repository has a graft file, which changes the parents git reads for {branch} and develop; this run moved nothing`
+- Next, for a lead: find who made the graft file (git rev-parse --git-path info/grafts) and why, then remove it or convert it with git replace --convert-graft-file (finish reads the stored commits with replace objects off), and run {verb} again
+
+### finish-secret-scan
+
+- Rule: feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes.
+- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push of each branch the finish pushes can send, up to its new tip: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url); for a branch the repository pushed to lacks, from the commits it has on any ref; else the whole history of the new tip; and when nothing is pushed, from the branch before the merge to the merge. gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the intent record, a tag, the push or any ref.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
+- Message: `{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved`
+- Next, for a lead: with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan
+
+### push-secret-scan
+
+- Rule: a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes.
+- Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
+- Message: `{verb}: the secret scan of the commits a push of {branch} sends ({base}..{tip}) did not pass: {verdict}; nothing was pushed`
+- Next, for a lead: with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again, or the verb that pushes the branch. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan
+
+### verify-tree-unknown
+
+- Rule: feature verify and release verify run the suite and record a result only on a checkout whose tree they established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it).
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
+- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`
+- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was
 
 ## Class guard
 
@@ -489,6 +693,147 @@ compares them with that page.
 - Message: `a member may not write this run record`
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-envelope
+
+- Rule: Under the member sandbox a member's shell command runs only inside its envelope.
+- Why: the box holds the shell: a command outside it would run as the lead's user, with everything that user can reach.
+- Exit 2, live.
+- Fields: none.
+- Message: `a shell command outside the envelope of the member sandbox`
+- Next, for a lead: write the command between the BOX: line of your CARD and a last line QARGI_BOX
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-run
+
+- Rule: A member works only in an open run of its own project and role.
+- Why: the box shows one run: a run the lead's registry does not name as written, a closed one, one of another project or role, a write run for a read-only member or another run than the one the call is made in is not the member's.
+- Exit 2, live.
+- Fields: none.
+- Message: `a member may not work in this run`
+- Next, for a lead: name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-box-path
+
+- Rule: Under the member sandbox a file tool reaches only what the box of the member's run shows.
+- Why: the guard holds the file tools to the view the box gives the shell: the clone, OUT and TMP of the run and what the box binds read-only.
+- Exit 2, live.
+- Fields: none.
+- Message: `a file tool may not reach this path under the member sandbox`
+- Next, for a lead: name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope
+- Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-hook-stale
+
+- Rule: A member's hook command names its project and roles.
+- Why: without the project the guard cannot tell whether the member sandbox holds the member, so a member file rendered before every hook command named it is refused in a member's run.
+- Exit 2, live.
+- Fields: none.
+- Message: `a hook command that names no project may not run in a member's run`
+- Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+
+## Class lead-state
+
+### lead-state-member-run
+
+- Rule: The lead's state is exported and imported by the lead, never in a member's run.
+- Why: a bundle holds the lead's records, answers and unpushed work, and an import writes into the lead's state and repository; a member returns its findings in its task output.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `{verb} is not available in a member run`
+- Next, for a lead: run it in the lead's own session, outside every run directory of qargi local prepare
+
+### lead-state-out-invalid
+
+- Rule: A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories.
+- Why: a bundle holds goals, plans, records and unpushed work that must not end up in a repository or among the state it was made from, and an export never writes over a file.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `why` (enum:link,not-a-directory,not-empty,no-parent,not-writable,inside-qargi,inside-repository).
+- Message: `{verb}: the directory {path} cannot take the bundle ({why}); nothing was written`
+- Next, for a lead: name a new or empty directory in a scratch place outside every repository and outside the qargi directories, then export again
+
+### lead-state-unportable
+
+- Rule: The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree.
+- Why: a bundle resolves inside any sandbox that sets the three roots; a path of this machine outside them would point nowhere, or somewhere else, in the new seat.
+- Exit 1, live.
+- Fields: `verb` (verb), `answer` (name), `path` (path).
+- Message: `{verb}: the answer {answer} names {path}, outside QARGI_HOME, the repository and the work tree; nothing was written`
+- Next, for a lead: move what it names below one of the three roots, or change the answer (qargi project set, with the owner's words where the answer is gated), then export again
+
+### lead-state-manifest-invalid
+
+- Rule: An import reads a bundle only through a manifest that is a valid document of the kind qargi-lead-state.
+- Why: the manifest says what the bundle holds and where each file goes; a bundle without a valid one is untrusted data that names nothing an import may write.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:no-bundle,unreadable,too-large,not-json,kind,steps,duplicate,refs,placeholders).
+- Message: `{verb}: the bundle's manifest is not valid ({why}); nothing was written`
+- Next, for a lead: export the bundle again with qargi lead state export --out DIR on the seat it comes from, and import that one
+
+### lead-state-project-mismatch
+
+- Rule: A bundle is imported only into a repository of the project it was exported from.
+- Why: the root commit names the project's history; refs, records and answers of one project imported into another repository would describe work that is not there.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:no-repository,root-commit).
+- Message: `{verb}: the repository is not one of the bundle's project ({why}); nothing was written`
+- Next, for a lead: run the import in a clone of the project (or name it with --repo DIR), one that holds the bundle's root commit
+
+### lead-state-digest-mismatch
+
+- Rule: Every file of a bundle has the length and the sha256 its manifest says.
+- Why: a file that differs from the manifest was changed or cut after the export, and an import takes in nothing it cannot verify.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path).
+- Message: `{verb}: {path} of the bundle is missing or is not what the manifest says`
+- Next, for a lead: copy the whole bundle again from the seat it comes from, or export it again, then import
+
+### lead-state-entry-refused
+
+- Rule: An import takes in only the regular files its manifest lists, each at a place of the closed list of its class, never through a link.
+- Why: a bundle is data: a path that leaves its root, a link, a file the manifest does not name or a place no class may write could make an import write where the lead's state does not live.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `why` (enum:path,outside-class,link,not-a-file,unlisted,ref,not-json,answer-path).
+- Message: `{verb}: {path} is refused ({why}); nothing was written by this step`
+- Next, for a lead: export the bundle again on the seat it comes from, and copy it without links; remove a link on the import side's way to the target
+
+### lead-state-conflict
+
+- Rule: An import never writes over what this seat holds: it moves a ref only forward, never under a work tree that has it checked out and never to a commit unrelated to the remote-tracking branch of its name, and it keeps the answers' repo.path.
+- Why: a different ref, a stored repo.path that names another repository, or a file that appeared or cannot be read at the target holds work or state of this seat that the import would destroy.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path).
+- Message: `{verb}: {path} is there and differs from the bundle's; nothing was written over it`
+- Next, for a lead: compare the two, keep the one that is right (move the other aside yourself), then run the import again: it continues where it stopped
+
+### lead-state-secret
+
+- Rule: A bundle of the lead's state holds no secret: the secret scan of its files passes before it is written.
+- Why: a bundle is copied to another seat and may be read by whoever holds it; a token or key in a note, a record or the library would travel with it, and a scan that did not run proves nothing.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:finding,not-run).
+- Message: `{verb}: the secret scan of the bundle did not pass ({why}); nothing was written`
+- Next, for a lead: remove the secret from the file the verdict line names (and rotate it), or make the scan run (gitleaks on PATH, every file readable), then export again
+
+### lead-state-bundle-invalid
+
+- Rule: repo.bundle is verified by git, holds exactly the refs the manifest names, and every ref's commit is in the repository before a ref is made.
+- Why: unverified objects or refs that differ from the manifest would put commits in the repository that nobody exported.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:verify,heads,fetch,commit-absent).
+- Message: `{verb}: repo.bundle cannot be taken in ({why}); no ref was made`
+- Next, for a lead: fetch the repository from its mirror or remote first (a bundle needs the commits the remote holds), or export the bundle again, then run the import again
+
+### lead-state-library-refused
+
+- Rule: An import takes a bundle's pack library only as qargi import takes an archive's: every pack name unique across the kinds, every pack record and the acceptances readable, the library locked at one published generation.
+- Why: a pack name another kind holds, a record or an acceptances file the import cannot read could carry an approval or count where it should not, and a library half replaced would mix two generations.
+- Exit 1, live.
+- Fields: `verb` (verb), `why` (enum:name-clash,record-invalid,acceptances-invalid,lock).
+- Message: `{verb}: the bundle's pack library cannot be taken in ({why}); nothing was written`
+- Next, for a lead: read the line above it: remove or rename one of each clashing pair (qargi skill|tool remove NAME), or export the bundle again from a library that is whole, or finish the library's stopped verb, then run the import again
 
 ## Class library
 
@@ -666,6 +1011,450 @@ compares them with that page.
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
 - Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
 
+## Class owner-context
+
+### sign-context
+
+- Rule: The owner signs at their own terminal, never in a member run, a nested call or a coordinator session.
+- Why: an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign; the signing verb refuses it itself (not a member's guard), and it exits 2, as a guard's deny does.
+- Exit 2, live.
+- Fields: none.
+- Message: `a member run, a nested call or a coordinator session cannot sign with an owner key`
+- Next, for a lead: run the verb yourself, at your own terminal, outside qargi's runs
+- Printed at 1 site; the catalogue lists them.
+
+## Class owner-signature
+
+### signers-missing
+
+- Rule: The owner signers file exists at one of its two fixed places.
+- Why: the owner's signatures are verified only against that file; without it there is no key to accept, and no answer or variable names another place.
+- Exit 1, live.
+- Fields: none.
+- Message: `there is no owner signers file`
+- Next, for a lead: install the file at /etc/qargi/owner_signers (with sudo), or at owner_signers in the qargi home on a host without it; docs/reference/owner-signers.md has the format
+- Printed at 2 sites; the catalogue lists them.
+
+### signers-unsafe
+
+- Rule: The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others.
+- Why: a file that others can rewrite would let them list a key as the owner's; the place and its protection are what make the list the owner's.
+- Exit 1, live.
+- Fields: none.
+- Message: `the owner signers file or a directory above it is not safe to read`
+- Next, for a lead: make the file a regular file with one link, owned by root (or by this user for the home file), not writable by group or others, in directories that are the same
+- Printed at 2 sites; the catalogue lists them.
+
+### signers-grammar
+
+- Rule: Every line of the owner signers file follows the grammar of the file.
+- Why: a line read loosely (a pattern, a certificate authority, an option qargi does not know, a key listed twice) could accept more keys than the owner meant, so one broken line refuses the whole file.
+- Exit 1, live.
+- Fields: none.
+- Message: `a line of the owner signers file breaks the grammar`
+- Next, for a lead: fix the line the message names (docs/reference/owner-signers.md has the grammar), then run the verb again
+- Printed at 2 sites; the catalogue lists them.
+
+### signers-not-distinct
+
+- Rule: An owner key is never also a key of an automated signer.
+- Why: the marshal, the gate and the render signers sign without a person; a key they share with the owner would let a machine pass for the owner.
+- Exit 1, live.
+- Fields: none.
+- Message: `an owner key is also the key of an automated signer`
+- Next, for a lead: remove the key from the owner signers file, or give the automated signer another key, then run the verb again
+- Printed at 3 sites; the catalogue lists them.
+
+### sig-armor
+
+- Rule: A signature is ASCII text with LF line ends, in a fixed size, in the armour of an SSH signature.
+- Why: the signature is read before anything is verified; text that is not in the one armour qargi reads is refused rather than interpreted.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature is not in the armour of an SSH signature`
+- Next, for a lead: sign again with qargi (ssh-keygen -Y sign writes the armour); do not edit the signature
+- Printed at 1 site; the catalogue lists them.
+
+### sig-malformed
+
+- Rule: A signature is exactly the SSHSIG wire format and uses the whole of its bytes.
+- Why: the bytes are parsed by qargi before ssh-keygen sees them; one that has trailing bytes, a wrong length or a part of another shape could be read differently by two parsers.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature is not well formed`
+- Next, for a lead: sign again with qargi; the reason names the part that is wrong
+- Printed at 1 site; the catalogue lists them.
+
+### sig-kind
+
+- Rule: An owner signature is made by a key of an owner type.
+- Why: a certificate or a WebAuthn signature carries more than a key (a certificate authority, an origin); only sk-ssh-ed25519, sk-ecdsa-sha2-nistp256 and ssh-ed25519 are accepted.
+- Exit 1, live.
+- Fields: none.
+- Message: `the key is not of an owner key type`
+- Next, for a lead: sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com, or a software ssh-ed25519 key
+- Printed at 1 site; the catalogue lists them.
+
+### sig-mismatch
+
+- Rule: The algorithm of a signature is the type of its key.
+- Why: a signature whose algorithm is another than its key's would be checked by one tool as one thing and read by qargi as another.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature algorithm is not the type of its key`
+- Next, for a lead: sign again with the owner key; do not rewrite a signature
+- Printed at 1 site; the catalogue lists them.
+
+### sig-namespace
+
+- Rule: A signature is made in the namespace the check asks for, and the key is listed for it.
+- Why: a signature made for one use (a tag, a file, a grant) must not be accepted for another; the namespace is part of what the key signed.
+- Exit 1, live.
+- Fields: none.
+- Message: `the signature is in another namespace than the one asked for, or the key is not listed for it`
+- Next, for a lead: sign in the right namespace, or list the key for it in the owner signers file (docs/reference/owner-signers.md)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-reserved
+
+- Rule: The namespace git is used only for signed tag and commit objects.
+- Why: a file signature that is valid as a tag would let a signed file pass for a signed release; release files have a namespace of their own.
+- Exit 1, live.
+- Fields: none.
+- Message: `the namespace git is reserved for tag and commit objects`
+- Next, for a lead: sign files in the namespace qargi-release-file/1 (qargi release sign does)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-type
+
+- Rule: A key type signs only the namespaces whose row admits it.
+- Why: a grant needs a security key: a software key, which shows no touch, never signs one.
+- Exit 1, live.
+- Fields: none.
+- Message: `this type of key does not sign in this namespace`
+- Next, for a lead: sign with a security key of type sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com
+- Printed at 1 site; the catalogue lists them.
+
+### sig-principal
+
+- Rule: The owner signers file lists a key for the project's owner principal.
+- Why: a signature counts only for the principal the project's answer owner.principal names; a file that lists nobody by that name accepts nothing.
+- Exit 1, live.
+- Fields: none.
+- Message: `the owner signers file lists no key for the owner principal`
+- Next, for a lead: list the owner's keys under the principal of owner.principal, or set the answer to the principal the file uses (docs/reference/owner-signers.md)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-key
+
+- Rule: The key of a signature is listed for the principal and the namespace.
+- Why: a key that is not in the file now is not the owner's now: removing a line retires the key, whatever it signed before.
+- Exit 1, live.
+- Fields: none.
+- Message: `the key is not listed in the owner signers file (currently unlisted)`
+- Next, for a lead: list the key (with sudo), or sign with a key that is listed; the tag of a retired key stays recognised by release status through the owner receipt of the release
+- Printed at 1 site; the catalogue lists them.
+
+### sig-expired
+
+- Rule: The line of the key in the owner signers file has not passed its valid-before date.
+- Why: valid-before ends a line at 00:00:00 UTC of its day; a signature checked after that is not the owner's.
+- Exit 1, live.
+- Fields: none.
+- Message: `the line of the key is past its valid-before date`
+- Next, for a lead: renew the line (with sudo) or sign with a key whose line is valid
+- Printed at 1 site; the catalogue lists them.
+
+### sig-application
+
+- Rule: A security key's application is the one the project's owner answer names.
+- Why: owner.application and owner.grant_application say which credential of the owner's keys counts; a key made for another application is another credential.
+- Exit 1, live.
+- Fields: none.
+- Message: `the application of the security key is not the one the project names`
+- Next, for a lead: use the key made for the application named by owner.application (or owner.grant_application for grants), or change the answer (a plan token and the owner's words)
+- Printed at 1 site; the catalogue lists them.
+
+### sig-invalid
+
+- Rule: ssh-keygen verifies the signature against the same signers at the same time.
+- Why: qargi checks a signature itself and then has the system key tool authenticate the same bytes: one that fails is not a signature of what was asked for.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen does not verify the signature`
+- Next, for a lead: sign again over the exact bytes; the reason is ssh-keygen's own
+- Printed at 1 site; the catalogue lists them.
+
+### sig-tool-key
+
+- Rule: The key ssh-keygen names as the one it verified with is the key the signature carries.
+- Why: the receipt reports the key qargi's own parser read; a key tool that verifies with another key (another listed key of the same principal) would make the receipt name a key that did not sign.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen verified the signature with another key than the one the signature carries`
+- Next, for a lead: check the system ssh-keygen (qargi doctor, owner-sk) and the owner signers file; sign again with the listed key
+- Printed at 1 site; the catalogue lists them.
+
+### sig-flags
+
+- Rule: A security key's signature reports the touch and the PIN its namespace needs.
+- Why: OpenSSH does not enforce the flags of an SSHSIG, so qargi reads them from the signed bytes: a tag or a release file needs the touch and the PIN, a grant the touch.
+- Exit 1, live.
+- Fields: none.
+- Message: `the security key did not report the touch or the PIN that the namespace needs`
+- Next, for a lead: sign again and touch the key and give its PIN when asked; a key made without a PIN cannot sign a release
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-none
+
+- Rule: A signature is taken in only for an open request that qargi wrote.
+- Why: the signature is checked against the payload qargi recorded when it wrote the request; with no request recorded there is nothing it could be a signature of.
+- Exit 1, live.
+- Fields: none.
+- Message: `the release has no signature request, so the signature has nothing to answer`
+- Next, for a lead: write the request first (qargi release sign-tag VERSION --request, or qargi release sign VERSION --request), sign what it wrote on the signing machine, then give the signature
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-expired
+
+- Rule: A signature request is open for 72 hours.
+- Why: a request is the owner's one look at one payload; a signature that arrives long after it was asked for answers a state that may be gone, and a clock that is ahead of the host's would stretch the time.
+- Exit 1, live.
+- Fields: none.
+- Message: `the request has expired`
+- Next, for a lead: write a new request (--request; sign-tag also takes --renew) and sign what it wrote; a signature of the old one is not used
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-stale
+
+- Rule: A signature is taken in only when nothing moved since the request.
+- Why: the owner signed a payload for the release as it was then: the tag's merges and branches, or the tag object and every listed file; if any of it changed, the signature is of something else and is not used.
+- Exit 1, live.
+- Fields: none.
+- Message: `the release is not as it was when the request was written`
+- Next, for a lead: write a new request (--request) and sign what it wrote; the reason names what moved
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-mismatch
+
+- Rule: The payload rebuilt from the record is the payload that was requested.
+- Why: the request is rebuilt from qargi's record when the signature is taken in; a record that was altered would give a payload other than the one the owner was shown.
+- Exit 1, live.
+- Fields: none.
+- Message: `the payload rebuilt from the record is not the one requested`
+- Next, for a lead: do not edit the record or the request files; write a new request (--request, with --renew for sign-tag) and sign again
+- Printed at 1 site; the catalogue lists them.
+
+### sign-request-used
+
+- Rule: A request is used once.
+- Why: a signature taken in for a request is bound to it; another signature, or the same request used after the finish moved on, would sign what the record no longer holds.
+- Exit 1, live.
+- Fields: none.
+- Message: `the request was used already, by this signature or by another`
+- Next, for a lead: nothing was changed; run the verb that comes next (release finish, publish), or write a new request for a release that needs signing again
+- Printed at 1 site; the catalogue lists them.
+
+### sign-on-host-off
+
+- Rule: A project whose owner.signing is request signs only on the owner's signing machine.
+- Why: the owner answer owner.signing request is the project's off switch for signing with a key on the host that prepares the release: a hardware key plugged into the host has its PIN typed there, which the request flow exists to avoid; the refusal comes before any key file, terminal or tool is touched, and a request (--request) and a signature made elsewhere (--signature FILE) are not affected.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `{verb} does not sign with a key on this host: owner.signing is request for this project`
+- Next, for a lead: write the request (--request), have the owner sign it on their signing machine, then give the signature (--signature FILE); to sign with a key here, the owner unsets owner.signing (qargi project unset PROJECT owner.signing: a plan token and the owner's words)
+- Printed at 1 site; the catalogue lists them.
+
+### keygen-missing
+
+- Rule: A system ssh-keygen exists at one of its fixed paths.
+- Why: the key tool is taken from a fixed list of system paths, never from PATH, so that no one can put a substitute in front of it.
+- Exit 1, live.
+- Fields: none.
+- Message: `no ssh-keygen was found at its fixed system paths`
+- Next, for a lead: install OpenSSH so that /usr/bin/ssh-keygen exists
+- Printed at 2 sites; the catalogue lists them.
+
+### keygen-unsafe
+
+- Rule: The system ssh-keygen and every directory to it are owned by root and cannot be written by group or others.
+- Why: a key tool that this user or others can replace could accept any signature; the first path that exists is judged and there is no fallback.
+- Exit 1, live.
+- Fields: none.
+- Message: `the system ssh-keygen is not safe to use`
+- Next, for a lead: make the file and its directories root's and not writable by group or others
+- Printed at 2 sites; the catalogue lists them.
+
+### git-missing
+
+- Rule: A system git exists at one of its fixed paths.
+- Why: the git that reads a tag or a commit to be verified is taken from a fixed list of system paths, never from PATH.
+- Exit 1, live.
+- Fields: none.
+- Message: `no git was found at its fixed system paths`
+- Next, for a lead: install git so that /usr/bin/git exists
+- Printed at 1 site; the catalogue lists them.
+
+### git-unsafe
+
+- Rule: The system git and every directory to it are owned by root and cannot be written by group or others.
+- Why: a git that this user or others can replace could return any bytes for an object id; the first path that exists is judged and there is no fallback.
+- Exit 1, live.
+- Fields: none.
+- Message: `the system git is not safe to use`
+- Next, for a lead: make the file and its directories root's and not writable by group or others
+- Printed at 1 site; the catalogue lists them.
+
+### sign-checkout
+
+- Rule: Owner signing runs only from the installed tool.
+- Why: a checkout can be changed by the work under test; the code that shows what is signed and runs the signing is the installed code.
+- Exit 1, live.
+- Fields: none.
+- Message: `the code runs from a checkout, or no installed tool root is recorded`
+- Next, for a lead: install qargi with install.sh --user and run the verb from the installed tool
+- Printed at 1 site; the catalogue lists them.
+
+### sign-terminal
+
+- Rule: Owner signing has a terminal on standard input.
+- Why: the device's touch and PIN, or the passphrase, are asked by ssh-keygen on the owner's own terminal; there is no other way to ask.
+- Exit 1, live.
+- Fields: none.
+- Message: `standard input is not a terminal`
+- Next, for a lead: run the verb at your own terminal
+- Printed at 1 site; the catalogue lists them.
+
+### sign-payload
+
+- Rule: Owner signing shows what it signs, from the bytes, and signs only a payload it can describe.
+- Why: the owner is asked to sign what the display says; a payload qargi cannot describe would be signed unseen.
+- Exit 1, live.
+- Fields: none.
+- Message: `the payload to sign is not one qargi can describe`
+- Next, for a lead: this is a defect of the caller, not of the owner's input: report it
+- Printed at 1 site; the catalogue lists them.
+
+### sign-failed
+
+- Rule: ssh-keygen signs, in time, and writes one regular file.
+- Why: a signature that was not made, or was made late or elsewhere, is not returned; nothing is recorded.
+- Exit 1, live.
+- Fields: none.
+- Message: `ssh-keygen did not sign`
+- Next, for a lead: run the verb again; the reason is ssh-keygen's (the key, the PIN, the touch, the time)
+- Printed at 1 site; the catalogue lists them.
+
+### owner-key
+
+- Rule: The key file is an OpenSSH private key of an owner type, listed live for the owner.
+- Why: signing with a file that is not the owner's key (another type, another principal, an automated key) would produce a signature that no check accepts, or one that should not exist.
+- Exit 1, live.
+- Fields: none.
+- Message: `the key file is not an owner key that the signers file lists`
+- Next, for a lead: give --key the handle file of a listed owner key; qargi owner signers status shows what is listed
+- Printed at 1 site; the catalogue lists them.
+
+### owner-key-unprotected
+
+- Rule: A software owner key is passphrase-encrypted, mode 0600 and outside every repository and qargi directory.
+- Why: a software key has no device; its passphrase and its place are all that keep another process from signing with it.
+- Exit 1, live.
+- Fields: none.
+- Message: `the software owner key is not protected`
+- Next, for a lead: encrypt it with a passphrase, make it 0600 with one link, and keep it outside the repositories, the run directories and qargi's own directories
+- Printed at 1 site; the catalogue lists them.
+
+### object-read
+
+- Rule: Git reads the object, in time and within bounds.
+- Why: the object to verify is read through a fixed system git from a private directory with replacement objects off; a read that fails or runs over is not a verification.
+- Exit 1, live.
+- Fields: none.
+- Message: `git could not read the object`
+- Next, for a lead: look at the repository and the id, then run the verb again
+- Printed at 1 site; the catalogue lists them.
+
+### object-id
+
+- Rule: The object id is a full id, and the bytes read hash to it.
+- Why: an abbreviation, a ref or a name could mean another object later; the id is recomputed from the bytes, so a replaced, altered or foreign object does not pass.
+- Exit 1, live.
+- Fields: none.
+- Message: `the id is not a full object id of this repository, or the bytes git read are not that object`
+- Next, for a lead: give the full id of the object; a substituted object is not accepted
+- Printed at 1 site; the catalogue lists them.
+
+### object-grafts
+
+- Rule: The repository has no grafts file that rewrites its history.
+- Why: a graft changes the parents git reports, so the history that was verified would not be the history that is there.
+- Exit 1, live.
+- Fields: none.
+- Message: `the repository has a grafts file`
+- Next, for a lead: remove the grafts file (git's info/grafts) or verify another clone
+- Printed at 1 site; the catalogue lists them.
+
+### object-type
+
+- Rule: A release tag is an annotated tag object, and the bootstrap is a commit.
+- Why: a lightweight tag is a name for a commit and carries no signature to verify.
+- Exit 1, live.
+- Fields: none.
+- Message: `the object is not of the type asked for`
+- Next, for a lead: make the annotated tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-shape
+
+- Rule: A tag object has the header qargi expects, in that order.
+- Why: the payload that is signed is every byte before the signature, so a header with other lines or another order could hide what was signed.
+- Exit 1, live.
+- Fields: none.
+- Message: `the tag object is not of the exact shape of a signed release tag`
+- Next, for a lead: make the tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-target
+
+- Rule: The tag is of type commit and names the commit it was asked for.
+- Why: a signature on a tag of another commit says nothing of the release's commit.
+- Exit 1, live.
+- Fields: none.
+- Message: `the tag points at another object than the release's commit`
+- Next, for a lead: look at the tag (git show TAG), then make the tag with qargi release sign-tag on the commit the release names
+- Printed at 1 site; the catalogue lists them.
+
+### object-tag-name
+
+- Rule: The tag is named as the release.
+- Why: a signed tag of another name is another release's tag.
+- Exit 1, live.
+- Fields: none.
+- Message: `the tag is named something else than the release`
+- Next, for a lead: look at the tag (git show TAG), then make the tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-sig
+
+- Rule: A signed Git object holds exactly one SSH signature, the last bytes of the object.
+- Why: the payload is every byte before the signature block; more than one block, or one that is not last or not an SSH signature, leaves bytes that were not signed.
+- Exit 1, live.
+- Fields: none.
+- Message: `the object has no signature, more than one, or one that is not an SSH signature`
+- Next, for a lead: make the tag with qargi release sign-tag
+- Printed at 1 site; the catalogue lists them.
+
+### object-trust
+
+- Rule: The signers, the principal, the application, the key tool and git lie outside the repository being verified.
+- Why: inputs that the repository can change would let the thing under test decide how it is judged.
+- Exit 1, live.
+- Fields: none.
+- Message: `a trust input lies inside the repository being verified`
+- Next, for a lead: keep the signers file, the key tool and git outside the repository and its work tree
+- Printed at 1 site; the catalogue lists them.
+
 ## Class packs
 
 ### skill-meta-invalid
@@ -676,6 +1465,16 @@ compares them with that page.
 - Fields: `verb` (verb), `name` (name), `file` (path), `line` (count), `rule` (label).
 - Message: `{verb}: the front matter of skill {name} breaks {rule} at {file} line {line}`
 - Next, for a lead: fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack
+- Printed at 1 site; the catalogue lists them.
+
+### skill-md-nested
+
+- Rule: A skill pack holds one SKILL.md, the one at its top folder.
+- Why: a client lists a SKILL.md below a skill's top folder as a skill of its own, so a member would be shown a skill that no qargi list names: the approval hash covers its bytes, but its name is never shown for review; the file name is matched in any letter case, as a case-insensitive file system or client opens it.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `paths` (path-list).
+- Message: `{verb}: skill pack {name} holds a SKILL.md below its top folder: {paths}`
+- Next, for a lead: remove or rename each SKILL.md the review lists where the pack is made (a nested skill is a pack of its own: import it separately), then import or seal the pack again
 - Printed at 1 site; the catalogue lists them.
 
 ### medium-invalid
@@ -1017,6 +1816,25 @@ compares them with that page.
 - Message: `the member of this run on {name} would not see what it works with: the runtime's sandbox hides the place the run is in`
 - Next, for a lead: prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs; when only its TMP is hidden, prepare the run again: its TMP is then made on disk in the run
 
+### member-skills-name-collision
+
+- Rule: A run's managed member skills share no name with a skill its checkout commits.
+- Why: a client such as codex loads the skills a checkout commits under .agents/skills on its own, beside the managed skills qargi delivers; with two skills of one name, which one the model followed cannot be told, so the approved source of what the member read would be ambiguous.
+- Exit 1, live.
+- Fields: `names` (name-list).
+- Message: `the clone commits a skill under .agents/skills at the base with the name of a managed member skill selected for this run ({names}): the run was not made, prepare removed what it made, and nothing was registered`
+- Next, for a lead: the skill that the repository commits under .agents/skills at the base takes another name (rename or remove it there, on a commit of the base branch), or the role's selection leaves that pack out (qargi skill effective PROJECT ROLE --runtime RUNTIME shows the selection; a link removed with qargi packs, or the role's packs_off), then run qargi local prepare again
+
+### owner-answer-unapproved
+
+- Rule: A change of an owner answer takes a plan token and the owner's words.
+- Why: owner.principal, owner.application, owner.grant_application, owner.signing, release.tag_sign, grants.enabled and grants.epoch say who the owner is to qargi, which credential of the owner's keys counts, where the owner's key may sign (owner.signing), whether release tags are signed by the owner and whether grants are honoured: a change of any of them decides who may approve what.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of an owner answer has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored
+- Printed at 2 sites; the catalogue lists them.
+
 ## Class release
 
 ### release-notes-empty
@@ -1036,6 +1854,60 @@ compares them with that page.
 - Fields: `verb` (verb), `count` (count).
 - Message: `{count} changelog fragments are left unfolded, or the released section of the changelog is empty`
 - Next, for a lead: fold them in the fix worktree, commit, then run qargi release fix VER --record
+
+### release-pr-identity
+
+- Rule: The release branch and pull request must match the expected repository, target, head and pull request number.
+- Why: checks or approval for another pull request cannot authorize this release.
+- Exit 1, live.
+- Fields: `verb` (verb), `phase` (enum:before-push,after-push,plan,apply,resume,final).
+- Message: `{verb} could not confirm the release pull request identity`
+- Next, for a lead: check the branch on origin and the open pull requests into master, then inspect release status before retrying
+
+### release-pr-checks
+
+- Rule: Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read, and checks that all passed on a head without a workflow, can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head.
+- Why: the release needs evidence that the tests passed on the exact head being released.
+- Exit 1, live.
+- Fields: `verb` (verb), `phase` (enum:plan,apply,resume,final), `checks` (label).
+- Message: `release finish lacks passing pull request checks ({checks})`
+- Next, for a lead: check release status, resolve the CI problem and plan the finish again. When checks are rejected and the released head has a workflow, it may lack the two lines that docs/flow/git-flow.md asks for
+
+### push-recovery-destination
+
+- Rule: Recovery must check the destination of the attempted release push.
+- Why: another repository cannot establish whether the signed tag and branches reached that destination.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `cannot confirm the attempted push at its recorded destination: restore origin's push address before recovery`
+- Next, for a lead: check the original push address and retry release finish there
+
+### tag-foreign
+
+- Rule: An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository.
+- Why: a tag of the release's name at another object (made by hand, by another run, or a lightweight one on the same commit), here or at the publication repository where publish creates the release, is not the one the owner signed: the steps after finish (assets, sign, site, publish) would build, sign or publish another tag, and deleting it could lose someone's work.
+- Exit 1, live.
+- Fields: `verb` (verb), `tag` (name).
+- Message: `the tag {tag} is not the object the owner signed and the release recorded: it is neither used nor deleted`
+- Next, for a lead: look at the tag (git show {tag}); when it is not wanted remove it yourself, then run {verb} again; nothing was changed
+
+### push-dest-multiple
+
+- Rule: The push of an owner-signed release goes to one receiving repository.
+- Why: master, the second target and the tag go in one atomic push, and git makes a push all or none at one receiving repository only.
+- Exit 1, live.
+- Fields: `verb` (verb), `count` (count).
+- Message: `origin pushes to {count} addresses, and the push of an owner-signed release goes to one`
+- Next, for a lead: give origin one push address (git remote set-url --push origin ADDRESS), then run {verb} again; nothing was changed
+
+### push-uncertain
+
+- Rule: A push of an owner-signed release whose outcome is unknown is resolved by looking at the push address, never by guessing.
+- Why: a lost answer or a death after the push leaves origin with the new refs, the old ones or a mix of them, and only the first two say what comes next.
+- Exit 1, live.
+- Fields: `verb` (verb), `tag` (name).
+- Message: `the push address holds neither what the finish of {tag} pushes nor what was there before`
+- Next, for a lead: look at origin; once it holds the three new ids or the three old ones, run {verb} again; every ref here and the record are kept
 
 ## Class research
 
@@ -1098,6 +1970,17 @@ compares them with that page.
 - Message: `{verb}: the source {source} could not be reached; these sections are unknown: {sections}`
 - Next, for a lead: run {verb} again later with --online --refresh; the report keeps what the other sources gave
 - Printed at 1 site; the catalogue lists them.
+
+## Class runtime-lookup
+
+### runtime-program-unresolved
+
+- Rule: A local run starts a native program: one named by the command on PATH, the target of a plain launcher, or the program the owner pinned.
+- Why: a script or a wrapper in front of a runtime can start anything, and what it starts is neither hashed nor the one file bound into the member sandbox; a plain launcher that only executes one absolute program is read and never run, and its target is what runs.
+- Exit 3, live.
+- Fields: `verb` (verb), `exe` (name), `runtime` (label), `passed` (path-list).
+- Message: `{verb}: no native program for '{exe}' of runtime {runtime}; passed over: {passed}. A run starts a native program, the target of a plain launcher (exec /ABS ... "$@") or the program the owner named`
+- Next, for a lead: the notes after this say why each entry was passed over; put the native program, or a plain launcher of it, named {exe} first on PATH, or ask the owner to pin the program for the project with qargi provider accept {runtime} --surface local --executable PATH (with --script PATH for a script run by a native interpreter)
 
 ## Class seat-door
 
@@ -1274,12 +2157,21 @@ compares them with that page.
 
 ### member-sandbox-off
 
-- Rule: A member is dispatched only into a sandbox (dispatch).
+- Rule: Local dispatch requires a member sandbox unless the owner accepts unboxed writes for this project and runtime.
 - Why: a member without one could reach what the lead holds.
-- Exit 1, planned.
+- Exit 1, live.
 - Fields: `verb` (verb).
-- Message: `{verb} is refused: the sandbox of the member is off, so the dispatch is refused`
-- Next, for a lead: report it to the owner; do not work round it
+- Message: `{verb} cannot sandbox this member. Reviews always require a sandbox`
+- Next, for a lead: check member-sandbox in qargi doctor PROJECT. Only the owner can accept unboxed writes with qargi provider accept NAME --surface local --no-sandbox
+
+### push-refused
+
+- Rule: A push that a managed lead asked for is made only when the relay's checks pass, and a refused one moves nothing local (R107).
+- Why: the relay pushes for the lead outside every sandbox, so its checks decide what the remote takes; a verb that went on after a refusal would move local branches for a push that never happened.
+- Exit 1, planned.
+- Fields: `verb` (verb), `relay_code` (enum:intake-refused,policy-ref-closed,policy-delete-closed,develop-needs-owner-finish,lease-stale,objects-unavailable,objects-too-large,objects-fsck,objects-not-commit,policy-not-fast-forward,policy-develop-shape,secret-scan-found,secret-scan-unavailable,gate-no-pass,grant-refused,seat-moved,remote-rejected), `intake_code` (enum:null,content-too-large,content-invalid), `checks` (label-list).
+- Message: `the relay refused the push request from {verb} ({relay_code}, intake {intake_code}, failed checks {checks}). Nothing local moved`
+- Next, for a lead: read the relay's code and the failed checks in R106 of the lead seat contract. Do not push another way
 
 ## Class seat-gate
 
@@ -1382,6 +2274,17 @@ compares them with that page.
 - Message: `{verb} is refused: the gate of the seat could not answer, so the verb was refused`
 - Next, for a lead: tell the owner: run the verb again, and if it is refused again the gate itself needs a look
 
+## Class seat-push
+
+### push-remote-unreachable
+
+- Rule: A push request whose remote the relay could not ask changed nothing and may be tried again (R107).
+- Why: the relay could not reach the remote, so nothing was pushed; the same command run again writes the same request.
+- Exit 3, planned.
+- Fields: `verb` (verb).
+- Message: `{verb} is refused: the relay could not ask the remote, so nothing was pushed and nothing local moved`
+- Next, for a lead: run the same command again once the remote is reachable; it writes the same request and reads its result
+
 ## Class state
 
 ### runtime-drift
@@ -1401,6 +2304,15 @@ compares them with that page.
 - Fields: `name` (label), `path` (path), `left` (count), `bound` (count), `bound_from` (enum:timeout-option,definition,default), `margin` (count), `cause` (enum:margin,bound-exceeds,refresh-failed), `login` (name).
 - Message: `the sign-in {path} for {name} member runs ends in {left} s, less than the run's bound of {bound} s (set by {bound_from}) plus a margin of {margin} s ({cause}): no member is started`
 - Next, for a lead: sign in again for members with {login}, which makes a new sign-in, then start the run again (qargi local run); cause bound-exceeds: the bound alone is longer than the time left, and a new sign-in lasts only as long as the runtime gives one, so lower --timeout; the bound is --timeout, else the definition's timeout_s; cause refresh-failed: the runtime declares a refresh of the real sign-in, which qargi ran once (or could not run) and which did not make the token last, so sign in again as said
+
+### runtime-program-drift
+
+- Rule: A runtime whose program the owner pinned starts only that file, as it was approved, and never falls back to PATH.
+- Why: the pin (models.runtime_exec.local.RUNTIME) names the one program, and the one script, the owner approved by their sha256; a changed file is not the approved one, and a run that fell back to PATH would start a file nobody approved.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path), `runtime` (label), `have` (name), `want` (name), `by` (name), `at` (name).
+- Message: `{path} is not the file approved for {runtime} (sha256 {have}; approved {want} by {by} at {at})`
+- Next, for a lead: the note after this says why; find out why the file changed (an update, a replaced file); when it is the file to use, the owner approves it again with qargi provider accept {runtime} --surface local --executable PATH (and --script PATH when a script is pinned), or removes the pin with --clear
 
 ### lane-busy
 
@@ -1437,6 +2349,357 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (path), `reason` (enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason).
 - Message: `qargi review widen refuses {run} ({reason}); nothing was changed`
 - Next, for a lead: the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in
+
+### clean-report-patches
+
+- Rule: A read-only run returns a report.
+- Why: patches may contain work the report cannot preserve.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed`
+- Next, for a lead: preserve the patches outside the run and inspect the report before cleaning
+
+### clean-report-missing
+
+- Rule: A read-only run needs a usable report.
+- Why: cleaning could lose the only remaining evidence of the review.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `{out} holds no manifest and no usable report.md or NAME-report.md. The run is kept`
+- Next, for a lead: recover the member's report before cleaning
+
+### clean-report-invalid
+
+- Rule: The report and its paired manifest must be unambiguous.
+- Why: cleanup cannot establish which findings to keep.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `missing, invalid or ambiguous report or paired manifest in {out}, so the run is kept`
+- Next, for a lead: preserve the output and inspect the report and its manifest
+
+### clean-manifest-missing
+
+- Rule: A write run needs a manifest before ordinary cleanup.
+- Why: a report alone cannot account for the returned patches.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `{out} holds no manifest`
+- Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-output-link
+
+- Rule: Cleanup requires the run's own output directory.
+- Why: a link could point to unrelated evidence.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `linked output directory at {out}. The run is kept`
+- Next, for a lead: preserve the run and inspect the link without following it
+
+### clean-saved-report
+
+- Rule: A saved report survives loss of its run directory.
+- Why: the saved copy may be the only copy of the findings.
+- Exit 1, live.
+- Fields: `run` (path), `saved` (path).
+- Message: `{run} is gone (directory gone), saved report in {saved}`
+- Next, for a lead: verify the saved copy and preserve the report before discarding the run
+
+### clean-merge-repo
+
+- Rule: The merge check needs a local repository.
+- Why: only a local branch can establish that the applied work has landed.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot check the apply merge without a local repository for {run}`
+- Next, for a lead: preserve the run and check the original repository
+
+### clean-apply-unmerged
+
+- Rule: Cleanup requires a confirmed merge of the privately recorded apply.
+- Why: a reused branch can name a different commit.
+- Exit 1, live.
+- Fields: `run` (path), `tip` (sha).
+- Message: `cleanup of {run} requires a confirmed merge of {tip}`
+- Next, for a lead: preserve the run and inspect the applied commit before cleaning
+
+### clean-commits-uncovered
+
+- Rule: The collected history must cover every local branch and HEAD.
+- Why: uncollected commits may be the only copy of the work.
+- Exit 1, live.
+- Fields: `clone` (path), `count` (count).
+- Message: `{clone} holds {count} commit(s) on HEAD or other local branches outside the collected history. They were never applied or coverage cannot be proved. The run is kept`
+- Next, for a lead: preserve that work before cleaning
+
+### clean-commits-unknown
+
+- Rule: Ordinary cleanup requires inspectable clone history.
+- Why: unreadable history can hide uncollected commits.
+- Exit 1, live.
+- Fields: `clone` (path).
+- Message: `cannot inspect commits in {clone}, state is unknown, so the run is kept`
+- Next, for a lead: preserve the clone and resolve the inspection failure
+
+### clean-refs-unknown
+
+- Rule: Cleanup needs a completed observation under known ref authority.
+- Why: a failed observation cannot establish which refs moved.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot establish ref authority or complete observation for {run}. The run is kept`
+- Next, for a lead: preserve the evidence and resolve the observation failure before retrying
+
+### clean-diagnostics-unpublished
+
+- Rule: Ordinary cleanup requires publication of the ref diagnostics.
+- Why: the evidence of a successful comparison would be lost.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `ref diagnostics for {run} were not published. The run is kept.`
+- Next, for a lead: inspect the diagnostic paths and retry clean
+
+### archive-apply-missing
+
+- Rule: Archive removal requires a completed private apply.
+- Why: an archive of output does not cover work in the clone.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archive removal requires a completed private apply for {run}`
+- Next, for a lead: preserve the run and inspect the private apply record
+
+### archive-authority-changed
+
+- Rule: Only the archived legacy write run may be removed.
+- Why: a different run or changed authority invalidates the archive decision.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archive authority changed for {run}`
+- Next, for a lead: preserve the run and compare the archive and registration
+
+### archive-run-gone
+
+- Rule: The archived run must remain present until removal.
+- Why: removing its record after scratch loss could destroy the remaining copy.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `archived run disappeared ({run})`
+- Next, for a lead: preserve its saved evidence and inspect the archive
+
+### archive-refs-incomplete
+
+- Rule: Archive removal needs a complete ref comparison.
+- Why: an interruption is not evidence of ref drift.
+- Exit 1, live.
+- Fields: `status` (count).
+- Message: `ref observation did not complete (exit {status})`
+- Next, for a lead: preserve the archive and retry the comparison
+
+### verify-output-link
+
+- Rule: Verification requires the run's own output directory.
+- Why: a link could substitute another product.
+- Exit 1, live.
+- Fields: `out` (path).
+- Message: `linked output directory, cannot verify {out}`
+- Next, for a lead: inspect the link and recover the original output
+
+### verify-generation-unsaved
+
+- Rule: Passing verification requires a saved generation.
+- Why: the ref observation must remain bound to the verified output.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `saving verification failed for {run}. Re-verification required`
+- Next, for a lead: preserve the evidence and verify again once the generation can be saved
+
+### verify-saved-report
+
+- Rule: A recovered report must match the private record.
+- Why: an unrelated report cannot stand in for the verified review.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `cannot recover the saved report of {run}`
+- Next, for a lead: preserve the copy and inspect the report and registry evidence
+
+### verify-legacy-unsaved
+
+- Rule: A legacy verification must save a consistent copy before recording success.
+- Why: replacing a conflicting collection or marking an incomplete copy verified would lose evidence.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `this verify marked nothing verified for {run}`
+- Next, for a lead: preserve the existing evidence and resolve the refusal above
+
+### close-verify-missing
+
+- Rule: Manual close needs a passing verify of the current generation.
+- Why: a previous verification cannot cover replacement patches.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} has no passing verify of the current saved generation`
+- Next, for a lead: run qargi local verify on the run first
+
+### close-output-changed
+
+- Rule: Manual close requires the verified output to match.
+- Why: the manual application may have omitted later changes.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `output of {run} differs from its saved generation`
+- Next, for a lead: preserve the changed output before manual close
+
+### close-legacy-evidence
+
+- Rule: Legacy manual close needs matching private evidence and no apply.
+- Why: a manual close could mask missing patches or a pending merge.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} needs a matching private verified copy and no apply evidence before manual close`
+- Next, for a lead: preserve the run and inspect its saved series and any apply record
+
+### close-diagnostics-unpublished
+
+- Rule: Manual close requires publication of the ref diagnostics.
+- Why: the comparison must remain available after close.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `ref diagnostics for {run} were not published. The run stays open.`
+- Next, for a lead: inspect the diagnostic paths and retry close
+
+### apply-checkout-remains
+
+- Rule: An interrupted apply checkout must be accounted for.
+- Why: it can contain independent work even after the branch disappears.
+- Exit 1, live.
+- Fields: `path` (path).
+- Message: `interrupted checkout remains at {path}`
+- Next, for a lead: preserve the run and inspect the checkout
+
+### apply-children-unknown
+
+- Rule: Recovery requires evidence that Git children have stopped.
+- Why: an orphaned process may still be writing the branch or checkout.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `unfinished apply of {run}, Git-child liveness is unknown`
+- Next, for a lead: preserve its evidence and check for active Git children before manual recovery
+
+### apply-invalid-branch
+
+- Rule: An interrupted apply must name a valid branch.
+- Why: an invalid ref cannot identify the branch to recover.
+- Exit 1, live.
+- Fields: `record` (path).
+- Message: `invalid interrupted branch in {record}`
+- Next, for a lead: preserve the record and inspect the interrupted apply
+
+### apply-evidence-conflict
+
+- Rule: Recovery must match the private apply and saved collection.
+- Why: a conflicting series or run identity could cause recovery of unrelated work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `conflicting apply evidence for {branch} in {record}`
+- Next, for a lead: preserve {branch} and {record}. Resolve the conflicting apply evidence before recovery
+
+### apply-built-moved
+
+- Rule: A built branch must still name the recorded tip.
+- Why: finishing the apply would record the wrong work.
+- Exit 1, live.
+- Fields: `run` (path), `branch` (ref), `tip` (sha), `record` (path).
+- Message: `an earlier apply of {run} built {branch} at {tip} and was cut off before it finished, but the branch moved or disappeared`
+- Next, for a lead: preserve the branch and {record}. Inspect the change before manual recovery
+
+### apply-retry-branch
+
+- Rule: A retry must name the interrupted branch.
+- Why: another branch cannot resume the recorded apply.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `different retry branch`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-worktrees-unknown
+
+- Rule: The worktree listing must establish checkout ownership.
+- Why: an incomplete or ambiguous listing cannot exclude another checkout.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot inspect worktree list`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-base-changed
+
+- Rule: The interrupted branch must still point at its base.
+- Why: an advanced branch may contain new commits.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `interrupted branch advanced or cannot be read`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-missing
+
+- Rule: A retry that unwinds a branch requires its own checkout.
+- Why: the branch alone cannot prove ownership.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `missing interrupted checkout`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-unverified
+
+- Rule: The interrupted checkout must still hold the recorded branch at its base with a readable index.
+- Why: a replaced checkout could contain unrelated work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot inspect interrupted checkout`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-index-flags
+
+- Rule: The interrupted index must expose tracked changes.
+- Why: a clean status can omit files marked skip-worktree or assume-unchanged.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `index flags can hide tracked edits`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-checkout-dirty
+
+- Rule: Only a proven clean interrupted checkout may be removed.
+- Why: ignored and untracked files may be independent work.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot prove a clean interrupted checkout at the recorded base`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-branch-raced
+
+- Rule: The branch must still match its base at deletion.
+- Why: a concurrent update could be lost.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `branch changed during recovery`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-branch-absence
+
+- Rule: A missing branch must have no remaining checkout registration.
+- Why: a leftover registration or failed ref lookup leaves ownership uncertain.
+- Exit 1, live.
+- Fields: `branch` (ref), `record` (path).
+- Message: `cannot establish that the interrupted branch is absent`
+- Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-not-done
+
+- Rule: review apply applies only a series whose verified manifest says status DONE.
+- Why: review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch.
+- Exit 1, live.
+- Fields: `verb` (verb), `out` (path), `status` (enum:blocked,other,none), `stage` (enum:before-verify,after-verify).
+- Message: `{verb}: the manifest of {out} says status {status}, not DONE: only a series whose verified manifest says DONE is applied; nothing was applied ({stage})`
+- Next, for a lead: a BLOCKED run is the record of a failed task: read its report and manifest, then give the work to a new run (qargi local prepare) and drop this one with qargi local clean RUN --discard; a status other than DONE or BLOCKED (other, none) is a member's malformed report, and the task is run again. Never edit the manifest to say DONE: a member's own red check stops the take-in. Refused before-verify, this apply did not verify the run; after-verify, the run stays verified as local verify left it, with the saved copy of what it saw
 
 ### prepare-tmp-replaced
 

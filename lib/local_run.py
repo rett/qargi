@@ -11,12 +11,21 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        the placeholder VAR has a value) or {"class": "read-only"|"write", "then": [...]} (kept for that class of the run).
                        Element 0 is the command: a plain word looked up on PATH (a vendor CLI), or a path inside the definition's
                        directory. A library pack's executable runs only as a private copy of the sealed pack (provider.exec_copy) and
-                       only when its record approves it; a shipped definition's is read from lib/providers/NAME/. A word is resolved on
-                       the lead's PATH, entry by entry, to the first regular executable file whose real path has that name (or the name
-                       with an extension, a launcher NAME.js, or with a suffix after a dash, a release binary NAME-x86_64-unknown-linux-musl),
-                       and that real path runs (COMMAND=, `command` in dispatch.json): a wrapper or a shim linked to a program of another
-                       name (a version manager's) is passed over with a note, since under the run's HOME it would look for the tool there;
-                       with none left the run is refused (exit 3), naming each entry and why. The member's own PATH is the lead's, unchanged.
+                       only when its record approves it; a shipped definition's is read from lib/providers/NAME/. A word is resolved by
+                       the ladder of lib/runtime_exec.py, for a boxed and an unboxed run, the version query and the sign-in refresh alike:
+                       the project's answer models.runtime_exec.local.RUNTIME (the program the owner pinned, with an optional pinned script:
+                       qargi provider accept RUNTIME --surface local --executable PATH [--script PATH]) wins and never falls back to PATH,
+                       and a file that is not the approved one is the refusal runtime-program-drift; else the lead's PATH, entry by entry,
+                       to the first native program (lib/member-sandbox.json "native") whose real path has that name (or the name with an
+                       extension, a launcher NAME.js, or with a suffix after a dash, a release binary NAME-x86_64-unknown-linux-musl), or to
+                       the native target of a plain launcher (`exec /ABS [WORDS] "$@"`, read and never run, at most two deep). That program
+                       runs (COMMAND=, `command` in dispatch.json) with the pinned script and its flags after it (COMMAND_PREFIX=), then
+                       argv[1:]; a launcher's WORDS are never carried (LAUNCHER=PATH arguments not carried: COUNT). A wrapper or a shim
+                       linked to a program of another name (a version manager's), a script that is not a plain launcher and a launcher
+                       loop are passed over with a note; with none left the run is refused (runtime-program-unresolved), naming each entry
+                       and why, and a word nothing on PATH names is refused as not on PATH (exit 3). dispatch.json records the launch in
+                       its client object (source, prefix, chain, passed, notes). The process sandbox prepends its private qargi directory
+                       to the cleaned PATH when the installed command is available.
   dispatch.class_argv  arguments added for the run's class: a list (read-only runs only) or {"read-only": [...], "write": [...]}. They go
                        before the first element that carries the prompt argument, or at the end. For sandbox flags a definition keeps out
                        of argv. The barrier kind `sandbox-args` needs them (or a class element in argv) for a read-only run.
@@ -142,20 +151,28 @@ exists, passes through no link, or the run is refused: a sandbox may be told to 
                        outcome is ok, the report was published and OUT holds no patch, OUT/manifest.json is written in the minimal report-only format
                        of `qargi review save` (status, base, commits [], the report in artifacts), with what the lead recorded of the run (run: id,
                        role, runtime, class, model and effort as passed, start, seconds, exit, outcome), taken from the lead's registry and from
-                       RUN/refs.before as read before the member started, never from the member. No test result and no verdict is written: review
+                       RUN/refs.before as read before the member started, never from the member. The sole gate is the pre-launch secret scan. Review
                        check still reads the verdict in the report. The manifest of an earlier run is set aside as OUT/manifest.json.previous like
                        the report, and the MANIFEST= and PREVIOUS_MANIFEST= lines and dispatch.json (manifest) say what became of both.
 
+The process sandbox wraps the client, including the version and sign-in refresh commands. Its probe precedes the attempt. Only a write
+run with the owner's acceptance of a missing sandbox can proceed without it. The helper reports containment before starting the client.
+The program it starts must be native, and it and the pinned script must be the files that were resolved (device, inode, size and modification
+time, checked before every start, boxed or not); each is bound alone, read-only, when it lies in a place the sandbox hides, never its directory,
+and a launcher or a PATH entry passed over is never bound.
 The process gets the environment of the run's git wrapper (RUN/git: HOME is RUN/home, no global git configuration, no ssh, no prompts,
 the author qargi) and TMPDIR of the run, plus QARGI_MEMBER_RUN (the run directory: the mark that tells the marshal a member is running, wherever the
 member changes to), PATH, the env_pass names and the variable of dispatch.home. It runs in its own session without a shell, its standard output goes
-to OUT/transcript and its standard error to OUT/transcript.err, and a process group that outlives the bound is stopped (kill_group). A record of what ran is
+into a pipe the runner copies to OUT/transcript, hashing it as it writes (transcript_sha256 in dispatch.json, so a transcript rewritten while the member
+ran is told from the stream: TranscriptCopy), its standard error to OUT/transcript.err, and a process group that outlives the bound is stopped (kill_group). A record of what ran is
 written to RUN/dispatch.json (argv, class, model, outcome; never an environment value): when the run starts (outcome running, with the process ids of
 the runner and its start token, and, once started, of the member), and again when it ends, whatever ended it: the member's exit, the bound, a run home, configuration file or
 transcript that cannot be made (refused, with the error), a command that cannot be started (transport), or SIGINT, SIGTERM or SIGHUP to the runner
-(interrupted, with the signal: the member's process group gets TERM, is watched for 5 seconds, then KILL for what is left of it, and the run
+(interrupted, with the signal: the runner watches the member's group for up to 5 seconds after TERM and up to 30 seconds after KILL if needed, and the run
 home's links are removed; the output says the group was stopped only when the kernel reports it absent, and otherwise that it remains busy or unknown). SIGKILL leaves the start
-record: the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
+record (and takes the reader of the member's output with it: the member's next write to its standard output ends it, SIGPIPE, and the transcript
+stops where the runner stopped, with no transcript_sha256; a client that ignores SIGPIPE and the failed write runs on with its output lost, and the refusal below, the
+member process group is busy, still catches it): the next start of the run refuses while that runner or its member still runs (the member is found by QARGI_MEMBER_RUN in its environment),
 and otherwise needs --again, which replaces the links left in the run home and removes the stale last-message directories; qargi local clean
 removes the run with them, and qargi local list and verify name the links left. A run home a member moved or replaced is searched for the links
 qargi made, which are removed where found and named where not. When the member could write the clone's .git (git_watch: the argv names it, or the
@@ -170,6 +187,8 @@ qargi local list reads the record and the process of the runner (its start token
 run this way, 4 transport, 128+N interrupted by signal N.
 """
 import base64
+import contextlib
+from contextlib import ExitStack
 import errno
 import fcntl
 import io
@@ -194,10 +213,17 @@ import prepared_request as PR
 import refusal
 import refusal as RF
 import member_skills as MS
+import member_sandbox as sandbox
 import provider as P  # noqa: E402
 import paths  # noqa: E402
+import paths_doc
+import rolecard
+import secret_scan
+import reports
+import report_scan
 import procenv as PE  # noqa: E402
 from procenv import clean_path  # noqa: E402
+import runtime_exec as RX  # noqa: E402
 from lead_usage import pointer  # noqa: E402  (the JSON pointer the transcript usage rule of a definition is read with)
 
 _print = print
@@ -230,7 +256,7 @@ FINAL_NAME = "message.md"
 REPORT = "report.md"      # what the last message is published as, in OUT
 MANIFEST = "manifest.json"
 PREVIOUS = ".previous"    # the report (and the lead's manifest) of an earlier run, set aside under this suffix: no check reads it as a report
-MAX_REPORT = 1 << 20      # the bound of a published report, as qargi local report and review save have it
+MAX_REPORT = reports.MAX_REPORT      # the bound of a published report, as qargi local report and review save have it
 
 
 class Stop(Exception):
@@ -942,10 +968,12 @@ def prepare_copies(home, plan, sig=None):
 
 
 def refresh_argv(home, plan, spec, exe=None):
-    """The argv of the refresh command: the command the run itself starts (exe, the resolved plan exe; the declared word when none is given), the other elements with
-    {model} (the definition's default model) filled in and {scratch} (the working directory, set by the caller) left for it to fill."""
+    """The argv of the refresh command: the command the run itself starts (exe, the resolved plan exe, and the prefix of its launch record: the pinned
+    script; the declared word when no exe is given), the other elements with {model} (the definition's default model) filled in and {scratch} (the
+    working directory, set by the caller) left for it to fill."""
     name = models_values(home["runtime"], None, None, plan["project"])[0]
-    return [exe or spec["argv"][0]] + [a.replace("{model}", name) for a in spec["argv"][1:]]
+    head = [exe, *plan.get("prefix", [])] if exe else [spec["argv"][0]]
+    return head + [a.replace("{model}", name) for a in spec["argv"][1:]]
 
 
 def refresh_note(home, why):
@@ -969,7 +997,7 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
     home["refresh_tried"].add(to)
     lock = os.path.join(os.path.dirname(os.path.realpath(src)), LOCK_NAME)
     fd = None if lock in home["locked"] else lock_one(lock, home, home["runtime"], sig, "refresh")
-    scratch, named, survivors = None, False, 0
+    scratch, named, survivors, reader = None, False, 0, None
     try:
         data2, left2 = load_copy(home, to, src)          # another run may have refreshed it while this one waited
         if left2 >= need:
@@ -992,8 +1020,8 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
         keep = [x for x in (fd if fd is not None else (home.get("lockfds") or {}).get(lock),) if x is not None]   # the lock this run holds: the refresh keeps it too
         try:
             with open(os.path.join(scratch, "prompt"), "rb") as sin:
-                proc = subprocess.Popen(argv, cwd=work, env=env, stdin=sin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False,
-                                        start_new_session=True, close_fds=True, pass_fds=tuple(keep))   # so a runner killed with SIGKILL leaves the lane held until it ends
+                proc, reader = start_runtime(plan, argv, stdin=sin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             locks=keep, refresh=(work, env, src))
         except OSError as e:
             proc, why = None, "the command could not be started: %s" % (e.strerror or e)
         if proc is not None:
@@ -1002,7 +1030,8 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
             try:
                 sig.armed = True
                 sig.check()
-                code = proc.wait(timeout=spec["timeout_seconds"])
+                proc.wait(timeout=spec["timeout_seconds"])
+                code = runtime_exit(proc, reader)
                 sig.armed = False
                 if group_left(proc.pid):
                     survivors = kill_group(proc)
@@ -1034,6 +1063,8 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
         home["refreshed"][to] = True
         return data3, left3
     finally:
+        if reader is not None:
+            os.close(reader)
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
         if fd is not None:
@@ -1371,7 +1402,7 @@ def apply_set(doc, add):
 
 def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None, budget=None):
     """None, or the configuration file of the run: {in, file, path, data (bytes or None: no baseline and no tool for the run, the file is removed),
-    tools, servers, role, baseline, options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
+    tools, servers, role, baseline, format (toml or json), options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
     records for the run; the class is the run's; chosen are the options of the run's profile (prepared_request.run_options), declared what the definition
     declares; budget is the project's instruction-file budget the prepared request binds (prepared_request.current), None without one. The file is the
     baseline with each chosen option's settings applied and the budget; `baseline` stays the definition's own. The rules are provider.run_config_problems.
@@ -1386,7 +1417,7 @@ def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), decl
     mcp = (doc.get("resources") or {}).get("mcp")
     base = rc.get("baseline") or None
     plan = {"in": rc["in"], "file": rc["file"], "path": os.path.join(where, rc["file"]), "data": None, "tools": [], "servers": {}, "role": None,
-            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
+            "baseline": base, "format": (mcp or {}).get("format", "json"), "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
     effective = base
     if plan["options"]:
         import copy
@@ -1485,72 +1516,94 @@ def env_names(disp, runtime):
     return ep
 
 
-EXTENSION = re.compile(r"[A-Za-z0-9]+\Z")
-SUFFIX = re.compile(r"[A-Za-z0-9_.-]+\Z")
+FROM = {"path": "on PATH", "launcher": "on PATH through a plain launcher", "answer": "pinned by the owner"}   # exe_from of each source of a launch record
 
 
-def program_named(real, exe):
-    """Is the file at the real path real the program exe names: its name is exe, exe with an extension (a launcher NAME.js or NAME.py
-    that a package manager links as NAME) or exe with a suffix after a dash (a release binary NAME-x86_64-unknown-linux-musl linked as NAME)?
-    A wrapper or a shim that is a link to a program of another name (a version manager's multi-call program) is not."""
-    b = os.path.basename(real)
-    return b == exe or (b.startswith(exe + ".") and bool(EXTENSION.match(b[len(exe) + 1:]))) \
-        or (b.startswith(exe + "-") and bool(SUFFIX.match(b[len(exe) + 1:])))
+def file_ident(st):
+    """What identifies a file between its resolution and its start: device, inode, size and modification time."""
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
 
 
-def resolve_on_path(exe):
-    """(real path or None, passed over): the first entry of the lead's PATH, in order, that holds a regular executable file named exe whose real
-    path is the program exe names (program_named), as that real path; passed over is [(path, why)] for each entry before it that holds
-    something named exe and is not that. The member's own PATH is not changed by this: only what runs as argv[0] is."""
-    passed, seen = [], set()
-    for d in clean_path().split(os.pathsep):
-        if d in seen:
-            continue
-        seen.add(d)
-        cand = os.path.join(d, exe)
-        if not os.path.lexists(cand):
-            continue
-        real = os.path.realpath(cand)
-        if not os.path.exists(real):
-            passed.append((cand, "a link to nothing"))
-        elif not os.path.isfile(real):
-            passed.append((cand, "not a regular file"))
-        elif not os.access(real, os.X_OK):
-            passed.append((cand, "not executable"))
-        elif not program_named(real, exe):
-            passed.append((cand, "it resolves to %s, a program named %s, not %s: a wrapper or a shim, which under the run's home would look for "
-                                 "the tool there" % (real, os.path.basename(real), exe)))
+def exec_refusal(e, project):
+    """The Stop for a refusal of the ladder (runtime_exec.RuntimeExecError): runtime-program-unresolved or runtime-program-drift, as the catalogue
+    prints them, with the reasons (why each PATH entry was passed over, why a pinned file is not the approved one) as notes after it. A command
+    that nothing on PATH names at all is the plain refusal it always was: not on PATH, install it first (exit 3)."""
+    f = e.fields
+    if e.code == RX.UNRESOLVED:
+        if not f["passed"]:
+            return Stop("the command '%s' of runtime %s is not on PATH; install it first (it is run by name, as you would run it)" % (f["exe"], f["runtime"]), 3)
+        why = ["%s on PATH is passed over (%s)" % p for p in f["passed"]]
+        plain = ("the command '%s' of runtime %s has no native program on PATH that a run can start; passed over: %s. A run starts a native program, "
+                 "the target of a plain launcher (exec /ABS ... \"$@\") or the program the owner pinned (qargi provider accept %s --surface local "
+                 "--executable PATH): a run never starts a wrapper or a script" % (f["exe"], f["runtime"], "; ".join("%s (%s)" % p for p in f["passed"]), f["runtime"]))
+        pairs = [("verb", "local run"), ("exe", f["exe"]), ("runtime", f["runtime"]), ("passed", ",".join(p for p, _ in f["passed"]))]
+    else:
+        why = ["%s: %s" % (f["path"], f["why"])] if f.get("why") else []
+        plain = "%s; a run never falls back to PATH while the pin is there" % e.message()
+        pairs = [("verb", "local run"), ("path", f["path"]), ("runtime", f["runtime"]), ("have", f["have"]), ("want", f["want"]), ("by", f["by"]), ("at", f["at"])]
+    buf = io.StringIO()
+    try:
+        if e.code == RX.UNRESOLVED:
+            rc = refusal.refuse("runtime-program-unresolved", pairs, verb="local run", project=project or "", out=buf)
         else:
-            return real, passed
-    return None, passed
+            rc = refusal.refuse("runtime-program-drift", pairs, verb="local run", project=project or "", out=buf)
+    except RF.Defect:
+        return Stop(plain, e.exit)
+    return Refused(plain, buf.getvalue() + "".join("qargi: note: %s\n" % w for w in why), rc)
 
 
-def find_command(runtime, exe, run, keep):
-    """(path, how, notes): where the command of argv[0] is run from. keep collects a directory to remove afterwards (an exec copy)."""
+def find_command(runtime, exe, run, keep, project=None):
+    """(path, how, notes, launch): where the command of argv[0] is run from. keep collects a directory to remove afterwards (an exec copy).
+    A word is resolved by the ladder of lib/runtime_exec.py with the project's answer models.runtime_exec.local.RUNTIME: launch is its record
+    {program, sha256, prefix, chain, passed, source, notes}, with files (the program and the pinned script, the only files a sandbox binds) and
+    ident (file_ident of each, taken now and compared before every start). A path inside the definition's directory has no launch record (None)."""
     if not isinstance(exe, str) or not exe or PLACEHOLDER.search(exe):
         fail("dispatch.argv[0] of %s must be a plain command: a word looked up on PATH, or a path inside the definition's directory" % runtime)
     if "/" not in exe:
-        found, passed = resolve_on_path(exe)
-        if not found and not passed:
-            fail("the command '%s' of runtime %s is not on PATH; install it first (it is run by name, as you would run it)" % (exe, runtime), 3)
-        if not found:
-            fail("the command '%s' of runtime %s has no program of that name on PATH that a run can start; passed over: %s. Put the directory of "
-                 "the real program first on PATH (for a version manager, the directory it installed the tool in): a run never starts a wrapper"
-                 % (exe, runtime, "; ".join("%s (%s)" % p for p in passed)), 3)
-        if found.startswith(os.path.realpath(run) + os.sep):
+        answer = P.runtime_exec_record(project, runtime) if project else None   # P.Refused for a pin that cannot be read: never read as no pin
+        try:
+            rec = RX.resolve(exe, answer, runtime=runtime)
+        except RX.RuntimeExecError as e:
+            raise exec_refusal(e, project)
+        except OSError as e:
+            fail("the command '%s' of runtime %s cannot be read on PATH (%s)" % (exe, runtime, e.strerror or e), 3)
+        found = rec["program"]
+        rec["files"] = [found] + ([answer["script"]["path"]] if rec["source"] == "answer" and answer.get("script") else [])
+        if any(f.startswith(os.path.realpath(run) + os.sep) for f in rec["files"]):
             fail("the command '%s' resolves into the run directory; refused" % exe)
-        return found, "on PATH", ["%s on PATH is passed over (%s); the run starts %s" % (p, why, found) for p, why in passed]
+        try:
+            rec["ident"] = {f: file_ident(os.stat(f)) for f in rec["files"]}
+        except OSError as e:
+            fail("the command '%s' of runtime %s changed while it was resolved (%s)" % (exe, runtime, e.strerror or e), 1)
+        notes = ["%s on PATH is passed over (%s); the run starts %s" % (p, why, found) for p, why in rec["passed"]]
+        if rec["source"] == "answer":
+            notes.append("the run starts %s%s, pinned for %s by %s at %s (models.runtime_exec.local.%s); PATH is not searched"
+                         % (found, " with the script %s" % rec["files"][1] if len(rec["files"]) > 1 else "", runtime, answer["by"], answer["at"], runtime))
+        return found, FROM[rec["source"]], notes, rec
     n = os.path.normpath(exe)
     if os.path.isabs(exe) or n != exe or n.startswith(".."):
         fail("dispatch.argv[0] '%s' of %s is not a path inside the definition's directory" % (exe, runtime))
     if P.origin(runtime) == "library":
         d, path = P.exec_copy(runtime, exe)              # Drift or Refused unless the pack is sealed and approves exactly this executable
         keep.append(os.path.dirname(d))                  # exec_copy makes TMP/qargi-exec.XXXX/NAME; the whole of it goes
-        return path, "sealed copy of pack %s" % runtime, []
+        return path, "sealed copy of pack %s" % runtime, [], None
     path = os.path.join(P.PROVIDERS, runtime, exe)
     if not os.path.isfile(path) or not os.access(path, os.X_OK) or not os.path.realpath(path).startswith(os.path.realpath(os.path.join(P.PROVIDERS, runtime)) + os.sep):
         fail("dispatch.argv[0] '%s' of %s is not an executable inside lib/providers/%s/" % (exe, runtime, runtime), 3)
-    return path, "shipped with %s" % runtime, []
+    return os.path.realpath(path), "shipped with %s" % runtime, [], None
+
+
+def command_plan(runtime, word, run, keep, project):
+    """Keep definition-relative identity private to the plan. Only the
+    resolution ladder supplies a launch record for reporting and argv."""
+    exe, how, notes, launch = find_command(runtime, word, run, keep, project)
+    command = dict(exe=exe, exe_from=how, launch=launch, prefix=launch["prefix"] if launch else [])
+    if launch is None:
+        try:
+            command["exe_ident"] = file_ident(os.stat(exe))
+        except OSError as e:
+            fail("the command '%s' of runtime %s changed while it was resolved (%s)" % (word, runtime, e.strerror or e), 1)
+    return command, notes
 
 
 def registry_line(run):
@@ -1578,26 +1631,43 @@ def registry_tmp(run):
     return (t.rstrip("/") or "") if isinstance(t, str) and os.path.isabs(t) else ""
 
 
-def launch_tmp(store, run, real=True):
+def launch_tmp(store, run, real=True, *, expected_row=None, command=False):
     """The directory a launch hands the runtime as the run's writable TMP: the one `local prepare` made, else a refusal (Stop, exit 2).
 
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
     those of its parent, the path, and the generation token prepare left in it (a file of the directory, mode 600, a random value). A launch takes the pathname
     only when the entry opens, without following a link, as that directory: a directory owned by the lead with mode 0700 (what prepare made it with), the same
-    inode in the same parent, and holding the same token, read from the descriptor it opened. The inode alone is not enough: a filesystem can give the inode of
+    inode in the same parent (on btrfs with a changed device number, when store.work_remounted shows it is the same directory), and holding the same token,
+    read from the descriptor it opened. The inode alone is not enough: a filesystem can give the inode of
     a removed directory to a new one of the same owner and mode, and only prepare's directory has the token. A TMP that is missing, was replaced by another
     directory or a link, whose owner or mode differs or whose token is gone, changed or not a plain file of the lead is never given to a runtime as writable
     (TMPDIR of child_env, the writable root of a sandbox). A member that writes the token file can only make its own run refuse.
 
     build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one): a real run holds the lifecycle
     lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of the prepared state); run_started
-    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery, and takes the path from that call.
+    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery. The member launch
+    paths also require the lock and recheck ownership after allocation waits, including refresh and client version queries.
 
     A real launch (real true) needs the run's lifecycle record, at the first call and at the last: when the lead's registry has no row for the run, or one with
     no lifecycle marker, nothing is given to a runtime. The pathname of the registry (or RUN/tmp) is the answer of a dry run (real false) of a run that has no
     such record, never of a launch."""
     registered = registry_tmp(run)
-    row = store.registry()
+    if expected_row is None:
+        row = store.registry()
+    else:
+        # This shared registry lock can block. Check both directories and
+        # the token only after it returns, with no further registry wait.
+        row = store.authority(active=True)
+        if command:
+            store.require_lock()
+            # Beginning an attempt can remove the verification mirror.
+            if "verified" in expected_row and "verified" not in row:
+                expected_row = expected_row.copy()
+                del expected_row["verified"]
+        # Sorted JSON preserves field presence and distinguishes true, 1
+        # and 1.0 even in nested values that Python considers equal.
+        if A.encode(row) != A.encode(expected_row):
+            fail("run registry changed during launch")
     if row is None or "lifecycle" not in row:
         if real:
             fail("the lead's registry has no lifecycle record for %s: its TMP cannot be shown to be the directory prepare made, and nothing is given to a runtime; re-prepare" % run)
@@ -1635,6 +1705,19 @@ def launch_tmp(store, run, real=True):
             fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
                  % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
         store._validate_work(work)                       # the record is well formed and names a path prepare could have made (a link was named above)
+        fs = item.get("fs")
+        own = None if expected_row is None else store._work_identity(run)
+        run_fs = work["run"].get("fs")                   # RUN has no token: every part of its fs is compared, and work_remounted says what a difference means
+        if now["inode"][0] != item["inode"][0] or fs and fs[:2] != A.fs_identity(dfd)[:2] \
+                or own is not None and (own["inode"][0] != work["run"]["inode"][0] or run_fs and run_fs != store._dir_fs(run)):
+            try:
+                store.work_remounted(work, store.show()["prepared"])
+            except A.Refuse as e:
+                fail("the TMP of the run (%s) is not given to a runtime as writable; re-prepare: %s" % (path, e))
+            if own is not None:
+                own = store._work_identity(run)          # show() read the registry again and may have waited: RUN as it is after that
+        if own is not None and own != {k: work["run"][k] for k in ("path", "inode", "parent")}:
+            fail("prepared RUN ownership changed")
         if now != {k: item[k] for k in ("path", "inode", "parent")}:
             fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
         want = item.get("generation")
@@ -1706,12 +1789,12 @@ DRIFT_EXIT = 6    # --drift-check: the run is not current for its runtime (the f
 
 def drift_check(run, project, runtime, cls):
     """None when the run may start on RUNTIME as prepared, else (why, detail). Only a run of a project with extra runtimes has something to drift from: its registry
-    line names the runtime it was prepared for, and its prepared request binds it. RUNTIME must still be the project's own or one of its enabled extra runtimes
+    line has model_confirmed (lib.sh reg_extras) and names the runtime it was prepared for, and its prepared request binds it. RUNTIME must still be the project's own or one of its enabled extra runtimes
     (not-enabled), an extra one must still be sealed, local and started by a command (not-usable), and the request must still hold (changed: the runtime's
-    definition, catalog, composition, the profile or the policy is not what it was at prepare). A line without a runtime, or a run without a request, has none."""
+    definition, catalog, composition, the profile or the policy is not what it was at prepare). A line without that key, or a run without a request, has none."""
     store = A.Store(run)
     row = store.registry()
-    if row is None or "lifecycle" not in row or "runtime" not in row:
+    if row is None or "lifecycle" not in row or "model_confirmed" not in row:
         return None
     request = store.show()["prepared"].get("request")
     if request is None:
@@ -1774,7 +1857,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     chosen, declared, ibudget = [], {}, None                 # the options of the profile the run was prepared with and its instruction budget, from the prepare that PR.current compares with the request
     if request is not None:
         chosen, declared, ibudget = PR.current(request, project, runtime, cls)
-    skills = MS.current(store, prepared, project, runtime) if prepared and request else None
+    skills, notice = MS.current(store, prepared, project, runtime) if prepared and request else (None, None)
     if prepared and request is None and project:
         MS.need(not MS.enabled(project), 'enabled request has no snapshot; re-prepare')
     if skills:
@@ -1790,6 +1873,10 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
              "(qargi agent for ROLE --json gives the member, model and effort)" % runtime)
     if mode != "command":
         fail("the runtime %s dispatches by mode '%s'; qargi local run starts mode 'command' only" % (runtime, mode), 3)
+    # A single-runtime project can change providers after prepare. Keep
+    # requestless command runs usable without reassigning a session.
+    if row and "in_session_runtime" in row:
+        fail("run prepared for in-session dispatch; re-prepare for command dispatch")
     argv_t = disp.get("argv")
     check_items(argv_t, "dispatch.argv", runtime)
     if not argv_t:
@@ -1894,7 +1981,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     if not member:
         fail("%s is missing or empty: a run made by qargi local prepare records its ability there" % os.path.join(run, "ability"))
     final = package = None
-    if "final_message" in used:                          # a name no earlier run used: the directory is made new when the run starts (make_final)
+    if rolecard.final_report(doc, cls):                  # the same class-specific choice as the card prepare gave the member
         stage = FINAL_PREFIX + secrets.token_hex(6)
         final = {"dir": stage, "path": os.path.join(run, stage, FINAL_NAME)}
         if cls == "read-only":                           # what the lead's manifest says of the run, read before the member starts
@@ -1916,13 +2003,27 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     real = os.path.realpath(cwd)
     if real != os.path.realpath(clone) and not real.startswith(os.path.realpath(clone) + os.sep):
         fail("dispatch.cwd of %s is %s, outside the clone" % (runtime, cwd))
-    exe, how, exe_notes = find_command(runtime, argv[0], run, keep)
+    command, exe_notes = command_plan(runtime, argv[0], run, keep, project)
     watched = git_watch(argv_t, class_extra(disp, cls, runtime), cls, argv, clone)
-    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, "exe": exe, "exe_from": how, "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
+    return {"runtime": runtime, "class": cls, "project": project, "argv": argv, **command,
+            "cwd": cwd, "via": via, "prompt": prompt, "prompt_file": pfile,
             "timeout_s": to, "timeout_from": "timeout-option" if timeout is not None else "definition" if "timeout_s" in disp else "default", "env_pass": passed, "env": child_env(run, tmp, passed, home), "exit": ex, "model": mname, "effort_native": native,
-            "home": home, "skills": skills, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
+            "home": home, "skills": skills, "member_skills": notice, "prepared": prepared, "notes": exe_notes + notes + ([note] if note else []) + home_notes(home) + ([rcfg["note"]] if rcfg and rcfg["note"] else []),
             "output_format": (disp.get("output") or {}).get("format", "text"), "usage": (disp.get("output") or {}).get("usage"), "run_config": rcfg,
-            "options_line": options_line, "final": final, "package": package, "git_watch": watched}
+            "options_line": options_line, "final": final, "package": package, "git_watch": watched, "version_argv": disp.get("version_argv"),
+            "sandbox": disp.get("sandbox"), "hidden_paths": disp.get("hidden_paths")}
+
+
+def launch_argv(plan, args):
+    """The argv that starts the runtime: the resolved program, the prefix of its launch record (the pinned script and its flags), then args."""
+    return [plan["exe"], *plan.get("prefix", []), *args]
+
+
+def launcher_lines(plan):
+    """Report only the count of discarded arguments for each launcher with extra words."""
+    chain = (plan.get("launch") or {}).get("chain", [])
+    return ["LAUNCHER=%s arguments not carried: %d" % (c["path"], c["discarded_arg_count"])
+            for c in chain if c["discarded_arg_count"]]
 
 
 def home_notes(home):
@@ -1931,13 +2032,17 @@ def home_notes(home):
 
 
 def dry(plan, run):
-    exe = plan["exe"] if plan["exe_from"] == "on PATH" else "<%s>/%s" % (plan["exe_from"], plan["argv"][0])
+    exe = plan["exe"] if plan.get("launch") else "<%s>/%s" % (plan["exe_from"], plan["argv"][0])
     print("dry run: nothing is run and nothing is written")
     print("RUNTIME=" + plan["runtime"])
     print("CLASS=" + plan["class"])
     print("MODEL=" + plan["model"])
     print("EFFORT_NATIVE=" + (plan["effort_native"] or ""))
     print("COMMAND=" + exe)
+    if plan.get("prefix"):                                 # the pinned script (and its flags) that go between the program and the definition's arguments
+        print("COMMAND_PREFIX=" + json.dumps(plan["prefix"], separators=(",", ":")))
+    for line in launcher_lines(plan):
+        print(line)
     print("ARGV=" + json.dumps(plan["argv"], separators=(",", ":")))
     print("CWD=" + plan["cwd"])
     print("TIMEOUT_S=%d" % plan["timeout_s"])
@@ -2066,9 +2171,9 @@ class Interrupted(BaseException):
 
 class Signals:
     """SIGINT, SIGTERM and SIGHUP while a run is under way. The first one is recorded: while the lead waits for the member (armed) it is raised there
-    (Interrupted), so the member's process group is stopped (kill_group: TERM, the group watched for 5 seconds, then KILL for what is left) and the
-    run home is cleared;
-    before the member starts it is acted on at the next check, and after the member has ended it is only noted, so the run's end is never cut short.
+    (Interrupted). The runner calls kill_group before clearing the run home. It watches the member's group for up to 5 seconds after TERM
+    and, if needed, up to 30 seconds after KILL. A signal before the member starts is acted on at the next check. After the member has ended
+    the signal is only noted, so the run's end is never cut short.
     A later one is recorded by nothing. A signal the runner was started with set to be ignored (nohup) stays ignored. SIGKILL cannot be caught:
     then private lifecycle evidence must prove member termination; an unknown spawn refuses recovery."""
     def __init__(self):
@@ -2163,7 +2268,8 @@ def earlier_start(run, again):
         fail("%s has been run already; --again opens a new unverified attempt" % run)
 
 
-KILL_GRACE = 5   # seconds kill_group watches the member's process group after TERM, and again after KILL
+KILL_GRACE = 5   # seconds for the member's process group to exit after TERM
+KILL_WATCH = 30  # allow time for reaping after KILL on a loaded host
 
 
 def group_left(pgid):
@@ -2198,20 +2304,23 @@ def group_left(pgid):
     return [pgid]
 
 
-def kill_group(proc, grace=KILL_GRACE):
-    """Stop the member's process group: TERM to the group, which is then watched (the group, not only the member: a descendant may ignore TERM
-    after the member has ended) until the kernel reports it absent or grace seconds have passed; then KILL to what is left, watched the same way. The member
-    is reaped. Returns an observed count or a nonzero unknown-membership sentinel: 0 only when the kernel reports the group gone. A process that moved to a process group of
-    its own is not in the group and is not reached."""
+def kill_group(proc, grace=KILL_GRACE, kill_watch=KILL_WATCH):
+    """Send TERM and watch the group for up to grace seconds (default 5).
+    If it remains, send KILL and watch for up to kill_watch seconds (default 30).
+    Reap the member and keep checking its group because descendants can outlive it.
+    Return 0 as soon as the kernel reports the group gone, otherwise an observed
+    count or a nonzero sentinel for unknown membership. Processes that moved to
+    another group are beyond reach.
+    """
     pg = proc.pid
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    for sig, watch in ((signal.SIGTERM, grace), (signal.SIGKILL, kill_watch)):
         try:
             os.killpg(pg, sig)
         except ProcessLookupError:
             break
         except PermissionError:
             pass
-        end = time.monotonic() + grace
+        end = time.monotonic() + watch
         while True:
             proc.poll()
             try:
@@ -2372,7 +2481,7 @@ def take_final(run, final):
                         text = raw.decode("utf-8")
                     except UnicodeDecodeError:
                         text = None
-                    if len(raw) > MAX_REPORT:
+                    if len(raw) + int(not raw.endswith(b"\n")) > MAX_REPORT:
                         why = "%s is over %d bytes" % (final["path"], MAX_REPORT)
                     elif text is None or "\0" in text:
                         why = "%s is not text" % final["path"]
@@ -2467,13 +2576,15 @@ def report_lines(rec, out):
     return lines
 
 
-def out_has_patches(out):
+def out_has_patches(out, *, strict=False):
     """Does OUT hold a patch or a bundle (*.patch or run.bundle in OUT or a directory directly in it, as local verify looks)? No link is followed."""
     def names(d):
         try:
             with os.scandir(d) as it:
                 return [(e.name, e.path, e.is_dir(follow_symlinks=False)) for e in it]
         except OSError:
+            if strict:
+                raise
             return []
     for name, path, isdir in names(out):
         if name.endswith(".patch") or name == "run.bundle":
@@ -2508,20 +2619,31 @@ def inspection_env():
             "GIT_SSH_COMMAND": "false", "GIT_ASKPASS": "false", "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
-def inspection_copy(gfd, dest):
+class InspectionBudget:
+    """One traversal budget for the clone and all populated submodules."""
+    def __init__(self):
+        self.deadline = time.monotonic() + WORKTREE_TIMEOUT
+        self.entries = INSPECTION_ENTRIES_MAX
+        self.inspected_modules = set()
+        self.empty_gitlinks = set()
+        self.remaining = INSPECTION_BYTES_MAX
+
+    def tick(self):
+        self.entries -= 1
+        if self.entries < 0:
+            raise InspectionError("metadata traversal/read-step limit exceeded")
+        if time.monotonic() > self.deadline:
+            raise InspectionError("metadata copy time limit exceeded")
+
+
+def inspection_copy(gfd, dest, budget):
     """Copy bounded regular metadata through directory fds, never a source link.
 
+    Return whether the private configuration enables case folding.
     The copy can mix moments of a concurrent writer. It is not an immutable view
     of the source; importantly Git never opens the source metadata or its config.
     """
-    deadline = time.monotonic() + WORKTREE_TIMEOUT
-    budget = [INSPECTION_ENTRIES_MAX, INSPECTION_BYTES_MAX]
-    def tick():
-        budget[0] -= 1
-        if budget[0] < 0:
-            raise InspectionError("metadata traversal/read-step limit exceeded")
-        if time.monotonic() > deadline:
-            raise InspectionError("metadata copy time limit exceeded")
+    tick = budget.tick
     def copy(srcfd, name, target, depth=0):
         tick()
         if os.path.relpath(target, dest) in ("objects/info/alternates", "objects/info/http-alternates"):
@@ -2537,7 +2659,7 @@ def inspection_copy(gfd, dest):
                     for entry in it:
                         copy(fd, entry.name, os.path.join(target, entry.name), depth + 1)
             elif stat.S_ISREG(st.st_mode):
-                if st.st_size > budget[1]:
+                if st.st_size > budget.remaining:
                     raise InspectionError("metadata byte limit exceeded (512 MiB in 0.2.13)")
                 if target == os.path.join(dest, "config") and st.st_size > GIT_CONFIG_MAX:
                     raise InspectionError("Git config byte limit exceeded (1 MiB)")
@@ -2552,7 +2674,7 @@ def inspection_copy(gfd, dest):
                         remaining -= len(data)
                     if os.read(fd, 1):
                         raise InspectionError("metadata changed during copying")
-                budget[1] -= st.st_size
+                budget.remaining -= st.st_size
                 after = os.fstat(fd)
                 if (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                     raise InspectionError("metadata changed during copying")
@@ -2611,6 +2733,7 @@ def inspection_copy(gfd, dest):
         raise InspectionError("unsupported object format")
     boolean = ("true", "false", "yes", "no", "on", "off", "0", "1", "")
     safe = ""
+    ignore_case = False
     for key, allowed in (("filemode", boolean), ("ignorecase", boolean), ("symlinks", boolean),
                          ("autocrlf", boolean + ("input",)), ("eol", ("lf", "crlf", "native"))):
         values = entries.get("core." + key)
@@ -2619,15 +2742,33 @@ def inspection_copy(gfd, dest):
             value = value.lower() if isinstance(value, str) else value
             if value not in allowed:
                 raise InspectionError("unsupported core configuration value")
+            if key == "ignorecase":
+                ignore_case = value in ("true", "yes", "on", "1")
             safe += " %s = %s\n" % (key, value or "false")
     with open(os.path.join(dest, "config"), "w") as f:
         f.write("[core]\n repositoryformatversion = " + ("1" if fmt[0] == "sha256" else "0") +
                 "\n bare = false\n fsmonitor = false\n hooksPath = /dev/null\n untrackedCache = false\n" + safe)
         if fmt[0] == "sha256":
             f.write("[extensions]\n objectFormat = sha256\n")
+    return ignore_case
 
 
-def clone_git(clone, args, reasons=None):
+def run_inspection_git(gd, clone, args, data=None, *, accepted=(0,)):
+    env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
+    result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env,
+                            stdin=subprocess.DEVNULL if data is None else None, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=WORKTREE_TIMEOUT, check=False)
+    # Even a successful status can warn about unreadable paths and omit them.
+    if result.returncode not in accepted or result.stderr:
+        raise InspectionError("Git inspection failed (invalid or unsupported repository data)")
+    return result
+
+
+def inspection_git(gd, clone, args, data=None):
+    return run_inspection_git(gd, clone, args, data).stdout
+
+
+def inspect_clone(clone, operation, reasons):
     """Inspect through a private metadata copy and trusted config, or unknown.
 
     Trusted run ancestors may be links; clone and .git must be plain directories.
@@ -2642,22 +2783,15 @@ def clone_git(clone, args, reasons=None):
         if any(os.path.commonpath((private, p)) == p for p in (clone, os.path.join(os.path.dirname(clone), "out"))):
             return inspection_unknown(reasons, "inspection state directory is inside member output or clone")
         os.makedirs(private, mode=0o700, exist_ok=True)
-        cfd = os.open(clone, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            gfd = os.open(".git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cfd)
-        finally:
-            os.close(cfd)
-        try:
+        with contextlib.ExitStack() as stack:
+            cfd = os.open(clone, O_DIR)
+            stack.callback(os.close, cfd)
+            gfd = os.open(".git", O_DIR, dir_fd=cfd)
+            stack.callback(os.close, gfd)
+            budget = InspectionBudget()
             with tempfile.TemporaryDirectory(prefix="inspect.", dir=private) as gd:
-                inspection_copy(gfd, gd)
-                env = dict(inspection_env(), GIT_DIR=gd, GIT_WORK_TREE=clone)
-                result = subprocess.run([INSPECTION_GIT] + args, cwd=gd, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=WORKTREE_TIMEOUT, check=False)
-                if result.returncode:
-                    inspection_unknown(reasons, "Git inspection failed (invalid or unsupported repository data)")
-                return result
-        finally:
-            os.close(gfd)
+                ignore_case = inspection_copy(gfd, gd, budget)
+                return operation(gd, clone, cfd, gfd, budget, ignore_case)
     except InspectionError as e:
         return inspection_unknown(reasons, str(e))
     except subprocess.TimeoutExpired:
@@ -2666,28 +2800,757 @@ def clone_git(clone, args, reasons=None):
         return inspection_unknown(reasons, "inspection metadata or trusted storage could not be read or copied")
 
 
+def commit_count(gd, wt, *revisions):
+    count = inspection_git(gd, wt, ["rev-list", "--count", *revisions, "--not", "--remotes=origin"])
+    if not count.strip().isdigit():
+        raise InspectionError("Git inspection returned an invalid commit count")
+    return int(count.strip())
+
+
 def clone_commits(clone, branches=False, reasons=None):
-    args = ["rev-list", "--count"] + (["--branches"] if branches else []) + ["HEAD", "--not", "--remotes=origin"]
-    r = clone_git(clone, args, reasons)
-    if r is None or r.returncode:
+    revisions = ["--branches", "HEAD"] if branches else ["HEAD"]
+    return inspect_clone(clone, lambda gd, wt, *_: commit_count(gd, wt, *revisions), reasons)
+
+
+def verification_commits(clone, reasons=None):
+    """Observe the source tip and count in the same isolated repository."""
+    def observe(gd, wt, *_):
+        head = inspection_git(gd, wt, ["rev-parse", "--verify", "HEAD^{commit}"]).strip().decode("ascii")
+        return commit_count(gd, wt, "--branches", "HEAD"), head
+    return inspect_clone(clone, observe, reasons)
+
+
+def publish_diagnostics(root, check):
+    """Stage the complete comparison before any same-directory rename."""
+    names = ("refs.after", "refs.accepted", "refs.diff")
+    fd = os.open(root, O_DIR)
+    staged = {}
+    try:
+        for name in names:
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise InspectionError("preserve linked diagnostic or special file " + name)
+        for name in names:
+            tmp = "." + name + "." + secrets.token_hex(12)
+            target = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600, dir_fd=fd)
+            staged[name] = tmp
+            with os.fdopen(target, "wb") as dest, open(os.path.join(check, name), "rb") as src:
+                shutil.copyfileobj(src, dest)
+                dest.flush()
+                os.fsync(target)
+        for name in names:
+            os.replace(staged[name], name, src_dir_fd=fd, dst_dir_fd=fd)
+            del staged[name]
+        os.fsync(fd)
+    finally:
+        try:
+            for tmp in staged.values():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp, dir_fd=fd)
+        finally:
+            os.close(fd)
+
+
+def patch_series(root, *, strict=False, fingerprints=None):
+    """The same byte order and digest inputs as review apply."""
+    os.close(A.directory(root + "/out", private_leaf=False))
+    try:
+        fd = A.directory(root + "/out/patches", private_leaf=False)
+    except FileNotFoundError:
         return None
-    if not r.stdout.strip().isdigit():
-        return inspection_unknown(reasons, "Git inspection returned an invalid commit count")
-    return int(r.stdout.strip())
+    try:
+        remaining = INSPECTION_BYTES_MAX
+        series, data = [], b""
+        for name in sorted(os.listdir(fd), key=os.fsencode):
+            if name.endswith(".patch"):
+                data = A.read_at(fd, name, remaining)
+                remaining -= len(data)
+                series.append(A.digest(data))
+                if fingerprints is not None:
+                    fingerprints.append(A.digest(os.fsencode(name) + b"\0" + series[-1].encode()))
+            elif strict:
+                raise InspectionError("unexpected content in patch directory")
+        return series, data[:71]  # Only the final mail's From line supplies a candidate tip.
+    finally:
+        os.close(fd)
 
 
-def worktree_changes(clone, reasons=None):
+def source_head(saved):
+    fd = A.directory(saved)
+    try:
+        try:
+            observed = A.read_at(fd, "source-head", 64, 0o600).decode("ascii")
+        except FileNotFoundError:
+            return None
+    finally:
+        os.close(fd)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", observed):
+        raise InspectionError("invalid saved source tip")
+    return observed
+
+
+def check_series(series, base, applied):
+    digest = A.digest("".join(h + "\n" for h in series).encode("ascii"))
+    if (applied.get("series") != digest or applied.get("base") != base
+            or applied.get("npatch", len(series)) != len(series)):
+        raise InspectionError("saved series does not match the completed apply")
+
+
+def collected_source(gd, saved, base, applied):
+    """Prove the original linear series, without equating its tip to git am's."""
+    observed = source_head(saved)
+    patches = patch_series(saved)
+    if patches is None:
+        if applied and "series" not in applied and "npatch" not in applied:
+            return observed
+        return None
+    series, data = patches
+    if not series:
+        return None
+    if applied:
+        check_series(series, base, applied)
+    # The mail header is only a candidate, including for a legacy generation
+    # without an observed tip. Reproduce every patch in the private copy.
+    match = re.match(rb"From ([0-9a-f]{40}|[0-9a-f]{64}) ", data)
+    if not match or not base:
+        return None
+    tip = match[1].decode("ascii")
+    if observed and observed != tip:
+        return None
+    span = base + ".." + tip
+    parents = inspection_git(gd, gd, ["rev-list", "--reverse", "--parents",
+                                      "--max-count=" + str(len(series) + 1), span]).splitlines()
+    if len(parents) != len(series):
+        return None
+    previous = base.encode("ascii")
+    for line in parents:
+        commit, _, parent = line.partition(b" ")
+        if parent != previous:
+            return None
+        previous = commit
+    with tempfile.TemporaryDirectory(dir=gd) as tmp:
+        inspection_git(gd, gd, ["format-patch", "-q", "--binary", "--numbered-files", "-o", tmp, span])
+        for n, expected in enumerate(series, 1):
+            if file_sha256(os.path.join(tmp, str(n))) != expected:
+                return None
+    return tip
+
+
+def interrupted_checkout(listing, prefix, ref):
+    """Include detached and missing registrations, even without a branch."""
+    A.need(listing.endswith(b"\0\0"), "incomplete worktree listing")
+    matches = []
+    for record in listing[:-2].split(b"\0\0"):
+        path, *fields = record.split(b"\0")
+        A.need(path.startswith(b"worktree "), "invalid worktree listing")
+        path = os.fsdecode(path[9:])
+        if b"branch " + os.fsencode(ref) in fields:
+            matches.append(path)
+        else:
+            A.need(not path.startswith(prefix), "interrupted checkout no longer holds its branch")
+    A.need(len(matches) <= 1, "ambiguous interrupted worktrees")
+    if matches:
+        A.need(re.fullmatch(re.escape(prefix) + "[a-zA-Z0-9]{6}", matches[0]),
+               "unproved worktree ownership")
+        return matches[0]
+    return ""
+
+
+def resume_product(store, status, branch):
+    """Bind recovery to the private apply and the same saved collection."""
+    store.require_lock()
+    row = store.registry()
+    A.need(row and row.get("class") == "write" and not row.get("closed") and not row.get("cleaned"),
+           "recovery requires an open write run")
+    applied = A.applied_record(store)
+    A.need(applied and applied["status"] == status and applied.get("branch") == branch
+           and type(applied.get("schema")) is int and applied["schema"] == 1,
+           "conflicting private apply record")
+    if "lifecycle" in row:
+        A.need(status == "built", "Git-child liveness is unknown")
+        saved = store.saved_copy()
+        base = store.show()["prepared"]["base_sha"]
+    else:
+        store.clean_history()
+        saved = store.root + "/runs/" + store.id
+        base = report_scan.legacy_base(saved, row["base"])
+        if status == "started" and os.path.lexists(store.run):
+            A.need(report_scan.legacy_base(store.run, row["base"]) == base,
+                   "base changed during interrupted apply")
+    patches = patch_series(saved, strict=True)
+    A.need(patches and patches[0], "missing verified patches")
+    check_series(patches[0], base, applied)
+    if status == "built":
+        A.need(type(applied.get("npatch")) is int, "missing private patch count")
+    for root in (saved, store.run):
+        if root == store.run and not os.path.lexists(root):
+            continue
+        if root != saved:
+            A.need(patch_series(root, strict=True) == patches, "patches changed during interrupted apply")
+        if os.path.lexists(root + "/applied"):
+            A.need(status == "built", "conflicting applied marker")
+            check_apply_marker(root, applied)
+    return base
+
+
+def check_apply_marker(root, applied):
+    marker = reports.read(root + "/applied", 4096).decode()
+    match = re.fullmatch(r"(\S+)[ \t]+(\S+)(?:[ \t]+\S+)?\n", marker)
+    if not match or match.groups() != (applied["branch"], applied["tip"]) or "\0" in marker:
+        raise InspectionError("applied marker disagrees with the private apply")
+
+
+def check_apply_mirrors(applied, *roots):
+    for root in roots:
+        if root and os.path.lexists(root + "/applied"):
+            A.need(applied and applied["status"] in ("built", "done"),
+                   "applied marker without private authority")
+            check_apply_marker(root, applied)
+
+
+def legacy_apply(run, saved, branch, applied, patches):
+    """Check a completed apply independently of clone availability."""
+    if applied["status"] != "done":
+        raise InspectionError("unfinished legacy apply; preserve the branch and record, then inspect before retrying review apply")
+    if type(applied.get("schema", 1)) is not int or applied.get("schema", 1) != 1:
+        raise InspectionError("unsupported legacy apply record")
+    series = any(key in applied for key in ("base", "series", "npatch"))
+    for root in (run, saved):
+        if root is None:
+            continue
+        # Source-head-only live recovery did not require a saved mirror.
+        if root == saved and run and not series and not os.path.lexists(saved + "/applied"):
+            continue
+        check_apply_marker(root, applied)
+    if not series:
+        if not run or patches is not None or not source_head(saved):
+            raise InspectionError("missing private evidence for the legacy series")
+        return None
+    base = applied.get("base")
+    if (not isinstance(branch, str) or not branch or not isinstance(base, str)
+            or base != report_scan.legacy_base(saved, branch)
+            or type(applied.get("npatch")) is not int or applied["npatch"] < 1
+            or not patches):
+        raise InspectionError("invalid or conflicting legacy apply base or series")
+    check_series(patches[0], base, applied)
+    return base
+
+
+def legacy_product(store, action, staged=None):
+    """Decide whether a legacy write product is already bound, under fd 7."""
+    store.require_lock()
+    row = store.registry()
+    A.need(row and "lifecycle" not in row and row.get("class") == "write", "not a legacy write run")
+    applied = A.applied_record(store)
+    saved = store.root + "/runs/" + store.id
+    live = store.run if os.path.lexists(store.run) else None
+    marked = any(os.path.lexists(root + "/applied") for root in (saved, live) if root)
+    store.legacy_check()
+    if action in ("verify", "observe"):
+        A.need(action == "observe" or not row.get("closed"), "closed legacy run cannot replace its verified product")
+        if not applied and not marked:
+            if os.path.lexists(saved):
+                store.clean_history()
+                previous = patch_series(saved, strict=True)
+                if action == "verify" and previous and previous[0]:
+                    for root in (live, staged):
+                        if root:
+                            A.need(patch_series(root, strict=True) == previous,
+                                   "preserve the previous verified collection before replacement")
+            if staged:
+                A.need(not os.path.lexists(staged + "/applied"), "apply marker appeared during save")
+            return None
+    if action == "close":
+        A.need(live and not row.get("closed"), "manual close needs an open live run")
+        A.need(not applied and not marked, "legacy run has apply evidence; finish review apply before cleanup")
+    A.need(not marked or applied, "legacy applied marker has no private apply record")
+    A.need(not (row.get("closed") and applied), "conflicting manual close and private apply")
+    if not applied and not row.get("closed") and action == "clean" and not live:
+        raise A.Refuse("saved work was never applied: qargi review apply --from-saved " + store.id)
+    # clean_history rejects a save whose captured registry row was
+    # already closed. The private pre-close generation remains frozen.
+    _, _, _, saved = store.clean_history()
+    patches = patch_series(saved, strict=True)
+    if applied:
+        legacy_apply(live, saved, row.get("base"), applied, patches)
+    if live:
+        A.need(patch_series(live, strict=True) == patches, "live patches differ from the verified legacy series")
+    if action == "clean" and not applied and not row.get("closed"):
+        A.need(not patches or not patches[0], "legacy patches were never applied")
+    return applied
+
+
+def apply_proof(applied):
+    if applied is None:
+        return None
+    return dict(branch=applied["branch"], tip=applied["tip"], status=applied["status"],
+                digest=A.digest(A.encode(applied)))
+
+
+def resumed_product(store, pending, live):
+    """Check every surviving mail against the private intent, even after recursive removal began."""
+    row = store.authority()
+    A.need(row.get("class") == "write", "not a lifecycle write run")
+    deleting = pending["phase"] == "deleting"
+    proof = pending.get("product")
+    applied = A.applied_record(store)
+    A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
+    A.need(not (row.get("closed") and applied), "conflicting manual close and private apply")
+    if applied:
+        A.need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+               "unsupported private apply record")
+    if proof:
+        A.need(bool(row.get("closed")) == proof["closed"] and
+               (not applied or apply_proof(applied) == proof["apply"]), "cleanup apply evidence changed")
+        applied = proof["apply"]
+    if not deleting:
+        # Before private deletion the original state and marker must still
+        # validate. Ownership alone cannot establish a verified generation.
+        _, _, _, saved = store.clean_history(product=True)
+        A.need(saved or not (applied or row.get("closed")), "missing verified cleanup generation")
+        check_apply_mirrors(applied, saved, live)
+        if proof["source"]:
+            A.need(source_head(saved) == proof["source"], "saved source changed during cleanup")
+
+    seen = {}
+    for label, out in store.output_generations(pending, live):
+        root = os.path.dirname(out)
+        check_apply_mirrors(applied, root)
+        if deleting and proof and label == "saved":
+            fd = A.directory(root)
+            try:
+                try:
+                    marker = A.read_at(fd, "attempt", 96, 0o600)
+                except FileNotFoundError:
+                    pass  # Any part of a generation may have been removed.
+                else:
+                    A.need(A.digest(marker) == proof["marker"], "cleanup attempt marker changed")
+                if proof["source"]:
+                    A.need(source_head(root) in (None, proof["source"]), "saved source changed during cleanup")
+            finally:
+                os.close(fd)
+        entries = seen[label] = []
+        series = patch_series(root, strict=True, fingerprints=entries)
+        if not entries:
+            continue
+        if proof:
+            A.need(set(entries) <= set(proof["mail"].get(label, [])),
+                   "new or changed patches in " + label + "; preserve the run")
+        else:
+            # A deleting intent without per-file proof can still establish a
+            # complete series from the private apply. Never infer a subset.
+            A.need(applied and type(applied.get("npatch")) is int and type(applied.get("base")) is str
+                   and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", applied["base"]),
+                   "missing private cleanup patch evidence; preserve the run")
+            check_series(series[0], applied["base"], applied)
+    if not deleting:
+        for label, expected in proof["mail"].items():
+            if label == "live" and (not live or pending["work"]["run"]["phase"] == "staged"):
+                continue
+            A.need(seen.get(label, []) == expected, "missing cleanup patches in " + label)
+    return applied
+
+
+def lifecycle_product(store, live, *, removing=True, product=None):
+    """Check the generation independently of any reachable clone commits."""
+    pending = store.clean_pending()
+    if pending and ("product" in pending or pending["phase"] == "deleting"):
+        return resumed_product(store, pending, live)
+    row, _, base, saved = store.clean_history()
+    A.need("lifecycle" in row and row.get("class") == "write", "not a lifecycle write run")
+    applied = A.applied_record(store)
+    closed = row.get("closed")
+    A.need(not (closed and applied), "conflicting manual close and private apply")
+    A.need(not applied or applied["status"] == "done", "unfinished apply; preserve the run")
+    check_apply_mirrors(applied, live, saved)
+
+    def collect(label, root):
+        # Record only the mail read by the checks below. Never learn a new
+        # baseline from an interrupted removal or from a second read of OUT.
+        fingerprints = product["mail"].setdefault(label, []) if product is not None else None
+        mail = patch_series(root, strict=True, fingerprints=fingerprints)
+        # Pending intents here predate the inventory. A manual close and
+        # matching mirrors say nothing about the bytes at cleanup start.
+        A.need(not (pending and closed and mail and mail[0]),
+               "missing private cleanup patch evidence for manual close in " + label + "; preserve the run")
+        return mail
+
+    if product is not None:
+        product.update(apply=apply_proof(applied), closed=bool(closed), mail={}, source=None)
+    series = collect("saved", saved) if saved else None
+    # Before an intent, even an interrupted save can hold unique patches.
+    # A discard resumed without the flag has no verified exclusion.
+    for label, out in store.output_generations(pending, live):
+        if label == "live" or (label == "saved" and saved):
+            continue
+        # This includes every aN.saved.K, even after another apply.
+        root = os.path.dirname(out)
+        check_apply_mirrors(applied, root)
+        if removing:
+            other = collect(label, root)
+            A.need(not other or not other[0] or other == series,
+                   "unverified patches remain in " + label + "; preserve the run")
+    current = None
+    if live and os.path.lexists(live + "/out"):
+        current = collect("live", live)
+    if not applied and not closed:
+        A.need(not any(p and p[0] for p in (series, current)),
+               "collected patches were never applied; use qargi review apply " +
+               (store.run if live else "--from-saved " + store.id))
+        return None
+    A.need(saved, "no verified generation for the apply or manual close; preserve the run")
+    if live and not (pending and pending["work"]["run"]["phase"] == "staged" and not current):
+        A.need(current == series, "live patches differ from the verified generation; preserve both")
+    if applied:
+        A.need(type(applied.get("schema", 1)) is int and applied.get("schema", 1) == 1,
+               "unsupported private apply record")
+        if any(k in applied for k in ("base", "series", "npatch")):
+            A.need(series and series[0] and type(applied.get("npatch")) is int,
+                   "missing verified patches or apply count; preserve the run")
+            check_series(series[0], base, applied)
+        else:
+            source = source_head(saved)
+            A.need(series is None and source, "missing verified source for private apply")
+            if product is not None:
+                product["source"] = source
+    return applied
+
+
+def cleanup_commits(clone, store, reasons=None):
+    """Count all work beyond trusted starting refs and all uncovered work."""
+    def counts(gd, wt, *_):
+        row, refs, base, saved = store.clean_history()
+        # Only origin tips also present in the lead's snapshot are exclusions.
+        # Moving a tracking ref in the clone cannot hide new work.
+        roots = set()
+        for line in refs.splitlines():
+            fields = line.split()
+            if len(fields) != 3:
+                continue
+            side, ref, oid = fields
+            if row.get("url"):
+                ref, oid = oid, ref
+                if side != b"remote":
+                    continue
+            elif side != b"local":
+                continue
+            if ref.startswith(b"refs/heads/") and re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid):
+                if "lifecycle" not in row and ref == b"refs/heads/" + os.fsencode(row.get("base", "")):
+                    # Resolve this root separately. A later fast-forward
+                    # must not sneak back in through a moved tracking ref.
+                    base = oid.decode("ascii")
+                else:
+                    roots.add(oid)
+        origin = inspection_git(gd, wt, ["for-each-ref", "--format=%(objectname)", "refs/remotes/origin"])
+        roots.intersection_update(origin.splitlines())
+        source = None
+        write = saved is not None and row.get("class") == "write"
+        legacy = "lifecycle" not in row
+        applied = None
+        if write and legacy:
+            applied = A.applied_record(store)
+            if applied:
+                original = legacy_apply(store.run, saved, row.get("base"), applied, patch_series(saved, strict=True))
+                base = original or base
+                source = collected_source(gd, saved, base, applied)
+                if not source:
+                    raise InspectionError("cannot reproduce the original legacy series")
+            elif row.get("closed"):
+                # refs.before is copied from the member even on a repeat
+                # save. Only the private verification snapshot can vouch
+                # for this exclusion, including for an empty collection.
+                if not base:
+                    raise InspectionError("missing verified manual close base")
+        if base:
+            roots.add(base.encode("ascii"))
+        exclusions = b"".join(b"^" + oid + b"\n" for oid in roots)
+
+        def count(extra=()):
+            raw = inspection_git(gd, wt, ["rev-list", "--count", "--branches", "HEAD", *extra, "--stdin"], exclusions)
+            if not raw.strip().isdigit():
+                raise InspectionError("invalid cleanup commit count")
+            return int(raw)
+
+        total = count()
+        if total and write:
+            if not legacy:
+                applied = A.applied_record(store)
+                if applied and applied["status"] == "done":
+                    source = collected_source(gd, saved, base, applied)
+            if not applied and row.get("closed"):
+                source = collected_source(gd, saved, base, None)
+        return total, count(["^" + source]) if source else total
+    try:
+        return inspect_clone(clone, counts, reasons)
+    except A.Refuse:
+        return inspection_unknown(reasons, "cleanup history could not be authenticated")
+
+
+def inspect_index(gd, clone):
+    """Expose hidden tracked edits in this private copy, including odd pathnames."""
+    def entries():
+        assume, skip, links = [], [], {}
+        for entry in inspection_git(gd, clone, ["ls-files", "-v", "--stage", "-z"]).split(b"\0"):
+            if not entry:
+                continue
+            header, _, name = entry.partition(b"\t")
+            tag, mode, oid, stage = header.split()
+            if len(tag) != 1 or not name:
+                raise InspectionError("invalid index entry")
+            if tag.islower():
+                assume.append(name)
+            if tag.upper() == b"S":
+                skip.append(name)
+            if mode == b"160000":
+                if stage != b"0":
+                    raise InspectionError("unmerged submodule")
+                links[name] = oid
+        return assume, skip, links
+
+    assume, skip, links = entries()
+    if not assume and not skip:
+        return links
+    index = os.path.join(gd, "index")
+    before = os.stat(index)
+    for option, names in (("--no-assume-unchanged", assume), ("--no-skip-worktree", skip)):
+        if names:
+            inspection_git(gd, clone, ["update-index", option, "-z", "--stdin"], b"\0".join(names) + b"\0")
+    # Retain racy timestamp detection for every other entry as well.
+    os.utime(index, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assume, skip, after = entries()
+    if assume or skip or after != links:
+        raise InspectionError("index flags can conceal tracked changes")
+    return links
+
+
+def worktree_changes(clone, reasons=None, *, cleanup=None):
     """None (it cannot be told), or (tracked, untracked): the paths of the clone with uncommitted changes to tracked files (staged or not, deleted
     included) and untracked files Git does not ignore. Only the private metadata
     copy and its minimal configuration reach Git; no member filter is defined."""
-    st = clone_git(clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"], reasons)
-    if st is None or st.returncode != 0:
+    def inspect(*args):
+        return inspect_worktree(*args, cleanup=cleanup)
+
+    changes = inspect_clone(clone, inspect, reasons)
+    if changes is None:
         return None
-    tracked, untracked = [], []
-    for ent in st.stdout.split(b"\0"):
-        if len(ent) > 3:
-            (untracked if ent[:2] == b"??" else tracked).append(ent[3:].decode("utf-8", "replace"))
-    return tracked, untracked
+    return tuple([path.decode("utf-8", "replace") for path in group] for group in changes)
+
+
+@contextlib.contextmanager
+def inspection_directory(parent, parts, budget):
+    """Open a Git-supplied relative path beneath an anchored directory."""
+    fd = os.dup(parent)
+    try:
+        for part in parts:
+            budget.tick()
+            if part in (b"", b".", b"..", b".git"):
+                raise InspectionError("invalid submodule path")
+            child = os.open(part, O_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def module_metadata(wt, root_git, depth, budget):
+    """Accept a plain .git or the relative gitfile produced by submodule update.
+
+    Never ask Git to discover the directory. Consume the exact ascent back
+    to the clone lexically, then open only below its anchored .git/modules.
+    """
+    st = os.stat(".git", dir_fd=wt, follow_symlinks=False)
+    if stat.S_ISDIR(st.st_mode):
+        fd = os.open(".git", O_DIR, dir_fd=wt)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+        return
+    if not stat.S_ISREG(st.st_mode) or st.st_size > min(4096, budget.remaining):
+        raise InspectionError("unsupported submodule gitfile")
+    fd = os.open(".git", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=wt)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise InspectionError("unsupported submodule gitfile")
+        data = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    budget.remaining -= len(data)
+    prefix = b"gitdir: " + b"../" * depth + b".git/"
+    if len(data) != st.st_size or not data.startswith(prefix + b"modules/") or data.count(b"\n") != 1 or not data.endswith(b"\n"):
+        raise InspectionError("unsupported submodule gitfile")
+    with inspection_directory(root_git, data[len(prefix):-1].split(b"/"), budget) as fd:
+        yield fd
+
+
+def case_sensitive_others(gd, clone):
+    """Keep literal untracked names visible under either set of ignore rules."""
+    def others(*options):
+        data = inspection_git(gd, clone, ["-c", "core.ignoreCase=false", "ls-files",
+                                          "--others", "-z", *options])
+        if not data:
+            return []
+        paths = data.split(b"\0")
+        if paths.pop() or any(not path or path.startswith(b"/") or b".." in path.split(b"/") for path in paths):
+            raise InspectionError("invalid untracked inventory")
+        return paths
+
+    # Preserve the ordinary case-sensitive view. For names it excludes,
+    # apply configured ignore rules without folding names against the index.
+    visible = others("--exclude-standard")
+    known = set(visible)
+    candidates = [path for path in others() if path not in known]
+    if candidates:
+        # One source/line/pattern/path record per input, even for no match
+        # (exit 1). A leading ! identifies a negation, e.g. !keep.log.
+        # Prefix paths so a leading colon cannot introduce pathspec magic.
+        query = b"".join(b"./" + path + b"\0" for path in candidates)
+        result = run_inspection_git(gd, clone, ["check-ignore", "--no-index", "--stdin", "-z",
+                                                "--verbose", "--non-matching"], query, accepted=(0, 1))
+        fields = result.stdout.split(b"\0")
+        if fields.pop() or len(fields) != 4 * len(candidates):
+            raise InspectionError("incomplete ignore inventory")
+        for i, path in enumerate(candidates):
+            source, line, pattern, name = fields[4 * i:4 * i + 4]
+            if name != b"./" + path:
+                raise InspectionError("unexpected path in ignore inventory")
+            if (source or line or pattern) and not (source and line.isdigit() and pattern):
+                raise InspectionError("invalid ignore record")
+            if not pattern or pattern.startswith(b"!"):
+                visible.append(path)
+            elif result.returncode:
+                raise InspectionError("inconsistent ignore result")
+    return visible
+
+
+def inspect_retained_modules(parent, gd, budget, depth=0):
+    """Inventory modules by descriptor, independent of checkout paths and names."""
+    try:
+        modules = os.open("modules", O_DIR, dir_fd=parent)
+    except FileNotFoundError:
+        return
+
+    def visit(fd, level):
+        if level > 64:
+            raise InspectionError("retained submodule depth limit exceeded")
+        with os.scandir(fd) as it:
+            for entry in it:
+                budget.tick()
+                child = os.open(entry.name, O_DIR, dir_fd=fd)
+                try:
+                    st = os.fstat(child)
+                    if (st.st_dev, st.st_ino) not in budget.inspected_modules:
+                        try:
+                            os.stat("HEAD", dir_fd=child, follow_symlinks=False)
+                        except FileNotFoundError:
+                            visit(child, level + 1)  # slash in a custom name
+                            continue
+                        with tempfile.TemporaryDirectory(dir=os.path.dirname(gd)) as private:
+                            inspection_copy(child, private, budget)
+                            head = inspection_git(private, private, ["rev-parse", "--verify", "HEAD^{commit}"]).strip()
+                            if head not in budget.empty_gitlinks:
+                                raise InspectionError("unmatched retained submodule history")
+                            inspect_module_branches(private, private)
+                            inspect_index(private, private)
+                            if inspection_git(private, private, ["diff-index", "--cached", "--name-only", "-z",
+                                                                 "--ignore-submodules=none", "HEAD", "--"]):
+                                raise InspectionError("staged changes in retained submodule")
+                    inspect_retained_modules(child, gd, budget, level + 1)
+                finally:
+                    os.close(child)
+    try:
+        visit(modules, depth)
+    finally:
+        os.close(modules)
+
+
+def inspect_module_branches(gd, wt):
+    # Only the gitlink authenticates history. Even origin refs here
+    # belong to the member's checkout.
+    if inspection_git(gd, wt, ["rev-list", "--count", "--branches", "--not", "HEAD"]).strip() != b"0":
+        raise InspectionError("uncovered submodule branch history")
+
+
+def prepared_links(gd, wt, base):
+    # A patch transfers a gitlink, never the corresponding object database.
+    # Bind the exact path at each level, descending only through proven commits.
+    if not base:
+        return {}
+    result = {}
+    for entry in inspection_git(gd, wt, ["ls-tree", "-rz", base]).split(b"\0"):
+        if entry:
+            header, name = entry.split(b"\t", 1)
+            mode, kind, oid = header.split()
+            if mode == b"160000" and kind == b"commit":
+                result[name] = oid
+    return result
+
+
+def inspect_worktree(gd, clone, cfd, root_git, budget, ignore_case, depth=0, *, cleanup=None, base=None):
+    links = inspect_index(gd, clone)
+    # Parent status ignores even staged gitlink changes. Compare the index
+    # alone to HEAD, including removed gitlinks, without visiting checkouts.
+    cached = inspection_git(gd, clone, ["diff-index", "--cached", "--name-only", "-z", "--no-renames",
+                                        "--ignore-submodules=none", "HEAD", "--"])
+    tracked = [path for path in cached.split(b"\0") if path]
+    untracked = []
+    covered = links
+    if links and cleanup is not None:
+        if not depth:
+            try:
+                _, _, base, _ = cleanup.clean_history()
+            except A.Refuse as exc:
+                raise InspectionError("cannot authenticate prepared gitlinks") from exc
+        covered = prepared_links(gd, clone, base)
+    for name, oid in links.items():
+        parts = name.split(b"/")
+        level = depth + len(parts)
+        if level > 64:
+            raise InspectionError("submodule directory depth limit exceeded")
+        with inspection_directory(cfd, parts, budget) as wt:
+            with os.scandir(wt) as it:
+                if next(it, None) is None:
+                    if covered.get(name) == oid:
+                        budget.empty_gitlinks.add(oid)
+                    continue  # retained repositories checked after all checkouts
+            sub = os.path.join(clone, os.fsdecode(name))
+            with module_metadata(wt, root_git, level, budget) as src, \
+                    tempfile.TemporaryDirectory(prefix="inspect.", dir=os.path.dirname(gd)) as private:
+                sub_ignore_case = inspection_copy(src, private, budget)
+                if inspection_git(private, sub, ["rev-parse", "--verify", "HEAD"]).strip() != oid:
+                    tracked.append(name)
+                elif covered.get(name) != oid:
+                    raise InspectionError("submodule history not covered by the prepared gitlink")
+                else:
+                    inspect_module_branches(private, sub)
+                st = os.fstat(src)
+                budget.inspected_modules.add((st.st_dev, st.st_ino))
+                changes, new = inspect_worktree(private, sub, wt, root_git, budget, sub_ignore_case, level,
+                                                 cleanup=cleanup, base=oid.decode("ascii"))
+                if stat.S_ISDIR(os.stat(".git", dir_fd=wt, follow_symlinks=False).st_mode):
+                    inspect_retained_modules(src, gd, budget, level)
+                tracked.extend(name + b"/" + path for path in changes)
+                untracked.extend(name + b"/" + path for path in new)
+    status = inspection_git(gd, clone, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"])
+    for ent in status.split(b"\0"):
+        if not ent:
+            continue
+        if len(ent) <= 3 or ent[2:3] != b" ":
+            raise InspectionError("invalid status entry")
+        if ent[:2] == b"??":
+            untracked.append(ent[3:])
+        else:
+            tracked.append(ent[3:])
+    if not depth:
+        inspect_retained_modules(root_git, gd, budget)
+    if ignore_case:
+        untracked.extend(case_sensitive_others(gd, clone))
+    return list(dict.fromkeys(tracked)), list(dict.fromkeys(untracked))
 
 
 def worktree_line(work, run):
@@ -2698,8 +3561,8 @@ def worktree_line(work, run):
                 "in a write member's clone, whose .git it could set to run a program as you)"
                 % (clone, work["tracked"], " and %d untracked file(s)" % work["untracked"] if work["untracked"] else ""))
     return ("WORKTREE=untracked: %s holds %d untracked file(s) no commit has and OUT holds no patches: new files never added are reported, not a "
-            "refusal (the refusal covers changes to tracked files), and they are lost with the clone when the run is cleaned (qargi local clean warns): "
-            "if they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
+            "refusal (the refusal covers changes to tracked files). Ordinary cleanup preserves the run while these files remain. "
+            "If they are the task's work, send the run back to commit and collect them" % (clone, work["untracked"]))
 
 
 # ---- what git in the clone would run (the clone's .git) --------------------------------------------------------------------------------
@@ -2848,14 +3711,8 @@ def gitdir_line(changed, run):
             "(as git(1) advises under SECURITY); qargi restores nothing" % (os.path.join(run, "clone", ".git"), "; ".join(changed)))
 
 
-BLOCKED_FIRST = re.compile(r"[#*_>`\s]*(?:(?i:status)[*_`]*\s*:[#*_>`\s]*)?BLOCKED(?![A-Za-z0-9])")
-
-
 def report_blocked(text):
-    """Does a report say BLOCKED on its first line that is not blank: BLOCKED, or Status: BLOCKED, after any Markdown marks (a heading #, a quote >,
-    emphasis * or _, code `), as **BLOCKED**, # BLOCKED, > BLOCKED or **Status:** BLOCKED? The word is the contract's, in capitals."""
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    return BLOCKED_FIRST.match(first) is not None
+    return reports.status(text) == "BLOCKED"
 
 
 def package(run, out, plan, report, text, outcome, code, started, seconds, previous):
@@ -2873,15 +3730,15 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
     elif report["state"] != "published":
         rec["why"] = "no report was published"
     else:
-        blocked = report_blocked(text.decode("utf-8"))                                            # the report as it was published
-        man = {"status": "BLOCKED" if blocked else "DONE", "blocked_reason": "the member's report begins with BLOCKED" if blocked else "",
-               "task": "read-only run %s %s: the report is the member's last message, packaged by the lead (qargi local run)" % (pk["role"], pk["slug"]),
-               "base": {"branch": pk["base"], "sha": pk["base_sha"]}, "branch": "", "scope": [],
-               "done": {"command": "", "exit_code": None, "output_tail": ""}, "gates": [], "commits": [], "touched_paths": [],
-               "artifacts": [{"path": REPORT, "kind": "report"}],
-               "run": {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
+        project = " --project " + plan["project"] if plan["project"] else ""
+        gate = {"name": "secret-scan", "command": "qargi secret-scan%s --range %s..HEAD" % (project, pk["base_sha"]),
+                "result": "pass", "exit_code": 0, "verdict_line": pk["secret_scan"]}
+        man = reports.manifest(text.decode("utf-8"), pk["base"], pk["base_sha"], pk["role"], pk["slug"], REPORT,
+                               "the report is the member's last message, packaged by the lead (qargi local run)")
+        man["gates"] = [gate]
+        man["run"] = {"id": os.path.basename(run), "role": pk["role"], "runtime": plan["runtime"], "class": plan["class"], "model": plan["model"],
                        "effort": pk["effort"], "effort_native": plan["effort_native"], "started": PE.now(started), "seconds": seconds, "exit": code,
-                       "outcome": outcome, "packaged_by": "qargi local run"}}
+                       "outcome": outcome, "packaged_by": "qargi local run"}
         ofd = sub_fd(run, "out")
         try:
             bad = publish(ofd, MANIFEST, (json.dumps(man, indent=2) + "\n").encode("utf-8"))
@@ -2890,6 +3747,7 @@ def package(run, out, plan, report, text, outcome, code, started, seconds, previ
         finally:
             os.close(ofd)
         if bad is None:
+            pk["report_scan"] = report_scan.publication(man, text.decode(), pk["secret_scan"])
             rec.update(state="written", manifest=os.path.join(out, MANIFEST), status=man["status"])
         else:
             rec["why"] = "it could not be written as %s: %s" % (os.path.join(out, MANIFEST), bad)
@@ -2908,6 +3766,226 @@ def manifest_lines(rec, out):
     elif rec["previous"] == "kept":
         lines.append("PREVIOUS_MANIFEST=kept as %s: this run wrote none, so the earlier one is not taken for this run's" % os.path.join(out, MANIFEST + PREVIOUS))
     return lines
+
+
+def sandbox_off(reason):
+    entry = RF.load()["codes"]["member-sandbox-off"]
+    fail("refused [member-sandbox-off] %s (%s)" % (entry["message"].format(verb="local run"), reason), entry["exit"])
+
+
+def launch_problem(plan):
+    """Why the files the run resolved are not the ones it would start now, or "": the program is no longer a regular file that is its own real path, or
+    a file of the launch record (the program, the pinned script) is not the one resolved (file_ident: device, inode, size, modification time)."""
+    exe = plan["exe"]
+    if not os.path.isfile(exe) or os.path.realpath(exe) != exe:
+        return "the resolved runtime program changed"
+    identities = dict((plan.get("launch") or {}).get("ident") or {})
+    if "exe_ident" in plan:
+        identities.setdefault(exe, plan["exe_ident"])
+    for path, ident in identities.items():
+        try:
+            same = os.path.realpath(path, strict=True) == path and file_ident(os.stat(path)) == ident
+        except OSError:
+            same = False
+        if not same:
+            return "the resolved runtime program changed: %s is not the file that was resolved (path, device, inode, size or modification time)" % path
+    return ""
+
+
+def check_launch_files(plan):
+    why = launch_problem(plan)
+    if why:
+        sandbox_off(why)
+
+
+def process_view(plan, row):
+    """Use only the resolved program, and the script the owner pinned with it: each is bound alone, read-only, when it lies in a place the
+    sandbox hides, never its directory (the executable option of view() would expose the entire directory). A launcher the ladder followed and
+    a PATH entry it passed over are never bound. The program must be native (lib/member-sandbox.json "native") and every file of the launch
+    record the one that was resolved (launch_problem)."""
+    # The process cannot follow an absolute link into the masked host home.
+    # Refuse even a mixed plan before the first copy, refresh or lane lock.
+    if (plan.get("home") or {}).get("links"):
+        sandbox_off("plain dispatch.home links cannot reach the masked home in the process sandbox. Use a supported private copy")
+    box = sandbox.view(row, "process", plan["sandbox"], env_pass=plan["env_pass"], home=plan["home"])
+    if box.qargi and plan.get("hidden_paths"):
+        # The private link is created inside the box. Never resolve its
+        # host namesake. The entry point locates lib/ relative to bin/.
+        lookup = sandbox.COMMAND_DIR + "/qargi"
+        prefix = next((p for p in plan["hidden_paths"]["prefixes"] if paths_doc.below(lookup, p)), None)
+        if prefix:
+            sandbox_off("%s hides the private qargi command %s under %s (dispatch.hidden_paths). "
+                        "Choose a runtime that exposes this path" % (plan["runtime"], lookup, prefix))
+        root = os.path.dirname(os.path.dirname(box.qargi))
+        for kind, path in (("executable", box.qargi), ("library", os.path.join(root, "lib"))):
+            prefix = P.hidden_prefix_of(plan, path)
+            if prefix:
+                sandbox_off("%s hides the installed qargi %s %s under %s (dispatch.hidden_paths). "
+                            "Reinstall qargi outside the hidden paths or choose another runtime"
+                            % (plan["runtime"], kind, path, prefix))
+    exe = plan["exe"]
+    files = (plan.get("launch") or {}).get("files") or [exe]
+    box.check_logins([exe, *files])
+    check_launch_files(plan)
+    try:
+        native = RX.is_native(exe, RX.native_magic())
+    except OSError:
+        native = False
+    if not native:
+        sandbox_off("cannot resolve a script or wrapper's exec chain safely. Put the real runtime binary first on PATH, or pin the program with "
+                    "qargi provider accept %s --surface local --executable PATH" % plan["runtime"])
+    hidden = sandbox.gate.hidden_areas(box)
+    for f in files:
+        if any(sandbox.gate.inside(f, d) for d in hidden):
+            roots = sandbox._roots(row["run"])
+            protected = box.no_bind + [row["tmpdir"], "/proc"]
+            for h in (roots["HOME"], roots["PASSWD_HOME"]):
+                protected.extend(os.path.join(h, p) for p in sandbox.POLICY["private"])
+            sandbox.check_binds([f], protected, box.home)
+            box.binds[f] = "ro"
+    box.check_tmps()
+    return box
+
+
+def reservation_view(plan, row):
+    """Validate the actual allocation even when there will be no outer mounts."""
+    if plan["sandbox"] is None:
+        return sandbox.view(row, "per_call")
+    return sandbox.view(row, "process", plan["sandbox"], env_pass=plan.get("env_pass", ()), home=plan.get("home"))
+
+
+def check_launch_tmp(plan, row):
+    """A lane or allocation wait can outlast the directory checked by build."""
+    try:
+        store = A.Store(row["run"])
+        path = launch_tmp(store, row["run"], expected_row=row, command=True)
+    except (Stop, A.Refuse, OSError, ValueError) as e:
+        sandbox_off("cannot verify prepared RUN and TMP ownership under the lifecycle lock: %s" % " ".join(str(e).split())[:300])
+    if path != plan["env"]["TMPDIR"] or path != row["tmpdir"]:
+        sandbox_off("prepared TMP changed before launch")
+
+
+def check_writer_launch(plan):
+    """Rebuild after any lane wait, then hand off to locks held through dispatch."""
+    row = plan.get("weak_row")
+    if row is None:
+        sandbox_off("missing accepted run registration")
+    try:
+        box = reservation_view(plan, row)
+        # Only these two roots are reserved for the unboxed writer.
+        box.binds = {box.run: "ro", box.tmp: "rw"}
+        box.hold_directories(plan["bind_locks"])
+        check_launch_tmp(plan, row)
+        if (row["class"] not in P.SANDBOX_EXCEPTION_CLASSES
+                or not P.sandbox_acceptance(plan["project"], plan["runtime"])):
+            sandbox_off("the sandbox exception is no longer authorized")
+        check_launch_files(plan)
+    except (A.Refuse, *sandbox.ERRORS):
+        sandbox_off("cannot validate member reservations at launch")
+
+
+def prepare_sandbox(plan, run):
+    """Probe before a refresh or an attempt. A refused bind never selects the weak path."""
+    row = A.Store(run).authority(active=True)
+    if "in_session_runtime" in row:
+        sandbox_off("run prepared for in-session dispatch")
+    if (row.get("run"), row.get("project"), row.get("class"), row.get("tmpdir")) != (
+            run, plan["project"], plan["class"], plan["env"]["TMPDIR"]):
+        sandbox_off("the run does not match the registry")
+    modes = plan["sandbox"]
+    try:
+        ok, why = (sandbox.probe("process", modes, require_policy=True) if modes is not None
+                   else (False, "no dispatch.sandbox"))
+        if ok:
+            process_view(plan, row)
+        else:
+            reservation_view(plan, row)
+    except OSError:
+        sandbox_off("cannot read member sandbox policy or reservations")
+    except sandbox.ERRORS as e:
+        sandbox_off(e)
+    if not ok:
+        accepted = P.sandbox_acceptance(plan["project"], plan["runtime"]) if row["class"] in P.SANDBOX_EXCEPTION_CLASSES else None
+        if not accepted:
+            sandbox_off(why)
+        plan["weak_row"] = row
+        print("SANDBOX=weak (accepted by %(by)s at %(at)s)" % accepted, flush=True)
+        return None
+    print("SANDBOX=strong", flush=True)
+    return row
+
+
+def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, final=None):
+    """Keep the actual bwrap child as the session leader for the lane, attempt and timeout.
+
+    Like member_sandbox._launch, pass the command only in the helper spec. The
+    helper checks containment and reports it before starting the runtime.
+    """
+    cwd, env, source = refresh or (plan["cwd"], plan["env"], None)
+    options = dict(stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True, close_fds=True)
+    row = plan["box_row"]
+    if row is None:
+        why = launch_problem(plan)
+        if why:
+            fail("%s; start the run again" % why, 1)
+        # Every member plan carries sandbox, including a runtime with no
+        # declaration (None). A standalone refresh has no member plan.
+        if not refresh or "sandbox" in plan:
+            check_writer_launch(plan)
+        return subprocess.Popen(argv, cwd=cwd, env=env, pass_fds=tuple(locks), **options), None
+    try:
+        box = process_view(plan, row)
+        if refresh:
+            # The refresh alone needs the locked sign-in. Give it just that file
+            # and its fresh scratch directory, with no access to member output.
+            box.binds = {p: mode for p, mode in box.binds.items() if mode == "ro" and
+                         p != row["run"] and not sandbox.gate.inside(p, row["run"])}
+            box.binds[os.path.dirname(cwd)] = "rw"
+            box.binds[source] = "rw"
+            box.env = env
+        elif final:
+            box.binds[os.path.dirname(final["path"])] = "rw"
+        box.hold_directories(plan["bind_locks"], refresh_source=source)
+        box.clone = cwd
+        expect = sandbox._expect(box)
+        spec = dict(expect=expect, cwd=cwd, env=box.env, argv=argv)
+        with ExitStack() as files:
+            def descriptor(data):
+                f = files.enter_context(os.fdopen(os.memfd_create("member"), "w+b"))
+                f.write(data.encode())
+                f.seek(0)
+                return f.fileno()
+
+            spec_fd = descriptor(json.dumps(spec))
+            data = [descriptor(value) for value in box.data.values()]
+            reader, writer = os.pipe()
+            files.callback(os.close, writer)
+            try:
+                args = sandbox.argv(box, writer, spec_fd, data, expect=expect, refresh_source=source)
+                check_launch_tmp(plan, row)
+                check_launch_files(plan)
+                proc = subprocess.Popen(args, env={"QARGI_MEMBER_RUN": row["run"]},
+                                        pass_fds=(*locks, writer, spec_fd, *data), **options)
+            except BaseException:
+                os.close(reader)
+                raise
+            return proc, reader
+    except sandbox.ERRORS as e:
+        sandbox_off(e)
+
+
+def runtime_exit(proc, reader):
+    if reader is None:
+        return proc.returncode
+    try:
+        os.set_blocking(reader, False)
+        report = os.read(reader, sandbox.gate.REPORT_MAX + 1)
+    except OSError:
+        sandbox_off("cannot read the containment report")
+    contained, why, done, problem = sandbox.gate.parse(report.decode("ascii", "replace").splitlines())
+    if proc.returncode or not contained or problem or len(report) > sandbox.gate.REPORT_MAX:
+        sandbox_off(why or problem or "no successful containment report")
+    return done["exit"]
 
 
 def run_it(plan, run, pending):
@@ -2932,11 +4010,21 @@ def check_signin_early(plan, sig):
 
 
 def run_owned(plan, run, pending, sig):
+    # The early sign-in check can itself launch a sandboxed refresh.
+    with ExitStack() as locks:
+        plan["bind_locks"] = locks
+        return run_with_bind_locks(plan, run, pending, sig)
+
+
+def run_with_bind_locks(plan, run, pending, sig):
+    plan["box_row"] = prepare_sandbox(plan, run)
     check_signin_early(plan, sig)
     home, pre = plan.get("home"), None
     if home and home.get("wait") is not None:            # --wait: the lane is taken, or refused as lane-busy, before the attempt is recorded and before anything is made
         pre = take_lock(home, plan["runtime"], sig)
     try:
+        if plan["box_row"] is None:
+            check_writer_launch(plan)
         return run_owned_lane(plan, run, pending, sig, pre)
     finally:
         if pre is not None:                              # run_started lets them go when it was reached (and then the list is empty)
@@ -2960,8 +4048,24 @@ def run_owned_lane(plan, run, pending, sig, pre):
         check_own(os.path.join(out, MANIFEST), "the manifest of an earlier run")
     for name in ("transcript", "transcript.err"):
         check_own(os.path.join(out, name), "the transcript")
+    if pk:                                              # no attempt or output replacement on scan failure, including --again
+        verdict = review_scan(run, plan["project"], pk["base_sha"])
+        if not report_scan.PASS.fullmatch(verdict):
+            print(verdict, file=sys.stderr)
+            return 1
+        pk["secret_scan"] = verdict
+        print("SECRET_SCAN=" + verdict, flush=True)
+        original = plan["prompt"]
+        plan["prompt"] = original + "SECRET_SCAN=" + verdict + "\n"
+        if plan["via"] == "arg":
+            if len(plan["prompt"].encode("utf-8")) > MAX_ARG:
+                fail("the prompt with the secret scan verdict is too long for an argument; use a runtime whose dispatch.prompt.via is stdin or file")
+            plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
-    store.begin(pending["pending"], pending["refs"].encode())
+    record = store.begin(pending["pending"], pending["refs"].encode(),
+                         report_scan_required=bool(pk) if plan["class"] == "read-only" else None)
+    if pk:
+        pk["attempt"] = record["current"]
     dispatch_state = {"spawned": False, "recorded": False, "interrupted": False}
     result = None
     try:
@@ -2980,9 +4084,344 @@ def run_owned_lane(plan, run, pending, sig, pre):
         if not dispatch_state["spawned"]:
             store.end("not-started")
         elif dispatch_state["recorded"]:
-            store.end("cancelled" if dispatch_state["interrupted"] else "ok" if result == 0 else "failed")
+            outcome = "cancelled" if dispatch_state["interrupted"] else "ok" if result == 0 else "failed"
+            store.end(outcome, (pk or {}).get("report_scan") if outcome == "ok" else None)
         # If Popen succeeded but member() did not commit, do not invent identity.
         # The foundation deliberately refuses recovery of that unknown window.
+
+
+CLIENT_VERSION_TIMEOUT = 20      # seconds the client may take to print its version; past it the version is recorded as unknown
+CLIENT_VERSION_MAX = 200         # characters of the version line kept in dispatch.json
+
+
+def skills_record(plan, run):
+    """What dispatch.json says of the managed member skills a run received (names and approval hashes, the sha256 of the delivered snapshot manifest and the
+    directory they went to; never a content), or None when none were delivered: a run without delivery has no skills key."""
+    if plan.get("skills") is None:
+        return None
+    facts = plan["skills"]["facts"]
+    return {"destination": os.path.join(run, facts["destination"]), "manifest_sha256": plan["prepared"]["skills"]["sha256"],
+            "skills": [{"name": p["name"], "approved": p["approved"]} for p in facts["packs"] if p["included"]]}
+
+
+def client_record(plan):
+    """What dispatch.json says of the runtime's client: {executable, sha256, version, argv} once the runtime's own command (plan["exe"], the resolution the
+    run starts) has been asked its version with dispatch.version_argv; for a command resolved by the ladder (plan["launch"]) also source (path, launcher
+    or answer), prefix (the pinned script and its flags), chain ([{path, sha256, discarded_arg_count}] of the plain launchers followed)
+    and notes, with or without a version_argv. None when there is neither. sha256 is that of the executable file (its real path), taken before the
+    client is started for the request (null when the file cannot be read). A failure of any kind records version null and the reason (reason): asking
+    is best effort, but a sandbox policy refusal stops dispatch. Run once, in the member's environment and directory, with no standard input and a
+    bound, with the launch record's prefix."""
+    va = plan.get("version_argv")
+    launch = plan.get("launch")
+    if not va and not launch:
+        return None
+    rec = {"executable": plan["exe"], "sha256": file_sha256(os.path.realpath(plan["exe"]))}
+    if launch:
+        rec.update(source=launch["source"], prefix=list(launch["prefix"]), chain=[dict(c) for c in launch["chain"]],
+                   passed=[list(p) for p in launch["passed"]], notes=list(launch["notes"]))
+    if not va:
+        return rec
+    argv = launch_argv(plan, list(va))
+    rec.update(argv=list(va), version=None)
+    # Policy failures must never become best-effort version diagnostics.
+    if plan.get("box_row"):
+        check_launch_tmp(plan, plan["box_row"])
+    else:
+        why = launch_problem(plan)
+        if why:
+            rec["reason"] = "could not start: %s" % why
+            return rec
+        check_writer_launch(plan)
+    try:
+        if plan.get("box_row"):
+            proc, reader = start_runtime(plan, argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                try:
+                    output, _ = proc.communicate(timeout=CLIENT_VERSION_TIMEOUT)
+                except BaseException:
+                    kill_group(proc)
+                    raise
+                code = runtime_exit(proc, reader)
+                line = next((s.strip() for s in output.decode("utf-8", "replace").splitlines() if s.strip()), "")
+            finally:
+                os.close(reader)
+        else:
+            code, line = PE.query_version(argv[0], argv[1:], CLIENT_VERSION_TIMEOUT, cwd=plan["cwd"], env=plan["env"])
+    except subprocess.TimeoutExpired:
+        rec["reason"] = "no version after %d seconds" % CLIENT_VERSION_TIMEOUT
+        return rec
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        rec["reason"] = "could not start: %s" % (getattr(e, "strerror", None) or e)
+        return rec
+    if code != 0:
+        rec["reason"] = "exited with status %d" % code
+        return rec
+    line = "".join(c for c in line if c.isprintable())[:CLIENT_VERSION_MAX]
+    if line:
+        rec["version"] = line
+    else:
+        rec["reason"] = "printed no version on its standard output"
+    return rec
+
+
+CATALOG_FEATURES = ("omit_skill_descriptions", "compress_skill_paths")   # the client features that change what the skills catalog shows
+
+
+def argv_overrides(argv):
+    """The configuration overrides an argv sets, in order: (key, value text) of each -c KEY=VALUE, -cKEY=VALUE, --config KEY=VALUE and --config=KEY=VALUE,
+    and (features.NAME, "true" or "false") of each --enable NAME and --disable NAME (the client's own short forms of -c features.NAME=true|false)."""
+    out, i, args = [], 0, [a for a in argv if isinstance(a, str)]
+    while i < len(args):
+        a, val = args[i], None
+        if a in ("-c", "--config", "--enable", "--disable"):
+            if i + 1 < len(args):
+                val = args[i + 1]
+                i += 1
+        elif a.startswith("--config=") or a.startswith("--enable=") or a.startswith("--disable="):
+            a, val = a.split("=", 1)
+        elif a.startswith("-c") and not a.startswith("--") and len(a) > 2:
+            a, val = "-c", a[2:]
+        i += 1
+        if val is None:
+            continue
+        if a in ("--enable", "--disable"):
+            out.append(("features." + val.strip(), "true" if a == "--enable" else "false"))
+        elif "=" in val:
+            k, v = val.split("=", 1)
+            out.append((k.strip(), v.strip()))
+    return out
+
+
+def catalog_settings(rc, argv=()):
+    """{feature: value} of dispatch.json's catalog_settings for CATALOG_FEATURES: what the run sets, never asked of the client. First the run configuration
+    qargi writes (rc, plan["run_config"]) under its features table, read back from the file's own bytes; then the overrides of the run's argv (argv_overrides:
+    -c features.NAME=VALUE, a -c features={...} table, --enable or --disable NAME), which the client applies over the file, the last one winning. A value is
+    recorded as it parses (an override's value as a TOML value). "unset" for a feature neither sets (and for a run with no file); "unparsed" when the file
+    does not parse, or an override names the feature with a key or a value that does not parse, and nothing later sets it. Two edges are "unparsed" too,
+    because it is not known what the client makes of them: a features table given as -c features={...} that leaves out a feature the file or an earlier
+    override set (the client may replace the table or merge into it), and a feature a profile sets (profiles.NAME.features in the file or in a -c key), or
+    a profile the run selects (-p, --profile, -c profile=NAME, a profile key of the file): no definition qargi ships uses profiles, and a profile's
+    settings are not read, so they never show as "unset". These last never give way to a later top-level setting, which a profile may override."""
+    import tomllib
+    out = {k: "unset" for k in CATALOG_FEATURES}
+    profiled = set()                                         # features a profile may set: recorded unparsed at the end, whatever else sets them
+    if rc and rc.get("data") is not None:
+        try:
+            doc = tomllib.loads(rc["data"].decode("utf-8")) if rc.get("format") == "toml" else json.loads(rc["data"])
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):                    # a file that does not parse (or a JSON one that is not an object): what it sets is not known
+            out = {k: "unparsed" for k in CATALOG_FEATURES}
+        else:
+            if isinstance(doc.get("features"), dict):
+                for k in CATALOG_FEATURES:
+                    if k in doc["features"]:
+                        out[k] = doc["features"][k]
+            profs = doc.get("profiles")
+            if "profile" in doc and profs:                  # a profile the file selects: what it sets is not read
+                profiled.update(CATALOG_FEATURES)
+            if isinstance(profs, dict):
+                profiled.update(k for k in CATALOG_FEATURES if any(isinstance(p, dict) and isinstance(p.get("features"), dict) and k in p["features"]
+                                                                    for p in profs.values()))
+    args = [a for a in argv if isinstance(a, str)]
+    if any(a in ("-p", "--profile") or a.startswith("--profile=") or (a.startswith("-p") and not a.startswith("--") and len(a) > 2) for a in args):
+        profiled.update(CATALOG_FEATURES)                    # a profile the argv selects
+    for key, text in argv_overrides(argv):
+        named = [k for k in CATALOG_FEATURES if k in key or k in text]
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9_.\- \"']+", key):
+                raise ValueError(key)
+            path = tomllib.loads("%s = 0" % key)         # the key as the client reads it: dotted, a part quoted or bare
+        except ValueError:
+            out.update((k, "unparsed") for k in named)
+            continue
+        if list(path) == ["profile"]:                    # -c profile=NAME: the profile's settings are not read
+            profiled.update(CATALOG_FEATURES)
+            continue
+        if list(path) == ["profiles"]:                   # -c profiles.NAME.features.F=V, or a whole profiles table naming a feature
+            profiled.update(named)
+            continue
+        if list(path) != ["features"]:                   # a key outside the features table
+            continue
+        try:
+            value = tomllib.loads("%s = %s" % (key, text))["features"]
+        except (ValueError, KeyError):
+            value = None
+        sub = path["features"]
+        if isinstance(sub, dict):                        # features.NAME = VALUE
+            name = next(iter(sub))
+            if name in CATALOG_FEATURES and not isinstance(sub[name], dict):
+                out[name] = value[name] if isinstance(value, dict) and name in value else "unparsed"
+        elif isinstance(value, dict):                    # features = {NAME = VALUE, ...}: what it names shows; what it leaves out and was set before is not known
+            for k in CATALOG_FEATURES:                   # (the client may replace the table or merge into it), and what was never set stays unset either way
+                out[k] = value[k] if k in value else (out[k] if out[k] == "unset" else "unparsed")
+        else:
+            out.update((k, "unparsed") for k in named)
+    out.update((k, "unparsed") for k in profiled)
+    return out
+
+
+def file_sha256(path):
+    """The sha256 of the regular file at path (a link is not followed), or None when it is not one: the file as the run left it."""
+    import hashlib
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
+TRANSCRIPT_DRAIN_S = 5    # seconds the copy of the member's output goes on once the member's group has ended, for what a process outside the group still writes
+
+
+class TranscriptCopy:
+    """The member's standard output, copied by the runner into OUT/transcript and hashed as it is written: the member writes into a pipe, never into
+    the file, so the sha256 dispatch.json records (transcript_sha256) is of the bytes the runner wrote, and a member that rewrites OUT/transcript while
+    it runs (a write-class sandbox may write OUT) leaves a file that differs from it, which qargi local verify names. A thread reads the pipe, so the
+    member never blocks on it; it ends at the end of the stream, or, once finish is called (the member's group has ended), when the pipe has been quiet
+    for a moment or after TRANSCRIPT_DRAIN_S seconds, whichever is first (a process that left the group may hold the pipe open). A write to the file that
+    fails is recorded (error) and what follows is read and dropped: the hash covers the bytes the file was given."""
+
+    def __init__(self, fd):
+        import hashlib
+        import threading
+        self.out = os.dup(fd)                            # the copy's own descriptor: the file may be closed by the caller before the copy ends
+        self.h = hashlib.sha256()
+        self.error = None
+        self.r = None
+        self.thread = None
+        self.stop = threading.Event()
+        self.deadline = None
+        self.threading = threading
+
+    def pipe(self):
+        """The write end of a new pipe, for the member's standard output (the caller closes it once the member has it)."""
+        self.r, w = os.pipe()
+        return w
+
+    def start(self):
+        self.thread = self.threading.Thread(target=self._run, name="transcript", daemon=True)
+        self.thread.start()
+
+    def _put(self, chunk):
+        view = memoryview(chunk)
+        while view and self.error is None:
+            try:
+                n = os.write(self.out, view)
+            except InterruptedError:
+                continue
+            except OSError as e:
+                self.error = "the transcript could not be written: %s" % (e.strerror or e)
+                return
+            self.h.update(view[:n])
+            view = view[n:]
+
+    def _run(self):
+        import select
+        try:
+            p = select.poll()
+            p.register(self.r, select.POLLIN | select.POLLHUP | select.POLLERR)
+            while True:
+                stopping = self.stop.is_set()
+                if stopping and time.monotonic() >= self.deadline:
+                    return
+                if not p.poll(100 if stopping else 250):
+                    if stopping:                         # the member's group has ended and nothing more is waiting
+                        return
+                    continue
+                chunk = os.read(self.r, 1 << 16)
+                if not chunk:
+                    return
+                self._put(chunk)
+        except BaseException as e:                       # noqa: BLE001  (the copy records why it ended; the run goes on)
+            if self.error is None:
+                self.error = "the transcript copy stopped: %s" % (getattr(e, "strerror", None) or e or type(e).__name__)
+
+    def finish(self):
+        """End the copy (after the member's group has ended) and close its descriptors. Returns the sha256 of what was written, or None when the copy did
+        not end within its bound (error says so; its descriptors are then left to the process's end)."""
+        if self.thread is not None:
+            self.deadline = time.monotonic() + TRANSCRIPT_DRAIN_S
+            self.stop.set()
+            self.thread.join(TRANSCRIPT_DRAIN_S + 5)
+            if self.thread.is_alive():
+                self.error = self.error or "the transcript copy did not end within %d seconds" % (TRANSCRIPT_DRAIN_S + 5)
+                return None
+        for fd in (self.r, self.out):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        self.r = self.out = None
+        return self.h.hexdigest()
+
+
+def hash_check(run):
+    """(status, messages) of the hashes dispatch.json binds the run's transcript and report with (transcript_sha256, report_sha256), recomputed from
+    RUN/out/transcript and RUN/out/report.md: status 1 with a message naming each file that no longer matches (changed after the run, or gone; the
+    transcript's hash is of the member's output as the runner wrote it, so a transcript changed while the member ran is named too), else 0.
+    A run with no dispatch.json is not one of qargi local run (0, nothing said); one whose record holds neither hash (made before they were recorded, or one
+    that did not run to its end) gets a note, and is not failed for that alone."""
+    path = os.path.join(run, "dispatch.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return 0, []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return 0, []
+        data = os.read(fd, 8 << 20)
+    finally:
+        os.close(fd)
+    try:
+        rec = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return 0, []
+    if not isinstance(rec, dict):
+        return 0, []
+    keys = [(k, f) for k, f in (("transcript_sha256", "transcript"), ("report_sha256", REPORT)) if k in rec]
+    if not keys:
+        return 0, ["note: dispatch.json records no transcript or report hash (a run made before they were recorded, or one that did not run to its end): "
+                   "the transcript and the report are not checked against the run"]
+    bad = []
+    for key, name in keys:
+        want, have = rec[key], file_sha256(os.path.join(run, "out", name))
+        if not isinstance(want, str) or not re.fullmatch(r"[0-9a-f]{64}", want):
+            bad.append("%s: dispatch.json holds no valid %s" % (os.path.join(run, "out", name), key))
+        elif have is None:
+            bad.append("%s is missing or is not a plain file, but the run recorded it (%s %s): it changed after the run" % (os.path.join(run, "out", name), key, want))
+        elif have != want:
+            bad.append("%s changed after the run%s: its sha256 is %s, the run recorded %s (%s in dispatch.json)"
+                       % (os.path.join(run, "out", name), " (or while the member ran: the runner hashed the member's output as it wrote it)" if key == "transcript_sha256" else "",
+                          have, want, key))
+    return (1 if bad else 0), bad
+
+
+def review_scan(run, project, base):
+    """The range verdict for a member whose card forbids even temporary writes. Use the prepared base, never a value from the prompt."""
+    if not base:
+        return "secret-scan fail: no prepared base commit, nothing was scanned"
+    try:
+        result = secret_scan.scan(os.path.join(run, "clone"), project=project, range=base + "..HEAD")
+        if result.status == "usage":
+            return "secret-scan fail: " + result.line()
+        return result.line()
+    except Exception as e:
+        # Preserve a failed check even if the scanner itself breaks. Exception text can contain unredacted input.
+        return "secret-scan fail: the scan could not finish (%s)" % type(e).__name__
 
 
 def run_started(plan, run, store, dispatch_state, sig, pre=None):
@@ -2991,13 +4430,14 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     fin, pk = plan["final"], plan["package"]
     write_prompt(run, plan["prompt_file"], plan["prompt"])
     clear_stale_finals(run)
-    argv = [plan["exe"]] + plan["argv"][1:]
+    argv = launch_argv(plan, plan["argv"][1:])
     home = plan["home"]
     if home:
         home["recorded"] = True                          # the attempt is begun: a wait for the lock of a refresh that is needed only now has no bound (lock_one)
     head = {"runtime": plan["runtime"], "class": plan["class"], "argv": plan["argv"], "command_from": plan["exe_from"], "cwd": plan["cwd"],
-            "command": plan["exe"] if plan["exe_from"] == "on PATH" else None,
-            "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"]}
+            "command": plan["exe"] if plan.get("launch") else None,
+            "model": plan["model"], "effort_native": plan["effort_native"], "prompt_via": plan["via"], "timeout_s": plan["timeout_s"],
+            "catalog_settings": catalog_settings(plan["run_config"], plan["argv"])}      # what the run's configuration sets of the client features that change what the skills catalog shows
     started = time.time()
     # the start record: an earlier run's outcome never stays, and a runner killed with SIGKILL leaves "running" with its process and the member's, and
     # the links the run home will hold (qargi local list and verify name the ones left)
@@ -3006,6 +4446,14 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     # of the runner's process, as the lane record names it (lib/lane.py token), so that qargi local list can tell a runner that lives from a pid that was reused.
     waited0 = home.get("lock_wait_s", 0.0) if home else 0.0
     begun = dict(head, started=PE.now(started), outcome="running", runner=os.getpid(), runner_start=LN.token(os.getpid()) or "", member=None, lock_wait_s=round(waited0, 2))
+    if pk:
+        begun["secret_scan"] = pk["secret_scan"]
+        begun["report_attempt"] = pk["attempt"]
+    if plan.get("member_skills"):
+        begun["member_skills"] = plan["member_skills"]
+    checkout = (plan.get("prepared") or {}).get("checkout_skills")
+    if checkout:                                         # beside skills: the names the clone commits under .agents/skills at the base (prepare's CHECKOUT_SKILLS=), which a client loads on its own
+        begun["checkout_skills"] = list(checkout)
 
     def own_seconds():
         """The seconds of the run itself: since the runner began, less what it waited for a lock after that (a wait before the record, --wait, is not in them)."""
@@ -3027,8 +4475,10 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
     made, home_left, staged, locks = [], [], False, pre if pre is not None else []   # pre: the lane was taken before the attempt began (--wait)
     git0 = git_state(os.path.join(run, "clone")) if plan["git_watch"] else None   # before the member starts: what git in the clone would run
-    proc = code = error = outcome = left = drifted = None
+    proc = code = error = outcome = left = drifted = reader = None
     timed_out, stop_code = False, 2
+    opened = False                                       # the transcript of this run was made (an earlier run's file is not this run's)
+    copy = None                                          # the member's output, written into the transcript and hashed by the runner (TranscriptCopy)
     unexpected = None
     previous = prev_manifest = False
     try:
@@ -3046,6 +4496,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             if plan.get('skills') is not None:
                 MS.current(store, plan['prepared'], plan['prepared']['request']['project'], plan['runtime'])
                 MS.deliver(store, plan['prepared'])
+                begun["skills"] = skills_record(plan, run)
+            client = client_record(plan)
+            if client is not None:
+                begun["client"] = client
+            if "skills" in begun or client is not None:
+                write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
             sig.check()
             if plan["run_config"]:
                 put_run_config(run, plan["run_config"], home)
@@ -3053,6 +4509,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             try:
                 with os.fdopen(open_own(os.path.join(out, "transcript"), "the transcript"), "wb") as so, \
                         os.fdopen(open_own(os.path.join(out, "transcript.err"), "the error transcript"), "wb") as se:
+                    opened = True
+                    copy = TranscriptCopy(so.fileno())
                     if fin:                              # the last moment before the member starts: nothing of an earlier run is left as this run's
                         ofd = sub_fd(run, "out")
                         try:
@@ -3069,11 +4527,15 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                     if launch_tmp(store, run) != plan["env"]["TMPDIR"]:   # the last moment, after any wait for the lane and the delivery: TMP is still the directory prepare made (a real launch needs its record), or the run is refused
                         fail("the TMP of %s is not the one this launch was made for; nothing is given to a runtime" % run)
                     try:
-                        proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=so, stderr=se, shell=False, start_new_session=True, close_fds=True,
-                                                pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
+                        pw = copy.pipe()                 # the member writes into a pipe the runner copies into the transcript, never into the file itself
+                        try:
+                            proc, reader = start_runtime(plan, argv, stdin=sin, stdout=pw, stderr=se, locks=locks, final=fin)
+                        finally:
+                            os.close(pw)
                     except OSError as e:
                         outcome, error = "transport", "could not start %s: %s" % (plan["argv"][0], e.strerror or e)
                     if proc is not None:
+                        copy.start()
                         dispatch_state["spawned"] = True
                         for lp in (home.get("locked") or ()) if home else ():     # the lane record names the member too
                             LN.set_member(os.path.dirname(lp), proc.pid)
@@ -3084,7 +4546,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                         try:
                             sig.armed = True             # from here a signal stops the member where the lead waits for it
                             sig.check()
-                            code = proc.wait(timeout=plan["timeout_s"])
+                            proc.wait(timeout=plan["timeout_s"])
+                            code = runtime_exit(proc, reader)
                             sig.armed = False
                             if group_left(proc.pid):
                                 left = kill_group(proc)
@@ -3132,6 +4595,15 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             code = proc.returncode
     finally:
         sig.armed = False
+        if reader is not None:
+            os.close(reader)
+        transcript_sha = None
+        if copy is not None:                             # after the member's group was stopped: what is left in the pipe is written, then the copy ends
+            try:
+                transcript_sha = copy.finish()
+            except BaseException as e:
+                copy.error = copy.error or "the transcript copy failed: %s" % (e or type(e).__name__)
+                unexpected = unexpected or e
         if plan.get('skills') is not None:
             try:
                 MS.clear(store, plan['skills']['facts']['delivery_root'], dispatch_state)
@@ -3207,6 +4679,17 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             rec["home"]["private"] = private_record(home)
     if plan["usage"] and proc is not None:
         rec["usage"] = read_usage(rec["transcript"], plan["usage"])
+    # what binds the run's record to its transcript and report: qargi local verify recomputes both, so a file changed after the run is named. The
+    # transcript's is of the stream as the runner wrote it (TranscriptCopy), so a member that rewrote OUT/transcript while it ran is named too.
+    th = transcript_sha if opened else None
+    if th:
+        rec["transcript_sha256"] = th
+    if copy is not None and copy.error:
+        rec["transcript_error"] = copy.error
+    forged = bool(th) and file_sha256(rec["transcript"]) != th
+    rh = file_sha256(os.path.join(out, REPORT))
+    if rh:
+        rec["report_sha256"] = rh
     rc = plan["run_config"]
     if rc:                                                 # names only, never the file
         rec["run_config"] = {"file": rc["path"] if rc["data"] is not None else None, "role": rc["role"], "tools": rc["tools"]}
@@ -3253,6 +4736,12 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     for n in (home["residue"] if home else []):
         print("HOME_RESIDUE=%s (the runtime replaced the link with a file of its own; qargi did not write it to your file: compare it with yours and "
               "reconcile it yourself)" % os.path.join(home["path"], n))
+    if copy is not None and copy.error:
+        print("qargi: note: %s; transcript_sha256 covers what was written" % copy.error if th else "qargi: note: %s; no transcript_sha256 is recorded" % copy.error,
+              file=sys.stderr)
+    if forged:
+        print("qargi: note: %s is not what the runner wrote from the member's output (transcript_sha256 in %s): it was changed while the member ran, "
+              "and qargi local verify fails on it" % (rec["transcript"], dispatch), file=sys.stderr)
     for n in home_left:
         print("qargi: note: " + n, file=sys.stderr)
     if left:
@@ -3315,11 +4804,16 @@ def main(argv):
         if not o["dry"]:
             earlier_start(run, o["again"])
         plan = build(run, o["project"], o["runtime"], o["class"], o["task"], o["model"], o["effort"], o["timeout"], keep, dry=o["dry"])
+        if plan.get("member_skills"):
+            print("MEMBER_SKILLS=" + plan["member_skills"])
         if plan["home"]:
             plan["home"]["wait"] = o["wait"]             # --wait SECONDS: how long a run waits for the lane (None: no bound)
         for n in plan["notes"]:
             if not o["dry"]:
                 print("qargi: note: " + n, file=sys.stderr)
+        if not o["dry"]:
+            for line in launcher_lines(plan):
+                print(line, flush=True)
         if o["dry"]:
             dry(plan, run)
             return 0

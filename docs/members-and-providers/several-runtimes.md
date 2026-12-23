@@ -26,7 +26,9 @@ reads: members on codex can read the real ~/.codex (sessions, history, sign-in) 
 the owner's approval words must contain: "reads are not confined"
 ```
 
-Approve with your own words, which must carry that phrase: `qargi provider enable PROJECT --runtime codex --plan TOKEN --approved "yes, I know reads are not confined"`. Without the phrase it refuses with `runtime-reads-unacknowledged` and the token stays good, so you can say it again. A runtime whose definition confines reads asks for no phrase. `qargi provider runtimes PROJECT` now prints `extra codex` under the primary.
+The warning describes the runtime alone. A strong [member sandbox](member-sandbox.md) also hides the personal runtime home. Check the run's isolation level before dispatch.
+
+Approval records your acknowledgement of read exposure. The secret scan and sign-in path checks can flag evidence of disclosure, but cannot prevent it. Use your own words with that phrase, as in `qargi provider enable PROJECT --runtime codex --plan TOKEN --approved "yes, I know reads are not confined"`. Without the phrase it refuses with `runtime-reads-unacknowledged` and the token stays good, so you can say it again. A runtime whose definition confines reads asks for no phrase. `qargi provider runtimes PROJECT` now prints `extra codex` under the primary.
 
 ## 2. Choose it by profile
 
@@ -42,17 +44,17 @@ RUNTIME_OVERRIDE=profile build names no runtime (claude-code), resolved in codex
 MEMBER_SKILLS=none (not delivered to an extra runtime)
 ```
 
-`RUNTIME_OVERRIDE` is printed when `--runtime` differs from the runtime the profile names (for a profile that names none, from the project's own); `--runtime` equal to the profile's runtime, or the project's own for a profile that names none, prints no such line. `RUNTIME=` is printed for every run of a project with extras, its own runtime's too. Managed member skills are delivered to the project's own runtime only, so a run on an extra one freezes none. A profile whose own `model` the runtime does not offer is refused (`runtime-profile-model`); give the profile a tier.
+`RUNTIME_OVERRIDE` is printed when `--runtime` differs from the runtime the profile names (for a profile that names none, from the project's own); `--runtime` equal to the profile's runtime, or the project's own for a profile that names none, prints no such line. `RUNTIME=` is printed for every run of a project with extras, its own runtime's too. Managed member skills are delivered to the project's own runtime only, so a run on an extra one freezes none, even with a verified `skills` claim. The client can still discover skills committed in the clone. A profile whose own `model` the runtime does not offer is refused (`runtime-profile-model`); give the profile a tier.
 
 ## 4. Run, take in, review
 
 Start the run as the run's runtime says: `qargi provider notes spawn --run RUN` prints it (`qargi local run RUN` for a command runtime). Runs that share the members' sign-in overlap, each with a private copy of it, so a build and a review on `codex` run together; a run that would outlive the access token in the copy is refused before it starts (`runtime-signin-expiring`: sign in again with `CODEX_HOME=~/.codex-members codex login`). A run starts on the runtime it was prepared for.
 
-A review on `codex` is a **reading review**: its sandbox refuses every write, so the member cannot run tests, a build or `git apply`, and always runs read-only. Put the diff or the patch series on disk before the run, where the member can read it (never under `/dev`), name the files in the task block, run the tests and gates yourself and put their output beside the diff. The report can cite that output and verify none of it.
+A review on `codex` is a **reading review**: its sandbox refuses every write, so the member cannot run a build, `git apply` or tests that write files. Put the diff or the patch series on disk before the run, at a path visible inside the review sandbox, name the files in the task block, run the tests and gates yourself and put their output beside the diff. The member can cite that output. For the secret scan, `qargi local run` scans the clone before launch and records the verdict in `RUN/dispatch.json`. The reviewer quotes the whole `SECRET_SCAN=` line from the recorded lines of the prompt once under `# Checked`. `qargi review check` requires a matching pass.
 
 Take both runs in as for any run: `qargi local verify RUN`, `qargi review check RUN/out`, `qargi review apply RUN` for a build, `qargi local close RUN` and `qargi local clean RUN`. `qargi local list` shows a `RUNTIME` column and a tail `model=gpt-6.1-terra (requested at prepare, not confirmed)`, and `review check` prints `runtime=codex model=gpt-6.1-terra (requested at prepare, not confirmed)` first. `(requested at prepare, override verified)` appears when the runtime's per-dispatch model override is verified. It is never "confirmed": no runtime reports which model answered, so a verified override is still a request.
 
-The recommended practice: a review on `codex` is advisory and is never the sole review behind a merge. It ran nothing, its sandbox does not confine reads, and the model behind its verdict is unconfirmed, so a second review on the project's own runtime, or yours, stands behind the merge. No verb checks it; you decide whether to keep it.
+The recommended practice: a review on `codex` is advisory and is never the sole review behind a merge. It relies on the lead's test results, the runtime alone permits broad reads, and the model behind its verdict is unconfirmed, so a second review on the project's own runtime, or yours, stands behind the merge. No verb checks it; you decide whether to keep it.
 
 ## 5. Stop using it
 
@@ -85,4 +87,4 @@ A runtime's definition may declare **options**: opt-in changes to the file every
 
 ## Upgrading
 
-A project that has no extra runtime and no profile `runtime` sees no new word, key or line, and no open run goes stale. The shipped `codex` definition changed (it says what its sandbox does not confine, and its barrier note names the reads): an open `codex` run prepared before the upgrade, in a project whose own runtime is `codex`, is refused at `qargi local run`; prepare it again.
+A project that has no extra runtime and no profile `runtime` sees no new word or line in what the verbs print, and no open run goes stale. (The registry line of each run names its runtime in every project, for the [review history](../reference/history.md).) The shipped `codex` definition changed (it says what its sandbox does not confine, and its barrier note names the reads): an open `codex` run prepared before the upgrade, in a project whose own runtime is `codex`, is refused at `qargi local run`; prepare it again.

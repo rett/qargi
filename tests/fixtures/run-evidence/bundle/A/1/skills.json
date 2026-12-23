@@ -1,0 +1,57 @@
+{
+  "dirs": [
+    "qprobe-2acjfizh4xj6pz5zdazupqr6",
+    "qprobe-2acjfizh4xj6pz5zdazupqr6/ref"
+  ],
+  "facts": {
+    "composition": "f562267f2b6d890a7c0cb8c0e57ddbc0365082e28a7e3dd02068b3b7d91712d2",
+    "delivery_root": "home/.client/skills",
+    "destination": "home/.client/skills",
+    "exclusions": [],
+    "links": [],
+    "packs": [
+      {
+        "approved": "2687f86ed6784b8a",
+        "compatibility": null,
+        "dirs": [
+          "ref"
+        ],
+        "files": [
+          {
+            "mode": "0644",
+            "path": "qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+            "sha256": "1b6bc6f83b6805da8ef9e31a5c3711a8d947eee1eb75c7ca275105151c4ad077",
+            "size": 303
+          },
+          {
+            "mode": "0644",
+            "path": "qprobe-2acjfizh4xj6pz5zdazupqr6/ref/part.txt",
+            "sha256": "556d99c458d9503a9b565e3003c5ca150244d8096138eb047eeecc41e43708a0",
+            "size": 34
+          }
+        ],
+        "included": true,
+        "name": "qprobe-2acjfizh4xj6pz5zdazupqr6"
+      }
+    ],
+    "project": "qargi-test-project",
+    "role": "review",
+    "runtime": "fixture-cmd",
+    "skipped": []
+  },
+  "files": [
+    {
+      "mode": "0644",
+      "path": "qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+      "sha256": "1b6bc6f83b6805da8ef9e31a5c3711a8d947eee1eb75c7ca275105151c4ad077",
+      "size": 303
+    },
+    {
+      "mode": "0644",
+      "path": "qprobe-2acjfizh4xj6pz5zdazupqr6/ref/part.txt",
+      "sha256": "556d99c458d9503a9b565e3003c5ca150244d8096138eb047eeecc41e43708a0",
+      "size": 34
+    }
+  ],
+  "schema": 1
+}

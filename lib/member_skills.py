@@ -148,23 +148,10 @@ def descriptions(files):
             for p, (data, mode) in sorted(files.items())]
 
 
-def selection(project, role, runtime, comp=None):
-    """Read only. Full file identity is compared to the copy that passed review.
-
-    Compatibility uses the same declaration/evaluation rules as C.usable, on
-    bounded nofollow metadata. Tool packs stay with existing MCP policy.
-    """
-    conf = paths.conf()
-    comp = comp or P.compose(runtime, 'local', project)
-    dest = destination(comp)
+def linked(conf, project, role):
+    """The skill packs linked to the role (every scope that reaches it, less its packs_off), bounded before any pack is read."""
     entries = M.effective(conf, project, role)
     need(len(entries) <= MAX_ENTRIES, "too many links")
-    links_path = os.path.join(conf, 'packs', 'links.json')
-    links = M._load(links_path, 'pack links')['links'] if os.path.exists(links_path) else []
-    relevant = [x for x in links if M.reaches(x, project, role)]
-    answers = P.project_answers(project, conf)
-    off = ((answers.get('roles') or {}).get(role) or {}).get('packs_off', [])
-    packs, bodies, dirs, skipped = [], {}, [], []
     skills = []
     for entry in entries:
         kind, sep, name = entry.partition(':')
@@ -173,23 +160,57 @@ def selection(project, role, runtime, comp=None):
             continue
         skills.append(name)
     need(len(skills) <= MAX_SKILLS, 'too many skills')
-    budget = [0, 0]
+    return skills
+
+
+def pack_record(conf, name):
+    """(the bytes of the pack's record, the record, its compatible_providers): a bounded nofollow read; a malformed record or declaration refuses."""
     import attempts as A
+    fd = A.directory(os.path.join(conf, 'packs', 'skills', name), private_leaf=False)
+    try:
+        metadata = A.read_at(fd, '.pack.json', MAX_FILE)
+    finally:
+        os.close(fd)
+    try:
+        rec = json.loads(metadata)
+    except (ValueError, UnicodeError) as e:
+        raise Invalid('member skills: malformed pack record') from e
+    need(isinstance(rec, dict), 'malformed pack record')
+    declared = rec.get('compatible_providers')
+    need(packs_compat.problem(declared) is None, "invalid compatibility: " + name)
+    return metadata, rec, declared
+
+
+def compatible(declared, project, runtime):
+    """(ok, why): the one compatibility test of a member's selection. The declaration is matched against RUNTIME, the runtime the run is on,
+    never the project's own runtime: a run on another runtime than the project's own would otherwise get the packs written for that one
+    and lose its own. There is no fallback to the project's answers."""
+    need(isinstance(runtime, str) and packs_compat.NAME_RE.fullmatch(runtime), 'the run names no runtime to match packs against')
+    return packs_compat.evaluate(declared, None, project, ['local'], runtime=runtime)
+
+
+def selection(project, role, runtime, comp=None):
+    """Read only. Full file identity is compared to the copy that passed review.
+
+    Compatibility uses the same declaration/evaluation rules as C.usable, on
+    bounded nofollow metadata, matched against the run's runtime (compatible()).
+    Tool packs stay with existing MCP policy.
+    """
+    conf = paths.conf()
+    comp = comp or P.compose(runtime, 'local', project)
+    dest = destination(comp)
+    skills = linked(conf, project, role)
+    links_path = os.path.join(conf, 'packs', 'links.json')
+    links = M._load(links_path, 'pack links')['links'] if os.path.exists(links_path) else []
+    relevant = [x for x in links if M.reaches(x, project, role)]
+    answers = P.project_answers(project, conf)
+    off = ((answers.get('roles') or {}).get(role) or {}).get('packs_off', [])
+    packs, bodies, dirs, skipped = [], {}, [], []
+    budget = [0, 0]
     for name in skills:
         root = os.path.join(conf, 'packs', 'skills', name)
-        fd = A.directory(root, private_leaf=False)
-        try:
-            metadata = A.read_at(fd, '.pack.json', MAX_FILE)
-        finally:
-            os.close(fd)
-        try:
-            rec = json.loads(metadata)
-        except (ValueError, UnicodeError) as e:
-            raise Invalid('member skills: malformed pack record') from e
-        need(isinstance(rec, dict), 'malformed pack record')
-        declared = rec.get('compatible_providers')
-        need(packs_compat.problem(declared) is None, "invalid compatibility: " + name)
-        ok, reason = packs_compat.evaluate(declared, answers, project, ['local'])
+        metadata, rec, declared = pack_record(conf, name)
+        ok, reason = compatible(declared, project, runtime)
         if not ok:
             skipped.append(dict(name=name, reason=reason.strip()))
             packs.append(dict(name=name, approved=None, files=[], dirs=[], included=False, compatibility=declared))
@@ -200,6 +221,11 @@ def selection(project, role, runtime, comp=None):
         need(budget[0] <= MAX_ENTRIES, 'too many entries')
         files, subdirs = collect(root, budget, name + '/')
         need('.pack.json' in files and 'SKILL.md' in files, "missing record or SKILL.md: " + name)
+        # the one rule of import, seal, check and the render (packs_check.nested_skill_md): a client would list a SKILL.md below the top
+        # folder as a skill no qargi list names, so the snapshot refuses and delivers nothing
+        nested = C.nested_skill_md(files)
+        need(not nested, "[skill-md-nested] skill pack %s holds a SKILL.md below its top folder: %s; nothing is delivered"
+             % (name, ", ".join(C.nested_skill_text(nested).split(','))))
         need(files['.pack.json'][0] == metadata, 'compatibility metadata changed: ' + name)
         packs.append(dict(name=name, approved=approval, files=descriptions(files), dirs=subdirs, included=True, compatibility=declared))
         for p, value in files.items():
@@ -275,12 +301,40 @@ def qualify(root, facts):
             raise Invalid('member skills: invalid canonical skill name/front matter') from e
 
 
-def freeze(store, request):
+def delivery(project, runtime):
+    """Whether to snapshot, and the notice when the opted-in runtime lacks verified support."""
+    if not enabled(project) or P.is_extra(runtime, project):
+        return False, None
+    if P.effective(runtime, 'local', 'skills') not in ('yes', 'partial'):
+        return False, 'none (%s: skills claim unverified)' % runtime
+    return True, None
+
+
+def delivered(project, runtime):
+    return delivery(project, runtime)[0]
+
+
+def chosen(facts):
+    """[[name, approval hash]] of the packs a selection includes, in its order: what the approval plan, the frozen snapshot, the task block's SKILLS:
+    line (the names) and dispatch.json say of a run."""
+    return [[p['name'], p['approved']] for p in facts['packs'] if p['included']]
+
+
+def digest(facts):
+    """The digest of a selection over its included names and their approval hashes: prepare hands it to the lifecycle init, whose freeze compares it."""
+    return sha(encode(chosen(facts)))
+
+
+def freeze(store, request, expected=None):
     """Init owns store.path exclusively and removes that tree on any failure. A run on an extra runtime of the project (models.extra_runtimes.local)
-    is given no managed skills: they are delivered to the project's own runtime only."""
-    if not enabled(request['project']) or P.is_extra(request['runtime'], request['project']):
+    is given no managed skills: they are delivered to the project's own runtime only. EXPECTED is the digest of the selection prepare made and
+    wrote the task block's SKILLS: line from (None when it selected none): freeze makes its own selection and refuses one that differs, so the
+    line, the snapshot and the run record never name two selections."""
+    if not delivered(request['project'], request['runtime']):
+        need(expected is None, 'prepare selected managed skills and the lifecycle selects none (the opt-in or the runtime changed between the two reads); re-prepare')
         return None
     facts, files, dirs = selection(request['project'], request['role'], request['runtime'])
+    need(expected == digest(facts), 'the selection changed between prepare and the freeze (a link, an exclusion, a compatibility or an approval); re-prepare')
     root = store.path + '/skills'
     os.mkdir(root, 0o700)
     put_tree(root, files, dirs)
@@ -340,15 +394,15 @@ def manifest(store, ref, full=False):
 
 def current(store, prepared, project, runtime):
     ref = prepared.get('skills')
-    on = enabled(project) and not P.is_extra(runtime, project)    # none are delivered to an extra runtime, so a run prepared for one froze none
-    need(on == (ref is not None), 'opt-in changed; re-prepare')
+    on, notice = delivery(project, runtime)
+    need(on == (ref is not None), 'opt-in changed or skills verification changed; re-prepare')
     if ref is None:
-        return None
+        return None, notice
     doc = manifest(store, ref, full=True)
     qualify(store.path + '/skills', doc['facts'])
     fresh, _, _ = selection(project, prepared['request']['role'], runtime)
     need(fresh == doc['facts'], 'selection/content/approval/runtime drift; re-prepare')
-    return doc
+    return doc, None
 
 
 DELIVERY_RECORD = 'skills-delivery.json'
@@ -735,13 +789,292 @@ def gate(project, choice):
     return result
 
 
+def effective(project, role, runtime):
+    """What `qargi skill effective PROJECT ROLE --runtime RUNTIME` prints: (the names a run of the role on RUNTIME selects, [(name, why)] of the
+    linked skills it skips, a note on the runtime). The same steps as selection(): the links, the role's packs_off, each record's declaration
+    and compatible() against RUNTIME. Approval, review and bodies are not read here: prepare checks them (qargi skill check reports them)."""
+    conf = paths.conf()
+    need(P.project_answers(project, conf) is not None, 'no stored answers for project %s' % project)
+    need(isinstance(runtime, str) and packs_compat.NAME_RE.fullmatch(runtime), 'unknown runtime')
+    disp = P.definition(runtime, 'local').get('dispatch') or {}     # an unknown runtime is refused here
+    need(P.resolve_runtime(runtime, 'local') == runtime, '%s is not a runtime name (a family name stands for no one run)' % runtime)
+    names, skipped = [], []
+    for name in linked(conf, project, role):
+        ok, why = compatible(pack_record(conf, name)[2], project, runtime)
+        if ok:
+            names.append(name)
+        else:
+            skipped.append((name, why.strip()))
+    try:
+        own, extra = P.local_runtimes_of(project, conf)
+    except P.ProviderError:
+        own, extra = None, []
+    place = ('the own runtime of %s' % project if runtime == own else 'an extra runtime of %s' % project if runtime in extra
+             else 'not a runtime of %s: no member runs on it until qargi provider enable %s --runtime %s' % (project, project, runtime))
+    if not enabled(project):
+        state = 'off for %s' % project
+    elif runtime != own and runtime not in extra:
+        state = 'none (no run)'
+    elif runtime in extra:
+        state = 'none delivered on an extra runtime (the own runtime only)'
+    elif disp.get('mode') != 'command' or 'skills_dir' not in (disp.get('home') or {}):
+        state = 'none: %s has no member skills directory (a command runtime with dispatch.home.skills_dir)' % runtime
+    else:
+        _, notice = delivery(project, runtime)
+        state = notice or 'delivered to its runs'
+    return names, skipped, 'selection for runtime %s (%s); member skills: %s' % (runtime, place, state)
+
+
+CHECKOUT_DIR = '.agents/skills'      # a client (Codex) loads the skills a checkout commits here on its own
+CHECKOUT_MAX_NAME = 255
+GIT_TIMEOUT = 60
+
+
+def _listed(name):
+    """A checkout's skill name as it is listed: control characters, commas and slashes as '?', so that one line holds the list and no name can
+    read as the note of an unlisted checkout (_unlisted_note, which holds a slash); None for one that is empty or too long."""
+    name = re.sub(r'[\x00-\x1f\x7f,/]', '?', name.strip())
+    return name if name and len(name.encode('utf-8')) <= CHECKOUT_MAX_NAME else None
+
+
+def _unlisted_note(why):
+    """The entry the checkout list holds for a checkout whose skills could not all be listed (WHY): it names CHECKOUT_DIR, so it has a slash, which
+    no listed name has (_listed), and it is bounded and on one line like a name."""
+    note = re.sub(r'[\x00-\x1f\x7f,]', '?', '%s: not all listed (%s)' % (CHECKOUT_DIR, why))
+    return note.encode('utf-8')[:CHECKOUT_MAX_NAME].decode('utf-8', 'ignore')
+
+
+# a line of front matter at the left margin that _front_names reads whole: a plain key or one in simple quotes (no escape), a colon, the value
+_KEY_LINE = re.compile(r'''(?:([A-Za-z0-9_][A-Za-z0-9_. -]*)|"([^"\\]*)"|'([^']*)')[ \t]*:(?:[ \t]+(.*))?''')
+_BREAKS = re.compile('[\x85  ]')   # the line breaks of YAML 1.1 that are not a line feed: this reader does not split on them
+_NAME_AFTER = re.compile(r'''(?:^|[\s"'&!?{,])n(?:ame["']?[ \t]*:|\\)''')   # a key name (or an escaped one) in a line after a closing --- with spaces
+_INDICATORS = tuple('-?:,[]{}#&*!|>\'"%@`')       # a first character that makes a value other than a plain scalar
+
+
+def _plain_name(value):
+    """The text of the name: VALUE (one line, stripped) when it is a plain scalar or one in simple quotes (no escape, no doubled quote), a comment
+    after it dropped; '' for none (a YAML null); None for any other form: a tag, an anchor, an alias, a block or a flow value, an escape, a quoted
+    value that does not close on the line, a plain one that a colon would make a mapping."""
+    m = re.fullmatch(r'''(?:"([^"\\]*)"|'([^']*)')(?:[ \t]+#.*)?''', value)
+    if m:
+        return m.group(1) if m.group(1) is not None else m.group(2)
+    value = re.sub(r'(?:^|[ \t]+)#.*$', '', value)
+    if value[:1] in _INDICATORS or re.search(r':(?:[ \t]|$)', value):
+        return None
+    return value
+
+
+def _front_names(data):
+    """(the name: values of the front matter of a SKILL.md, whether that front matter is in the plain subset this reader reads whole).
+    The plain subset: an opening line --- (blank lines and a byte-order mark before it dropped), then up to a closing line that is --- (with
+    spaces after it or not), each line at the left margin is a comment, a list item under a key other than name, or a key: value line whose
+    key is plain (spaces inside it allowed) or in simple quotes, with no escape, and whose value
+    does not start with an anchor (&), an alias (*) or a tag (!); a line more indented continues the value of the key above it (a description
+    over several lines, a nested mapping), except under name:, whose value is one line, plain or in simple quotes (_plain_name). Anything else
+    is outside it: an escape, an anchor, an alias, a tag on a key or a value, a complex (?) or a merge (<<) key, a flow or an indented
+    mapping, a block, folded or multi-line name, a tab, an opening line with more than ---, a line holding U+0085, U+2028 or U+2029 (line breaks
+    of YAML 1.1), anything but a key or a list item at the margin; after a closing --- with spaces a line that holds a key name, in any form,
+    since a client that closes only on an exact --- would read it. A full YAML
+    reader could take a name from such front matter that this one does not, so the caller counts the
+    checkout's list incomplete, which refuses a selection beside it: the reader fails closed instead of reading more YAML. The other way round
+    is safe: a plain front matter may give a name a YAML reader would not (a line at the margin inside a quoted value over several lines, say),
+    which only refuses more. More than one name is kept (each could be the one a client takes); ([], True) for a body without front matter."""
+    text = data.decode('utf-8', 'replace')
+    text = text[1:] if text.startswith('﻿') else text
+    lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    while lines and not lines[0].strip():                   # a client may skip blank lines before the opening: reading on only adds names
+        lines.pop(0)
+    if not lines or not lines[0].strip().startswith('---'):
+        return [], True
+    if lines[0].strip() != '---':                           # ----, --- {name: ...}: a client may take either for an opening
+        return [], False
+    names, key = [], None                                   # key: that of the last line at the margin, None before the first
+    for i, ln in enumerate(lines[1:], 1):
+        if ln == '---':
+            break
+        if re.fullmatch(r'---[ \t]+', ln):                  # closes, as a client reads it; a client that does not close here reads on
+            for later in lines[i + 1:]:
+                if later == '---':
+                    break
+                if _NAME_AFTER.search(later):
+                    return names, False
+            break
+        if _BREAKS.search(ln):                              # a line break to a YAML 1.1 reader, which this reader does not split on
+            return names, False
+        if not ln.strip():
+            continue
+        if ln[0] == ' ':                                    # more indented: the value of the key above goes on
+            if key is None or key == 'name':
+                return names, False
+            continue
+        if ln[0] == '#':
+            continue
+        if (ln == '-' or ln.startswith('- ')) and key not in (None, 'name'):   # a list at the margin: the value of the key above
+            continue
+        m = _KEY_LINE.fullmatch(ln)
+        if not m:
+            return names, False
+        key = next(g for g in m.groups()[:3] if g is not None).strip()
+        value = (m.group(4) or '').strip()
+        if value[:1] in ('&', '*', '!'):
+            return names, False
+        if key == 'name':
+            name = _plain_name(value)
+            if name is None:
+                return names, False
+            if name:
+                names.append(name)
+    return names, True
+
+
+def checkout_skills(clone, base_sha):
+    """(the skill names the checkout CLONE commits under .agents/skills at BASE_SHA, sorted; why they could not all be listed, or None).
+    Listed: each entry there that is not a plain file (a directory, a link or a submodule) by its name; the directory of a SKILL.md deeper down by
+    its name (a client may list a nested skill); and the name: of the front matter of every SKILL.md there, at any depth (the name a client shows).
+    Not all listed (the reason names the path) when .agents, .agents/skills or anything under it is a symbolic link or a submodule (what it
+    brings is not in the commit), when the tree holds more than MAX_ENTRIES entries, when a SKILL.md is larger than MAX_FILE or the bodies
+    together than MAX_TOTAL, or when the front matter of a SKILL.md is outside the plain subset _front_names reads whole (an escape, an anchor,
+    an alias, a tag, a complex or merge key, a folded or multi-line name...): a selection beside it is refused (prepared). Read only: git reads
+    the objects of the commit, never the work tree."""
+    need(isinstance(base_sha, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', base_sha), 'invalid base commit')
+
+    def git(args, data=None):
+        p = subprocess.run(['git', '-C', clone, *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=GIT_TIMEOUT, env=dict(os.environ, GIT_OPTIONAL_LOCKS='0'))
+        need(p.returncode == 0, 'could not read %s of the checkout at the base' % CHECKOUT_DIR)
+        return p.stdout
+
+    def entries(data):
+        """(mode, kind, object, size or None, path) of each row of ls-tree -z, with or without -l."""
+        out = []
+        for row in data.split(b'\0'):
+            if row:
+                meta, _, path = row.partition(b'\t')
+                cols = meta.decode().split()
+                size = int(cols[3]) if len(cols) > 3 and cols[3].isdigit() else None
+                out.append((cols[0], cols[1], cols[2], size, path.decode('utf-8', 'replace')))
+        return out
+
+    def opaque(mode, kind):
+        return 'a symbolic link' if mode == '120000' else 'a submodule' if kind == 'commit' else None
+
+    tree, walked = base_sha, []
+    for part in CHECKOUT_DIR.split('/'):                    # one level at a time: each step names the one entry it reads
+        walked.append(part)
+        found = [e for e in entries(git(['ls-tree', '-z', tree, '--', part])) if e[4] == part]
+        if not found:
+            return [], None
+        mode, kind, tree, _, _ = found[0]
+        if opaque(mode, kind):
+            return [], '%s is %s' % ('/'.join(walked), opaque(mode, kind))
+        if kind != 'tree':
+            return [], None
+    rows = entries(git(['ls-tree', '-z', tree]))
+    need(len(rows) <= MAX_ENTRIES, 'too many entries in %s of the checkout' % CHECKOUT_DIR)
+    names, why = set(), None
+    for mode, kind, obj, _, path in rows:
+        if mode in ('100644', '100755'):
+            continue                                        # a plain file there is no skill
+        name = _listed(path)
+        if name:
+            names.add(name)
+    deep = entries(git(['ls-tree', '-r', '-l', '-z', tree]))
+    if len(deep) > MAX_ENTRIES:
+        return sorted(names), '%s holds more than %d entries' % (CHECKOUT_DIR, MAX_ENTRIES)
+    bodies, total, first_path = [], 0, {}                   # first_path: the path a body's reason names (the first that holds it)
+    for mode, kind, obj, size, path in deep:
+        where = '%s/%s' % (CHECKOUT_DIR, path)
+        if opaque(mode, kind):
+            why = why or '%s is %s' % (where, opaque(mode, kind))
+            continue
+        parts = path.split('/')
+        if parts[-1] != 'SKILL.md' or kind != 'blob':
+            continue
+        if len(parts) > 2:                                  # a nested skill directory, by its name
+            name = _listed(parts[-2])
+            if name:
+                names.add(name)
+        if size is None or size > MAX_FILE or total + size > MAX_TOTAL:
+            why = why or '%s is larger than can be read' % where
+            continue
+        total += size
+        bodies.append(obj)
+        first_path.setdefault(obj, where)
+    bodies = sorted(set(bodies))
+    if bodies:
+        # one batch: a body is never read past MAX_FILE (the sizes above), all of them never past MAX_TOTAL
+        out = git(['cat-file', '--batch'], ''.join(o + '\n' for o in bodies).encode())
+        at = 0
+        for obj in bodies:
+            head_end = out.index(b'\n', at)
+            size = int(out[at:head_end].split()[2])
+            body = out[head_end + 1:head_end + 1 + size]
+            at = head_end + 1 + size + 1
+            found, plain = _front_names(body)
+            for value in found:
+                name = _listed(value)
+                if name:
+                    names.add(name)
+            if not plain:
+                why = why or '%s has front matter outside the plain subset' % first_path[obj]
+    return sorted(names), why
+
+
+def _same(name):
+    """A skill name as names are compared for a collision: in one Unicode form and one case (a client or a model may not tell the two apart)."""
+    import unicodedata
+    return unicodedata.normalize('NFKC', name).casefold()
+
+
+def prepared(request, clone, base_sha):
+    """What prepare binds of a run's skills, before the task block is written and the lifecycle initialized: {selected: None for a run that is given
+    none (no command request, the opt-in off, an extra runtime), else {names, digest} of the one selection the SKILLS: line is written from and the
+    freeze compares; checkout: the names the clone commits under .agents/skills at the base (checkout_skills), and, when they could not all be
+    listed, a note that says so and why (_unlisted_note); unlisted: that reason, or None; collisions: the selected names the checkout also commits,
+    compared in one case and Unicode form}. A selection that cannot be read, or a non-empty selection beside a checkout whose skills could not all
+    be listed (a link or a submodule under .agents/skills, for example), refuses (Invalid)."""
+    selected = notice = None
+    if request is not None:
+        import prepared_request
+        prepared_request.validate(request)
+        on, notice = delivery(request['project'], request['runtime'])
+        if on:
+            facts, _, _ = selection(request['project'], request['role'], request['runtime'])
+            selected = dict(names=[n for n, _ in chosen(facts)], digest=digest(facts))
+    checkout, unlisted = checkout_skills(clone, base_sha)
+    need(not (unlisted and selected and selected['names']),
+         'the skills a client loads from %s of the checkout beside the managed ones cannot all be listed (%s at the base), so a same-named one '
+         'could not be refused' % (CHECKOUT_DIR, unlisted))
+    seen = {_same(n) for n in checkout}
+    collisions = sorted(n for n in selected['names'] if _same(n) in seen) if selected else []
+    record = checkout
+    if unlisted or len(record) > MAX_ENTRIES:
+        # the record says the list is not complete; it stays within the bound of the lifecycle record (attempts.checkout_names)
+        record = sorted(record[:MAX_ENTRIES - 1] + [_unlisted_note(unlisted or 'more than %d names' % (MAX_ENTRIES - 1))])
+    result = dict(selected=selected, checkout=record, unlisted=unlisted, collisions=collisions)
+    if notice:
+        result['member_skills'] = notice
+    return result
+
+
 def main(argv):
     import attempts as A
     try:
-        need(len(argv) == 3 and argv[0] == 'plan' and argv[2] in ('enable', 'disable', 'status'), 'usage: plan PROJECT enable|disable|status')
+        if len(argv) == 3 and argv[0] == 'prepare':
+            data = sys.stdin.buffer.read(MAX_MANIFEST + 1)
+            need(len(data) <= MAX_MANIFEST, 'oversized request')
+            print(encode(prepared(A.decode(data), argv[1], argv[2])).decode(), end='')
+            return 0
+        if len(argv) == 4 and argv[0] == 'effective':
+            names, skipped, note = effective(*argv[1:])
+            print(note, file=sys.stderr)
+            print(''.join(n + '\n' for n in names) + ''.join('skipped skill %s: %s\n' % s for s in skipped), end='')
+            return 0
+        need(len(argv) == 3 and argv[0] == 'plan' and argv[2] in ('enable', 'disable', 'status'),
+             'usage: plan PROJECT enable|disable|status | effective PROJECT ROLE RUNTIME | prepare CLONE BASE_SHA < REQUEST')
         print(encode(gate(argv[1], {'enable': True, 'disable': False, 'status': None}[argv[2]])).decode(), end='')
         return 0
-    except (Invalid, A.Refuse, M.McpError, P.ProviderError, OSError, ValueError) as e:
+    except (Invalid, A.Refuse, M.McpError, P.ProviderError, OSError, ValueError, subprocess.TimeoutExpired) as e:
         print('qargi: ' + str(e)[:1000], file=sys.stderr)
         return 2
 

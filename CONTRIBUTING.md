@@ -14,8 +14,23 @@
   `qargi release verify <version>`, `qargi release push <version>` (the branch and a pull request, so CI
   runs on what will be released) and `qargi release finish <version>`. Fixes to a released version
   use `qargi release start <version> --hotfix` (planned and approved the same way).
+- At each qargi release cut, get the owner's go-ahead to rerun the
+  [Codex member skill qualification](docs/members-and-providers/codex.md#headless-skill-qualification).
+  Run the offline probe first. Confirm the executable and its version before
+  running all three arms, which can use up to seven member sessions. Check the
+  bundle with `python3 lib/run_evidence.py check BUNDLE_DIR`. Record a new
+  qualification only when the arms and bundle check pass. Keep `record.json`
+  outside the repository because it contains home paths. This checklist is
+  manual and the release commands do not enforce it.
+
+  ```sh
+  QARGI_LIVE=1 bash tests/live/codex_qualify.sh --step-zero
+  QARGI_LIVE=1 bash tests/live/codex_qualify.sh --arm all
+  ```
+
 - Pushing the tag publishes the GitHub release: `.github/workflows/release.yml` takes the version's section of `CHANGELOG.md` as the notes and attaches the
-  source archive of the tag and its checksum. Only a tag on `master`'s history counts, and an existing release is left alone. A tag pushed before the
+  source archive of the tag and its checksum. Only an annotated tag on `master`'s history counts, signed by the owner once the owner
+  has a key ([Before the first key](docs/flow/owner-keys.md#before-the-first-key)), and an existing release is left alone. A tag pushed before the
   workflow existed is published by running the workflow by hand with that tag.
 - Tags are the bare version number, for example `0.1.0`.
 
@@ -46,11 +61,15 @@ that takes more than 1.5 times its budget is reported; a budget is re-recorded f
 
 - `bash tests/run.sh`: every step, as many at a time as there are CPUs (`-j N`; `-j 1` is the serial run).
 - `bash tests/run.sh --tier fast`: the fast tier, every area, about a minute.
-- `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression.
+- `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression. A selection of no step (a pattern that
+  matches none, a shard of 0 steps) fails: `FAILED: no step selected`, exit 1 (`--plan` only prints and is exempt).
 - `bash tests/run.sh --shard 2/5 --durations tests/durations.txt`: the second of five parts, balanced by recorded durations (CI).
-- `bash tests/run.sh --tier fast --changed-from origin/develop`: the fast tier plus steps covering files changed since develop.
+- `bash tests/run.sh --tier fast --changed-from origin/develop`: the fast tier plus steps covering files changed since develop (exit 2 when
+  its `git diff` fails, instead of an empty selection).
 - `bash tests/run.sh --shard 2/5 --plan`: print the plan of the five parts and the steps of the second, run nothing.
 - `bash tests/run.sh --shuffle SEED --repeat 3`: random order and repeats, to find a test that fails now and then.
+
+The gate of [`qargi gate`](docs/flow/gate.md) (check-record/1) has a conformance suite of its own in `tests/conformance/check-record`, which is not the provider-adapter checks of `tests/conformance.sh`. `bash tests/test_check_record_conformance.sh qargi GROUP` runs one group of its fixtures (a group letter, a comma list or `all`; `CR_JOBS` sets how many fixtures run at once) against this checkout's `bin/qargi gate`, and `suite.txt` has one full-tier step for each group. The step `bash tests/test_check_record_conformance.sh second all` runs a second implementation, named in `GATE_SECOND_IMPL` by an absolute path, and prints a skip and passes while that is unset (see [Running a second implementation](docs/flow/gate.md#running-a-second-implementation)). The groups need `bwrap` and user namespaces: a sandbox fixture that is skipped on a host where bwrap passes its probe fails the step, and `make doctor` says what the host can do. The unit tests of the gate are `tests/test_check_record.py` (the library and the verdict), `tests/test_gate_sandbox.py` (profiles and the sandbox), `tests/test_gate_refs.py` (the record refs), `tests/test_check_record_verifier.py` (the independent verifier) and `tests/test_gate.sh` (the verbs). The test private keys under `tests/conformance/check-record/keys` are for tests only and protect nothing.
 
 Tiers: `fast` is a quick run that has every area in it (about a minute); `full` steps run only in the whole run. `-j N` sets how many
 steps run at once (default: the CPUs); the verdict is the same at every `-j`, and `-j 1` is the serial run. A step marked `serial` runs
@@ -72,9 +91,10 @@ step names, or that two steps name, or selects a part `PARTS` does not declare, 
 
 CI (`.github/workflows/test.yml`) runs the fast tier and the covered steps on a pull request into a branch other than master (the
 label `full-suite` on the pull request runs the whole suite), and the whole suite in five shards on a push to develop, on a pull
-request into master and on a manual run; there is no scheduled run. The time limit of a job is computed from the budgets, as the
-comment in the workflow shows, and `tests/test_ci.py` fails when the limit falls below that, so budgets that grow past it show in
-the same pull request.
+request into master and on a manual run; there is no scheduled run. Every job that runs tests takes its tools from
+`.github/actions/tools`, which also installs bubblewrap and allows unprivileged user namespaces, so the sandbox tests run in all of
+them. The time limit of a job is computed from the budgets, as the comment in the workflow shows, and `tests/test_ci.py` fails when
+the limit falls below that, so budgets that grow past it show in the same pull request.
 
 A push to develop does not always run the whole suite. A feature finish push whose merge commit carries an accepted proof line runs only the
 fast tier; a push whose tree a passed whole-suite run already tested carries that verdict (and runs the fast tier); and the pull request
@@ -95,6 +115,8 @@ Each step runs in a session of its own with a fresh `HOME`, no standard input an
 exceeds its timeout or leaves a process running. A step prints one block when it ends, so the output is in completion order and
 never interleaved; the end of the output has the failed steps, the slowest ten and `total: Ns (passed|FAILED)`, and
 `--enforce-budgets` makes a step over budget fail. The linter step runs shellcheck through `xargs`, all CPUs at once.
+
+The runner compiles `lib/`, and the modules of python it uses, once per run into a cache of its own (`tests/bytecode.py`; a few seconds), and the `python3` of the tests reads it: without it every `python3` a test starts compiles the modules it imports again, since tests write no bytecode into the checkout. The cache is outside the checkout, read-only and checked by hash, so an edited source is compiled and never run from an old file; a module python warns about when it compiles (`SyntaxWarning`) is not cached, so the steps see the warning as a test by hand does; a step during which the cache changed fails (`BYTECODE CACHE CHANGED`), and the steps after it run without it. A test started by hand has no cache and is only slower. `copy_tool` lets the copy use the cache; a test that copies the tool in another way calls `link_bytecode DIR` (`hermetic.link_bytecode(DIR)` in python) to gain as much. A child started with `sys.executable` does not read the cache, nor do `lib/prepared_request.py` and `lib/local_run.py` themselves (what they start does): `agent for` recognises them by their command line, which has to stay as it is without the runner.
 
 A test is safe to run next to other tests and next to another whole suite: it sources `tests/hermetic.sh` (a python test imports `hermetic`), which gives it a fresh HOME, TMPDIR, config and state, a fixed locale, time zone and umask, and git without the host's configuration, and it works only under `mktemp` directories, starts nothing it does not stop by pid (`spawn_bg`, `kill_bg`), waits for a condition with a deadline and not with a bare `sleep`, and binds port 0. `tests/test_hermetic.sh` runs `tests/hermetic_lint.py` over the tests and fails on a file that breaks one of its rules; a justified case carries `hermetic: allow RULE (reason)` on its line. The rules are `source` (the file sources `hermetic.sh` or imports `hermetic`), `tmp` (no literal `/tmp`, `/dev/shm` or `/run` path), `pgrep` (no `pkill`, `killall` or `pgrep -f`), `sleep` (no fixed wait outside a loop; the body of a here-document and the inner lines of a quoted string of several lines are text, so a `do` there opens no loop, and a `do` with no `done` counts for a hundred lines at most), `rm` (no `rm -r` of a directory the test did not make), `port` (no fixed TCP port), `lock` (no lock or socket outside the test's directory), `clock` (no difference of two clock readings compared with a constant) and `absent` (a grep that asserts something is absent needs a distinctive pattern: six or more characters, `-w` or `-x`, an anchor, or a character a temporary path does not hold, because a random temporary path in the output can contain a short token). `python3 tests/hermetic_lint.py` prints the findings.
 

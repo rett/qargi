@@ -5,20 +5,26 @@
 # variable gets through, nor the variables a session of the first runtime sets for the commands it starts (CLAUDE_CONFIG_DIR, its sign-in
 # and settings; CLAUDE_CODE_SHELL and CLAUDE_CODE_SHELL_PREFIX, the shell and the wrapper of its commands; CLAUDE_ENV_FILE, a file its
 # hooks append to); HOME, TMPDIR, qargi's config and state are fresh directories under one temporary directory (HERMETIC); the
-# first `ant`, `claude` and `codex` on PATH are stubs that fail, so a test that did not bring its own fake cannot reach the real tools; the
+# first program on PATH named after a runtime's client (ant, claude, codex, grok, gemini and each runtime and command word of
+# lib/providers/*.json) is a native stop in HERMETIC/stop, right after HERMETIC/bin, made by tests/hermetic.py (read it there): it prints
+# that the real tool is not available and exits 127, so a test that did not bring its own fake cannot reach the real tools, not even through
+# a local run's ladder, which passes over a script and would go on down PATH to the host's client; the
 # locale, time zone and umask are fixed (LANG=C.UTF-8, TZ=UTC, umask 022); git reads no configuration of the host or the user
 # (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1) and has a default branch name from the environment (no identity: a test that commits sets
 # its own, in the repository or in GIT_AUTHOR_*, as it did when HOME was a fresh directory); no
 # GIT_DIR, GIT_WORK_TREE, SSH_AUTH_SOCK, SSH_ASKPASS, PYTHONPATH or PYTHONSTARTUP; python writes no bytecode into the source tree
 # (PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts and the tests use throughout, so the first `python3` on PATH
 # is a wrapper that adds -B; tests/test_hermetic.sh checks that a run, the conformance suite included, leaves no __pycache__: the provider adapters, the
-# guard command they run and lib/conformance/cases.py start python again with sys.executable -I and pass -B on when the process that starts them has it)
+# guard command they run and lib/conformance/cases.py start python again with sys.executable -I and pass -B on when the process that starts them has it;
+# in a suite run the wrapper also reads the run's bytecode cache, tests/bytecode.py: QARGI_TEST_PYC is the one QARGI_* variable read here, before it is
+# cleared; a test started by hand has no cache and the plain wrapper)
 # and reads no user site; output has no colour, 80 columns, a dumb terminal. A test overrides any of this after sourcing (most set their
 # own QARGI_CONF, QARGI_STATE, HOME and a fake ant). The temporary directory is removed when the test exits. tests/hermetic.py is the
 # same environment for the python tests.
 # A test stops when mktemp fails (exit status 1, or 143 when the call is inside $(...)): the directory it makes its files in is gone
 # (TMPDIR removed under it, as logind does to /dev/shm when the user's last session ends and RemoveIPC is on). Without the stop,
 # T=$(mktemp -d) and w=$(mktemp -d "$T/w.XXXXXX") come back empty and the test goes on in /, in $HOME or in the checkout it runs from.
+_pyc=${QARGI_TEST_PYC:-}   # the bytecode cache of the suite run (tests/run.sh), or empty
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done
 unset _v CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE
 mktemp() {
@@ -31,18 +37,39 @@ if [ -n "${TMPDIR:-}" ] && { [ ! -d "$TMPDIR" ] || [ ! -w "$TMPDIR" ]; }; then
 fi
 HERMETIC=$(command mktemp -d) || { echo "hermetic test: cannot make a temporary directory" >&2; exit 1; }
 mkdir -p "$HERMETIC/home" "$HERMETIC/bin" "$HERMETIC/tmp"
-for _t in ant claude codex; do
-  printf '#!/bin/sh\necho "hermetic test: the real %s is not available; put a fake first on PATH" >&2\nexit 127\n' "$_t" > "$HERMETIC/bin/$_t"
-  chmod 755 "$HERMETIC/bin/$_t"
-done
-unset _t
+# the native stops (tests/hermetic.py): a test does not run without them
+python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" \
+  || { echo "hermetic test: cannot make the native stops in $HERMETIC/stop" >&2; rm -rf "$HERMETIC"; exit 1; }
 # the wrapper: the real python3 with -B. `python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script and test starts that way.
+# In a suite run it also names the bytecode cache of the run (tests/bytecode.py), through HERMETIC/pyc: a directory of the test's own that links the parts of
+# the cache to the paths python looks for them under (the source's path below the prefix), so that a copy of the tool gets a link of its own (link_bytecode)
+# and nothing is written to the cache, which every test shares. A cache this test could write to is not used (it is not finished, or the user is root, whom
+# no mode stops), nor one of another user, who could change it. compileall is started without it: what it compiles belongs beside the source (install.sh), not in a cache.
+# So are lib/prepared_request.py and lib/local_run.py: `agent for` knows them by the command line of the process that asks it (request_lookup of lib/agent.sh,
+# which takes no option but -B and -I before the script), and would answer them as a call from outside a run; what these two start reads the cache.
+HERMETIC_PYC=
+if [ -n "$_pyc" ] && [ -f "$_pyc/roots" ] && [ -O "$_pyc" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
+# link_bytecode DIR: python3 finds the compiled modules of DIR/lib, a checkout or a copy of the tool, in the cache; a module of DIR that was edited is
+# compiled from its source (the cache is checked by hash). Does nothing without a cache.
+link_bytecode() {
+  local d
+  [ -n "$HERMETIC_PYC" ] && d=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+  mkdir -p "$HERMETIC/pyc$d/bin" "$HERMETIC/pyc$d/tests" && ln -sfn "$HERMETIC_PYC/lib" "$HERMETIC/pyc$d/lib"   # bin and tests: for a path spelled bin/../lib
+}
+if [ -n "$HERMETIC_PYC" ]; then
+  while IFS= read -r _d; do mkdir -p "$HERMETIC/pyc${_d%/*}" && ln -sfn "$HERMETIC_PYC/std$_d" "$HERMETIC/pyc$_d"; done < "$HERMETIC_PYC/roots"
+  link_bytecode "$(dirname "${BASH_SOURCE[0]}")/.."
+fi
 if _py=$(command -v python3); then
-  printf '#!/bin/sh\nexec %s -B "$@"\n' "'$_py'" > "$HERMETIC/bin/python3"
+  if [ -n "$HERMETIC_PYC" ]; then
+    printf '#!/bin/sh\ncase "$*" in *compileall*|*/lib/prepared_request.py*|*/lib/local_run.py*) exec %s -B "$@";; esac\nexec %s -B -X pycache_prefix=%s "$@"\n' "'$_py'" "'$_py'" "'$HERMETIC/pyc'" > "$HERMETIC/bin/python3"
+  else
+    printf '#!/bin/sh\nexec %s -B "$@"\n' "'$_py'" > "$HERMETIC/bin/python3"
+  fi
   chmod 755 "$HERMETIC/bin/python3"
 fi
-unset _py
-export HOME=$HERMETIC/home QARGI_CONF=$HERMETIC/conf QARGI_STATE=$HERMETIC/state PATH=$HERMETIC/bin:$PATH
+unset _py _pyc _d
+export HOME=$HERMETIC/home QARGI_CONF=$HERMETIC/conf QARGI_STATE=$HERMETIC/state PATH=$HERMETIC/bin:$HERMETIC/stop:$PATH
 export XDG_CONFIG_HOME=$HERMETIC/home/.config XDG_STATE_HOME=$HERMETIC/home/.local/state
 # what the test and the verbs it runs make with mktemp goes into the test's own temporary directory (HERMETIC), removed with it; the
 # directory of the caller (HERMETIC's parent) is left as it was
@@ -129,11 +156,13 @@ release_lock() {
 # top-level directory of the repository is added here once (tests/test_tool_copy.sh fails until it is, or is named there as not needed);
 # tests/hermetic.py reads this line.
 TOOL_DIRS="agents bin lib roles skills provision contract canon methodologies packs catalog VERSION"
-# copy_tool SRC DEST [NAME...]: copies the entries of TOOL_DIRS that exist in SRC (or only the NAMEs given) into DEST, made if missing.
+# copy_tool SRC DEST [NAME...]: copies the entries of TOOL_DIRS that exist in SRC (or only the NAMEs given) into DEST, made if missing, and lets the copy
+# use the bytecode cache of the suite run (link_bytecode).
 copy_tool() {
   local src=$1 dest=$2 d; shift 2
   local -a names=("$@")
   [ ${#names[@]} -gt 0 ] || read -ra names <<<"$TOOL_DIRS"
   mkdir -p "$dest"
+  link_bytecode "$dest"
   for d in "${names[@]}"; do [ ! -e "$src/$d" ] || cp -r "$src/$d" "$dest/"; done
 }

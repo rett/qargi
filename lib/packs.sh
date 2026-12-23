@@ -36,6 +36,7 @@
 #   packs.sh skill accept PROJECT NAME [--user] [--plan TOKEN --approved "..."]   accept a skill a session loads that qargi does not manage
 #   packs.sh skill unaccept PROJECT NAME [--user] [--plan TOKEN --approved "..."] take the acceptance back
 #   packs.sh skill|tool effective PROJECT ROLE       what the role gets
+#   packs.sh skill effective PROJECT ROLE --runtime R  what a run of the role on runtime R selects (lib/member_skills.py effective)
 #   packs.sh skill|tool check   PROJECT ROLE         review, drift and missing packs of that role
 #   packs.sh skill|tool remove  NAME                 refused while linked
 #   packs.sh packs render PROJECT ROLE OUTDIR        (provisioning)
@@ -84,7 +85,7 @@ if [ "$KIND:$VERB" = packs:manifest ]; then   # its options are --all and --json
 fi
 COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
 ALL='' COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT='' FROM_RUN='' DRAFT='' REGISTRY_ENTRY=''
-MEMBER_CHOICE=status
+MEMBER_CHOICE=status RUNTIME_ARG=''
 while [ $# -gt 0 ]; do
   case $1 in
     --scope) need_val "$1" $#; SCOPE=$2; shift 2;;
@@ -106,6 +107,7 @@ while [ $# -gt 0 ]; do
     --plan-out) need_val "$1" $#; PLAN_OUT=$2; shift 2;;
     --from-run) need_val "$1" $#; FROM_RUN=$2; shift 2;;
     --registry-entry) need_val "$1" $#; REGISTRY_ENTRY=$2; shift 2;;
+    --runtime) [ "$KIND:$VERB" = skill:effective ] || usage_die "--runtime goes with qargi skill effective PROJECT ROLE"; need_val "$1" $#; RUNTIME_ARG=$2; shift 2;;
     --draft) DRAFT=1; shift;;
     --replace-local) REPLACE_LOCAL=1; shift;;
     --online) ONLINE=1; shift;;
@@ -925,10 +927,22 @@ case "$VERB" in
     else new=$(jq -c --arg e "$KIND:$N" 'map(select(. != $e))' <<<"$cur"); fi
     set_off "$PRJ" "$ROL" "$new"; audit_log "$KIND-$VERB" "$PRJ $ROL $N"; echo "$PRJ/$ROL packs_off: $new";;
   effective)
+    # with --runtime R: what a run of the role on R selects, by the steps of the member skill selection (lib/member_skills.py), the packs
+    # matched against R and never against the project's own runtime; a note on standard error says what R is to the project
+    if [ -n "$RUNTIME_ARG" ]; then
+      [ "${#ARGS[@]}" = 2 ] || usage_die "usage: qargi skill effective PROJECT ROLE [--runtime NAME]"
+      [[ $RUNTIME_ARG =~ ^[a-z][a-z0-9-]{0,39}$ ]] || usage_die "--runtime: a runtime name (lower-case letters, digits and '-')"
+      pymod member_skills effective "${ARGS[0]}" "${ARGS[1]}" "$RUNTIME_ARG"; exit $?
+    fi
     # what the role gets: the packs its project's provider can use (on the local or the cloud surface), then, as "skipped KIND NAME: why", the ones it cannot
     compat_filter "${ARGS[0]:-}" "${ARGS[1]:-}" local,cloud
     printf '%s\n' ${CP_OK[@]+"${CP_OK[@]}"} | grep "^$KIND:" | sed "s/^$KIND://"
-    skip_say '' | grep "^skipped $KIND " || true;;
+    skip_say '' | grep "^skipped $KIND " || true
+    # a project with extra runtimes: this answer is the own runtime's, and a run on an extra runtime selects its own (said on standard error)
+    if [ "$KIND" = skill ] && [ -f "$DA_CONF/projects/${ARGS[0]:-}.json" ]; then
+      xr=$(pymod provider runtimes "${ARGS[0]}" 2>/dev/null </dev/null | sed -n 's/^extra //p' | paste -sd' ' -) || xr=''
+      [ -z "$xr" ] || echo "note: for the project's own runtime; a run on an extra runtime ($xr) selects by that runtime: qargi skill effective ${ARGS[0]} ${ARGS[1]:-ROLE} --runtime NAME" >&2
+    fi;;
   check)
     PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; rc=0; any=''
     compat_filter "$PRJ" "$ROL" local,cloud

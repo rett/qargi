@@ -53,6 +53,7 @@
             "memory": {"$ref": "#/$defs/res_memory"},
             "transcripts": {"$ref": "#/$defs/res_transcripts"},
             "shell": {"$ref": "#/$defs/res_shell"},
+            "logins": {"$ref": "#/$defs/res_logins"},
             "checkout": {"$ref": "#/$defs/res_checkout"},
             "contract_addenda": {
               "description": "Text files in the definition's own directory that are added to the member contract of a cloud agent's prompt, in this order (a cloud runtime's rules about its own surface). Each is a relative file name inside the directory, plain text (UTF-8, no control, format, private-use or unassigned characters), at most 16384 bytes; `provider check` fails on one that is missing or is not. Not available to an extension.",
@@ -78,6 +79,17 @@
           "type": ["object", "null"],
           "properties": {
             "mode": {"enum": ["in-session", "command", "adapter"]},
+            "sandbox": {
+              "description": "Only command runtimes declare the sandbox for the whole member process. net selects network access, userns controls nested user namespaces and dev selects the device set.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["net", "userns", "dev"],
+              "properties": {
+                "net": {"enum": ["host", "private"]},
+                "userns": {"enum": ["nested", "disabled"]},
+                "dev": {"enum": ["full", "minimal"]}
+              }
+            },
             "home": {
               "description": "mode command only: a home directory of the member's own, RUN/home/DIR, that qargi local run names in the variable env, with each file `from` (a file under the user's home, ~/PATH) linked into it as `to` for the length of the run. The link is made when the run starts and removed when it ends, its target is never printed by a run (--dry-run prints HOME_LINKS=NAME<-PATH, each link with the real path it points at, and HOME_COPIES=NAME<-PATH for a private link) and the file is never copied, except for a link that carries private (see the description of private). A source that does not exist (a link to a missing file too), is not a regular file, or whose real path lies inside the directory of the user's own sessions (~/.codex whatever the runtime, the directory of resources.instructions.user_file, resources.skills.exclusion.file or resources.skills.user_dir, the directory the lead's environment names in the variable env or in CODEX_HOME unless it is the directory of the source itself) refuses qargi local prepare and the run (exit 2), and a source inside such a directory is refused by the definition check and the seal too; the source is checked again, and linked by its real path, once the run holds the lock of its sign-in. The runs that share a plain link's source run one at a time (an exclusive flock on .qargi-run.lock beside the source's real file); a private link (private) takes no lock. A write through the link lands in the source, which qargi cannot prevent; a file the runtime puts in place of the link is never written to the source: it is kept in the run home as TO.from-run (mode 600), named by the run's output and dispatch.json (home.residue), for the user to reconcile. env may not be a variable qargi sets or never hands on (env_pass_problem) nor one of env_pass; dir is a relative path; from may not be qargi's own directory, a credential store of the user's other tools (ssh, gpg, git, forges, clouds, keyrings), a startup file of the user's shell, desktop or services, or ~/.local/bin; to is a plain file name. At most 8 links. Absent or null: the member's home is the run's home and nothing is linked.",
               "type": ["object", "null"],
@@ -186,8 +198,57 @@
               "additionalProperties": false,
               "properties": {
                 "format": {"enum": ["text", "jsonl"]},
-                "usage": {"$ref": "#/$defs/usage"}
+                "usage": {"$ref": "#/$defs/usage"},
+                "commands": {
+                  "description": "the evidence rule (jsonl only): how to read, from the lines of OUT/transcript, the runtime's own record of each command a member ran, so that what a report says was run can be held against it (provider.command_events reads it; qargi local run does not). select: a map from a JSON pointer to the value that picks a line (every one must match), the record of one command that has ended. command, output and exit: JSON pointers to the command's text, its captured output and its exit status. status: a map of exactly one JSON pointer to the value that says the command ran to its end (another value: it did not, as when it failed or was refused). wrapper: the shell the runtime wraps each command in, so the command the member ran is what is left once it is removed: the text of command is split into words as a POSIX shell splits them (quotes and backslashes, no expansion), and when that gives exactly three words, the first a shell named in shells (by its last path component) and the second one of flags, the command is the third word; a text of another form, or one that does not split, is the command as it stands (absent wrapper: always). note: what the rule is known from. The rule reads what the runtime says it ran; it is not an independent trace.",
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["select", "command", "output", "exit", "status"],
+                  "properties": {
+                    "select": {"type": "object", "minProperties": 1},
+                    "command": {"type": "string"},
+                    "output": {"type": "string"},
+                    "exit": {"type": "string"},
+                    "status": {"type": "object", "minProperties": 1},
+                    "wrapper": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["split", "shells", "flags"],
+                      "properties": {
+                        "split": {"enum": ["posix"]},
+                        "shells": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"}},
+                        "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^-[A-Za-z]{1,8}$"}}
+                      }
+                    },
+                    "messages": {
+                      "description": "the message selector: which lines are the member's own messages (select: a map from a JSON pointer to the value that picks a line, every one must match) and where the message's text is (text: a JSON pointer). With it, which messages come before the first command the rule picks is read from the definition, not assumed by a reader (provider.message_events reads it; the offline evidence checker, lib/run_evidence.py, needs it). Absent: the messages are not declared.",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["select", "text"],
+                      "properties": {
+                        "select": {"type": "object", "minProperties": 1},
+                        "text": {"type": "string"}
+                      }
+                    },
+                    "note": {"type": "string", "minLength": 1}
+                  }
+                }
               }
+            },
+            "qualify": {
+              "description": "mode command only, with version_argv: how a qualification of this runtime's claims runs. client_version is the pin: the one client version every proof run uses, as the client's version line names it (the VERSION of NAME VERSION that version_argv prints), changed only in a reviewed commit. A qualification run asks version_argv first and starts nothing when the version is another (the harness is built later). A definition with a claim cell that carries qualified_with must have it. Absent or null: no qualification is pinned.",
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["client_version"],
+              "properties": {
+                "client_version": {"type": "string", "pattern": "^[0-9][0-9A-Za-z.+-]{0,63}$"}
+              }
+            },
+            "version_argv": {
+              "description": "mode command only: the arguments that make the runtime's client print its version, given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds it) with no shell, no prompt and no placeholder, so the version is that of the client a run starts and no other executable is named: the approval of that one covers it. The first line it prints is the client's name and version (NAME VERSION); its VERSION is what the pin (qualify.client_version) and a capability cell's qualified_with.client_version name. It does not start with the command itself. Absent or null: the version is not asked.",
+              "type": ["array", "null"],
+              "minItems": 1,
+              "items": {"type": "string", "pattern": "^[ -~]{1,200}$"}
             }
           },
           "description": "how a member is started: in the lead's own session, as a command line, or through the adapter (built later). In the argv of mode command, {final_message} is the file the runtime is told to write the member's last message to: a file of a directory of the run made new for each run (RUN/final.XXXXXXXXXXXX/message.md), never one of OUT. When the process has ended qargi local run takes it only as a regular file with one name, of text, at most 1 MiB (never following a link or waiting on a pipe) and publishes it as OUT/report.md by renaming a new file over that name; the report of an earlier run is set aside as OUT/report.md.previous before the member starts and stays there when the run publishes none."
@@ -332,7 +393,20 @@
         "value": {"enum": ["yes", "partial", "no"]},
         "verified_on": {"$ref": "#/$defs/date"},
         "source": {"type": "string"},
-        "note": {"type": "string"}
+        "note": {"type": "string"},
+        "qualified_with": {
+          "description": "what the dated evidence of this claim was seen with: client_version, the client's version as its version line names it (dispatch.version_argv prints NAME VERSION); executable_sha256, the sha256 of the executable that ran; descriptions_shown, whether the skill descriptions were shown to the model (no, yes or unknown, as the evidence checker derives it from the offline catalog capture and the transcript); paths_compressed, whether the listed skill paths were in the root-alias form; digest_record, the sha256 of the qualification's digest record. It needs verified_on, since a claim no check dated was qualified with nothing, and the definition's pin (dispatch.qualify.client_version). Absent or null: not recorded.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["client_version", "executable_sha256", "descriptions_shown", "paths_compressed", "digest_record"],
+          "properties": {
+            "client_version": {"type": "string", "pattern": "^[0-9][0-9A-Za-z.+-]{0,63}$"},
+            "executable_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "descriptions_shown": {"enum": ["no", "yes", "unknown"]},
+            "paths_compressed": {"type": "boolean"},
+            "digest_record": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          }
+        }
       }
     },
     "link": {
@@ -498,6 +572,24 @@
           "verified_on": {"$ref": "#/$defs/date"},
           "source": {"type": "string", "minLength": 1},
           "note": {"type": "string"}
+        }
+      }
+    },
+    "res_logins": {
+      "description": "where the runtime's own client keeps its logins and profiles, so that nothing reads them where they must not be reachable (qargi paths lists them under forbidden, qargi doctor --managed checks them). config_dirs: names of directories directly below the user's configuration directory (XDG_CONFIG_HOME when it is an absolute path, else ~/.config); a name is one plain component, never a path.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "config_dirs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"}},
+        "home_paths": {"description": "Private entries directly under both home directories. Only shipped definitions supply member sandbox policy.", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[.]?[A-Za-z0-9_][A-Za-z0-9._-]*$"}},
+        "home_env": {"description": "The variable that relocates the client's home.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "canary": {
+          "description": "One escape corpus read of a scratch file under a private home entry. Only shipped definitions contribute cases.",
+          "type": "object", "additionalProperties": false, "required": ["id", "path"],
+          "properties": {
+            "id": {"$ref": "#/$defs/name"},
+            "path": {"type": "string", "pattern": "^[.]?[A-Za-z0-9_][A-Za-z0-9._-]*/[.]?[A-Za-z0-9_][A-Za-z0-9._-]*$"}
+          }
         }
       }
     },

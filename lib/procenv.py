@@ -6,6 +6,8 @@ directory there first, so it works as a script and as a module):
 
   clean_path()          the caller's PATH with empty and relative entries dropped (a command is never looked up in the working directory);
                         DEFAULT_PATH when nothing is left
+  resolve_on_path(exe)  the real path a command run can start and the entries it passed over
+  query_version(exe, args, ...)  the exit status and first nonblank line of the client's version output
   pass_env(names)       {name: value} of the names that are set and not empty in the caller's environment
   now(t=None)           the time stamp of the record, UTC, `2026-01-02T03:04:05Z`, of the epoch seconds t or of now
   plan_token(*parts)    the token of a plan: the first 12 hex digits of the sha256 of the parts joined by newlines
@@ -21,6 +23,8 @@ directory there first, so it works as a script and as a module):
 import hashlib
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import time
@@ -33,6 +37,62 @@ def clean_path():
     """The caller's PATH without empty and relative entries: a command is never looked up in the working directory."""
     parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p.startswith("/")]
     return os.pathsep.join(parts) or DEFAULT_PATH
+
+
+EXTENSION = re.compile(r"[A-Za-z0-9]+\Z")
+SUFFIX = re.compile(r"[A-Za-z0-9_.-]+\Z")
+
+
+def program_named(real, exe):
+    """Is the file at the real path real the program exe names: its name is exe, exe with an extension (a launcher NAME.js or NAME.py
+    that a package manager links as NAME) or exe with a suffix after a dash (a release binary NAME-x86_64-unknown-linux-musl linked as NAME)?
+    A wrapper or a shim that is a link to a program of another name (a version manager's multi-call program) is not."""
+    b = os.path.basename(real)
+    return b == exe or (b.startswith(exe + ".") and bool(EXTENSION.match(b[len(exe) + 1:]))) \
+        or (b.startswith(exe + "-") and bool(SUFFIX.match(b[len(exe) + 1:])))
+
+
+def resolve_on_path(exe):
+    """(real path or None, passed over): the first entry of the lead's PATH, in order, that holds a regular executable file named exe whose real
+    path is the program exe names (program_named), as that real path; passed over is [(path, why)] for each entry before it that holds
+    something named exe and is not that. The member's own PATH is not changed by this: only what runs as argv[0] is."""
+    passed, seen = [], set()
+    for d in clean_path().split(os.pathsep):
+        if d in seen:
+            continue
+        seen.add(d)
+        cand = os.path.join(d, exe)
+        if not os.path.lexists(cand):
+            continue
+        real = os.path.realpath(cand)
+        if not os.path.exists(real):
+            passed.append((cand, "a link to nothing"))
+        elif not os.path.isfile(real):
+            passed.append((cand, "not a regular file"))
+        elif not os.access(real, os.X_OK):
+            passed.append((cand, "not executable"))
+        elif not program_named(real, exe):
+            passed.append((cand, "it resolves to %s, a program named %s, not %s: a wrapper or a shim, which under the run's home would look for "
+                                 "the tool there" % (real, os.path.basename(real), exe)))
+        else:
+            return real, passed
+    return None, passed
+
+
+def query_version(exe, args, timeout=60, *, cwd=None, env=None):
+    """Read the first nonblank line. A timeout stops the probe and any child holding the pipe."""
+    with subprocess.Popen([exe, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, start_new_session=True) as proc:
+        try:
+            output, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+    lines = output.decode("utf-8", "replace").splitlines()
+    return proc.returncode, next((line.strip() for line in lines if line.strip()), "")
 
 
 def pass_env(names):

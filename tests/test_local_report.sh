@@ -10,15 +10,27 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
+# Prepare probes the sandbox even though these runs only exercise reporting and the guard.
+fake_process_bwrap "$T/bwrap" || exit 1
+export QARGI_BWRAP=$T/bwrap
 A=$T/app; git init -q -b master "$A"; git -C "$A" config user.name lead; git -C "$A" config user.email lead@example.net
 echo a > "$A/a.txt"; git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "$A" branch develop; git -C "$A" checkout -q -b parked
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, models:{provider:{local:"claude-code", cloud:"claude-platform"}}, test_command:"true"}' > "$T/c/projects/app.json"
-prep() { $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role "${2:-review}" | sed -n 's/^RUN=//p'; }
+prep() {
+  local output run
+  output=$("$DA" local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role "${2:-review}") \
+    || { no "(setup) prepare $1 failed: $output" >&2; return 1; }
+  run=$(sed -n 's/^RUN=//p' <<<"$output")
+  [[ -n $run && -d $run/clone && -d $run/out ]] || { no "(setup) prepare $1 returned no usable run: $output" >&2; return 1; }
+  printf '%s\n' "$run"
+}
 MSG=$T/message.md; printf '# Findings\n\nnone: if n > 0 the line is fine\n\ngit push is only text here\n\n# Checked\n\nread the diff\n\nverdict: accept\n' > "$MSG"
 
-R1=$(prep rep1)
+R1=$(prep rep1) || exit 1
 out=$($DA local report "$R1" < "$MSG" 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s "$MSG" "$R1/out/report.md" && grep -q "wrote $R1/out/report.md" <<<"$out" && grep -q "wrote $R1/out/manifest.json" <<<"$out"; } \
   && ok "local report writes standard input as OUT/report.md and says what it wrote" || no "report: rc=$rc $out"
@@ -32,7 +44,7 @@ out=$($DA review check "$R1/out" 2>&1); rc=$?
 HF=$T/s/history/app.jsonl
 jq -e --arg id "${R1##*/}" --arg h "$(sha256sum "$R1/out/report.md" | cut -d' ' -f1)" --arg b "$(git -C "$A" rev-parse develop)" \
   'select(.entry_kind == "review") | .kind == "qargi-history-entry" and .schema == 1 and .project == "app" and .run == $id and .slug == "rep1" and .verdict == "accept" and .report_sha256 == $h
-   and .base == "develop" and .base_sha == $b and .role == "review" and .class == "read-only" and .runtime == null and .vendor == null and .tests_run == null and (.id | test("^[0-9a-f]{16}$"))' "$HF" >/dev/null \
+   and .base == "develop" and .base_sha == $b and .role == "review" and .class == "read-only" and .profile == "review" and .runtime == "claude-code" and .model == "unknown" and .vendor == "claude" and .tests_run == null and (.id | test("^[0-9a-f]{16}$"))' "$HF" >/dev/null \
   && [ "$(wc -l < "$HF")" = 1 ] && ! grep -q 'if n > 0' "$HF" && [ "$(stat -c %a "$HF")" = 600 ] \
   && ok "review check leaves a review entry: the verdict, the sha256 of the report, the run, role, class and base from the registry, and no report text" || no "review entry: $(cat "$HF" 2>&1)"
 printf '# Findings\n\nnone\n\nverdict: revise\n' | $DA local report "$R1" --force >/dev/null 2>&1
@@ -58,10 +70,12 @@ jq '.task = "mine"' "$R1/out/manifest.json" > "$T/m.json" && cp "$T/m.json" "$R1
 [ "$(jq -r .task "$R1/out/manifest.json")" = mine ] && ok "a manifest the member wrote is kept" || no "manifest kept"
 
 # --- a file under OUT as the input, and nothing outside OUT
-R2=$(prep rep2); printf '# Findings\n\nfrom a draft\n' > "$R2/out/draft.txt"
+R2=$(prep rep2) || exit 1
+printf '# Findings\n\nfrom a draft\n' > "$R2/out/draft.txt"
 out=$($DA local report "$R2" --from draft.txt 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s "$R2/out/draft.txt" "$R2/out/report.md"; } && ok "--from takes a file under OUT (a relative name is relative to OUT)" || no "from: rc=$rc $out"
-R3=$(prep rep3); printf 'outside\n' > "$T/outside.md"; ln -s "$T/outside.md" "$R3/out/link.md"; printf 'x\n' > "$R3/real.md"
+R3=$(prep rep3) || exit 1
+printf 'outside\n' > "$T/outside.md"; ln -s "$T/outside.md" "$R3/out/link.md"; printf 'x\n' > "$R3/real.md"
 for f in "$T/outside.md" "../real.md" "$R3/real.md" link.md ../../../../etc/hostname missing.md .; do
   out=$($DA local report "$R3" --from "$f" 2>&1); rc=$?
   { [ $rc != 0 ] && [ ! -e "$R3/out/report.md" ]; } && ok "--from $f is refused and nothing is written" || no "from $f: rc=$rc $out"
@@ -74,7 +88,7 @@ out=$(head -c 1100000 /dev/zero | tr '\0' a | $DA local report "$R3" 2>&1); rc=$
 { [ $rc != 0 ] && grep -q "too large" <<<"$out" && [ ! -e "$R3/out/report.md" ] && [ -z "$(find "$R3/out" -name '.report.*')" ]; } && ok "so is a standard input over it, and no temporary file stays" || no "big stdin: rc=$rc $out"
 
 # --- findings.md
-R4=$(prep rep4)
+R4=$(prep rep4) || exit 1
 out=$($DA local report "$R4" --findings < "$MSG" 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s "$MSG" "$R4/out/findings.md" && [ ! -e "$R4/out/report.md" ] && jq -e '.artifacts[0].path == "findings.md"' "$R4/out/manifest.json" >/dev/null; } \
   && ok "--findings writes OUT/findings.md, not report.md, and the manifest names it" || no "findings: rc=$rc $out"
@@ -82,9 +96,11 @@ out=$($DA local report "$R4" --findings < "$MSG" 2>&1); rc=$?
 # --- what it refuses
 out=$($DA local report "$R4" < /dev/null 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "empty" <<<"$out"; } && ok "an empty message is refused" || no "empty: rc=$rc $out"
-RB=$(prep repbuild build); out=$($DA local report "$RB" < "$MSG" 2>&1); rc=$?
+RB=$(prep repbuild build) || exit 1
+out=$($DA local report "$RB" < "$MSG" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "not a read-only run" <<<"$out" && [ ! -e "$RB/out/report.md" ]; } && ok "a build run is refused: its product is patches" || no "build: rc=$rc $out"
-R5=$(prep rep5); mkdir "$T/elsewhere"; rmdir "$R5/out"; ln -s "$T/elsewhere" "$R5/out"
+R5=$(prep rep5) || exit 1
+mkdir "$T/elsewhere"; rmdir "$R5/out"; ln -s "$T/elsewhere" "$R5/out"
 out=$($DA local report "$R5" < "$MSG" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "link" <<<"$out" && [ -z "$(ls -A "$T/elsewhere")" ]; } && ok "an OUT that is a link is refused and nothing is written through it" || no "out link: rc=$rc $out"
 ln -s "$R1" "$T/runlink"; out=$($DA local report "$T/runlink" < "$MSG" 2>&1); rc=$?
@@ -95,16 +111,31 @@ $DA local report < "$MSG" >/dev/null 2>&1; [ $? = 2 ] && ok "no RUN is a usage e
 $DA local report "$R1" --nope < "$MSG" >/dev/null 2>&1; [ $? = 2 ] && ok "an unknown option is a usage error" || no "unknown option"
 
 # --- the member: its own run only
-R6=$(prep rep6); R7=$(prep rep7)
+R6=$(prep rep6) || exit 1
+R7=$(prep rep7) || exit 1
 out=$(QARGI_MEMBER_RUN=$R6 $DA local report "$R6" < "$MSG" 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s "$MSG" "$R6/out/report.md"; } && ok "with the member mark set it writes the report of the member's own run" || no "member own: rc=$rc $out"
 out=$(QARGI_MEMBER_RUN=$R6 $DA local report "$R7" < "$MSG" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "own run" <<<"$out" && [ ! -e "$R7/out/report.md" ]; } && ok "and refuses the run of another member" || no "member other: rc=$rc $out"
 
 # --- the guard: a read-only member may run it, the lead's report verb stays the lead's
-guard() { jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' | $DA __guard --class read-only >/dev/null 2>&1; }
+guard() {
+  jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' |
+    "$DA" __guard --project app --roles review --class read-only
+}
+# Send the envelope as hook input only. The guard judges its body in R7's clone.
+boxed() {
+  guard "$DA __box $R7 <<'QARGI_BOX'
+$1
+QARGI_BOX"
+}
 for c in "qargi local report $R7 < $R7/out/draft.md" "qargi local report $R7 --from draft.md" "qargi local report $R7 --findings --force" "$DA local report $R7 --from draft.md"; do
-  guard "$c"; [ $? = 0 ] && ok "the guard lets a read-only member run: $c" || no "guard refused: $c"
+  out=$(guard "$c" 2>&1); rc=$?
+  [[ $rc = 2 && $out = "[member-box-envelope] "* ]] && ok "the guard requires the envelope for: $c" || no "bare: $c rc=$rc $out"
+  out=$(boxed "$c" 2>&1); rc=$?
+  [[ $rc = 0 && -z $out ]] && ok "the guard lets a read-only member run inside the box: $c" || no "boxed: $c rc=$rc $out"
 done
-guard "qargi review save $R7 < $R7/out/draft.md"; [ $? = 2 ] && ok "and still refuses the lead's review save" || no "guard let review save through"
+out=$(boxed "qargi review save $R7 < $R7/out/draft.md" 2>&1); rc=$?
+[[ $rc = 2 && $out = "[member-lead-verb] "* && $out = *"qargi review save is the lead's"* ]] \
+  && ok "the guard still refuses the lead's review save inside the box" || no "boxed review save: rc=$rc $out"
 exit $fail

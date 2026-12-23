@@ -149,9 +149,7 @@ lib/conformance/hermetic.sh:for _t in ant claude
 # lib/providers/claude-code.json (or be worded neutrally); delete the entry when it does
 # ======================================================================================================================================
 
-# lib/guard.py: the PreToolUse hook protocol and the directories Claude Code loads (CLAUDE_HOOK is the same data claude-code.json ships)
-lib/guard.py:is CLAUDE_HOOK, used
-lib/guard.py:^CLAUDE_HOOK = \{
+# lib/guard.py: the directories Claude Code loads
 lib/guard.py:CLAUDE_RESOURCE_DIRS
 lib/guard.py:the home: for Claude Code ~/\.claude/skills
 lib/guard.py:installed ones: \.claude/skills and \.claude/agents
@@ -166,7 +164,6 @@ lib/guard.py:~/\.claude/skills/qargi-\* are links
 lib/guard.py:so a \.claude/skills there is the work product
 lib/guard.py:\.claude/skills and \.claude/agents for Claude Code
 lib/guard.py:rm -rf \.claude, with \.claude/skills in it
-lib/guard.py:hook = CLAUDE_HOOK
 # lib/guard.py: the lead's own session files and the ant profiles the guard protects (paths of the runtime qargi was first built for and of its login tool)
 lib/guard.py:~/\.config/anthropic, the lead's own git configuration
 lib/guard.py:the clone and `git init` of the home directory included\) and the lead's session files
@@ -178,9 +175,8 @@ lib/guard.py:the rest of ~/\.claude \(projects
 # lib/local.sh: the directory of the local runtime's bridge worktree, where bridge_ref expects it
 lib/local.sh:main/\.claude/worktrees/bridge-
 
-# lib/agent.sh: the member's user-level directory and the plain hook test
+# lib/agent.sh: the member's user-level directory
 lib/agent.sh:for Claude Code ~/\.claude/agents
-lib/agent.sh:guard\.CLAUDE_HOOK
 
 # lib/packs.sh and lib/packs_render.py: the target name claude-code
 lib/packs.sh:claude-code for Claude Code
@@ -257,3 +253,12 @@ lib/conformance/review.py:sk-ant-
 
 # lib/canon.py: its docstring names the command line its executor runs (the cloud runtime's)
 lib/canon.py:executor \(canon\.sh\) applies the steps with `ant`
+
+# lib/secret-scan/gitleaks.toml: the scanner's vendored rule set (the pinned gitleaks defaults, a data file). Its provider rules and its
+# stopword list must stay verbatim, so the file can be refreshed from upstream by a plain copy: the anthropic key rules (id, description,
+# regex, keywords) and the "ant-" and "ant." stopwords
+lib/secret-scan/gitleaks.toml:^id = "anthropic-
+lib/secret-scan/gitleaks.toml:^description = "(Detected|Identified) an Anthropic
+lib/secret-scan/gitleaks.toml:^regex = '''.*sk-ant-
+lib/secret-scan/gitleaks.toml:^keywords = \["sk-ant-
+lib/secret-scan/gitleaks.toml:^    "ant[-.]",$

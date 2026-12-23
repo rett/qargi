@@ -1,0 +1,18 @@
+{
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "711a6108ba2ce6ca93dd47d6817f2361db10d8ab6eec89460b2dfc2c325efabe"
+    },
+    {
+      "path": "src/main.c",
+      "sha256": "0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605"
+    }
+  ],
+  "links": [
+    {
+      "path": ".agents/skills",
+      "target": "/srv/qargi-test/render.C1/skills"
+    }
+  ]
+}

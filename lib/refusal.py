@@ -57,8 +57,8 @@ PLAN_MAX = 1 << 20                  # a stored plan is read up to this size
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 STATUSES = ("live", "planned", "withdrawn")
-EXITS = (1, 2, 3, 77)               # a refusal, a guard's deny, a verb that does not apply to the project's methodology or a removal that something holds back, a remote that could not be asked, a lead refusal of the seat
-CLASS_EXITS = {"seat-gate": 77, "guard": 2, "methodology": 2, "project-remove": 2, "marshal-remote": 3}   # every other class exits 1
+EXITS = (1, 2, 3, 77)               # a refusal, a guard's deny, a verb that does not apply to the project's methodology, a removal that something holds back or an owner signature asked outside the owner's own session, a remote that could not be asked, a lead refusal of the seat
+CLASS_EXITS = {"seat-gate": 77, "guard": 2, "methodology": 2, "project-remove": 2, "owner-context": 2, "marshal-remote": 3, "seat-push": 3, "runtime-lookup": 3}   # every other class exits 1
 LEADS = ("lead", "host")            # the two readers of a `next`
 LEAD_CHOSEN = ("ref", "path", "name", "ref-list", "path-list", "name-list")   # text a lead wrote: only a digest of it reaches `detail`
 SEAT_CLASSES = ("seat-gate", "seat-door")
@@ -577,7 +577,7 @@ def check_catalogue(cat):
         if type(e["exit"]) is not int or e["exit"] not in EXITS:   # not 1.0 (it would print "exit":1.0), not true
             bad("exit is one of %s" % (EXITS,))
         if e["exit"] != CLASS_EXITS.get(e["class"], 1):
-            bad("a seat-gate code exits 77, a guard, methodology or project-remove code 2, a marshal-remote code 3 and every other code 1")
+            bad("a seat-gate code exits 77, a guard, methodology, project-remove or owner-context code 2, a marshal-remote, seat-push or runtime-lookup code 3 and every other code 1")
         if e["status"] not in STATUSES:
             bad("status is one of %s" % (STATUSES,))
         fields = e["fields"]
@@ -719,8 +719,11 @@ def page_text(cat):
            "`detail` is qargi's own text: the typed fields as `key=value`. A value that a lead chose (a ref, a path or a name) appears in the human",
            "lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names",
            "its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field",
-           "after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny or a verb that does not",
-           "apply, 3 for a remote of the shared records that could not be asked (the class `marshal-remote`), 77 for a refusal of the lead seat. `notice`",
+           "after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not",
+           "apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that",
+           "could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)",
+           "and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),",
+           "77 for a refusal of the lead seat. `notice`",
            "prints `qargi: note [code] ...` and a `next:` line, with no contract line, and exits 0: the verb did its work and names a rule that",
            "will apply later.", "",
            "## What moved: the basis of a plan", "",

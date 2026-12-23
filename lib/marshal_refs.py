@@ -404,9 +404,12 @@ def sign_mod():
 SIGN_MOD = None
 
 
+KEY_FILE = "marshal_ed25519"
+
+
 def key_path(conf):
     """Where the private signing key of this machine is (its public half is beside it)."""
-    return os.path.join(conf, "credentials", "marshal_ed25519")
+    return os.path.join(conf, "credentials", KEY_FILE)
 
 
 class Signer:

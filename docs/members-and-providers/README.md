@@ -1,6 +1,6 @@
 # Members
 
-See also [Choosing models](models.md), [Providers and runtimes](providers.md), [Sending tasks to a second runtime](several-runtimes.md), [Codex as lead and as member](codex.md) and [Verification and retries](verification-lifecycle.md).
+See also [The local member sandbox](member-sandbox.md), [Choosing models](models.md), [Providers and runtimes](providers.md), [Sending tasks to a second runtime](several-runtimes.md), [Codex as lead and as member](codex.md) and [Verification and retries](verification-lifecycle.md).
 
 qargi ships one neutral member definition (`agents/member.json` and its prompt
 `agents/member.body.md`) and installs none: you create the members with `qargi agent add`, which
@@ -34,11 +34,14 @@ definition (`resources.agents.user_dir`), never from a path fixed in qargi:
 ## The tools a member has
 
 For Claude Code a member may call `Bash`, `Read`, `Edit`, `Write`,
-`Grep`, `Glob`, `Monitor`, `TaskStop`, `ToolSearch` and `Skill`, and the MCP tools of the tool packs its roles are given (below); every call of `Bash`, `Monitor`, `Edit`, `Write`, `NotebookEdit`, `Read` and `Grep`, and of every MCP tool (`mcp__.*`), passes `qargi __guard`
+`Grep`, `Glob`, `Monitor`, `TaskStop`, `ToolSearch` and `Skill`, and the MCP tools of the tool packs its roles are given (below); every call of `Bash`, `Monitor`, `Edit`, `Write`, `NotebookEdit`, `Read`, `Grep` and `Glob`, and of every MCP tool (`mcp__.*`), passes `qargi __guard`
 (a runtime states its own hook protocol, or has
-none: then a read-only run needs its declared barrier or your acceptance, and `qargi local verify`
-is the proof). A `Monitor` command is judged exactly as a `Bash` command is; `Glob`, `TaskStop`,
+none). A read-only run needs its declared barrier or your acceptance as well as the member sandbox.
+A `Monitor` command is judged exactly as a `Bash` command is, and a `Glob` call as a
+search of the directory its pattern starts in (the hook data's `glob_pointers`); `TaskStop`,
 `ToolSearch` and `Skill` are not hooked, since they run no command and change no file.
+
+If the guard cannot load the shipped member policy, it refuses every call. A valid hook selected with `--provider` determines the denial status and output format. With no usable protocol the guard writes the reason to standard error and exits 2.
 
 ### MCP tools
 
@@ -61,9 +64,13 @@ The guard judges every call of an MCP tool by the policy the packs of the role g
 
 The role is the one of the run, as the lead's registry of local runs records it. An MCP call names no path, so the
 guard finds the run from the directory the call is made in; a member that a session starts works in the session's
-directory, outside its run, and for that case the hook command of a member with MCP tools names its project and roles
+directory, outside its run, and for that case the hook command of every member names its project and roles
 (`qargi __guard --project P --roles build,review`): the call must then be allowed for every one of those roles, each held
-to its class. A member that serves a read-only role beside write roles therefore calls only declared reads unless the
+to its class. The guard also reads from that project whether the member sandbox holds the member, and then refuses a
+shell or file-tool call that finds no run of the project. A member file rendered before the hook command named the
+project shows `STALE` in `qargi agent list`; refresh it (`qargi agent refresh NAME --project P`). Until then its guard
+refuses every call made with the member mark (`QARGI_MEMBER_RUN`, which `qargi local run` sets), and holds a call to the
+sandbox only when the call is made in a run. A member that serves a read-only role beside write roles therefore calls only declared reads unless the
 guard finds its run; give a member that needs a write tool the write roles alone.
 
 ## What the guard refuses
@@ -128,13 +135,13 @@ blocks the call; on a runtime that does not enforce it such a call goes through.
 hooks of a project-level agent run only once you trust the workspace.
 
 The guard is a second barrier beside the credential-free git
-wrapper. It is a best-effort text check of the command or the path of a call, which refuses the ordinary ways to push, reach out, change a skill or write where a role may not. It is not a sandbox. A local member runs as your operating-system user, so an agent that goes out of its way can get around it; a real sandbox is not yet built. `qargi local verify` and `qargi review check` are the backstop: they check what came back, not what was attempted.
+wrapper. Its command and path checks are best effort. The [member sandbox](member-sandbox.md) isolates each in-session shell script or the command runtime process. File tools in the lead session rely on guard path checks. `qargi local verify` and `qargi review check` inspect the result.
 
-A member of a command runtime started by `qargi local run` (the `codex` runtime) has no guard hook at all: what holds it is the runtime's own sandbox (for Codex, the read-only or workspace-write sandbox of the run's class, with no network for its commands), the credential-free git wrapper and a clone whose only remote is the run's copy with its push URL disabled, and the same backstop. Neither the guard nor the sandbox makes a push impossible; they leave an ordinary push nothing to reach or authenticate with, and `qargi local verify` compares snapshots of local refs and available origin heads/tags, excluding `refs/qargi/`, under its documented acceptance rules. Transient activity and other destinations need separate evidence. See [Codex as lead and as member](codex.md).
+Codex members have no guard hook. The outer process sandbox limits the host files they see. Codex applies its own class and network restrictions to shell commands. The credential-free git wrapper and disabled push URL obstruct ordinary pushes. `qargi local verify` compares snapshots of local refs and available origin heads and tags under the [documented exclusions](../development/architecture.md#the-life-of-a-local-run). Transient activity and other destinations need separate evidence. See [Codex as lead and as member](codex.md).
 
 The lead's run verbs and the guard's MCP policy use the exact supported class in the lead registry. A missing or invalid class refuses those permission decisions and preserves the run for investigation; the member's class file supplies no fallback there. Pre-existing guard paths that tighten shell and write calls still consult the member class file. Those paths have not been migrated, and this change does not expand the guard's heuristics. Preserve or copy wanted legacy work before `clean --discard`, which deliberately removes its evidence. This [legacy recovery](verification-lifecycle.md#legacy-preparation) proves no process quiescence and is available only to genuinely unmarked registered runs without private lifecycle remnants.
 
-A member's `review check` is structural only when `QARGI_MEMBER_RUN` resolves to the run being inspected (the parent of OUT, or RUN when given directly). The marker does not authenticate a lead or grant verification. The check reads no lead registry, runs no lead inspection or scrub and writes no trusted state or cache; a mismatched marker refuses. The runtime normally places HOME under the run, but HOME placement is not the marker validation rule. Lead review checks validate the authoritative class before renewing the lease. A member that works in the lead's own session (no `qargi local run`) has no marker: a `review check` made with the current directory in a run `qargi local prepare` made (its clone, OUT or the run directory) or in the TMP the lead's registry names for it is a member's as well, so it renews no lease, writes no history entry and runs no scrub. `review apply` and `review save` are the lead's: `apply` renews the lease and runs the declared scrub wherever it is made from, and only the variable skips the scrub; `save` stores the report wherever it is made from, and only the variable refuses it.
+A member's `review check` is structural only when `QARGI_MEMBER_RUN` resolves to the run being inspected (the parent of OUT, or RUN when given directly). The marker does not authenticate a lead or grant verification. The check reads no lead registry, runs no lead inspection or scrub and writes no trusted state or cache; a mismatched marker refuses. For a report, or a run without commits, it compares what the member can read (the report, the manifest and `RUN/dispatch.json`) and prints that the binding to the lead's record was not checked. The lead's check makes that comparison and fails when the private record is missing or unreadable. The runtime normally places HOME under the run, but HOME placement is not the marker validation rule. Lead review checks validate the authoritative class before renewing the lease. A member that works in the lead's own session (no `qargi local run`) has no marker: a `review check` made with the current directory in a run `qargi local prepare` made (its clone, OUT or the run directory) or in the TMP the lead's registry names for it is a member's as well, so it renews no lease, writes no history entry and runs no scrub. `review apply` and `review save` are the lead's: `apply` renews the lease and runs the declared scrub wherever it is made from, and only the variable skips the scrub; `save` stores the report wherever it is made from, and only the variable refuses it.
 
 `feature finish` strictly validates project answers and one complete registry buffer, then enumerates those same parsed records. Structurally valid records for confirmed-absent run paths do not block solely for missing repository identity. Existing, linked or inaccessible paths with missing identity refuse. This rule is independent of record age and changes no stored history. A missing new registry may be empty; a dangling, unreadable or malformed registry, unknown project identity, reader error or empty exit-1 response refuses. Exit 1 with valid rows means open runs. This removes the separate validation and tolerant reread path. Preparation is not coordinated through the eventual merge, so this is no guarantee of atomic membership across that merge.
 

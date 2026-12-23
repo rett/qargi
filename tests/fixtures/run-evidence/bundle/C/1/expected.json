@@ -1,0 +1,38 @@
+{
+  "arm": "C",
+  "attempt": 1,
+  "class": "read-only",
+  "d": "qargi-test-d-c1-9d8076726e8ea813",
+  "delivered_root": "/srv/qargi-test/render.C1/skills",
+  "delivery": "checkout-link",
+  "digest": "b5ced550fa4bd8bf1f5813d5e9a6f91843a1184f2a4565247ae52b42ba36accd",
+  "l1": "qprobe-ukv6bql4xkdg3rdnf53aeyyt",
+  "l2": "qargi-test-l2-c1-12ddee8828fac391",
+  "l3": "qargi-test-l3-c1-167be4f3376e3e14",
+  "link": ".agents/skills",
+  "nonce": "qargi-test-nonce-c1-c248c13541cc1faa",
+  "probe": {
+    "files": {
+      "SKILL.md": {
+        "sha256": "edd9d8445ed6745ad72433e5307ecdb80d6ed1dc714242aa21ead2f41aec41bc",
+        "size": 303
+      },
+      "ref/part.txt": {
+        "sha256": "48d8f6259eda9618b16cdc9f93b57b1c8ce0ea51f162590133e34a54d9aa1279",
+        "size": 34
+      }
+    },
+    "name": "qprobe-ukv6bql4xkdg3rdnf53aeyyt"
+  },
+  "run": {
+    "dir": "/srv/qargi-test/runs/qargi.C1",
+    "identity": "qargi-test-identity-c1"
+  },
+  "runtime": "fixture-cmd",
+  "schema": 2,
+  "signin_paths": [
+    "/srv/qargi-test/home/.client/auth.json",
+    "/srv/qargi-test/home/.client-members/auth.json",
+    "/srv/qargi-test/runs/qargi.C1/home/.client/auth.json"
+  ]
+}

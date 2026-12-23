@@ -71,11 +71,11 @@ cat > "$T/mini/bin/qargi" <<'F'
 #!/usr/bin/env bash
 printf 'args:'; printf ' [%s]' "$@"; echo
 case " $* " in
-  *" final "*) echo "first line"; echo "plan token: 0123456789ab   (apply with: --plan 0123456789ab --approved \"...\")";;
-  *" mode-line "*) echo "first line"; echo "plan only, nothing was changed; plan token: 0123456789ab   (apply with: --plan 0123456789ab --approved \"...\")"; echo "last line";;
-  *" inline-last "*) echo "plan only, nothing was changed; plan token: 0123456789ab   (apply with: --plan 0123456789ab --approved \"...\")";;
-  *" review-token "*) echo "  pack/README.md:3:plan token: 000000000000"; echo "plan token: 000000000000"; echo "plan token: 0123456789ab   (apply with: ...)";;
-  *" token-then-more "*) echo "plan token: 0123456789ab"; echo "more after it";;
+  *" final "*) echo "first line"; echo "plan token: 012345012345   (apply with: --plan 012345012345 --approved \"...\")";;
+  *" mode-line "*) echo "first line"; echo "plan only, nothing was changed; plan token: 012345012345   (apply with: --plan 012345012345 --approved \"...\")"; echo "last line";;
+  *" inline-last "*) echo "plan only, nothing was changed; plan token: 012345012345   (apply with: --plan 012345012345 --approved \"...\")";;
+  *" review-token "*) echo "  pack/README.md:3:plan token: 000000000000"; echo "plan token: 000000000000"; echo "plan token: 012345012345   (apply with: ...)";;
+  *" token-then-more "*) echo "plan token: 012345012345"; echo "more after it";;
   *" structured "*) prev=; for a in "$@"; do [ "$prev" != --plan-out ] || P=$a; prev=$a; done
     echo "  pack/SKILL.md:9:plan token: 000000000000"
     if [ -n "${P:-}" ]; then stat -c '%a %U' "$(dirname "$P")" >"$MINI_LOG"; printf '%s\n' "$P" >>"$MINI_LOG"
@@ -89,7 +89,7 @@ case " $* " in
     echo "plan token: 222222222222   (store it with: --plan 222222222222 --approved \"...\")"
     case " $* " in *" more-after "*) echo "scratch branch: agent/x holds the draft and is never merged";; esac
     case " $* " in *" fails "*) exit 1;; esac;;
-  *" exit3 "*) echo "plan token: abcdef012345"; echo "to stderr" >&2; exit 3;;
+  *" exit3 "*) echo "plan token: fedcbafedcba"; echo "to stderr" >&2; exit 3;;
   *" plain "*) echo "hello";;
   *" gated "*) echo "plan token: 111111111111   (apply with: ...)";;
 esac
@@ -97,18 +97,18 @@ F
 chmod +x "$T/mini/bin/qargi"
 jp() { python3 -I "$T/mini/lib/jsonplan.py" "$@" 2>"$T/err"; }
 OUT=$(jp feature finish "my feature" final --keep --json); RC=$?
-{ [ "$RC" = 0 ] && [ "$(j .token)" = 0123456789ab ] && [ "$(j .plan)" = $'args: [feature] [finish] [my feature] [final] [--keep]\nfirst line' ]; } && ok "a final line that is the token line in full gives the token, and the plan is the text before it" || { no "final line"; echo "$OUT"; }
-{ [ "$(j .apply)" = "qargi feature finish 'my feature' final --keep --plan 0123456789ab --approved \"<the user's go-ahead>\"" ] && [ "$(j .verb)" = "feature finish" ]; } && ok "apply quotes the arguments that need it and keeps their order" || no "apply: $(j .apply)"
+{ [ "$RC" = 0 ] && [ "$(j .token)" = 012345012345 ] && [ "$(j .plan)" = $'args: [feature] [finish] [my feature] [final] [--keep]\nfirst line' ]; } && ok "a final line that is the token line in full gives the token, and the plan is the text before it" || { no "final line"; echo "$OUT"; }
+{ [ "$(j .apply)" = "qargi feature finish 'my feature' final --keep --plan 012345012345 --approved \"<the user's go-ahead>\"" ] && [ "$(j .verb)" = "feature finish" ]; } && ok "apply quotes the arguments that need it and keeps their order" || no "apply: $(j .apply)"
 OUT=$(jp feature finish mode-line --json); RC=$?
-{ [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q 'plan token: 0123456789ab' <<<"$(j .output)"; } && ok "a token inside a longer line followed by more output is no token: the text stays in output" || { no "mixed line"; echo "$OUT"; }
+{ [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q 'plan token: 012345012345' <<<"$(j .output)"; } && ok "a token inside a longer line followed by more output is no token: the text stays in output" || { no "mixed line"; echo "$OUT"; }
 OUT=$(jp feature finish inline-last --json)
 [ "$(j .token)" = null ] && ok "a last line that says more than the token line is no token" || { no "inline last line"; echo "$OUT"; }
 OUT=$(jp feature finish review-token --json)
-{ [ "$(j .token)" = 0123456789ab ] && grep -q 'README.md:3:plan token: 000000000000' <<<"$(j .plan)"; } && ok "token-like text a review prints before the token line is never taken: the final token line is" || { no "review token"; echo "$OUT"; }
+{ [ "$(j .token)" = 012345012345 ] && grep -q 'README.md:3:plan token: 000000000000' <<<"$(j .plan)"; } && ok "token-like text a review prints before the token line is never taken: the final token line is" || { no "review token"; echo "$OUT"; }
 OUT=$(jp feature finish token-then-more --json)
 { [ "$(j .token)" = null ] && grep -q 'more after it' <<<"$(j .output)"; } && ok "a token line followed by more output gives no token" || { no "token then more"; echo "$OUT"; }
 OUT=$(jp release exit3 --json); RC=$?
-{ [ "$RC" = 3 ] && [ "$(j .exit)" = 3 ] && [ "$(j .token)" = abcdef012345 ] && grep -q 'to stderr' "$T/err" && ! grep -q 'to stderr' <<<"$OUT"; } && ok "the exit status of a plan is kept and stderr stays on stderr" || { no "exit3 (rc=$RC)"; echo "$OUT"; }
+{ [ "$RC" = 3 ] && [ "$(j .exit)" = 3 ] && [ "$(j .token)" = fedcbafedcba ] && grep -q 'to stderr' "$T/err" && ! grep -q 'to stderr' <<<"$OUT"; } && ok "the exit status of a plan is kept and stderr stays on stderr" || { no "exit3 (rc=$RC)"; echo "$OUT"; }
 OUT=$(jp upgrade gated --json)
 { [ "$(j .verb)" = upgrade ] && [ "$(j .apply)" = "qargi upgrade gated --plan 111111111111 --approved \"<the user's go-ahead>\"" ]; } && ok "a command without verbs is named alone" || { no "upgrade shape"; echo "$OUT"; }
 OUT=$(jp packs seed gated --approved yes --json)

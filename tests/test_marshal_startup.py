@@ -30,7 +30,7 @@ class Ceiling(unittest.TestCase):
                 return subprocess.run(["git", "-C", h.repo] + list(a), check=True, capture_output=True, env=h.env)
             git("init", "-q", ".")
             git("remote", "add", "origin", "/nonexistent/origin.git")        # the store checks that the switch's remote exists, and asks nothing of it (--no-fetch)
-            line = MS.keygen(os.path.join(h.conf, "credentials", "marshal_ed25519"), "lead@host")
+            line = MS.keygen(os.path.join(h.conf, "credentials/marshal_ed25519"), "lead@host")
             os.makedirs(os.path.join(h.state, "marshal"))
             MS.signers_add(os.path.join(h.state, "marshal", "alpha.signers"), line)
             with open(os.path.join(h.state, "marshal", "alpha.enabled"), "w") as f:

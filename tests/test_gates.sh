@@ -226,7 +226,9 @@ out=$($F verify gt 2>&1); rc=$?
 # --- 9. the coordinator label (QARGI_ACTOR): coordinator class, a narrowing and nothing else
 # The label is attribution. A session that carries a valid one may run only a coordinator's verbs on its own feature; every other verb is refused (exit 2, one message
 # that names the label and the verb) before it changes anything. Unset or empty changes nothing.
-$F start alpha >/dev/null 2>&1; $F start beta >/dev/null 2>&1
+# Both the checkout and TMP can be inside a member run. Give the fixture lead a neutral cwd
+# for lease creation and review, with the repository, config and state all under T.
+(cd / && $F start alpha && $F start beta) >/dev/null || no "start the coordinator features"
 setgates '[]'
 LBL=lead-one:coord:alpha:1
 # snap: one digest of everything a refused verb must leave alone: every ref of the repository and its work trees, every file of the state (the registry, the audit log, the records) and of the configuration
@@ -316,18 +318,20 @@ done
 ! grep -rqF "coord:" "$T/s" "$T/c" && ! git -C "$R" for-each-ref --format='%(refname)' | grep -q coord && ok "no record, ref or audit line of the state holds the label" || no "the label leaked into: $(grep -rlF 'coord:' "$T/s" "$T/c")"
 
 # the narrowing is enforced where the target is resolved: the scripts check the run, the feature or the base they act on, after their own parse, so a command line that the gate
-# reads one way and the script another (a run word that is a link named after an option, a path with a link before a "..", a collected output that is a run inside another run's
-# directory) is refused all the same, with nothing changed. The gate stays the first line.
+# reads one way and the script another (a run word that is a link named after an option, a path with a link before a "..", a collected output named after another run)
+# is refused all the same, with nothing changed. The gate stays the first line.
 mkdir -p "$T/scr1" "$T/scr2" "$T/cwd"
 prep() { # LABEL BASE SLUG SCRATCH -> the run directory
-  QARGI_ACTOR=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$4" </dev/null | sed -n '1,/^$/s/^RUN=//p'
+  local result run
+  result=$(QARGI_ACTOR=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$4" </dev/null) || return 1
+  run=$(sed -n '1,/^$/s/^RUN=//p' <<<"$result")
+  [[ $run == "$4"/qargi.?????? && -d $run ]] || return 1
+  printf '%s\n' "$run"
 }
-RB=$(prep lead-one:coord:beta:1 feature/beta bb "$T/scr1")      # a run of beta, in scr1
-RA0=$(prep "$LBL" feature/alpha aa "$T/scr2")                   # a run of alpha, in scr2
-RC=$(prep "$LBL" feature/alpha cc "$RB")                        # a run of alpha prepared with its scratch inside the run of beta
-[ -d "$RB" ] && [ -d "$RA0" ] && [ -d "$RC" ] && ok "the runs of the narrowing tests are prepared (beta's, alpha's, and alpha's inside beta's)" || no "prepare: $RB $RA0 $RC"
+RB=$(prep lead-one:coord:beta:1 feature/beta bb "$T/scr1") || { no "prepare beta"; exit 1; }
+RA0=$(prep "$LBL" feature/alpha aa "$T/scr2") || { no "prepare alpha"; exit 1; }
 RA=$RA0
-runsnap() { { snap; find "$RB" "$RA" -printf '%p %s %T@\n' | sort; } | sha256sum; }
+runsnap() { { snap; find "$RB" "$RA" "$T/cwd" -printf '%p %s %T@\n' | sort; } | sha256sum; }
 vec_refused() { # NAME WANT-TEXT CWD WORDS...: refused under the label of alpha, exit 2, with WANT-TEXT, and nothing changed (state, refs, the runs)
   local name=$1 want=$2 cwd=$3 b a out rc; shift 3
   b=$(runsnap); out=$(cd "$cwd" && QARGI_ACTOR=$LBL "$DA" "$@" 2>&1 </dev/null); rc=$?; a=$(runsnap)
@@ -336,11 +340,65 @@ vec_refused() { # NAME WANT-TEXT CWD WORDS...: refused under the label of alpha,
 }
 LIBD=$PWD/lib
 gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the label of alpha, from the directory of the link: 0 when it lets the command line through
+  # A renewal here would already be in vec_refused's starting snapshot.
+  local before rc
+  before=$(runsnap)
   (cd "$T/cwd" && QARGI_ACTOR=$LBL python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["actor-gate"] + sys.argv[2:]))' "$LIBD" "$@" >/dev/null 2>&1)
+  rc=$?
+  [ "$before" = "$(runsnap)" ] || no "early gate changed state under $LBL: $*"
+  return "$rc"
 }
-# 3 (before alpha's run is renamed below, which makes two runs of one name). review check on a collected output that is a run inside another run's directory: the argument is read as OUT of beta's run
+# 3 (before alpha's run is renamed below, which makes two runs of one name). Prepare makes no run inside another run; one of before that rule is still in the registry.
+# Prepare can renew alpha's lease before the allocation check.
+allocation_snap() { { sha256sum "$T/s/local-runs.jsonl"; find "$RB" -printf '%p %s %T@\n' | sort; } | sha256sum; }
+before=$(allocation_snap)
+out=$(QARGI_ACTOR=$LBL "$DA" local prepare --repo "$R" --base feature/alpha --slug cc --scratch "$RB" 2>&1 </dev/null); rc=$?
+[ "$rc" != 0 ] && grep -qF "unsafe --scratch $RB: inside a member RUN" <<<"$out" && [ "$before" = "$(allocation_snap)" ] \
+  && ok "prepare refuses a scratch inside beta's run without changing it or the registry" || no "nested prepare rc=$rc: $out"
+# Recreate a pre-lifecycle nested run from alpha's files, with its own name and internal TMP.
+RC=$(mktemp -d "$RB/qargi.XXXXXX") || exit 1
+cp -a "$RA0/." "$RC/" && mkdir -p "$RC/tmp" && printf '%s\n' "$RC/tmp" > "$RC/tmpdir" || exit 1
+jq -ec --arg a "$RA0" --arg c "$RC" --arg tmp "$RC/tmp" 'select(.run == $a) | del(.lifecycle, .in_session_runtime, .command_request, .runtime, .model)
+  | .run = $c | .tmpdir = $tmp | .slug = "cc"' "$T/s/local-runs.jsonl" > "$T/nested" &&
+  cat "$T/nested" >> "$T/s/local-runs.jsonl" || exit 1
+# 3. A registered run owns its out even inside another run, despite a competing manifest at its root.
 echo '{}' > "$RC/manifest.json"
-vec_refused "review check RUN-B/qargi.NAME renews no lease of beta" "on a run based on feature/beta" "$T" review check "$RC"
+gate_alone review check "$RC" && ok "the early gate admits alpha's nested run" || no "early refusal of alpha's nested run"
+LBL=lead-one:coord:beta:1 gate_alone review check "$RC"; rc=$?
+[ "$rc" = 2 ] && ok "the early gate refuses the nested run to beta" || no "beta gate on nested alpha rc=$rc"
+selected=$(python3 -I "$LIBD/reports.py" output "$RC")
+[ "$selected" = "$RC/out" ] && ok "the prepared run selects its own OUT" || no "nested OUT: $selected"
+review_renews_only() { # FEATURE OTHER RUN-OR-OUT NOW
+  local feature=$1 other=$T/s/features/app-$2.json target=$3 now=$4 before out rc
+  before=$(sha256sum "$other")
+  out=$(cd / && QARGI_ACTOR=lead-one:coord:$feature:1 QARGI_MARSHAL_NOW=$now "$DA" review check "$target" 2>&1 </dev/null); rc=$?
+  [ "$rc" = 1 ] && grep -qF "FAIL no patches found in ${target%/out}/out," <<<"$out" \
+    && jq -e --argjson now "$now" '.renewed_at == ($now | todate)' "$T/s/features/app-$feature.json" >/dev/null \
+    && [ -n "$before" ] && [ "$before" = "$(sha256sum "$other")" ] \
+    && ok "review checks $feature's empty OUT and renews only $feature at $now" || no "$feature review or lease at $now rc=$rc: $out"
+}
+# Advance past both leases' renewal throttle, then past alpha's new renewal too.
+review_now=$(jq -s 'map(.renewed_at | fromdate) | max + 3600' "$T/s/features/app-"{alpha,beta}.json)
+review_renews_only alpha beta "$RC" "$review_now"
+refusal_now=$((review_now + 3600))
+leases_before=$(sha256sum "$T/s/features/app-"{alpha,beta}.json) || no "cannot snapshot both leases"
+QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$RB/out"; rc=$?
+[ "$rc" = 2 ] && ok "the early gate refuses beta's own OUT to alpha" || no "alpha gate on beta's OUT rc=$rc"
+QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check on beta's own OUT" "on a run based on feature/beta" / review check "$RB/out"
+
+# A collected OUT named like alpha, under a copy named like beta. Only the parent has
+# run markers. The early gate sees alpha's id, but review resolves the parent by beta's id.
+copy=$T/cwd/${RB##*/}
+collected=$copy/${RC##*/}
+mkdir -p "$collected"
+touch "$copy/refs.before" "$copy/ability"
+echo '{}' > "$collected/manifest.json"
+QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$collected" && ok "the early gate admits the collected OUT by alpha's id" || no "early refusal of the collected OUT"
+QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check rechecks the resolved parent" "on a run based on feature/beta" / review check "$collected"
+# At the same instant, an authorized review must visibly renew either lease.
+sha256sum --check --status <<<"$leases_before" && ok "both leases are unchanged before authorized reviews" || no "a lease changed before authorized reviews"
+review_renews_only alpha beta "$RC" "$refusal_now"
+review_renews_only beta alpha "$RB/out" "$refusal_now"
 # alpha's run gets the name of beta's, in the other scratch directory: the registry names it so, and the gate reads the physical path of a word with a link before a ".."
 RA=$T/scr2/${RB##*/}; mv "$RA0" "$RA"
 jq -c --arg o "$RA0" --arg n "$RA" 'if .run == $o then .run = $n else . end' "$T/s/local-runs.jsonl" > "$T/s/local-runs.new" && mv "$T/s/local-runs.new" "$T/s/local-runs.jsonl"

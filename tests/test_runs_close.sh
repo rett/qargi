@@ -39,7 +39,7 @@ collect() {
   mkdir -p "$r/out/patches"; git -C "$r/clone" format-patch -q -o "$r/out/patches" "$base..HEAD"
   git -C "$r/clone" log --reverse --format='%H%x09%s' "$base..HEAD" | jq -R -s -c '
     [split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
+    | {status:"DONE", commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
        patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$r/out/manifest.json"
   echo "# series" > "$r/out/series.md"
 }

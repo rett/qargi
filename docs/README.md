@@ -38,7 +38,7 @@ request.
 | Topic | Contents |
 |---|---|
 | [Install and upgrade](install-and-upgrade/README.md) | Install, where the data lives, running a branch checkout, upgrading the installed tool, cloud profiles per project, export and import |
-| [Flow](flow/README.md) | Naming convention, roles and members, methodologies, git-flow (features, releases, hotfixes, detached and parking branches), the feature marshal |
+| [Flow](flow/README.md) | Naming convention, roles and members, methodologies, git-flow (features, releases, hotfixes, detached and parking branches), the feature marshal, the [exact-tree gate](flow/gate.md) (`qargi gate`: signed records of the checks run on one exact tree), [owner keys](flow/owner-keys.md) (the signed release tag) |
 | [Members and providers](members-and-providers/README.md) | Members and the guard, choosing models, providers and runtimes, Codex as lead and as member |
 | [Skills, tools and memory](skills-tools-and-memory/README.md) | The skills and the command, skills and tools in a local session, baseline packs, medium and generator packs, the artifact store, memory tiers, splitting, merging and moving memory, finding tools |
 | [Reference](reference/README.md) | Help, the manual page, completion, command conventions |

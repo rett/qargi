@@ -43,6 +43,14 @@ rec() { jq -r "$2" "$LIB/skills/$1/.pack.json"; }
 shown() { echo "$OUT" | head -5 | sed 's/^/       | /'; }
 empty_lib() { [ -z "$(ls -A "$LIB/skills" 2>/dev/null)" ]; }
 
+# The last shipped pack fails review before even the first pack is installed.
+fresh
+mkdir "$SK/gamma-pack/ref"
+cp "$SK/gamma-pack/SKILL.md" "$SK/gamma-pack/ref/Skill.MD"
+OUT=$($DA packs seed --install 2>&1); RC=$?
+{ [ "$RC" = 1 ] && has 'the shipped pack gamma-pack fails its review' && empty_lib; } \
+  && ok "seed refuses a nested skill before storing any pack" || no "nested seed (rc=$RC): $OUT"
+
 # --- 1. a plan on an empty library: every pack is an add, a token is printed, nothing is stored
 fresh
 plan

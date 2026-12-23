@@ -13,6 +13,8 @@ GIT=T/scr/qargi.XXXXXX/git
 BASE_SHA=SHA
 CONTRACT=T/scr/qargi.XXXXXX/contract
 
+SANDBOX=strong
+
 TASK-BLOCK PATHS
 RUN_DIR=T/scr/qargi.XXXXXX
 CLONE=T/scr/qargi.XXXXXX/clone
@@ -41,10 +43,12 @@ exit 0
   "command_request": 1,
   "lead": null,
   "lifecycle": 1,
+  "model": "gpt-6-luna",
   "profile": "worker-fast",
   "project": "nxcommand",
   "repo": "REPO",
   "run": "RUN",
+  "runtime": "codex",
   "slug": "nxa",
   "tmpdir": "TMP"
 }
@@ -55,7 +59,7 @@ ROLE=review
 CLASS=read-only
 PROFILE=review
 MEMBER=reviewer
-MODEL=gpt-6.1-sol
+MODEL=gpt-6.2-sol
 EFFORT=high
 CLONE=T/scr/qargi.XXXXXX/clone
 OUT=T/scr/qargi.XXXXXX/out
@@ -63,6 +67,8 @@ TMP=T/qargi-run.XXXXXX
 GIT=T/scr/qargi.XXXXXX/git
 BASE_SHA=SHA
 CONTRACT=T/scr/qargi.XXXXXX/contract
+
+SANDBOX=strong
 
 TASK-BLOCK PATHS
 RUN_DIR=T/scr/qargi.XXXXXX
@@ -92,10 +98,12 @@ exit 0
   "command_request": 1,
   "lead": null,
   "lifecycle": 1,
+  "model": "gpt-6.2-sol",
   "profile": "review",
   "project": "nxcommand",
   "repo": "REPO",
   "run": "RUN",
+  "runtime": "codex",
   "slug": "nxb",
   "tmpdir": "TMP"
 }

@@ -9,16 +9,14 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+# shellcheck source=fakeprov.sh
+. tests/fakeprov.sh
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/bin"
 J=$T/s/ref-journal.jsonl; Z=0000000000000000000000000000000000000000
 # a fake gh (the release finish asks for CI and opens pull requests)
-cat > "$T/bin/gh" <<G
-#!/usr/bin/env bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
-G
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
 chmod +x "$T/bin/gh"; export PATH=$T/bin:$PATH
 A=$T/app; git init -q -b master "$A"; git init -q --bare "$T/origin.git"
 mkdir -p "$A/internal"; echo 0.1.0 > "$A/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$A/CHANGELOG.md"; echo a > "$A/internal/a.go"
@@ -41,7 +39,7 @@ mk() { GIT_AUTHOR_DATE="2026-10-27T10:00:00" GIT_COMMITTER_DATE="2026-10-27T10:0
 manifest() { # dir: a manifest for the commits BASE..HEAD of the current directory
   git log --reverse --format='%H%x09%s' "$BASE..HEAD" | jq -R -s -c '
     [split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
-    | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
+    | {status:"DONE", commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
        patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$1/manifest.json"; }
 seriesrun() { # slug file base -> RUN prepared on base, with a one-commit series returned in out/
   local r c
@@ -81,7 +79,7 @@ $DA review apply "$RB" >/dev/null 2>&1 && $F merge fa agent/b >/dev/null 2>&1 &&
 # the journal's shape: one JSON line per move with every field
 bad=$(jq -c 'select((keys - ["why"] | sort) != ["at","by","epoch","new","old","project","ref","repo","verb"] or (.old|test("^[0-9a-f]{40}$")|not) or (.new|test("^[0-9a-f]{40}$")|not) or (.epoch|type) != "number" or .project != "app" or (.by|length) == 0 or (.verb|length) == 0)' "$J" 2>&1 | head -3)
 [ -f "$J" ] && [ -z "$bad" ] && ok "every journal line has at, epoch, verb, project, repo, ref, old, new and by" || no "journal lines: $bad"
-[ "$(jq -r '.repo' "$J" | sort -u | wc -l)" = 1 ] && ok "every line names the same repository" || no "repo field"
+[ "$(jq -r '.repo' "$J" | sort -u)" = "$(readlink -f "$A/.git")" ] && ok "every line names the common git directory" || no "repo field"
 jq -e 'select(.verb | test("merge"))' "$J" >/dev/null && ok "the verb of a merge says so" || no "verb"
 
 # --- a refused or failed operation journals nothing
@@ -142,7 +140,9 @@ refused "$R" "a journal entry for a different repository"
 R=$(fresh r-old); $F start j3 >/dev/null 2>&1; tamper '.epoch = 1 | .at = "1970-01-01T00:00:01Z"'
 refused "$R" "a journal entry older than the run's start"
 R=$(fresh r-deleted); git -C "$A" branch -D agent/gone >/dev/null
-refused "$R" "a deleted branch that was not journaled"
+out=$(verify "$R"); rc=$?
+[ "$rc" = 2 ] && grep -qF "branch deleted: refs/heads/agent/gone (was $(sha develop)) (not in the lead's ref journal)" <<<"$out" \
+  && ok "verify refuses an observed unjournaled deletion" || no "observed deletion: rc=$rc $out"
 
 # Removing the public mirror cannot return a privately verified run to strict mode.
 git -C "$A" branch agent/pv develop
@@ -265,7 +265,7 @@ if [ $rc = 1 ] && grep -q "not merged into any branch yet" <<<"$out" && grep -qF
   ok "clean of a run whose applied branch was rewritten by hand names qargi ref record --rewrite with the branch and both tips"
 else no "clean hint: rc=$rc $out"; fi
 out=$($DA local close "$RH" --applied-by-am 2>&1); rc=$?
-if [ $rc = 1 ] && grep -q "merge that branch" <<<"$out" && grep -qF "qargi ref record --rewrite agent/rwh $ht $ht2 --why" <<<"$out" && [ -d "$RH" ]; then
+if [ $rc = 1 ] && grep -qF "merge of applied tip $ht is unconfirmed" <<<"$out" && ! grep -q "feature merge" <<<"$out" && grep -qF "qargi ref record --rewrite agent/rwh $ht $ht2 --why" <<<"$out" && [ -d "$RH" ]; then
   ok "close --applied-by-am names the same fix"
 else no "close hint: rc=$rc $out"; fi
 # The public mirror is member-writable; the completed private record supplies the diagnostic.
@@ -317,7 +317,7 @@ RN=$(seriesrun rwn rwn.go feature/rwf); $DA review apply "$RN" >/dev/null 2>&1 |
 out=$($DA local clean "$RN" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "not merged into any branch yet: qargi feature merge NAME agent/rwn" <<<"$out" && ! grep -q "rewrite" <<<"$out" && ok "an unmerged branch at its journaled tip: the refusal is as before, no rewrite is named" || no "plain refusal: rc=$rc $out"
 out=$($DA local close "$RN" --applied-by-am 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "merge that branch" <<<"$out" && ! grep -q "rewrite" <<<"$out" && ok "close of an applied run at its journaled tip: as before" || no "plain close refusal: rc=$rc $out"
+[ $rc = 1 ] && grep -q "qargi feature merge NAME agent/rwn" <<<"$out" && ! grep -q "rewrite" <<<"$out" && ok "close names the branch while it still points to the private tip" || no "plain close refusal: rc=$rc $out"
 
 # --- qargi ref record --rewrite of a release or hotfix branch: allowed while origin has no branch of that name (asked live), the same tree, journaled as any rewrite
 git -C "$A" branch release/9.0.0 "$(git -C "$A" commit-tree -p develop -m "release: a fix" "$(git -C "$A" rev-parse 'develop^{tree}')")"   # one commit on top of develop, so that same() has a parent to reuse
@@ -759,11 +759,11 @@ out=$(verify "$RD"); rc=$?
   && ok "a run prepared at the noted commit is refused after the prune, as the note said: the journal does not lead from it to the deleted tip" || no "verify of the run at the noted commit: rc=$rc $out"
 # merged.py: a run's applied tip is merged when a commit the lead rewrote it to is; a damaged line neither hides the rewrite nor goes unsaid
 mkdir -p "$T/ms"; hc=$(hand develop); dv=$(sha develop)
-{ printf '%s\n' 'not json at all'; jq -nc --arg r "$(readlink -f "$A")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}'; printf '%s' '{"verb":"review:apply","re'; } > "$T/ms/ref-journal.jsonl"
+{ printf '%s\n' 'not json at all'; jq -nc --arg r "$(readlink -f "$A/.git")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}'; printf '%s' '{"verb":"review:apply","re'; } > "$T/ms/ref-journal.jsonl"
 out=$(python3 -I "$ROOT/lib/merged.py" "$A" "$hc" --state "$T/ms" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grep -c "^qargi: warning: 2 lines of the ref journal $T/ms/ref-journal.jsonl are not JSON" <<<"$out")" = 1 ] && [ "$(wc -l <<<"$out")" = 1 ] \
   && ok "merged.py follows a recorded rewrite past damaged lines (one cut off at the end) and warns once, naming how many" || no "merged.py with damaged lines: rc=$rc $out"
-mkdir -p "$T/ms2"; jq -nc --arg r "$(readlink -f "$A")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}' > "$T/ms2/ref-journal.jsonl"
+mkdir -p "$T/ms2"; jq -nc --arg r "$(readlink -f "$A/.git")" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}' > "$T/ms2/ref-journal.jsonl"
 out=$(python3 -I "$ROOT/lib/merged.py" "$A" "$hc" --state "$T/ms2" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "and says nothing about a journal whose every line is JSON" || no "merged.py with a clean journal: rc=$rc $out"
 
@@ -832,21 +832,127 @@ git -C "$A" branch agent/lb develop; lb0=$(sha agent/lb); lb1=$(hand "$lb0")
 jl "$A" refs/heads/agent/lc "$lb0" "$lb1" test:local ''
 [ "$(jq -c 'select(.verb == "test:local") | has("ahead")' "$J" | paste -sd' ')" = false ] && ok "a line of a local ref has no \"ahead\" field" || no "local line: $(tail -n 1 "$J")"
 
-# --- the guard protects the journal from a member; reading stays allowed
-RG=$(mkrun guard-run); cd "$RG/clone" || exit 1
-g() { # tool, json input -> exit status of the guard run in the clone, as a member would
-  jq -nc --arg t "$1" --argjson i "$2" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c}' | "$DA" __guard 2>"$T/guard.err" >/dev/null; }
-for spec in "Write|$(jq -nc --arg p "$J" '{file_path:$p, content:"x"}')" "Edit|$(jq -nc --arg p "$J" '{file_path:$p, old_string:"a", new_string:"b"}')" \
-            "Bash|$(jq -nc --arg c "echo '{}' >> $J" '{command:$c}')" "Bash|$(jq -nc --arg c "sed -i s/a/b/ $J" '{command:$c}')" \
-            "Bash|$(jq -nc --arg c "cat x | tee $J" '{command:$c}')" "Bash|$(jq -nc --arg c "rm -f $J" '{command:$c}')" "Bash|$(jq -nc --arg c "cp x $J" '{command:$c}')" \
-            "Bash|$(jq -nc --arg c "head -n 0 $J > $J.new && mv $J.new $J" '{command:$c}')"; do
-  g "${spec%%|*}" "${spec#*|}"; rc=$?
-  [ $rc = 2 ] && ok "the guard refuses a member's ${spec%%|*} to the journal (${spec#*|})" || no "guard let through ${spec%%|*} ${spec#*|} (rc=$rc)"
+# A run observes the same branch moves whichever worktree the lead used to journal them.
+W=$T/linked
+git -C "$A" worktree add -q --detach "$W" develop || no "(setup) linked worktree"
+git -C "$A" branch agent/shared develop
+gpush agent/shared develop
+for direction in from-linked from-main; do
+  if [ "$direction" = from-linked ]; then reader=$W writer=$A; else reader=$A writer=$W; fi
+  run=$(A=$reader mkrun "$direction")
+  old=$(sha agent/shared); new=$(hand "$old")
+  git -C "$writer" update-ref refs/heads/agent/shared "$new" "$old" || no "(setup) move agent/shared"
+  jl "$writer" refs/heads/agent/shared "$old" "$new" feature:finish ''
+  A=$writer gpush agent/shared "$new"
+  A=$writer jp refs/heads/agent/shared "$old" "$new" feature:finish
+  out=$(verify "$run"); rc=$?
+  if [ "$direction" = from-linked ]; then linked_run=$run; fi
+  [ "$rc" = 0 ] && grep -qF 'agent/shared moved by qargi feature finish' <<<"$out" \
+    && grep -qF 'agent/shared on origin moved by qargi feature finish' <<<"$out" \
+    && ok "$direction verifies a move journaled from the other checkout and names the verb" || no "$direction: rc=$rc $out"
 done
-for spec in "Read|$(jq -nc --arg p "$J" '{file_path:$p}')" "Bash|$(jq -nc --arg c "cat $J" '{command:$c}')" "Bash|$(jq -nc --arg c "grep -c agent $J" '{command:$c}')" \
-            "Bash|$(jq -nc --arg c "jq . $J > $RG/out/copy.json" '{command:$c}')"; do
-  g "${spec%%|*}" "${spec#*|}"; rc=$?
-  [ $rc = 0 ] && ok "the guard lets a member read the journal (${spec#*|})" || no "guard refused a read ${spec#*|} (rc=$rc): $(cat "$T/guard.err")"
+# The last review:apply overrides a member's tip, and a rewrite from another worktree settles it.
+jl "$A" refs/heads/agent/shared '' "$new" review:apply ''
+python3 -I "$ROOT/lib/merged.py" "$W" "$(sha develop)" --state "$T/s" --branch agent/shared; rc=$?
+[ "$rc" = 1 ] && ok "the linked worktree sees the unmerged review tip from main" || no "merged.py ignored review:apply: rc=$rc"
+jl "$W" refs/heads/agent/shared "$new" "$(sha develop)" ref:rewrite ''
+python3 -I "$ROOT/lib/merged.py" "$A" "$new" --state "$T/s" \
+  && ok "main sees the rewrite from the linked worktree" || no "merged.py ignored the rewrite"
+
+# Without the checkout, Git cannot identify the repository for even a matching deletion.
+run=$(A=$W mkrun missing-worktree)
+jl "$W" refs/heads/agent/shared "$new" '' branch:prune '' '' strict || no "(setup) journal the deletion"
+git -C "$A" worktree remove "$W" || no "remove linked worktree"
+for candidate in "$run" "$linked_run"; do
+  id=${candidate##*/}
+  proof=$T/s/attempts/$id
+  saved=$T/s/runs/$id
+  cp -R "$proof" "$T/$id.before" || no "(setup) copy private evidence"
+  if [ "$candidate" = "$linked_run" ]; then
+    cp -R "$saved" "$T/saved.before" && cp "$candidate"/{verified,refs.after,refs.accepted,refs.diff} "$T/" || no "(setup) copy previous verification"
+  fi
+  out=$(verify "$candidate"); rc=$?
+  [ "$rc" = 3 ] && grep -qF "repository identity unavailable" <<<"$out" && grep -qF "Refs were not compared" <<<"$out" \
+    && grep -qF "Preserve the run" <<<"$out" && ! grep -Eq 'deleted|accepted|refs unchanged|--discard' <<<"$out" \
+    && ok "missing checkout blocks comparison without claiming a ref move" || no "missing worktree: rc=$rc $out"
+  diff -r "$T/$id.before" "$proof" || no "private evidence changed without observation"
+  if [ "$candidate" = "$linked_run" ]; then
+    diff -r "$T/saved.before" "$saved" || no "lost previous saved verification"
+    for file in verified refs.after refs.accepted refs.diff; do
+      cmp -s "$T/$file" "$candidate/$file" || no "previous $file changed"
+    done
+  else
+    [ ! -e "$saved" ] && [ ! -e "$candidate/verified" ] && [ ! -e "$candidate/refs.accepted" ] || no "accepted the unobserved run"
+  fi
+done
+
+run=$(fresh r-key)
+git -C "$A" branch agent/key develop
+jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+tamper '.repo |= rtrimstr("/.git")'
+refused "$run" "a move journaled under the old checkout path"
+jl "$T/solo" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+refused "$run" "the same move journaled in an unrelated repository"
+
+ln -s "$T/origin.git" "$T/bare-link"
+jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''
+[ "$(tail -n 1 "$J" | jq -r .repo)" = "$(readlink -f "$T/origin.git")" ] \
+  && ok "a bare repository is keyed by its resolved directory" || no "bare journal key: $(tail -n 1 "$J")"
+
+# --- the guard protects the journal from a member
+# Prepare this run for the same in-session runtime that supplies the hook.
+jq '.models.provider.local = "claude-code"' "$T/c/projects/app.json" > "$T/app.json" && mv "$T/app.json" "$T/c/projects/app.json" || exit 1
+fake_process_bwrap "$T/bwrap" || exit 1
+RG=$(QARGI_BWRAP=$T/bwrap mkrun guard-run)
+[[ -n $RG && -d $RG/clone && -d $RG/out ]] || { no "(setup) prepare guard-run"; exit 1; }
+jq -es --arg run "$RG" 'last | .run == $run and .in_session_runtime == "claude-code" and (has("command_request") | not)' "$QARGI_STATE/local-runs.jsonl" >/dev/null || exit 1
+cd "$RG/clone" || exit 1
+guard_check() { # expected decision, tool, JSON input
+  local expected=$1 tool=$2 input=$3 msg rc
+  msg=$(jq -nc --arg t "$tool" --argjson i "$input" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c}' |
+    "$DA" __guard --project app --roles build 2>&1); rc=$?
+  case $expected in
+    allow) [[ $rc = 0 && -z $msg ]] ;;
+    journal) [[ $rc = 2 && $msg = *"the lead's ref journal of branch moves"* ]] ;;
+    *) [[ $rc = 2 && $msg = "[$expected] "* ]] ;;
+  esac && ok "guard $expected: $tool $input" || no "expected $expected: $tool $input (rc=$rc) $msg"
+}
+shell_check() { guard_check "$1" Bash "$(jq -nc --arg c "$2" '{command:$c}')"; }
+# Hook input only. Approval of a read by the guard cannot make the state directory visible in the box.
+boxed_check() {
+  shell_check "$1" "$DA __box $RG <<'QARGI_BOX'
+$2
+QARGI_BOX"
+}
+
+# A second set of scratch answers exercises the journal policy for an unboxed build.
+unboxed=$T/unboxed
+mkdir -p "$unboxed/projects" || exit 1
+jq '.models.accept_no_sandbox.local["claude-code"] = {by:"fixture",at:"2026-12-15T00:00:00Z",reason:"journal test"}' \
+  "$T/c/projects/app.json" > "$unboxed/projects/app.json" || exit 1
+for spec in "Write|$(jq -nc --arg p "$J" '{file_path:$p, content:"x"}')" "Edit|$(jq -nc --arg p "$J" '{file_path:$p, old_string:"a", new_string:"b"}')"; do
+  guard_check member-box-path "${spec%%|*}" "${spec#*|}"
+  QARGI_CONF=$unboxed guard_check journal "${spec%%|*}" "${spec#*|}"
+done
+read_journal=$(jq -nc --arg p "$J" '{file_path:$p}')
+guard_check member-box-path Read "$read_journal"
+QARGI_CONF=$unboxed guard_check allow Read "$read_journal"
+
+# The same file name in the clone is visible to both tools.
+visible=$RG/clone/ref-journal.jsonl
+printf '{}\n' > "$visible" || exit 1
+guard_check allow Read "$(jq -nc --arg p "$visible" '{file_path:$p}')"
+boxed_check allow "cat $visible"
+
+for cmd in "echo '{}' >> $J" "sed -i s/a/b/ $J" "cat x | tee $J" "rm -f $J" "cp x $J" "head -n 0 $J > $J.new && mv $J.new $J"; do
+  shell_check member-box-envelope "$cmd"
+  boxed_check journal "$cmd"
+  QARGI_CONF=$unboxed shell_check journal "$cmd"
+done
+for cmd in "cat $J" "grep -c agent $J" "jq . $J > $RG/out/copy.json"; do
+  shell_check member-box-envelope "$cmd"
+  boxed_check allow "$cmd"
+  QARGI_CONF=$unboxed shell_check allow "$cmd"
 done
 cd "$OLDPWD" || exit 1
 rm -rf "$T"

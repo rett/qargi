@@ -1,0 +1,37 @@
+{
+  "arm": "B",
+  "attempt": 1,
+  "catalog_entry": "absent",
+  "client": {
+    "after": {
+      "path": "/usr/local/bin/fixture-client",
+      "sha256": "538c543fe36ad7988a91872e75e1495003152eaa06c50ce60eac70bca215819f",
+      "version": "fixture-client 0.177.4"
+    },
+    "before": {
+      "path": "/usr/local/bin/fixture-client",
+      "sha256": "538c543fe36ad7988a91872e75e1495003152eaa06c50ce60eac70bca215819f",
+      "version": "fixture-client 0.177.4"
+    }
+  },
+  "client_version": "0.177.4",
+  "delivery": "none",
+  "descriptions_shown": "no",
+  "descriptions_shown_live": "not-stated",
+  "descriptions_shown_offline": false,
+  "digest": "absent",
+  "kind": "qargi-run-evidence-attempt",
+  "l1": "absent",
+  "l2": "absent",
+  "l3": "unobserved",
+  "paths_compressed": false,
+  "read_form": {
+    "SKILL.md": null,
+    "ref/part.txt": null
+  },
+  "readable_copies": [],
+  "reasons": [],
+  "signin_paths": "none named",
+  "stated_path": null,
+  "verdict": "pass"
+}

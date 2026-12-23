@@ -1,0 +1,11 @@
+{
+  "aliases": {},
+  "descriptions_shown_offline": false,
+  "entry": "absent",
+  "features": {
+    "compress_skill_paths": false,
+    "omit_skill_descriptions": true
+  },
+  "paths_compressed": false,
+  "schema": 1
+}

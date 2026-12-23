@@ -874,6 +874,14 @@ def review(kind, path, name, prefix_old=None):
     return rc
 
 
+def refuse_nested(kind, path, name, verb):
+    """For a skill at PATH holding a SKILL.md below its top folder (lib/packs_check.py nested_skill_md, the rule its review applies too): the
+    refusal skill-md-nested, which ends the verb; nothing otherwise. Called where the review failed, after its lines named each path."""
+    found = C.nested_skill_md_at(path) if kind == "skill" else []
+    if found:
+        refuse("skill-md-nested", [("verb", verb), ("name", name), ("paths", C.nested_skill_text(found))], verb)
+
+
 def tool_fields(path):
     d = tool_doc(path)
     tools = d.get("tools") if isinstance(d.get("tools"), dict) else {}
@@ -1169,6 +1177,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
         if ignored:
             say("note: the source's top-level .pack.json is qargi's own record of a library pack: it is ignored and not copied (the pack gets a new record from this import)")
         if review(kind, g.path, name):
+            refuse_nested(kind, g.path, name, verb)
             sys.stderr.write("refused: fix the source first\n")
             raise Stop(1)
         plan = plan_for(o, "import", verb, g, False, None, origin, research, draft=draft, registry=registry)
@@ -1236,9 +1245,11 @@ def cmd_seal(o):
             g = Gen(work, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl, tool_list_endpoint=tle))
         except NotPlain:
             review(kind, p, name)                     # the review of the library copy says what is not a plain file
+            refuse_nested(kind, p, name, verb)
             sys.stderr.write("refused: fix it first\n")
             raise Stop(1)
         if review(kind, g.path, name):
+            refuse_nested(kind, g.path, name, verb)
             sys.stderr.write("refused: fix it first\n")
             raise Stop(1)
         curc = C.compat_of(p)
@@ -1616,6 +1627,7 @@ def update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, r
         say("== review of the new content (new: what the review of the approved content did not say)")
         oldtext, _ = C.review(kind, oldp, name=name)
         if review(kind, g.path, name, prefix_old=set(oldtext.split("\n"))):
+            refuse_nested(kind, g.path, name, verb)
             sys.stderr.write("refused: the new content fails its review; nothing was changed\n")
             raise Stop(1)
         diff = text_diff(oldp, g.path, kind)
@@ -1856,6 +1868,7 @@ def cmd_snapshot(o):
     o.cleanup.append(scratch)
     copy, _, want = take_copy(lib, kind, name, scratch, verb)
     if C.review(kind, copy, name=name)[1]:
+        refuse_nested(kind, copy, name, verb)
         fail("attached pack %s:%s fails its review (qargi %s show %s); it is not delivered" % (kind, name, kind, name))
     final = os.path.join(root, "%s-%s-%s" % (kind, name, want))
     # final is printed only after one of two things: generation_ok verified what is there, or this verified copy was renamed there. A generation that

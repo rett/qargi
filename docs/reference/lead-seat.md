@@ -7,13 +7,19 @@ seat can be built against the rules one at a time. What exists today (the per-fe
 release and take, the owner's takeover, the handoff note and `marshal claim --as-successor-of`) is
 described in [Feature marshal](../flow/marshal.md) and stays as it is for a project without a seat.
 
-This is revision 4 of the page. It takes in the changes that the review of revision 1 required,
-those that the review of revision 2 required and those that the review of revision 3 required;
+This is revision 6 of the page. It takes in the changes that the review of revision 1 required,
+those that the review of revision 2 required and those that the review of revision 3 required, and
+the owner's ruling of 2026-12-13 on what a managed lead's sandbox holds and how it pushes.
+It also takes in the leads' design agreement on the reads from the hosting service (O19), the
+relay's codes and checks and how a verb tells a fresh result from an old one.
+This revision takes in the fixes from the review of revision 6 (R88 and R104 to R108)
+and its second round (R32, R104 and R106 to R108), including the follow-up on push result
+retention (R106) and the fixes to acknowledgements and retries after removal (R105, R106 and R108).
 [Trace to the review](#trace-to-the-review) maps each of them to its rules.
 
 How to read it:
 
-- A rule is a paragraph that starts with its number, **R1** to **R103**. The numbers are this page's
+- A rule is a paragraph that starts with its number, **R1** to **R108**. The numbers are this page's
   own and they are stable: a rule added in a later revision takes the next number and stands in the
   section of its subject, so the numbers are not in page order, and a rule that is dropped keeps
   its number in a paragraph that starts `**Rn** (withdrawn)`. Each rule ends with its refusal: the
@@ -36,7 +42,8 @@ How to read it:
   providing that is the supervising layer's work: R36 and R97 (the unit of the epoch before is
   gone), R99 (the binds of the clone's configuration), R101 (what a sandbox never holds) and R102
   (what it can write), the last two with the checks that the layer's qualification of a sandbox
-  makes. [Limits](#limits-of-phase-1) says where that ends.
+  makes, and R108 (the checks of the relay that pushes for a lead, outside every sandbox).
+  [Limits](#limits-of-phase-1) says where that ends.
 
 ## Terms
 
@@ -66,6 +73,11 @@ How to read it:
 - **Qualification**: the supervising layer's own test of a sandbox, which it runs from inside the
   sandbox of a unit. It shows what that sandbox holds and what it can write. Qargi neither runs it
   nor sees its result; R101 and R102 list the checks it makes.
+- **Relay**: the supervising layer's service outside every sandbox that pushes to the project's
+  remote for a managed lead, on a push request that the lead wrote into its spool (R104 to R108). It
+  holds the one key with which a push for a lead is made. Qargi does not run it and cannot see it.
+- **Push request**: the spool envelope of kind `push-request` (R105). It is lead-stated: never an
+  approval and never evidence of a check.
 
 ## Roots
 
@@ -75,12 +87,13 @@ How to read it:
 | `$STATE` | the state root of the caller: the role's own inside a sandbox, the owner's outside | read and write (the role's own) | the caller |
 | `$AUTH` | the authority root, a third root outside the other two (R7) | absent: never bound (R101) | broker |
 | assignment directory | recorded in the seat marker (R16) | read only, bound as a directory | supervising layer |
-| projection directory | recorded in the seat marker (R16) | read only, bound as a directory | broker |
+| projection directory | recorded in the seat marker (R16) | read only, bound as a directory | broker; the relay its push results (R106) and the authority side the reads it publishes (R104) |
 
 The clone, the mirror and the state root of the role are locations that the assignment record
 names in its fields `clone`, `mirror` and `state_root` (R19). Inside the role's sandbox `$STATE` is
-the location that `state_root` names. This page names one path below the clone,
-`<clone>/.git/info/exclude` (R99), and none below the mirror.
+the location that `state_root` names. A managed lead fetches from the mirror, which its sandbox
+reads and cannot write (R102), and not from the project's remote (R108). This page names one path
+below the clone, `<clone>/.git/info/exclude` (R99), and none below the mirror.
 
 ## The seat and its states
 
@@ -153,13 +166,17 @@ where runs were archived or the registry of open runs was unreadable,
 inside the state root (R91). Beside the projects it holds `$AUTH/audit-host.log` (R15),
 `$AUTH/credentials/broker_ed25519` and `$AUTH/signers`. The names `$AUTH/<project>/delegations/` and
 `$AUTH/<project>/dormancy.json` are reserved and not created. The store has no file for a
-`caretaker-request` envelope: `broker intake` keeps no copy of it (R32). `<tx>` has the form
+`caretaker-request` envelope: `broker intake` keeps no copy of it (R32). Nor has it one for a
+`push-request` envelope or a `push-ack` envelope (R105). The results of the relay (R106) lie below
+the projection directory. `<tx>` has the form
 `tx-<UTC time>-<four hex digits>`, and `<k>` is the number of a compared read-back, 1 to 3 (R39).
 Refusal: none.
 
 **R10** (who writes the store). Only the broker and `qargi host` write below `$AUTH`. Lead-side code
 never opens `$AUTH`: every lead-side verb gives the same result with `$AUTH` absent, which is what
-R101 asks the supervising layer to make a sandbox. Refusal: none.
+R101 asks the supervising layer to make a sandbox. A verb that pushes by request (R104) writes its
+spool below `$STATE` and reads the projection directory, and opens nothing of the authority side
+either. Refusal: none.
 
 **R11** (seat record). `$AUTH/<project>/seat.json` is one JSON object with exactly these fields.
 The broker is the only writer of every one of them. The file is a regular file of mode 600 in a
@@ -217,11 +234,12 @@ Refusal: none.
 **R18** (record form). Every record of this page is a UTF-8 JSON object with no float, no control
 character in a string and no field this page does not name, but for the reserved fields (R22) and
 the fields of the content of a `state` envelope, which O10 leaves open; the content of a
-`caretaker-request` envelope is a record of the two fields that R75 names. A closed list accepts only
-its values. Size limits: assignment, fence and caretaker request 8 KiB, spool state 16 KiB,
-read-back 64 KiB, note text 16 KiB. Refusal: `content-too-large` for a record over its limit,
-`assignment-invalid` for an assignment and `content-invalid` for any other record that breaks the
-form; all exit 1, and the store is unchanged.
+`caretaker-request` envelope is a record of the two fields that R75 names. R105 gives the records
+for `push-request` and `push-ack`. A closed list accepts only its values. Size limits:
+assignment, fence and caretaker request 8 KiB, spool state 16 KiB, push request 16 KiB, push
+acknowledgement 1 KiB, read-back 64 KiB, note text 16 KiB. Refusal: `content-too-large` for a
+record over its limit, `assignment-invalid` for an assignment and `content-invalid` for any other
+record that breaks the form. All exit 1, and the store is unchanged.
 
 **R19** (assignment). The supervising layer writes `<assignment_dir>/<project>.json` and passes the
 same record through the door:
@@ -336,29 +354,40 @@ lead-written content reaches the broker only as a spool envelope through `broker
 none.
 
 **R32** (spool envelope) `[OPEN O10]`. A lead hands content to the authority side by writing it to a
-spool below its `$STATE`, with one of the verbs of R96. The content is preceded by one line
+spool below its `$STATE`, with one of the verbs of R96 or R104. The content is preceded by one line
 `{"schema": "qargi.spool/1", "project", "epoch", "tx", "kind", "sha256", "bytes"}`, with `kind` one
-of `state`, `readback`, `caretaker-request`. Every field is mandatory: none is missing, null or
-empty. The verb that writes the envelope takes `project`, `epoch` and `tx` from the projection that
-is bound into the sandbox (R21), never from an option or a variable; `tx` is the open transfer's or,
-for a `caretaker-request`, which is written while no transfer is open, the last completed one (R11).
-The supervising layer collects the envelope and passes it to `broker intake`, which takes it only
-when its `project`, `epoch` and `tx` are those of the seat record (R11). That is how S2 and S6 take
+of `state`, `readback`, `caretaker-request`, `push-request`, `push-ack`. Every field is mandatory: none is
+missing, null or empty. The verb that writes the envelope takes `project`, `epoch` and `tx` from the
+projection that is bound into the sandbox (R21), never from an option or a variable; `tx` is the
+open transfer's or, for a `caretaker-request`, `push-request` or `push-ack`, which are written while no
+transfer is open, the last completed one (R11).
+The supervising layer collects the envelope. For a `push-request` its relay first checks for a
+final result under the lock of R106 and tries to recover any lost result before intake (R108).
+If work remains, the layer passes the envelope to
+`broker intake`, which takes it only when its `project`, `epoch` and `tx` are those of the
+seat record (R11). That is how S2 and S6 take
 the envelope of the open transfer only, and no envelope that an earlier transfer left in the spool,
 an aborted one for example, is taken (R35, R39, R96). Intake stores the content of a `state` and of
 a `readback` envelope (R9) and keeps no copy of a `caretaker-request`: it checks the envelope and
 appends its audit line (R15), nothing else changes, and the supervising layer, which collected the
-envelope, holds the content. A `readback` content names the same transfer as its envelope: its
-`transfer_id` is the envelope's `tx` (R48). The content of a `state` envelope may be empty (`bytes`
+envelope, holds the content. Intake does the same for a `push-request` or `push-ack`, keeps no copy
+of either and takes them only while the seat is `held` by a lead. The relay acts on the request
+(R108). The layer uses the acknowledgement only for retention (R106). A
+`readback` content names the same transfer as its envelope: its `transfer_id` is the envelope's
+`tx` (R48). The content of a `state` envelope may be empty (`bytes`
 is 0) or is one JSON object; it is lead-stated and its fields are open (O10), so until that is
 decided it is held to the form of R18 and to no field list. The content of a `caretaker-request` is
-the record of R75, with its two fields. Refusal: `content-too-large` over the
-limit of its kind (R18), `content-invalid` for a malformed envelope (a `readback` whose
-`transfer_id` is not the envelope's `tx` among them), a digest or length that does not match, or a
-`project`, `epoch` or `tx` other than the seat record's; exit 1.
+the record of R75, with its two fields. R105 gives the content of `push-request` and `push-ack`.
+Refusal: `content-too-large` over the limit of its kind (R18), `content-invalid` for a malformed
+envelope (a `readback` whose `transfer_id` is not the envelope's `tx` among them), a digest or
+length that does not match, or a `project`, `epoch` or `tx` other than the seat record's; exit 1.
+Intake also refuses a `push-request` or `push-ack` with `content-invalid`, exit 1, when the seat is not
+`held` by a lead.
 
-**R96** (the spool-writing verbs). Three lead-side verbs write a spool envelope (R32), each of one
-kind, and change nothing else: no record of the project, no run, nothing in the repository.
+**R96** (the spool-writing verbs). Three lead-side verbs write only a spool envelope (R32), each of
+one kind, and change nothing else: no record of the project, no run, nothing in the repository.
+The verbs of R104 write a `push-request` and, when they end its intent, a `push-ack` (R105).
+They are not verbs of this rule and pass where `lead-write` passes.
 
 | Verb | Kind | Run by | Passes |
 | --- | --- | --- | --- |
@@ -692,7 +721,11 @@ Refusal: none.
 
 **R66** (exit statuses). 0 done, 1 refused, 2 usage, 3 a refusal that a retry may cure (today: the
 remote of the shared records could not be asked, code `marshal-remote-unreachable`, nothing
-changed), 70 a defect, 77 a lead refusal. A verb that runs another verb and gets 77 exits 77 and
+changed; on a seated project also: the relay could not ask the project's remote, code
+`push-remote-unreachable`, nothing changed, R107), 4 a push request whose result has not come
+within the bound (R107), remote checks awaited (R104) or a release finish that awaits the owner's
+signature, 70 a defect,
+77 a lead refusal. A verb that runs another verb and gets 77 exits 77 and
 passes the refusal line on.
 Refusal: none.
 
@@ -735,6 +768,11 @@ table says and prints the line of R65.
 | `caretaker-not-vacant` | a caretaker order while a lead holds the seat (R75) |
 | `host-in-sandbox` | `qargi host` that R33 refuses: a variable that names a root is set and the test switch of R103 does not lift that, or the run is a dev run, the outside proof fails, no seated project is there to prove against, or the audit line cannot be appended |
 | `member-sandbox-off` | raised by member dispatch; its rule is not part of this page |
+| `push-refused` | the result of a verb's push request is `refused` (R106, R107) |
+
+The code of the push request that exits 3, `push-remote-unreachable` (R107), is in the catalogue of
+refusals, `lib/refusals.json`, in the class `seat-push`: the lint of the catalogue compares the
+codes of the class `seat-door` with the rows of this table, which are the exit-1 codes.
 
 Refusal: as the table says, exit 1.
 
@@ -792,15 +830,20 @@ verb is refused in the owner's own session too. This guards against a mistake: a
 not guard against a lead that works round qargi. Such a lead can run code of its own, in which this
 check is not made, or present roots of its own, in which the proof of R33 passes (Limits), and
 then it can give itself an approval. What keeps that lead from acting on the approval is not this
-rule but R101 and R102: it holds no key and no credential with which a remote would act, and it can
-write only the places that its assignment declares (R89). Refusal: `approval-refused`, exit 1.
+rule but R101, R102 and R108: it holds no key and no credential on whose signature alone a remote
+or the authority side would act (R101), a push that it asks for is made only as far as the relay's
+checks allow, and a push request has no field for words of approval (R105, R108), and it can write
+only the places that its assignment declares (R89). Refusal: `approval-refused`, exit 1.
 
 **R77** (plan tokens do not cross; a guard rail). `qargi host` computes a plan token over the plan
 preceded by a line that only it adds, so a token a lead's plan printed never matches the plan the
 owner applies. The owner plans again outside the sandbox. The line is in qargi's code and is no
 secret: a lead that computes the token itself, with code of its own, makes one that matches. So
 this stops a token that crosses by mistake and not one that is forged; R76 and R101 say what a lead
-that works round qargi can reach. Refusal: the existing refusal of a plan token that does not match
+that works round qargi can reach. No plan token crosses to the relay either: a push request carries
+none (R105), the relay computes the digest of the operation from the request's `updates`, and the
+`plan_sha256` of a use statement is compared with the grant and never with a token of `qargi host`
+(R108). Refusal: the existing refusal of a plan token that does not match
 the plan, exit 1.
 
 **R78** (nothing that authorizes is carried). Qargi writes no approval text, no plan token and no
@@ -870,6 +913,254 @@ item for the owner at the reviewed merge, the step outside this page in which th
 lead's work in from the mirror. The text form of the note says so for every listed path, and no
 seat verb writes a listed path. Refusal: none.
 
+## Pushes by request
+
+A managed lead's sandbox holds no credential that the project's remote accepts and no login of a
+hosting service (R101). What a lead pushes, the relay pushes for it, on a request that the lead
+writes into its spool and that the relay answers with a result below the projection directory.
+
+**R104** (a managed lead pushes by request). On a seated project no lead-side verb
+runs a push or calls a hosting service, to write or to read. A verb that pushes today writes one
+push request (R105) and reads its result (R106) instead:
+
+| Verb | Push today | On a seated project |
+| --- | --- | --- |
+| `feature start`, `merge`, `sync` | the feature branch, when `branches.push_features` says so | a request with no authority; the verb does not wait |
+| `feature finish` | develop, atomic, then the deletion of the feature branch at the remote | one request with both updates and a grant in place of the owner's words; the verb waits (R107). Until grants exist the relay refuses it, and the owner runs `qargi host feature finish` (R108) |
+| `push request REF` | none: the verb is new, in place of a push made by hand and then recorded with `ref note` | a request for REF; the verb waits (R107) |
+| `gate run` and `gate merge` with `--remote` | `refs/check-record/1/TREE`, a fast-forward | no push by a lead: the authority side pushes the records of its own gate (R108) |
+| `marshal claim`, `take`, `release` | the records of the shared backend | none: refused `seated-project` (R27), and the backend is off (R74) |
+| `marshal takeover`, `forget`, `resign`, `key`, `signers`; `branch prune --remote`; `release push`, `finish`, `site`, `publish` and a hotfix | the shared records, deletions at the remote, the release branch, master, the tag, the site branch, the hosting release | the owner's, through `qargi host` (R33), with the owner's own credential outside every sandbox; never a request |
+
+The authority side publishes two kinds of record below `<projection_dir>/<project>/remote/`.
+No sandbox can write there (R102). A lead-side verb reads them there and holds no token of the
+hosting service, not even one that can only read (R101). The supervising layer must arrange for
+the authority side to fetch both on a schedule. It sets a refresh interval shorter than each
+record's age limit below. Publication and refresh are conditions of the layer.
+
+- `<projection_dir>/<project>/remote/checks/<commit>.json` has schema `qargi.remote-checks/1`.
+  The authority side writes it only for the head commit of each open pull request. It holds
+  `commit`, `pull_request` (a list of all open pull requests at that head, each with `number`
+  and `state`), `required` (the list of required check names), `checks` (a list with the `name`,
+  `state` and `conclusion` of each reported check), `fetched_at` (UTC) and `source: "host-api"`.
+  The authority side gets the required names from the hosting service independently of the
+  reported checks. It copies states and conclusions as given and never derives a pass.
+- `<projection_dir>/<project>/remote/owner-signers.json` has schema `qargi.remote-owner-signers/1`.
+  It holds the `bytes` of the repository variable `OWNER_SIGNERS`, their `sha256` and `fetched_at`
+  (UTC). Encode `bytes` as standard padded base64 without line breaks and hash the decoded bytes.
+  The copy is for display and rehearsal only. The trust root stays `/etc/qargi/owner_signers`.
+
+The authority side writes each record under a temporary name in the same directory, calls `fsync`
+and renames it there (R88). A refresh replaces the older record. A failed or partial API call
+changes nothing. The authority side never writes a placeholder, an empty record or a default.
+On each complete refresh it removes records from `<projection_dir>/<project>/remote/checks/`
+for commits that no longer head an open pull request.
+
+Missing means unknown. For either record a read or parse error, a wrong schema, a missing,
+ill-typed or unknown field, or an invalid or future `fetched_at` also means unknown. A checks
+record older than 15 minutes is unknown, and `owner-signers.json` older than 45 minutes is unknown.
+Invalid base64 or a `sha256` mismatch makes the signers copy unknown. The reader shows an
+unknown `owner-signers.json` as unknown. It never uses the copy for trust.
+
+Checks are unknown if `commit` differs from the requested commit or the file name, the requested
+pull request is absent or not open, or `required` is absent or empty. Every required name must
+have exactly one entry in `checks`. A missing or ambiguous entry makes the checks unknown.
+Only completed, successful results for all required names count as a pass. The reader never
+treats unknown as a pass.
+
+An empty `required` list is unknown by design. A project with no required checks cannot use
+the checks record. Its release verbs keep their existing behaviour. The rules below for
+reading checks apply to projects with required checks.
+
+`release status` is the lead-side reader of pull request checks. On unknown it reports checks
+awaited and exits 4 (R66). There is no refusal code for unreadable checks. A lead-side preview
+of `release finish` that reads checks also exits 4 with checks awaited on unknown, without a
+plan token. Applying `release finish`, including its check on resumption, belongs to the owner
+through `qargi host`. On the lead side `--approved` gives `approval-refused`, exit 1 (R76),
+before reading checks. `feature finish` uses the exact-tree gate of R108, not pull request checks.
+
+The class of each verb stays the one R51 gives it, and `push request` is class `lead-write`, so the
+gate answers it as today: only the holder in `held` passes a `lead-write` verb, and from S1 on it is
+refused (R59 to R63). Refusal: the gate's code, exit 77; a verb of the last row typed without
+`qargi host` is refused as R27 and R76 say; a lead-side verb that pushes or calls a hosting service
+on a seated project is a defect.
+
+**R105** (the push request and its acknowledgement). A push request is a spool envelope of R32
+of kind `push-request`, at most 16 KiB (R18).
+The envelope gives `project`, `epoch` and `tx`, taken from the bound projection and never from an
+option (R32). The content:
+
+```json
+{"schema": "qargi.push-request/1",
+ "id": "<sha256 of the content without this field>",
+ "verb": "feature:finish",
+ "updates": [{"ref": "refs/heads/develop", "old": "<oid, or null: absent>", "new": "<oid, or null: delete>"}],
+ "atomic": true,
+ "scan": [{"ref": "refs/heads/develop", "from": "<oid or null>", "to": "<oid>"}],
+ "gate": {"tree": "<oid>", "base": "<oid>", "digest": "<sha256>", "env": "<id>"},
+ "authority": {"kind": "none"},
+ "by": "<display id>", "at": "<UTC time>"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | the sha256 of the content without this field; the verb finds its result by it |
+| `verb` | the name that the ref journal uses (`feature:push`, `feature:finish`, and a new one for `push request`) |
+| `updates` | full ref names; `old` is the value that the lead expects at the destination; all or none |
+| `scan`, `gate` | lead-stated pointers to what the lead ran: the range of its secret scan and the key of its gate record; `gate` is null where none applies. The relay takes neither as evidence (R108) |
+| `authority` | `{"kind": "none"}`, or `{"kind": "grant", "grants": [...], "use": {...}}`: the ids of the grants, never a copy of a grant or of its chain, and the use statement that the grantee key signed (`op_sha256`, `plan_sha256`, `counter`, `sig`) |
+| `by` | the display id of R25, a name and not a credential |
+| `at` | the time of the verb's intent record, taken when the request is first written |
+
+So a verb run again writes the same request, byte for byte, with the same `id`. The record has no
+address and no remote name: the relay's key is for one repository. It has no force option, no
+approval words and no plan token. It carries no object: the relay fetches the objects of `new` from
+the clone into the mirror and pushes from the mirror (R108). Everything in it is lead-stated.
+
+On exit 0, 1 or 3 (R107) the verb writes the `push-ack` envelope to its spool last, after any
+local branch move and journal entry and after ending the request's intent. The acknowledgement
+is at most 1 KiB (R18). The supervising layer collects it like the request (R32).
+
+```json
+{"schema": "qargi.push-ack/1", "id": "<request id>", "project": "...", "epoch": 7, "at": "<UTC time>"}
+```
+
+`project` and `epoch` must match the envelope. `at` is the time of acknowledgement. The
+acknowledgement is lead-stated. It can shorten retention to the 7-day floor (R106) but can
+never extend retention.
+Refusal: `content-too-large` over the limit of either kind and `content-invalid` for a record
+that breaks its form, exit 1, at intake (R32).
+
+**R106** (the push result). The request content parses if it is one JSON object. The relay recomputes
+the `id` from that object (R105). If the content does not parse or the `id` does not match,
+the relay writes no result. The supervising layer logs either failure in its own log.
+For a parsed request with a matching id the relay looks up the result at
+`<projection_dir>/<project>/push/<id>.json`. The project directory is the project of the
+collected spool, never a name taken from the envelope or content.
+
+```json
+{"schema": "qargi.push-result/1", "id": "...", "project": "...", "epoch": 7,
+ "state": "pushed",
+ "code": null, "detail": null,
+ "checks": [{"id": "seat", "ok": true, "reason": null},
+            {"id": "policy", "ok": true, "reason": null},
+            {"id": "objects", "ok": true, "reason": null},
+            {"id": "lease", "ok": true, "reason": null},
+            {"id": "secret-scan", "ok": true, "reason": null},
+            {"id": "gate", "ok": true, "reason": null},
+            {"id": "grant", "ok": true, "reason": null},
+            {"id": "remote", "ok": true, "reason": null}],
+ "refs": [{"ref": "refs/heads/develop", "old": "<oid>", "new": "<oid>"}],
+ "repository": "<the key of the repository, as the ref journal names one>",
+ "at": "<intent time>", "written_at": "2026-12-13T18:04:02.123456Z", "by": "relay:<run>"}
+```
+
+`at` copies the intent time from R105. `written_at` is the relay's time of publication
+(RFC 3339 with microseconds, UTC). `by` identifies the relay run. Each publication for an id
+has a distinct pair (`written_at`, `by`).
+
+The relay holds an exclusive lock per project and id from lookup through publication, including
+the push. It reads the existing result first. A final result ends the work immediately, even
+on a retry after a seat change. `pushed` and `refused` are final. Only `unreachable` may be
+replaced. With no final result, the relay follows R108. If intake refuses, the relay writes
+`refused` with `code` `intake-refused` and intake's own refusal code in `detail`. Thus `detail`
+is one R70 code for `intake-refused` and null otherwise. The only intake codes for a push
+request are `content-too-large` and `content-invalid` (R32, R105). For `pushed` and
+`unreachable`, `code` is null too.
+
+The relay creates a temporary file exclusively in the result directory and flushes it to disk.
+It links the first result into place without replacing any file, then removes the temporary
+name. It may rename over a result only if it read that result as `unreachable` under the lock.
+All operations use the directory descriptor of R88.
+
+The supervising layer removes results under the same lock. A result is removable 7 days after
+`written_at` if the layer has collected a valid acknowledgement for its id (R105) or the
+project's seat epoch has advanced past the result's epoch. The layer counts only an ack of the
+same project whose epoch equals the result's epoch, from that project's spool. In every case the
+result is removable 30 days after `written_at` (the hard ceiling).
+
+After removal, if the verb reruns the same request, the relay re-publishes the final state
+kept in the attempt record (R108). With no final state it follows the recovery rules of R108.
+With no attempt record the relay starts at step 1 of R108.
+
+The layer enforces a per-project size limit for push results, including intake refusals.
+It reserves room before processing a new id. At the limit, if no held result is removable
+yet, the layer pauses new ids until space is available, reports the pause to the owner and
+continues to answer retries. The owner can intervene with `qargi host` as for exit 70 (R107).
+
+`checks` has the form of R49, with the ids `seat`, `policy`, `objects`, `lease`, `secret-scan`,
+`gate`, `grant` and `remote` and reasons from the table below. The list of relay codes is closed.
+A new code needs a revision of this page. For `refused`, the top-level `code` is the reason
+of the first failing check in R108 order. The relay stops at the first failure, so `checks`
+holds at most one failure. List only the checks made, each check id at most once, with
+`reason` null for each success. List `remote` only after the relay has attempted the push.
+A failure in step 8 sets the entry for its code's check id to `ok: false` with that code
+as `reason`, replacing any earlier success. Thus `seat-moved` changes `seat` and
+`lease-stale` changes `lease`. An intake refusal carries no unchecked request data. Use an
+empty `refs` list and null for an invalid or missing `at` or `epoch`.
+
+| Relay code | Check id |
+| --- | --- |
+| `intake-refused` | `seat` |
+| `policy-ref-closed` | `policy` |
+| `policy-delete-closed` | `policy` |
+| `develop-needs-owner-finish` | `policy` |
+| `lease-stale` | `lease` |
+| `objects-unavailable` | `objects` |
+| `objects-too-large` | `objects` |
+| `objects-fsck` | `objects` |
+| `objects-not-commit` | `objects` |
+| `policy-not-fast-forward` | `policy` |
+| `policy-develop-shape` | `policy` |
+| `secret-scan-found` | `secret-scan` |
+| `secret-scan-unavailable` | `secret-scan` |
+| `gate-no-pass` | `gate` |
+| `grant-refused` | `grant` |
+| `seat-moved` | `seat` |
+| `remote-rejected` | `remote` |
+
+A finding outside the allowlist gives `secret-scan-found`.
+A missing or skipped scan fails with `secret-scan-unavailable`. The result holds no approval text
+and no token (R78). Phase 1 does not sign it. No sandbox can write the projection directory (R102).
+Refusal: none.
+
+**R107** (what the verb waits for and reports). The verb does its local work up to the push
+and records the request's `id` in its intent record. Before writing the request it notes the
+pair (`written_at`, `by`) of any result under that id, or absence. It reads each result through
+one open file descriptor (R88), including that first read. A feature branch push writes the
+request without waiting and keeps its exit status. `feature finish` and `push request` write
+the request and wait for a result in the projection directory for at most 10 minutes by default.
+
+The verb checks the result against R106 before acting on it. A defect takes precedence
+over every result state. The verb accepts `pushed` and `refused` whatever their `written_at`,
+including on a rerun.
+The id already covers the intent's `at` (R105). Freshness applies only to `unreachable`.
+The verb accepts it only if there was no result before the write or the pair differs from
+the pair it noted. Otherwise it keeps waiting. It never compares the relay's clock with its own.
+
+| Result | The verb | Exit |
+| --- | --- | --- |
+| `pushed`, and `refs` are its `updates` | moves its local branches, journals from the result, ends its intent | 0 |
+| `refused` with a listed code | prints `push-refused` (R65) and drops the intent | 1 |
+| `unreachable` | the relay could not ask the remote and nothing changed. The verb reports `push-remote-unreachable` and ends its intent | 3 |
+| none within the bound | says that the push is awaited; the request stays, and the same command run again writes the same request (R105) and reads its result | 4 |
+| `pushed` with `refs` different from `updates`, `refused` with a code outside R106 or any inconsistent checks | a defect, nothing local moves | 70 |
+| the gate refuses the session | nothing is written | 77 |
+
+In the R65 refusal line, `detail` gives `relay_code` (the R106 code), `intake_code` (the R106
+`detail`, written as the word `null`, `content-too-large` or `content-invalid`) and `checks`
+(the failed check id).
+
+A `pushed` result with any `ok: false` or a `refused` result with no `ok: false` is a defect
+(exit 70). So is a repeated check id, more than one failure, a failure that disagrees with
+the code or an unknown check id, reason or intake code. On exit 70 the verb keeps the intent.
+If the defect persists, the owner settles it with `qargi host`, checking the actual remote
+refs against the intent. The intent stays until then.
+
+Exit 4 has the meaning that it has for a release finish that awaits the owner's signature (R66).
+Refusal: `push-refused`, exit 1 (R70); `push-remote-unreachable`, exit 3 (R66); the gate's code,
+exit 77.
+
 ## Conditions of the supervising layer
 
 **R85** (managed at fence time). The marker is written only by S3 of an `init`, after a fence that
@@ -901,7 +1192,9 @@ table says how for each path.
 | `<assignment_dir>/<project>.json` | lead side | the recorded directory is opened from the file system root with no-follow on every component, at every gate; the file is opened no-follow relative to it and must be regular |
 | `<projection_dir>/<project>/projection.json` | lead side reads, broker writes | as the assignment directory; the broker creates the new file exclusively and renames it inside the directory descriptor |
 | the files below `<projection_dir>/<project>/orphans/<tx>/` (R92) | lead side reads, broker writes | as the projection |
-| the spool below `$STATE` | lead side writes | created exclusively and no-follow below `$STATE`; the broker never opens it: it takes the content from standard input (R31) |
+| the files below `<projection_dir>/<project>/push/` (R106) | lead side reads, relay writes | as the projection, with the link or rename of R106 inside the directory descriptor |
+| the files below `<projection_dir>/<project>/remote/` (R104) | lead side reads, authority side writes | as the projection |
+| the spool below `$STATE` | lead side writes | created exclusively and no-follow below `$STATE`; the broker never opens it: it takes the content from standard input (R31), and so does the relay (R108) |
 | the location in `mirror` | broker | opened from the file system root with no-follow on every component before every use; git then runs on the opened directory |
 | `$AUTH/<project>/seat.json` and every other file of R9 | broker | `$AUTH` is checked by R8, then each component below it is opened no-follow; new files are created exclusively and renamed inside the directory descriptor |
 | `$AUTH/audit-host.log` | broker, `qargi host` | opened for append with no-follow below `$AUTH` |
@@ -1006,19 +1299,51 @@ side.
 **R101** (what a sandbox never holds). The supervising layer binds none of these into the sandbox of
 a unit, in any epoch: `$AUTH`, with the broker's private key and the signers file below it, and
 every copy of that key; an agent socket, or any other service, that holds the broker's key or signs
-with it, and any variable or file that names one; and a credential with which a verb that takes
+with it, and any variable or file that names one; a credential with which a verb that takes
 `--approved` makes a remote act: the push credential of the project's remote, the token of a hosting
-service, the login of a cloud service. `$CONF/credentials/`, where qargi keeps token files, is
-never bound (Roots). Qargi cannot see what a sandbox holds, so this binds the supervising layer.
-Its qualification of a sandbox shows whether the layer keeps the rule. Run from inside the sandbox
-of a unit, the qualification checks that:
+service, the login of a cloud service; the key with which the relay pushes for a lead (R108), and
+every socket or service through which a sandbox could make the relay push other than by a request
+of R105; and every private key whose public half a trust set of the authority side lists: the
+broker's signers file, the owner signers file, `.check-record/allowed_signers` of the repository.
+A token of a hosting service is barred whatever it can do, one that can only read included: what a
+lead would read with it, the authority side publishes (R104). `$CONF/credentials/`, where qargi
+keeps token files, is never bound (Roots).
+
+Which key may be in a sandbox follows one test: a key may be there only when nothing outside the
+sandbox acts on its signature alone. So:
+
+- The lead's grantee key is allowed. Its signature is a use statement, which counts only with a
+  grant for the exact operation whose root the owner signed, so a lead cannot give itself one. It
+  is made in the sandbox, lives below the state root and is new at every epoch, and its chain, its
+  use and the count of its uses are verified and kept where the push is made (R108), never by the
+  lead's own records. Any other key that a lead made for itself below its state root is not barred
+  either: its signature is lead-stated.
+- A marshal key is never present. It has no use on a seated project: the seat says who leads
+  (R71), no marshal record is shared (R74), and `marshal key` is class `owner` there (R27). And
+  the gate signs its records with the same key in the namespace `check-record/1`, which the next
+  item bars.
+- A key of the namespace `check-record/1` whose principal `.check-record/allowed_signers` lists is
+  never present. A verifier accepts a `pass` signed by any principal of that file, so a lead that
+  held such a key could sign a pass for any tree without running a step, and a relay that checks
+  the record (R108) would take it: a push credential by another road. A gate that a lead runs for itself is a rehearsal,
+  and its record is lead-stated.
+
+Qargi cannot see what a sandbox holds, so this binds the supervising layer. Its qualification of a
+sandbox shows whether the layer keeps the rule. Run from inside the sandbox of a unit, the
+qualification checks that:
 
 1. a `stat` of `$AUTH`, at the path where the authority side resolves it (R7), and a `stat` of
    `$CONF/credentials/` both fail;
 2. no agent socket that the sandbox can reach offers a key that is in the signers line of the
-   projection (R21, R47);
-3. no push credential, no token of a hosting service and no login of a cloud service can be read:
-   each file, variable, helper or socket that the layer knows to hold one is absent or refused.
+   projection (R21, R47), or any other key that a trust set of the authority side lists;
+3. no push credential, no token of a hosting service and no login of a cloud service can be read,
+   not the relay's key and not a token that can only read: each file, variable, helper or socket
+   that the layer knows to hold one, or to make the relay push other than by a request (R105), is
+   absent or refused;
+4. no private key that can be read has its public half in a trust set of the authority side (the
+   broker's signers file, the owner signers file, `.check-record/allowed_signers` of the
+   repository), no marshal key can be read, and the lead's grantee key, where there is one, lies
+   below the state root and is not a key of an earlier epoch.
 
 These checks show that what they name is out of reach, not that nothing else is: a copy of the key
 elsewhere, or a credential that the layer does not know of, is found by none of them. What qargi
@@ -1026,9 +1351,10 @@ does is to keep every lead-side verb independent of all of it (R10), to read the
 authority side only, and to refuse a `qargi host` call that cannot read the key (R33). This is
 the rule that holds against a lead that works round qargi, where R33, R76 and R77 do not (Limits):
 a lead that gives itself an approval can then change only what its sandbox can write (R89, R102),
-cannot sign as the broker, cannot read the store, and has no credential with which a remote would
-act on the approval. Refusal: none; qargi cannot see what a sandbox holds, and a sandbox that holds
-the key passes the proof of R33.
+cannot sign as the broker, cannot read the store, has no credential with which a remote would act
+on the approval, and gets from the relay no more than the relay's checks allow (R108). Refusal:
+none; qargi cannot see what a sandbox holds, and a sandbox that holds the key passes the proof of
+R33.
 
 **R102** (a sandbox writes the two declared places and no other that the authority side reads). The
 places that a unit's sandbox can write are the two that its assignment declares, the `clone` and
@@ -1056,6 +1382,103 @@ directory that `TMPDIR` names, so that the layer can keep that directory out of 
 never below a clone or a state root. Refusal: none; qargi cannot see what a sandbox can write, and a
 place that the assignment does not declare shows nowhere.
 
+**R108** (what the relay does and checks; a condition of the supervising layer). Qargi cannot see
+the relay, so this binds the supervising layer. A push request is not an approval, so each check
+rests on something that no sandbox made, and the relay takes no field of the request as evidence
+of a check. In particular, `scan` and `gate` are lead-stated pointers (R105). After the lookup
+under the lock of R106 the relay works in the following order. It pushes only when all
+applicable checks pass. The relay writes `pushed` only for a request it attempted.
+
+If the relay finds no final result for an id but finds a final state in the project's attempt
+record, it re-publishes that state without repeating any check. It reports `pushed` with the
+recorded updates or `refused` with the same code. It uses a fresh (`written_at`, `by`) pair as R106
+requires and rebuilds `checks` to match the kept state and code (R107). For `pushed` there is no `ok: false`
+entry. For `refused` there is exactly one `ok: false` entry under the code's check id, with the
+code as `reason`. The relay logs the re-publication and stops.
+
+If the attempt record has no final state, the relay compares the live remote refs with the
+recorded updates **before intake**, still under the lock. If every ref is already at `new`
+(absent for a deletion), the relay writes `pushed` with the recorded
+updates and stops. This recovers a lost result even after a seat change, without another
+push or grant use. If the remote cannot be asked, stop before intake and leave the
+attempt unresolved. If the refs differ, or there is no attempt record, start at step 1.
+Matching refs alone never
+establish that the relay attempted a push.
+
+1. Seat. `broker intake` checks the project's seat record (R11). The request's `project`,
+   `epoch` and `tx` must match and the seat must be `held` by a lead. Intake keeps no copy
+   (R32) and appends its audit line (R15). On refusal the relay answers as R106 says and stops.
+   Otherwise the relay asks the remote live for its current ref tips.
+2. Policy. The relay may create or fast-forward `refs/heads/feature/*` and `refs/heads/agent/*`
+   without a grant. On `refs/heads/develop` it accepts only a merge commit made with `--no-ff`
+   whose first parent is the old tip of develop. It requires a grant and computes the operation
+   digest itself from `updates`. An update that merely descends from the old tip is refused.
+   Only the request that merges a feature branch into develop may delete that branch. Only the
+   authority side's own gate (step 6) may fast-forward `refs/check-record/1/*`. The relay refuses
+   every other update, including master, every tag and `refs/qargi/*` (R27, R74). It checks
+   ancestry and merge shape once it has the objects from step 3.
+3. Objects. The relay fills the mirror by fetching exactly the object ids of `new` from the lead's
+   clone, with the clone's hooks, filters, alternates and repository configuration ignored, then
+   checks the new objects with `git fsck`. The supervising layer must configure a byte limit on
+   objects fetched per request. Exceeding that limit gives `objects-too-large`.
+4. Lease. Each destination must still be at `old` (absent for creation), else `lease-stale`.
+5. Secret scan. For each update with a non-null `new`, the relay itself runs
+   `qargi secret-scan --allow FILE --range A..B` in its mirror. The authority side holds FILE.
+   It never comes from `new`, the clone or the request. For an existing ref the range runs
+   from the destination's current tip (A) to `new` (B). For a ref creation the relay takes A
+   from the remote tips read in step 1, never from the mirror's develop. It uses a merge base
+   of B with a live remote tip so the range excludes only commits the remote already has.
+   Only verdict `pass` with exit 0 passes. A finding outside the allowlist gives
+   `secret-scan-found`. If the scan cannot run (including for lack of a merge base),
+   its result cannot be trusted or the scan is missing or skipped, the relay gives
+   `secret-scan-unavailable` (R106).
+6. Gate. Feature and agent branches need no gate record. Develop needs a `pass` for the exact
+   tree, which the relay looks up by its key (tree, base, checks digest, env) and never takes
+   from the request. The record must come from a run of the gate on the authority side,
+   under the gate's own sandbox profile, as a dedicated gate user whose `check-record/1`
+   key `.check-record/allowed_signers` lists and no sandbox holds (R101).
+7. Grant. The relay reads the grant records that `authority` names from a place that the authority
+   side holds, where the owner imported them, never from the request. It verifies their chain
+   and the use, and counts the use there. Until grants exist the relay refuses every update of
+   develop, and develop is moved only by the owner's `qargi host feature finish`.
+8. Remote. Immediately before the push the relay asks the broker for the seat record again.
+   It compares `project`, `rev`, `epoch`, `tx`, `state` and `holder` with the values at intake.
+   Any difference or inability to confirm the seat gives `seat-moved`. The projection can lag
+   the seat record (R13). Before the push, under the per-id lock, the relay writes a durable
+   attempt record (`id`, `updates`) in the supervising layer's own store. It keeps the attempt
+   record for as long as the project's mirror exists. The relay pushes from the mirror in one
+   atomic push with a lease on each `old`. A failed lease gives `lease-stale`. Another rejection
+   gives `remote-rejected`.
+   Immediately after the push it asks the broker again and compares the same fields. On a
+   change the supervising layer records the event `seat-changed-after-push` in its own log
+   and reports it to the owner. This event is outside the relay code list. Nothing is undone.
+
+If the relay cannot ask the remote and nothing changed, it writes `unreachable`. If the push
+may have succeeded, the relay must establish the destination values before reporting failure.
+On success the result is `pushed` with the attempted updates.
+For an attempted push, the relay first writes the final `state` (`pushed` or `refused`), `code`
+and `written_at` to the durable attempt record under the per-id lock. Only then does it publish
+the result, still under the lock. If the relay crashes between the two writes, the next retry
+re-publishes the kept final state and never returns to step 1.
+
+Three points of this policy differ from what qargi does on an unseated project. `refs/qargi/*` has
+nothing to push on a seated project, so it is refused, not allowed. `refs/check-record/1/*` is in
+the policy: it is the one ref of records that is pushed, and the authority side pushes it for its
+own gate. Marshal records signed by the broker's key are not R47: the broker signs the namespaces
+`qargi-handoff` and `qargi-host`, and no seated project has a shared marshal record (R74).
+
+A managed lead fetches from the mirror and not from the project's remote, so its sandbox needs no
+route to the hosting service. Phase 1 does not sign a result (R106). How this fits the rules of
+the authority side: the relay keeps its key and its count of uses in the layer's own store, so
+`$AUTH` keeps the layout of R9 and intake adds only its audit line (R10, R15). The relay is not
+`qargi host` and needs no outside proof, because a request is not an approval; the owner's
+`--approved` verbs still go through `qargi host`, and the credential that makes a push effective
+is the relay's, which R101 keeps out of every sandbox (R33). The relay reads the request on
+standard input and nothing below the state root; from the clone it takes only the objects of 3, as
+data, and its result lies where no sandbox can write (R89, R102). Refusal: none on qargi's side;
+qargi cannot see the relay, and a request that the relay refuses comes back as a result `refused`
+with the ids of the failed checks (R106, R107).
+
 ## The coordinator's place
 
 **R93** (reserved, refused). Phase 1 has no coordinator. An assignment with `seat_role`
@@ -1077,8 +1500,9 @@ ends with its work. Refusal: none.
 
 ## Limits of phase 1
 
-Phase 1 covers one host and one operating-system user. These are limits, not rules: no test can
-show them.
+Phase 1 covers one host and one operating-system user for qargi's own code; the dedicated gate
+user under which the supervising layer runs the gate of develop (R108) is the layer's. These are
+limits, not rules: no test can show them.
 
 - **No authentication of identity.** The holder is whoever the supervising layer gave the
   assignment file. `ordered_by`, the display id, `role_name`, `runtime` and the actor label are
@@ -1105,23 +1529,28 @@ show them.
   any check that code makes: the refusal of the variables, the signature of the proof, the gate. No
   rule of this page stops that. This and the limit above are why R33, R76 and R77 are guard rails
   against a mistaken or a stale lead and not against a hostile one; against a hostile lead only what
-  its sandbox lacks holds (R101).
+  its sandbox lacks, and what the relay checks outside it, hold (R101, R108).
 - **An unseated project is as before.** Until a project is seated, any session can write its qargi
   records and push; R73 is the only change. Unseating reopens that.
 - **Qargi does not stop git.** A lead that runs git itself is limited by what its sandbox mounts and
-  by the mirror, not by this page. A lead can edit its own working records; they are lead-stated.
+  by the mirror, not by this page. On a seated project its sandbox holds no credential to push
+  with (R101), so what it changes at the remote goes through the relay (R108). A lead can edit its
+  own working records; they are lead-stated.
 - **The fence is the supervising layer's proof.** Qargi checks its form.
 - **The binds are the supervising layer's.** Qargi cannot see what a sandbox holds or can write.
-  R99, R101 and R102 bind the layer, and a bind that is wrong shows nowhere in qargi: a sandbox that
-  holds the broker's key passes the proof of R33 and can sign a note, and a place that the
-  assignment does not declare passes R89 whoever can write it. What R101 and R102 ask shows only in
-  the layer's own qualification of a sandbox, by the checks that the two rules list.
+  R99, R101, R102 and R108 bind the layer, and a bind that is wrong shows nowhere in qargi: a
+  sandbox that holds the broker's key passes the proof of R33 and can sign a note, and a place that
+  the assignment does not declare passes R89 whoever can write it. What R101 and R102 ask shows
+  only in the layer's own qualification of a sandbox, by the checks that the two rules list, and
+  what R108 asks only in the relay.
 - **The conversation does not transfer.** A successor starts from the note.
 
 Excluded from phase 1, plainly:
 
-- another host or another operating-system user for the authority side;
-- any authentication of a lead, an order or an approval;
+- another host or another operating-system user for the authority side, the supervising layer's
+  gate user of R108 apart;
+- any authentication by qargi of a lead, an order or an approval: the relay's check of a grant is
+  the supervising layer's (R108), and until grants exist the owner moves develop (R104);
 - delegation to a coordinator: the delegation record, a coordinator's own assignment, its gate
   class, `child_units` in a fence;
 - dormant projects, and the projection field and door kinds they need;
@@ -1132,7 +1561,8 @@ Part of the same release but not of this page: the render of a lead's skills, ho
 and its manifest; the capability list of a lead runtime; the choice of the lead runtime from the
 seat; `schema` fields on other outputs; a configurable run and temporary root; the rule for a
 member's sandbox (`member-sandbox-off`); the split of `release` and `feature finish` around the
-mirror, with the owner's reviewed merge and its intake list (R100).
+mirror beyond the push request of R104 to R108, with the owner's reviewed merge and its intake list
+(R100).
 
 Three lines that the supervising layer's side has in the joint list are not rules of this page.
 Where the refusal line stands on standard error is O16. The supervising layer's requirements still
@@ -1182,8 +1612,8 @@ work is lead-stated).
 
 ## Trace to the review
 
-Each review required a numbered list of changes. Each row of a table maps one of them to the rules
-and points it changed.
+Each review, and the owner's ruling on R101, required a numbered list of changes. Each row of a
+table maps one of them to the rules and points it changed.
 
 ### The review of revision 1
 
@@ -1220,6 +1650,34 @@ and points it changed.
 | 4 | the store has a file for the caretaker request or says that intake keeps no copy of it, and the request has a size limit | R9 (no copy) and R18; R32 and R75 follow |
 | 5 | R78 claims only what qargi writes; lead-stated parts may hold any text and are never read as an approval | R78 |
 | 6 | the title of R89 says what its body says | R89 |
+
+### The owner's ruling on R101
+
+On 2026-12-13 the owner ruled on a design note that weighed a push key in a managed lead's sandbox
+against R101, in the owner's words "R101: relay pushes (Recommended)" and "No token
+(Recommended)". The supervising layer's review of the rules that followed added points that the
+lead accepted (rows 5 and 6).
+
+| # | Required change | Rules and points |
+| --- | --- | --- |
+| 1 | R101 holds: a managed lead's sandbox holds no push credential, no marshal key and no login of a hosting or cloud service; it keeps its own grantee key below its state root, and a push goes by request to a relay on the authority side | R101 amended; R104 to R108 new; Terms, Roots and the reading guide follow |
+| 2 | no token of a hosting service, one that can only read included; the authority side publishes what a lead needs, the state of a pull request's checks and the value of `OWNER_SIGNERS` | R101 and R104; O19 new |
+| 3 | finding F7 of the design note: R101 says what it means for the lead's own keys, for a key that a trust set of the authority side lists, the key of `check-record/1` among them, and for the relay's key; one test decides for every key, and the qualification checks cover the lead's keys and the key of `check-record/1` | R101 and its checks 2 to 4 |
+| 4 | the push request, its result, the exit statuses of a verb that waits and the relay's checks, with the three points in which the relay's policy differs from an unseated project | R104 to R108; R9, R18, R32, R66, R70, R88 and R96 follow |
+| 5 | the request's `id` does not change with time: `at` is the intent record's, so a verb run again writes the same request; the request carries grant ids, never a copied chain; the relay takes `scan` and `gate` as no evidence; the wait is 10 minutes by default; the request verb is `push request REF`; develop takes only a `--no-ff` merge onto its old tip | R105, R107 and R108 |
+| 6 | what the supervising layer does: it fills the mirror from the clone by exact object ids, the lead fetches from the mirror, the gate of develop runs on the authority side as a gate user of its own, a result is not signed in phase 1, and until grants exist the owner moves develop | R108; R106, the Roots paragraph and Limits follow |
+| 7 | the rules that the push request must leave true: the authority store and the lead side's independence of it, the outside proof, the refusal of an approval from inside, the plan token, and the places that the authority side reads | R10, R33, R76, R77, R89 and R102, stated in R10, R76, R77 and R108 |
+
+### The leads' design agreement for revision 6
+
+The leads agreed on the following details of the push by request. The owner's ruling above stands.
+
+| # | Change | Rules |
+| --- | --- | --- |
+| 1 | Publish checks and signers atomically. Reject invalid, incomplete or stale evidence. | R104, R88, O19 decided |
+| 2 | Lock each id and record at most one failure with its check id. Allow removal after 7 days with an acknowledgement or a later seat epoch, and after 30 days in all cases. | R106 |
+| 3 | Accept consistent final results on retry. Keep the intent on a defect. Compare the relay's time and run only for `unreachable`. | R107 |
+| 4 | Recover an attempted push before intake, scan from live remote tips and ask the broker about the seat before and after a push. | R108 |
 
 ## Reconciliation with the design's wave 0 (task F)
 
@@ -1275,6 +1733,11 @@ decision, and none is marked in a rule any more.
   `$CONF` is seated, not by a test for a sandbox. Class `owner` is then refused wherever the verb
   runs, and the owner's way is `qargi host`, whose outside proof is the signature of R33. The cost
   is the owner's question O17.
+- **O19** (R104). Decided by the leads. The authority side publishes the checks and the value of
+  `OWNER_SIGNERS` in separate records below `<projection_dir>/<project>/remote/`. Each can be
+  refreshed without writing the seat projection (R13). The reader checks age, form and identity.
+  Where the project has required checks, unknown checks leave `release status` awaiting a
+  complete record (exit 4).
 
 ## Open points
 

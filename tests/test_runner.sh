@@ -12,10 +12,12 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 
-# the real manifest: every test file is listed, every listed file exists (--only with nothing matching runs no step)
-out=$(bash tests/run.sh --only '^no step has this command$' 2>&1); rc=$?
+# the real manifest: every test file is listed, every listed file exists (--plan prints the selection and runs nothing, so it is the check
+# of the inventory alone)
+out=$(bash tests/run.sh --plan 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "the real inventory is complete: every tests/test_* is in tests/suite.txt and every listed file exists" || no "real inventory: rc=$rc $out"
-grep -q '^total: [0-9]*s (passed)$' <<<"$out" && ok "and the last line is the total" || no "total line: $out"
+out=$(bash tests/run.sh --only '^no step has this command$' 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q 'no step selected' <<<"$out" && grep -q '^total: [0-9]*s (FAILED)$' <<<"$out" && ok "a selection of no step on the real manifest exits 1, names it, and the last line is the total (FAILED)" || no "real, nothing selected: rc=$rc $out"
 
 # a scratch copy: tests/run.sh with steps of its own
 S=$T/s; mkdir -p "$S/tests"; cp tests/run.sh "$S/tests/run.sh"
@@ -56,6 +58,16 @@ out=$(R -j 2 --tier fast)
 out=$(R -j 2 --only 'a[35]|test_a6'); [ "$(steps "$out" | head -2 | sort | tr '\n' ' ')" = "sh tests/test_a3.sh sh tests/test_a5.sh " ] && [ "$(steps "$out" | tail -1)" = "sh tests/test_a6.sh" ] && ok "--only runs the matching steps, the serial one last" || no "only: $(steps "$out")"
 out=$(R --only 'a[1-2]' -j 1); [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh " ] && ok "--only with -j 1 keeps the manifest's order" || no "only j1: $(steps "$out")"
 
+# an empty selection is no pass (exit 1, "no step selected"); --plan only prints and is exempt
+out=$(R -j 2 --only 'matches no command at all'); rc=$?
+[ "$rc" = 1 ] && grep -q 'no step selected' <<<"$out" && grep -q '^FAILED: no step selected$' <<<"$out" && grep -q '^total: [0-9]*s (FAILED)$' <<<"$out" && ok "an --only that matches no step exits 1 and says no step selected" || no "unmatched only: rc=$rc $out"
+out=$(R -j 1 --only 'test_a1\.sh' --shard 2/2); rc=$?
+[ "$rc" = 1 ] && grep -q 'no step selected' <<<"$out" && grep -q ' 2/2=0s(0 steps)$' <<<"$(grep '^shard plan' <<<"$out")" && ok "a shard that holds 0 steps exits 1 and says no step selected" || no "empty shard: rc=$rc $out"
+out=$(R --only 'matches no command at all' --plan); rc=$?
+[ "$rc" = 0 ] && ! grep -q 'no step selected' <<<"$out" && ok "--plan with an empty selection prints and exits 0" || no "plan, nothing selected: rc=$rc $out"
+out=$(R -j 1 --only 'test_a1\.sh'); rc=$?
+[ "$rc" = 0 ] && ! grep -q 'no step selected' <<<"$out" && ok "a selection of one step passes" || no "one step: rc=$rc $out"
+
 # shards: together the selection, apart from each other, balanced by the budgets
 s1=$(steps "$(R -j 1 --shard 1/2)" | sort); s2=$(steps "$(R -j 1 --shard 2/2)" | sort); all=$(steps "$(R -j 1)" | sort)
 [ "$(printf '%s\n%s\n' "$s1" "$s2" | sort)" = "$all" ] && [ -z "$(comm -12 <(echo "$s1") <(echo "$s2"))" ] && ok "--shard 1/2 and 2/2 together run every step, none twice" || no "shards: [$s1] [$s2] [$all]"
@@ -94,6 +106,15 @@ out=$(cd "$G" && bash tests/run.sh --tier fast --changed-from base --plan 2>&1 |
 [ "$out" = "sh tests/test_a1.sh sh tests/test_a3.sh " ] && ok "--changed-from REF reads the files changed since REF from git" || no "changed-from: $out"
 out=$(cd "$G" && bash tests/run.sh --tier fast --changed-from nosuchref --plan 2>&1); rc=$?
 [ "$rc" = 2 ] && ok "--changed-from with an unknown revision is a usage error" || no "changed-from bad: rc=$rc $out"
+out=$(cd "$G" && bash tests/run.sh --tier fast --changed-from nosuchref 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -q 'no such revision: nosuchref' <<<"$out" && ! grep -q '^== summary' <<<"$out" && ok "--changed-from with a revision that does not exist exits 2 without running a step" || no "changed-from missing, run: rc=$rc $out"
+# a revision that exists but whose `git diff REF...HEAD` fails (no common ancestor): exit 2, git's message shown, nothing selected from it
+git -C "$G" checkout -q --orphan unrelated && git -C "$G" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m other
+out=$(cd "$G" && bash tests/run.sh --tier fast --changed-from main 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -q '^tests/run.sh: --changed-from: git diff main...HEAD failed: ' <<<"$out" && ! grep -q '^== summary' <<<"$out" && ok "--changed-from whose git diff fails exits 2 and says so (the selection is not silently empty)" || no "changed-from diff fails: rc=$rc $out"
+out=$(cd "$G" && bash tests/run.sh --tier fast --changed-from main --plan 2>&1); rc=$?
+[ "$rc" = 2 ] && ok "and so does --plan" || no "changed-from diff fails, plan: rc=$rc $out"
+git -C "$G" checkout -q main
 out=$(R -j 1 --shard 1/2 --only 'test_a[12]\.sh'); grep -qE '^shard 1/2: planned [0-9]+s, the steps took [0-9]+s together$' <<<"$out" && ok "a shard's summary says what was planned and what the steps took" || no "shard line: $out"
 
 # shuffle and repeat

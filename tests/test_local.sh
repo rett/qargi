@@ -3,7 +3,7 @@
 set -u
 # PART picks what runs: the suite runs the four parts as four steps beside each other (tests/suite.txt; tests/test_ci.py checks that it
 # names each once). clean: prepare, the never-push check of verify, submodules, the TMP of a run and local clean with the files it keeps;
-# refs: the lead-side moves verify accepts, refs/qargi/, --discard, a recorded TMP that is a link or another run's, and the registry as the
+# refs: the lead-side moves verify accepts, refs/qargi/ and refs/check-record/, --discard, a recorded TMP that is a link or another run's, and the registry as the
 # source of a run's repository; list: local list, clean --applied, --stale and --orphans, the render warning of prepare, --profile, the
 # coordinator label and the ref journal's byte-for-byte paths; saved: the saved copy a verify makes, a run whose directory is gone and the
 # cleanups that resume. Every part runs the setup and the fixture lines outside the `if part` blocks (the repositories r2 and r6 and the
@@ -164,7 +164,7 @@ err=$(./bin/qargi local clean "$C5" --discard 2>&1) && [ ! -e "$C5" ] && grep -q
 # copied to the state first (STATE/runs-kept/RUN-ID/, at its path in OUT), one line each says where it went, and nothing else changes
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k1 --scratch "$T"); K1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); KID=${K1##*/}
 mkdir -p "$K1/out/patches" "$K1/out/notes"
-for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.err patches/0001-x.patch; do echo "std $f" > "$K1/out/$f"; done
+for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.err; do echo "std $f" > "$K1/out/$f"; done
 echo 'diff one' > "$K1/out/proposed-one.diff"; echo 'note' > "$K1/out/notes/why.txt"; ln -s /nonexistent "$K1/out/side-link"
 out=$(./bin/qargi local clean "$K1" 2>&1); rc=$?
 KD=$T/s/runs-kept/$KID
@@ -176,6 +176,13 @@ KD=$T/s/runs-kept/$KID
   && [ ! -e "$KD/patches" ] && [ ! -e "$KD/side-link" ] && [ ! -L "$KD/side-link" ]; } \
   && ok "the standard set, the patches and a link are not copied" || no "std files copied: $(find "$KD")"
 [ "$(stat -c %a "$T/s/runs-kept")" = 700 ] && [ "$(stat -c %a "$KD")" = 700 ] && ok "the copies are private (mode 700 directories)" || no "runs-kept modes: $(stat -c '%n %a' "$T/s/runs-kept" "$KD")"
+# An unverified collection is held even when the clone has no commits.
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug khold --scratch "$T"); KH=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+mkdir -p "$KH/out/patches"; echo only > "$KH/out/patches/0001-x.patch"; echo '{}' > "$KH/out/manifest.json"
+out=$(./bin/qargi local clean "$KH" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -q 'patches were never applied' <<<"$out" && [ "$(cat "$KH/out/patches/0001-x.patch")" = only ] && [ -d "$KH/clone" ]; } \
+  && ok "unverified patches keep the run intact" || no "unverified collection: $out"
+./bin/qargi local clean "$KH" --discard >/dev/null 2>&1 && [ ! -e "$T/s/runs-kept/${KH##*/}/patches" ] || no "discard copies patches"
 # a run with nothing beside the standard set: no line, no copy; --discard copies too
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k2 --scratch "$T"); K2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 echo '{}' > "$K2/out/manifest.json"; echo r > "$K2/out/report.md"
@@ -437,6 +444,33 @@ printf 'local refs/qargi/features/old %s\n' "$HEAD3" >> "$P4/verified"; sort -o 
 git -C "$T/r3" update-ref refs/qargi-x/features/x "$HEAD3"
 [ "$(rc "$P4")" = 2 ] && ok "refs/qargi-x/ is still compared and fails" || no "refs/qargi-x accepted"
 git -C "$T/r3" update-ref -d refs/qargi-x/features/x
+# refs/check-record/ (the exact-commit gate: its subject and preview refs and its records) is ignored the same way, on both sides
+for cr in 1/x subject/run1 preview/p1; do
+  git -C "$T/r3" update-ref "refs/check-record/$cr" "$HEAD3"; git --git-dir="$T/remote.git" update-ref "refs/check-record/$cr" "$RHEAD"
+done
+[ "$(rc "$P4")" = 0 ] && ok "refs/check-record/1/, subject/ and preview/ refs created in the repository and in its remote during a run are not flagged" || no "refs/check-record created flagged: $(cat "$P4/refs.diff")"
+grep -q 'refs/check-record' "$P4/refs.after" && no "the after snapshot lists refs/check-record/" || ok "the snapshot taken by verify does not list refs/check-record/ either"
+git -C "$T/r3" update-ref refs/check-record/subject/run1 "$(git -C "$T/r3" rev-parse HEAD~1 2>/dev/null || echo "$HEAD3")"; git -C "$T/r3" update-ref -d refs/check-record/preview/p1
+[ "$(rc "$P4")" = 0 ] && ok "changing and deleting refs/check-record/ refs stays unflagged" || no "refs/check-record change flagged: $(cat "$P4/refs.diff")"
+printf 'local refs/check-record/1/old %s\n' "$HEAD3" >> "$P4/verified"; sort -o "$P4/verified" "$P4/verified"
+[ "$(rc "$P4")" = 0 ] && ok "a refs/check-record/ line in an older snapshot is ignored" || no "old check-record snapshot line flagged"
+git -C "$T/r3" update-ref refs/check-record-x/1/x "$HEAD3"
+[ "$(rc "$P4")" = 2 ] && ok "refs/check-record-x/ is still compared and fails" || no "refs/check-record-x accepted"
+git -C "$T/r3" update-ref -d refs/check-record-x/1/x
+for cr in 1/x subject/run1; do git -C "$T/r3" update-ref -d "refs/check-record/$cr"; git --git-dir="$T/remote.git" update-ref -d "refs/check-record/$cr"; done
+git --git-dir="$T/remote.git" update-ref -d refs/check-record/preview/p1
+# a run that was never verified: local clean compares the same snapshots, so refs/check-record/ is no change for it, refs/check-record-x/ is
+out=$(mk p4c); P4C=$(runof <<<"$out")
+echo '{}' > "$P4C/out/manifest.json"
+git -C "$T/r3" update-ref refs/check-record/subject/run2 "$HEAD3"; git -C "$T/r3" update-ref refs/check-record/preview/p2 "$HEAD3"
+git --git-dir="$T/remote.git" update-ref refs/check-record/1/y "$RHEAD"
+git -C "$T/r3" update-ref refs/check-record-x/1/x "$HEAD3"
+err=$(./bin/qargi local clean "$P4C" 2>&1); r=$?
+{ [ $r != 0 ] && [ -d "$P4C" ] && grep -q 'refs of the repository changed' <<<"$err"; } && ok "local clean still stops at a refs/check-record-x/ change" || no "clean after refs/check-record-x (rc=$r): $err"
+git -C "$T/r3" update-ref -d refs/check-record-x/1/x
+err=$(./bin/qargi local clean "$P4C" 2>&1); r=$?
+[ $r = 0 ] && [ ! -e "$P4C" ] && ok "local clean ignores refs/check-record/ refs created during a run" || no "clean flagged refs/check-record (rc=$r): $err"
+git -C "$T/r3" update-ref -d refs/check-record/subject/run2; git -C "$T/r3" update-ref -d refs/check-record/preview/p2; git --git-dir="$T/remote.git" update-ref -d refs/check-record/1/y
 git -C "$T/r3" branch stray2
 [ "$(rc "$P4")" = 2 ] && ok "a branch outside the allowed namespaces still fails alongside refs/qargi/" || no "stray2 accepted"
 git -C "$T/r3" branch -q -D stray2
@@ -447,6 +481,25 @@ git -C "$T/r3" update-ref -d refs/heads/moved; git -C "$T/r3" update-ref -d refs
 git -C "$T/r3" tag t-qargi "$HEAD3"
 [ "$(rc "$P5")" = 2 ] && ok "a new tag still fails" || no "tag accepted"
 git -C "$T/r3" tag -d t-qargi >/dev/null
+# a move the lead's ref journal explains is accepted; when jq fails on that read, or the journal cannot be read, the comparison did not complete (exit 3):
+# nothing is accepted, the run is not marked verified, and the move is not called an unexplained change either
+out=$(mk p6); P6=$(runof <<<"$out"); O6=$(git -C "$T/r3" rev-parse develop)
+$LC -C "$T/r3" commit -q --allow-empty -m journaled-move
+J3=$T/s/ref-journal.jsonl; [ ! -f "$J3" ] || cp -p "$J3" "$T/j3.keep"
+jq -nc --argjson t "$(date +%s)" --arg r "$(readlink -f "$T/r3/.git")" --arg o "$O6" --arg n "$(git -C "$T/r3" rev-parse develop)" \
+  '{epoch: $t, verb: "feature:merge", repo: $r, ref: "refs/heads/develop", old: $o, new: $n}' >> "$J3"
+unread() { # WHAT: the outcome of the last verify of P6 is an error of the comparison
+  { [ "$r" = 3 ] && grep -qx 'qargi: ref comparison did not complete' <<<"$out" && ! grep -q 'REFS CHANGED\|refs differ\|by qargi feature merge\|not in the lead' <<<"$out" && [ ! -e "$P6/verified" ]; } \
+    && ok "$1: verify is an error (exit 3) that accepts nothing, not a changed ref" || no "$1 (rc=$r): $out"
+}
+mkdir "$T/jqj"; printf '#!/usr/bin/env bash\n[[ " $* " == *"a commit made on the branch with git"* ]] && exit 5\nexec %q "$@"\n' "$(command -v jq)" > "$T/jqj/jq"; chmod +x "$T/jqj/jq"
+out=$(PATH="$T/jqj:$PATH" ./bin/qargi local verify "$P6" 2>&1); r=$?; unread "a jq that fails on the read of the ref journal"
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$J3"; out=$(./bin/qargi local verify "$P6" 2>&1); r=$?; chmod 600 "$J3"; unread "a ref journal that cannot be read"
+fi
+out=$(./bin/qargi local verify "$P6" 2>&1); r=$?
+[ "$r" = 0 ] && grep -q 'develop moved by qargi feature merge$' <<<"$out" && ok "and the same move is accepted, with its verb, once the journal is read" || no "a journaled move (rc=$r): $out"
+rm -rf "$T/jqj"; if [ -f "$T/j3.keep" ]; then mv "$T/j3.keep" "$J3"; else rm -f "$J3"; fi
 # --discard drops a run whose refs changed (the evidence the plain clean keeps), says so, and still only touches what prepare made
 mkdir "$T/qargi.zzzzzz"; touch "$T/qargi.zzzzzz/keep"
 ./bin/qargi local clean "$T/c" --discard >/dev/null 2>&1 && no "--discard cleaned a directory that is not a run" || ok "--discard still refuses a directory prepare did not make"
@@ -475,9 +528,19 @@ rm -rf "$TM6" "$T/elsewhere"
 # link leads to), a link inside its path, and a run directory that is itself a link all leave that other directory as it was
 VIC=$T/victim; mkdir -p "$VIC/sub"; echo keep > "$VIC/sub/precious"
 fi
-mkc() { ./bin/qargi local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T" | sed -n '1,/^$/s/^\(RUN\|TMP\)=//p' | paste -sd' '; }
+mkc() { # SLUG RUN_VAR [TMP_VAR] — stop before a failed prepare can turn a write into an absolute path.
+  local result run tmp parent
+  result=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T") || { no "prepare $1"; exit 1; }
+  run=$(runof <<<"$result")
+  tmp=$(sed -n '1,/^$/s/^TMP=//p' <<<"$result")
+  parent=$(readlink -f -- "$T") || exit 1
+  [[ $run == "$parent"/qargi.?????? && $tmp == "$parent"/qargi-run.?????? && -d $run/out && -d $tmp ]] ||
+    { no "prepare $1 returned unexpected paths: RUN=$run TMP=$tmp"; exit 1; }
+  printf -v "$2" '%s' "$run"
+  if [ "$#" = 3 ]; then printf -v "$3" '%s' "$tmp"; fi
+}
 if part refs; then
-read -r CU _ <<<"$(mkc unknown-git)"; echo '{}' > "$CU/out/manifest.json"
+mkc unknown-git CU; echo '{}' > "$CU/out/manifest.json"
 printf 'corrupt head\n' > "$CU/clone/.git/HEAD"
 out=$(./bin/qargi local verify "$CU" 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q 'state is unknown' <<<"$out" && [ ! -f "$CU/verified" ] \
@@ -488,7 +551,7 @@ out=$(./bin/qargi local clean "$CU" 2>&1); rc=$?
 out=$(./bin/qargi local clean "$CU" --discard 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$CU" ] && grep -q 'commit state is unknown' <<<"$out" \
   && ok "discard explicitly drops a clone with unknown commit state" || no "discard corrupt clone: rc=$rc $out"
-read -r CI _ <<<"$(mkc indirect-git)"; echo '{}' > "$CI/out/manifest.json"
+mkc indirect-git CI; echo '{}' > "$CI/out/manifest.json"
 external_before=$(git -C "$T/r2" show-ref)
 for meta in commondir config.worktree objects/info/alternates objects/info/http-alternates; do
   mkdir -p "$(dirname "$CI/clone/.git/$meta")"
@@ -521,7 +584,7 @@ ln -s "$VIC" "$T/qargi-run.abcde"; ln -s "$VIC" "$T/qargi-run.abcdef"
 mkdir -p "$T/realroot/qargi-run.ghijkl"; touch "$T/realroot/qargi-run.ghijkl/precious"; ln -s "$T/realroot" "$T/linkroot"
 n=0
 for form in 'T/qargi-run.abcde/' 'T/qargi-run.abcde' 'T/qargi-run.abcdef' 'T/qargi-run.abcdef/' 'T/qargi-run.abcdef//' 'RUN/tmp/' 'RUN/tmp' 'T/linkroot/qargi-run.ghijkl' 'T/linkroot/qargi-run.ghijkl/'; do
-  n=$((n + 1)); read -r CV TV <<<"$(mkc "lk$n")"
+  n=$((n + 1)); mkc "lk$n" CV TV
   case $form in
     RUN/tmp*) ln -s "$VIC" "$CV/tmp"; rec="$CV/${form#RUN/}";;
     T/*) rec="$T/${form#T/}";;
@@ -532,22 +595,23 @@ for form in 'T/qargi-run.abcde/' 'T/qargi-run.abcde' 'T/qargi-run.abcdef' 'T/qar
   settmp "$CV" "$TV"; out=$(./bin/qargi local clean "$CV" --discard 2>&1) || no "discard restored link-test ownership (rc=$?): $out"
   rm -rf "$TV"
 done
-read -r CV TV <<<"$(mkc lk-slash)"; touch "$TV/x"; settmp "$CV" "$TV/"
-./bin/qargi local clean "$CV" --discard >/dev/null 2>&1
-[ ! -e "$TV" ] && [ ! -e "$CV" ] && ok "a real temporary directory recorded with a trailing slash is removed" || no "trailing slash tmpdir not removed"
-read -r CV TV <<<"$(mkc lk-run)"; echo '{}' > "$CV/out/manifest.json"; mv "$CV" "$T/real-$(basename "$CV")"; ln -s "$T/real-$(basename "$CV")" "$CV"
+mkc lk-slash CV TV; touch "$TV/x"; settmp "$CV" "$TV/"
+./bin/qargi local clean "$CV" --discard >/dev/null 2>&1 && [ ! -e "$TV" ] && [ ! -e "$CV" ] &&
+  regline "$CV" | jq -e --arg tmp "$TV/" '.cleaned and .tmpdir == $tmp' >/dev/null &&
+  ok "clean removes a real TMP and keeps its trailing slash in the registry" || no "trailing slash cleanup: $(regline "$CV")"
+mkc lk-run CV TV; echo '{}' > "$CV/out/manifest.json"; mv "$CV" "$T/real-$(basename "$CV")"; ln -s "$T/real-$(basename "$CV")" "$CV"
 ./bin/qargi local clean "$CV/" >/dev/null 2>&1; ./bin/qargi local clean "$CV" >/dev/null 2>&1
 [ -f "$T/real-$(basename "$CV")/refs.before" ] && ok "a run directory that is a link is not cleaned, with or without a trailing slash" || no "a linked run dir was cleaned"
 rm -f "$CV"; rm -rf "$T/real-$(basename "$CV")" "$TV" "$T/qargi-run.abcde" "$T/qargi-run.abcdef" "$T/linkroot" "$T/realroot"
 # the run's own tmpdir file is not trusted: it names another run's temporary directory (also written with // and with a trailing slash), and clean of this run
 # removes this run's directory from the registry and leaves the other alone
-read -r CX TX <<<"$(mkc fg-x)"; read -r CY TY <<<"$(mkc fg-y)"; touch "$TY/precious"
+mkc fg-x CX TX; mkc fg-y CY TY; touch "$TY/precious"
 for form in "$TY" "$TY/" "${TY%/*}//${TY##*/}" "${TY%/*}/./${TY##*/}"; do
   printf '%s\n' "$form" > "$CX/tmpdir"; mkdir -p "$TX"
   ./bin/qargi local clean "$CX" --discard >/dev/null 2>&1
   [ -f "$TY/precious" ] && [ ! -e "$CX" ] && [ ! -e "$TX" ] && ok "a tmpdir file naming another run's temporary directory ('$form') is ignored: the other run's is untouched and this run's own is removed" \
     || no "forged tmpdir file '$form': other=$(ls "$TY" 2>&1) run=$(ls -d "$CX" 2>&1) own=$(ls -d "$TX" 2>&1)"
-  read -r CX TX <<<"$(mkc fg-x)"
+  mkc fg-x CX TX
 done
 # A run with no registry line is refused, even with --discard.
 jq -c --arg r "$CX" 'select(.run != $r)' "$T/s/local-runs.jsonl" > "$T/s/lr.new" && mv "$T/s/lr.new" "$T/s/local-runs.jsonl"
@@ -558,7 +622,7 @@ out=$(./bin/qargi local clean "$CX" --discard 2>&1); rc=$?
 rm -rf "$CX" "$TX" "$TY" "$CY"
 # the repository, its URL and the credential path come from the lead's registry, never from the run directory (repo.path, repo.url and cred.path are a member's
 # to write): a run whose files disagree with the registry is refused by verify, clean and run before any git is run for it
-read -r CF TF <<<"$(mkc rf-a)"; echo '{}' > "$CF/out/manifest.json"
+mkc rf-a CF TF; echo '{}' > "$CF/out/manifest.json"
 [ "$(jq -r 'select(.slug=="rf-a") | .repo' "$T/s/local-runs.jsonl")" = "$(readlink -f "$T/r2")" ] && [ "$(jq -r 'select(.slug=="rf-a") | has("url")' "$T/s/local-runs.jsonl")" = false ] \
   && [ "$(stat -c %a "$T/s/local-runs.jsonl")" = 600 ] && [ "$(cat "$CF/repo.path")" = "$(readlink -f "$T/r2")" ] \
   && ok "prepare records the repository's real path in the registry (mode 600), the same text as RUN/repo.path" || no "registry repo: $(grep rf-a "$T/s/local-runs.jsonl")"
@@ -602,12 +666,12 @@ out=$(PATH="$T/fg:$PATH" ./bin/qargi local verify "$CF" 2>&1)
 cp "$T/lr.keep" "$T/s/local-runs.jsonl"; cp "$T/repo.path.keep" "$CF/repo.path"; rm -f "$CF/repo.url" "$CF/cred.path"
 ./bin/qargi local clean "$CF" --discard >/dev/null 2>&1; rm -rf "$TF" "$T/evil" "$T/fg" "$T/repo.path.keep" "$T/repo.path.gone" "$T/lr.keep" "$T/secret.txt"
 # list prints no control or escape byte a run's files hold
-read -r CZ TZ <<<"$(mkc ls-ctl)"; printf 'bui\033]0;pwn\007ld\n' > "$CZ/ability"
+mkc ls-ctl CZ TZ_TMP; printf 'bui\033]0;pwn\007ld\n' > "$CZ/ability"
 jq -c --arg r "$CZ" 'if .run == $r then .slug = "s\u001b[2Jl\u0007ug" else . end' "$T/s/local-runs.jsonl" > "$T/s/lr.new" && mv "$T/s/lr.new" "$T/s/local-runs.jsonl"
 out=$(./bin/qargi local list --scratch "$T"); outr=$(./bin/qargi local list)
 { ! LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" <<<"$out" && ! LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" <<<"$outr" && grep -q 'bui\]0;pwnld' <<<"$out" && grep -q 's\[2Jlug' <<<"$outr"; } \
   && ok "list prints the files of a run without control or escape bytes (also the slug the registry holds)" || no "list printed raw bytes: $(cat -v <<<"$out" | grep ls-ctl)"
-rm -rf "$CZ" "$TZ"
+rm -rf "$CZ" "$TZ_TMP"
 fi
 # list and clean --applied: the runs of one scratch directory
 git init -q -b main "$T/r6" && $LC -C "$T/r6" commit -q --allow-empty -m one
@@ -679,7 +743,7 @@ out=$(./bin/qargi local list --scratch "$T/nonexistent" --json 2>&1); rcj=$?
 { [ $rcj != 0 ] && ! grep -q '"kind"' <<<"$out"; } && ok "list --json of a directory that does not exist prints no document" || no "json of a missing directory: rc=$rcj $out"
 kill "$SLP" 2>/dev/null; rm -f "$LA/dispatch.json" "$LB/dispatch.json" "$LCC/dispatch.json" "$T/lj.json" "$T/lj2.json" "$T/lj3.json" "$T/lj.err"
 # --timings: verify and clean print one timings: line only when asked; the seconds of each phase are recorded in the run's registry line either way (it outlives the run directory)
-read -r TMR _ <<<"$(mkc timings)"; echo '{}' > "$TMR/out/manifest.json"
+mkc timings TMR; echo '{}' > "$TMR/out/manifest.json"
 PH='[0-9]+\.[0-9]{3}s'
 out=$(./bin/qargi local verify "$TMR" 2>&1); rcv=$?
 { [ $rcv = 0 ] && ! grep -q 'timings' <<<"$out" && grep -qE "^checks=$PH registry=$PH snapshot=$PH compare=$PH save=$PH\$" <<<"$(jq -r --arg r "$TMR" 'select(.run == $r) | .verify_timings // ""' "$T/s/local-runs.jsonl")"; } \
@@ -698,7 +762,9 @@ for bad in "--applied" "--applied --scratch $T/ls $LA" "--applied --discard --sc
 done
 [ -d "$LA" ] && [ -d "$LB" ] && [ -d "$LCC" ] && [ -d "$LD" ] && ok "and the refused calls removed nothing" || no "a refused call removed a run"
 mkdir "$T/ls/qargi.zzzzzz"; touch "$T/ls/qargi.zzzzzz/keep"; ln -s "$LD" "$T/ls/qargi.linkdd"
-out=$(./bin/qargi local clean --applied --scratch "$T/ls" 2>&1); rca=$?
+out=$(./bin/qargi local clean --applied --scratch "$T/ls" 2>"$T/applied.err"); rca=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"clean-apply-unmerged","exit":1,' "$T/applied.err"; } \
+  && ok "applied cleanup keeps the refusal record on stderr" || no "applied refusal: $out $(cat "$T/applied.err")"
 [ ! -e "$LA" ] && [ ! -e "$TMA" ] && grep -q "^cleaned $LA" <<<"$out" && ok "clean --applied removes a run whose work is applied and merged, with its temporary directory" || no "applied+merged run: $out"
 [ -d "$LB" ] && [ -d "$TMB" ] && [ $rca = 1 ] && grep -q "kept $LB: .*not merged into any branch" <<<"$out" && ok "an applied run that is not merged is kept, named, with the reason (exit 1)" || no "unmerged run (rc=$rca): $out"
 [ -d "$LCC" ] && grep -q "kept $LCC: its work is not recorded applied" <<<"$out" && ok "a run that was never applied is kept" || no "unapplied run: $out"
@@ -726,7 +792,7 @@ for w in --merged=HEAD --no-contains --help abc1234 "$(printf 'a%.0s' $(seq 1 41
     && ok "list: an applied word '$w' that is no full commit name is not passed to git (merged shows ?)" || no "list '$w' (rc=$rcl): $out; git saw: $(cat "$T/gl/argv")"
   : > "$T/gl/argv"
   out=$(PATH="$T/gl:$PATH" ./bin/qargi local clean "$LX" 2>&1); rcc=$?
-  { [ $rcc != 0 ] && [ -d "$LX" ] && grep -q 'no completed authoritative apply record' <<<"$out" && ! grep -q -- "$w" "$T/gl/argv"; } \
+  { [ $rcc = 3 ] && [ -d "$LX/clone" ] && [ "$(cat "$LX/applied")" = "agent/lx $w now" ] && grep -Fxq 'qargi: lifecycle: applied marker without private authority' <<<"$out" && [ ! -s "$T/gl/argv" ]; } \
     && ok "clean refuses it with a message and keeps the run ('$w')" || no "clean '$w' (rc=$rcc): $out; git saw: $(cat "$T/gl/argv")"
 done
 SX=$(applied "$LX" agent/lx); git -C "$T/r6" update-ref refs/heads/feature/lx "$SX"
@@ -766,7 +832,9 @@ out=$(./bin/qargi local clean --stale 7 --scratch "$T/ls5" 2>&1); rcs=$?
   && [ "$before" = "$(find "$T/ls5" -type f -printf '%p %T@ %s\n' | sort | sha256sum)" ]; } \
   && ok "clean --stale is a plan: the finished runs older than DAYS are named, a newer run and one in progress are not, nothing changes" || no "stale plan (rc=$rcs): $out"
 out=$(./bin/qargi local clean --stale 30 --scratch "$T/ls5" 2>&1); grep -q '^plan: 0 ' <<<"$out" && ok "no run is that old: an empty plan" || no "stale 30: $out"
-out=$(./bin/qargi local clean --stale 7 --scratch "$T/ls5" --yes 2>&1); rcs=$?
+out=$(./bin/qargi local clean --stale 7 --scratch "$T/ls5" --yes 2>"$T/stale.err"); rcs=$?
+{ ! grep -q 'qargi-refusal/1 ' <<<"$out" && grep -q '^qargi-refusal/1 {"code":"clean-commits-uncovered","exit":1,' "$T/stale.err"; } \
+  && ok "stale cleanup keeps the refusal record on stderr" || no "stale refusal: $out $(cat "$T/stale.err")"
 { [ $rcs = 1 ] && [ ! -e "$SOLD" ] && [ ! -e "$TMSO" ] && grep -q "^cleaned $SOLD" <<<"$out" && [ -d "$SKEEP" ] && grep -q "kept $SKEEP: .*never applied" <<<"$out" \
   && [ -d "$SNEW" ] && [ -d "$SPROG" ] && grep -q '^cleaned 1 run(s), kept 1' <<<"$out"; } \
   && ok "--yes cleans a stale applied and merged run, keeps and names a stale run whose work was never applied (exit 1), and leaves the new and the unfinished" || no "stale --yes (rc=$rcs): $out"
@@ -871,6 +939,20 @@ out=$($Q local prepare --repo "$T/r" --base main --slug pf2 --scratch "$T" --rol
 out=$($Q local prepare --repo "$T/r" --base main --slug pf3 --scratch "$T" --role build 2>&1); P3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -qx 'PROFILE=build' <<<"$out" && ! grep -q '^MODEL=' <<<"$out" && [ ! -e "$P3/profile" ] && [ "$(jq -r 'select(.slug=="pf3") | .profile' "$T/s/local-runs.jsonl")" = build ] \
   && ok "without --profile: PROFILE=<role> and nothing else changes" || no "no profile: $out"
+# a pinned ID with no alias is dropped in session (the member's definition runs): prepare says so on standard error, once; a tier, a profile with no model and a model with an alias do not
+cp "$T/c/projects/rproj.json" "$T/rproj.pin"
+jq '.profiles = {pinold:{base:"reviewer",model:"claude-opus-5-5",effort:"high"}, pintier:{base:"reviewer",tier:"deep",effort:"high"}, pinnone:{base:"reviewer",effort:"high"}, pinalias:{base:"reviewer",model:"opus",effort:"high"}}' "$T/rproj.pin" > "$T/c/projects/rproj.json"
+for pp in pinold pintier pinnone pinalias; do
+  $Q local prepare --repo "$T/r" --base main --slug "$pp" --scratch "$T" --role review --profile "$pp" >"$T/pp.out" 2>"$T/pp.err"; rcp=$?
+  nw=$(grep -c 'qargi: warning: the pinned model' "$T/pp.err")
+  case $pp in
+    pinold) { [ $rcp = 0 ] && [ "$nw" = 1 ] && grep -q 'the pinned model claude-opus-5-5 of profile pinold is not used' "$T/pp.err" && grep -q 'definition of member reviewer applies' "$T/pp.err" \
+      && grep -qx 'MODEL=-' "$T/pp.out" && ! grep -q 'warning' "$T/pp.out"; } \
+      && ok "prepare --profile: a pinned ID with no alias is named on standard error with the member whose definition applies, once, and MODEL stays -" || no "pinned id (rc=$rcp, $nw warnings): $(cat "$T/pp.err") $(cat "$T/pp.out")";;
+    *) { [ $rcp = 0 ] && [ "$nw" = 0 ]; } && ok "prepare --profile $pp: no pinned-ID warning" || no "$pp warned (rc=$rcp, $nw): $(cat "$T/pp.err")";;
+  esac
+done
+cp "$T/rproj.pin" "$T/c/projects/rproj.json"
 fi
 
 if part saved; then
@@ -909,7 +991,7 @@ RB1=$(rbrun rb1); ID1=$(basename "$RB1"); SV1=$T/s/runs/$ID1
 # a run without a lifecycle record whose save fails (the directory of the saved copies cannot be written) is not verified: verify fails and marks nothing (no
 # RUN/verified, no saved copy, no verified mark in the registry); it exited 0 with a warning and marked the run verified with no copy to apply from
 unmarked() { jq -c --arg r "$1" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
-RBS=$(RBX='unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
+RBS=$(RBX='mv "$T/s/attempts/${r##*/}" "$T/rbs-attempt"; unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
 nomark() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$1" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 chmod 500 "$T/s/runs"; out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; chmod 700 "$T/s/runs"
 { [ -n "$RBS" ] && [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && grep -q 'this verify marked nothing verified' <<<"$out" && ! grep -q '^refs unchanged' <<<"$out" && nomark "$RBS"; } \
@@ -957,6 +1039,7 @@ for nox in '' 1; do
     || no "publication failure (nox '$nox'): rc=$rc $out; saved: $(ls -A "$SVS" 2>&1 | tr '\n' ' ')"
 done
 chmod -R u+w "$RBS/out/patches" "$SVS" 2>/dev/null
+mv "$T/rbs-attempt" "$T/s/attempts/${RBS##*/}"
 # its marker back, without the copy the unmarked verify saved (which the lifecycle did not make), to clean it
 rm -rf "$T/s/runs/${RBS##*/}"; jq -c --arg r "$RBS" 'if .run == $r then .lifecycle = 1 else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 out=$(./bin/qargi local clean "$RBS" --discard 2>&1) || no "(teardown) clean $RBS: $out"
@@ -1103,7 +1186,7 @@ out=$(./bin/qargi local clean "$G8" --discard 2>&1); rc=$?
 # a cleanup recorded by a clean that stopped, whose record shows what was kept, is finished without keeping again: only a change to what the generations hold is kept anew
 G10=$(rvlive g10 'echo precious > "$r/out/proposed.diff"'); G10K=$T/s/runs-kept/${G10##*/}
 mkdir "$T/fakebin"; REALPY=$(command -v python3)
-printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+printf '#!/usr/bin/env bash\ncase "$*" in *"/lib attempts clean-stage "*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
 out=$(PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$G10" 2>&1); rc=$?
 rm -rf "$T/fakebin"
 { [ "$rc" = 3 ] && [ -d "$G10" ] && [ "$(cat "$G10K/proposed.diff")" = precious ] && grep -qxF "kept proposed.diff: copied to $G10K/proposed.diff" <<<"$out" && [ -f "$T/s/attempts/${G10##*/}.clean.json" ] \
@@ -1117,7 +1200,7 @@ out=$(./bin/qargi local clean "$G10" 2>&1); rc=$?
 stopped_clean() { # RUN [OPTION] -> a clean of RUN (plain, or with the option: --discard) that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
   local rc=0
   mkdir "$T/fakebin" || return 1
-  printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+  printf '#!/usr/bin/env bash\ncase "$*" in *"/lib attempts clean-stage "*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
   PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$@" >/dev/null 2>&1 || rc=$?
   rm -rf "$T/fakebin"
   [ "$rc" = 3 ] && [ -f "$T/s/attempts/${1##*/}.clean.json" ]
@@ -1287,7 +1370,7 @@ out=$(./bin/qargi local clean --stale 7 --scratch "$T/rb" 2>&1); rcs=$?
   && grep -q "^plan: 3 " <<<"$out" && grep -q "$RB3" "$T/s/local-runs.jsonl"; } && ok "clean --stale plans the vanished runs older than DAYS, and changes nothing" || no "stale gone plan (rc=$rcs): $out"
 out=$(./bin/qargi local clean --stale 7 --scratch "$T/rb" --yes 2>&1); rcs=$?
 { [ $rcs = 1 ] && grep -q "kept $RB3: no current copy; retained lifecycle evidence" <<<"$out" && grep -q "cleaned $RB5 (directory gone) and its saved copy" <<<"$out" \
-  && grep -q "kept $RB4: directory gone, and its saved copy .* never applied" <<<"$out" && grep -q '^cleaned 1 run(s), kept 2' <<<"$out" \
+  && grep -q "kept $RB4: run has no completed authoritative apply record; work was never applied" <<<"$out" && grep -q '^cleaned 1 run(s), kept 2' <<<"$out" \
   && [ -n "$(jq -r --arg r "$RB5" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ] && grep -q "$RB3" "$T/s/local-runs.jsonl" && grep -q "$RB4" "$T/s/local-runs.jsonl"; } \
   && ok "stale cleanup keeps missing-current lifecycle evidence and unapplied work, and cleans only applied merged output" || no "stale gone --yes (rc=$rcs): $out"
 rm -rf "$T/rb"
@@ -1501,7 +1584,10 @@ fi
 if part list; then
 # the readers of the ref journal compare a repository path byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so the journal line of a repository whose name
 # holds U+FFFD matched the repository whose name holds the byte ff in its place. rewrite_hint and journal_steps, taken from lib/local.sh, on two such repositories
-sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^journal_steps() {/,/^}/p' lib/local.sh > "$T/jfns.sh"
+sed -n '/^git_common() {/,/^}/p' lib/lib.sh > "$T/jfns.sh"
+sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^declare -gA JSTEPS=()$/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
+# shellcheck disable=SC2016  # the text of a function for the shell of jrun: the answer to one change, 1 when no line explains it, 3 when the journal or jq could not be read
+echo 'one_step() { journal_steps "$@" || return; [ -n "${JSTEPS["$1 $2"]:-}" ] && printf "%s\n" "${JSTEPS["$1 $2"]}"; }' >> "$T/jfns.sh"
 for f in jq_exact rewrite_hint journal_steps; do grep -q "^$f() {" "$T/jfns.sh" || no "lib/local.sh has no function $f to test"; done
 RT=$(readlink -f "$T"); JB=$RT/$'enc\xffrepo' JU=$RT/$'enc�repo'; mkdir -p "$T/js"
 for r in "$JB" "$JU"; do   # the same commits in both (one date), so that the tip the journal names is a commit of each
@@ -1509,18 +1595,28 @@ for r in "$JB" "$JU"; do   # the same commits in both (one date), so that the ti
   git -C "$r" branch agent/x "$(GIT_AUTHOR_DATE=@1700000000 GIT_COMMITTER_DATE=@1700000000 git -C "$r" -c user.name=t -c user.email=t@example.net commit-tree -p main -m rewritten 'main^{tree}')"
 done
 JT=$(git -C "$JU" rev-parse main); JN=$(git -C "$JU" rev-parse agent/x)
-jq -nc --arg r "$JU" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
-jq -nc --arg r "$JU" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
+jq -nc --arg r "$JU/.git" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
+jq -nc --arg r "$JU/.git" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
 jrun() { CODE=$1 DA_STATE=$T/js bash -c '. "$1"; shift; eval "$CODE"' _ "$T/jfns.sh" "${@:2}"; }
-hb=$(jrun 'rewrite_hint "$1" agent/x' "$JB"); hu=$(jrun 'rewrite_hint "$1" agent/x' "$JU")
-{ [ -z "$hb" ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu"; } \
-  && ok "rewrite_hint takes no journal line of a repository named with U+FFFD for one named with the byte ff in its place, and still reads that repository's own" \
-  || no "rewrite_hint of a name that is not UTF-8: [$hb] [$hu]"
-sb=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
-su=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
+hb=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JB" "$JT"); rhb=$?
+hu=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JT"); rhu=$?
+hw=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JN"); rhw=$?
+ha=$(jrun 'rewrite_hint "$1" agent/x' "$JU"); rha=$?
+[ "$rhb" = 0 ] && [ -z "$hb" ] \
+  && ok "rewrite_hint ignores the U+FFFD journal line for the byte ff repository" || no "rewrite_hint for byte ff: [$rhb $hb]"
+[ "$rhu" = 0 ] && grep -qF "agent/x is at $JN, not at the tip $JT that review apply journaled" <<<"$hu" \
+  && ok "rewrite_hint reads the U+FFFD repository's own journal line" || no "rewrite_hint for U+FFFD: [$rhu $hu]"
+[ "$rhw" = 0 ] && [ -z "$hw" ] \
+  && ok "rewrite_hint gives no advice for a different private tip" || no "rewrite_hint with the wrong private tip: [$rhw $hw]"
+[ "$rha" = 0 ] && [ -z "$ha" ] \
+  && ok "rewrite_hint gives no advice without a private tip" || no "rewrite_hint without a private tip: [$rha $ha]"
+sb=$(JSTART=0 jrun 'CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JB" "$JT" "$JN"); rb=$?
+su=$(JSTART=0 jrun 'CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); ru=$?
 { [ "$rb" = 1 ] && [ -z "$sb" ] && [ "$ru" = 0 ] && [ "$su" = "qargi feature finish" ]; } \
   && ok "journal_steps explains no move of a repository named with the byte ff by the lines of one named with U+FFFD, and still explains that repository's own" \
   || no "journal_steps of a name that is not UTF-8: [$rb $sb] [$ru $su]"
+sf=$(JSTART=0 jrun 'jq() { return 5; }; CREPO=$1 one_step local refs/heads/agent/x "$2" "$3"' "$JU" "$JT" "$JN"); rf=$?
+[ "$rf" = 3 ] && [ -z "$sf" ] && ok "a jq that fails is an error of journal_steps (3), not a name jq cannot give back (1)" || no "journal_steps with a failing jq: [$rf $sf]"
 
 # the help of local clean and the page of members and providers say what a resume does when the record lists no kept names (kept_files null), and neither says that
 # missing kept files are kept again by the decision of the record (a plain resume of a discard keeps what that discard kept by the plain rules)

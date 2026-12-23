@@ -89,6 +89,8 @@ WRITE_TARGETS = {
     "artifact-store": "an object of the artifact store $QARGI_STATE/artifacts (mode 400, linked into place, never over a file) and one line appended to its index, index.jsonl",
     "render-gate": "the render gate's state: its key $QARGI_STATE/render-gate/gate_ed25519 (made on first use, mode 600) and, under $QARGI_STATE/render-gate/envelopes, an envelope's directory, its intent journal and its held receipts (mode 600, in directories of mode 700)",
     "render-files": "the pointer DIR/SLOT.EXT.pointer.json and the production record DIR/SLOT.EXT.production.json of a fetched output, never written over another file",
+    "lead-state-bundle": "the bundle of the lead's state in DIR (made new or empty, outside every repository and the qargi directories): manifest.json, the handoff note, config/, records/, memory/ and repo.bundle, mode 600 in directories of mode 700",
+    "lead-state-import": "the record of an import $QARGI_STATE/lead-state/import-DIGEST.json and its lock, the files of the bundle's manifest at their places below QARGI_HOME (written where none is, merged as the plan says, never over another file), the records of the releases below $QARGI_STATE/lead-state/imported/, the lines of the history this seat lacks, and the refs of repo.bundle in the repository (created, or moved forward)",
 }
 
 # Every rule a finding can name, with its sentence. The first group is the rules of a document (R-J1 to R-J6 and section 5.2 of the design),
@@ -313,6 +315,38 @@ def type_name(v):
     if isinstance(v, list):
         return "array"
     return None
+
+
+_PATTERNS = {}
+
+
+def pattern_matches(pattern, value):
+    """True when the pattern of a registry file matches the string as JSON Schema reads a pattern (ECMA-262, unanchored, no multiline): a `$`
+    outside a character class ends the string itself. Python's `$` also matches before a final newline, so each such `$` is read as `\\Z`, and
+    "a\\n" never matches ^a$."""
+    rx = _PATTERNS.get(pattern)
+    if rx is None:
+        out, i, cls = [], 0, False
+        while i < len(pattern):
+            c = pattern[i]
+            if c == "\\" and i + 1 < len(pattern):
+                out.append(pattern[i:i + 2])
+                i += 2
+                continue
+            if cls:
+                cls = c != "]"
+            elif c == "[":
+                cls = True
+                if pattern[i + 1:i + 2] == "]":            # a ] right after [ is a member of the class
+                    out.append("[]")
+                    i += 2
+                    continue
+            elif c == "$":
+                c = r"\Z"
+            out.append(c)
+            i += 1
+        rx = _PATTERNS[pattern] = re.compile("".join(out))
+    return rx.search(value) is not None
 
 
 def same(a, b):
@@ -817,7 +851,7 @@ def walk(v, node, defs, path, out, top=False):
         else:
             out.append(Finding("enum-unknown", path, "%s is not one of %s" % (q(v), ", ".join(q(e) for e in node["enum"]))))
         return
-    if "pattern" in node and isinstance(v, str) and not re.search(node["pattern"], v):
+    if "pattern" in node and isinstance(v, str) and not pattern_matches(node["pattern"], v):
         out.append(Finding("pattern-mismatch", path, "%s does not match %s" % (q(v), q(node["pattern"], 80))))
     if isinstance(v, dict):
         props = node.get("properties", {})

@@ -217,7 +217,7 @@ out=$($REL site 0.6.0 2>&1) && no "a missing site.config was used" || { grep -q 
 
 # --- release finish under the approved cut goes on to the site step: one approval, the release first and final, then the site is built, committed and pushed to origin
 # (a bare repository under $T). A failure of the site step does not undo the release, makes finish exit non-zero and names the retry; the retry with the cut token works.
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; *"release view"*) echo "release not found" >&2; exit 1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 mkdir -p "$T/shim"; RG=$(command -v git)
 printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
 mkcut() { # NAME [broken]: a repository with the site branch and a bare origin that has master, develop and the site branch; the project's answers; develop verified
@@ -234,7 +234,7 @@ mkcut() { # NAME [broken]: a repository with the site branch and a bare origin t
   git -C "$R" add -A && git -C "$R" commit -q -m "Site: the hand pages" && git -C "$R" checkout -q -f -b scratch develop
   git init -q --bare "$O"; git -C "$R" remote add origin "$O"; git -C "$R" push -q origin master develop gh-pages
   jq -n --arg p "$R" --arg n "$1" '{schema:1, project:$n, methodology:"gitflow", test_command:"true", site:{enabled:true},
-    repo:{url:("https://example.invalid/acme/" + $n), path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/$1.json"
+    repo:{url:("https://github.com/acme/" + $n), path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/$1.json"
   export QARGI_PROJECT=$1; G0=$(git -C "$R" rev-parse gh-pages)
   $REL verify 0.6.0 >/dev/null 2>&1
 }
@@ -748,6 +748,19 @@ GP=$(git -C "$R" rev-parse gh-pages)
   && ok "origin whose push address is not its fetch address takes the push: nothing is journaled, and the verb says why and promises no verification" || no "unasked: rc=$rc $(cat "$T/o")"
 [ "$(jq -c 'select(.verb == "release:site" and .project == "unasked" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
+# the push of the site branch is held to the secret scan of what it sends (push-secret-scan): a hand commit on the site branch that adds a private key (made now,
+# never printed) is in the range from origin's tip of the branch, so the push is refused after the build commit and origin keeps its site branch
+mkcut sitekey
+git -C "$R" worktree add -q "$T/skwt" gh-pages && ssh-keygen -q -t ed25519 -N '' -C test -f "$T/skwt/site/id_site" </dev/null && rm -f "$T/skwt/site/id_site.pub" \
+  && git -C "$T/skwt" add -A && git -C "$T/skwt" commit -q -m "Site: a key by mistake" && git -C "$R" worktree remove --force "$T/skwt"
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && grep -q '^qargi-refusal/1 {"code":"push-secret-scan","exit":1,"verb":"release site"' <<<"$out" && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$GP" != "$G0" ] \
+  && grep -q "the secret scan of the commits a push of gh-pages sends (${G0:0:12}\.\.${GP:0:12}) did not pass: secret-scan fail 2 commits, 0 allowed, 1 not allowed: private-key site/id_site " <<<"$out" \
+  && grep -q "^  more: .*nothing was pushed: the site commit ${GP:0:7} is on the local gh-pages" <<<"$out" && ! grep -q 'PRIVATE KEY\|b3BlbnNzaC1rZXk' <<<"$out" \
+  && ok "release site: a key on the site branch is refused before the push (push-secret-scan), origin keeps its site branch" || no "site key: rc=$rc $out"
+
 # the push of the site branch moves that branch only: with push.followTags set, an annotated tag on a commit of the site branch that origin lacks is not pushed with it
 mkcut follow
 git -C "$R" config push.followTags true; git -C "$R" tag -a site-mark -m "a tag on the site branch" "$G0"
@@ -872,7 +885,7 @@ out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
 # the token of the cut names the push, the branch and the destination when the cut has a site step, and the record keeps them; a project without a site step has the basis it had
 mkcut cutchg; cutrun
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
-[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project push-dest second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest (and push-dest, as every cut that pushes)" || no "cut plan labels: $CB"
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project pull-request push-dest second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest (and push-dest, as every cut that pushes)" || no "cut plan labels: $CB"
 CR=$T/s/release/cutchg-0.6.0.cut.json
 [ "$(jq -c '[.site_push, .site_branch, .site_dest]' "$CR")" = "$(jq -nc --arg o "$O" '[true, "gh-pages", [$o]]')" ] && ! jq -e 'has("site_origin")' "$CR" >/dev/null \
   && ok "the record of the approval keeps site_push, site_branch and site_dest (the push addresses exactly, .git kept)" || no "cut record: $(jq -c '[.site_push, .site_branch, .site_dest, .site_origin]' "$CR")"
@@ -943,7 +956,7 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
 mkcut cutnosite; setans '.site.enabled = false'
 CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
-[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project push-dest second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line" || no "cut plan labels without a site: $CB"
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project pull-request push-dest second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line" || no "cut plan labels without a site: $CB"
 
 # a finish cut off after its push resumes under the cut token and does the site step once
 mkcut cutoff; cutrun

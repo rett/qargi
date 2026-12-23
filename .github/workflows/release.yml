@@ -1,7 +1,25 @@
 # A GitHub release for every release tag. A tag like 1.2.3 pushed to the repository publishes a release whose notes are that
 # version's section of CHANGELOG.md and whose files are the source archive of the tag and its checksum. Nothing else runs here:
-# the tag itself is made by the release process (qargi release finish, then push), and only a tag on master's history counts.
-# A tag that was pushed before this workflow existed is published by running it by hand with that tag (workflow_dispatch).
+# the tag itself is made by the release process (qargi release finish, release sign-tag, then the atomic push), and only a tag on
+# master's history counts. A tag that was pushed before this workflow existed is published by running it by hand with that tag
+# (workflow_dispatch); a manual run follows exactly the rules of a push.
+#
+# Two jobs. `verify` (contents: read) resolves the tag once, to the id of its tag object, and verifies that object with the
+# verifier of master (a trusted revision: .github/scripts/verify-owner-tag.sh and lib/owner_sig.py of master's checkout, never the
+# tagged commit's own): an annotated tag signed by the owner's key, the key listed in the repository variable OWNER_SIGNERS for the
+# fixed owner principal. OWNER_SIGNERS reaches the step through `env:` only, never as an expression in the text of a script; the
+# script writes it as data to a fresh file under RUNNER_TEMP and refuses a missing, empty or invalid value (signers-check). The one
+# exception is a project with no owner key yet: while OWNER_SIGNERS and OWNER_BOOTSTRAP are unset or blank, no commit in the tag's history (nor master) has a
+# .check-record entry and no release tag of the repository is signed, an annotated tag is accepted unsigned, and the step says, with a warning on the run,
+# that the tag is unsigned and was not verified (docs/flow/owner-keys.md). A signed tag fails there: nothing can verify it. In both cases the
+# tag's commit must be on master's history. `publish` (contents: write, the only job that writes) takes the ids `verify` pinned:
+# it checks out that commit, builds the notes and the archive from it, and creates the release only while the tag at this
+# repository is still that tag object, checked again after the release is made.
+#
+# The check is advisory: once the owner has a key, it stops an unsigned tag, a tag signed by another key and a moved tag from being published; it does not
+# stop someone who can already write a tag (or this workflow, which a tag push reads from the tagged commit). The tag ruleset of
+# the repository is the control over who writes a tag, and only the repository's admins can edit OWNER_SIGNERS. The archive and the
+# checksum this workflow builds carry no owner signature of their own: the owner-signed tag is the evidence for them.
 name: release
 
 on:
@@ -14,44 +32,97 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    permissions:
+      contents: read
+    outputs:
+      tag-object: ${{ steps.owner.outputs.tag-object }}
+      commit: ${{ steps.owner.outputs.commit }}
     steps:
       - name: The tag looks like a release
+        shell: bash
         run: |
           [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
-        shell: bash
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The trusted verifier (master)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/master
+          path: trusted
+          persist-credentials: false
+          fetch-depth: 1
+      - name: The tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.TAG }}
+          path: subject
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
+      - name: The owner's signature on the tag
+        id: owner
+        shell: bash
+        env:
+          OWNER_SIGNERS: ${{ vars.OWNER_SIGNERS }}
+          OWNER_BOOTSTRAP: ${{ vars.OWNER_BOOTSTRAP }}
+        run: |
+          bash trusted/.github/scripts/verify-owner-tag.sh --tag "$TAG" --repo subject --verifier trusted --output "$GITHUB_OUTPUT"
       - name: The tag is on master
+        shell: bash
+        working-directory: subject
+        env:
+          COMMIT: ${{ steps.owner.outputs.commit }}
         run: |
           git fetch --no-tags origin master:refs/remotes/origin/master
-          git merge-base --is-ancestor "$(git rev-list -n1 "refs/tags/$TAG")" origin/master || { echo "tag $TAG is not on master's history: no release"; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/master || { echo "tag $TAG ($COMMIT) is not on master's history: no release"; exit 1; }
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG_OBJECT: ${{ needs.verify.outputs.tag-object }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 1
       - name: Notes and files
+        shell: bash
         run: |
+          [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
+          [[ "$TAG_OBJECT" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && "$COMMIT" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo "the verify job pinned no tag object and commit"; exit 1; }
+          [ "$(git rev-parse --verify HEAD)" = "$COMMIT" ] || { echo "the checkout is not the verified commit $COMMIT"; exit 1; }
           mkdir -p dist
           bash lib/changelog_section.sh "$TAG" > dist/notes.md
-          git archive --format=tar.gz --prefix="qargi-$TAG/" -o "dist/qargi-$TAG.tar.gz" "refs/tags/$TAG"
+          git archive --format=tar.gz --prefix="qargi-$TAG/" -o "dist/qargi-$TAG.tar.gz" "$COMMIT"
           (cd dist && sha256sum "qargi-$TAG.tar.gz" > "qargi-$TAG.tar.gz.sha256")
       - name: Publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # the tag at this repository, as `TYPE ID` of the object its ref names; the release is made only while it is the verified tag object
+          remote_tag() { gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha'; }
+          now=$(remote_tag) || { echo "cannot read tag $TAG at $GITHUB_REPOSITORY"; exit 1; }
+          [ "$now" = "tag $TAG_OBJECT" ] || { echo "tag $TAG at $GITHUB_REPOSITORY is now $now, not the verified tag object $TAG_OBJECT: no release"; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then echo "release $TAG exists: left as it is"; exit 0; fi
           gh release create "$TAG" --verify-tag --title "qargi $TAG" --notes-file dist/notes.md \
             "dist/qargi-$TAG.tar.gz" "dist/qargi-$TAG.tar.gz.sha256"
+          now=$(remote_tag) || { echo "cannot read tag $TAG at $GITHUB_REPOSITORY after the release was made: check release $TAG by hand"; exit 1; }
+          [ "$now" = "tag $TAG_OBJECT" ] || { echo "tag $TAG moved to $now while release $TAG was made from $TAG_OBJECT: check release $TAG by hand"; exit 1; }

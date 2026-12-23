@@ -89,6 +89,13 @@ class Sync(unittest.TestCase):
         dev = " ".join(C.TOPICS["dev"][1])
         self.assertIn("Hook-enabled runtimes", dev)
 
+    def test_member_skills_help_matches_the_headless_codex_qualification(self):
+        skills = json.loads(slurp(os.path.join(LIB, "providers", "codex.json")))["capabilities"]["skills"]
+        text = " ".join(H.show_command("packs", "member-skills").split())
+        for fact in (skills["verified_on"], "codex-cli " + skills["qualified_with"]["client_version"],
+                     "headless members", "member-sandbox", "Interactive lead loading and Desktop sessions remain unqualified"):
+            self.assertIn(fact, text)
+
     def test_canonical_target_guidance_preserves_selection_and_explicit_checks(self):
         pack = " ".join(slurp(os.path.join(ROOT, "skills/qargi-packs/SKILL.md")).split())
         self.assertIn("match the selected runtime", pack)
@@ -149,7 +156,9 @@ class Sync(unittest.TestCase):
         # --draft: those flags are described under tool import; medium.py runs an executable check under unshare `--user`, `--map-current-user` (or
         # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`; medium_judge.py asks git `--show-toplevel` and prepares the
         # judge's run with local prepare `--role`, `--slug`, `--task-file` and `--done`, flags described under local prepare and no flags of `qargi medium judge`
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        # doctor.py asks git config `--null` and `--get-regexp` for the keys that can carry a push credential, and git rev-parse `--git-dir` whether
+        # git reads the repository, and git cat-file `--batch` for the trust set of the repository's commits (doctor --managed): arguments of git
+        passed_on = {("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}
@@ -176,6 +185,20 @@ class Sync(unittest.TestCase):
 
 
 class Render(unittest.TestCase):
+    def test_agent_for_distinguishes_local_selection_from_cloud_output(self):
+        text = " ".join(H.show_command("agent", "for").split())
+        for phrase in ("On the local surface, the first line is MEMBER MODEL EFFORT PROFILE",
+                       "a fifth word RUNTIME",
+                       "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN)",
+                       "sandbox holds the value after SANDBOX=",
+                       "runtime appears only with extra local runtimes",
+                       "triggers runtime-profile-model only in projects with extra local runtimes",
+                       "Without extras, a command runtime reports the catalog and pattern mismatch",
+                       "profile_source, base, member, tier, model, model_id, effort, opt_in, purpose and sandbox",
+                       "With --surface cloud, plain output is one line, INSTANCE MODEL EFFORT PROFILE",
+                       "Cloud fields are instance, base, model, effort, profile, class"):
+            self.assertIn(phrase, text)
+
     def test_overview_names_everything(self):
         out = H.show_overview()
         self.assertIn(C.TAGLINE, out)
@@ -187,10 +210,44 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_interrupted_apply_help_preserves_advanced_branches(self):
+        flat = " ".join(H.show_command("review", "apply").split())
+        self.assertIn("matching tip and collection", flat)
+        self.assertIn("Preserve any advanced branch for manual inspection", flat)
+
+    def test_local_close_help_limits_branch_advice(self):
+        flat = " ".join(H.show_command("local", "close").split())
+        self.assertIn("only while it points to this run's private applied tip", flat)
+        self.assertIn("latest review:apply entry for that branch to match the private tip", flat)
+        self.assertNotIn("merge that branch", flat)
+
+    def test_local_clean_help_describes_source_coverage_and_report_pairs(self):
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("Merge advice checks the private applied tip", flat)
+        self.assertIn("Clean checks HEAD and every local branch", flat)
+        self.assertIn("outside the trusted starting refs and verified source history", flat)
+        self.assertIn("new work at HEAD after a merged apply", flat)
+        self.assertIn("a valid status consistent with the report, including on resume", flat)
+        self.assertNotIn("outside HEAD and the origin refs", flat)
+
     def test_local_clean_help_says_prepare_writes_a_generation_token_in_tmp(self):
         """J3 binds TMP across prepare and launch with a token file; the help of `local clean` (and so the manual page) says so beside the identities."""
         flat = " ".join(H.show_command("local", "clean").split())
         self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
+
+    def test_a_command_that_refuses_the_global_options_does_not_list_or_complete_them(self):
+        """The gate and the render gate take no --json (a usage error), so their help and completion do not offer it ("global_opts": False in
+        lib/commands.py); a command without the key still lists the global options."""
+        for cmd in ("gate", "render"):
+            self.assertIs(C.COMMANDS[cmd].get("global_opts"), False)
+            verb = next(iter(verbs(cmd)))
+            for text in (H.show_command(cmd), H.show_command(cmd, verb)):
+                self.assertNotRegex(text, r"(?m)^  --json\b", "qargi help %s lists the global --json that the command refuses" % cmd)   # its desc may say that it takes none
+                self.assertNotIn("Global options", text)
+            self.assertNotIn("--json", [w for w, _ in H.complete_described([cmd, verb, "--"])])
+            self.assertEqual(H.global_opts([], C.COMMANDS[cmd]), [])
+        self.assertRegex(H.show_command("status"), r"(?m)^Global options:\n  --json\b")
+        self.assertIn("--json", [w for w, _ in H.complete_described(["status", "--"])])
 
     def test_local_clean_help_says_a_plain_resume_of_a_discard_keeps_what_it_kept(self):
         """A plain resume of a cleanup begun with --discard keeps again what the record lists as kept or stops; the help (and so the manual page) says so."""
@@ -658,7 +715,7 @@ class Env(unittest.TestCase):
 class Complete(Env):
     def test_commands_verbs_and_values(self):
         self.assertIn("lead", H.complete([""]))
-        self.assertEqual(H.complete(["lead", ""]), ["usage", "compact-check", "grant", "status", "revoke"])
+        self.assertEqual(H.complete(["lead", ""]), ["usage", "compact-check", "move-check", "state", "grant", "status", "revoke"])
         self.assertEqual(H.complete(["lead", "grant", ""]), ["alpha"])   # only projects that define teams
         self.assertEqual(H.complete(["team", "brief", "alpha", ""]), ["code-docs"])
         self.assertEqual(H.complete(["instances", "show", ""]), ["alpha-build", "alpha-write"])
@@ -690,7 +747,7 @@ class Shells(Env):
 
     def test_described_output(self):
         out = H.complete_described(["lead", ""])
-        self.assertEqual([c for c, _ in out], ["usage", "compact-check", "grant", "status", "revoke"])
+        self.assertEqual([c for c, _ in out], ["usage", "compact-check", "move-check", "state", "grant", "status", "revoke"])
         self.assertTrue(all(d for _, d in out))
         r = subprocess.run([BIN, "__complete", "--described", "lead", ""], capture_output=True, text=True)
         self.assertIn("grant\tGuided", r.stdout)

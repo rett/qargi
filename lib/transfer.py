@@ -897,16 +897,22 @@ def build_plan(archive, comps, projects, modes):
     return plan
 
 
-GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options",   # what an agent may run on, a surface accepted with no read-only barrier, the extra runtimes of the local surface and the options of a runtime's definition the project enabled (their own verbs, a plan token and an approval)
+GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no_sandbox", "models.extra_runtimes", "models.run_options", "models.reads_ack",   # provider answers require a plan token and approval
+              "models.runtime_exec",    # the program the owner pinned for a runtime's members (provider accept --executable|--clear): compared whole, below
               "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
               "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
-              "packs.member_skills")    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
-PROVIDER_KEYS = ("models.extensions", "models.accept_no_barrier", "models.extra_runtimes", "models.run_options")      # the ones above that only the provider verbs store
+              "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
+              "owner", "grants", "release.tag_sign")   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
+OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
+PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
+HELD_WHOLE = OWNER_HELD + PIN_HELD
+PROVIDER_KEYS = tuple(k for k in GATED_KEYS if k.startswith("models."))   # only the provider verbs store these
 OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
 # Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
 # which lies in the state (lib/suite_env.py approved, STATE/verify-env.json) and never travels, so an imported one that differs is refused by every verify
-# (lib/gitflow.sh suite_env_check, verify-env-change-unapproved); test_command, gates, release, env, upstream and site are the project's own setup, which
-# the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive brings no approval with them that it could fake.
+# (lib/gitflow.sh suite_env_check, verify-env-change-unapproved); test_command, gates, release (but release.tag_sign, an owner answer, held above), env,
+# upstream and site are the project's own setup, which the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive
+# brings no approval with them that it could fake.
 
 
 def _gated_narrower(new, old):
@@ -930,10 +936,37 @@ def _gated_narrower(new, old):
     return new == old
 
 
+def _held_exact(doc, names, held):
+    """For a key of HELD_WHOLE (its dotted NAMES): True when the archive's answers DOC hold another value than the stored object HELD (the object that holds
+    the key in the stored answers), counting a key one side lacks as a change; DOC then gets the stored value back (an object that holds it made where the
+    archive lacks one, or replaces one that is no object) or loses the key when none is stored. Compared as canonical JSON, so true and 1 differ."""
+    node = doc
+    for n in names[:-1]:
+        node = node.get(n) if isinstance(node, dict) else None
+    have = isinstance(node, dict) and names[-1] in node
+    if have == (names[-1] in held) and (not have or jdump(node[names[-1]]) == jdump(held[names[-1]])):
+        return False
+    if names[-1] in held:
+        node = doc
+        for n in names[:-1]:
+            if not isinstance(node.get(n), dict):
+                node[n] = {}
+            node = node[n]
+        node[names[-1]] = held[names[-1]]
+    else:
+        del node[names[-1]]
+    return True
+
+
 def gate_answers(archive):
-    """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options
-    have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
-    the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored). Returns the paths changed and the keys, for a note."""
+    """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
+    and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
+    the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored).
+    The owner answers (OWNER_HELD: owner, grants, release.tag_sign) take a plan token and the owner's words in project set and unset, and narrowing them is no
+    safe direction (an absent release.tag_sign is an unsigned release tag): they keep the stored value whatever the archive holds, also where it lacks the key or
+    the object that holds it (_held_exact). models.runtime_exec (PIN_HELD: the program, and script, the owner pinned for a runtime's members, stored by provider
+    accept --executable or removed by --clear) is held whole the same way: a dropped pin sends the launch back to PATH, which is wider than the approved file.
+    Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
         m = re.fullmatch(r"config/projects/([^/]+)\.json", path)
@@ -953,9 +986,13 @@ def gate_answers(archive):
             for n in names[:-1]:                     # the object that holds the key, in the archive and in the stored file
                 node = node.get(n) if isinstance(node, dict) else None
                 held = held.get(n) if isinstance(held, dict) else None
+            held = held if isinstance(held, dict) else {}
+            if key in HELD_WHOLE:                    # both directions, also where the archive lacks the key
+                if _held_exact(doc, names, held):
+                    hit.append(key)
+                continue
             if not isinstance(node, dict) or names[-1] not in node:
                 continue
-            held = held if isinstance(held, dict) else {}
             if not _gated_narrower(node[names[-1]], held.get(names[-1])):
                 if names[-1] in held:
                     node[names[-1]] = held[names[-1]]
@@ -966,6 +1003,44 @@ def gate_answers(archive):
             archive[path] = (jdump(doc), archive[path][1])
             changed.append((path, hit))
     return changed
+
+
+ANSWERS_PATH = re.compile(r"config/projects/([^/]+)\.json")
+_ABSENT = object()
+
+
+def _gated_values(data):
+    """The value of each key of GATED_KEYS in the project answers DATA (bytes) as canonical JSON text (so true and 1 differ), None where the key
+    is not there; {} when DATA is not one JSON object."""
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    values = {}
+    for key in GATED_KEYS:
+        node = doc
+        for n in key.split("."):
+            node = node.get(n, _ABSENT) if isinstance(node, dict) else _ABSENT
+        values[key] = None if node is _ABSENT else json.dumps(node, sort_keys=True)
+    return values
+
+
+def regate_moved(raw, planned, paths):
+    """gate_answers again, on the archive's own project answers RAW ({path: item}), against the answers stored now: for each of PATHS whose gated
+    keys would now be written otherwise than in PLANNED (the archive as the plan gated it), the path and those keys, [(path, [key])]. Run under the
+    locks of the answers, before anything is written: a verb with a plan token and an approval that stored a gated answer after the plan was shown
+    (packs member-skills, provider enable|disable|accept) is not undone by an import confirmed against the older value."""
+    regated = {p: raw[p] for p in paths if p in raw}
+    gate_answers(regated)
+    moved = []
+    for p in sorted(regated):
+        now, then = _gated_values(regated[p][0]), _gated_values(planned[p][0])
+        keys = [k for k in GATED_KEYS if now.get(k) != then.get(k)]
+        if keys:
+            moved.append((p, keys))
+    return moved
 
 
 ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -1156,15 +1231,25 @@ def cmd_import(args):
     if seed_only:
         print("note: %d file(s) of medium and generator packs (such as %s) are left out: a medium or a generator enters the library only through "
               "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
+    raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
-        theirs = [k for k in keys if k in PROVIDER_KEYS]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS]
+        theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
+        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD]
+        owner = [k for k in keys if k in OWNER_HELD]
+        pinned = [k for k in keys if k in PIN_HELD]
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
             print("note: %s would add or change %s, which only %s stores (a plan token and an approval); the stored value stays, none is added" % (path, k, OWN_VERB_KEYS[k]), file=sys.stderr)
         if lead:
             print("note: %s would add or change %s, which are the lead's own answers (a member may not set them); the stored value stays, none is added" % (path, ", ".join(lead)), file=sys.stderr)
+        if owner:
+            print("note: %s would add, change or remove %s, the owner answers, which only qargi project set and unset change (a plan token and the owner's words); "
+                  "the stored value stays, also where the archive lacks it, and none is added" % (path, ", ".join(owner)), file=sys.stderr)
+        if pinned:
+            print("note: %s would add, change or remove %s, the programs the owner pinned for the members of a runtime, which only qargi provider accept "
+                  "NAME --surface local --executable PATH or --clear changes (a plan token and an approval); the stored value stays, also where the archive "
+                  "lacks it, and none is added" % (path, ", ".join(pinned)), file=sys.stderr)
     out = tty()[1] or sys.stdout
     present = [c for c in ORDER if manifest["components"].get(c)]
     aprojects = manifest.get("projects") or []
@@ -1265,6 +1350,12 @@ def cmd_import(args):
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
+        # the gated answers were decided against the answers stored when the plan was made; a verb of theirs (packs member-skills, provider
+        # enable|disable|accept) may have stored another value since, so they are decided again against the answers stored now, under their locks
+        moved = regate_moved(raw_answers, archive, [p for p, a, c in plan if c == "config" and a in ("add", "change") and ANSWERS_PATH.fullmatch(p)])
+        if moved:
+            die("the stored answers changed since the plan was shown: %s; nothing was imported: run the import again to see the plan with the stored values"
+                % "; ".join("project %s: %s" % (ANSWERS_PATH.fullmatch(p).group(1), ", ".join(keys)) for p, keys in moved))
         # every pack record written is marked restored and has its approval taken out before it is written (mark_restored, withhold_approvals),
         # and the library is written under its lock, after the transaction a stopped verb of this machine left is completed or rolled back: a reader
         # or a recovery never meets a record of the archive unmarked, and the approval kept is the one the library holds under that lock. The
@@ -1299,7 +1390,7 @@ def cmd_import(args):
               "are not accepted here until you review and accept each with: qargi skill accept PROJECT NAME [--user] (it prints the review and a "
               "plan token; then --plan TOKEN --approved WORDS)" % unaccepted)
     if "config" in comps:
-        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes, models.run_options, packs.member_skills and the other answers the notes named; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
+        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options, models.reads_ack, packs.member_skills and the other answers the notes named; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0
 
 

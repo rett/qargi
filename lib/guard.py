@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qargi __guard: a PreToolUse hook for the local members' Bash, Monitor, Edit, Write, NotebookEdit, Read and Grep tools and their MCP tools. Reads the hook's
+"""qargi __guard: a PreToolUse hook for the local members' Bash, Monitor, Edit, Write, NotebookEdit, Read, Grep and Glob tools and their MCP tools. Reads the hook's
 JSON on stdin and refuses (exit 2, reason on stderr) what would publish, reach out or change a skill, and a call of an MCP tool that the tool packs of the
 member's role do not allow (MCP TOOLS, before the decisions, says which). A barrier, not
 proof: a second barrier beside the git wrapper (which has no credentials) and `qargi local verify`; an agent that goes
@@ -8,7 +8,7 @@ out of its way can still get around it, which is why verify exists.
 Two layers. The hook protocol (HOOK PROTOCOL below) is data: where in the hook's JSON the tool, the command, the paths and the working
 directory are, which tool names are a shell, a write or a read, and how a refusal is given back (exit status and stream, or JSON on
 standard output). It turns the hook's input into a neutral Call(kind, name, command, path, cwd) and a refusal into the hook's answer.
-The decisions (judge and everything it calls) see only the Call. The data of the runtime that qargi was built for is CLAUDE_HOOK, used
+The decisions (judge and everything it calls) see only the Call. The shipped default hook is used
 when the hook command names no provider; `--provider NAME` reads it from the barrier.hook of that provider's local definition instead
 (the shipped ones and the library's), and a provider whose definition has no usable hook data refuses every call, in the plain way (exit 2,
 reason on stderr), since it has no other. A refusal, a failure and an unknown class are given back in the provider's way.
@@ -20,6 +20,10 @@ runs a program or reads another configuration file or tree (GIT_RUNS_CODE: alias
 diff.external, credential.*, filter.*, gpg.*, url.*.insteadOf, remote.*.url|uploadpack ...), and `git config` that writes such a key for later (set, --add, --replace-all or
 KEY VALUE, in any scope or --file, after -C, the key read in any case), or that can write any key (--edit, a section renamed), or whose key a variable or xargs brings
 (config_refusal); `--exec-path=DIR`, and the variables GIT_CONFIG_*, GIT_EXEC_PATH, GIT_SSH* in front of it. A git subcommand, or a qargi area or a verb of a gated area, that a variable or a substitution builds is refused.
+Git through xargs (git_xargs_refusal) is refused with no subcommand written out (`echo push | xargs git`), or with a replacement string (-I, -J, -i, --replace;
+one the guard cannot read, xargs_replace_of, too) that may stand in the subcommand or in git's options before it (`xargs -I@ git @`, `xargs -I@ git -c @ log`):
+the subcommand comes from the input and could be push. In the same way `git remote` with no verb written out, and `git svn` and `git p4` with no verb or a
+replacement in their words (the input could be add, dcommit or submit); `xargs git add` and `xargs -I{} git log -- {}` stay allowed.
 
 Review is read-only as a rule. A member whose definition passes `--class read-only` (the hook command in its frontmatter; the
 member's file sits in the runtime's agents directory in the checkout, which the guard protects outside a run's clone: qargi
@@ -52,7 +56,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     Known limit: the clone's own install.sh (and its lib/install_record.py) is the member's file, and in a clone of qargi it is a whole
     installer: run with the live HOME, `bash install.sh --user` moves every recorded runtime of the lead's install to the clone (a bare
     --user from another tool moves them all). The guard does not refuse it; the lead's verify of the patches is the backstop);
-  - qargi project init (it stores a whole answers file, so it is a way to models.extensions and models.accept_no_barrier, which have gated verbs;
+  - qargi project init (it stores a whole answers file, so it is a way to models.extensions, models.accept_no_barrier, models.accept_no_sandbox and models.reads_ack, which have gated verbs;
     found like the skill verbs), and qargi project set of any models answer, of release.*, of test_command, of gates, of env.*, of site.* (the commands, environment and site the lead later runs or builds), of packs.* (the opt-out of the render check), of git.* and review.* (the identity and the author rule qargi review apply gives the commits it applies, and the scrub command and trailer policy qargi review check runs), of ci.* and methodology_accepted (the CI jobs left out of the gate comparison, the deviations the lead accepts), of runs.* (the refs that verify and clean accept as a runtime's own) and of
     roles.<role>.tools, a whole role or roles (the tools env apply installs and local prepare checks out; the other answers stay open), and of profiles.<name>.runtime, a whole profile or profiles (the runtime a profile's members run on; the other answers of a profile stay open). A project verb the guard cannot read is
     refused: set with a path that is missing or built by xargs, a variable, a substitution, a brace or a glob; and any command with the word project,
@@ -63,7 +67,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
   - a write under a protected location: the pack library ($QARGI_CONF/packs, else $QARGI_HOME/config/packs, else
     ~/.qargi/config/packs), the credentials
     directory and the install records of the same configuration directories (install.json, the install.d directory of the manifests, the lock
-    install.lock; not the rest of it: a member may run qargi verbs that
+    install.lock, and secret-scan, the directory of the allowlists of qargi secret-scan; not the rest of it: a member may run qargi verbs that
     change instances, agents or projects; the guard decides by the path a write construct names, never by the verb, and a
     read of a protected path stays allowed), the skills and agents directories the provider definitions name in their resources (user_dir, below
     the home: for Claude Code ~/.claude/skills and ~/.claude/agents; project_dir, found in any path outside the run's clone, a project's
@@ -94,9 +98,10 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     repository's `skills/` directory included, and in its run directories stays allowed: protection is by the
     resolved path relative to the roots above, never by the word `skills`.
 Provider: `qargi provider accept` (it records that the owner accepts a provider surface with no read-only barrier, which lets a
-read-only role run there) is refused to a member, found like the skill verbs, and so is every other provider verb that changes the
+read-only role run there, and with --executable or --clear pins the program a runtime's members are started with) is refused to a member,
+found like the skill verbs, and so is every other provider verb that changes the
 definitions (new, import, seal, remove, rename, enable, disable, attest, and any verb added later: only the ones in
-PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes and reads-warning, stay allowed;
+PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes, reads-warning, reads-ack and reads-info, stay allowed;
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
 Medium: `qargi medium list|show|check|lint` only read (MEDIUM_READ) and stay allowed; any other medium verb, and one added later, is refused (it would change
 a medium pack of the library, which is protected with the rest of it, or it is a judge's: judge prepares a run, judge-record writes the lead's judge log and
@@ -108,11 +113,20 @@ Generator: `qargi generator list|show|lint` only read (GENERATOR_READ) and stay 
 a generator pack of the library, which is protected with the rest of it, or it spends).
 Render: every verb of `qargi render` is refused, and lib/render_verbs.py and lib/render_adapter.py by name: the render gate signs with the lead's gate key, writes
 the lead's intent journal and held receipts (STATE/render-gate, sealed: Gated and GateKeyed below) and runs the broker command of the project's answers.
+Gate: `qargi gate check` only reads a key of the record ledger (GATE_READ) and stays allowed; run, merge, gc-subjects, key and any verb added later are
+refused, and lib/gate.py and lib/gate_merge.py by name when they are the tool's: run signs a record with the lead's gate key and appends it to the lead's
+ledger, merge merges on a passing record, gc-subjects deletes the subject refs of the lead's repository and key reads the lead's key.
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
 and, with --push, pushes it) and `qargi release step` (it marks a project's after-release step done in the lead's record) are refused to a member, found like the skill verbs, also as a verb held in a variable and through
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
+Owner's signing and grants: `qargi release sign-tag` (the owner signs the release tag with a key of the owner's own, on the owner's terminal) is refused like `release sign`; so are
+their `--request` (the request for a signature made on the owner's signing machine) and `--signature FILE` (the owner's signature, taken in), since the verb is refused whatever its options are.
+Every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke, review, uses, export, import, and one added later) is refused, found like the skill verbs, also
+through lib/grant.sh, lib/grant.py (only its verify reads), lib/grant_ledger.py and lib/grant_cond.py (any use) when they are the tool's, and as a verb a variable or a
+substitution builds or xargs brings; `--grant` (with a value, or abbreviated down to --gr) uses a grant in place of the owner's words and is refused in any qargi verb. A
+member holds no grant; the verbs refuse it too, and the device is the owner's authentication: the guard only keeps a mistake from reaching it (docs: owner keys and their limits).
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
 Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close|supersede` (they record or decide a need in the lead's records, with an audit
@@ -129,7 +143,7 @@ or any --archive... word) is refused, and so is packs check with a word the guar
 file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
 stay open, `packs outdated demo '<' --online` does not); packs check without it
 (--json too) only reads and stays allowed. packs_audit.py through xargs is refused with no verb written out, or with a replacement string (-I, -i, --replace,
-or an option cluster the guard cannot read) that may stand in the verb: the input could be store or archive-*; with the verb written out
+or an option cluster the guard cannot read; one with any character but the plain ones of XARGS_PLAIN cannot be read either) that may stand in the verb: the input could be store or archive-*; with the verb written out
 (`xargs -n1 python3 lib/packs_audit.py inventory`) the input is only operands, and a verb that only reads stays allowed.
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
@@ -187,7 +201,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
   - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
     an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
 Signing key: the one credential a member may not even read is the lead's signing key for the marshal records,
-  credentials/marshal_* (the private key and its public half) in any of the configuration directories above. The guard refuses
+  credentials/marshal_* (the private key and its public half) in any of the configuration directories above, and the key of a grant, credentials/grantee_* (`qargi grant key init`
+  makes it), in the same way (KEY_PREFIXES), and grants/keys of the state (a sealed directory, GrantKeyed); grants/ of the state is written by the lead alone. The guard refuses
   the Read and Grep tools on it, and a Bash segment with any word that names it: after ~ and variables, braces,
   globs and symbolic links are resolved, in a `<` redirection (also one before the program, `exec 3<key`, or with no program at all), an `--opt=path` and in the text of a `-c` program. A directory that holds the key
   is refused as a source to the recursive readers (cp, rsync, tar, zip, ln, mv), not as the place they write to (`cp src ~/`, `tar -C ~ -x`); grep, rg, ag, find
@@ -229,8 +244,8 @@ Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pendi
   them are what the key of a judge's brief is rebuilt from, so lib/medium_judge.py writes the key nowhere while a judge works. A read below media/judge is refused
   as a read below research/quotes is, with its own reason: the same words, links, variables, recursive readers and searches, among them a search that starts at
   media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
-  a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
-  its reads (docs/skills-tools-and-memory/media.md).
+  a member on a runtime whose hook runs the guard. A hookless runtime relies on its sandbox, which may confine only writes
+  (docs/skills-tools-and-memory/media.md).
 Artifact store: the lead's artifact store (STATE/artifacts: the objects of a medium's binary items and the index of their imports) is written by qargi artifact
   import alone and read by the lead: a write into it is refused as a write into the history is, and a read below it is refused as a read below media/judge is,
   with its own reason (Stored), the same words, links, variables, recursive readers and searches, among them a search that starts at artifacts/ or at a directory
@@ -244,6 +259,13 @@ Render gate state: the render gate (lib/render_gate.py) keeps its private key (S
   variables, recursive readers and searches, among them a search that starts at render-gate/ or at a directory above it while the gate's state is there (the
   state, the home directory). Unlike media/, the directory above it is the state itself, so a word with a variable after the state (STATE/$X) is not refused
   for it. The renders in render/ stay readable, and ls, stat and test of the gate's state, and cd into render-gate/ (not below it), stay allowed.
+Owner key files: the owner's keys lie outside qargi's directories, so they are found by what names them (design section 4, reads of owner key stubs):
+  the file release.sign.key of each project's answers names (a ~/ read in HOME and in the account's home), the directory of the first sitting
+  (~/owner-keys, docs/flow/owner-keys-sitting.md) and, wherever it lies, a file named as that page names the handle files (qargi-owner-*, not its .pub; only
+  a file that is there, so the name as text is no read). A read of one is refused as a read below media/judge is, with its own reason (OwnerKeyed): the same
+  words, links, variables, globs, recursive readers and searches; a recursive reader or a search of a directory that holds a handle file by that name is
+  refused too (one level: a handle file of another name deeper down is not seen). The key of `release sign-tag --key FILE` is recorded nowhere: a file of
+  another name in another directory is not seen. A security key's handle file is of no use without the device; a software key is passphrase-encrypted.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -287,6 +309,21 @@ with no substitution in them are data. The line is allowed when that reading fin
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
+The line is also cut as the shell cuts it (shell_cut: only at a separator no quote, backslash, substitution or comment holds, a heredoc body left out, and the text of each
+substitution read the same way), so every command is judged at least once with the words bash gives it: the plain cut splits a word at a quoted or escaped
+separator, which hid the program behind it (`env 'X=a;b' git push`); a refusal in any reading stands. A command line handed to a shell is read with its quotes
+dropped and, when it holds one, with them kept (as_programs). That cut does not model every construct of bash (shell_scan names the ones it does not read:
+a line continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands, arithmetic with << or >>, a case, a coproc, a select or the function keyword in command position (after the start, a separator, a ( or any of if, then,
+elif, else, while, until, do, !, {, time that itself stands in command position, or an assignment there; never as the argument of a plain command; [[ ]] is not read
+specially, so a ( or | in it opens command position too and a pattern that holds a reserved word right after one is refused), a function definition (any empty `()`, also after an extended-glob character, that does not follow NAME= or NAME+= at the start of a word: `f()`,
+`f ( )`, `f+()`, `a-b=()`; `x=()`, `a+=()` and `declare -a a=()` are arrays), a for loop without in (`for
+NAME do`), a reserved word or time glued to ( or { (`then(`, `if(`, `time(`, `for((`), time with an option or -- in command position, any reserved word but ]]
+(then, do, if, time, {, ...) right after a ), }, ]], )), fi, done or esac that closes a compound command, glued to it or with only blanks between, a ! glued to a grouping
+(!( !{ ![), a comment inside a substitution, a quote or substitution left
+open, a quote in ${..} under double quotes, an escaped < or > before | or &, a heredoc or here-string an interpreter, or a shell when it holds a quote or a substitution, reads as its program): a line that holds one, at its
+top, in a substitution or in a command line it hands a shell (handed_unread), is refused when nothing else refuses it (UNREAD_MESSAGE). These refusals
+are a best-effort second layer that fails closed on the constructs listed and claims nothing beyond them; the member sandbox, where the runtime has one, is
+the boundary.
 A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec= (and I and F of tar's old-style first
 word, tar xIf PROG FILE), script, su, runuser and flock -c, nc -c|-e,
@@ -368,10 +405,33 @@ is read as the words of STRING. An option the table does not know may take the n
 of a shell is the first word past its options (bash -c -e STRING, -co errexit STRING); when the options cannot be read, every word after -c is read as a command.
 Not seen: a script built by code (python -c ...), a program or a verb held in a variable, the output of a substitution handed to sh -c (`bash -c "$(echo qargi upgrade)"`).
 
-Codes: six families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
+Member sandbox (MEMBER SANDBOX below): the guard reads at each call whether the member sandbox holds the member, from the answers of its project (the hook
+command's --project, else the project the lead's registry records for the run the call is made in). It holds unless the answers carry the owner's record
+models.accept_no_sandbox.local.RUNTIME, exactly {by, at, reason}, for the runtime whose hook this is, and that record covers the write class only: a member of
+the read-only class (its hook's --class, the run's class in the registry, or a read-only role among the roles of its hook) is always held. Answers that cannot be
+read refuse every call. Under the sandbox a shell call (Bash, Monitor) passes only when its whole command is the envelope `TOOL/bin/qargi __box RUN <<'TAG'`,
+a body and a last line TAG (one anchored pattern: TOOL the installed tool root as the card writes it, TAG QARGI_BOX and at most 32 letters, digits or _, no line
+of the body equal to TAG, no NUL, at most MAX_COMMAND characters), and RUN is a run the lead's registry names as written, open, of that project, of one of the
+member's roles and not of the write class for a read-only member. Then the body is judged as the command, with the clone as the directory (the rules above are
+the second layer). Everything else is refused with the line to use. An envelope is checked the same way when the sandbox does not hold. Every member file
+names its project and roles in its hook command (lib/agent.sh guard_command), and under a project the hook names a shell or file-tool call that finds no
+run is refused, never judged as before. A hook command that names no project is an older member file: in a member's run (the member mark set) every call
+of it is refused until the member is refreshed (HOOK_WITHOUT_PROJECT); without the mark the project is the registry's project of the run the call is made
+in, and a call made in no run of the registry is judged as before.
+Under the sandbox the file tools (Read, Grep, Glob, Edit, Write, NotebookEdit) reach only what the box shows (lib/member_sandbox.py visible): the path,
+resolved as the rules above resolve it (~, variables, links; for Glob the directory its pattern starts in, below its path), must be one the member's
+view of its run shows (the run the call is made in, else the run the path lies in or whose TMP it is, held to the same project, role and class), written
+only in the clone (write class), OUT and TMP; a search tool with no path reaches the call's directory. A link swapped between this check and the tool's own
+open of the path is not seen (a stated limit: the box holds the shell, the guard only checks the file tools' paths).
+Codes: ten families of refusal carry a code of lib/refusals.json (class guard, exit 2), given back as `[CODE] ` before the sentence, which is the sentence it always was, and a
 `  next:` line after it (GUARD_NEXT, the table of the codes and their next steps): ro-write-outside (a read-only run writes only OUT and TMP), ro-second-tree (a clone, an
 init or a worktree made inside the clone), ro-env-restricted (a variable that decides what runs), member-push (a push, or reaching out), member-lead-verb (a qargi verb of the
-lead's) and member-run-record (the run's own record, or the run directory). Every other refusal is the one line `qargi guard: ...`, as before.
+lead's), member-run-record (the run's own record, or the run directory), and the four of the member sandbox: member-box-envelope (a shell command outside
+its envelope, or a body that holds its closing line), member-box-run (an envelope or a file tool's path in a run the member may not work in: not named by the
+registry, closed, of another project or role, of the write class for a read-only member, or not the run the call is made in), member-box-path (a file tool's
+path the box does not show or let the member write, a path in no run, a call that names no path) and member-hook-stale (a hook command that names no
+project, in a member's run). Every other refusal is the one line `qargi guard: ...`, as before (the answers of the project or the tool root the sandbox cannot
+read, too).
 
 Failure: the guard fails closed. Any unexpected exception ends in exit 2 with the reason on stderr. Input that is empty, is not
 valid UTF-8 or is not JSON is refused (exit 2): the call cannot be read. Known limits outside this file: a hook that cannot start, exits other than 0 or 2, times out or prints invalid
@@ -392,7 +452,7 @@ PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.ru
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
-XARGS_VALUE_OPTS = {"-I", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
+XARGS_VALUE_OPTS = {"-I", "-J", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
 WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel", "sem", "stdbuf", "ionice", "chrt", "taskset",
         "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
         "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
@@ -535,6 +595,16 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 # render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
 # the other helpers behind a refused verb
 SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
+# gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
+# or not; a project may have files of those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
+# grant.sh is qargi grant (only list and show are open, read as AREA VERB), grant.py the grant record and its verifier (verify only reads files), grant_ledger.py the
+# use ledger and grant_cond.py the conditions of a use: the last two are refused in any use, by name whether the file exists yet or not; a project may have files of
+# those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py"), OWN_ONLY + ("grant.sh", "grant.py", "grant_ledger.py", "grant_cond.py")
+# lead.sh is qargi lead and lead_state.py the script behind lead state export|import and lead move-check (read as AREA VERB: state is the lead's, usage,
+# compact-check and move-check only read); refused by name whether the file exists yet or not
+SCRIPTS = SCRIPTS + ("lead.sh", "lead_state.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -601,14 +671,17 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 # patches is the backstop.
 MEMORY_VERBS = ("init", "move", "split", "merge", "copy")                          # qargi memory verbs that change a memory tier
 MEMORY_READ = ("tiers", "check", "get", "lint")
-PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
+PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning", "reads-ack", "reads-info")   # the provider verbs that only read (reads-ack and reads-info read models.reads_ack, which only the gated flows write); the rest, and any verb added later, change the definitions or run code (check, adapter-run)
 BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability", "medium", "generator"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
 GENERATOR_READ = ("", "list", "show", "lint")                 # the generator verbs that only read (lib/generator.py); any verb added later (import, seal, link, render) changes the library or spends
 MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs that only read (lib/medium.py); any verb added later (import, seal, link) changes the pack library
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
-BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact"}
+GATE_READ = ("", "check")                                     # the gate verb open to a member (lib/gate.py check reads a ledger key and writes nothing); run, merge, gc-subjects, key and any verb added later are the lead's
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant", "lead"}
+GRANT_READ = ("", "list", "show", "verify")                   # the grant verbs open to a member (they read a grant or the record file given them and write nothing); issue, sub, revoke, review, export, import, uses, key init and draft, and any verb added later, are the lead's
+GRANT_FLAG = "--grant"                                        # the option that uses a grant in place of the owner's words: refused in any qargi verb, also abbreviated (--gra) or with a value
 ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
@@ -626,6 +699,7 @@ LEAD_BUILTINS = {"export", "declare", "typeset", "readonly", "local", "unset", "
 MARSHAL_NOTE = "the lead changes the marshal; report it in your task output"
 KEY_NOTE = "the signing key is the lead's alone; report it in your task output"
 KEY_PREFIX = "marshal_"                                      # the lead's signing key and everything named like it in a credentials directory
+KEY_PREFIXES = (KEY_PREFIX, "grantee_")                      # and the key of a grant (qargi grant key init makes credentials/grantee_LABEL_ed25519): both are read by no member
 KEY_METADATA = {"ls", "stat", "test", "[", "[["}            # these only look at a file's existence and size, never at its content
 KEY_RECURSIVE = {"cp", "rsync", "tar", "grep", "egrep", "fgrep", "rg", "ag", "find", "zip", "7z", "7za", "7zr"}   # a directory named to these is read whole
 KEY_LINKERS = {"ln", "mv"}                                  # a link to the directory (or a move of it) makes the key reachable by a name the guard has not seen
@@ -644,7 +718,7 @@ GLOB_ENTRIES = 100000                                        # directory entries
 NAME_MAX = 255                                               # the longest name of a directory entry (readdir's d_name): a glob pattern that needs more characters than this matches no name (glob_matcher)
 HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
 HARDLINK_WALK = 100000                                       # entries of a source tree read, in all, where a recursive copy goes over a directory that is there, to find a file of many names it writes into (copied_over); more is refused
-BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
+BUDGET = 5.0                                                 # seconds from file screening or the start of judge(), checked in loops (tick): a hook killed at its timeout does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
 _DEADLINE = [None]
@@ -669,6 +743,11 @@ class TooManyValues(TooSlow):
     it holds (a chain that doubles the values at every step): the call is refused, as the words past a cut would be unchecked. (A name given more than MAX_VALUES values is no refusal: it is unknown.)"""
 
 
+class XargsUnjoined(TooSlow):
+    """An xargs command that quoted or escaped separators cut into pieces could not be read whole (xargs_joined): past MAX_XARGS pieces, or with quotes the
+    guard cannot pair. The call is refused; the text says which."""
+
+
 class TooNested(TooSlow):
     """Substitutions nested more than MAX_NESTED deep: the texts inside them, each holding the next, cost more than the time a hook has."""
 
@@ -684,6 +763,32 @@ class TooDeep(TooSlow):
     def __init__(self, text, unreadable=False):
         super().__init__(text)
         self.unreadable = unreadable
+
+
+def member_kept_answer(path):
+    """Why a member may not set the answer at the dotted PATH with qargi project set (the models answers, EXECUTED_ANSWERS, runs, packs,
+    IDENTITY_ANSWERS, profiles.<name>.runtime and roles.<role>.tools, whole or below it), or None when it may. The one predicate of the answers the
+    guard keeps from a member: the plan of qargi lead state import (lib/lead_state.py answer_changes) shows the value of each such answer an import
+    adds or changes."""
+    if path == "models.reads_ack" or path.startswith("models.reads_ack."):
+        return "qargi project set of %s writes the owner's acknowledgement of a runtime's read exposure (models.reads_ack) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept --reads and qargi provider enable --runtime have)" % path
+    if path == "models.runtime_exec" or path.startswith("models.runtime_exec."):
+        return "qargi project set of %s changes the program the owner pinned for a runtime's members (models.runtime_exec) and is not available to an agent: a member may never write it, and it has no plan token here (qargi provider accept NAME --surface local --executable PATH and --clear have)" % path
+    if path == "models" or path.startswith("models."):
+        return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
+    if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
+        return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from, the render answers: the owner key the render gate trusts and the broker command it runs) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
+    if path == "runs" or path.startswith("runs."):
+        return "qargi project set of %s declares which refs verify and clean accept as created by a runtime (runs.owned_refs), a way round the ref check of a run, and is not available to an agent: propose the pattern in your report" % path
+    if path == "packs" or path.startswith("packs."):
+        return "qargi project set of %s opts the project out of the packs render check (packs.none) and is not available to an agent: propose the value in your report" % path
+    if path in IDENTITY_ANSWERS or path.startswith(tuple(a + "." for a in IDENTITY_ANSWERS)):
+        return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights), and is not available to an agent: propose the value in your report" % path
+    if PROFILE_RUNTIME_PATH.fullmatch(path):
+        return "qargi project set of %s changes which runtime the members of a profile run on (profiles.<name>.runtime: another barrier, another sign-in, another executable) and is not available to an agent: propose the answer in your report" % path
+    if ROLE_TOOLS_PATH.fullmatch(path):
+        return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
+    return None
 
 
 def tick():
@@ -719,6 +824,13 @@ GIT_RUNS_CODE = re.compile(r"^(?:alias\..*|include(?:if\..*)?\.path|core\.(?:pag
                            r"remote\..*\.(?:receivepack|uploadpack|vcs|url|pushurl)|protocol\.(?:ext\.)?allow)$", re.I)
 GIT_ENV_RUNS_CODE = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_EXEC_PATH|GIT_SSH(?:_COMMAND)?|GIT_PROXY_COMMAND|GIT_ASKPASS|GIT_EXTERNAL_DIFF|"
                                r"GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR)$")
+GIT_RUNS_ARGS = ("submodule", "bisect")                     # git subcommands with a verb that runs the command after it (submodule foreach, bisect run)
+# git subcommands with an option whose value is a command git runs through the shell (git_command_option): the program on the other side of a fetch
+# (--upload-pack, -u of clone and ls-remote), of git archive --remote (--exec), and the pager git grep opens the files in (-O, --open-files-in-pager)
+GIT_COMMAND_OPTIONS = {"fetch": ("", ("--upload-pack",)), "pull": ("", ("--upload-pack",)), "clone": ("u", ("--upload-pack",)),
+                       "ls-remote": ("u", ("--upload-pack",)), "archive": ("", ("--exec",)), "grep": ("O", ("--open-files-in-pager",))}
+GIT_GREP_VALUES = "ABCefm"                                   # git grep's short options that take a value (the rest of the cluster or the next word)
+POSITIONAL = re.compile(r"\$(?:[@*0-9]|\{[@*0-9]+\})")       # a shell's positional parameters: what sh -c STRING NAME ARGS... is handed after the string
 REMOTE_CHANGES = ("add", "set-url", "remove", "rm", "rename", "set-branches", "set-head")
 def remote_operand(w):
     """True when the word names a place on another host (host:path, user@host:path, [::1]:path, rsync://host/m), not a local path or an option's text. Not a
@@ -747,6 +859,15 @@ def git_global(rest, redirs=False):
     return opts, k
 
 
+BRACE_WORD = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")    # a brace expression bash expands into several words ({push,x}, {a..c}); {} and {x} stay one word
+
+
+def brace_words(words):
+    """The words that bash may expand into several by a brace expression (BRACE_WORD), past the assignments (bash expands none in an assignment in front of
+    a command). The words carry no quotes, so a quoted brace counts too (fail closed)."""
+    return [w for w in words if BRACE_WORD.search(w) and not assignment(w)]
+
+
 def builds_word(w):
     """True when a variable or a substitution takes part in the word, so the guard cannot read what it stands for."""
     return "$" in w or "`" in w
@@ -757,25 +878,32 @@ def online_word(w):
     return w == ONLINE or w.startswith(ONLINE + "=") or (len(w) > 2 and w.startswith("--") and ONLINE.startswith(w))
 
 
+def grant_word(w):
+    """True when the word is --grant, with a value (--grant=ID) or abbreviated as a parser of long options takes it (--gran, --gra, --gr; --graph is another option)."""
+    base = w.split("=", 1)[0]
+    return base == GRANT_FLAG or (len(base) > 3 and base.startswith("--gr") and GRANT_FLAG.startswith(base))
+
+
 def archive_word(w):
     """True when the word is --archive-unmanaged, with a value, abbreviated (--arch, down to --a) or any longer --archive... spelling."""
     base = w.split("=", 1)[0]
     return base.startswith("--archive") or (len(base) > 2 and base.startswith("--") and ARCHIVE.startswith(base))
 
 
-def git_refusal(pre, rest):
+def git_refusal(pre, rest, braces=True):
     """The reason a git command line (pre: the words before git, with the assignments in front of it; rest: the words after) publishes, reaches out under another
     name or runs a program a member names, or None. Only the subcommand counts: the first word after the global options (`git commit -m push` is no push).
     A redirection between git and its subcommand is no word of the command (`git 2>/dev/null push` is a push): the words are read without them, and as
-    written too, where a quoted word that looks like a redirection is the value of an option (`git -C '>x' push`): both readings are judged."""
+    written too, where a quoted word that looks like a redirection is the value of an option (`git -C '>x' push`): both readings are judged. braces: as
+    program_blocked takes it."""
     for words, redirs in ((without_redirections(rest), False), (rest, True)):
-        why = git_words_refusal(pre, words, redirs)
+        why = git_words_refusal(pre, words, redirs, braces)
         if why:
             return why
     return None
 
 
-def git_words_refusal(pre, rest, redirs):
+def git_words_refusal(pre, rest, redirs, braces=True):
     """git_refusal on one reading of the words after git (redirs: see git_global)."""
     opts, k = git_global(rest, redirs)
     sub, args = (rest[k], rest[k + 1:]) if k < len(rest) else ("", [])
@@ -788,12 +916,28 @@ def git_words_refusal(pre, rest, redirs):
     nonopt = [t for t in args if not t.startswith("-")]
     if sub == "remote" and nonopt[:1] and nonopt[0] in REMOTE_CHANGES:
         return "changing a git remote is not available to an agent"
+    if any(os.path.basename(t) == "xargs" for t in pre):
+        why = git_xargs_refusal(pre, rest[:k], sub, args)
+        if why:
+            return why
+    braced = brace_words(rest[:k + 1]) if braces else []
+    if braced:
+        return ("a git subcommand or global option that a brace expression builds (%s) stands for several words, which could make push the subcommand, and is "
+                "not available to an agent; write the words out" % braced[0])
     if builds_word(sub):
         return "a git subcommand that a variable or a substitution builds (%s) could be a push or any other verb and is not available to an agent" % sub
     if sub == "config":
         why = config_refusal(args, any(os.path.basename(t) == "xargs" for t in pre))
         if why:
             return why
+    why = git_command_option(sub, args)
+    if why:
+        return why
+    if sub == "clone":
+        key = next((k for k in clone_config_keys(args) if GIT_RUNS_CODE.match(k) or builds_word(k)), None)
+        if key is not None:
+            return ("git clone setting %s sets a git configuration that runs a program or gives a git command another name (an alias can be a push), used by "
+                    "the clone itself, and is not available to an agent" % key)
     for name, val in opts:
         key = (val or "").partition("=")[0]
         if (name in ("-c", "--config-env") and GIT_RUNS_CODE.match(key)) or (name == "--exec-path" and val):
@@ -803,6 +947,93 @@ def git_words_refusal(pre, rest, redirs):
         m = ASSIGNMENT.match(t)
         if m and GIT_ENV_RUNS_CODE.match(m.group(1)):
             return "git with %s set reads a configuration that runs a program or gives a git command another name (an alias can be a push) and is not available to an agent" % m.group(1)
+    return None
+
+
+def git_command_option(sub, args):
+    """The reason the words of git SUB set an option whose value is a command git runs through the shell (GIT_COMMAND_OPTIONS: --upload-pack, the -u of
+    clone and ls-remote, --exec of archive, -O and --open-files-in-pager of grep with a value), written out, stuck in a cluster or abbreviated as git's
+    option parser takes a long option (a unique start of it), or None. --receive-pack (send-pack, push) publishes anyway. grep's -O takes its value only
+    stuck to it (-Oless): -O alone opens the files in the configured pager."""
+    shorts, longs = GIT_COMMAND_OPTIONS.get(sub, ("", ()))
+    for k, t in enumerate(args):
+        if t == "--":
+            break
+        hit = None
+        if t.startswith("--") and len(t) > 2:
+            name, eq, _ = t.partition("=")
+            long = next((o for o in longs + ("--receive-pack",) if name == o or (len(name) > 4 and o.startswith(name))), None)
+            if long and (eq or sub != "grep"):
+                hit = t
+        elif t.startswith("-") and len(t) > 1 and shorts:
+            for j, c in enumerate(t[1:], 1):
+                if c in shorts and (t[j + 1:] or sub != "grep"):
+                    hit = t
+                    break
+                if sub == "grep" and c in GIT_GREP_VALUES:
+                    break
+        if hit:
+            return ("git %s %s runs a command it names through the shell (the program on the other side of a fetch, of git archive --remote, or the pager "
+                    "git grep opens the files in), which could be git push, and is not available to an agent; leave the option out" % (sub, hit))
+    return None
+
+
+def clone_config_keys(args):
+    """The keys git clone ARGS sets with -c / --config KEY=VALUE (the value the next word, after = or glued to -c, also at the end of a cluster of short
+    options; the long option abbreviated as git's option parser takes it): git sets them in the new repository before the fetch, so the clone uses them."""
+    keys, k = [], 0
+    while k < len(args) and args[k] != "--":
+        t, val = args[k], None
+        if t.startswith("--") and len(t) > 3:
+            name, eq, v = t.partition("=")
+            if "--config".startswith(name):
+                val = v if eq else (args[k + 1] if k + 1 < len(args) else "")
+                k += 0 if eq else 1
+        elif t.startswith("-") and not t.startswith("--"):
+            for j, c in enumerate(t[1:], 1):
+                if c in "objuc":
+                    if c == "c":
+                        val = t[j + 1:] or (args[k + 1] if k + 1 < len(args) else "")
+                    k += 0 if t[j + 1:] else 1
+                    break
+        if val is not None:
+            keys.append(val.partition("=")[0])
+        k += 1
+    return keys
+
+
+def git_xargs_refusal(pre, global_words, sub, args):
+    """The reason git run through xargs (pre: the words before git, an xargs among them) may take its subcommand, or the verb that makes git remote, svn or p4
+    publish or change a remote, from xargs's input, or None. xargs appends its input after the words it is given, and with a replacement string (-I, -J, -i,
+    --replace) puts it in every word that holds the string: with no subcommand written out (only global options, or none), or with the replacement in the
+    subcommand or in a global option or its value (global_words: the words between git and its subcommand; -c @ can set an alias or a program), or one the
+    guard cannot read (xargs_replace_of gives ""), which may stand in any word, the subcommand comes from the input and could be push. git remote with no verb
+    written out could be given add or set-url, and git svn or git p4 with no verb, or a replacement in their words, dcommit or submit (refused in any word).
+    A subcommand with an option or a verb that runs a command (GIT_STRING_OPTIONS: rebase --exec, difftool --extcmd, filter-branch --*-filter; GIT_RUNS_ARGS:
+    submodule foreach, bisect run) is refused with the input appended (no replacement string) or a replacement in any of its words."""
+    rep = xargs_replace_of(pre + ["git"], len(pre))
+    if not sub or rep == "" or (rep and any(rep in w for w in global_words + [sub])):
+        return ("git through xargs with no subcommand written out, or with a replacement string (-I, -J, -i, --replace) that may stand in the subcommand or in "
+                "git's options before it, takes its subcommand from the input, which could be push, and is not available to an agent; write the subcommand out "
+                "on the line, with no replacement string in it or before it")
+    nonopt = [t for t in args if not t.startswith("-")]
+    if sub == "remote" and (not nonopt or (rep and rep in nonopt[0])):
+        return ("git remote through xargs with no verb written out, or with a replacement string in it, takes its verb from the input, which could be add or "
+                "set-url (changing a remote), and is not available to an agent; write the verb out on the line (show and get-url only read)")
+    if (sub in GIT_STRING_OPTIONS or sub in GIT_RUNS_ARGS) and (rep is None or rep == "" or any(rep in a for a in args)):
+        # xargs appends its input after the words (no replacement string), or puts it where the string is: an option or a verb of these runs a command it
+        # names (rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach, bisect run)
+        return ("git %s through xargs with the input appended, or with a replacement string in its words, takes from the input an option or a verb that runs a "
+                "command (rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach, bisect run), which could be git push, and is not "
+                "available to an agent; write the command out on the line" % sub)
+    head = args[:args.index("--")] if "--" in args else args     # the words before --: xargs's input put after a -- is no option
+    if sub in GIT_COMMAND_OPTIONS and (rep is None and "--" not in args or rep == "" or rep and any(rep in a for a in head)):
+        return ("git %s through xargs with the input appended (and no -- before it), or with a replacement string in its options, takes from the input an "
+                "option that runs a command (--upload-pack, -u, --exec, -O), which could be git push, and is not available to an agent; put -- before the "
+                "input, or write the words out" % sub)
+    if sub in ("svn", "p4") and (not nonopt or (rep and any(rep in a for a in args))):
+        return ("git %s through xargs with no verb written out, or with a replacement string in its words, takes its verb from the input, which could be %s, "
+                "and is not available to an agent; write the verb out on the line" % (sub, "dcommit" if sub == "svn" else "submit"))
     return None
 
 
@@ -849,10 +1080,19 @@ def config_refusal(args, via_xargs):
     return None
 
 
-def program_blocked(toks, i, depth):
-    """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None."""
+def program_blocked(toks, i, depth, braces=True):
+    """The reason the program toks[i] of a segment's words publishes or reaches out (gh, ssh, git push, rsync to a host, a shell string that does), or None.
+    braces False: the words are those of a fragment of the plain cut (fragments), which the shell never runs as a command of its own, so a brace in them is
+    not read as an expansion; the cut as the shell cuts it reads the real words."""
     prog = os.path.basename(toks[i])
     rest = toks[i + 1:]
+    if depth and POSITIONAL.search(toks[i]):                    # sh -c '"$@"' _ git push: the words handed after the string are the command
+        return ("a program word that a shell's positional parameters build (%s) in a command line handed to a shell runs the words handed after the string, "
+                "which could be git push or a lead's verb, and is not available to an agent; write the command out in the string" % toks[i])
+    braced = brace_words(toks[:i + 1]) if braces else []
+    if braced:                                                   # {git,push}, env {git,push}, sudo -u {root,git} push: the program and its words are the expansion's
+        return ("a program word, or a word in front of it, that a brace expression builds (%s) stands for several words, which could be git push, ssh, gh or a "
+                "lead's verb, and is not available to an agent; write the words out" % braced[0])
     if prog in ("gh", "ssh", "scp", "sftp"):
         return "%s is not available to an agent" % prog
     if prog in GIT_PUSH_PROGRAMS or prog in ("svn", "git-svn") and "dcommit" in rest or prog in ("git-p4", "git-p4.py") and "submit" in rest:
@@ -860,7 +1100,7 @@ def program_blocked(toks, i, depth):
     if prog == "rsync" and any(remote_operand(t) for t in rest if not t.startswith("-")):
         return "rsync to or from another host is not available to an agent"
     if prog == "git":
-        why = git_refusal(toks[:i], rest)
+        why = git_refusal(toks[:i], rest, braces)
         if why:
             return why
     if prog in ASSIGN_BUILTINS and PLACES_EXPORTED[0]:           # export GIT_DIR=...: every later git command of the shell would change that repository, which the guard reads per command only
@@ -868,43 +1108,59 @@ def program_blocked(toks, i, depth):
             if name in GIT_PLACE_ENV:
                 return ("%s exported or declared (%s) names the repository or the tree of every later git command, which the guard reads for each command alone, and is not available to an agent: "
                         "give the place to the command (-C, --git-dir, --work-tree)" % (name, prog))
-    inner = shell_string(prog, rest) if depth < 3 else None
-    return blocked(inner, depth + 1) if inner is not None else None
+    inner = shell_string(prog, rest, raw=True) if depth < 3 else None
+    for text in as_programs(inner) if inner is not None else ():
+        why = blocked(text, depth + 1, braces)
+        if why:
+            return why
+    return None
 
 
-def blocked(command, depth=0):
-    seen = set()
+def blocked(command, depth=0, braces=True):
+    """The reason the command line publishes or reaches out (program_blocked of every command of every cut, and of what each hands a shell), or None. braces
+    False: the line is one that a fragment of a word handed on (fragments), whose braces are not read as expansions (program_blocked)."""
+    seen, frags = set(), fragments(command)
     for seg in segments(command):
         tick()
         if seg in seen:
             continue
         seen.add(seg)
         toks, i = parsed(seg)
-        why = program_blocked(toks, i, depth) if i < len(toks) else None
+        whole = braces and seg not in frags
+        why = (program_blocked(toks, i, depth, whole) if i < len(toks) else None) or xargs_program_refusal(toks, i)
         if why:
             return why
         for text, readable, _ in handed_strings(seg) + program_strings(command, seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...), and what a program text runs
             for t in with_assigned(text, line_assignments(command)) if readable else ():   # with the values the line gives its variables
-                why = blocked(as_program(t), depth + 1)
-                if why:
-                    return why
+                for p in as_programs(t):
+                    why = blocked(p, depth + 1, whole)
+                    if why:
+                        return why
         readings = wrapper_readings(seg) if depth < 3 else []
         if len(readings) > MAX_READINGS:                        # bounded as bash_skill_refusal bounds them: a reading past the bound could hold the push
             return ("a command whose wrapper options can be read in more than %d ways (options the guard cannot read, values that read as redirections) "
                     "could run git push, ssh or gh in a reading the guard does not follow and is not available to an agent; write the command with fewer "
                     "of them or in parts" % MAX_READINGS)
         for alt in readings:                                    # a wrapper's option the guard cannot read may take the next word: that reading
-            why = blocked(alt, depth + 1)                           # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
+            why = blocked(alt, depth + 1, whole)                    # too, also when this one has no program (timeout -s '<' 5 git push: '<' read as a redirection takes 5)
             if why:
                 return why
-    for _, ps in passes(command) if depth < 3 else ():       # a shell fed its program on its standard input or in a file the line writes: the text the line shows is read again
+    for _, ps in passes(command):
         for n, p in enumerate(ps):
             toks, i = parsed(p.text)
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                               # xargs cut from its replacement or program by a quoted separator (`xargs -I'v;' git 'v;'`): the command read whole as well
+                why = blocked(joined, depth)                         # (the separators inside the quote are gone from the joined text, so the reading ends)
+                if why:
+                    return why
+            if depth >= 3:                                       # a shell fed its program on its standard input or in a file the line writes: the text the line shows is read again
+                continue
             if i < len(toks) and (os.path.basename(toks[i]) in SHELLS or os.path.basename(toks[i]) in SOURCES):
                 for text in program_fed(ps, n, ".")[0] + xargs_replaced(ps, n):
-                    why = blocked(as_program(text), depth + 1)
-                    if why:
-                        return why
+                    for p in as_programs(text):
+                        why = blocked(p, depth + 1)
+                        if why:
+                            return why
     return None
 
 
@@ -1171,11 +1427,12 @@ def wrapper_readings(seg):
 
 def rejoin(words):
     """Words joined into a command text the plain split cuts into the same words: a word with a blank, a quote, a backslash (pw\\ would escape the blank
-    after it) or no character at all is put in double quotes (a backslash and a double quote in it escaped; a $ or a backtick left as it is, so that what
-    would expand is still read as expanding), the rest as it is."""
+    after it), a ; | & (the plain cut and the shell's would cut the word there: `env -u '<x' -u 'a;b' git push` read `b git push` as a command), a # that
+    starts it (the shell's cut would read a comment) or no character at all is put in double quotes (a backslash and a double quote in it escaped; a $ or
+    a backtick left as it is, so that what would expand is still read as expanding), the rest as it is."""
     out = []
     for w in words:
-        if not w or re.search(r"[\s'\"\\]", w):
+        if not w or re.search(r"[\s'\"\\;|&]", w) or w.startswith("#"):
             w = '"' + w.replace("\\", "\\\\").replace('"', '\\"') + '"'
         out.append(w)
     return " ".join(out)
@@ -1186,7 +1443,8 @@ FD_REDIR_WORD = re.compile("^" + FD_NAME + r"[<>]")
 
 @functools.cache
 def _cmd_tokens(seg):
-    """The words of a segment, without what the grammar puts around a command: the ( stuck to the first word, a case pattern (x)), and the ) that closes
+    """The words of a segment, without what the grammar puts around a command: the ( stuck to the first word or to the first word after the keywords a
+    command follows (`! (CMD)`, `then (CMD)`, `time (CMD)`, `( (CMD) )`), a case pattern (x)), and the ) that closes
     a group or a substitution stuck to the last. Cut once per text (a command is asked about by several checks)."""
     toks = tokens(seg)
     if toks[:1] == ["function"]:                             # function NAME { ...
@@ -1195,11 +1453,18 @@ def _cmd_tokens(seg):
         toks = toks[1:]
     if toks:
         toks[0] = toks[0].lstrip("(")
-        if not FD_REDIR_WORD.match(toks[0]):                 # {fd}>f is a redirection: a { opens a group only as a word of its own
+        if not FD_REDIR_WORD.match(toks[0]) and not BRACE_WORD.match(toks[0]):   # {fd}>f is a redirection and {git,push} a brace expression: a { opens a group only as a word of its own
             toks[0] = toks[0].lstrip("{")
         if not toks[0]:
             toks.pop(0)
-    if toks[:1] == ["case"]:                                 # case WORD in PATTERN) command
+        j = 0                                                # the ( of a subshell after the keywords a command follows: ! (CMD), then (CMD), time (CMD), { (CMD); }, ( (CMD) )
+        while j < len(toks) - 1 and (toks[j] in KEYWORDS or toks[j] == "time" or toks[j] == "-p" and j and toks[j - 1] == "time"):
+            j += 1
+        if j < len(toks) and toks[j].startswith("("):
+            toks[j] = toks[j].lstrip("(")
+            if not toks[j]:
+                toks.pop(j)
+    if toks[:1] == ["case"]:                                # case WORD in PATTERN) command
         k = next((k for k, t in enumerate(toks) if k > 1 and t.endswith(")") and "(" not in t), None)
         toks = toks[k + 1:] if k is not None else toks
     elif len(toks) > 1 and toks[0].endswith(")") and "(" not in toks[0]:
@@ -1254,7 +1519,7 @@ def substitutions(text, depth=0):
     return out
 
 
-Piece = collections.namedtuple("Piece", "text top chained piped")   # top: a plain cd here, if it is one, changes the directory of what follows if the command before it in its && chain ran (see pieces()); chained: it follows an &&; piped: it follows a | (its standard input is the output of the piece before it)
+Piece = collections.namedtuple("Piece", "text top chained piped frag", defaults=(False,))   # top: a plain cd here, if it is one, changes the directory of what follows if the command before it in its && chain ran (see pieces()); chained: it follows an &&; piped: it follows a | (its standard input is the output of the piece before it); frag: a fragment of a word (see pieces())
 SEQUENCE = ("", ";")                                         # separators after which a command runs whatever came before (a newline strips to "")
 KEYWORDS_OPEN, KEYWORDS_CLOSE = ("if", "while", "until", "for", "select", "case"), ("fi", "done", "esac")
 
@@ -1293,14 +1558,513 @@ def quote_after(text, quote):
     return quote
 
 
-def pieces(text, whole=False, top=True):
+SHELL_CUT_HINT = re.compile(r"['\"\\`#]|\$[({\[]|[<>@!+*?]\(|<<")   # what makes the cut of shell_cut differ from the plain one (passes reads it only then)
+WORD_BREAK = " \t\n;&|()<>"                                       # shell_cut: the characters after which a # starts a comment
+SCAN_WORD = re.compile(r"(?:[^\s;&|()<>'\"\\`$@!+*?]|[@!+*?](?!\())+")   # shell_scan: a plain run of word characters (a reserved word is one), up to an extended glob
+EXTGLOB_OPEN = re.compile(r"[@!+*?]\(")                           # an extended glob pattern opens: @( !( +( *( ?(
+RESERVED_LEADS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}   # shell_scan: a command may follow these words when they stand in command position
+UNREAD_LEADS = {"case": "a case statement", "coproc": "a coproc", "function": "a function definition",
+                "select": "a select loop"}                               # shell_scan: a compound command whose parts the plain cut cannot place, refused in command position
+GLUED_RESERVED = {"then", "do", "else", "elif", "fi", "done", "esac", "}", "if", "while", "until", "for", "select", "case", "function", "time", "coproc",
+                  "in", "!", "{", "[["}   # shell_scan: every reserved word but ]], refused right after a ), }, ]], )), fi, done or esac with only blanks between
+GLUE = re.compile(r"[ \t]*")                                                 # shell_scan: what may stand between a closing ) and such a word (blanks)
+KEYWORD_OPEN = re.compile(r"(?:if|then|else|elif|fi|do|done|case|esac|while|until|for|select|function|time|coproc)[({]")   # shell_scan: a reserved word glued to ( or {
+TIME_OPTION = re.compile(r"[ \t]+[\\'\"$]*-")                                # shell_scan: time followed by an option or --, quoted or not
+EMPTY_PARENS = re.compile(r"\([ \t\n]*\)")                                    # shell_scan: the () of a function definition (an empty subshell is a syntax error)
+FOR_READ = re.compile(r"[ \t]+(?:\(\(|[A-Za-z_][A-Za-z0-9_]*[ \t]*(?:[;\n]|[ \t\n]*in(?=[ \t\n;]|$)))")   # shell_scan: the for
+                                                                          # loops the cut reads: for ((, for NAME in, for NAME; or for NAME and a newline
+INTERPRETER_NAME = re.compile(r"(?:python|perl|ruby|php|lua|luajit|node|nodejs|deno|bun|tclsh|wish|Rscript|julia|fish|pwsh|guile|osascript)[0-9.]*")
+INTERPRETER_CODE = {"python": "c", "perl": "eE", "ruby": "e", "php": "r", "lua": "e", "luajit": "e", "node": "ep", "nodejs": "ep", "fish": "c", "Rscript": "e",
+                    "julia": "e", "pwsh": "c", "guile": "c", "osascript": "e", "tclsh": "", "wish": "", "deno": "", "bun": "e"}   # the letters whose value is the program
+INTERPRETER_LONG_CODE = {"--eval", "--print", "--command", "--expression"}        # long options whose value is the program (node --eval, pwsh --command)
+
+
+def heredoc_word(text, k):
+    """(the delimiter of the heredoc whose word starts at text[k] with its quotes and backslashes taken off, the index past the word)."""
+    buf, n = [], len(text)
+    while k < n and text[k] not in WORD_BREAK:
+        c = text[k]
+        if c in "'\"":
+            end = text.find(c, k + 1)
+            end = n if end < 0 else end
+            buf.append(text[k + 1:end])
+            k = end + 1
+        elif c == "\\":
+            buf.append(text[k + 1:k + 2])
+            k += 2
+        else:
+            buf.append(c)
+            k += 1
+    return "".join(buf), k
+
+
+def shell_cut(text):
+    """The line cut as the shell cuts it: (parts, texts), from shell_scan. parts as SEPARATOR.split gives them (a piece, the separator after it, the next piece
+    ...), cut only at a ; | & && || or newline that no quote, backslash, substitution ($( ), <( ), >( ), a pair of backticks), ${..}, $[..] or arithmetic
+    holds, and never in a comment; a heredoc body is left out (it is no word of the command, and the plain cut reads it), in a substitution too. texts: the
+    text of every outermost substitution, wherever it stands (in a double-quoted string too), found past the quotes inside it, for the line to read it the
+    same way on its own. The plain cut (pieces) splits a word at a quoted or escaped separator, so a word in front of the program could hide it
+    (`env 'X=a;b' git push`, `git -c 'x.y=a;b' push`): this cut is a reading of its own (passes), and a command refused in any reading stays refused. Where
+    the cut cannot be the shell's (shell_unread), the line is refused."""
+    return shell_scan(text)[:2]
+
+
+NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def array_open(text, k):
+    """True when the ( at text[k] opens the list of an array assignment: right after a word that is NAME= or NAME+= (NAME: [A-Za-z_][A-Za-z0-9_]*,
+    from the start of the word), as `x=()`, `a+=( )`, `declare -a a=()`. Any other () is the one of a function definition (`f()`, `f+()`, `a-b=()`)."""
+    end = k - 1
+    if end < 0 or text[end] != "=":
+        return False
+    if end and text[end - 1] == "+":
+        end -= 1
+    start = end
+    while start and text[start - 1] in NAME_CHARS:
+        start -= 1
+    return start < end and not text[start].isdigit() and (not start or text[start - 1] in WORD_BREAK)
+
+
+def shell_unread(text):
+    """The shell construct of text that shell_scan does not model, said in a few words, or None: the line is refused for it (decide_call), wherever it stands."""
+    return shell_scan(text)[2]
+
+
+@functools.lru_cache(maxsize=256)
+def shell_scan(text, depth=0, subst=False):
+    """(parts, texts, why) of a command line read as bash reads it: parts and texts as shell_cut gives them, and why the first construct the scan does not
+    model, or None. The guard does not model every construct of bash: it reads the ones its cut needs (quotes, $'..' and $"..", backslashes, $( ), <( ),
+    >( ), backticks, ${..}, $[..], $(( )), (( )), comments, heredocs and here-strings, an extended glob @( ) !( ) +( ) *( ) ?( ) as one part of its word, a
+    | in it too) and names the others, so that a line that holds one is refused instead of being read otherwise than bash reads it. This is a best-effort
+    second layer that fails closed on the constructs below and claims nothing beyond them; the member sandbox, where the runtime has one, is the
+    boundary. why names: a line
+    continuation (a backslash right before a newline) outside quotes, ${..} and arithmetic, wherever it stands (bash joins the lines, so a word or a
+    reserved word runs on across it: `ca\\<NL>se`); arithmetic, (( )) $(( )) or $[..], that holds << or >>; a case, a coproc, a select or the function keyword in command position, anywhere (its patterns and its
+    NAME { } are no words the plain cut can place): after the start, a separator, a ( or a RESERVED_LEADS word or an assignment
+    that itself stands in command position (where bash reads a reserved word as one: never the argument of a plain command, `echo time for bed`; [[ ]] is not
+    read specially, so a ( or | in it opens command position as anywhere else and a pattern that holds a reserved word right after one is refused,
+    `[[ $x =~ ^(if|for)$ ]]`: fail closed); a function
+    definition (EMPTY_PARENS: an empty (), also right after @ + ! * ?, that does not follow NAME= or NAME+= at the start of a word, array_open); a for loop that is not `for ((`, `for NAME in`, `for NAME;` or `for NAME` and a newline
+    (FOR_READ: `for NAME do` hides its body in the piece of the for); a reserved word or time glued to ( or { (KEYWORD_OPEN: `then(CMD)`, `if(CMD)`,
+    `for((`); time with an option or -- in command position (TIME_OPTION: `time -p CMD`); any reserved word but ]] (GLUED_RESERVED: then,
+    do, if, time, { ...) right after a ), }, ]], (( )), or a fi, done or esac in command position, that closes a compound command, glued to it (also to the
+    )) of (( )), where no word starts for at_word) or with only blanks between (`if (true) then CMD`, `if ((1))then CMD`: the plain cut keeps the
+    condition and CMD in one piece); a ! glued to a grouping in command position (`!(CMD)`, `!{`, `![[`); a # comment inside a substitution (subst: text is the text of a pair of backticks); a quote, a
+    substitution, a ${..} or an arithmetic expansion still open at the end; a quote inside ${..} in a double-quoted string; an escaped < or > right before
+    | or &; and a heredoc or here-string whose text an interpreter reads as its program, or a shell when the text holds what the plain cut reads otherwise
+    than the shell (SHELL_CUT_HINT: a quote, a backslash, a comment, a substitution), directly or through a pipe (heredoc_program). The body of a heredoc
+    is data: it is left out of the cut, and only the substitutions of a body whose delimiter is not quoted are read (as bash expands them). One pass over
+    the text; the text of a pair of backticks is scanned on its own (depth: how deep, MAX_NESTED at most)."""
+    if depth > MAX_NESTED:
+        raise TooNested()
+    n, texts, whys, level = len(text), [], [], [0]               # level: how many substitutions of this text are open (only the outermost text is kept)
+
+    def fail(why):
+        if not whys:
+            whys.append(why)
+
+    def tock(k):
+        if not k % 4096:
+            tick()
+
+    def single(k):                                               # k past an opening ': the index past its closing one
+        end = text.find("'", k)
+        if end < 0:
+            fail("a quote left open")
+            return n
+        return end + 1
+
+    def ansi(k):                                                 # k past an opening $': the index past its closing ' (a backslash escapes the next character)
+        while k < n and text[k] != "'":
+            k += 2 if text[k] == "\\" else 1
+        if k >= n:
+            fail("a quote left open")
+            return n
+        return k + 1
+
+    def dquoted(k, stop=None):                                   # k past an opening ": the index past its closing one; with stop, a heredoc body up to stop
+        limit = n if stop is None else stop
+        while k < limit:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c == '"' and stop is None:
+                return k + 1
+            elif c == "`":
+                k = backticks(k + 1)
+            elif c == "$":
+                k = dollar(k, True)
+            else:
+                k += 1
+        if stop is None:
+            fail("a quote left open")
+        return k
+
+    def backticks(k):                                            # k past an opening `: the index past its closing one; the text between is scanned on its own
+        j = k
+        while j < n and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        if j >= n:
+            fail("a backtick substitution left open")
+            return n
+        inner = unescape_backticks(text[k:j])
+        if not level[0]:
+            texts.append(inner)
+        why = shell_scan(inner, depth + 1, True)[2]
+        if why:
+            fail(why)
+        return j + 1
+
+    def arithmetic(k, close):                                    # k past $(( (( or $[: the index past the closing )) or ]
+        start, paren = k, 0
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+                continue
+            if c == "'":
+                k = single(k + 1)
+                continue
+            if c == '"':
+                k = dquoted(k + 1)
+                continue
+            if c == "`":
+                k = backticks(k + 1)
+                continue
+            if c == "$" and text[k + 1:k + 2] in ("(", "{", "["):
+                k = dollar(k, False)
+                continue
+            if close == "]":
+                if c == "[":
+                    paren += 1
+                elif c == "]":
+                    if not paren:
+                        break
+                    paren -= 1
+            elif c == "(":
+                paren += 1
+            elif c == ")":
+                if not paren:
+                    if text[k + 1:k + 2] != ")":
+                        fail("an arithmetic expansion the guard cannot read")
+                    break
+                paren -= 1
+            k += 1
+        else:
+            fail("an arithmetic expansion left open")
+            return n
+        body = text[start:k]
+        if "<<" in body or ">>" in body:
+            fail("arithmetic with << or >> in it")
+        return k + len(close)
+
+    def parameter(k, quoted):                                    # k past ${: the index past its closing }
+        brace = 0
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c in "'\"":
+                if quoted:
+                    fail("a quote inside ${...} in a double-quoted string")
+                k = single(k + 1) if c == "'" else dquoted(k + 1)
+            elif c == "`":
+                k = backticks(k + 1)
+            elif c == "$":
+                k = dollar(k, quoted)
+            elif c == "{":
+                brace, k = brace + 1, k + 1
+            elif c == "}":
+                if not brace:
+                    return k + 1
+                brace, k = brace - 1, k + 1
+            else:
+                k += 1
+        fail("a ${...} left open")
+        return n
+
+    def dollar(k, quoted):                                       # text[k] is $: the index past what it starts
+        nxt = text[k + 1:k + 2]
+        if text.startswith("$((", k):
+            return arithmetic(k + 3, "))")
+        if nxt == "(":
+            return substitution(k + 2)
+        if nxt == "{":
+            return parameter(k + 2, quoted)
+        if nxt == "[":
+            return arithmetic(k + 2, "]")
+        if nxt == "'" and not quoted:
+            return ansi(k + 2)
+        if nxt == '"' and not quoted:
+            return dquoted(k + 2)
+        return k + 1
+
+    def substitution(k):                                         # k past $( <( or >(: the index past its closing ), its text scanned as commands
+        outer = not level[0]
+        level[0] += 1
+        end = commands(k, True)[0]
+        level[0] -= 1
+        if outer and text[end - 1:end] == ")" and not (end == n and whys):
+            texts.append(text[k:end - 1])                        # (one left open is refused, and not read again)
+        return end
+
+    def bodies(k, pending, inside, plain):                       # k at the start of the line after a heredoc's line: the index past the bodies
+        for word, tabs, quoted, at in pending:
+            start, stop = k, None
+            while k < n:
+                tock(k)
+                end = text.find("\n", k)
+                end = n if end < 0 else end
+                line = text[k:end]
+                bare = line.lstrip("\t") if tabs else line
+                if bare == word:
+                    stop, k = k, min(end + 1, n)
+                    break
+                if inside and bare.startswith(word) and bare[len(word):].lstrip(" \t").startswith(")"):
+                    stop, k = k, k + len(line) - len(bare) + len(word)   # $(cat <<E ... E): bash ends the body with the substitution
+                    break
+                k = end + 1 if end < n else n
+            if stop is None:
+                stop = k = n
+            if SHELL_CUT_HINT.search(text, start, stop):
+                plain[at] = False                                # a body the plain cut would read otherwise than a shell
+            if not quoted:
+                dquoted(start, stop)                             # a body whose delimiter is not quoted: its substitutions run
+        return k
+
+    def commands(k, inside):                                     # (the index past the commands from k, their parts); inside: in $( ) <( ) >( ), up to the ) that closes it
+        parts, docs, pending = [], {}, []                        # docs: the pieces with a heredoc or here-string, and whether all of their texts are plain
+        start, paren, at_word, lead = k, 0, True, True           # at_word: a word starts here; lead: a command may start here
+        closer = (None, "")                                      # the index past the last ), }, ]] or (( )) that may close a compound command, and which
+        sub = inside or subst
+        while k < n:
+            tock(k)
+            c = text[k]
+            if c == ")" and inside and not paren:
+                parts.append(text[start:k])
+                heredoc_program(parts, docs)
+                return k + 1, parts
+            if c in " \t":
+                at_word, k = True, k + 1
+                continue
+            if c == "\\":
+                if text[k + 1:k + 2] == "\n":
+                    fail("a line continuation")                  # bash joins the lines: a word or a reserved word may run on across it
+                if text[k + 1:k + 2] in ("<", ">") and text[k + 2:k + 3] in ("|", "&"):
+                    fail("an escaped %s right before %s" % (text[k + 1], text[k + 2]))
+                at_word = at_word and text[k + 1:k + 2] == "\n"
+                k += 2
+                continue
+            if c == "#" and at_word:
+                if sub:
+                    fail("a # comment inside a command substitution")
+                end = text.find("\n", k)
+                k = n if end < 0 else end
+                continue
+            if c == "'":
+                at_word, lead, k = False, False, single(k + 1)
+                continue
+            if c == '"':
+                at_word, lead, k = False, False, dquoted(k + 1)
+                continue
+            if c == "`":
+                at_word, lead, k = False, False, backticks(k + 1)
+                continue
+            if c == "$":
+                at_word, lead, k = False, False, dollar(k, False)
+                continue
+            if c in "<>" and text[k + 1:k + 2] == "(":
+                at_word, lead, k = False, False, substitution(k + 2)
+                continue
+            if c == "!" and at_word and lead and text[k + 1:k + 2] in ("(", "{", "["):
+                fail("a ! glued to a grouping")                  # !(CMD) runs CMD in a subshell where extglob is off: no pattern
+            if EXTGLOB_OPEN.match(text, k):
+                if EMPTY_PARENS.match(text, k + 1):
+                    fail("a function definition")                # f+()(CMD), f@() { CMD; }: a name may end in @ + ! * ?, and an empty pattern is none
+                end = extglob(k + 2)
+                if end is not None:                              # @(a|b): one part of the word, its | no separator
+                    at_word, lead, k = False, False, end
+                    continue
+            if c == "(" and at_word and text[k + 1:k + 2] == "(":
+                at_word, lead, k = False, False, arithmetic(k + 2, "))")
+                closer = (k, "))")
+                continue
+            if c == "(":
+                if EMPTY_PARENS.match(text, k) and not array_open(text, k):
+                    fail("a function definition")                # NAME () BODY; only NAME=() and NAME+=() are an empty array
+                paren, at_word, lead, k = paren + 1, True, True, k + 1
+                continue
+            if c == ")":
+                paren, at_word, k = max(0, paren - 1), True, k + 1
+                closer = (k, ")")
+                continue
+            if text.startswith("<<<", k):
+                j = k + 3
+                while j < n and text[j] in " \t":
+                    j += 1
+                value = heredoc_word(text, j)[0]             # the text the here-string gives, its quotes taken off
+                at = len(parts) // 2
+                docs[at] = docs.get(at, True) and not SHELL_CUT_HINT.search(value)
+                at_word, k = True, k + 3
+                continue
+            if text.startswith("<<", k):
+                j = k + 2 + (text[k + 2:k + 3] == "-")
+                while j < n and text[j] in " \t":
+                    j += 1
+                word, end = heredoc_word(text, j)
+                if word:
+                    at = len(parts) // 2
+                    pending.append((word, text[k + 2:k + 3] == "-", not re.search(r"['\"\\]", text[j:end]), at))
+                    docs[at] = docs.get(at, True)
+                at_word, k = False, max(end, k + 2)
+                continue
+            sep = ""
+            if text.startswith(("&&", "||"), k):
+                sep = text[k:k + 2]
+            elif c in ";\n" or (c == "|" and text[k - 1:k] != ">") or (c == "&" and text[k - 1:k] not in ("<", ">") and text[k + 1:k + 2] not in (">", "&")):
+                sep = c
+            if sep:
+                parts += [text[start:k], sep]
+                k += len(sep)
+                if sep == "\n" and pending:                      # the bodies of the heredocs of the line just ended: each up to its delimiter line
+                    k = bodies(k, pending, inside, docs)
+                    pending = []
+                start, at_word, lead = k, True, True
+                continue
+            if c in "<>&|;":
+                at_word, k = True, k + 1
+                continue
+            m = SCAN_WORD.match(text, k)
+            word = m.group(0) if m and at_word else ""
+            if at_word and KEYWORD_OPEN.match(text, k):
+                fail("a reserved word glued to ( or {")
+            if word in UNREAD_LEADS and lead:
+                fail("%s in command position" % UNREAD_LEADS[word])
+            if word == "time" and lead and TIME_OPTION.match(text, m.end()):
+                fail("time with an option")
+            if word == "for" and lead and not FOR_READ.match(text, m.end()):
+                fail("a for loop without in")
+            glued = m.group(0) if m else ""                      # the word whatever at_word says: after (( )) a word glued to its )) is one bash reads
+            if glued in GLUED_RESERVED and closer[0] is not None and GLUE.fullmatch(text, closer[0], k):
+                fail("a %s right after a closing %s with no separator" % (glued, closer[1]))
+            if word in ("}", "]]") or word in ("fi", "done", "esac") and lead:
+                closer = (m.end(), word)
+            if at_word:
+                lead = lead and (word in RESERVED_LEADS or assignment(word))   # a reserved word opens command position only where it stands in one
+            at_word = False
+            k = m.end() if m else k + 1
+        parts.append(text[start:])
+        if inside:
+            fail("a command substitution left open")
+        heredoc_program(parts, docs)
+        return n, parts
+
+    def extglob(k):                                              # k past @( !( ... : the index past its ), or None when there is none on the line
+        paren, j = 0, k
+        while j < n and text[j] != "\n":
+            c = text[j]
+            if c == "\\":
+                if text[j + 1:j + 2] == "\n":
+                    fail("a line continuation")
+                j += 2
+                continue
+            if c in "'\"":
+                j = single(j + 1) if c == "'" else dquoted(j + 1)
+                continue
+            if c == "(":
+                paren += 1
+            elif c == ")":
+                if not paren:
+                    return j + 1
+                paren -= 1
+            j += 1
+        return None
+
+    def heredoc_program(parts, docs):                            # a heredoc or here-string of a piece that a shell or an interpreter of its pipeline reads as its program
+        pieces_, seps = parts[0::2], parts[1::2]
+        for j in sorted(docs):
+            m = j
+            while m < len(pieces_):
+                what = program_from_input(pieces_[m])
+                if what and (not docs[j] or what not in SHELLS and what not in SOURCES):
+                    fail("a heredoc or here-string that %s reads as its program" % what if what not in SHELLS and what not in SOURCES else
+                         "a heredoc or here-string with a quote, a backslash, a comment or a substitution in it that %s reads as its program" % what)
+                    return
+                if m < len(seps) and (seps[m] == "|" or seps[m] == "&" and not pieces_[m].strip() and m and seps[m - 1] == "|"):
+                    m += 1
+                else:
+                    break
+
+    _, parts = commands(0, False)
+    return tuple(parts), tuple(texts), (whys[0] if whys else None)
+
+
+def program_from_input(piece):
+    """The program of a command (one piece of a cut) that reads its program from its standard input, or from the words xargs brings, or None: a shell
+    with no -c string and no file (shell_source: sh, bash -s, sh - ...), and an interpreter (INTERPRETER_NAME) with no program option (python -c, perl -e,
+    node -e ...) and no script file, or a program option with no value written after it behind xargs."""
+    toks, i = parsed(piece)
+    if i >= len(toks):
+        return None
+    prog, rest, pre = os.path.basename(toks[i]), toks[i + 1:], toks[:i]
+    if prog in SHELLS or prog in SOURCES:
+        src = shell_source(prog, rest, pre)
+        return prog if src == "stdin" or isinstance(src, tuple) and src[0] == "either" and src[2] else None
+    if not INTERPRETER_NAME.fullmatch(prog):
+        return None
+    how, _ = interpreter_program(prog, without_redirections(rest))
+    via_xargs = any(os.path.basename(t) == "xargs" for t in pre)
+    return prog if how in ("stdin", "none") or (how == "open" and via_xargs) else None
+
+
+def interpreter_program(prog, words):
+    """(how, text): where an interpreter (INTERPRETER_NAME) PROG with the words after it takes its program from. ("code", TEXT): a program option's value
+    (python -c TEXT, perl -e, node --eval=TEXT ...); ("open", None): a program option with no value written after it (the next word, one xargs brings, is
+    the program); ("stdin", None): `-`, or `--` and nothing after it; ("script", WORD): a script file; ("none", None): no program option and no script (the
+    program is the standard input, or the words xargs appends: -c CODE among them)."""
+    lang = re.match(r"[A-Za-z]+", prog).group(0)
+    code, takes = INTERPRETER_CODE.get(lang, ""), PROGRAM_OPTS.get(lang, ("", ""))[0]
+    k = 0
+    while k < len(words):
+        t = words[k]
+        if t == "-":
+            return "stdin", None
+        if t == "--":
+            return ("script", words[k + 1]) if k + 1 < len(words) else ("stdin", None)
+        if t.startswith("--"):
+            name, eq, val = t.partition("=")
+            if name in INTERPRETER_LONG_CODE:
+                return ("code", val) if eq else ("code", words[k + 1]) if k + 1 < len(words) else ("open", None)
+            k += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in code:
+                    return ("code", t[j + 1:]) if t[j + 1:] else ("code", words[k + 1]) if k + 1 < len(words) else ("open", None)
+                if c in takes:
+                    if not t[j + 1:]:
+                        k += 1
+                    break
+            k += 1
+            continue
+        return "script", t                                       # the script file: the input is its data
+    return "none", None
+
+
+def pieces(text, whole=False, top=True, cut=False):
     """The pieces of the line (the plain split on every separator, whatever the quotes), each with whether it is certainly run at the top level of the
     line, in order and unconditionally. The text of a piece is the cut that was always made: with the substitutions cut out (cut), or left whole
     (whole). top is False for a piece a cd in which may not change the directory of what follows: one that comes after || | or & (not after &&: see
     walk), or before a | or & (a pipeline and a background job run in a subshell), one inside ( ), a substitution, if/while/for/case, braces or a function, one after a quote that
-    is still open, a here-document or a comment, or one cut off from the rest of its command by a substitution (`cd $(x)/y`)."""
-    body, marks = (text, []) if whole else subst_cut(text)
-    parts = (NOCLOBBER_SEPARATOR if ">|" in text else SEPARATOR).split(body)
+    is still open, a here-document or a comment, or one cut off from the rest of its command by a substitution (`cd $(x)/y`). cut: the line is cut as the shell
+    cuts it (shell_cut) instead, with the substitutions whole. frag is True for a piece that starts or ends inside a quote or next to an escaped separator
+    (piece_end): the plain cut made it out of a word, and the shell never runs it as a command of its own (fragments)."""
+    body, marks = (text, []) if whole or cut else subst_cut(text)
+    parts = shell_cut(text)[0] if cut else (NOCLOBBER_SEPARATOR if ">|" in text else SEPARATOR).split(body)
     ends, pos = [], 0                                        # where each part ends, to find the separator a substitution's `;` is in
     for part in parts:
         pos += len(part)
@@ -1311,6 +2075,7 @@ def pieces(text, whole=False, top=True):
             j += 2
         counted.setdefault(j, [0, 0])[0 if kind > 0 else 1] += 1
     out, depth, quote, heredoc, comment, piped = [], 0, "", False, False, False
+    held = ("", False)                                       # what piece_end says of the piece before: the quote open after it, whether it ends in an escaped separator
     for k in range(0, len(parts), 2):
         tick()
         piece = parts[k]
@@ -1323,9 +2088,11 @@ def pieces(text, whole=False, top=True):
         depth = max(0, depth + opens - closes)
         top_level = (top and depth == 0 and not quote and not heredoc and not comment and before.strip() in SEQUENCE + ("&&",) and after.strip() not in ("|", "&")
                      and not ahead and not opens and not closes)
+        ends = piece_end(piece, held[0])
         if piece.strip():
-            out.append(Piece(piece.strip(), top_level, before.strip() == "&&", piped))
+            out.append(Piece(piece.strip(), top_level, before.strip() == "&&", piped, bool(held[0] or held[1] or ends[0] or ends[1])))
             piped = False
+        held = ends
         words = piece.split()
         first = words[0] if words else ""
         depth = max(0, depth + piece.count("(") - piece.count(")") + (first in KEYWORDS_OPEN) - (first in KEYWORDS_CLOSE) + words.count("{") - words.count("}"))
@@ -1336,6 +2103,18 @@ def pieces(text, whole=False, top=True):
 
 
 FIND_EXEC = re.compile(r"-(?:exec|execdir|ok|okdir)\s")
+
+
+@functools.lru_cache(maxsize=64)
+def fragments(command):
+    """The texts that every cut of the command (passes) has only as fragments of a word (Piece.frag): `jq '.[] | {name,id}' f` is cut into `jq '.[]` and
+    `{name,id}' f`, pieces the shell never runs as commands. A check that reads a word as the shell would expand it (brace_words) skips them: the cut as
+    the shell cuts it has the whole command (shell_cut). A text that any cut has whole is no fragment."""
+    frag, whole = set(), set()
+    for _, ps in passes(command):
+        for p in ps:
+            (frag if p.frag else whole).add(p.text)
+    return frozenset(frag - whole)
 
 
 def find_commands(text):
@@ -1350,7 +2129,9 @@ def passes(command):
     is cut at every ; && || | & and newline whatever the quotes, a comment or a heredoc body; a $( ), <( ), >( ) or backtick substitution is cut off as a
     command of its own, and the text inside each is also cut on its own; the cut with the substitutions left whole is read too (`git $(true) push`), and
     the cut with each substitution one word (subst_held: `X=$(echo a) rm ...` runs rm); a line
-    continuation is read both ways, joined (the shell joins the lines) and as the newline it is in a comment."""
+    continuation is read both ways, joined (the shell joins the lines) and as the newline it is in a comment. Last, the line cut as the shell cuts it
+    (shell_passes), so that every command is judged at least once with the words bash gives it: a separator a quote or a backslash holds cuts no word there
+    (`env 'X=a;b' git push`). A cut that is the same as one read already is not read again."""
     out = []
     for form in ((command.replace("\\\n", ""), command) if "\\\n" in command else (command,)):
         tick()
@@ -1367,7 +2148,26 @@ def passes(command):
                     out.append(("main", pieces(held, whole=True)))
         for inner in substitutions(form):
             out.append(("inner", pieces(inner, top=False)))
+        if SHELL_CUT_HINT.search(form):                      # the cut differs from the plain one only where a quote, a backslash, a substitution, a comment or a heredoc is
+            out += [p for p in dict.fromkeys(shell_passes(form, "main", 0)) if p not in out]
     return tuple(out)
+
+
+def shell_passes(text, kind, depth):
+    """[(kind, pieces)] of text cut as the shell cuts it (shell_cut), the command after each find -exec in it (inner) and the text of each substitution in
+    it (inner, each read the same way, MAX_NESTED deep at most)."""
+    if depth > MAX_NESTED:
+        raise TooNested()
+    tick()
+    ps = pieces(text, top=kind == "main", cut=True)
+    out = [(kind, ps)]
+    if FIND_EXEC.search(text):
+        extra = [c for p in ps for c in find_commands(p.text)]
+        if extra:
+            out.append(("inner", pieces("\n".join(extra), top=False, cut=True)))
+    for inner in shell_cut(text)[1]:
+        out += shell_passes(inner, "inner", depth + 1)
+    return out
 
 
 SUBST_WORD = "`"                                            # what subst_held puts for a substitution: a lone backtick, which no environment and no assignment gives a value (a $NAME could be one), so a word it is in is one the guard cannot read (unresolved_at, UNREAD); one character, no longer than any substitution
@@ -1534,7 +2334,7 @@ BODY_WORDS = re.compile(r"[\s,{}]+")                         # a brace word ({qa
 ANSI_QUOTED = re.compile(r"\$['\"]")                         # $'..' and $".." spell words the plain split reads as the string they stand for (ansi_c)
 PROSE_WORD = re.compile(r"^[A-Za-z]+[,.:;!?]?$")
 BODY_NAMES = frozenset(SCRIPTS) | {"project"}               # a line of a body that starts a command with one of these names is a lead-only verb the receiver could run later
-BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK, KEY_PREFIX)   # and so is a line that sets one of the lead's variables or names the signing key
+BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK) + KEY_PREFIXES   # and so is a line that sets one of the lead's variables or names the signing key
 BODY_LEADS = WRAP | SHELLS | {"eval", "source", ".", "if", "then", "do", "else", "elif", "while", "until", "!", "python", "python3", "perl", "ruby", "node", "make", "doas", "coproc"}   # words that put a command after them
 
 
@@ -2200,6 +3000,10 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-push": "return patches in OUT; the lead takes them in",
     "member-lead-verb": "report what you need in your task output; the lead, or the owner for a skill, runs the verb",
     "member-run-record": "write your outputs in OUT and report; the lead's registry records the run",
+    "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
+    "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
+    "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
+    "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
 
@@ -2219,6 +3023,11 @@ def framed(why, text):
     """The text of a refusal as the hook gives it back: for a refusal with a code `[CODE] ` before the sentence and a `next:` line after it; any other as it is."""
     code = getattr(why, "code", None)
     return text if code is None else "[%s] %s\n  next: %s" % (code, text, GUARD_NEXT[code])
+
+
+def with_code(code, text):
+    """A whole refusal (text, from `qargi guard: `) of the family code, framed as framed() frames one."""
+    return framed(coded(text, code), text)
 
 
 NO_RUN = ("under the read-only class nothing is written or changed here: no run directory (the place of OUT and of the clone) is found from this directory, "
@@ -2330,9 +3139,9 @@ def run_dir_refusal(full):
     return None
 
 
-def registered_tmps():
-    """(run, tmpdir) for every line of the lead's registry that names an absolute temporary directory for a run, both as real paths."""
-    for st in state_dirs():
+def registry_records():
+    """Yield records in registry order, latest last."""
+    for st in sorted(state_dirs()):
         try:
             with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
                 for n, line in enumerate(f):
@@ -2342,10 +3151,34 @@ def registered_tmps():
                         e = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(e, dict) and isinstance(e.get("run"), str) and isinstance(e.get("tmpdir"), str) and os.path.isabs(e["tmpdir"]):
-                        yield os.path.realpath(e["run"]), os.path.realpath(e["tmpdir"])
+                    if isinstance(e, dict) and isinstance(e.get("run"), str):
+                        yield e
         except OSError:
             pass
+
+
+_FILE_RUNS = [None]  # One validated snapshot through the file call's sandbox and ordinary rules.
+
+
+def registry_rows():
+    if _FILE_RUNS[0] is not None:
+        yield from _FILE_RUNS[0].items()
+        return
+    for row in registry_records():
+        yield os.path.realpath(row["run"]), row
+
+
+def registered_tmp(row):
+    tmp = row.get("tmpdir")
+    return os.path.realpath(tmp) if isinstance(tmp, str) and os.path.isabs(tmp) else None
+
+
+def registered_tmps():
+    for run, row in registry_rows():
+        if _FILE_RUNS[0] is not None and "cleaned" in row:
+            continue
+        if tmp := registered_tmp(row):
+            yield run, tmp
 
 
 @functools.cache                                     # the files do not change while one command is judged
@@ -3867,14 +4700,17 @@ def review_refusal(call, depth=0):
 
 def handed_texts(command, seg, toks, i):
     """The command lines a segment hands a shell, as texts to read again: the string of sh -c and eval (shell_string), and each readable string handed_strings
-    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it."""
+    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it. Each is read as
+    the other paths read it (as_programs): with its quotes dropped, and with them kept, as the inner shell cuts it (`sh -c "env 'X=a;b' touch F"` writes F
+    in the directory, which the reading without quotes cut off as `b touch F`)."""
     out = []
-    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else None
-    if inner is not None:
-        out += with_assigned(inner, line_assignments(command))
+    raw = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if i < len(toks) else None
+    if raw is not None:
+        out += with_assigned(as_program(raw), line_assignments(command))
+        out += [p for t in with_assigned(raw, line_assignments(command)) for p in as_programs(t)[1:]]
     for text, readable, _ in handed_strings(seg) + program_strings(command, seg):
         if readable:
-            out += [as_program(t) for t in with_assigned(text, line_assignments(command))]
+            out += [p for t in with_assigned(text, line_assignments(command)) for p in as_programs(t)]
     return list(dict.fromkeys(out))
 
 
@@ -4054,15 +4890,16 @@ def _protected_roots():
     import paths as P                                     # here, not at the top: an import failure is then a refusal (see main)
     home = os.path.expanduser("~")
     # the library where the data lives, the default and the QARGI_HOME one beside an override
-    # Besides the library, only the credentials and the install records of each configuration directory (install.json, the manifests in
-    # install.d/ and the lock install.lock beside it):
+    # Besides the library, only the credentials, the install records of each configuration directory (install.json, the manifests in
+    # install.d/ and the lock install.lock beside it) and the allowlists of qargi secret-scan (secret-scan/PROJECT.allow: an entry a member
+    # wrote there would let its own finding pass the scan):
     # not the rest of <conf> (instances, agents, projects, profiles), which qargi verbs a member runs legitimately change.
     # The user's skills and agents directories are the ones the definitions name. No resource names a plugins directory yet, so the one
     # of Claude Code is kept here.
     roots = set(resource_dirs()[1]) | {os.path.join(home, ".claude", "plugins")}
     # (the live configuration directory is one of these: QARGI_CONF, QARGI_HOME/config or ~/.qargi/config)
     for conf in conf_dirs(P, home):
-        roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock"))
+        roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan"))
     roots.add(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "anthropic"))   # the ant profiles and logins
     # the installed copy of the tool: ~/.claude/skills/qargi-* are links into it, and a write through such a link resolves
     # here, so it must be a root itself (it holds the skills, the member definition and the roles a member is launched with)
@@ -4075,9 +4912,11 @@ def _protected_roots():
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
     roots.update(state_sub("media", P, home))                  # the judge salt, the pending files and the judge log (lib/medium_judge.py); a read of media/judge is refused too (Judged)
+    roots.update(state_sub("grants", P, home))                 # the grants, their use ledger and the grantee keys below grants/keys (a read below grants/keys is refused too, GrantKeyed); the lead's own, never a member's
     roots.update(state_sub("artifacts", P, home))              # the artifact store (lib/artifact.py): its objects and its index; a read below it is refused too (Stored)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
+    roots.update(lead_import_roots(P, home))
     roots.update(saved_runs_roots(P, home))
     roots.update(scrub_ok_roots(P, home))
     roots.update(history_roots(P, home))
@@ -4151,6 +4990,13 @@ def lead_state_roots(P=None, home=None):
     """The handoff/ and busy/ directories of the state: when the lead's last handoff note was written, and the whole-suite runs in progress. `qargi lead
     compact-check` reads both to say whether a compact is safe, so a member must not write them."""
     return state_sub("handoff", P, home) | state_sub("busy", P, home)
+
+
+def lead_import_roots(P=None, home=None):
+    """The lead-state/ directory of the state: the record of each import of a lead's state bundle (which steps are done, so a resumed import never
+    redoes one), the import's lock and the release records it archived as facts (lib/lead_state.py). A member must not write them: a step marked
+    done there is a step the next import skips."""
+    return state_sub("lead-state", P, home)
 
 
 def saved_runs_roots(P=None, home=None):
@@ -4265,6 +5111,9 @@ def refusal_text(what, dest, root):
     if root in lead_state_roots():
         return MarshalReason("%s on %s would change %s, where the lead's handoff note and whole-suite runs are recorded (qargi lead compact-check reads them); %s"
                              % (what, dest, root, MARSHAL_NOTE))
+    if root in lead_import_roots():
+        return OwnReason("%s on %s would change %s, the lead's records of the imports of a lead's state (the steps an import has done, which a resumed import "
+                         "skips, and the release records it archived); a member does not write them" % (what, dest, root))
     if root in saved_runs_roots():
         return OwnReason("%s on %s would change %s, the lead's saved copies of passed local runs (review apply --from-saved applies them); "
                          "a member writes only its own OUT" % (what, dest, root))
@@ -4328,7 +5177,7 @@ def key_dirs():
 
 
 def is_key(full):
-    return os.path.basename(full).startswith(KEY_PREFIX) and os.path.dirname(full) in key_dirs()
+    return os.path.basename(full).startswith(KEY_PREFIXES) and os.path.dirname(full) in key_dirs()
 
 
 def holds_key(full):
@@ -4342,15 +5191,25 @@ def below_key_dir(full):
     return any(full == d and has_key_file(d) for d in key_dirs())
 
 
+class _StubNames:
+    """The plain entries named as an owner's handle file (OWNER_STUB, not a .pub), as keep of glob_walk takes a set of names: `cat DIR/qargi-owner-*` finds them."""
+    def __contains__(self, n):
+        return n.startswith(OWNER_STUB) and not n.endswith(".pub")
+
+
+STUB_NAMES = _StubNames()
+
+
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
-    that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else None
+    that holds it or one above it); elsewhere only the entries named as an owner's handle file (STUB_NAMES: a plain entry there is no other key and holds none;
+    a link there is followed)."""
+    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else STUB_NAMES
 
 
 def has_key_file(d):
     try:
-        return any(n.startswith(KEY_PREFIX) for n in os.listdir(d))
+        return any(n.startswith(KEY_PREFIXES) for n in os.listdir(d))
     except OSError:
         return False
 
@@ -4415,6 +5274,12 @@ class Stored(Sealed):
     PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the store
 
 
+class GrantKeyed(Sealed):
+    """A word that reads a grantee's key below grants/keys of the state (the credentials/grantee_* keys have their own refusal, key_refusal_text)."""
+    WHAT = ("would read a grantee's key (grants/keys of the state), or names a path there the guard cannot read to the end; a grant is used only by the lead whose key "
+            "it names, and a member holds none: report in your task output what you need")
+
+
 class Gated(Sealed):
     """A word that reads the render gate's state (STATE/render-gate: the envelopes, the intent journals and the held receipt chains of each envelope;
     the key has a reason of its own, GateKeyed)."""
@@ -4431,13 +5296,95 @@ class GateKeyed(Gated):
     FILE = True
 
 
+class OwnerKeyed(Sealed):
+    """A word that reads an owner key file: the private key file a project's answers name (release.sign.key, a software key or a security key's handle file),
+    the directory of the first sitting (~/owner-keys, docs/flow/owner-keys-sitting.md) or a file named as that page names the handle files (qargi-owner-*, not
+    its .pub), wherever it lies (owner_stub)."""
+    WHAT = ("would read an owner key file (the key file release.sign.key of a project's answers names, the directory of the first sitting ~/owner-keys, or a "
+            "security key's handle file named qargi-owner-*), or names a path there the guard cannot read to the end; only the owner signs, at their own terminal "
+            "(a passphrase-encrypted software key read by a member can be guessed offline): report in your task output what you need")
+    FILE = True
+    PARENT = False                     # the directory above is any directory (the home itself for ~/owner-keys): a search there is refused only while the key is there (holds_sealed)
+
+
+class OwnerKeyDir(OwnerKeyed):
+    """A word that reads below the directory of the first sitting (~/owner-keys): the handle files, the public halves and what a recovery wrote."""
+    FILE = False
+
+
+OWNER_STUB = "qargi-owner-"                                 # the name the first sitting gives the owner's handle files (qargi-owner-1, qargi-owner-2), their public halves end in .pub
+OWNER_SITTING = "owner-keys"                                # the directory of the first sitting, below the home
+
+
+def owner_homes():
+    """The home directories a ~/ of the owner's answers and the sitting's ~/owner-keys are read in: HOME, and the home of this user's account entry."""
+    homes = {os.path.expanduser("~")}
+    try:
+        import pwd
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        pass
+    return {h for h in homes if h and h.startswith("/")}
+
+
+def owner_key_files(P=None):
+    """The real paths of the owner key files the project answers name, release.sign.key of each answers file in every configuration directory (conf_dirs),
+    ~/ read in each of owner_homes(). The key of `release sign-tag --key FILE` is given at the owner's terminal and recorded nowhere: owner_stub and the
+    sitting's directory are what name it."""
+    if P is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import paths as P
+    out = set()
+    homes = owner_homes()
+    for c in conf_dirs(P, os.path.expanduser("~")):
+        d = os.path.join(c, "projects")
+        try:
+            names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+        except OSError:
+            continue
+        for n in names:
+            tick()
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                continue
+            rel = doc.get("release") if isinstance(doc, dict) else None
+            sign = rel.get("sign") if isinstance(rel, dict) else None
+            key = sign.get("key") if isinstance(sign, dict) else None
+            if not isinstance(key, str) or "\x00" in key:
+                continue
+            if key.startswith("/"):
+                out.add(os.path.realpath(key))
+            elif key.startswith("~/"):
+                out.update(os.path.realpath(os.path.join(h, key[2:])) for h in homes)
+    return out
+
+
+def owner_stub(full):
+    """True when the real path full is a file named as the first sitting names an owner's handle file (qargi-owner-*, not a .pub): read by no member, wherever
+    it lies. Only a file that is there counts, so a word that is text (grep qargi-owner-1 docs) is no read of one."""
+    b = os.path.basename(full)
+    return b.startswith(OWNER_STUB) and not b.endswith(".pub") and os.path.isfile(full)
+
+
+def holds_stub(full):
+    """True when the real path full is a directory with an owner's handle file in it (owner_stub): a recursive reader or a search named on it reads the file."""
+    try:
+        return os.path.isdir(full) and any(owner_stub(os.path.join(full, n)) for n in os.listdir(full) if n.startswith(OWNER_STUB))
+    except OSError:
+        return False
+
+
 def sealed_dirs():
     """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
     research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
     media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
-    artifacts (the objects of the artifact store and their index), Stored; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
+    artifacts (the objects of the artifact store and their index), Stored; and grants/keys (the keys of the grantees), GrantKeyed; and the render gate's state: the file render-gate/gate_ed25519 (its private key,
     GateKeyed, first, so that its reason is the key's) and the directory render-gate (the envelopes, the intent journals and the held receipt chains, Gated).
-    Found like the other state directories (once per call)."""
+    Found like the other state directories (once per call). And the owner's key files, which lie outside qargi's directories: each file release.sign.key of a
+    project's answers names (OwnerKeyed) and the directory of the first sitting, ~/owner-keys (OwnerKeyDir); a handle file named qargi-owner-* elsewhere is
+    found by its name (owner_stub)."""
     if not _SEALED:
         found = {}
         for d in ("quotes", "reports", "cache"):
@@ -4446,30 +5393,36 @@ def sealed_dirs():
             found.setdefault(q, Judged)
         for q in state_sub("artifacts"):
             found.setdefault(q, Stored)
+        for q in state_sub(os.path.join("grants", "keys")):
+            found.setdefault(q, GrantKeyed)
         for q in state_sub("render-gate"):
             found.setdefault(os.path.join(q, "gate_ed25519"), GateKeyed)
             found.setdefault(q, Gated)
+        for q in sorted(owner_key_files()):
+            found.setdefault(q, OwnerKeyed)
+        for h in sorted(owner_homes()):
+            found.setdefault(os.path.realpath(os.path.join(h, OWNER_SITTING)), OwnerKeyDir)
         _SEALED.append(found)
     return _SEALED[0]
 
 
 def is_sealed(full):
-    """The reason class (Quoted, Judged, Stored, Gated) when the real path full lies below a sealed directory or is a sealed file, else None (the directory itself
-    holds no text: ls and cd stay allowed)."""
-    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None)
+    """The reason class (Quoted, Judged, Stored, Gated, OwnerKeyed) when the real path full lies below a sealed directory or is a sealed file, or is an owner's
+    handle file by its name (owner_stub), else None (the directory itself holds no text: ls and cd stay allowed)."""
+    return next((k for q, k in sealed_dirs().items() if k.under(full, q)), None) or (OwnerKeyed if owner_stub(full) else None)
 
 
 def holds_sealed(full):
     """The reason class when the real path full is a sealed directory or file that is there, or a directory above one (a recursive reader named on it carries what it
     holds along), else None."""
-    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None)
+    return next((k for q, k in sealed_dirs().items() if inside(q, full) and k.there(q)), None) or (OwnerKeyed if holds_stub(full) else None)
 
 
 def below_sealed(full):
     """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
     below one, or the directory right above it (research/, media/; not the state above artifacts/ and render-gate/: PARENT), else None. A search that starts higher (the
     state, the home directory) reaches them too, unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
-    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None)
+    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None) or (OwnerKeyed if holds_stub(full) else None)
 
 
 def near_sealed(real):
@@ -4886,7 +5839,7 @@ def unresolved_directory(b):
     environment has were expanded and those the line assigns were replaced before, so what is left is what the guard cannot read. A ) or } in the head with no ( or { before it is the end of
     a substitution or an expansion whose text has spaces (`$(echo DIR)/marshal_x` is cut into the words `$(echo` and `DIR)/marshal_x`)."""
     head, sep, base = b.rpartition("/")
-    return bool(sep) and base.startswith(KEY_PREFIX) and ("$" in head or "`" in head or head.count(")") > head.count("(") or head.count("}") > head.count("{"))
+    return bool(sep) and base.startswith(KEY_PREFIXES) and ("$" in head or "`" in head or head.count(")") > head.count("(") or head.count("}") > head.count("{"))
 
 
 @functools.cache                                     # the files do not change while one command is judged
@@ -4938,11 +5891,11 @@ def key_named(word, here, recursive, assigned=None):
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
-                if bool(recursive) or base.startswith(KEY_PREFIX) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
+                if bool(recursive) or base.startswith(KEY_PREFIXES) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
                     return shown                              # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
             plain = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", b)) if "//" in b or "/./" in b else b        # dir//key and dir/./key are the path dir/key
             for name, pattern in views:
-                if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
+                if any(d + os.sep + k in name(plain) for d in key_dirs() for k in KEY_PREFIXES):     # a path inside text, e.g. python -c "open('...')"
                     return shown
                 kind = next((k for q, k in sealed_dirs().items() if k.named(name(plain), q)), None)
                 if kind:
@@ -4960,12 +5913,12 @@ def key_named(word, here, recursive, assigned=None):
 def key_unsure_text(prog, word):
     """The refusal of a word the guard cannot read to the end: a variable, a substitution or an extglob pattern where the name could lead into a credentials directory."""
     return MarshalReason("%s on %s: the guard cannot tell what the variable, substitution or pattern in this word names, so it cannot rule out the lead's signing key "
-                         "(credentials/%s*); write the name out in the command (a literal path such as credentials/other.token, no variable or substitution in or after the "
-                         "directory), or report what you need in your task output" % (prog or "a redirection", word, KEY_PREFIX))
+                         "(credentials/%s*, credentials/%s*); write the name out in the command (a literal path such as credentials/other.token, no variable or substitution in or after the "
+                         "directory), or report what you need in your task output" % ((prog or "a redirection", word) + KEY_PREFIXES))
 
 
 def key_refusal_text(prog, word, tool=None):
-    return MarshalReason("%s on %s would read the marshal's signing key (credentials/%s*); %s" % (tool or prog or "a redirection", word, KEY_PREFIX, KEY_NOTE))
+    return MarshalReason("%s on %s would read the marshal's signing key (credentials/%s*) or a grantee's key (credentials/%s*); %s" % (tool or prog or "a redirection", word, KEY_PREFIXES[0], KEY_PREFIXES[1], KEY_NOTE))
 
 
 KEY_SEARCHERS = {"grep", "egrep", "fgrep", "rg", "ag", "find"}   # these walk down from the path they are given, so only the credentials directory itself reaches the key (one above it, the home directory, is a search of everything else)
@@ -5194,7 +6147,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
         return "qargi project set with a command substitution in its arguments takes a path the guard cannot read, which could be a models answer, and is not available to an agent"
     if word_then_subst(AUDIT_SUBST, joined):
         return "qargi skill accept (packs_audit.py with a command substitution in its arguments could be `store`) changes a skill and is not available to an agent"
-    seen, unread_text = set(), None                      # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
+    seen, unread_text, frags = set(), None, fragments(command)     # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
                                                          # given when nothing else in the line is refused (a lead verb the line holds is the better reason)
     assigned = join_assignments(outer, line_assignments(command))     # the variables the line sets (and the line that handed it this text)
     for n, ps, seg, dirs in walk(command, here, assigned):
@@ -5216,9 +6169,14 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 if why:
                     return why
                 continue
+            joined = xargs_joined(ps, n, toks, i)
+            if joined is not None:                           # xargs cut from its replacement or program by a quoted separator: the command read whole as well
+                why = bash_skill_refusal(joined, [at], depth, assigned, verbs)
+                if why:
+                    return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
-                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -5227,6 +6185,10 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     why = bash_skill_refusal(inner, [at], depth + 1, assigned, verbs)
                     if why:
                         return why
+                    for kept in as_programs(shell_string(prog, rest, raw=True))[1:]:   # and with its quotes kept, as the inner shell cuts it
+                        why = bash_skill_refusal(kept, [at], depth + 1, assigned, verbs)
+                        if why:
+                            return why
                 why = session_refusal(prog, rest)
                 if why:
                     return why
@@ -5243,26 +6205,35 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                         return OwnReason("%s hands a shell a command line more than three shells deep, which the guard does not read, so it is not available to an "
                                          "agent; write the command out" % what)
                     for t in with_assigned(text, assigned):         # the values the line gives its variables put in; a name it does not give stays a word the rules read as unknown
-                        why = bash_skill_refusal(as_program(t), [at], depth + 1, assigned, verbs)
-                        if why:
-                            return why
+                        for p in as_programs(t):
+                            why = bash_skill_refusal(p, [at], depth + 1, assigned, verbs)
+                            if why:
+                                return why
                 if prog in SHELLS or prog in SOURCES:            # its program on its standard input, or in a file this line writes: read again what the line shows of it
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
                         return fed_refusal(prog, unread or "a program nested more than three shells deep")
+                    if xargs_replace_of(toks, i) == "" and shell_string(prog, rest) is not None:
+                        # xargs_replaced puts each input line in place of a replacement it can match exactly; one it cannot read could stand in any word
+                        return OwnReason("%s -c behind xargs with a replacement string the guard cannot read (one of -I, -J, -i or --replace with any character but "
+                                         "letters, digits, _ @ %% + . , : = ^ and the pair {}, or - first, or set in an option cluster) puts each line of its input into the "
+                                         "command line where the guard cannot follow it, and that could make a lead's verb, so it is not available to an agent; "
+                                         "use a plain replacement string such as -I{}" % prog)
                     for text in fed + xargs_replaced(ps, n):     # and the -c string behind xargs -I with each item of the input in it
-                        why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
-                        if why:
-                            return why
+                        for p in as_programs(text):
+                            why = bash_skill_refusal(p, [at], depth + 1, assigned, verbs)
+                            if why:
+                                return why
             elif i >= len(toks) and depth < 3:               # no program: what the words hand on all the same (parallel ::: CMD, cat f | parallel, PAGER=CMD)
                 for text, readable, what in handed_strings(seg):
                     if readable is None:
                         unread_text = unread_text or OwnReason("%s runs a command that the guard cannot read (%s), so it is not available to an agent; write the "
                                                                "command out" % (what, text))
                     for t in with_assigned(text, assigned) if readable else ():
-                        why = bash_skill_refusal(as_program(t), [at], depth + 1, assigned, verbs)
-                        if why:
-                            return why
+                        for p in as_programs(t):
+                            why = bash_skill_refusal(p, [at], depth + 1, assigned, verbs)
+                            if why:
+                                return why
             readings = wrapper_readings(seg)
             if len(readings) > MAX_READINGS:                     # bounded: at most MAX_READINGS other readings of a segment, each at most three deep
                 return OwnReason("a command whose wrapper options can be read in more than %d ways (options the guard cannot read, values that read as redirections) "
@@ -5379,12 +6350,13 @@ def quoted_string(t):
     return is_redirection(t) and bool(m and re.search(r"[\s;|&]", t[m.end():]))
 
 
-def shell_string(prog, rest):
+def shell_string(prog, rest, raw=False):
     """The command text a shell is given to run (sh -c STRING, eval STRING), or None. The quotes left in the string are dropped, which
     is conservative: the text is then read as plain words, and a quote inside a word (pro''ject) joins it as the shell would. A `\\$` or
     `\\`` is read as the expansion it would be for the inner shell (shlex keeps the backslash a double-quoted outer string had before it).
     A word after -c that reads as a redirection and holds a blank (quoted_string) was one quoted word: it is read as the string too, beside the
-    reading where it is a redirection the shell takes out (each reading is a command of the text)."""
+    reading where it is a redirection the shell takes out (each reading is a command of the text). raw: the text with its quotes left in
+    (as_programs reads it both ways)."""
     if prog == "eval":
         text = " ".join(rest)
     elif prog in SHELLS:
@@ -5400,7 +6372,7 @@ def shell_string(prog, rest):
             text = " ; ".join(t for t in rest[c + 1:] if not is_redirection(t) or quoted_string(t))
     else:
         return None
-    return as_program(text)
+    return text if raw else as_program(text)
 
 
 STRING_OPTIONS = {                                           # program: (short options, long options) whose value is a command line a shell runs
@@ -5756,6 +6728,32 @@ def session_refusal(prog, rest):
 def as_program(text):
     """A program text a shell is handed, made ready to be read again as shell_string reads one (its quotes dropped, `\\$` and `\\`` as the expansions)."""
     return text.replace('"', "").replace("'", "").replace("\\$", "$").replace("\\`", "`")
+
+
+def as_programs(text):
+    """The readings of a program text a shell is handed: as_program, and the text with its quotes kept when it holds one, as the inner shell reads it (its
+    cut as the shell cuts it, passes, then keeps a quoted separator in its word: `sh -c "env 'X=a;b' git push"`)."""
+    plain, kept = as_program(text), text.replace("\\$", "$").replace("\\`", "`")
+    return [plain] if kept == plain else [plain, kept]
+
+
+def handed_unread(command, depth=0):
+    """The first construct that the guard does not model (shell_unread) in a command line that a command of the line hands a shell (sh -c STRING, eval, the
+    strings handed_strings and program_strings find), with its quotes kept, three shells deep; or None. Only the commands of the cut as the shell cuts it
+    (shell_passes) are asked: the plain cut also makes pieces out of words, whose strings no shell is handed."""
+    if depth >= 3:
+        return None
+    for _, ps in shell_passes(command, "main", 0):
+        for p in ps:
+            toks, i = parsed(p.text)
+            inner = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if i < len(toks) else None
+            texts = ([inner] if inner is not None else []) + [t for t, readable, _ in handed_strings(p.text) + program_strings(command, p.text) if readable]
+            for text in texts:
+                kept = as_programs(text)[-1]
+                why = shell_unread(kept) or handed_unread(kept, depth + 1)
+                if why:
+                    return why
+    return None
 
 
 # --- the program text an interpreter is handed on its command line (perl -e, ruby -e, python -c, awk PROGRAM, sed SCRIPT)
@@ -6773,7 +7771,7 @@ STDIN_NAMES = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}   # the names 
 SHELL_VALUE_OPTS = re.compile(r"^(?:[-+][A-Za-z]*[oO]|--rcfile|--init-file)$")   # shell options that take the next word (-o pipefail, -euo pipefail, -O extglob, --rcfile F)
 SHELL_STDIN_OPT = re.compile(r"^-[A-Za-z]*s[A-Za-z]*$")      # -s: the program is read from the standard input, the words are its arguments
 STDIN_REDIR = re.compile(r"^0?(<<<|<<-?|<>|<&|<)(.*)$", re.S)   # a redirection of the standard input: here-string, heredoc, file, descriptor
-XARGS_REPLACE = re.compile(r"^(?:-I|-i|--replace)")          # xargs puts its input into the words of the command (sh -c '{}')
+XARGS_REPLACE = re.compile(r"^(?:-I|-i|--r(?:e(?:p(?:l(?:a(?:ce?)?)?)?)?)?(?:=|$))")   # xargs puts its input into the words of the command (sh -c '{}'); --r is already --replace
 PRINTERS = {"echo", "printf"}                                # print the words they are given: the line shows what they write
 PASSERS = {"cat", "tee"}                                     # hand their standard input on (cat with no file, tee always)
 PRINTF_CONV = re.compile(r"%(?:%|[-+ 0#']*(\*|\d+)?(?:\.(\*|\d*))?([a-zA-Z]))")
@@ -6955,16 +7953,45 @@ def program_fed(ps, n, here):
         return [], None
     src = shell_source(os.path.basename(toks[i]), toks[i + 1:], toks[:i])
     if src == "stdin":
-        return input_of(ps, n)
+        return stdin_of(ps, n, toks, i)
     if not isinstance(src, tuple):
         return [], None
     if src[0] == "file":
         return file_fed(ps, src[1], here)
-    texts, why = input_of(ps, n) if src[2] else ([], None)   # options the guard cannot read: the standard input and every file that may be the program
+    texts, why = stdin_of(ps, n, toks, i) if src[2] else ([], None)   # options the guard cannot read: the standard input and every file that may be the program
     for name in src[1]:
         more, w = file_fed(ps, name, here)
         texts, why = texts + more, why or w
     return texts, why
+
+
+def stdin_of(ps, n, toks, i):
+    """What the program toks[i] of ps[n] is handed on its standard input or as the words xargs brings, as input_of says it: behind xargs -a FILE (--arg-file)
+    the words come from a file, which the guard cannot read (xargs_arg_file)."""
+    name = xargs_arg_file(toks, i)
+    if name is not None:
+        return [], "the file %s that xargs -a reads" % (name or "(a word the guard cannot read)")
+    return input_of(ps, n)
+
+
+def xargs_arg_file(toks, i):
+    """The file an xargs before the program at toks[i] reads its input from (-a FILE, -aFILE, a cluster that ends in a, --arg-file FILE, --arg-file=FILE and
+    the abbreviations of --arg-file), "" when its name is not on the line, or None when no xargs reads a file."""
+    for x in (k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])):
+        for k, v in xargs_options(toks, x, min(i, len(toks)))[0]:
+            t = toks[k]
+            value = toks[v] if v is not None else (toks[k + 1] if k + 1 < len(toks) else "")
+            name = t.split("=", 1)[0]
+            if name.startswith("--"):
+                if len(name) > 2 and name.startswith("--a") and "--arg-file".startswith(name):
+                    return t.split("=", 1)[1] if "=" in t else value
+                continue
+            for j, c in enumerate(t[1:], 1):                     # a cluster of short options: a letter that takes a value ends it
+                if "-" + c in XARGS_VALUE_OPTS or c in "eil":
+                    if c == "a":
+                        return t[j + 1:] or value
+                    break
+    return None
 
 
 def file_fed(ps, name, here):
@@ -6982,36 +8009,73 @@ def file_fed(ps, name, here):
     return [], "%s, which writes %s in the same command" % (what, name)
 
 
-def xargs_replacement(words):
-    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -i and --replace ({}), -iR, --replace=R; the last one
-    given, or None."""
-    out, k = None, 0
-    while k < len(words):
-        t = words[k]
-        if t == "-I" and k + 1 < len(words):
-            out, k = words[k + 1], k + 1
-        elif t.startswith("-I"):
-            out = t[2:]
-        elif t in ("-i", "--replace"):
-            out = "{}"
-        elif t.startswith(("-i", "--replace=")):
-            out = t.split("=", 1)[1] if t.startswith("--replace=") else t[2:]
-        elif t in XARGS_VALUE_OPTS:
+def xargs_options(toks, x, end):
+    """The option words of the xargs at toks[x], read as xargs reads them up to its first word that is no option (or end): [(index, index of its value
+    word or None)] and the index past them. A value is the next word for an option that takes one (WRAP_OPTS, a cluster such as -tI too); a redirection
+    between them is the shell's, not a word of xargs."""
+    out, k = [], x + 1
+    while k < end:
+        t = toks[k]
+        if is_redirection(t):
+            k = past_redirections(toks, k)
+            continue
+        if t == "--":
+            out.append((k, None))
             k += 1
-        k += 1
-    return out or None
+            break
+        if len(t) < 2 or not t.startswith("-"):
+            break
+        if wrapper_option("xargs", t) == 1 and k + 1 < end:
+            out.append((k, k + 1))
+            k += 2
+        else:
+            out.append((k, None))
+            k += 1
+    return out, k
+
+
+def xargs_replacements(toks, i):
+    """(reps, unread): every replacement string set by an xargs before the program at toks[i], as written (-I R, -IR, -J R, -JR, -iR, --replace=R; -i and
+    --replace alone set {}), from the options of each xargs only (a wrapper after it, env -i or stdbuf -i0, sets none), and unread True when one is set
+    where the guard does not read it exactly: in a cluster of short options with I, J or i after another letter (-tI@: its rest is taken as the string),
+    or by an abbreviation of --replace (--repl=@). reps is None when no xargs stands before the program."""
+    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
+    if not xs:
+        return None, False
+    reps, unread = [], False
+    for x in xs:
+        for k, v in xargs_options(toks, x, min(i, len(toks)))[0]:
+            t = toks[k]
+            value = toks[v] if v is not None else ""
+            name = t.split("=", 1)[0]
+            if t in ("-I", "-J"):
+                reps.append(value)
+            elif re.match(r"^-[IJi]", t):
+                reps.append(t[2:] or ("{}" if t == "-i" else value))
+            elif t == "--replace":
+                reps.append("{}")
+            elif t.startswith("--replace="):
+                reps.append(t[len("--replace="):])
+            elif re.match(r"^-[^-]", t) and re.search(r"[IJi]", t[2:]):
+                j = 2 + re.search(r"[IJi]", t[2:]).start()
+                unread = True
+                reps.append(t[j + 1:] or ("{}" if t[j] == "i" else value))
+            elif len(name) > 2 and name.startswith("--r") and "--replace".startswith(name):     # --r is already --replace: no other long option of xargs starts with r
+                unread = True
+                reps.append(t.split("=", 1)[1] if "=" in t else "{}")
+    return reps, unread
 
 
 def xargs_replaced(ps, n):
     """The -c strings a shell behind xargs -I REPL runs, one per item of its input: the string (shell_string) with REPL replaced by the item, for each
-    line of each text the line shows on xargs's input (input_of; with -I an item is a line). Empty when the input cannot be read (program_fed refuses
-    such a shell for it) or the string holds no REPL; more than MAX_XARGS lines are refused (TooManyItems)."""
+    line of each text the line shows on xargs's input (input_of; with -I an item is a line). REPL is the one xargs_replace_of reads. Empty when the input
+    cannot be read (program_fed refuses such a shell for it), the replacement cannot be read (bash_skill_refusal refuses such a shell) or the string holds
+    no REPL; more than MAX_XARGS lines are refused (TooManyItems)."""
     toks, i = parsed(ps[n].text)
     if i >= len(toks) or os.path.basename(toks[i]) not in SHELLS:
         return []
-    x = next((k for k, t in enumerate(toks[:i]) if os.path.basename(t) == "xargs"), None)
-    repl = xargs_replacement(toks[x + 1:i]) if x is not None else None
-    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if repl else None
+    repl = xargs_replace_of(toks, i)
+    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:], raw=True) if repl else None
     if inner is None or repl not in inner:
         return []
     texts, why = input_of(ps, n)
@@ -7021,6 +8085,61 @@ def xargs_replaced(ps, n):
     if len(items) > MAX_XARGS:
         raise TooManyItems("xargs")
     return [inner.replace(repl, item) for item in items]
+
+
+def xargs_program_refusal(toks, i):
+    """The reason the program xargs runs comes from its input, or None: a wrapper after xargs with no program written out (`xargs env`, `xargs timeout 60`,
+    `xargs xargs`: the input names the program and its words; xargs alone runs echo), or a replacement string (as written, xargs_replacements, also one the
+    guard cannot read as a whole) in the program word or in a word between the options of the first xargs and the program (`xargs -I@ @ push`)."""
+    reps, _ = xargs_replacements(toks, i)
+    if reps is None:
+        return None
+    if i < len(toks) and os.path.basename(toks[i]) in SHELLS and not any(SHELL_C.match(t) for t in toks[i + 1:]) and \
+            not isinstance(shell_source(os.path.basename(toks[i]), toks[i + 1:], toks[:i]), tuple):
+        # no -c string and no script written: xargs hands the shell the input as its words, so the input may be -c and a command line
+        return ("a shell behind xargs with no -c string and no script written out (%s) takes its options and its command line from the input "
+                "(`echo -c 'git push' | xargs sh`), which could be git push or a lead's verb, and is not available to an agent; write the command out"
+                % " ".join(toks[i:i + 2]))
+    if i < len(toks) and INTERPRETER_NAME.fullmatch(os.path.basename(toks[i])):
+        how, text = interpreter_program(os.path.basename(toks[i]), without_redirections(toks[i + 1:]))
+        if how in ("none", "open") or (how == "code" and any(r in text for r in reps)) or (how == "script" and any(text.startswith(r) for r in reps)):
+            # xargs appends its input after the words, or puts it in place of the replacement string: the program option and its text (-c CODE, also as
+            # the first word: -cCODE), or the text alone, come from the input. A script whose name only ends in the input (./{}, tests/{}) stays a file.
+            return ("an interpreter behind xargs (%s) with no program written out, or with a replacement string in its program or at the start of its script's "
+                    "name, takes its program from the input, which could run git push or a lead's verb, and is not available to an agent; write the program to "
+                    "a file with your file tool and run that file, or write the script's name with a directory before the replacement (./{})"
+                    % " ".join(toks[i:i + 3]))
+    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs" and not assignment(toks[k])]
+    own = {k for x in xs for o in xargs_options(toks, x, min(i, len(toks)))[0] for k in o if k is not None}
+    if i >= len(toks):
+        # the first word past the options of the first xargs, as xargs reads them: a wrapper there runs what the input names. Any other word is the
+        # program in another reading of the options (xargs -I '<f' echo: this reading takes '<f' for a redirection and echo for the value), judged there
+        j = xargs_options(toks, xs[0], len(toks))[1]
+        if j < len(toks) and os.path.basename(toks[j]) in WRAP and not assignment(toks[j]):
+            return ("xargs with a wrapper after it and no program written out (%s) runs the program its input names, which could be git push or a lead's verb, "
+                    "and is not available to an agent; write the program out on the line" % " ".join(toks[xs[0]:]))
+        return None
+    words = [toks[k] for k in range(xs[0] + 1, i + 1) if k not in own and k not in xs and not env_value(toks, xs[0], k, i, reps)]
+    hit = next((w for w in words for r in reps if r and r in w), None)
+    if hit is not None:
+        return ("xargs with its replacement string in the program word or in a word in front of it (%s) takes the program from its input, which could be git "
+                "push or a lead's verb, and is not available to an agent; write the program out on the line" % hit)
+    return None
+
+
+def env_value(toks, x, k, i, reps):
+    """True when toks[k] is an assignment NAME=VALUE that an env between xargs (at x) and the word reads, with every replacement string in the VALUE only:
+    the word stays an assignment to that one name whatever the input puts in it (`xargs -I{} env X={} make test`), as `env X="$Y" make test` does. A name
+    that decides what runs (RESTRICTED_ENV, RESTRICTED_ENV_PREFIX, STRING_ENV, SOURCED_ENV: PATH, LD_PRELOAD, GIT_SSH_COMMAND, PAGER ...), a replacement
+    string the guard cannot read, and a program (toks[i]) that may run a variable's value as code (a shell, source, eval, an interpreter) stay refused."""
+    m = ASSIGNMENT.match(toks[k])
+    if not m or "" in reps or any(r in m.group(0) for r in reps) or not any(os.path.basename(toks[j]) == "env" for j in range(x + 1, k)):
+        return False
+    prog = os.path.basename(toks[i]) if i < len(toks) else ""
+    if prog in SHELLS or prog in SOURCES or prog == "eval" or INTERPRETER_NAME.fullmatch(prog):
+        return False
+    name = m.group(1)
+    return not (name in RESTRICTED_ENV or name.startswith(RESTRICTED_ENV_PREFIX) or name in STRING_ENV or name in SOURCED_ENV)
 
 
 def fed_refusal(prog, why):
@@ -7243,32 +8362,90 @@ def quoted_operator(seg):
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
 
 
-def xargs_replace_of(toks, i):
-    """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
-    (a cluster of short options with I or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
-    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
-    if not xs:
+def piece_end(text, quote):
+    """(the quote open at the end of a piece of the plain cut, given the one open at its start, as quote_after says it; True when the piece ends in a
+    backslash that escapes the separator after it). A # that starts a word outside a quote starts a comment, whose quotes and backslashes are text."""
+    k, n = 0, len(text)
+    while k < n:
+        c = text[k]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            if k + 1 >= n:
+                return quote, not quote
+            k += 1
+        elif c == "#" and not quote and (k == 0 or text[k - 1] in " \t"):
+            return "", False
+        elif c == "'" and not quote:
+            quote = "'"
+        elif c == '"':
+            quote = "" if quote else '"'
+        k += 1
+    return quote, False
+
+
+def xargs_joined(ps, n, toks, i):
+    """The command of piece n of a cut (its words toks, the program at i) read on past the separators the plain split cut inside a quote or after a backslash,
+    when xargs stands in it before the program (or there is no program) and the piece ends inside a quote or in a backslash: `xargs -I'v;' qargi lead 'v;'
+    export` is cut into `xargs -I'v` and `' qargi lead 'v` and so on, and `xargs -Iv\\; git v\\; origin HEAD` into `xargs -Iv\\` and `git v\\`, which puts the
+    replacement string and the program in different pieces, so the program is judged with no xargs in front and the replacement seen as v. The pieces up to
+    the one that closes the quote and ends in no backslash are joined: with a blank in place of a separator inside a quote, and with \\x01 and a blank in place
+    of an escaped one (the backslash and the separator), each a character the guard cannot match (XARGS_PLAIN): every reading of the command then carries
+    the replacement as unreadable, and xargs in front of its program. None when the piece is no such one. A command that runs past MAX_XARGS more pieces,
+    or whose joined text the guard cannot cut into words (a quote it cannot pair), is refused (XargsUnjoined)."""
+    if n + 1 >= len(ps) or not any(os.path.basename(t) == "xargs" for t in toks[:i]):
         return None
-    opts = toks[xs[-1] + 1:i]
-    rep = xargs_replacement(opts)
-    if rep is None and any(re.match(r"^-[^-]*[Ii]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
+    text = ps[n].text
+    quote, escaped = piece_end(text, "")
+    if not quote and not escaped:
+        return None
+    for count, p in enumerate(ps[n + 1:], 1):
+        tick()
+        if count > MAX_XARGS:
+            raise XargsUnjoined("more than %d pieces" % MAX_XARGS)
+        text = (text[:-1] + "\x01" if escaped else text) + " " + p.text
+        quote, escaped = piece_end(p.text, quote)
+        if not quote and not escaped:
+            break
+    try:
+        split_words(text)
+    except ValueError:
+        raise XargsUnjoined("quotes the guard cannot pair")
+    return text
+
+
+XARGS_PLAIN = re.compile(r"(?:[A-Za-z0-9_@%+.,:=^]|\{\})(?:[A-Za-z0-9_@%+.,:=^-]|\{\})*\Z")   # a replacement string the guard matches in a word exactly as xargs does
+# (a brace only as the pair {}: bash expands -I{a,b} and -I{1..2} into other words before xargs sees them, and a ~ that starts a word into the home directory)
+
+
+def xargs_replace_of(toks, i):
+    """The replacement string the xargs before the program at i set (xargs_replacements, every xargs in front of it), "" when the guard cannot read it: more
+    than one string set (-I{} -I@, or by two xargs), one set in an option cluster with I, J or i in it or by an abbreviation of --replace, an empty one, or
+    one with any character but the plain ones of XARGS_PLAIN, or with - first; None with no xargs or no replacement."""
+    reps, unread = xargs_replacements(toks, i)
+    if not reps:
+        return None
+    # Any other character may be read differently than xargs reads it: area and verb selection skips options (a leading -), cuts words at a closing
+    # parenthesis, takes out what reads as a redirection, and the plain split cuts a word at a quoted ; | & or newline; a quote, a blank, a $, a
+    # backslash or a glob character may stand for something else in the words xargs is given. Such a replacement could stand in any word.
+    if unread or len(set(reps)) > 1 or not reps[0] or not XARGS_PLAIN.match(reps[0]):
         return ""
-    return rep
+    return reps[0]
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None):
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
-    the program or the area word hides no verb); the command is refused when either reading is a refused one."""
-    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep)
+    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it."""
+    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep, braces)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
-        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep)
+        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep, braces)
     return coded(why, "member-lead-verb") if why else None
 
 
-def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None):
+def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None, braces=True):
     """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets. quoted_ops
     False says no operator of the segment is quoted or escaped (quoted_operator), so the options that open a verb to outside hosts or to the archive (--online,
     --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files. xargs_rep: the
@@ -7276,12 +8453,15 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
+    # xargs sees the uncut words. If shortening a word loses a match, we cannot safely locate the replacement.
+    if xargs_rep and any(raw != word and xargs_rep in raw and xargs_rep not in word for raw, word in zip(rest, cut)):
+        xargs_rep = ""
     words = [t for t in (without_redirections(cut) if strip else cut) if not t.startswith("-")]
     name, script = prog, exe or prog
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
         for k in scripts_of(prog, cut):                  # past the interpreter's options and their values (python3 -X dev, bash -o errexit); each word that may be it
             tick()
-            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep)
+            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep, braces)
             if why:
                 return why
         return None
@@ -7297,6 +8477,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if online:                                           # --online lets a verb reach outside hosts (research, a registry, an origin): the lead's, audited, in any verb
         return OwnReason("%s with %s reaches outside hosts (research, a registry or a pack's origin), which is the lead's to do; run the verb without it, which reads the "
                          "last result and fetches nothing, or report in your task output what you need looked up" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), online))
+    grant = next((t for t in argv if grant_word(t)), None) if not (name == "grant.py" and words[:1] == ["verify"]) else None   # the verifier of a grant reads the grant file it is given with --grant
+    if grant:                                            # --grant uses a grant in place of the owner's words: the lead's, whatever the verb
+        return OwnReason("%s with %s uses a grant in place of the owner's words, and a member holds no grant and is not available to one; report in your task output the "
+                         "operation that needs approval" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), grant))
     if name in ("research.py", "research_fetch.py"):     # the research verb and its fetcher: any use reaches outside hosts or writes the lead's research records
         return OwnReason("lib/%s is research (qargi discover research): it fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's "
                          "to run; report in your task output what you need researched" % name)
@@ -7327,6 +8511,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                              "is the lead's to run (refusal.py refuse, notice, check, page, sites and basis moved only print or read and are allowed, but a verb "
                              "written out); report in your task output the plan you need" % (" ".join(words[:2]) or "(no verb)"))
         return None
+    # These scripts take the area or verb as their first word. The plan scripts return before the common verb check below.
+    if via_xargs and name in ("packs.sh", "transfer.py", "tierplan.py", "memplan.py") and xargs_rep is not None:
+        if xargs_rep == "" or (words and xargs_rep in words[0]):
+            return OwnReason("%s through xargs could take its area or verb from the input, which could select a lead's verb; "
+                             "write the area and verb out on the line" % name)
     if name == "capability.py":
         words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):
@@ -7363,6 +8552,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["artifact"] + words
     if name == "generator.py":                           # qargi generator VERB runs lib/generator.py VERB: list, show and lint read
         words = ["generator"] + words
+    if name == "gate.py":                                # qargi gate VERB runs lib/gate.py VERB: check reads a ledger key; run, merge, gc-subjects and key are the lead's
+        words = ["gate"] + words
+    if name == "gate_merge.py":                          # the merge behind gate merge: any use of it is the verb
+        words = ["gate", "merge"]
     if name == "render_verbs.py":                        # qargi render VERB runs lib/render_verbs.py VERB: every verb is the lead's
         words = ["render"] + words
     if name == "render_adapter.py":                      # the broker command of the render gate: any use of it is the lead's
@@ -7387,6 +8580,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["ref"] + words
     if name == "release.sh":
         words = ["release"] + words
+    if name in ("grant.sh", "grant.py"):                 # qargi grant VERB runs lib/grant.sh VERB; lib/grant.py verify only reads the files it is given
+        words = ["grant"] + words
+    if name in ("grant_ledger.py", "grant_cond.py"):     # the use ledger and the conditions of a use: any use of them is a grant verb
+        words = ["grant", "ledger"]
     if name == "release_sign.py":                        # the record of a signature and the checks of release sign: any use of the script is the verb
         words = ["release", "sign"]
     if name == "packs_link.py":                          # plan and apply both: any use of the script is the verb (the shell makes its inputs)
@@ -7406,7 +8603,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "project.sh":
         words = ["project"] + words
     if name == "gated_answers.py":                       # store behind the dedicated provider and member-skills gates
-        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier and packs.member_skills for the verbs that have a plan token and is not available to an agent"
+        return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox and models.runtime_exec, for the verbs that have a plan token and is not available to an agent"
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None
@@ -7424,9 +8621,42 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             if words[:1] in (["apply"], ["plan-init"], ["plan-move"], ["plan"]) else None
     if name in ("memory.sh", "tierwrite.sh"):
         words = ["memory"] + words
+    if name == "lead.sh":                                # qargi lead VERB runs lib/lead.sh VERB
+        words = ["lead"] + words
+    if name == "lead_state.py":                          # lead state export|import and lead move-check run lib/lead_state.py VERB: any use but move-check is lead state
+        words = ["lead", "move-check"] if words[:1] == ["move-check"] and not via_xargs else ["lead", "state"] + words
     if name == "review.sh":                              # qargi review VERB runs lib/review.sh VERB: apply, save and widen are the lead's, check is open
         words = ["review"] + words
     area, verb = (words + ["", ""])[:2]
+    if via_xargs and name in ("qargi", "jsonplan.py") and (not area or xargs_rep == "" or (xargs_rep and xargs_rep in area)):
+        # through xargs with no area on the line (`echo lead state import x | xargs qargi`), or with a replacement string that may stand in it, the area
+        # and its verb come from the standard input, where any verb of the lead could be
+        return OwnReason("qargi through xargs with no area written out, or with a replacement string (-I, -J, -i, --replace) that may stand in it, takes its area "
+                         "and verb from the input, where any of the lead's verbs could be; write the area and the verb out on the line")
+    if area == "lead" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
+        return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string that may supply it, takes its "
+                         "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
+                         "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
+    # Only these literal top-level commands take operands here without dispatching a verb.
+    # Keep unknown areas and direct calls of the scripts behind qargi closed.
+    operand_only = name == "qargi" and area in ("doctor", "help", "status") and argv[:1] == [area]
+    if via_xargs and xargs_rep is not None and not operand_only:
+        candidate = verb
+        if name in ("qargi", "jsonplan.py") and "--project" in argv:
+            # The value of --project is an operand, even when the command takes no verb (doctor --project {}).
+            # Use the same reading of quoted redirects as the area and verb above.
+            args = without_redirections(argv) if strip else argv
+            positional = [w for i, w in enumerate(args) if not w.startswith("-") and (not i or args[i - 1] != "--project")]
+            candidate = (positional + ["", ""])[1]
+        if xargs_rep == "" or xargs_rep in candidate:
+            return OwnReason("qargi through xargs with a replacement string in the verb takes its verb from the input, which could select a lead's verb; "
+                             "write the area and the verb out on the line")
+    if area == "lead" and verb == "state":
+        # export writes the lead's state, its records and its handoff note into a bundle, which a member never holds; import takes a bundle into the lead's
+        # configuration, state and repository, from a plan, a token and the owner's words
+        return OwnReason("qargi lead state %s is the lead's (export writes the lead's state and its handoff note into a bundle, import takes a bundle into the lead's "
+                         "configuration, state and repository from a plan and the owner's words); qargi lead move-check only reads and is allowed; report in your task "
+                         "output what you need moved" % ((words + ["", "", ""])[2] or "(no verb)"))
     if area == "ref":
         return OwnReason("qargi ref %s writes the lead's ref journal, which local verify trusts (record --rewrite also moves a branch of the lead's repository), and is the lead's to run; "
                          "report in your task output a branch you think should be rewritten or noted" % (verb or "(no verb)"))
@@ -7466,6 +8696,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                          "report in your task output that the upstream line needs looking at"
                          % (verb or "(no verb)", "fetches into the lead's repository, which changes the remote-tracking refs that qargi local verify compares" if verb == "status"
                             else "fast-forwards the branch that carries the upstream line (and journals the move), from a plan and a token,"))
+    if braces and brace_words(words[:2]):
+        return ("qargi %s %s: an area or a verb that a brace expression builds stands for several words (it could be any of the lead's verbs) and is not available "
+                "to an agent; write the words out" % (area, verb))
     if (name == "qargi" and builds_word(area)) or (area in BUILT_VERB_AREAS and builds_word(verb)):
         return "qargi %s %s: a verb that a variable or a substitution builds (it could be any of the verbs that change a skill or the marshal) is not available to an agent" % (area, verb)
     if area == "research" or (area == "discover" and verb == "research"):
@@ -7487,6 +8720,18 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
         return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
                          "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
+    if area == "grant" and (via_xargs or verb not in GRANT_READ):
+        # key init makes a grantee key, draft and issue make a grant (issue also needs the owner's key), sub makes a child grant, revoke, review and uses write or read the
+        # lead's ledger, export and import move grants in and out of the lead's state; list and show only read (through xargs the verb comes from the input)
+        return OwnReason("qargi grant %s makes, changes, moves or reads the lead's grants, their use ledger or a grantee key (STATE/grants, credentials/grantee_*), and a member "
+                         "holds no grant (qargi grant list and show only read and are allowed, but not through xargs); report in your task output the operation that needs approval"
+                         % (verb or "(no verb)"))
+    if area == "gate" and (via_xargs or verb not in GATE_READ):
+        # check verifies a key and writes nothing; run signs with the lead's gate key and appends to the lead's ledger, merge moves a long-lived branch,
+        # gc-subjects deletes refs of the lead's repository and key reads the lead's key (through xargs the verb comes from the input)
+        return OwnReason("qargi gate %s is the lead's: run signs a check record with the lead's gate key and appends it to the lead's ledger, merge merges on a "
+                         "passing record, gc-subjects deletes subject refs and key reads the lead's key (qargi gate check only reads and is allowed, but not "
+                         "through xargs); report in your task output the checks you ran and the tree they passed on" % (verb or "(no verb)"))
     if area == "render":
         # every verb of the render gate is the lead's: it signs with the lead's gate key, writes the lead's intent journal and held receipts (STATE/render-gate),
         # runs the broker command of the project's answers and spends under the owner's envelope; a verb added later is too
@@ -7525,22 +8770,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # builds, is not read here and is refused
         if via_xargs or len(words) <= 3 or any(c in words[3] for c in UNREADABLE):
             return "qargi project set takes a path the guard cannot read here (it is missing, or comes from xargs, a variable, a substitution, a brace or a glob), and a models answer is not available to an agent"
-        path = words[3]
-        if path == "models" or path.startswith("models."):
-            return "qargi project set of %s changes which runtime the project uses or what counts as its barrier and is not available to an agent (qargi provider enable and qargi provider accept have a plan token)" % path
-        if path in EXECUTED_ANSWERS or path.startswith(tuple(a + "." for a in EXECUTED_ANSWERS)):
-            return "qargi project set of %s changes a command or an environment the lead later runs, the remote it fetches from or the site it builds (the release answers, test_command, gates, env, upstream, verify.environment, the site answers qargi release site builds from, the render answers: the owner key the render gate trusts and the broker command it runs) or the file that qargi backlog done rewrites (backlog.file) and is not available to an agent: propose the value in your report" % path
-        if path == "runs" or path.startswith("runs."):
-            return "qargi project set of %s declares which refs verify and clean accept as created by a runtime (runs.owned_refs), a way round the ref check of a run, and is not available to an agent: propose the pattern in your report" % path
-        if path == "packs" or path.startswith("packs."):
-            return "qargi project set of %s opts the project out of the packs render check (packs.none) and is not available to an agent: propose the value in your report" % path
-        if path in IDENTITY_ANSWERS or path.startswith(tuple(a + "." for a in IDENTITY_ANSWERS)):
-            return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights), and is not available to an agent: propose the value in your report" % path
-        if PROFILE_RUNTIME_PATH.fullmatch(path):
-            return "qargi project set of %s changes which runtime the members of a profile run on (profiles.<name>.runtime: another barrier, another sign-in, another executable) and is not available to an agent: propose the answer in your report" % path
-        if ROLE_TOOLS_PATH.fullmatch(path):
-            return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
+        why = member_kept_answer(words[3])
+        if why:
+            return why
     if area == "provider" and verb == "accept":
+        if any(t.split("=")[0] in ("--executable", "--clear") for t in cut):     # words has no option: they are read from the uncut line
+            return "qargi provider accept --executable|--clear pins the program a runtime's members are started with (models.runtime_exec) and is not available to an agent"
         return "qargi provider accept records that you accept a provider with no read-only barrier and is not available to an agent"
     if area == "provider" and verb == "check":
         return "qargi provider check records what it verified of a library pack (and may run the pack's code) and is not available to an agent"
@@ -7566,7 +8801,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if area == "release" and any(w == "site" for w in words[1:4]):
         return "qargi release site commits the built documentation site on the lead's site branch and is not available to an agent; report that the site of the release needs building"
     if area == "release" and any(w == "sign" for w in words[1:4]):
-        return "qargi release sign signs the release files with the lead's key, whose passphrase only the person types, and is not available to an agent; report that the tag needs signing"
+        return ("qargi release sign signs the release files with the lead's key, whose passphrase only the person types, and is not available to an agent; "
+                "--request (which writes the request for the owner's signing machine) and --signature (which takes the owner's signature in) are refused with it; report that the release files need signing")
+    if area == "release" and any(w == "sign-tag" for w in words[1:4]):
+        return ("qargi release sign-tag signs the release tag with the owner's own key, on the owner's terminal, and is not available to an agent; "
+                "--request (which writes the request for the owner's signing machine) and --signature (which takes the owner's signature in) are refused with it; "
+                "report that the tag of the prepared release needs signing")
     if area == "release" and any(w == "assets" for w in words[1:4]):
         return "qargi release assets runs the project's release.assets_command, which is project code, with the lead's rights, and is not available to an agent; report that the release files need building"
     if area == "release" and any(w == "fix" for w in words[1:4]):
@@ -7960,6 +9200,8 @@ def tar_targets(rest):
 #   tool_names     kind -> tool names. shell: runs a command; write: changes the file it names; read: reads the file it names; search:
 #                  reads like read and also reaches the directory it names. A call that names no tool is a shell command; a tool in
 #                  no list is not judged, unless its name has the form of the runtime's MCP tool names (mcp_refusal below)
+#   glob_pointers  optional: tool name -> the pointers to a glob pattern the tool expands below its path (a read or search tool): the directory the
+#                  pattern starts in (pattern_dir) is joined to the path, and an absolute pattern is its own path
 #   deny           how a refusal is given back: {"exit": N, "stream": "stderr"|"stdout"} prints the reason there, or {"exit": 0,
 #                  "stdout": {...}} prints that JSON with "{reason}" replaced in every string; allow: {"exit": N}, the answer to a call that passes
 # The data must be complete: tool_names.shell is listed, and every kind that lists a tool has a pointer for its path (hook_problem).
@@ -7967,14 +9209,6 @@ def tar_targets(rest):
 
 Call = collections.namedtuple("Call", "kind name command path cwd")    # kind: shell, write, read, search or None; name: the runtime's name of the tool
 KINDS = ("shell", "write", "read", "search")
-
-CLAUDE_HOOK = {
-    "input": "json-stdin", "tool_pointer": "/tool_name", "command_pointer": "/tool_input/command", "cwd_pointer": "/cwd",
-    "path_pointers": {"write": ["/tool_input/file_path", "/tool_input/notebook_path"],
-                      "read": ["/tool_input/file_path", "/tool_input/notebook_path", "/tool_input/path"]},
-    "tool_names": {"shell": ["Bash", "Monitor"], "write": ["Edit", "Write", "NotebookEdit"], "read": ["Read"], "search": ["Grep"]},   # Monitor starts a shell command in the background: its `command` is judged as Bash's is
-    "deny": {"exit": 2, "stream": "stderr"}, "allow": {"exit": 0},
-}
 
 
 def pointer(doc, ptr):
@@ -8018,8 +9252,48 @@ def parse_call(hook, data):
     command = pointer(data, hook["command_pointer"]) or ""        # read for every call: a tool_input that cannot be read is an error
     kind = kind_of(hook, name)
     path = next((v for v in (pointer(data, p) for p in path_pointers(hook, kind)) if v), "")
+    for gp in (hook.get("glob_pointers") or {}).get(name) or () if kind in ("read", "search") else ():
+        pattern = pointer(data, gp)
+        if pattern:
+            if not isinstance(pattern, str) or not isinstance(path, str):
+                raise TypeError("%s: a glob pattern is a string" % gp)
+            path = pattern_reach(path, pattern)
+            if path:
+                # A read tool with a glob can walk a tree too. Keep refusing
+                # a read that provides no starting path under the sandbox.
+                kind = "search"
+            break
     cwd = (pointer(data, hook["cwd_pointer"]) if hook.get("cwd_pointer") else None) or os.getcwd()
     return Call(kind, name, command if kind == "shell" else "", path, cwd)
+
+
+GLOB_CHARS = re.compile(r"[*?\[\]{}()!+@]")                  # a character that may start a pattern in a glob (an extglob and a brace too)
+
+
+class GlobTraversal(ValueError):
+    """A glob can leave the tree rooted at its literal prefix."""
+
+
+def pattern_dir(pattern):
+    """The directory a glob pattern starts in: its literal part up to the last / before the first character that may be a pattern ("" for one that starts
+    with a pattern, / for one at the root); a pattern with no such character is the path it names."""
+    m = GLOB_CHARS.search(pattern)
+    if not m:
+        return pattern
+    # A literal parent step is resolved with the starting path. After a
+    # wildcard its reach depends on the matches (and links) the tool follows.
+    if ".." in pattern[m.start():].split("/"):
+        raise GlobTraversal
+    literal = pattern[:m.start()]
+    if "/" not in literal:
+        return ""
+    return literal[:literal.rindex("/")] or "/"
+
+
+def pattern_reach(base, pattern):
+    """The path a glob tool reaches with the pattern below base (an absolute pattern reaches its own root)."""
+    root = pattern_dir(pattern)
+    return os.path.join(base, root) if base else root
 
 
 def fill(node, reason):
@@ -8035,6 +9309,9 @@ def fill(node, reason):
 
 def refuse(hook, reason):
     """Give back a refusal in the hook's way; the exit status to end with."""
+    if hook is None:  # No validated protocol to answer in.
+        print(reason, file=sys.stderr)
+        return 2
     deny = hook["deny"]
     if "stdout" in deny:
         print(json.dumps(fill(deny["stdout"], reason)))
@@ -8043,7 +9320,7 @@ def refuse(hook, reason):
     return deny["exit"]
 
 
-HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "deny", "allow")
+HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "deny", "allow")
 
 
 class HookError(Exception):
@@ -8095,6 +9372,12 @@ def hook_problem(h):
     for kind in ("write", "read", "search"):
         if names.get(kind) and not path_pointers(h, kind):
             return "barrier.hook.path_pointers must give at least one pointer for %s (tool_names lists %s)" % (kind, ", ".join(names[kind]))
+    gp = h.get("glob_pointers", {})
+    readers = set(names.get("read") or ()) | set(names.get("search") or ())
+    if not (isinstance(gp, dict) and all(isinstance(v, list) and v and all(_is_pointer(p) for p in v) for v in gp.values())):
+        return "barrier.hook.glob_pointers must be a map of tool names to lists of JSON pointers"
+    for n in sorted(set(gp) - readers):
+        return "barrier.hook.glob_pointers names %s, which tool_names does not list as a read or search tool" % n
     deny = h.get("deny")
     if not (isinstance(deny, dict) and _is_exit(deny.get("exit")) and (("stdout" in deny) != ("stream" in deny))
             and set(deny) <= {"exit", "stream", "stdout"} and (deny.get("stream") in ("stderr", "stdout") if "stream" in deny else isinstance(deny["stdout"], dict))):
@@ -8122,8 +9405,8 @@ def _has_reason(node):
     return False
 
 
-def hook_of(name):
-    """The hook protocol data of the local definition of a provider. HookError when there is none or it is not usable."""
+def provider_hook(name):
+    """Return the validated hook and its definition so even MCP errors can use the hook's denial."""
     provider = _provider()
     try:
         d = provider.definition(name, "local")
@@ -8136,7 +9419,19 @@ def hook_of(name):
     why = hook_problem(barrier.get("hook"))
     if why:
         raise HookError("the hook protocol of provider %s cannot be used: %s" % (name, why))
-    return barrier["hook"]
+    return barrier["hook"], d
+
+
+def provider_mcp(hook, doc):
+    mcp = doc.get("resources", {}).get("mcp")
+    return checked_mcp(hook, mcp) if mcp is not None else None
+
+
+def hook_of(name):
+    """The usable hook protocol of a local provider, for member rendering."""
+    hook, doc = provider_hook(name)
+    provider_mcp(hook, doc)
+    return hook
 
 
 # --- MCP TOOLS: a member calls only the tools its role's tool packs give it
@@ -8151,11 +9446,48 @@ def hook_of(name):
 # The role is the one of the run: the run the member mark names (QARGI_MEMBER_RUN) or the nearest run directory above the call's directory, and of
 # that run the project and the role the lead's registry records (never a file of the run directory). An MCP call names no path, so a member a session
 # starts in a directory outside the run has no run to be found by: its hook command then says whose member it is, `--project P --roles a,b` (written
-# when the member is added or refreshed and its roles have tool packs; the member's file is protected), and the call must be allowed for every one of
+# in every member's file when the member is added or refreshed; the member's file is protected), and the call must be allowed for every one of
 # those roles, each held to its class, since the guard cannot tell which of them the task is. With neither a run nor a hook command that names the
 # member the call is refused. Nothing of this reads a shell command.
 
-DEFAULT_MCP = {"permission_rule": "mcp__{server}__{tool}", "name_key": "nonword-underscore"}  # what resources.mcp of the definition whose hook data is the default above says of the names: used when the hook command names no provider (a test holds the two together)
+def checked_mcp(hook, mcp):
+    """Validate the names the hook must leave to pack authorization."""
+    import packs_mcp
+    # An unusable form would leave MCP calls unclaimed. A tool classified
+    # by the hook would bypass pack authorization even with a valid form.
+    form = packs_mcp.form_of(mcp)
+    if form is None or re.search(r"[{}]", packs_mcp.PLACEHOLDER.sub("", form["rule"])):
+        raise HookError("invalid MCP naming rule")
+    packs_mcp.part(form["name_key"], "probe")
+    if any(packs_mcp.is_claimed(form, name) for names in hook["tool_names"].values() for name in names):
+        raise HookError("hook and MCP tool names overlap")
+    return mcp
+
+
+def shipped_defaults():
+    """The unqualified hook, its acceptance key and its MCP names come from the same shipped definition."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import member_policy
+    doc = member_policy.shipped().default
+    hook = doc["barrier"]["hook"]
+    why = hook_problem(hook)
+    if why:
+        raise HookError(why)
+    try:
+        mcp = doc["resources"]["mcp"]
+        names = checked_mcp(hook, {k: mcp[k] for k in ("permission_rule", "name_key")})
+    except Exception:
+        # The shipped default requires MCP names. Keep only the protocol to refuse every call.
+        return None, hook, None
+    return doc["provider"], hook, names
+
+
+try:
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = shipped_defaults()
+except Exception:
+    # The dispatcher imports this module. Refuse at the common entry point.
+    DEFAULT_RUNTIME, DEFAULT_HOOK, DEFAULT_MCP = None, None, None
+
 _MCP = [DEFAULT_MCP]                                         # the MCP names of the runtime whose hook this is (main sets it for --provider NAME; None: the runtime has none, and no call is an MCP call)
 MEMBER = {"project": "", "roles": ()}                         # whose member the hook command says this is (--project P --roles a,b)
 MEMBER_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}\Z")                 # a project name (valid_project of lib/lib.sh)
@@ -8185,35 +9517,13 @@ def read_member(argv):
     return got["--project"], roles
 
 
-def mcp_of(name):
-    """What the local definition of a provider says of its MCP tool names (its resources.mcp), or None when it says nothing."""
-    provider = _provider()
-    try:
-        d = provider.definition(name, "local")
-    except provider.ProviderError as e:
-        raise HookError(str(e))
-    res = d.get("resources") if isinstance(d.get("resources"), dict) else {}
-    return res["mcp"] if isinstance(res.get("mcp"), dict) else None
-
-
 def registered_run(run):
     """The line of the lead's registry for the run directory (the last one that names it), or None: what the lead recorded when it prepared the run, the
     project and the role among it. The run's own files are not read for them: a member can write in the run directory."""
     real, found = os.path.realpath(run), None
-    for st in sorted(state_dirs()):
-        try:
-            with open(os.path.join(st, REGISTRY), encoding="utf-8", errors="replace") as f:
-                for n, line in enumerate(f):
-                    if not n % 256:
-                        tick()
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(e, dict) and isinstance(e.get("run"), str) and os.path.realpath(e["run"]) == real:
-                        found = e
-        except OSError:
-            pass
+    for path, row in registry_rows():
+        if path == real:
+            found = row
     return found
 
 
@@ -8253,8 +9563,8 @@ def mcp_refusal(call):
         cases = [(r, CLASS == "read-only" or read_only_role(r)) for r in MEMBER["roles"]]
     else:
         return McpReason("no run directory is found from the directory of this call and the hook command does not say whose member this is, so the guard cannot tell "
-                         "which tool packs apply to the call of %s; a member whose roles have tool packs is rendered with its project and roles in the hook command "
-                         "(the lead refreshes it)" % M.shown(call.name))
+                         "which tool packs apply to the call of %s; every member is rendered with its project and roles in the hook command "
+                         "(the lead refreshes an older one)" % M.shown(call.name))
     for role, read_only in cases:
         why = M.refusal(P.conf(), project, role, read_only, call.name, form)
         if why:
@@ -8262,6 +9572,289 @@ def mcp_refusal(call):
                                                "the task is, and the call must be allowed for each of %s)" % ", ".join(r for r, _ in cases))
             return McpReason(why + more)
     return None
+
+
+# --- MEMBER SANDBOX: a shell call runs inside `qargi __box RUN` (lib/member_box.py), which starts it in the member's view (lib/member_sandbox.py)
+#
+# The requirement is read from the answers of the project at every call (the member file holds no copy that could go stale): required unless the owner's
+# record models.accept_no_sandbox.local.RUNTIME (lib/gated_answers.py sandbox_acceptances: exactly {by, at, reason}) is there for the runtime of this hook,
+# and then only for a member of the write class. The envelope is one anchored pattern, no parser: the shell runs the program at TOOL/bin/qargi with its
+# standard input from the quoted heredoc, so nothing of the body is expanded or run outside the box, and the body ends at the one line that equals the tag.
+
+_RUNTIME = [DEFAULT_RUNTIME]                                  # the runtime of this hook (main sets it for --provider NAME): the key of the owner's acceptance
+BOX_TAG = r"QARGI_BOX[A-Za-z0-9_]{0,32}"
+BOX_RUN = r"(/[A-Za-z0-9._/-]+)"
+PLAIN_PATH = re.compile(BOX_RUN + r"\Z")                    # a path the shell reads as one word, unquoted
+Need = collections.namedtuple("Need", "required project run row")   # run: the run the call is made in (the member mark or the cwd), row: its registry line
+
+
+class SandboxUnread(Exception):
+    """The guard cannot read whether the member sandbox holds the call: the message says why."""
+
+
+def box_tool():
+    """Keep __box on the checkout that selected the run registry."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths as P
+    # Without overrides a different recorded installation would read live
+    # state, while this checkout prepared the run in its own .qargi.
+    if not P.explicit():
+        return P.tool_root()
+    return P.installed_tool_root() or P.tool_root()
+
+
+def box_line(tool, run):
+    return "%s/bin/qargi __box %s <<'QARGI_BOX'" % (tool, run or "RUN")
+
+
+def box_pattern(tool):
+    return re.compile(r"\A" + re.escape(tool) + r"/bin/qargi __box " + BOX_RUN + r" <<'(" + BOX_TAG + r")'\n(?P<body>.*)\n\2\n?\Z", re.DOTALL)
+
+
+def sandbox_acceptance(project):
+    """The owner's acceptance of running members of the project unboxed on this runtime ({by, at, reason}), or None. SandboxUnread when the answers cannot be read."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths as P
+    import gated_answers as GA
+    try:
+        with open(os.path.join(P.conf(), "projects", project + ".json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict):
+            raise ValueError("not a JSON object")
+        return GA.sandbox_acceptances(doc).get(_RUNTIME[0])
+    except (OSError, ValueError, RecursionError, GA.Refused) as e:
+        raise SandboxUnread("the answers of project %s cannot be read (%s), so the guard cannot tell whether the member sandbox holds this call; refusing it"
+                            % (project, " ".join(str(e).split())[:200] or type(e).__name__))
+
+
+def member_run(call):
+    """The run the call is made in: the one the member mark names, else the nearest run directory above the call's directory, or None."""
+    mark = os.environ.get(MEMBER_MARK)
+    if mark and is_run(os.path.realpath(mark)):
+        return os.path.realpath(mark)
+    return run_dir(call.cwd) if call.cwd else None
+
+
+HOOK_WITHOUT_PROJECT = ("qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (%s is set), so "
+                        "the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed "
+                        "(qargi agent refresh NAME --project P), which writes its project and roles into the hook command." % MEMBER_MARK)
+
+
+def sandbox_need(call):
+    """Whether the member sandbox holds the call, and the project it is read from (Need). The project is the hook command's (then a call that finds no
+    run has none to fall back on: enveloped and file_refusal refuse it), else the one the lead's registry records for the run the call is made in. With
+    neither the call is judged as before (required False, project ""): only an older member file names no project, and main() refuses every call of
+    one made in a member's run (HOOK_WITHOUT_PROJECT)."""
+    run = member_run(call)
+    row = (registered_run(run) or {}) if run else {}
+    project = MEMBER["project"]
+    if not project:
+        p = row.get("project")
+        project = p if isinstance(p, str) and MEMBER_PROJECT.match(p) else ""
+    if not project:
+        return Need(False, "", run, row)
+    accepted = sandbox_acceptance(project)
+    if CLASS == "read-only":
+        write = False
+    elif row and row.get("project") == project:
+        write = row.get("class") == "write"
+    else:
+        write = bool(MEMBER["roles"]) and not any(read_only_role(r) for r in MEMBER["roles"])
+    return Need(not (accepted and write), project, run, row)
+
+
+def box_registry_row(run):
+    """The lead's registry line for RUN as `qargi __box RUN` reads it (lib/member_box.py): the last line of $QARGI_STATE/local-runs.jsonl whose run is the
+    same directory, and only when it names the run as written. None otherwise (also for a registry that is a link or cannot be read)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths as P
+    reg, real, found = os.path.join(P.state(), REGISTRY), os.path.realpath(run), None
+    if os.path.islink(reg) or not os.path.isfile(reg):
+        return None
+    try:
+        with open(reg, encoding="utf-8", errors="replace") as f:
+            for n, line in enumerate(f):
+                if not n % 256:
+                    tick()
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and isinstance(e.get("run"), str) and os.path.realpath(e["run"]) == real:
+                    found = e
+    except OSError:
+        return None
+    return found if found and found.get("run") == run else None
+
+
+def wrong_runtime(row):
+    """A missing command request alone cannot identify an in-session run."""
+    runtime = _RUNTIME[0]
+    return (not runtime or "command_request" in row or row.get("in_session_runtime") != runtime
+            or row.get("runtime", runtime) != runtime)
+
+
+def box_run_refusal(run, row, need):
+    """The reason the member may not work in the run (its registry line row), or None: the run must be open, of the project the sandbox is read from, of one
+    of the member's roles, not of the write class for a read-only member, and the run the call is made in when there is one."""
+    if not row:
+        return "the lead's registry names no run %s (write the run directory as your task block gives it)" % run
+    if row.get("closed") or row.get("cleaned"):
+        return "the run %s is closed or cleaned" % run
+    if wrong_runtime(row):
+        return "the run %s is not for this in-session runtime" % run
+    project = row.get("project")
+    if not (isinstance(project, str) and MEMBER_PROJECT.match(project)):
+        return "the lead's registry names no project for the run %s" % run
+    if need.project and project != need.project:
+        return "the run %s is a run of project %s, not of %s" % (run, project, need.project)
+    cls = row.get("class")
+    if cls not in ("write", "read-only"):
+        return "the lead's registry has no valid class for the run %s" % run
+    if MEMBER["roles"] and row.get("ability") not in MEMBER["roles"]:
+        return "the run %s is a run of the role %s, which is not one of this member's roles (%s)" % (run, row.get("ability"), ", ".join(MEMBER["roles"]))
+    if CLASS == "read-only" and cls != "read-only":
+        return "the run %s is of the write class and this member is of the read-only class" % run
+    if need.run and os.path.realpath(run) != need.run:
+        return "the run %s is not the run this call is made in (%s)" % (run, need.run)
+    return None
+
+
+def box_refusal(need, tool, why, code="member-box-envelope"):
+    """The refusal of a shell call under the sandbox, of the family code (member-box-envelope, or member-box-run for a run the member may not work in):
+    why, and the exact envelope to use instead."""
+    held = ("the member sandbox holds the members of project %s" % need.project) if need.project else "this is an envelope of the member sandbox"
+    return with_code(code, "qargi guard: %s, and %s, so a shell command runs only inside its envelope: the line %s, the command on the lines after it, and a last "
+                           "line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)." % (why, held, box_line(tool, need.run if need.run else None)))
+
+
+def enveloped(call, need):
+    """(refusal, body call): the refusal of a shell call under the sandbox, or the call the envelope's body stands for (judged as the command, in the clone);
+    (None, None) when the command is no envelope and the sandbox does not hold it."""
+    command = call.command or ""
+    if "\0" in command or len(command) > MAX_COMMAND:
+        return raw_refusal(command), None
+    tool = box_tool()
+    if not PLAIN_PATH.match(tool):
+        return ("qargi guard: the tool root %s cannot be written as one word in a command, so no envelope of the member sandbox can name it; refusing the call "
+                "until qargi is installed in a plain directory." % json.dumps(tool)), None
+    m = box_pattern(tool).match(command)
+    if not m:
+        if not need.required:
+            return None, None
+        return box_refusal(need, tool, "this command is not the envelope"), None
+    run, tag, body = m.group(1), m.group(2), m.group("body")
+    if tag in body.split("\n"):
+        return box_refusal(need, tool, "a line of the envelope's body is its closing line %s, which would end the body early and run the rest outside the box" % tag), None
+    why = box_run_refusal(run, box_registry_row(run), need)
+    if why:
+        return box_refusal(need, tool, why, "member-box-run"), None
+    return None, Call(call.kind, call.name, body, "", os.path.join(run, "clone"))
+
+
+def file_registry():
+    """Read all candidate registries before considering a writer exception."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import paths_doc
+    _, latest = paths_doc.sandbox_registries(sorted(state_dirs()), tick=tick)
+    return {path: row for path, (row, _) in latest.items()}
+
+
+def file_refusal(call, need):
+    """The refusal of a file tool's call under the sandbox, or None: the path, resolved as the rules resolve it, must be one the box of the member's run shows
+    (written: one it binds writable). The run is the one the call is made in, else the run the path lies in or whose TMP it is."""
+    if call.path:
+        full = resolve(call.cwd, call.path)
+    elif call.kind == "search":
+        full = os.path.realpath(call.cwd)
+    elif not need.required:
+        return None
+    else:
+        return with_code("member-box-path", "qargi guard: the call of %s names no path, and the member sandbox holds the members of project %s, so it is not available "
+                                            "to an agent." % (call.name, need.project))
+    write = call.kind == "write"
+    enclosing = run_dir(full if os.path.isdir(full) else os.path.dirname(full))
+    run = need.run or enclosing
+    # Keep only matches of the latest row per resolved run. A later row
+    # can move or release a TMP, so it must also retire an earlier match.
+    search = call.kind == "search"
+    targets = {path: (None, False) for path in (run, enclosing) if path}
+    for path, row in registry_rows():
+        tick()
+        if path == run or path == enclosing:
+            targets[path] = (row, False)  # check these runs even if closed or cleaned
+            continue
+        if "cleaned" in row:
+            continue
+        tmp = registered_tmp(row)
+        contains = tmp is not None and inside(full, tmp)
+        touches_run = inside(full, path) or (search and inside(path, full))
+        # Even a missing command RUN, or one stripped of its markers,
+        # stays reserved. It can deny a path but cannot supply a box.
+        if contains or (search and tmp and inside(tmp, full)) or (touches_run and ("command_request" in row or run_like(path))):
+            targets[path] = (row, contains)
+    # An external TMP can survive RUN until cleanup. It can deny access
+    # even inside another run's view or for an accepted writer. Only a live
+    # run containing the target (never a search descendant) can supply a box.
+    for target, (row, contains) in targets.items():
+        tick()
+        if contains and not run and is_run(target):
+            run = target
+        if need.required and target == run:
+            continue  # box_run_refusal checks this run below
+        if (need.project or row) and wrong_runtime(row or {}):
+            return with_code("member-box-run", "qargi guard: the target run is not for this in-session runtime.")
+    if not need.required:
+        return None
+    held = "the member sandbox holds the members of project %s, so %s reaches only what the box of the member's run shows" % (need.project, call.name)
+    if not run:
+        return with_code("member-box-path", "qargi guard: %s lies in no run of the lead's registry and this call is made in none, and %s; name a path in the clone, "
+                                            "OUT or TMP of your run, or read it with a shell command in the envelope." % (call.path or full, held))
+    row = targets[run][0] or {}
+    why = box_run_refusal(run, row, need)
+    if why:
+        return with_code("member-box-run", "qargi guard: %s, and %s." % (why, held))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import member_sandbox
+    if not member_sandbox.visible(full, row, write=write, search=search, tick=tick):
+        return with_code("member-box-path", "qargi guard: the box of the run %s does not %s %s (resolved: %s), and %s; %s the clone, OUT or TMP of your run."
+                         % (run, "let a member write" if write else "show", call.path or full, full, held, "write in" if write else "read"))
+    return None
+
+
+def screen(call):
+    """judge() with the member sandbox in front: the refusal a call earns, or None."""
+    if call.kind not in KINDS:
+        return judge(call)
+    clear_caches()
+    try:
+        mark = os.environ.get(MEMBER_MARK)
+        if mark is not None and (not mark or not is_run(os.path.realpath(mark))):
+            return with_code("member-box-run", "qargi guard: the member mark does not name a run.")
+        if call.kind != "shell":
+            _DEADLINE[0] = _CLOCK[0]() + BUDGET
+            try:
+                _FILE_RUNS[0] = file_registry()
+            except (OSError, ValueError, RecursionError):
+                return with_code("member-box-run", "qargi guard: cannot validate the registry of local runs.")
+        need = sandbox_need(call)
+        if need.run and (need.project or need.row) and wrong_runtime(need.row):
+            return with_code("member-box-run", "qargi guard: the current run is not for this in-session runtime.")
+        if call.kind == "shell":
+            why, body = enveloped(call, need)
+        else:
+            if need.run and ("closed" in need.row or "cleaned" in need.row):
+                return with_code("member-box-run", "qargi guard: the current run is closed or cleaned.")
+            why, body = file_refusal(call, need), None
+            tick()
+        return why or judge(body or call)
+    except TooSlow:
+        return with_code("member-box-run", "qargi guard: checking the registry of local runs took longer than %d seconds." % BUDGET)
+    except SandboxUnread as e:
+        return "qargi guard: %s." % e
+    finally:
+        _FILE_RUNS[0] = _DEADLINE[0] = None
+        clear_caches()
 
 
 # --- the decisions
@@ -8278,18 +9871,30 @@ def clear_caches():
         f.cache_clear()
 
 
-def judge(call):
-    """The refusal (a sentence for the member, ending in what to do instead) a Call earns, or None. The neutral core."""
-    if call.kind == "shell" and "\0" in (call.command or ""):
+def raw_refusal(command):
+    """The refusal of a command the guard does not read at all (a NUL byte in it, or more than MAX_COMMAND characters), or None."""
+    if "\0" in command:
         return "qargi guard: a NUL byte in a command cuts it short for the shell and hides the rest from this check, so it is not available to an agent. Write the text without it."
-    if call.kind == "shell" and len(call.command or "") > MAX_COMMAND:
+    if len(command) > MAX_COMMAND:
         return ("qargi guard: a command of more than %d characters cannot be checked in the time the hook has, so it is not available to an agent. "
                 "Write the text to a file with the Write tool, or run it in parts." % MAX_COMMAND)
+    return None
+
+
+def judge(call):
+    """The refusal (a sentence for the member, ending in what to do instead) a Call earns, or None. The neutral core."""
+    why = raw_refusal(call.command or "") if call.kind == "shell" else None
+    if why:
+        return why
     clear_caches()
-    _DEADLINE[0] = _CLOCK[0]() + BUDGET
+    if _DEADLINE[0] is None:  # screened file calls already spent part of this budget
+        _DEADLINE[0] = _CLOCK[0]() + BUDGET
     try:
         _OUT[0] = out_dir(call)
-        return decide_call(call)
+        result = decide_call(call)
+        if call.kind != "shell":
+            tick()
+        return result
     except TooNested:
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
@@ -8312,6 +9917,9 @@ def judge(call):
     except TooManyItems as e:
         return ("qargi guard: %s hands its command more than %d values (or lines) to read one by one, which cannot be checked in the time the hook has, so it is "
                 "not available to an agent. Run it in parts." % (e, MAX_XARGS if str(e) == "xargs" else MAX_PARALLEL))
+    except XargsUnjoined as e:
+        return ("qargi guard: an xargs command that a quoted or escaped ; | & or newline cuts into pieces could not be read whole (%s), so it is not available "
+                "to an agent. Write the replacement string and the words around it without such separators." % e)
     except TooManyDirs:
         return ("qargi guard: this command changes directory in more than %d ways the guard cannot tell apart (a cd inside ( ), a substitution, a condition or a pipe may "
                 "or may not change where the next command runs), so it is not available to an agent. Write it in parts." % MAX_DIRS)
@@ -8350,7 +9958,15 @@ def decide_call(call):
         return framed(why, "qargi guard: %s." % why)
     if why:
         return framed(why, "qargi guard: %s. A review reads the work and writes its report to OUT." % why)
+    why = (shell_unread(call.command) or handed_unread(call.command)) if call.kind == "shell" else None
+    if why:
+        return UNREAD_MESSAGE % why
     return None
+
+
+UNREAD_MESSAGE = ("qargi guard: the guard cannot read this shell construct (%s), at the top of the line, in a substitution or in a command line handed to a "
+                  "shell, so the command is not available to an agent; write the command plainly: a script in a file written with your file tool and run as "
+                  "`bash FILE`, text in plain quotes.")
 
 
 def decide(hook):
@@ -8366,25 +9982,37 @@ def decide(hook):
         # the hook is only ever run on a tool call, and every protocol it supports sends JSON
         what = "is empty" if not text.strip() else "is not valid JSON (%s)" % str(e).splitlines()[0][:100]
         return refuse(hook, "qargi guard: the hook input %s, so the guard cannot read the call; refusing it." % what)
-    why = judge(parse_call(hook, data))
+    try:
+        call = parse_call(hook, data)
+    except GlobTraversal:
+        return refuse(hook, with_code("member-box-path", "qargi guard: a glob with a .. path component after a wildcard can leave the search directory."))
+    why = screen(call)
     return refuse(hook, why) if why else hook["allow"]["exit"]
 
 
 def main():
     global CLASS
-    hook = CLAUDE_HOOK
     _MCP[0] = DEFAULT_MCP
+    _RUNTIME[0] = DEFAULT_RUNTIME
     name = read_provider(sys.argv[1:])
-    if name is not None:                                  # the provider's protocol; one that cannot be read refuses (in the plain way: there is no other)
+    hook = DEFAULT_HOOK
+    if name is not None:
+        hook = None
         try:
             if not name:
                 raise HookError("--provider needs the name of a provider")
-            hook = hook_of(name)
-            _MCP[0] = mcp_of(name)
+            hook, doc = provider_hook(name)
+            if DEFAULT_MCP is not None:
+                _MCP[0] = provider_mcp(hook, doc)
+                _RUNTIME[0] = name
         except Exception as e:
-            print("qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed." % (name or "?", e),
-                  file=sys.stderr)
-            return 2
+            # With broken defaults, report the policy failure below. Only
+            # a validated explicit hook can supply its denial protocol.
+            if DEFAULT_MCP is not None:
+                return refuse(hook, "qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed."
+                              % (name or "?", e))
+    if DEFAULT_MCP is None:
+        return refuse(hook, "qargi guard: cannot read the shipped member policy, refusing every call.")
     cls = read_class(sys.argv[1:])
     if cls not in CLASSES:
         return refuse(hook, "qargi guard: unknown class %r in the hook command; refusing every call until the member is refreshed." % cls)
@@ -8394,6 +10022,8 @@ def main():
         return refuse(hook, "qargi guard: the hook command does not name the member's project and roles in a way the guard can read (--project P --roles a,b); "
                             "refusing every call until the member is refreshed.")
     MEMBER["project"], MEMBER["roles"] = who
+    if not who[0] and MEMBER_MARK in os.environ:
+        return refuse(hook, with_code("member-hook-stale", HOOK_WITHOUT_PROJECT))
     try:
         return decide(hook)
     except Unreadable as e:                               # a run file the guard decides on cannot be read: the message names it

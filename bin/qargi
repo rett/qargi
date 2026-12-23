@@ -12,15 +12,21 @@ lib=$root/lib
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 usage() { python3 -I -c "$PYMOD_SRC" "$lib" help show >&2; exit 2; }
 
-area=${1:-}; [ -n "$area" ] || usage; shift
-case $area in
-  help|-h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show "$@";;
-  __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
+# Internal member entry points run before public command handling or project setup.
+case ${1:-} in
   # The guard runs on every tool call of a member, so its start-up is the one that counts: guard.py is imported, not run as a script (python
   # compiles a script on every run, a cache only an imported module gets: 235 KB, about 60 ms). The cache is the __pycache__ next to the
   # source, which every install.sh (--user and --project) and qargi upgrade fill (compileall); where the tool is read-only and nothing filled it, python skips the
   # write and the guard compiles as before, only slower. sys.argv is what the script had: the lib directory taken off the front.
-  __guard) exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import guard; sys.exit(guard.main())' "$lib" "$@";;
+  __guard) shift; exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import guard; sys.exit(guard.main())' "$lib" "$@";;
+  # The escape corpus uses a fixed PATH, bypassing the test wrapper that adds -B.
+  __box) shift; exec python3 -I -B -c "$PYMOD_SRC" "$lib" member_box "$@";;
+esac
+
+area=${1:-}; [ -n "$area" ] || usage; shift
+case $area in
+  help|-h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show "$@";;
+  __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
   version|--version) printf '%s\nsource: %s\n' "$(cat "$root/VERSION")" "$root"; exit 0;;
 esac
 # The coordinator label (QARGI_ACTOR; qargi help coordinator): a session that carries one is narrowed to a coordinator's verbs, and a value that is not a label
@@ -65,6 +71,26 @@ case $area in
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show render ${_v:+"$_v"};; esac
     done
     exec python3 -B -I "$lib/render_verbs.py" "$@";;
+  gate) # The exact-tree gate (qargi gate run|check|merge|gc-subjects|key: lib/gate.py, check-record/1). It names its repository with --repo, has no --json and
+        # needs no project, so before the preamble and the JSON wrapper. exec, so no process stays between the caller and the gate: a signal or a kill reaches
+        # the gate itself, whose pending record and sandbox depend on that. Only a -h or --help before a -- (merge's merger command follows it) is the help.
+    _v=${1:-}; case $_v in -*) _v='';; esac
+    for _a in "$@"; do
+      case $_a in --) break;; -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show gate ${_v:+"$_v"};; esac
+    done
+    exec python3 -I -c "$PYMOD_SRC" "$lib" gate "$@";;
+  secret-scan) # The secret scan (qargi secret-scan: lib/secret_scan.py, over gitleaks): it names its project itself (--project, else the repository's directory)
+               # and prints its own --json document, so before the preamble and the JSON wrapper too.
+    for _a in "$@"; do
+      case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show secret-scan;; esac
+    done
+    exec python3 -I -c "$PYMOD_SRC" "$lib" secret_scan "$@";;
+  owner) # The owner's signers file (qargi owner signers status: lib/owner_sig.py): read only, no project or state setup, and its own --json, so before the JSON wrapper too.
+    _v=${1:-}; case $_v in -*) _v='';; esac
+    for _a in "$@"; do
+      case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show owner ${_v:+"$_v"};; esac
+    done
+    exec python3 -I "$lib/owner_sig.py" "$@";;
   history) # The history of the whole-suite runs and the review reports (qargi history): it names the project itself and prints its own --json documents, so before the JSON wrapper too.
     for _a in "$@"; do
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show history;; esac
@@ -141,6 +167,7 @@ case $area in
   provider) exec python3 -I -c "$PYMOD_SRC" "$lib" provider "$@";;
   env) exec python3 -I "$lib/env.py" "$@";;
   doctor) exec python3 -I "$lib/doctor.py" "$@";;
+  paths) exec python3 -I "$lib/paths_doc.py" "$@";;
   upgrade) exec "$lib/upgrade.sh" "$@";;
   watch) exec "$lib/watch.sh" "$@";;
   collect) exec "$lib/collect.sh" "$@";;

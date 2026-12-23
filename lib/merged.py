@@ -5,7 +5,9 @@
   merged.py --batch --state DIR     standard input: four NUL-ended words for each run (repo, tip, branch, answers JSON; the last two may be empty); standard output: the exit
                                     status of each on a line. The same answers for many runs in one process (qargi local list asks once for all of its rows)
 
-TIP is the commit a run's applied file records (qargi review apply: the second word), which a member can write; NAME is the first word of that file, the
+  merged.py --batch-runs --state DIR   NUL-ended pairs of registry JSON and compatibility marker path. Private tips have no branch override.
+
+For marker-only legacy runs, TIP is the commit a run's applied file records (qargi review apply: the second word), which a member can write; NAME is the first word of that file, the
 branch review apply made. When the lead's ref journal ($STATE/ref-journal.jsonl) has a review:apply line for that branch in this repository, its tip is
 the one tested and the file's is ignored (the journal is the lead's, the file the member's). The tip counts as merged when it (or the commit the lead
 rewrote it to) is on a local branch other than agent/*, other than a worktree-bridge-* branch and other than a ref the run's answers declare the runtime's
@@ -54,12 +56,25 @@ def journal_records(state):
               file=sys.stderr)
 
 
-def rewrites(state, repo, recs=None):
+def git_common(repo):
+    """The ref journal's repo key, as git_common in lib/lib.sh resolves it for all worktrees."""
+    if not repo:
+        return None
+    try:
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        if r.returncode or not os.path.isabs(r.stdout):
+            return None
+        return os.path.realpath(os.fsdecode(r.stdout).removesuffix("\n"), strict=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def rewrites(state, common, recs=None):
     """{old: new} of the rewrites the lead recorded for this repository (the last line wins). RECS: the records of the journal, when the caller read it already."""
     out = {}
-    rp = os.path.realpath(repo)
     for r in (journal_records(state) if recs is None else recs):
-        if (isinstance(r, dict) and r.get("verb") == "ref:rewrite" and r.get("repo") == rp
+        if (isinstance(r, dict) and r.get("verb") == "ref:rewrite" and r.get("repo") == common
                 and valid_tip(r.get("old")) and valid_tip(r.get("new"))):
             out[r["old"]] = r["new"]
     return out
@@ -89,14 +104,13 @@ def excluder(answers):
     return skip
 
 
-def journal_tip(state, repo, branch, recs=None):
+def journal_tip(state, common, branch, recs=None):
     """The tip the lead's ref journal records for the last review:apply of BRANCH in this repository, or ''. RECS: the records of the journal, when the caller read it already."""
     best = ""
     if not branch:
         return best
-    rp = os.path.realpath(repo)
     for r in (journal_records(state) if recs is None else recs):
-        if (isinstance(r, dict) and r.get("verb") == "review:apply" and r.get("repo") == rp and r.get("ref") == "refs/heads/" + branch
+        if (isinstance(r, dict) and r.get("verb") == "review:apply" and r.get("repo") == common and r.get("ref") == "refs/heads/" + branch
                 and "remote" not in r and valid_tip(r.get("new"))):
             best = r["new"]
     return best
@@ -114,14 +128,21 @@ def on_branch(repo, tip, skip=None):
     return r.returncode == 0 and any(x and not skip(x) for x in r.stdout.split())
 
 
-def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None):
+def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None, repo_keys=None):
     """0 merged, 1 not merged, 2 there is no tip that is a full hex object name. The journaled tip of BRANCH's review:apply, when there is one, replaces TIP.
-    RECS (the journal's records) and SKIP (the excluder of the answers) are what merged_batch has read once for many calls; a single call leaves them out."""
-    jt = journal_tip(state, repo, branch, recs) if state else ""
+    merged_batch shares the journal records, the excluder for each set of answers and the repository keys across calls."""
+    if repo_keys is None:
+        repo_keys = {}
+    if state and repo not in repo_keys:
+        repo_keys[repo] = git_common(repo)
+    common = repo_keys.get(repo)
+    if state and not common:  # Without the key we cannot tell whether the lead's tip overrides the member's.
+        return 1 if valid_tip(tip) else 2
+    jt = journal_tip(state, common, branch, recs) if state else ""
     tip = jt or tip
     if not valid_tip(tip):
         return 2
-    rw, n = rewrites(state, repo, recs) if state else {}, 0
+    rw, n = rewrites(state, common, recs) if state else {}, 0
     skip = skip or excluder(answers)
     while True:
         if on_branch(repo, tip, skip):
@@ -133,15 +154,15 @@ def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None
 
 def merged_batch(state, items):
     """The exit statuses of merged_tip for many runs at once, in the order of ITEMS (each a dict with repo, tip, branch and answers; branch and answers may be null): the journal
-    is read once, and so is the excluder of each distinct set of answers, where a call of merged_tip each reads them again. The same answers, the same git questions, one process."""
+    is read once, the excluder built once per set of answers and the journal key resolved once per repository, even when Git cannot answer."""
     recs = list(journal_records(state)) if state else []
-    skips, out = {}, []
+    skips, repo_keys, out = {}, {}, []
     for it in items:
         ans = it.get("answers")
         key = json.dumps(ans, sort_keys=True) if ans is not None else ""
         if key not in skips:
             skips[key] = excluder(ans)
-        out.append(merged_tip(it["repo"], it["tip"], state, it.get("branch"), ans, recs, skips[key]))
+        out.append(merged_tip(it["repo"], it["tip"], state, it.get("branch"), ans, recs, skips[key], repo_keys))
     return out
 
 
@@ -169,8 +190,51 @@ def main_batch(state):
     return 0
 
 
+def list_batch(state):
+    """Use private authority even without RUN. Only a legacy marker can ask for a branch lookup."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import attempts as A
+    words = sys.stdin.buffer.read().split(b"\0")
+    items, indices, statuses = [], [], []
+    for raw, path in zip(words[::2], words[1::2]):
+        marker = path and os.path.isfile(path)
+        statuses.append("unknown" if not marker else "2")
+        try:
+            row = json.loads(raw)
+            _, applied = A.observe_apply(state, row, listing=True)
+            branch = None
+            if applied:
+                statuses[-1] = "2"
+                if applied["status"] != "done":
+                    continue
+                tip = applied["tip"]
+            elif not marker:
+                statuses[-1] = "none"
+                continue
+            elif "lifecycle" in row:
+                continue
+            else:
+                with open(path, errors="replace") as f:
+                    fields = f.readline(4097).split()
+                branch = fields[0] if fields else None
+                tip = fields[1] if len(fields) > 1 else ""
+            repo = row.get("repo")
+            if isinstance(repo, str) and repo and "\0" not in repo:
+                indices.append(len(statuses) - 1)
+                items.append(dict(repo=repo, tip=tip, branch=branch, answers=row.get("answers")))
+        except (A.Refuse, OSError, ValueError, RecursionError):
+            continue
+    for i, result in zip(indices, merged_batch(state, items)):
+        statuses[i] = str(result)
+    for status in statuses:
+        print(status)
+    return 0
+
+
 def main(argv):
     usage = "usage: merged.py REPO TIP --state DIR [--branch NAME] [--answers JSON]\n       merged.py --batch --state DIR   (NUL-ended words on standard input)"
+    if len(argv) == 3 and argv[0] == '--batch-runs' and argv[1] == "--state":
+        return list_batch(argv[2])
     if len(argv) == 3 and argv[0] == "--batch" and argv[1] == "--state":
         return main_batch(argv[2])
     if len(argv) < 4 or argv[2] != "--state":

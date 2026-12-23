@@ -4,7 +4,8 @@
 #
 #   review.sh check OUT [--allow-empty] [--lead]                     checks a member's output (RUN_DIR/out, or the run directory) with review_check.py; the
 #       registered run's class is validated before the lead's lease is renewed
-#   review.sh apply RUN_DIR [--branch BRANCH] [--project P]   agent/<slug> at the run's base with the patches applied
+#   review.sh apply RUN_DIR [--branch BRANCH] [--project P]   agent/<slug> at the run's base with the patches applied; only a run whose manifest, in the
+#       copy local verify saved, says status DONE (a BLOCKED run passes review check, as the record of a failed task, and is never applied)
 #   review.sh apply --from-saved ID [--branch BRANCH] [--project P]
 #       the same from the copy `local verify` saved of the run when it passed ($QARGI_STATE/runs/ID: its OUT, its snapshots, its record),
 #       for a run whose directory is gone (a reboot that emptied a tmpfs); the same checks: review check of the saved OUT, local verify
@@ -120,6 +121,21 @@ same_as_copy() {
   for p in "${sac[@]}"; do
     cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of $2 is not the copy made before verify: $VSTAY"
   done
+}
+# manifest_done OUT STAGE -> the manifest.json of OUT says status DONE (that string, exactly); else it refuses (apply-not-done, exit 1, nothing applied). STAGE
+# is before-verify or after-verify: where the refusal leaves the run (not verified by this apply, or verified as local verify left it). review check passes a
+# BLOCKED run, whose report is the honest record of a failed task, and a manifest whose status is no known one, but no review or judge overrides a failed check:
+# a series whose manifest does not say DONE is never applied. apply asks it of the run's OUT before local verify and of the lead-owned copy verify saved, whose
+# answer decides. The status is named as blocked (BLOCKED, in any case), other (any other text, "done" included) or none (no status, or no manifest to read).
+manifest_done() {
+  # shellcheck disable=SC2034  # QARGI_VERB is read by refuse (lib/lib.sh): the verb of the contract line
+  local st QARGI_VERB="review apply"
+  st=$(jq -r 'if type == "object" and (.status | type) == "string" and .status != "" then
+                (if .status == "DONE" then "is-done" elif (.status | ascii_upcase | gsub("^\\s+|\\s+$"; "")) == "BLOCKED" then "blocked" else "other" end)
+              else "none" end' "$1/manifest.json" 2>/dev/null) || st=none
+  [ "$st" != is-done ] || return 0
+  case $st in blocked|other) ;; *) st=none;; esac   # an empty file, or more than one document, says nothing
+  refuse apply-not-done verb="review apply" out="$1" status="$st" stage="$2"
 }
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
 scrub_first_lines() {
@@ -284,9 +300,8 @@ if [ "$verb" = check ]; then
   SRUN='' SOUT=''
   for a in "$@"; do
     case $a in -*) ;; *)
-      if o=$(readlink -f -- "$a" 2>/dev/null); then
-        if [ -d "$o/out" ] && [ ! -d "$o/patches" ] && [ ! -e "$o/manifest.json" ]; then SRUN=$o SOUT=$o/out; else SRUN=$(dirname "$o") SOUT=$o; fi
-      fi
+      SOUT=$(python3 -I "$QARGI_TOOL/lib/reports.py" output "$a") || exit 1
+      SRUN=$(dirname "$SOUT")
       break;;
     esac
   done
@@ -305,9 +320,9 @@ if [ "$verb" = check ]; then
     [ "$LC_SCHEMA" != true ] || lc product-matches "$CLASS_RUN" >/dev/null || exit 3
     marshal_touch_run "$CLASS_RUN"   # renew only after the lead's authoritative class validation
     # the runtime the run was prepared for, from the lead's registry line only (never from a file of the run directory, which a member can write): printed for a run of a
-    # project that had extra runtimes at prepare, and not for one prepared before. The model is the one asked for: no runtime reports which model answered, so the line says
+    # project that had extra runtimes at prepare (reg_extras), and for no other. The model is the one asked for: no runtime reports which model answered, so the line says
     # "requested at prepare", and "override verified" when the runtime's per-dispatch model override is (never "confirmed").
-    rt=$(reg_get "$CLASS_RUN" runtime)
+    rt=''; ! reg_extras "$CLASS_RUN" || rt=$(reg_get "$CLASS_RUN" runtime)
     if [ -n "$rt" ]; then
       md=$(reg_get "$CLASS_RUN" model); mc=''
       if [ -n "$md" ]; then
@@ -331,7 +346,7 @@ if [ "$verb" = check ]; then
       else hsha=$(awk -v b="refs/heads/$(reg_get "$CLASS_RUN" base)" '$1=="local" && $2==b {print $3}' "$CLASS_RUN/refs.before" 2>/dev/null | head -n 1); fi
       if [ -n "$hproj" ]; then
         python3 -I "$(dirname "$0")/history_write.py" review --project "$hproj" --run "${CLASS_RUN##*/}" --slug "$(reg_get "$CLASS_RUN" slug)" --facts "$HFACTS" \
-          --base="$(reg_get "$CLASS_RUN" base)" --base-sha="$hsha" --role="$(reg_get "$CLASS_RUN" ability)" --class="$RCLASS" --runtime="$(reg_get "$CLASS_RUN" runtime)" \
+          --base="$(reg_get "$CLASS_RUN" base)" --base-sha="$hsha" --role="$(reg_get "$CLASS_RUN" ability)" --class="$RCLASS" --profile="$(reg_get "$CLASS_RUN" profile)" --runtime="$(reg_get "$CLASS_RUN" runtime)" \
           --model="$(reg_get "$CLASS_RUN" model)" || true
       fi
     fi
@@ -375,30 +390,18 @@ if [ "$verb" = save ]; then
   [ -d "$SOUT" ] && [ ! -L "$SOUT" ] || die "$SOUT is a link or not a directory: a member put it there (look at the run); nothing was written"
   [ ! -t 0 ] || usage_die "give the member's final message on standard input: qargi review save $SRUN < message.md"
   MSG=$(mktemp "$SOUT/.report.XXXXXX") || die "could not write in $SOUT: nothing was written"
-  MAN=''
-  trap 'rm -f -- "${MSG:-}" "${MAN:-}"' EXIT
-  cat > "$MSG" || die "could not read the message from standard input: nothing was written"
+  trap 'rm -f -- "$MSG"' EXIT
+  head -c 1048577 > "$MSG" || fail "could not read the message from standard input: nothing was written"
   grep -q '[^[:space:]]' "$MSG" || die "the message on standard input is empty: nothing was written"
   [ -z "$(tail -c 1 "$MSG")" ] || echo >> "$MSG"
   if [ -z "$FORCE" ] && { [ -e "$SOUT/report.md" ] || [ -L "$SOUT/report.md" ]; }; then
     die "$SOUT/report.md exists already: nothing was written (--force replaces it)"
   fi
-  chmod 644 "$MSG"; mv -T -- "$MSG" "$SOUT/report.md" || die "could not write $SOUT/report.md"
-  echo "wrote $SOUT/report.md ($(wc -c < "$SOUT/report.md" | tr -d ' ') bytes)"
-  if [ -e "$SOUT/manifest.json" ] || [ -L "$SOUT/manifest.json" ]; then
-    echo "kept $SOUT/manifest.json (the member wrote one)"
-  else
-    sbase=$(reg_get "$RUN" base)
-    if reg_is "$RUN" 'has("lifecycle")'; then sha=$(lc_base_sha "$RUN") || exit 3
-    else sha=$(awk -v b="refs/heads/$sbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
-    MAN=$(mktemp "$SOUT/.manifest.XXXXXX") || die "could not write the manifest in $SOUT"
-    jq -n --arg b "$sbase" --arg s "$sha" --arg slug "$(reg_get "$RUN" slug)" --arg role "$(reg_get "$RUN" ability)" \
-      '{status:"DONE", blocked_reason:"", task:("read-only run " + $role + " " + $slug + ": the report is the final message, stored by the lead (qargi review save)"),
-        base:{branch:$b, sha:$s}, branch:"", scope:[], done:{command:"", exit_code:null, output_tail:""}, gates:[], commits:[], touched_paths:[],
-        artifacts:[{path:"report.md", kind:"report"}]}' > "$MAN" || die "could not make the manifest"
-    chmod 644 "$MAN"; mv -T -- "$MAN" "$SOUT/manifest.json" || die "could not write $SOUT/manifest.json"
-    echo "wrote $SOUT/manifest.json (status DONE, commits: [])"
-  fi
+  rbase=$(reg_get "$RUN" base)
+  if reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
+  else rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
+  python3 -I "$QARGI_TOOL/lib/reports.py" publish "$SOUT" "$MSG" "report.md" "$rbase" "$rsha" \
+    "$(reg_get "$RUN" ability)" "$(reg_get "$RUN" slug)" "the report is the final message, stored by the lead (qargi review save)" || exit 1
   echo "next: qargi review check $SOUT --lead"
   exit 0
 fi
@@ -489,14 +492,7 @@ if scope in ([], ["none"]):
     stop("the task block of the run records no SCOPE (review check then takes the member's own scope[]): there is nothing to widen", 4)
 for r in json.loads(recs or "[]"):
     scope += [p for p in (r.get("added") or []) if isinstance(p, str) and p not in scope]
-def in_scope(path, sc):                                                      # as review_check.py in_scope
-    import fnmatch
-    for s in sc:
-        s = s[2:] if s.startswith("./") else s
-        if any(c in s for c in "*?["):
-            if fnmatch.fnmatchcase(path, s): return True
-        elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"): return True
-    return False
+from scope_match import in_scope                                             # the matcher of review_check.py
 import guard
 try:
     held = [tuple(c) for c in guard.resource_dirs()[0]]
@@ -685,7 +681,7 @@ fi
 # The apply marker. A run is applied once, and what says so is a record in the lead's own state, $DA_STATE/apply/RUNID.json, not the file `applied` in the run directory
 # (a member's to write, and kept only because local.sh reads it). The record is made (exclusively) before the branch is, and says how far the apply got:
 # status started (the branch is being made), built (the branch is at `tip`; the remaining steps are not all done), done. A run that finds it started or built
-# does not die at "the branch exists already": a started apply left a branch that is only the base plus some of the patches, which is removed and made again;
+# checks the original collection. A legacy start may be retried before the branch advances.
 # a built one is finished from the record (apply_record), the patches are not read again. steps lists the ones of apply_record that are done.
 # The path rule is shared with `qargi local clean RUN` (apply_state_drop in local.sh), which removes the record of a run it cleans: apply/RUN-ID.json. The temporary
 # directories of an apply carry the run's id in their names (apply-in.RUN-ID.XXXXXX holds the copy of the patches, apply-wt.RUN-ID.XXXXXX the worktree), so the ones
@@ -764,9 +760,48 @@ snap_branch() {
   fw_line "$loc"
   [ -z "$rest" ] || fw_line "$rest"
 }
-# apply_resume -> a marker of this run exists (amark): done, refuse; built, finish it; started, remove what it left and go on (the caller then applies the series again)
+# Never infer ownership from ancestry. A legacy start can be unwound
+# only before the first commit in the run's own clean worktree.
+retry_legacy_start() {
+  local mb=$1 mbase=$2 cur wt changes flags entry head rc=0 ref=refs/heads/$1
+  local advice="Preserve $mb, its worktree and $amark. Check for active Git children and inspect the branch before manual recovery"
+  [ -z "$BRANCH" ] || [ "$BRANCH" = "$mb" ] || refuse apply-retry-branch branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+  g show-ref --verify --quiet "$ref" || rc=$?
+  wt=$(set -o pipefail; g worktree list --porcelain -z | python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import A, interrupted_checkout
+try:
+    print(interrupted_checkout(sys.stdin.buffer.read(), *sys.argv[2:]))
+except A.Refuse as e:
+    sys.exit(str(e))' "$QARGI_TOOL/lib" "$DA_STATE/apply-wt.${RUN##*/}." "$ref") || refuse apply-worktrees-unknown branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+  apply_checkout_guard "$RUN" "$wt"
+  if [ "$rc" = 0 ]; then
+    cur=$(g rev-parse --verify "$ref") && [ "$cur" = "$mbase" ] || refuse apply-base-changed branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+    [ -n "$wt" ] || refuse apply-checkout-missing branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+    [ -d "$wt" ] && [ ! -L "$wt" ] && head=$(git -C "$wt" symbolic-ref HEAD) && [ "$head" = "$ref" ] \
+      && head=$(git -C "$wt" rev-parse HEAD) && [ "$head" = "$mbase" ] \
+      && flags=$(git -C "$wt" ls-files -v) || refuse apply-checkout-unverified branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+    while IFS= read -r entry; do
+      case $entry in
+        [a-zS]' '*)
+          refuse apply-index-flags branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")";;
+      esac
+    done <<<"$flags" || fail "cannot inspect index flags. $advice"
+    changes=$(git -C "$wt" status --porcelain --ignored --untracked-files=all --ignore-submodules=none) && [ -z "$changes" ] \
+      || refuse apply-checkout-dirty branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+    g worktree remove "$wt" || fail "could not release the interrupted checkout. $advice"
+    g update-ref --no-deref -d "$ref" "$mbase" || refuse apply-branch-raced branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+  elif [ "$rc" != 1 ] || [ -n "$wt" ]; then
+    refuse apply-branch-absence branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
+  fi
+  BRANCH=$mb
+  rm -f "$amark" "$amark.lock"
+}
+
+# Done refuses, built finishes bookkeeping, a safe legacy start retries.
 apply_resume() {
-  local st mb mbase cur wt pid ptoken
+  local st mb mbase cur pid ptoken
   st=$(jq -r '.status' "$amark" 2>/dev/null) || st=''
   mb=$(jq -r '.branch' "$amark" 2>/dev/null) || mb=''
   # the process that made the record (its pid and start time) is still running: that apply is under way, not cut off (the lock above says the same; the record
@@ -775,37 +810,40 @@ apply_resume() {
     pid=$(jq -r '.pid // empty' "$amark" 2>/dev/null) || pid=''; ptoken=$(jq -r '.ptoken // empty' "$amark" 2>/dev/null) || ptoken=''
     [ -n "$pid" ] || die "$amark has no process id, so I cannot tell whether the apply that made it is still running: remove it if you are sure it is not. Nothing was changed"
     ! proc_alive "$pid" "$ptoken" || die "another apply of $RUN is under way (process $pid, $amark): nothing was changed"
+    if [ "$st" = started ] && [ "$LC_SCHEMA" = true ]; then
+      refuse apply-children-unknown run="$(refusal_text "$RUN")"
+    fi
+    g check-ref-format "refs/heads/$mb" || refuse apply-invalid-branch record="$(refusal_text "$amark")"
+    mbase=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from local_run import A, resume_product
+try:
+    print(resume_product(A.Store(sys.argv[2]), sys.argv[3], sys.argv[4]))
+except (A.Refuse, OSError, ValueError, KeyError, TypeError) as e:
+    sys.exit("qargi: " + str(e))' "$lib" "$RUN" "$st" "$mb" </dev/null) \
+      || refuse apply-evidence-conflict branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
   fi
   case $st in
     done) die "this run was applied already ($mb at $(jq -r '.tip' "$amark" | cut -c1-12)): qargi feature merge, then qargi local clean $RUN";;
     built)
       BRANCH=$mb; tip=$(jq -r '.tip' "$amark"); sha=$(jq -r '.base' "$amark"); AUTH_LINE=$(jq -r '.auth_line' "$amark"); npatch=$(jq -r '.npatch' "$amark")
       cur=$(sha_of "$BRANCH")
-      [ "$cur" = "$tip" ] || die "an earlier apply of $RUN built $BRANCH at ${tip:0:12} and was cut off before it finished, but $BRANCH is $([ -n "$cur" ] && echo "at ${cur:0:12}" || echo gone) now: look at it; when it is right, remove $amark (and write $SRC/applied) by hand. Nothing was changed"
+      if [ "$cur" != "$tip" ]; then
+        echo "qargi: $BRANCH is $([ -n "$cur" ] && echo "at ${cur:0:12}" || echo gone) now" >&2
+        refuse apply-built-moved run="$(refusal_text "$RUN")" branch="$(refusal_text "$BRANCH")" tip="${tip:0:12}" record="$(refusal_text "$amark")"
+      fi
       echo "an earlier apply of $RUN was cut off after $BRANCH was built at ${tip:0:12}: finishing it (the patches are not applied again)"
       apply_record || exit 1; exit 0;;
-    started)
-      [ "$LC_SCHEMA" != true ] || die "unfinished apply: Git-child liveness is unknown; preserve its evidence"
-      mbase=$(jq -r '.base' "$amark")
-      cur=$(sha_of "$mb")
-      if [ -n "$cur" ]; then
-        g merge-base --is-ancestor "$mbase" "$cur" 2>/dev/null \
-          || die "an earlier apply of $RUN was cut off while making $mb, but $mb is not the base ${mbase:0:12} plus patches (it is at ${cur:0:12}): look at it; delete it and remove $amark when it is not wanted. Nothing was changed"
-        # the temporary worktree of the cut-off apply (the lead's own, under the state directory) still holds the branch: it goes first
-        wt=$(held "$mb")
-        case $wt in "$DA_STATE"/apply-wt.*) g worktree remove --force "$wt" >/dev/null 2>&1 || true; rm -rf -- "$wt";; esac
-        g worktree prune 2>/dev/null || true
-        g branch -D "$mb" >/dev/null 2>&1 || die "could not remove $mb, which an earlier apply of $RUN left half made: git branch -D $mb, then run again"
-        echo "an earlier apply of $RUN was cut off while making $mb (${cur:0:12}): removed it, applying the series again"
-      fi
-      rm -f "$amark" "$amark.lock"
-      ;;
+    started) retry_legacy_start "$mb" "$mbase";;
     *) die "$amark is not a record of an apply (status '$st'): remove it if you are sure the run was not applied. Nothing was changed";;
   esac
 }
 
 case $verb in
   apply)
+    # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
+    QARGI_VERB="review apply"
     lib=$(dirname "$0")
     if [ -n "$SAVED" ]; then
       # SRC is the lead's saved copy of the run: what the run directory would hold for apply (out, refs.before, class, ability, applied)
@@ -845,6 +883,7 @@ case $verb in
     reg_load; reg_val rcl "$RUN" closed; [ -z "$rcl" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN") || fail "nothing was applied"   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
+    manifest_done "$SRC/out" before-verify   # asked again below of the copy verify saves, whose answer decides
     # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
     # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
     # file in the meantime is copied as a link and refused. Read as a list, so a name with a space or a newline in it stays one name. The product is listed once,
@@ -879,15 +918,20 @@ case $verb in
       # that run, not this private copy.
       env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output: $VSTAY"
       same_as_copy "$SRC/out/patches" "the accepted saved output"
+      VOUT=$SRC/out
     elif [ -n "$SAVED" ]; then
       same_as_copy "$SRC/out/patches" "the saved copy $SRC"   # checked above, and verify --saved does not write it
+      VOUT=$SRC/out
     else
       sv=$DA_STATE/runs/$appid
       [ -d "$sv" ] && [ ! -L "$sv" ] && [ "$(stat -c %d:%i -- "$sv" 2>/dev/null)" != "$svid" ] \
         || fail "local verify made no saved copy of $RUN to compare with the copy made before verify: $VSTAY"
       QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$sv/out" || fail "review check refuses the saved copy $sv/out: $VSTAY"
       same_as_copy "$sv/out/patches" "the saved copy $sv"
+      VOUT=$sv/out
     fi
+    # the lead-owned copy whose series is applied below (the one way to apply_series passes here) says DONE: a BLOCKED run is never taken in
+    manifest_done "$VOUT" after-verify
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
     if [ -n "$SAVED" ]; then reg_record "$RUN" || exit 1; else run_record "$RUN" || exit 1; fi

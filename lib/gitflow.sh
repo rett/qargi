@@ -139,14 +139,12 @@ journal_push() {
 # one first, in that same write, so the new lines never join the end of an old one into a line that is not JSON; the check is made under the lock.
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
-# alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there;
-# the one exception is lock_open9 with lock_open, lock_ok and lock_held, the opening and the checks of its lock, which that test cuts out of lib/lib.sh the same way.
+# from another directory for the lock cases, with git_common and the lock helpers extracted from lib/lib.sh the same way.
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
   if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
-  repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
-  [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
+  repo=$(git_common "$1") && [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"
          lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
            --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
@@ -251,7 +249,7 @@ journal_reach_scan() {
   local chain=()
   REACH_STEPS=() REACH_URL='' REACH_NONE=''
   [ -n "${DA_STATE:-}" ] && [[ $tip =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
-  rp=$(readlink -f "$REPO" 2>/dev/null) || rp=$REPO
+  rp=$(git_common "$REPO") || { REACH_NONE="cannot resolve the common git directory"; return 0; }
   if [ "$side" = remote ]; then o=$(g remote get-url origin 2>/dev/null) || return 0; REACH_URL=$(url_key "$o"); [ -n "$REACH_URL" ] || return 0; fi
   # the lines of this branch on this side since it was last created (that line included) or deleted: OLD and NEW of each
   if [ -f "$f" ]; then
@@ -309,6 +307,58 @@ remote_tip() {
   if [ "$rc" != 0 ]; then RSTATE=unchecked RWHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); RWHY=${RWHY:-"git ls-remote failed"}; return 0; fi
   RTIP=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
   if [ -n "$RTIP" ]; then RSTATE=found; else RSTATE=absent; fi
+}
+# origin_push_differs -> 0 when a push to origin goes elsewhere than its fetch: the push addresses (git remote get-url --push --all origin, every
+# address git push sends to: remote.origin.pushurl, url.X.pushInsteadOf, else every remote.origin.url) are not exactly the one fetch address (git
+# remote get-url origin: the first remote.origin.url, the only one git fetch and git ls-remote ask). An origin with a second url and no pushurl
+# (git remote set-url --add) pushes to both and is asked at the first only, so it differs. 1 when they are the same, or without an origin.
+origin_push_differs() {
+  local f p
+  g remote get-url origin >/dev/null 2>&1 || return 1
+  f=$(g remote get-url origin 2>/dev/null); p=$(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  [ "$f" != "$p" ]
+}
+# push_tip BRANCH -> RSTATE, RTIP and RWHY as remote_tip sets them, for the repositories a push to origin goes to. When origin pushes where it fetches
+# (origin_push_differs fails), it is remote_tip. Otherwise each push address is asked live (git ls-remote, bounded like remote_tip) through a remote that
+# only that command knows, defined in the environment of a subshell (GIT_CONFIG_COUNT, set with export), so the address and its credentials are in no
+# process's argument list; the fetch address is asked only when it is a push address too (a second url), since the push goes nowhere else. RSTATE is found when every push address has
+# refs/heads/BRANCH, and RTIP is then the tip they agree on, else their common ancestor (git merge-base --octopus) when this repository has every tip
+# (else a tip it lacks, which the caller does not find here): nothing reachable from RTIP is sent to any of them. absent when one has no BRANCH, or
+# their tips have no common ancestor; unchecked (RWHY) when one cannot be asked: no answer, an error, or url.X.insteadOf rewriting the address once
+# more for a question, which the push does not do, so the repository asked would not be the one pushed to. RWHY never holds an address. Replace
+# objects are off for what it reads here, as in the scan: a replace ref could make a tip seem present or move the common ancestor.
+push_tip() {
+  local u n name asked out rc tip
+  local -a urls tips=()
+  origin_push_differs || { remote_tip "$1"; return 0; }
+  RSTATE=unchecked RTIP='' RWHY=''
+  command -v timeout >/dev/null 2>&1 || { RWHY="no timeout command to bound the check"; return 0; }
+  mapfile -t urls < <(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  [ "${#urls[@]}" -gt 0 ] || { RWHY="origin has no push address"; return 0; }
+  n=${GIT_CONFIG_COUNT:-0}; [[ $n =~ ^[0-9]+$ ]] || n=0
+  name=qargi-push-dest-$$
+  for u in "${urls[@]}"; do
+    asked=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
+            git -C "$REPO" ls-remote --get-url "$name" 2>/dev/null </dev/null) || asked=''
+    [ "$asked" = "$u" ] || { RWHY="a push address of origin is rewritten once more by url.*.insteadOf for a question, so the repository the push goes to cannot be asked"; return 0; }
+    out=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
+          timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$name" "refs/heads/$1" 2>/dev/null </dev/null) && rc=0 || rc=$?
+    if [ "$rc" = 124 ]; then RWHY="no answer from a push address of origin within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
+    if [ "$rc" != 0 ]; then RWHY="a push address of origin could not be asked (git ls-remote exited $rc)"; return 0; fi
+    tip=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
+    [ -n "$tip" ] || { RSTATE=absent; return 0; }
+    tips+=("$tip")
+  done
+  RSTATE=found RTIP=${tips[0]}
+  for tip in "${tips[@]}"; do
+    [ "$tip" = "${tips[0]}" ] || { RTIP=''; break; }
+  done
+  [ -z "$RTIP" ] || return 0
+  for tip in "${tips[@]}"; do
+    GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$tip^{commit}" 2>/dev/null || { RTIP=$tip; return 0; }
+  done
+  RTIP=$(GIT_NO_REPLACE_OBJECTS=1 g merge-base --octopus "${tips[@]}" 2>/dev/null | head -n 1)
+  [ -n "$RTIP" ] || RSTATE=absent
 }
 # remote_report BRANCH: one line saying where the branch is on the live origin next to the local tip (nothing without an origin)
 remote_report() {
@@ -448,15 +498,19 @@ wt_outside_report() {
     echo "worktree outside the root: $w (${b:-detached}): mkdir -p $(dirname "$WT_ROOT/${b:-$(basename "$w")}") && git worktree move $w $WT_ROOT/${b:-$(basename "$w")}"
   done < <(g worktree list --porcelain | awk '/^worktree /{if (w != "") print w "\t" b; w=substr($0,10); b=""} $1=="branch"{b=$2; sub("^refs/heads/","",b)} END{if (w != "") print w "\t" b}')
 }
-# push_feature BRANCH -> pushes a feature branch the flow just created or moved, as the answers branches.push_features say: never (the
+# push_feature BRANCH VERB -> pushes a feature branch the flow just created or moved, as the answers branches.push_features say: never (the
 # default), when-shared (only when origin already has the branch: it is live-checked) or always. A plain push, never forced; a failure
-# is a warning. Nothing but a feature branch is pushed here (develop and master keep their plans and tokens).
+# is a warning. Nothing but a feature branch is pushed here (develop and master keep their plans and tokens). The commit pushed is the one
+# the secret scan passed (push_secret_scan, from origin's tip of the branch, else of develop): a scan that does not pass refuses
+# (push-secret-scan, exit 1) after VERB's own work, and nothing is pushed.
 push_feature() {
   case ${PUSH_FEATURES:-never} in never) return 0;; when-shared|always) ;; *) return 0;; esac
-  local was
+  local was tip
   g remote get-url origin >/dev/null 2>&1 || return 0
   if [ "$PUSH_FEATURES" = when-shared ]; then remote_tip "$1"; [ "$RSTATE" = found ] || return 0; was=$RTIP; else was=$(remote_was "$1"); fi
-  if g push -q --no-follow-tags origin "refs/heads/$1:refs/heads/$1" 2>/dev/null; then journal_push "refs/heads/$1" "$was" "$(sha_of "$1")" feature:push; echo "pushed $1 to origin (branches.push_features: $PUSH_FEATURES)"
+  tip=$(sha_of "$1")
+  push_secret_scan "${2:-feature push}" "nothing was pushed: $1 here is at ${tip:0:12}, as ${2:-the verb} left it, and origin keeps what it had" "$1" "$tip" develop
+  if g push -q --no-follow-tags origin "$tip:refs/heads/$1" 2>/dev/null; then journal_push "refs/heads/$1" "$was" "$tip" feature:push; echo "pushed $1 to origin (branches.push_features: $PUSH_FEATURES)"
   else echo "qargi: warning: could not push $1 to origin (branches.push_features: $PUSH_FEATURES); origin is unchanged" >&2; fi
 }
 # parking_follow -> one status line. After qargi moved develop: the main checkout on the parking branch, clean and with no commit
@@ -849,7 +903,8 @@ run_suite() { # the project's test command in the worktree WT, or the declared g
   if [ -n "${GATES:-}" ]; then run_gates; else run_suite_cmd "$TESTCMD" suite; fi
 }
 # run_suite_logged NAME -> run_suite with its output (both streams, on stdout) shown as it comes and kept in
-# $DA_STATE/suite-logs/PROJECT.NAME.log (SUITE_LOG; mode 600; the last run of that name). The status is the suite's.
+# $DA_STATE/suite-logs/PROJECT.NAME.log (SUITE_LOG; mode 600; the last run of that name). The status is the suite's. A checkout whose tree is not established
+# (SUITE_TREE: a checkout hook changed tracked files, git status failed, the tree could not be read) is refused (verify-tree-unknown, exit 1) before the suite runs.
 # Under a waiver the token was claimed before the log is made (suite_env_claim_now: a losing verify must not clobber the winner's log), so a refusal here has spent it and
 # written its audit line, and its message says so.
 # checkout_state DIR -> 0 when git status of the checkout succeeds and reports no tracked change, 1 when it reports one, 2 when it fails. The capture lives in a local variable, so a
@@ -860,20 +915,34 @@ checkout_state() {
   [ -z "$changes" ]
 }
 run_suite_logged() {
-  local rc
+  local rc cause=''
   # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later), without git's replace objects.
-  # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite does not run on that tree: the record then has no tree.
+  # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite would not run on that tree.
   SUITE_TREE=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
   # The tree is kept only when git status succeeds and says nothing. What the check cannot see: untracked or ignored files, a change hidden by an index flag (assume-unchanged,
   # skip-worktree), and anything that changes the files after this moment. The entry of the history (HIST_TREE) is the tree of the requested head, read before the run, and is
   # recorded whatever this check finds; finish reads the record of the run, not the history.
-  if [ -n "$SUITE_TREE" ]; then
+  if [ -z "$SUITE_TREE" ]; then cause='tree-unread'
+  else
     checkout_state "$WT"
     case $? in
       0) ;;
-      1) echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
-      *) echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
+      1) cause='checkout-changed';;
+      *) cause='status-failed';;
     esac
+  fi
+  # a pass counts only for the tree it ran on: a run whose tree is not established is not run and records nothing (feature finish would otherwise merge a tree the suite
+  # never ran on). feature finish refuses a pass that holds no tree (finish-suite-unproven), so a record of an older qargi is verified again.
+  if [ -n "$cause" ]; then
+    SUITE_TREE=''
+    case $cause in
+      checkout-changed) REFUSE_MORE='a checkout hook (post-checkout, say) changed tracked files of the checkout before the suite started';;
+      status-failed) REFUSE_MORE='whether the checkout was clean before the suite started could not be established (git status failed in it)';;
+      *) REFUSE_MORE='the tree of the checkout could not be read';;
+    esac
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+    REFUSE_MORE+="; the suite was not run and no record was written${ENV_WAIVE:+. The waiver token was spent}"
+    refuse verify-tree-unknown verb="${HIST_VERB:-feature verify}" branch="$HIST_BRANCH" cause="$cause"   # the calling verb (history_prepare): feature verify or release verify
   fi
   # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1: the launcher sets it in the environment it builds (the readback has it in env_names and env_forced) and warns
   # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.
@@ -945,12 +1014,6 @@ suite_failure_report() {
     [ -z "$dir" ] || echo "logs of the failed steps: $dir"
   fi
   [ -z "$f" ] || echo "log of the whole run: $f"
-}
-# git_common DIR -> the real path of the common git directory of the repository DIR belongs to
-git_common() {
-  local c; c=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null) || return 1
-  case $c in /*) ;; *) c=$1/$c;; esac
-  readlink -f -- "$c"
 }
 # suite_cmdline PID -> 0 when the process is a shell running a tests/run.sh
 suite_cmdline() {
@@ -1093,10 +1156,29 @@ wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit fai
 # again without --resolved while a resolution is waiting is refused, not overwritten. LABEL (default FROM) is what the messages call FROM: a commit
 # that is only a sha, like the tagged master merge commit, is named by its tag.
 # MERGE_MSG_FILE (empty unless a caller sets it; only feature finish does) names the file that holds the whole message instead of MESSAGE.
+# MERGE_EXPECT_TREE (empty unless a caller sets it; feature merge and feature finish do, from --expect-tree) is the tree the merge must have: once the merge
+# is built, a merge of another tree is refused (expect_tree_gate, merge-tree-unexpected, exit 1) before merge_step returns, so the caller moves no ref.
 # The merge runs with rerere off: with rerere.enabled in the repository git resolves a conflict from its cache, stages the file, leaves no
 # unmerged path and still exits non-zero, which would read as a failure without a conflict. A conflict is always one the lead resolves here.
-MERGE_MSG_FILE=''
+MERGE_MSG_FILE='' MERGE_EXPECT_TREE=''
 merge_step() {
+  merge_build "$@"
+  [ -z "$MERGE_EXPECT_TREE" ] || expect_tree_gate "$MERGED" "$MERGE_EXPECT_TREE" "${QARGI_VERB:-merge}" "${5:-$2}" "$3"
+}
+# expect_tree_gate MERGED TREE VERB LABEL KEY -> refuses (merge-tree-unexpected, exit 1) when the tree of the merge commit MERGED, read with git's replace objects off
+# (the tree the commit stores), is not TREE: a pass counts only for the tree it ran on, and --expect-tree names that tree. LABEL names the branch merged; KEY is
+# merge_step's: a resolution kept for --resolved (its .done file) is named, as merge_draft_gate names it. Nothing is moved: the merge commit stays an unreferenced object.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+expect_tree_gate() {
+  local m=$1 want=$2 got donef=$DA_STATE/conflicts/$PROJ-$5.done
+  got=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$m^{tree}" 2>/dev/null) || fail "the tree of the merge of $4 (${m:0:12}) could not be read: nothing was moved"
+  [ "$got" != "$want" ] || return 0
+  REFUSE_MORE="the merge of $4 as built has the tree $got, and --expect-tree names $want; no ref was moved, tagged or pushed"
+  [ ! -f "$donef" ] || REFUSE_MORE+=". The merge you resolved by hand is kept ($donef) and is used again by --resolved: remove that file to merge anew"
+  refuse merge-tree-unexpected verb="$3" branch="$4" tree="${got:0:12}" expected="${want:0:12}"
+}
+# merge_build INTO_SHA FROM KEY MESSAGE [LABEL] -> MERGED: merge_step without the check of MERGE_EXPECT_TREE
+merge_build() {
   local into=$1 from=$2 key=$3 msg=$4 label=${5:-$2} dir from_sha files out donef di df dm
   dir=$DA_STATE/conflicts/$PROJ-$key; donef=$dir.done
   from_sha=$(g rev-parse "$from")
@@ -1207,6 +1289,121 @@ merge_draft_gate() {
   [ ! -f "$donef" ] || REFUSE_MORE+=". The merge you resolved by hand is kept ($donef) and is used again by --resolved: remove that file to merge anew"
   draft_diff_gate "$3" "$4" "the merge of $4 into ${into:0:12}" "$into" "$m"
   REFUSE_MORE=''
+}
+
+# secret_scan_base TIP_STATE TIP BEFORE [BRANCH [NEW]] -> the first commit of the range a finish scans for a branch it pushes, the new tip NEW: the tip
+# origin has (TIP_STATE found, asked live with remote_tip right before, never fetched), when this repository has it; BEFORE, the branch here before the
+# merge, when its tip is not here (the push that would follow is refused anyway, because origin holds a commit the merge does not) or there is no origin.
+# When origin has no such branch (absent) the push creates it with every commit of NEW that origin has on no ref, not only the merge: the start is
+# then sent_base NEW, from the refs origin has, asked live (empty without NEW). When origin cannot be asked (unchecked) what it has cannot be known,
+# and the start is empty. An empty start makes the range the whole history of NEW (secret_scan_check), a superset of what the push sends.
+# When origin pushes elsewhere than it fetches (origin_push_differs: remote.origin.pushurl, url.X.pushInsteadOf, a second url), the tip the fetch address reports
+# says nothing of the repository the push goes to: with BRANCH the tip is asked there (push_tip) and used when every push address has it and this
+# repository has it; otherwise (no BRANCH, or a push address that lacks the branch or cannot be asked) it is empty, so the range is the whole
+# history of the new tip (secret_scan_check), a superset of what the push sends. Whether a tip is here is read with replace objects off, as in the scan.
+secret_scan_base() {
+  if origin_push_differs; then
+    [ -n "${4:-}" ] || { printf '\n'; return 0; }
+    push_tip "$4"
+    if [ "$RSTATE" = found ] && GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null; then printf '%s\n' "$RTIP"; else printf '\n'; fi
+    return 0
+  fi
+  case $1 in
+    found) if GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$2^{commit}" 2>/dev/null; then printf '%s\n' "$2"; else printf '%s\n' "$3"; fi;;
+    absent) sent_base "${5:-}";;
+    none) printf '%s\n' "$3";;
+    *) printf '\n';;
+  esac
+}
+# sent_base TIP -> the start of a range that holds every commit a push of TIP to origin sends, for a branch origin does not have: origin is asked live
+# (git ls-remote origin, bounded like remote_tip) for every ref it has. Of those whose commit is here, git merge-base --all TIP REF... gives the best
+# common ancestors of TIP and any of them, each of which origin has with its whole history, and the one that leaves the fewest commits to TIP is
+# printed: a push sends no commit that a ref of origin reaches, so the range is a superset of what it sends. Empty, the whole history of TIP, when
+# there is no TIP, origin cannot be asked, or none of its refs is here and shares history with TIP. Replace objects are off, as in the scan.
+sent_base() {
+  local out sha n least='' best=''
+  local -a have=()
+  { [ -n "${1:-}" ] && command -v timeout >/dev/null 2>&1; } || { printf '\n'; return 0; }
+  out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote origin 2>/dev/null </dev/null) || { printf '\n'; return 0; }
+  mapfile -t have < <(printf '%s\n' "$out" | awk '$1 ~ /^[0-9a-f]+$/ {print $1}' | LC_ALL=C sort -u \
+                      | GIT_NO_REPLACE_OBJECTS=1 g cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" {print $1}')
+  [ "${#have[@]}" -gt 0 ] || { printf '\n'; return 0; }
+  while read -r sha; do
+    n=$(GIT_NO_REPLACE_OBJECTS=1 g rev-list --count "$sha..$1" 2>/dev/null) || continue
+    if [ -z "$least" ] || [ "$n" -lt "$least" ]; then least=$n best=$sha; fi
+  done < <(GIT_NO_REPLACE_OBJECTS=1 g merge-base --all "$1" "${have[@]}" 2>/dev/null)
+  printf '%s\n' "$best"
+}
+# secret_scan_gate VERB LEFT BRANCH=A..B... -> refuses (finish-secret-scan, exit 1) unless the secret scan of each range passes: qargi secret-scan
+# (lib/secret_scan.py over gitleaks, with the project's allowlist, $QARGI_CONF/secret-scan/PROJ.allow) of A..B, the commits the finish is about to put
+# on BRANCH: from the tip origin has before the push (secret_scan_base) to the new tip, or with no push from the branch before the merge to the merge.
+# A missing or skipped secret scan is a failed check: gitleaks not on PATH, an error of the scan, an allowlist that cannot be read, a finding that the
+# allowlist does not allow, all refuse, and the refusal carries the verdict line of the scan (which names rule, file, commit and line, never the secret).
+# A range whose two ends are one commit holds nothing to push and is not scanned; a range scanned already for another BRANCH (the tag of a release is
+# on the master merge commit, so its commits are master's) is not scanned twice. Each pass is said on standard error. LEFT is what a refusal leaves
+# (the more: line). Called after the merges are built and before the intent record, a tag, the push or any ref: nothing has moved when it refuses.
+secret_scan_gate() { secret_scan_check finish-secret-scan "$@"; }
+# push_scan_range BRANCH TIP FALLBACK... -> PSR, the range push_secret_scan scans for a push of TIP to BRANCH on origin: from the tip origin has for
+# BRANCH, asked live (push_tip, never fetched) where the push goes: at the push addresses when origin has a push address that is not its fetch address
+# (remote.origin.pushurl, url.X.pushInsteadOf, a second url), else at origin. That tip is used when this repository has that commit; else origin's tip of the first
+# FALLBACK (the branch BRANCH was cut from: develop for a feature, master for a release or a hotfix) that this repository has, asked the same way; else
+# the whole history of TIP (..TIP: origin has none of the branches, their tips are not here, or a push address cannot be asked). Each is a superset of
+# what the push sends, which is every commit of TIP that the repository pushed to has on no ref. RSTATE, RTIP and RWHY of the caller are left as they were.
+push_scan_range() {
+  local br=$1 tip=$2 f RSTATE RTIP RWHY
+  shift 2
+  for f in "$br" "$@"; do
+    push_tip "$f"
+    if [ "$RSTATE" = found ] && GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null; then PSR="$RTIP..$tip"; return 0; fi
+  done
+  PSR="..$tip"
+}
+# push_secret_scan VERB LEFT BRANCH TIP FALLBACK... -> refuses (push-secret-scan, exit 1) unless the secret scan of what a push of TIP to BRANCH on
+# origin sends passes (push_scan_range, secret_scan_check): every verb that pushes commits runs it right before its push, so no commit reaches
+# origin unscanned. The pushes that send no commit of the project are not scanned: the deletion of a branch on origin (feature finish, release
+# finish, branch prune), the records of the gate (refs/check-record/1/*, lib/gate_refs.py: commits of the gate's own records, never of the subject)
+# and of the shared marshal (refs/qargi/*, lib/marshal_refs.py: claims and finishes, not the project's code).
+push_secret_scan() {
+  local verb=$1 left=$2 br=$3 tip=$4
+  shift 4
+  push_scan_range "$br" "$tip" "$@"
+  secret_scan_check push-secret-scan "$verb" "$left" "$br=$PSR"
+}
+# secret_scan_check CODE VERB LEFT BRANCH=A..B... -> secret_scan_gate with the refusal CODE (finish-secret-scan, push-secret-scan). A range ..B (no A) is
+# the whole history of B: the range ROOT..B and the commit ROOT, ROOT a root commit of B (every other root is in that range). ROOT is read with
+# replace objects off, as the scan reads: a replace ref that made a commit of B parentless would start the range there, while the push sends the
+# commits before it.
+secret_scan_check() {
+  local code=$1 verb=$2 left=$3 spec br a b out rc line seen=' ' outcome n what label root scan
+  local -a fields
+  shift 3
+  for spec in "$@"; do
+    br=${spec%%=*} a=${spec#*=}; b=${a#*..} a=${a%%..*}
+    [ "$a" != "$b" ] || continue
+    case $seen in *" $a..$b "*) continue;; esac
+    seen+="$a..$b " line='' what='' root=''
+    if [ -z "$a" ]; then
+      root=$(GIT_NO_REPLACE_OBJECTS=1 g rev-list --max-parents=0 "$b" 2>/dev/null | head -n 1)
+      [ -n "$root" ] || { a=$b; line="secret-scan fail: the root commit of ${b:0:12} could not be read, so its history was not scanned"; rc=1; }
+      [ -z "$root" ] || a=$root
+    fi
+    for scan in range commit; do
+      [ -z "$line" ] || break
+      if [ "$scan" = range ]; then what="--range $a..$b" label="${a:0:12}..${b:0:12}"; elif [ -z "$root" ]; then continue; else what="--commit $root" label="the root ${root:0:12}"; fi
+      # shellcheck disable=SC2086  # what is two words: the option and its value, neither of which holds a blank
+      rc=0; out=$(cd "$REPO" && python3 -I "$QARGI_TOOL/lib/secret_scan.py" --project "$PROJ" $what 2>&1 </dev/null) || rc=$?
+      line=$(printf '%s\n' "$out" | grep -E '^secret-scan[ :]' | tail -n 1)
+      if [ "$rc" = 0 ] && [[ $line == "secret-scan pass "* ]]; then echo "qargi: secret scan of the commits for $br ($label): $line" >&2; line=''; continue; fi
+      [ -n "$line" ] || line="secret-scan fail: the scan exited $rc and printed no verdict line"
+    done
+    [ -n "$line" ] || continue
+    outcome=not-run n=0
+    if [[ $line =~ ^secret-scan\ fail\ [0-9]+\ commits,\ [0-9]+\ allowed,\ ([0-9]+)\ not\ allowed: ]]; then outcome=findings n=${BASH_REMATCH[1]}; fi
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+    REFUSE_MORE="$line. $left. The scan again, in $REPO: qargi secret-scan --project $PROJ ${what:---range $a..$b}"
+    fields=(verb="$verb" branch="$br" base="${a:0:12}" tip="${b:0:12}" outcome="$outcome" not_allowed="$n" verdict="${line:0:200}")
+    if [ "$code" = finish-secret-scan ]; then refuse finish-secret-scan "${fields[@]}"; else refuse push-secret-scan "${fields[@]}"; fi
+  done
 }
 
 # ---- the intent record of a finishing verb (release finish, feature finish)

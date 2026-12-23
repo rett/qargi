@@ -1,5 +1,6 @@
 --- agent for build
 worker gpt-6.1-terra high build
+SANDBOX=strong
 exit 0
 --- agent for build --json
 {
@@ -15,11 +16,13 @@ exit 0
   "model_id": "gpt-6.1-terra",
   "effort": "high",
   "opt_in": false,
-  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own"
+  "purpose": "changes the code of a project, with its tests and documentation, in a clone of its own",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for review
-reviewer gpt-6.1-sol high review
+reviewer gpt-6.2-sol high review
+SANDBOX=strong
 exit 0
 --- agent for review --json
 {
@@ -32,17 +35,20 @@ exit 0
   "member": "reviewer",
   "tier": "deep",
   "model": null,
-  "model_id": "gpt-6.1-sol",
+  "model_id": "gpt-6.2-sol",
   "effort": "high",
   "opt_in": false,
-  "purpose": "judges a change someone else made and writes a report; read-only"
+  "purpose": "judges a change someone else made and writes a report; read-only",
+  "sandbox": "strong"
 }
 exit 0
 --- agent for --profile worker-fast
 worker gpt-6-luna low worker-fast
+SANDBOX=strong
 exit 0
 --- agent for --profile reviewer-deep
-reviewer gpt-6.1-sol high reviewer-deep
+reviewer gpt-6.2-sol high reviewer-deep
+SANDBOX=strong
 exit 0
 --- agent models
 bases (logical, by guard class; command dispatch needs no member registration)
@@ -50,16 +56,16 @@ bases (logical, by guard class; command dispatch needs no member registration)
   reviewer   read-only  review
 profiles (provider: codex, command mode; base, selected model id or alias, requested effort level, source)
   lead        -         -                      default  shipped  never dispatched
-  build       worker    gpt-6.1-terra          high     shipped  
-  write       worker    gpt-6.1-terra          medium   shipped  
-  test        worker    gpt-6.1-terra          low      shipped  
-  review      reviewer  gpt-6.1-sol            high     shipped  
-  auditor     reviewer  gpt-6-luna             low      shipped  
-  advisor     reviewer  gpt-6.1-sol            high     shipped  
-  researcher  reviewer  gpt-6-astra            high     shipped  opt-in
-  worker-fast worker    gpt-6-luna             low      project  
-  reviewer-deep reviewer  gpt-6.1-sol            high     project  
-  offer frontier (gpt-6-astra) for a hard task: only when asked
+  build       worker    gpt-6.1-terra          high     shipped  |
+  write       worker    gpt-6.1-terra          medium   shipped  |
+  test        worker    gpt-6.1-terra          low      shipped  |
+  review      reviewer  gpt-6.2-sol            high     shipped  |
+  auditor     reviewer  gpt-6-luna             low      shipped  |
+  advisor     reviewer  gpt-6.2-sol            high     shipped  |
+  researcher  reviewer  gpt-6.3-astra          high     shipped  opt-in
+  worker-fast worker    gpt-6-luna             low      project  |
+  reviewer-deep reviewer  gpt-6.2-sol            high     project  |
+  offer frontier (gpt-6.3-astra) for a hard task: only when asked
 exit 0
 --- agent models --json
 {
@@ -185,7 +191,7 @@ exit 0
       "class": "read-only",
       "tier": "deep",
       "model": null,
-      "model_id": "gpt-6.1-sol",
+      "model_id": "gpt-6.2-sol",
       "effort": "high",
       "opt_in": false,
       "purpose": "judges a change someone else made and writes a report; read-only",
@@ -196,7 +202,7 @@ exit 0
       "source": "shipped",
       "refused": null,
       "mode": "command",
-      "selected": "gpt-6.1-sol",
+      "selected": "gpt-6.2-sol",
       "requested_effort": "high",
       "flags": []
     },
@@ -227,7 +233,7 @@ exit 0
       "class": "read-only",
       "tier": "deep",
       "model": null,
-      "model_id": "gpt-6.1-sol",
+      "model_id": "gpt-6.2-sol",
       "effort": "high",
       "opt_in": false,
       "purpose": "reviews the lead's synthesized diff (diff stat, task reports, gate verdicts) before sign-off",
@@ -238,7 +244,7 @@ exit 0
       "source": "shipped",
       "refused": null,
       "mode": "command",
-      "selected": "gpt-6.1-sol",
+      "selected": "gpt-6.2-sol",
       "requested_effort": "high",
       "flags": []
     },
@@ -248,7 +254,7 @@ exit 0
       "class": "read-only",
       "tier": "frontier",
       "model": null,
-      "model_id": "gpt-6-astra",
+      "model_id": "gpt-6.3-astra",
       "effort": "high",
       "opt_in": true,
       "purpose": "research and design judgment on a hard question; read-only; use only when the lead or the owner names it for the task",
@@ -259,7 +265,7 @@ exit 0
       "source": "shipped",
       "refused": null,
       "mode": "command",
-      "selected": "gpt-6-astra",
+      "selected": "gpt-6.3-astra",
       "requested_effort": "high",
       "flags": []
     },
@@ -292,7 +298,7 @@ exit 0
       "class": "read-only",
       "tier": "deep",
       "model": null,
-      "model_id": "gpt-6.1-sol",
+      "model_id": "gpt-6.2-sol",
       "effort": "high",
       "opt_in": false,
       "purpose": "",
@@ -305,7 +311,7 @@ exit 0
       "source": "project",
       "refused": null,
       "mode": "command",
-      "selected": "gpt-6.1-sol",
+      "selected": "gpt-6.2-sol",
       "requested_effort": "high",
       "flags": []
     }
@@ -313,19 +319,19 @@ exit 0
   "escalate": {
     "build": {
       "tier": "frontier",
-      "model": "gpt-6-astra"
+      "model": "gpt-6.3-astra"
     },
     "write": {
       "tier": "frontier",
-      "model": "gpt-6-astra"
+      "model": "gpt-6.3-astra"
     },
     "test": {
       "tier": "frontier",
-      "model": "gpt-6-astra"
+      "model": "gpt-6.3-astra"
     },
     "review": {
       "tier": "frontier",
-      "model": "gpt-6-astra"
+      "model": "gpt-6.3-astra"
     }
   },
   "members": [],

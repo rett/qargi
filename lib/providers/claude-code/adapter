@@ -7,8 +7,9 @@ The adapter contract (the same for every provider; an adapter may be written in 
 
 Verbs served here (claude-code serves the local surface only):
   resolve        {surface, tier, effort, profile}                  -> {model, alias, effort_native|null, notes[]}
-  dispatch-local {member, abilities[], class, model, effort}       -> {definition: {path, text}, spawn: {agent_type, model_alias, effort}}
-                 (project_dir, when given, puts the definition in that repository's .claude/agents)
+  dispatch-local {member, abilities[], class, model, effort, project} -> {definition: {path, text}, spawn: {agent_type, model_alias, effort}}
+                 (project_dir, when given, puts the definition in that repository's .claude/agents; project, when given, is the
+                 project the member belongs to: the hook command then names it and the abilities, as qargi agent add writes it)
   barrier-check  {surface, class, tool_call: {tool, command|path, cwd}} -> {decision: allow|deny, reason}
 Rendering the member definition moves into the definition as data later; resolve and dispatch-local stay until then.
 Its models are the claude catalog (lib/providers/catalogs/claude.json), read through lib/provider.py. The cloud surface is
@@ -32,6 +33,7 @@ LIB = os.path.dirname(os.path.dirname(HERE))
 ROOT = os.path.dirname(LIB)
 NAME = os.path.basename(HERE)                    # the runtime this adapter serves: its directory name
 sys.path.insert(0, LIB)
+import member_policy  # noqa: E402
 import provider as P  # noqa: E402
 
 TEMPLATE = os.path.join(ROOT, "agents", "member.md")
@@ -41,8 +43,9 @@ CLASSES = ("write", "read-only")
 NOT_BUILT = ("provision", "status", "collect", "stop", "cost")
 CLOUD_ONLY = ("start-session",)
 MEMBER_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-ABILITY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+ABILITY_RE = re.compile(r"^[a-z][a-z0-9-]*\Z")              # \Z: a role goes into the hook command, so no newline
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+PROJECT_RE = re.compile(r"[a-z][a-z0-9]{0,23}\Z")     # a project name (valid_project of lib/lib.sh, MEMBER_PROJECT of lib/guard.py); \Z: no newline
 
 
 class Reply(Exception):
@@ -129,16 +132,30 @@ def resolve(req):
 
 # ---- dispatch-local ---------------------------------------------------------------------------------------------------
 
-def render(text, name, abilities, cls, model, effort):
-    """The member definition: what lib/agent.sh rendered with sed before the adapter did, byte for byte."""
-    guard_args = " --class read-only" if cls == "read-only" else ""
+def guard_args(cls, project=None, abilities=()):
+    """Match guard_command in lib/agent.sh. Only the shipped default can omit its name, even for identical protocols."""
+    try:
+        default = member_policy.shipped().default["provider"]
+    except Exception:
+        raise bad("cannot read the shipped member policy")
+    args = [] if NAME == default else ["--provider", NAME]
+    if project and abilities:
+        args.extend(["--project", project, "--roles", ",".join(abilities)])
+    if cls == "read-only":
+        args.extend(["--class", cls])
+    return args
+
+
+def render(text, name, abilities, cls, model, effort, project=None):
+    """The member definition: what lib/agent.sh rendered with sed before the adapter did, with the hook command qargi agent add writes."""
+    ga = "".join(" " + word for word in guard_args(cls, project, abilities))
     out = []
     for line in text.split("\n"):
         if line == "{{EFFORT_LINE}}":
             if not effort:
                 continue
             line = "effort: " + effort
-        line = line.replace("{{GUARD_ARGS}}", guard_args).replace("{{NAME}}", name)
+        line = line.replace("{{GUARD_ARGS}}", ga).replace("{{NAME}}", name)
         line = line.replace("{{ABILITIES}}", ", ".join(abilities)).replace("{{MODEL}}", model)
         out.append(line)
     return "\n".join(out)
@@ -163,13 +180,16 @@ def dispatch_local(req):
     pd = req.get("project_dir")
     if pd is not None and (not isinstance(pd, str) or not pd):
         raise bad("project_dir: a directory path")
+    project = req.get("project")
+    if project is not None and (not isinstance(project, str) or not PROJECT_RE.match(project)):
+        raise bad("project: a project name (a lower-case letter, then lower-case letters and digits, at most 24 in all)")
     try:
         with open(TEMPLATE, encoding="utf-8") as f:
             tpl = f.read()
     except OSError as e:
         raise bad("the member definition is missing: %s (%s)" % (TEMPLATE, e.strerror))
     base = os.path.join(pd, ".claude", "agents") if pd else os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), ".claude", "agents")
-    return {"definition": {"path": os.path.join(base, name + ".md"), "text": render(tpl, name, ab, cls, model, effort)},
+    return {"definition": {"path": os.path.join(base, name + ".md"), "text": render(tpl, name, ab, cls, model, effort, project)},
             "spawn": {"agent_type": name, "model_alias": alias_of(d, model), "effort": d["effort"][effort] if effort else None}}
 
 
@@ -199,7 +219,7 @@ def barrier_check(req):
     cwd = call.get("cwd") or os.getcwd()
     if not isinstance(cwd, str):
         raise bad("tool_call.cwd: a directory path")
-    cmd = [sys.executable, "-I"] + (["-B"] if sys.dont_write_bytecode else []) + [GUARD] + (["--class", "read-only"] if cls == "read-only" else [])
+    cmd = [sys.executable, "-I"] + (["-B"] if sys.dont_write_bytecode else []) + [GUARD] + guard_args(cls)
     r = subprocess.run(cmd, input=json.dumps({"tool_name": tool, "tool_input": inp, "cwd": cwd}), capture_output=True, text=True)
     if r.returncode == 0:
         return {"decision": "allow", "reason": ""}

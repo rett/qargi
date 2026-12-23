@@ -1,0 +1,20 @@
+{
+  "paths": [
+    {
+      "path": "/srv/qargi-test/state/runs/a1/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+      "readable": true
+    },
+    {
+      "path": "/srv/qargi-test/state/runs/a1/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/ref/part.txt",
+      "readable": true
+    },
+    {
+      "path": "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/SKILL.md",
+      "readable": true
+    },
+    {
+      "path": "/srv/qargi-test/runs/qargi.A1/home/.client/skills/qprobe-2acjfizh4xj6pz5zdazupqr6/ref/part.txt",
+      "readable": true
+    }
+  ]
+}
