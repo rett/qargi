@@ -338,7 +338,7 @@ marshal_main() {
         if [ -f "$sf" ]; then cp -- "$sf" "$dry/signers"; fi
         python3 -I "$MARSHAL_LIB/marshal_sign.py" signers add --file "$dry/signers" --line "$line" --ns "$sns" || { rm -rf "$dry"; exit 2; }
         rm -rf "$dry"
-        if [ -n "$suite" ]; then echo "would trust the signer ${line%% *} for the whole-suite runs of $PROJ on this machine: the owner accepts the results of runs on another host that this key signed ($sf)"
+        if [ -n "$suite" ]; then echo "would trust the signer ${line%% *} for the whole-suite runs of $PROJ on this machine: a pass of a run on another host that this key signed counts for feature finish, never for a release. That host is believed on its word, and whatever runs there as its user, the suite of a commit sent there included, can sign with the key ($sf)"
         else echo "would trust the signer ${line%% *} for the records of $PROJ on this machine: records signed by that key are accepted from then on ($sf)"; fi
       elif [ -n "$suite" ]; then
         echo "would stop trusting the signer $name for the whole-suite runs of $PROJ on this machine: the owner no longer accepts the results of runs on another host that its key signed ($sf)"

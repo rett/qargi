@@ -46,6 +46,21 @@ The record of the branch is then the document with a member `remote`: `principal
 
 The [history](history.md) of this host gets an entry with `host` for each result it took.
 
+## What accepting a key means
+
+The owner accepts a key with `qargi marshal signers add --suite`. Accepting it means believing that host:
+
+- What it says is its own statement: its doctor lines, its report of the lines not run and its result. The comparisons of [the table above](#when-a-pass-counts) find honest differences only.
+- Whatever runs on that host as the user who owns the key can read it and sign a pass for any commit of the project. The suite of every commit sent there runs as that user.
+- The acceptance protects what counts, not what is sent. A commit is sent to whatever the ssh destination reaches once its answer names an accepted key; that it holds the key shows only in the signature of the result. The host key check of `ssh` is what keeps unpublished work from another host.
+
+What bounds it:
+
+- The plan of `feature finish` names the key that signed the pass, and the finish still needs the owner's words.
+- The finish gives no proof line, so CI runs the whole suite of the merge.
+- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until `qargi release verify VERSION` has run here.
+- Removing the line (`qargi marshal signers remove --suite`) ends what its passes count for: `feature finish` verifies the signature again.
+
 ## What the host needs
 
 - the project under the same name, with the same `test_command` or [gates](../flow/git-flow.md), the same `verify.environment` and a doctor command (`env.doctor_command`, or one that [qargi finds](../flow/README.md));

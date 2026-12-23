@@ -642,13 +642,13 @@
       "next": {"lead": "correct there what its text names (its signing key, the repository it can read, room in its state directory), then run the same command again, or verify here with qargi feature verify NAME", "host": "correct there what its text names (its signing key, the repository it can read, room in its state directory), then run the same command again, or verify here with qargi feature verify NAME"}
     },
     "remote-verify-host-unknown": {
-      "rule": "A commit goes to another host for its whole-suite run only when the owner accepted the key which that host signs with",
+      "rule": "A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result",
       "why": "the pass that comes back counts for a finish on that signature alone, so whose key it is was decided by the owner before the run, never by the answer itself",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {"host": "name", "cause": "enum:no-key,unknown,key-differs"},
-      "message": "feature verify --on {host}: the owner has not accepted a key of that host for the whole-suite runs of the project ({cause}); no commit was sent there and nothing is recorded",
+      "message": "feature verify --on {host}: its answer names no key that the owner accepted for the whole-suite runs of the project ({cause}); no commit was sent there and nothing is recorded",
       "next": {"lead": "the text above names the command for the owner (qargi marshal signers add --suite, or qargi marshal key init on that host when it has no key); compare the key with the file on that host first; then run the same command again, or verify here with qargi feature verify NAME", "host": "the text above names the command for the owner (qargi marshal signers add --suite, or qargi marshal key init on that host when it has no key); compare the key with the file on that host first; then run the same command again, or verify here with qargi feature verify NAME"}
     },
     "remote-verify-differs": {

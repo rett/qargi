@@ -241,7 +241,7 @@ verify_on() {
   [ "$(on_a .answer)" != refused ] || on_refused
   if [ "$(on_a .answer)" != ask ]; then ON_WHY=no-answer ON_SAID="it did not answer the question"; on_unreachable "nothing was sent but the question what it holds"; fi
   on_meet
-  echo "$ON_DEST: $(on_a .principal) (accepted); qargi $(on_a '"\(.qargi.version) (code \(.qargi.code[:8]))"') equal; test command equal"
+  echo "$ON_DEST: names the accepted key of $(on_a .principal); qargi $(on_a '"\(.qargi.version) (code \(.qargi.code[:8]))"') equal; test command equal"
   cp -- "$ON_TMP/answer.json" "$ON_TMP/first.json"
   read -r first next <<<"${QARGI_ON_POLL:-5 60}"
 

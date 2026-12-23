@@ -84,7 +84,7 @@ compares them with that page.
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
 | [`remote-verify-unreachable`](#remote-verify-unreachable) | feature | 1 | live | feature verify --on DEST goes on only with an answer of qargi suite serve on the other host |
 | [`remote-verify-refused`](#remote-verify-refused) | feature | 1 | live | feature verify --on DEST takes no result from a host that refused the request |
-| [`remote-verify-host-unknown`](#remote-verify-host-unknown) | feature | 1 | live | A commit goes to another host for its whole-suite run only when the owner accepted the key which that host signs with |
+| [`remote-verify-host-unknown`](#remote-verify-host-unknown) | feature | 1 | live | A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result |
 | [`remote-verify-differs`](#remote-verify-differs) | feature | 1 | live | A whole-suite run on another host counts only when that host has the same project, test command, verify.environment, qargi and doctor lines as this one |
 | [`remote-verify-no-reference`](#remote-verify-no-reference) | feature | 1 | live | A pass from another host is taken only when this host knows, from a whole-suite pass of its own on develop, which lines it leaves out itself |
 | [`remote-verify-skips`](#remote-verify-skips) | feature | 1 | live | A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list |
@@ -661,11 +661,11 @@ compares them with that page.
 
 ### remote-verify-host-unknown
 
-- Rule: A commit goes to another host for its whole-suite run only when the owner accepted the key which that host signs with.
+- Rule: A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result.
 - Why: the pass that comes back counts for a finish on that signature alone, so whose key it is was decided by the owner before the run, never by the answer itself.
 - Exit 1, live.
 - Fields: `host` (name), `cause` (enum:no-key,unknown,key-differs).
-- Message: `feature verify --on {host}: the owner has not accepted a key of that host for the whole-suite runs of the project ({cause}); no commit was sent there and nothing is recorded`
+- Message: `feature verify --on {host}: its answer names no key that the owner accepted for the whole-suite runs of the project ({cause}); no commit was sent there and nothing is recorded`
 - Next, for a lead: the text above names the command for the owner (qargi marshal signers add --suite, or qargi marshal key init on that host when it has no key); compare the key with the file on that host first; then run the same command again, or verify here with qargi feature verify NAME
 
 ### remote-verify-differs
