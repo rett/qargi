@@ -260,7 +260,7 @@ for change in PR_TEST_BASE=develop PR_TEST_NUM=9; do
 done
 for mode in target head number unrelated; do
   out=$(PR_TEST_RUN=$mode REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
-  [ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=resume checks=unverified" && grep -q 'are unverified now' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
+  [ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=resume checks=rejected" && grep -q 'are rejected: nothing was pushed, and the signed tag and the preparation are kept' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
     && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "signed push refuses $mode run evidence" || no "$mode: $out"
 done
 out=$(TIP_OUTAGE=1 REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
@@ -274,7 +274,7 @@ out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
 [ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=final checks=failing" && grep -q 'failing at final confirmation' <<<"$out" && [ "$(state release-0.2.0)" = signed ] \
   && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && ok "a late failure stops the signed push" || no "late failure: $out"
 : > "$T/checks-fail"; out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?; rm -f "$T/checks-fail"
-[ $rc = 1 ] && finish_refusal release-pr-checks "phase=resume checks=failing" && grep -q "are failing now (they passed when the finish was prepared): nothing was pushed" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
+[ $rc = 1 ] && finish_refusal release-pr-checks "phase=resume checks=failing" && grep -q "are failing: nothing was pushed, and the signed tag and the preparation are kept" <<<"$out" && [ "$(rev "$O" refs/tags/0.2.0)" = none ] && [ "$(state release-0.2.0)" = signed ] \
   && ok "checks of the pull request that fail across the pause refuse the push" || no "changed checks: rc=$rc $out"
 printf '#!/bin/sh\nexit 1\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
 out=$(REL finish 0.2.0 --plan "$t2" --approved "push it" 2>&1); rc=$?
