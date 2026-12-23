@@ -563,6 +563,15 @@ for e in "$E_TIP:at the tip" "$E_GONE:removed later" "$E_MERGE:behind a merge th
          "$E_ROOT:in a root commit" "$E_EMPTY:that is an empty tree" "$E_LINK:that is a gitlink" "$E_FILE:that is a file"; do
   nokey "[.]check-record/ is in the history" "a .check-record entry ${e#*:}" "$N" "${e%%:*}"
 done
+# a gitlink entry that a .gitmodules of the change marks ignore = all: git reads that file in the work tree of the commit under test
+H=$T/nhidden; git clone -q "$N" "$H"
+git -C "$H" update-index --add --cacheinfo "160000,$N0,.check-record"; git -C "$H" commit -q -m "add the gitlink"
+printf '[submodule "x"]\n\tpath = .check-record\n\turl = ./x\n\tignore = all\n' > "$H/.gitmodules"; git -C "$H" add .gitmodules; git -C "$H" commit -q -m "hide it"
+H_TIP=$(git -C "$H" rev-parse HEAD); git -C "$H" tag -a -m "qargi 0.4.0" 0.4.0
+[ -z "$(git -C "$H" diff-tree --name-only "$H_TIP~2" "$H_TIP" -- .check-record)" ] || no "the .gitmodules does not hide the gitlink from a plain diff-tree"
+nokey "[.]check-record/ is in the history" "a .check-record gitlink hidden by .gitmodules, at the tip" "$H" "$H_TIP"
+git -C "$H" rm -q --cached .check-record; git -C "$H" commit -q -m "remove the gitlink"; H_GONE=$(git -C "$H" rev-parse HEAD); git -C "$H" tag -a -m "qargi 0.4.1" 0.4.1
+nokey "[.]check-record/ is in the history" "a .check-record gitlink hidden by .gitmodules, removed later" "$H" "$H_GONE"
 # a replace ref that shows the commit with the entry as one without it
 NR=(env -u GIT_NO_REPLACE_OBJECTS)
 env -u GIT_NO_REPLACE_OBJECTS git -C "$N" replace -f "$E_TIP" "$N1"
@@ -604,6 +613,8 @@ git -C "$N" update-ref refs/tags/0.3.0 "$NT"; untag_no "is not a plain annotated
 git -C "$N" -c advice.nestedTag=false tag -a -m nested 0.3.1 "$NT"; untag_no "is not a plain annotated tag named 0.3.1" "a tag of a tag" 0.3.1 "$N"
 git -C "$N" tag -a -m $'qargi 0.3.2\n\n-----BEGIN OTHER SIGNATURE-----\nx' 0.3.2 "$N0"; untag_no "holds a signature block" "a tag with a signature block of another kind" 0.3.2 "$N"
 git -C "$N" tag -a -m "qargi 0.3.3" 0.3.3 "$E_GONE"; untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $E_GONE" "a .check-record entry in the tag's history, removed later" 0.3.3 "$N"
+untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $H_TIP" "a .check-record gitlink hidden by .gitmodules" 0.4.0 "$H"
+untag_no "OWNER_SIGNERS must be set: .check-record/ is in the history of $H_GONE" "a .check-record gitlink hidden by .gitmodules, removed later" 0.4.1 "$H"
 untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "an unsigned tag beside a signed release tag" 0.1.0 "$T/nsigned"
 untag_no "OWNER_SIGNERS must be set: a release tag is signed (0.2.0)" "a signed tag" 0.2.0 "$T/nsigned"
 untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a signed tag, OWNER_SIGNERS unset" 0.2.0 "$T/nsigned"

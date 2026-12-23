@@ -79,7 +79,7 @@ jobs:
           [ "$(subject rev-parse --is-shallow-repository)" = false ] || refuse "the history under test is not whole"
           grafts=$(subject rev-parse --path-format=absolute --git-path info/grafts) || refuse "the history under test cannot be read"
           [ ! -s "$grafts" ] || refuse "the repository under test has a grafts file"
-          found=$(subject rev-list "$SUBJECT" | subject diff-tree --stdin --root -m --no-commit-id --name-only -- .check-record) || refuse "the history under test cannot be read"
+          found=$(subject rev-list "$SUBJECT" | subject diff-tree --stdin --root -m --no-commit-id --name-only --ignore-submodules=none -- .check-record) || refuse "the history under test cannot be read"
           [ -z "$found" ] || refuse ".check-record/ is in the history"
           [ ! -e trusted/.check-record ] || refuse "the trusted revision has .check-record/"
           signed=$(subject for-each-ref --format='%(if)%(contents:signature)%(then)%(refname:strip=2)%(end)' 'refs/tags/[0-9]*.[0-9]*.[0-9]*') || refuse "the release tags cannot be read"

@@ -131,13 +131,14 @@ ot_history() {
 
 # ot_no_owner_key COMMIT: 0 when the variables are blank and nothing shows an owner key in use, for the history of COMMIT; 1 otherwise, with
 # the reason on stderr when the variables are blank; exit 2 when the history or the tags cannot be read. Every commit is compared with each
-# of its parents by its top-level entry, so a removed entry, one behind a merge or in a root commit, and one of any type are all found.
+# of its parents by its top-level entry, so a removed entry, one behind a merge or in a root commit, and one of any type are all found
+# (--ignore-submodules=none: diff-tree would leave out a gitlink that the .gitmodules of the work tree under test marks ignore = all).
 # The step of .github/workflows/owner-trust.yml applies the same rule itself while the trusted revision has no scripts: change both.
 ot_no_owner_key() {
   local found signed
   [[ "${OWNER_SIGNERS:-}${OWNER_BOOTSTRAP:-}" != *[!$' \t\n']* ]] || return 1
   ot_history "$1"
-  found=$(set -o pipefail; ot_git rev-list "$1" | ot_git diff-tree --stdin --root -m --no-commit-id --name-only -- .check-record) ||
+  found=$(set -o pipefail; ot_git rev-list "$1" | ot_git diff-tree --stdin --root -m --no-commit-id --name-only --ignore-submodules=none -- .check-record) ||
     ot_die 2 "cannot read the history of $1"
   signed=$(ot_git for-each-ref --format='%(if)%(contents:signature)%(then)%(refname:strip=2)%(end)' 'refs/tags/[0-9]*.[0-9]*.[0-9]*') ||
     ot_die 2 "cannot read the release tags of $OT_REPO"
