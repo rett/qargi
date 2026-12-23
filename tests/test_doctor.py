@@ -2709,6 +2709,12 @@ class Managed(unittest.TestCase):
         bad, checks, _ = self.failing()
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, signers), checks["trusted-signing-keys"]["detail"])
+        # and so is one that the signers of the whole-suite runs list: the marshal key of another host
+        runs = signers[:-len(".signers")] + ".suite-signers"
+        os.rename(signers, runs)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, runs), checks["trusted-signing-keys"]["detail"])
         del os.environ["CHECK_RECORD_KEY"]
         # a grantee key: below the credentials of the state root it is allowed, anywhere else it fails
         grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")

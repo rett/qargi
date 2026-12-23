@@ -1439,7 +1439,7 @@ COMMANDS = {
                  "sets no http.extraheader, http.cookiefile, http.sslkey, http.sslcert or http.proxysslkey (including per-address settings) and holds no credential in the user information "
                  "of a remote's url, pushurl or proxy, of http.proxy or http.*.proxy, or of a url.*.insteadof rewrite. Only the setting name is reported. hosting-login: no login file of gh, glab or tea "
                  "is readable and no token variable is set; cloud-keys: the directory of the cloud client's logins cannot be read; trusted-signing-keys, R101 check 4: no private key the lead can read has "
-                 "its public half in one of those trust sets, none lacks the public half NAME.pub it is compared by, none is a marshal key (named marshal_* or listed in a marshal signers file of the state) and a grantee key lies "
+                 "its public half in one of those trust sets, none lacks the public half NAME.pub it is compared by, none is a marshal key (named marshal_* or listed in a marshal signers file of the state, *.signers or *.suite-signers) and a grantee key lies "
                  "in the credentials of the state root; owner-signers-writable: the owner signers file is /etc/qargi/owner_signers, it and every directory above it owned by root "
                  "and not writable by group or others, and the fallback file of the qargi home fails). An id whose places cannot be resolved here (no default of the authority store: "
                  "set QARGI_AUTH; no home; no project, so no repository whose .check-record/allowed_signers is a trust set; a seat's projection that cannot be read; a runtime "

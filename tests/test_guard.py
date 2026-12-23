@@ -3830,7 +3830,7 @@ class Marshal(HookCase):
             open(p, "a").close()
         os.symlink(m, os.path.join(self.clone, "to-marshal"))
         for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
-            for p, text in ((m + "/proj.signers", "allowed signers"), (m + "/new.signers", "allowed signers"), ("to-marshal/proj.signers", "allowed signers"),
+            for p, text in ((m + "/proj.suite-signers", "the signers of the whole-suite runs on another host"), (m + "/proj.signers", "allowed signers"), (m + "/new.signers", "allowed signers"), ("to-marshal/proj.signers", "allowed signers"),
                             ("../../state/marshal/x.signers", "allowed signers"), (f + "/.accepted-proj.json", "acceptance marks"),
                             (f + "/.accepted-new.json", "acceptance marks"), ("to-features/.accepted-proj.json", "acceptance marks")):
                 for cls in ((), ("--class", "read-only")):

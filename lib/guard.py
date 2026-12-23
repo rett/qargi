@@ -195,8 +195,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     directory is: an executor running as the same OS user could still edit the file by code the guard cannot see (HMAC-signed
     records are a later feature);
   - the verbs of the signed records: qargi marshal key|signers|resign (the lead's signing key, the allowed signers, a record signed
-    with the key), refused with their own reason; and a write to the allowed signers ($QARGI_STATE/marshal/<project>.signers, under
-    the marshal/ root above) or to the acceptance marks ($QARGI_STATE/features/.accepted-r2-<project>.json, under features/), which the
+    with the key), refused with their own reason; and a write to the allowed signers ($QARGI_STATE/marshal/<project>.signers), to the
+    signers of the whole-suite runs on another host (<project>.suite-signers beside it), both under the marshal/ root above, or to the acceptance marks ($QARGI_STATE/features/.accepted-r2-<project>.json, under features/), which the
     refusal names;
   - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
     an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
@@ -5135,6 +5135,9 @@ def refusal_text(what, dest, root):
     if root in plans_roots():
         return OwnReason("%s on %s would change %s, the lead's stored plans (plans/ of the state: qargi plan show prints them, and a stale token's refusal "
                          "reads them); a member does not write them: report the plan and its token in your task output" % (what, dest, root))
+    if root in switch_roots() and name.endswith(".suite-signers"):
+        return MarshalReason("%s on %s would change %s, the signers of the whole-suite runs on another host (the keys whose runs the owner accepts); %s"
+                             % (what, dest, root, MARSHAL_NOTE))
     if root in switch_roots() and name.endswith(".signers"):
         return MarshalReason("%s on %s would change %s, the marshal's allowed signers (the keys whose records are accepted); %s"
                              % (what, dest, root, MARSHAL_NOTE))
