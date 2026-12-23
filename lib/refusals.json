@@ -442,14 +442,14 @@
       "next": {"lead": "check the branch on origin and the open pull requests into master, then inspect release status before retrying", "host": "check the branch on origin and the open pull requests into master, then inspect release status before retrying"}
     },
     "release-pr-checks": {
-      "rule": "Release finish requires passing checks for the confirmed pull request unless the owner has explicitly accepted the risk",
-      "why": "the release needs evidence that CI passed on the exact head being released",
+      "rule": "Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head",
+      "why": "the release needs evidence that the tests passed on the exact head being released",
       "class": "release",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "phase": "enum:plan,apply,resume,final", "checks": "label"},
       "message": "release finish lacks passing pull request checks ({checks})",
-      "next": {"lead": "check release status, resolve the CI problem and plan the finish again. With unverified checks the workflow may lack the two lines that docs/flow/git-flow.md asks for", "host": "check release status, resolve the CI problem and plan the finish again. With unverified checks the workflow may lack the two lines that docs/flow/git-flow.md asks for"}
+      "next": {"lead": "check release status, resolve the CI problem and plan the finish again. With rejected checks the workflow may lack the two lines that docs/flow/git-flow.md asks for", "host": "check release status, resolve the CI problem and plan the finish again. With rejected checks the workflow may lack the two lines that docs/flow/git-flow.md asks for"}
     },
     "push-recovery-destination": {
       "rule": "Recovery must check the destination of the attempted release push",

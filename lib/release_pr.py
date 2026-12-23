@@ -141,14 +141,34 @@ def identify(rows, repo, base, branch, head, previous=""):
     return str(number)
 
 
+def read_checks(text, rc):
+    """The verdict of what `gh pr checks` printed.
+
+    `unreadable` (or exit 1) is only for output that tells nothing. Output that
+    shows a failed or pending check is never that, even when it is cut off or
+    mixed with other text, and neither are rows with a result we do not know.
+    """
+    try:
+        rows = evidence(text)
+    except (ValueError, RecursionError):
+        if re.search(r'"bucket"\s*:\s*"(?:fail|cancel|pending)"', text):
+            return "rejected"
+        raise
+    try:
+        return checks(rows, rc)
+    except ValueError:
+        return "rejected"
+
+
 def checks(rows, rc):
-    """Require explicit check results. A successful command alone proves nothing."""
-    # gh can exit 1 for failed checks and 8 for pending checks. Other
-    # failures can leave complete rows on stdout. Discard those rows.
-    if rc not in ("0", "1", "8"):
-        return "unverified"
+    """Require explicit check results. A successful command alone proves nothing.
+
+    Two verdicts tell apart what is not passed: `rejected` was read and is no
+    evidence of a pass, `unreadable` gave nothing to read.
+    """
+    # gh can exit 1 for failed checks and 8 for pending checks.
     if not isinstance(rows, list) or not rows:
-        return "nochecks" if rc == "0" else "unchecked"
+        return {"0": "nochecks", "8": "rejected"}.get(rc, "unreadable")
     counts = {"pass": 0, "fail": 0, "pending": 0, "skipped": 0}
     lines = []
     for row in rows:
@@ -161,14 +181,18 @@ def checks(rows, rc):
             raise ValueError("unknown check result")
         counts[state] += 1
         lines.append(f"{name}: {state}")
+    # Other failures of gh can leave complete rows on stdout. They cannot prove
+    # a pass, but a failed or pending row among them was read.
+    if rc not in ("0", "1", "8"):
+        return "rejected" if counts["fail"] or counts["pending"] else "unreadable"
     if (rc == "8" and counts["fail"]) or (rc == "1" and counts["pending"] and not counts["fail"]):
-        return "unverified"
+        return "rejected"
     if counts["fail"]:
         verdict = "failing"
     elif counts["pending"] or rc == "8":
         verdict = "pending"
     elif rc != "0" or not counts["pass"]:
-        verdict = "unchecked"
+        verdict = "rejected"
     else:
         verdict = "candidate"  # The check list cannot establish run provenance.
     return "\n".join([f"{verdict} {counts['pass']} {counts['fail']} {counts['pending']}", *lines])
@@ -306,7 +330,7 @@ if __name__ == "__main__":
         elif op == "identify":
             print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
-            print(checks(evidence(sys.stdin.read()), *args))
+            print(read_checks(sys.stdin.read(), *args))
         elif op == "run-name":
             print("run-name: " + RUN_NAME)
         elif op == "github-run":

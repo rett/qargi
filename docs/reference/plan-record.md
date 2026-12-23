@@ -17,7 +17,7 @@ The plans listed here keep it: the ones whose hashed input is plain lines or one
 | `release plan` | the version | `project kind version date keep allow-empty branch base head master second steps start-plan fix-paths*` and, with origin, `push-dest pull-request` |
 | `release start` | the version | `project kind branch base head version date files*` |
 | `release push` | the version | `project branch head push-dest pull-request` and, for a history join, `join master` |
-| `release finish` | the version | `project branch head second master second-head keep ignore-checks push-dest tag-sign pull-request`; the signed push also binds `pull-request`. A finish that was cut off: `record` |
+| `release finish` | the version | `project branch head second master second-head keep ignore-checks push-dest tag-sign pull-request checks`; the signed push also binds `pull-request` and `checks` (the state of the checks that the plan shows). A finish that was cut off: `record` |
 | `release publish` | the version | `project version tag notes title asset* signature` |
 | `release site` | the version | `project version tag site-branch site-head tree` |
 | `feature verify`, `release verify` (the waiver of a `verify.environment` part, `--waive-environment`) | the feature or the version | `project branch head environment part* waiver` |

@@ -1070,7 +1070,7 @@ COMMANDS = {
                                "is refused before anything moves and is run with its own plan and approval (a fix committed after start that changes a path outside fix_paths is pushed that way, release fix --push; one inside them rides the cut); the cut records it and goes on from "
                                "the new state. A step under the cut is the lead's, as approving is: it is refused (exit 2) in a member run and when QARGI_NESTED is set, and a --plan that is not the recorded cut's token (without --approved) is refused naming that a cut is recorded. "
                                "The cut binds the pull request target. Push records the pull request number and head for finish. "
-                               "Finish is still the push and tag gate. The cut's words are the owner's, and --ignore-checks WORDS at the call is recorded when used. "
+                               "Finish is still the push and tag gate. The cut's words are the owner's, and --ignore-checks WORDS at the call is recorded when used. It covers only checks that cannot be read, as finish read them first at that call, and needs a passing release verify at the head. "
                                "Run again, plan shows the recorded cut and which steps ran (release status does too); --again discards it. A cut cannot begin once the branch or the tag exists."),
                          examples=["qargi release plan 0.2.4", "qargi release plan 0.2.4 --date 2026-11-12 --plan TOKEN --approved \"cut 0.2.4\"", "qargi release start 0.2.4 --plan TOKEN"]),
             "start": verb("Cut release/VERSION from develop (hotfix/VERSION from master) and bump the version", [("VERSION", "none")], [PROJECT_OPT, HOTFIX_OPT, opt("--date", "the changelog and man page date (default today)", "YYYY-MM-DD"),
@@ -1176,7 +1176,7 @@ COMMANDS = {
                          examples=["qargi release push 0.2.4 --dry-run", "qargi release push 0.2.4 --dry-run --plan TOKEN"]),
             "finish": verb("After the checks pass: merge into master, tag, merge the tagged commit back, delete the branch, push", [("VERSION", "none")],
                            [PROJECT_OPT, HOTFIX_OPT, opt("--keep", "keep the branch"),
-                            opt("--ignore-checks", "allow failed, pending or unavailable checks for this scope only. The audit log records WORDS and the scope when used. A wrong or ambiguous pull request still refuses", "WORDS"),
+                            opt("--ignore-checks", "pass over checks that cannot be read, in your own words. Needs a passing release verify at the released head. Checks that were read and did not pass, and a missing, wrong or ambiguous pull request, still refuse. The audit log records WORDS, the reason and the scope when used", "WORDS"),
                             PLAN, APPROVED, RESOLVED_OPT],
                            desc=("A release or hotfix branch that adds or changes a path under .qargi-drafts/ since it parted from master is refused (exit 1, code draft-not-mergeable), before the plan: "
                                  "a draft enters the library from its run (qargi skill|tool import --from-run), and merged into master it would ship pack content nobody approved as a pack. "
@@ -1186,11 +1186,14 @@ COMMANDS = {
                                  "On GitHub.com the plan binds one open pull request by number, repository (repo.url), target master, release or hotfix branch and exact head commit. "
                                  "Apply confirms the same identity. Another base, a stale head or multiple matches refuse even with --ignore-checks. Pull requests and runs of forks are left out: they neither block nor count. "
                                  "The GitHub CLI needs Actions and contents read access. One workflow declares its required jobs in a # qargi-release-checks: JSON list and records the event in its run name (see docs/flow/git-flow.md). "
-                                 "Without these lines the checks stay unverified, and the refusal gives the reason and the lines to add. "
+                                 "Without these lines the checks are rejected, and the refusal gives the reason and the lines to add. "
                                  "Use the documented run-name line exactly. Finish requires the event and run association to match the pull request number, base and head. Each required check must link to its distinct successful job in the latest run. Finish reads checks again at final confirmation, including signed retries. "
-                                 "The plan lists the checks (gh pr checks by number) and refuses, without a token, while one fails, is pending or lacks verified run evidence, "
-                                 "unless --ignore-checks WORDS is given; the plan token covers the words. A missing gh, no pull request or no checks is a warning in the plan, and the apply then refuses "
-                                 "(the checks are read again) unless --ignore-checks is given. Other forges also need these words, under a cut too, whose token never covers the push there. Without origin a passing local whole-suite run is required. "
+                                 "The plan lists the checks (gh pr checks by number) and refuses, without a token, while they have not passed. The same rule decides at the plan, the apply, the final confirmation and the resume of a signed finish. "
+                                 "Checks that were read and did not pass always refuse: one fails or is pending, the run evidence is rejected, or none is reported although the released commit has a workflow under .github/workflows/. "
+                                 "So does a missing pull request, which release push opens. Checks that cannot be read refuse too, unless --ignore-checks WORDS is given and the whole suite has a recorded pass "
+                                 "(release verify VERSION) at exactly the released head, whose tree the merge into master must have. Cannot be read means: gh is missing or not signed in, a lookup or its decoder failed, the forge is not GitHub.com, "
+                                 "or no checks are reported and the released commit has no such workflow. The words cover only the state of the checks that the plan showed. The plan token binds that state, and a prepared finish records it. "
+                                 "Other forges need these words and that local pass, under a cut too, whose token never covers the push there. Without origin a passing local whole-suite run is required. "
                                  "A clean worktree that release fix made is removed with the branch. "
                                  "The second merge is of the master merge commit that carries the tag (message \"Merge tag 'VERSION' into develop\"); it may conflict, usually over the version number (the model says so), "
                                  "and the message then names the tag and the short sha of that commit, which is kept in a .master file beside the worktree and used again only when it is a merge of the current master and the branch head. "
@@ -1219,7 +1222,7 @@ COMMANDS = {
                                  "refs/qargi/pending/VERSION/, moves no branch, makes no tag, pushes nothing and exits 4: the finish awaits the owner's signature "
                                  "(qargi release sign-tag VERSION --key FILE at the owner's terminal, or --request and then --signature FILE for a signature made on the owner's signing machine). Run again then, finish prints the plan of the push with its own token, which binds the project, the version, "
                                  "the old and new ids of master, the second target and the tag ref, the exact signed tag object (verified again by its id against the owner's signers), the push "
-                                 "addresses, the prepared pull request identity, the key's fingerprint, the signers file, --keep and --ignore-checks. The token of the first part and the cut's token are refused (plan-stale, "
+                                 "addresses, the prepared pull request identity, the key's fingerprint, the signers file, --keep, --ignore-checks and the state of the checks it shows. The token of the first part and the cut's token are refused (plan-stale, "
                                  "cut-not-covering), so the push of a signed tag always takes the owner's words. Before the push it checks again the branch head, the pull request's checks, "
                                  "the inputs of the preparation, the owner's trust, the remote's heads (they must be where the plan saw them) and that the tag is absent at the push address; then it "
                                  "pushes master, the second target and the tag in one atomic push, each by its exact old id. A push whose answer was lost (state push-attempted) is resolved by "
