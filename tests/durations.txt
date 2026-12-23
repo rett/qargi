@@ -274,7 +274,7 @@
 15 python3 tests/test_provider.py CasesSealedAdapter
 180 python3 tests/test_provider.py ExceptCases
 8 python3 tests/test_member_sandbox.py
-15 python3 tests/test_member_box.py
+33 python3 tests/test_member_box.py
 3 python3 tests/test_escape_corpus.py
 114 bash tests/test_member_sandbox_dispatch.sh
 1 python3 tests/test_runtime_exec.py
