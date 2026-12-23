@@ -182,6 +182,14 @@ jq -e --arg h "$H" '.verb == "feature verify" and .name == "names" and .head == 
 [ -s "$SB/suite-logs/app.remote-${H:0:12}.log" ] && ok "the log of the suite is suite-logs/app.remote-COMMIT.log" || no "log: $(ls "$SB/suite-logs")"
 [ "$(digest "$RB")" = "$r0" ] && ok "the project's own repository is what it was, byte for byte" || no "the repository changed"
 
+# the state on one file system and the repository on another, where git cannot link the objects: the repository is copied to a tmpfs of a mount namespace
+mkdir "$T/disk" "$T/far"; full; mv "$T/req" "$T/far/request.new"; cp "$T/bundle" "$T/far/bundle"
+if command -v bwrap >/dev/null && bwrap --unshare-user --dev-bind / / --tmpfs "$T/disk" true 2>/dev/null; then
+  # shellcheck disable=SC2016  # the text is for the shell of the namespace
+  bwrap --unshare-user --dev-bind / / --tmpfs "$T/disk" sh -c 'cp -a "$1" "$2/app" && ! ln "$2/app/.git/HEAD" "$3/linked" 2>/dev/null && python3 -I "$4" clone --repo "$2/app" --dir "$3"' sh "$RB" "$T/disk" "$T/far" "$SR" > "$T/o" 2> "$T/e"
+  { [ "$(a .ok)" = true ] && [ "$(git -C "$T/far/clone" rev-parse HEAD)" = "$H" ] && git -C "$T/far/clone" fsck --connectivity-only >/dev/null 2>&1; } && ok "a state and a repository on two file systems: the objects are copied" || no "two file systems: $(out)"
+else echo "skip the clone across two file systems: unprivileged namespaces (bwrap) are not available here"; fi
+
 # --- 5. again
 full; send "$T/bundle"; n=$(runs)
 { [ "$(a .answer)" = "done" ] && [ "$n" = 1 ]; } && ok "a stored document is answered without a run" || no "stored: $(out)"

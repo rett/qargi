@@ -388,7 +388,8 @@ def build_clone(repo, d, req):
         done = git(repo, "bundle", "verify", "-q", bundle)
         if done.returncode:
             raise Bad("bundle-invalid", "git does not accept the bundle here: %s" % said(done))
-    done = git(None, "clone", "-q", "--local", "--no-checkout", "--template=", "--origin", "origin", "--", repo, clone)
+    # without --local: git links the objects either way, but with the option it stops where it cannot link (the state and the repository on two file systems) instead of copying
+    done = git(None, "clone", "-q", "--no-checkout", "--template=", "--origin", "origin", "--", repo, clone)
     if done.returncode:
         raise Bad("clone", "the clone of the run could not be made: %s" % said(done))
 

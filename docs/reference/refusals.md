@@ -2731,7 +2731,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `cause` (enum:request-invalid,project,identity-differs,qargi-differs,bundle-incomplete,bundle-digest,bundle-invalid,key,clone,object-missing,tree-differs,refs,start,failed).
 - Message: `the request for a whole-suite run was refused here ({cause}); nothing was run`
-- Next, for a lead: on the asking host: correct what the cause and the text name (the project, its test command, verify.environment and qargi must be equal on both hosts; this host needs its signing key, qargi marshal key init) and send the request again, or verify there; nothing was run here
+- Next, for a lead: on the asking host: correct what the cause and the text name (the project, its test command, verify.environment and qargi must be equal on both hosts; this host needs its signing key, qargi marshal key init, and for the clone a repository it can read and room in its state directory) and send the request again, or verify there; nothing was run here
 
 ## Class verify-environment
 
