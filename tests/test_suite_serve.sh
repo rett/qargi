@@ -83,6 +83,7 @@ state_is() { ask "$1"; [ "$(a .state)" = "$2" ]; }
 until_state() { wait_until "state_is $1 $2" 60; }   # COMMIT STATE
 runs() { if [ -f "$CTL/runs" ]; then wc -l < "$CTL/runs"; else echo 0; fi; }
 reset() { rm -rf "${CTL:?}"/* "${SB:?}/suite-remote"; }
+wts() { find "$SB" -maxdepth 1 -name 'release-wt.*' | LC_ALL=C sort; }   # the checkouts there are now
 d_of() { echo "$SB/suite-remote/app/$1"; }
 # digest DIR: every file of the directory with its mode and bytes
 digest() { (cd "$1" && find . -type f -printf '%p %m\n' -o -printf '%p %y %m\n' | LC_ALL=C sort; cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum; }
@@ -228,6 +229,7 @@ let_slot
 reset; hold_slot; n=$(wc -l < "$SB/history/app.jsonl"); full; send "$T/bundle"
 queued() { ask "$H"; jq -e '.state == "queued" and .queue.place == 1 and (.queue.behind | contains("suite run"))' "$T/o" >/dev/null; }
 wait_until queued 30 && ok "a run waits its turn in the queue, and ask says its place and behind what" || no "queued: $(out)"
+{ [ -d "$(d_of "$H")/lock" ] && [ ! -e "$(d_of "$H")/checkout" ] && [ -z "$(wts)" ]; } && ok "while it waits it has no checkout and names none" || no "a checkout while it waits: $(wts) $(cat "$(d_of "$H")/checkout")"
 echo "ok: updated" > "$CTL/tool"; let_slot; until_state "$H" gone
 { [ "$(a .reason.code)" = doctor-differs ] && a .reason.text | grep -q 'updated' && [ "$(runs)" = 0 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && [ "$(wc -l < "$SB/history/app.jsonl")" = "$n" ]; } \
   && ok "a tool that changed while the run waited ends it before the suite" || no "second doctor: $(out)"
@@ -245,7 +247,7 @@ reset; request "$L"; bundled refs/heads/feature/leaves --tags refs/remotes/origi
 # directories that nobody may write to, left by the doctor and by the suite: the checkouts go all the same, and one that cannot be removed is named
 git -C "$A" checkout -q -b feature/shut "$D0"; lock='mkdir shut; touch shut/in; chmod a-w shut'
 printf '%s\necho "ok: tool 1.0"; echo doctor >> %s\n' "$lock" "$CTL/doctors" > "$A/doctor.sh"; printf '%s\necho run >> %s\n' "$lock" "$CTL/runs" > "$A/suite.sh"
-git -C "$A" commit -qam shut; L=$(git -C "$A" rev-parse HEAD); wts() { find "$SB" -maxdepth 1 -name 'release-wt.*' | LC_ALL=C sort; }
+git -C "$A" commit -qam shut; L=$(git -C "$A" rev-parse HEAD)
 shut() { request "$L" "$@"; bundled refs/heads/feature/shut --tags refs/remotes/origin/develop "^$D0"; wire "$T/bundle" | PATH=$T/keepbin:$PATH "$DA" suite serve >"$T/o" 2>"$T/e"; until_state "$L" "done"; }
 reset; shut
 { [ "$(runs)" = 1 ] && [ -z "$(wts)" ] && [ ! -e "$(d_of "$L")/checkout" ]; } && ok "read-only directories in a checkout do not keep it" || no "read-only: $(wts) $(out)"

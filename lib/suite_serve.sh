@@ -13,8 +13,9 @@
 #   lock/         the pid lock of the run (pid_lock, gitflow.sh); its holder is the run that is alive
 #   request.json  the request, while the run goes on and after a run that ended without a result
 #   clone/ bundle what the run is made in and of, gone when it ends
-#   checkout      the paths of the checkouts of the run, one to a line: each run of the doctor and the suite has one of its own. The next run removes what a killed run left. A
-#                 checkout that could not be removed (a program of the project left what this user may not remove) stays named here after the run too
+#   checkout      the path of the checkout the run has now, written before the checkout is made: each run of the doctor and the suite has one of its own, one after the other, and
+#                 while the run waits in the queue it has none and there is no such file. The next run removes the one that a killed run left. A checkout that could not be
+#                 removed (a program of the project left what this user may not remove) stays named here, one path to a line, after the run too
 #   output errors what the run printed, kept after a run that ended without a result (the output of the suite itself is in suite-logs/PROJECT.remote-COMMIT.log)
 #   reason.json   why a run ended without a result; a run that was killed leaves none
 #   document signature   the result, a pass or a fail, and the signature over its bytes (namespace qargi-suite-run/1). A new run removes them when it starts
@@ -172,7 +173,7 @@ serve_exit() {
   INTENT_LOCK=$lock; intent_unlock   # last: whoever sees no holder sees the end of the run
 }
 # serve_checkout -> WT: a new checkout of the commit. Its path is in SDIR/checkout before anything is made there, so that the run after a killed one finds it whenever the kill
-# came. The one before it is gone (cleanup) when this is called, unless it could not be removed: then its line is still there
+# came. The one before it is gone when this is called, and its line with it (serve_doctor), unless it could not be removed: then its line is still there
 serve_checkout() {
   local w
   { w=$(mktemp -u "$DA_STATE/release-wt.XXXXXX") && printf '%s\n' "$w" >> "$SDIR/checkout"; } || fail "the path of the checkout could not be kept in $SDIR"
@@ -186,6 +187,7 @@ serve_doctor() {
   # shellcheck disable=SC2154  # af is set by project_load
   SDOC=$(run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 python3 -I "$SR" doctor --repo "$WT" --answers "$af") || fail "the doctor command could not be run"
   cleanup
+  serve_drop || true   # its line goes too: a run that waits in the queue names no checkout
   d=$(jq -nc --slurpfile r "$SDIR/request.json" --slurpfile f <(printf '%s' "$SDOC") '{asked: $r[0].doctor, found: $f[0]}' | sremote differs) || fail "the doctor lines could not be compared"
   [ "$(jq -r .equal <<<"$d")" != true ] || return 0
   sremote reason --dir "$SDIR" --code doctor-differs --text "$(jq -r .text <<<"$d")" >/dev/null

@@ -87,9 +87,9 @@ There is no document (and the reason says why) when it would be larger than 1 Mi
 | the directory of a commit (mode 700) | `$QARGI_STATE/suite-remote/PROJECT/COMMIT/` |
 | the result | `document`, `signature` |
 | a run that ended without a result | `request.json`, `reason.json`, `output`, `errors` |
-| while the run goes on | also `lock/`, `clone/`, `bundle`, `checkout` |
+| while the run goes on | also `lock/`, `clone/`, `bundle`, and `checkout` while there is a checkout |
 | the log of the suite | `$QARGI_STATE/suite-logs/PROJECT.remote-COMMIT12.log`, with its gate list, launcher reports and skip reports beside it |
 
-The clone, the bundle and the checkout are removed when the run ends, and by the next run of the commit after a run that was killed: `checkout` holds the path of the checkout from before it is made. A checkout with something in it that this user may not remove stays, with a warning, and stays named in `checkout`. The results stay: nothing removes them, and `rm -r` of the directory of a commit without a run is safe. A lead-state bundle does not carry them.
+The clone, the bundle and the checkout are removed when the run ends, and by the next run of the commit after a run that was killed: `checkout` holds the path of the checkout from before it is made; while the run waits in the queue it has none, and there is no such file. A checkout with something in it that this user may not remove stays, with a warning, and stays named in `checkout`. The results stay: nothing removes them, and `rm -r` of the directory of a commit without a run is safe. A lead-state bundle does not carry them.
 
 `qargi suite status` shows the run with the verb `suite serve` and the name of the feature. `qargi history` on this host has it as a `feature verify` of this host.
