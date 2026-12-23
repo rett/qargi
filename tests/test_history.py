@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
         return p
 
     def write_suite(self, project="demo", result="pass", head=HEAD, tree=TREE, command=CMD, env_id="", branch="feature/x", names=None, gates=None, log=True,
-                    name="x", started="2026-11-27T01:02:03Z", seconds=7, verb="feature verify", host=""):
+                    name="x", started="2026-11-27T01:02:03Z", seconds=7, verb="feature verify", host="", ended=""):
         """`history.py write suite` in this process (the state is the environment's); the failing names and the gates go through files."""
         args = ["suite", "--project", project, "--verb", verb, "--name", name, "--branch", branch, "--head", head, "--tree", tree,
                 "--command=" + command, "--env-id=" + env_id, "--result", result, "--started", started, "--seconds", str(seconds), "--load-start", "0.50"]
@@ -95,6 +95,8 @@ class Base(unittest.TestCase):
             args += ["--gates", g]
         if host:
             args += ["--host", host]
+        if ended:
+            args += ["--ended", ended]
         rc = W.write_main(args)
         self.assertEqual(rc, 0)
         return H.read(project, warn=False)[0][-1]
@@ -1027,6 +1029,21 @@ class Host(Base):
         rc, out, _ = self.run_cli("history", "--project", "demo", "--json")     # the document is checked against its registry file before it is printed
         self.assertEqual(rc, 0)
         self.assertEqual([e.get("host") for e in json.loads(out)["entries"]], ["lead@second.example", None])
+
+    def test_a_run_of_another_host_has_the_end_it_had_there_and_no_load_of_this_host(self):
+        e = self.write_suite(host="second.example", ended="2026-11-27T01:03:04Z")
+        self.assertEqual((e["ended"], e["load_end"]), ("2026-11-27T01:03:04Z", None))
+        self.assertGreater(e["time"], e["ended"])                            # the entry is of now
+        self.assertIsNotNone(self.write_suite()["load_end"])
+
+    def test_an_end_that_is_not_one_of_another_host_is_not_written(self):
+        for more in (["--ended", "2026-11-27T01:03:04Z"], ["--host", "second.example", "--ended", "yesterday"]):
+            args = ["suite", "--project", "demo", "--verb", "feature verify", "--name", "x", "--branch", "feature/x", "--head", HEAD, "--tree", TREE, "--command=" + CMD,
+                    "--result", "pass", "--started", "2026-11-27T01:02:03Z", "--seconds", "7"] + more
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(W.write_main(args), 1)
+            self.assertIn("is not the time a run of another host ended", err.getvalue())
+        self.assertFalse(os.path.exists(self.path()))
 
     def test_a_host_that_is_no_principal_is_not_written(self):
         for bad in ("two words", "-dash", "a\nb", "x" * 129):

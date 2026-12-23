@@ -360,14 +360,17 @@ def suite_entry(project, a, state=None):
     host = getattr(a, "host", "")
     if host and not HOST_RE.fullmatch(host):
         raise HistoryError("%r is not the principal of a host" % (host,))
+    over = getattr(a, "ended", "")                          # when a run of another host ended: the entry is written when its result is taken here
+    if over and (not host or time_of(over, False) is None):
+        raise HistoryError("%r is not the time a run of another host ended" % (over,))
     names = [n[:MAX_NAME] for n in read_lines(a.names)]
     eid = secrets.token_hex(8)
     ended = now()
     entry = {"schema": SCHEMA, "kind": ENTRY_KIND, "entry_kind": "suite", "id": eid, "project": project, "time": ended,
              "verb": a.verb, "name": a.name, "branch": a.branch, "head": a.head, "tree": a.tree, "command": a.command,
-             "environment_id": a.env_id or None, "gates": gates_of(a.gates), "result": a.result, "started": a.started, "ended": ended,
+             "environment_id": a.env_id or None, "gates": gates_of(a.gates), "result": a.result, "started": a.started, "ended": over or ended,
              "seconds": a.seconds, "queue_wait_s": max(getattr(a, "queue_wait_s", 0), 0), "failing_tests": names[:MAX_FAILING], "failing_total": len(names),
-             "load_start": a.load_start if a.load_start and LOAD_RE.match(a.load_start) else None, "load_end": load_average(),
+             "load_start": a.load_start if a.load_start and LOAD_RE.match(a.load_start) else None, "load_end": None if host else load_average(),
              "attempt": 1, "log": keep_log(eid, a.log, state)}
     if host:
         entry["host"] = host                               # only for a run of another host: an entry without it is a run of this one

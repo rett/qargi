@@ -211,7 +211,7 @@
             ],
             "pattern": "^[0-9]+\\.[0-9]+$",
             "x-when": "entry_kind is suite",
-            "description": "The same when the run ended."
+            "description": "The same when the run ended; null for a run of another host."
           },
           "attempt": {
             "type": "integer",
