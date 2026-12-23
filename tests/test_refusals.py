@@ -765,6 +765,28 @@ class TheShellHelpers(unittest.TestCase):
         self.assertIn("nothing was pushed", err)
         self.assertNotIn("qargi-refusal/1 ", err)
 
+    def test_a_failed_second_lookup_after_the_push_is_a_plain_error_that_says_what_was_pushed(self):
+        # pr_after_push looks the pull request up again once the branch is on origin. A lookup that fails then is no refusal of the catalogue
+        # (no contract line, exit 1): the push happened, and the line says so and what to do about the pull request.
+        script = '''
+            verb=push VER=1.0.0 HOTFIX='' CUT='' GH=${GHPATH:-true} PR_STATE=nopr PR_TARGET="$PR_REPO $PR_BASE $BR"
+            pr_target() { :; }
+            ghq() { printf '%s' "$ROWS"; return "$STATUS"; }
+            pr_after_push ""
+        '''
+        for name, ghpath, rows, status, want in (
+                ("the lookup fails and says nothing", "", "", 1,
+                 "pushed release/1.0.0, but pull request lookup failed: no pull request was verified; check it and plan the push again"),
+                ("the lookup fails after part of an answer", "", "[", 1,
+                 "pushed release/1.0.0, but partial pull request response: no pull request was verified"),
+                ("gh is gone after the push", "/nonexistent/gh", "[]", 0,
+                 "pushed release/1.0.0, but gh is not installed: open the pull request into master yourself")):
+            with self.subTest(name):
+                rc, out, err = self.release_helper(script, GHPATH=ghpath, ROWS=rows, STATUS=str(status))
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertEqual(err.strip(), "qargi: " + want)
+                self.assertNotIn("qargi-refusal/1 ", err)
+
     def test_bulk_keeps_leading_and_later_records_separate(self):
         script = """
             source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
