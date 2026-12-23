@@ -3301,7 +3301,8 @@ class Marshal(HookCase):
                 with open(os.path.join(self.run_dir, "ability"), "w") as f:
                     f.write(role)
                 for c in ("qargi history", "qargi history --json", "qargi history show 0123abcd", "/opt/q/bin/qargi history --kind suite", "bin/qargi history",
-                          "env FOO=1 qargi history", "true && qargi history", "bash -c 'qargi history show abcd'"):
+                          "env FOO=1 qargi history", "true && qargi history", "bash -c 'qargi history show abcd'", "qargi history stats", "qargi history stats --since 2026-12-01 --json",
+                          "bin/qargi history stats"):
                     result = self.bash(c)
                     self.assertEqual(result.returncode, 2, (c, result.stderr))
                     self.assertIn("qargi history is a read-only query reserved for the lead", result.stderr)

@@ -846,7 +846,7 @@ COMMANDS = {
         },
     },
     "history": {
-        "summary": "The history of the whole-suite runs and of the review reports of a project: evidence, newest first",
+        "summary": "The history of the whole-suite runs and of the review reports of a project: evidence, newest first, and the figures of its runs",
         "desc": ("Every run of qargi feature verify and qargi release verify leaves one entry in the history of its project when it ends, pass or fail (and as interrupted when the verb is "
                  "stopped before it had a verdict), and every qargi review check of a report-only run of the lead's registry leaves one for the report. The file is STATE/history/PROJECT.jsonl: "
                  "one JSON object a line, appended and never rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
@@ -855,15 +855,23 @@ COMMANDS = {
                  "(1 plus the earlier runs of the same head, tree and command) and the path of its log, kept under STATE/suite-logs/runs/ID.log (the newest 20 of a project, and the latest pass of each branch). "
                  "A review entry names the run, the verdict word, the sha256 of the report (never its text), the base, and the role, class, runtime, model and vendor (the family the runtime's descriptor gives) "
                  "as the lead's registry records them. Lead only under the current member guard, as qargi backlog graph is. The page docs/reference/history.md describes the file; "
-                 "qargi help json qargi-history-entry and qargi-history show the fields."),
+                 "qargi help json qargi-history-entry and qargi-history show the fields. "
+                 "stats prints the figures of the suite entries, read only (nothing is written, no record, cache, ref or lock file): the runs, hours and median seconds by result and in total, the hours of queue wait, "
+                 "the runs, passes, fails, interruptions and hours of each verb and name (a feature or a release; in text the 10 with the most hours), the superseded passes (a pass of a name that a later pass of the same verb "
+                 "and name follows on another head: a pass that cannot have been the last one; the history does not know whether a pass was merged, so the last pass is not called used), the reruns of a key (head, tree, command "
+                 "and environment id) that already had a fail and how many of them passed, the same by tree, the heads with more than one interruption, the passes, median, 90th percentile and last three seconds of each command "
+                 "identity and environment id, and, for a run with declared gates, the passes, fails and median seconds of each gate and the fails of a gate that ran after a slower gate had ended in the same run. Each id counts "
+                 "once, only suite entries count, and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
+                 "figure and counted as without, never guessed. It reads the same file as the list, with the same skipped lines, project and member guard."),
         "scripts": ["history.py"],
-        "usage": [("ACTION", ("show",), True), ("ID", "none", True)],
+        "usage": [("ACTION", ("show", "stats"), True), ("ID", "none", True)],
         "opts": [PROJECT_OPT,
-                 opt("--kind", "only entries of this kind: suite or review (a list, not show)", "KIND", ("suite", "review")),
-                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite entry or the base of a review entry (a list, not show)", "SHA"),
-                 opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show)", "N"),
-                 opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry)")],
-        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history show 0123456789abcdef --json"],
+                 opt("--kind", "only entries of this kind: suite or review (a list, not show or stats)", "KIND", ("suite", "review")),
+                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite entry or the base of a review entry (a list, not show or stats)", "SHA"),
+                 opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
+                 opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
+                 opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],
+        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
     },
     "suite": {
         "summary": "The queue of the whole-suite runs of this user: take the slot, see who holds it",

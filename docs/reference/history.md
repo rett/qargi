@@ -47,6 +47,7 @@ A **review entry** (`entry_kind` `review`) is added by `qargi review check` of a
 ```
 qargi history [--project P] [--kind suite|review] [--head SHA] [--limit N] [--json]
 qargi history show ID [--project P] [--json]
+qargi history stats [--project P] [--since DATE] [--json]
 ```
 
 The list is newest first, at most `--limit` entries (default 20, at most 1000). `--head` is a prefix of 4 to 64 hex digits and matches the head of a suite entry and the base of a review entry. The text has one row for each entry:
@@ -60,6 +61,37 @@ TIME                  KIND    NAME   HEAD      TREE      RESULT  SECONDS  ATTEMP
 With `--json` the verb prints one document of the draft kind `qargi-history` (`project`, `matched`, `skipped` and `entries`, each of the kind `qargi-history-entry`), checked against its registry file before it is printed. It exits 0 after a complete document, also when nothing matches; 70 when the document fails its registry file (nothing is printed), 1 when the history cannot be read or `show` names no entry (or more than one) and 2 for a wrong call. `show ID` takes the whole id or a prefix of 4 digits or more, prints every field of the entry (a command or a test name with a control character is shown escaped), and with `--json` prints the entry as it was stored.
 
 Lead only under the current member guard, as `qargi backlog graph` is.
+
+## The figures
+
+```
+qargi history stats [--project P] [--since DATE] [--json]
+```
+
+`stats` says what the whole-suite runs cost and how many of them were of use, in figures worked out from the suite entries of the history and from nothing else. It is as read-only as the list: it reads the same file, with the same skipped lines (counted in `skipped` and warned about on standard error), the same project (`--project`, else the one in effect) and the same member guard, and it writes nothing at all: no record, cache, ref, lock file or directory. The figures are evidence like the entries: no verb decides from them, and they say nothing about what was merged.
+
+What is counted:
+
+- **Suite entries only** (review entries are not), **each id once**: a line whose id an earlier line already has is left out (`duplicate_ids`), and the first line counts.
+- **`--since DATE`**: only the entries whose `started` is at or after DATE, a UTC date `YYYY-MM-DD` (its midnight) or a UTC time `YYYY-MM-DDTHH:MM:SSZ`; the entry that started at exactly that time is in. The default is all. An entry whose `started` cannot be read cannot be placed against the date: it is left out and counted in `without.started`. `--since` belongs to `stats`; the list and `show` refuse it, as `stats` refuses `--head`, `--limit` and `--kind` and an ID.
+
+The figures:
+
+| Figure | What it is |
+| --- | --- |
+| results | the runs, the hours and the median seconds of the passes, the fails, the interrupted runs and all the runs together; and the hours of **queue wait** (`queue_wait_s`, which is not part of `seconds`) |
+| names | for each verb and name (a feature or a release): runs, passes, fails, interruptions and hours; in text the 10 with the most hours and a line that says how many are left out, in `--json` all of them |
+| superseded passes | a pass of a verb and name that a **later** pass of the same verb and name follows **on another head**, with their hours: a pass that cannot have been the last one of its name. The history does not know whether a pass was merged, so the last pass is not called used, and a superseded pass is not called wasted either; two names that share a head do not supersede each other |
+| reruns | the runs of a key that **already had a fail**, and how many of them passed. The key is the head, the tree, the command and the `verify.environment` id; the same figure is given by tree, with the key tree, command and environment id, where two heads with one tree are one content. Every later run of such a key counts, whatever its result |
+| interruptions per head | the heads with more than one interrupted run, with their number |
+| commands | for each command identity and environment id, the passes (those with whole seconds), the median and the 90th percentile of their seconds, and the seconds of the last three of them, the newest last. The command can be long: text cuts it at 60 characters, `--json` has it whole |
+| gates | for each declared gate that passed or failed in a counted run: the passes, the fails and the median seconds (over both); and the **late fails**, the fails of a gate that ran after a slower gate had already ended in the same run, with the seconds the gates before it had taken. A run stops at the first failed gate, so such a fail is what a cheaper-first order of the gates would have reached sooner |
+
+Hours have one decimal in text; `--json` has whole seconds. A median is the 50th percentile and a percentile is the **nearest-rank** one: of the n values sorted, the one at the position `ceil(p * n / 100)` counting from 1, so every figure is one of the values and the median of an even number of values is the lower of the middle two.
+
+An entry that lacks a field a figure needs (an older version may lack `environment_id`, `gates`, `tree` or `queue_wait_s`; a `seconds` or a `result` can be missing or odd too) is **left out of that figure and counted in `without`**, one count for each figure, and the text names the figures that have one: nothing is guessed. A history with no suite entry (none at all, or none since DATE) prints `no suite entries of PROJECT` and exits 0; with `--json` it is a document with every count 0.
+
+With `--json` the verb prints one document of the draft kind `qargi-history-stats` (`qargi help json qargi-history-stats` shows its fields), checked against its registry file before it is printed. Its exit statuses are those of the list: 0, 1 for a history that cannot be read, 2 for a wrong call and 70 for a document that fails its registry file.
 
 ## What it does not do
 
