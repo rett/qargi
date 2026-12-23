@@ -30,6 +30,8 @@
 # one that takes longer than its timeout, or leaves a process running, fails. The directories at the top level of the suite's TMPDIR
 # are compared before and after every step: one the step removed, or left, is named in its block and in the summary (a warning: with
 # TMPDIR unset that place is /tmp, shared with every other process on the host).
+# The python3 of the tests reads the compiled form of lib/ from a cache the run makes for itself, outside the checkout (tests/bytecode.py): read-only, checked by
+# hash against the source at every import, and a step during which it changed fails.
 # Output: one block per step, printed when it ends (so in completion order, never interleaved), then a summary. The log of a
 # failed step is kept in a directory the block names. `FAILED: <command>` marks a failed step and the last line is
 # `total: Ns (passed|FAILED)`; the exit status is 1 on any failure, and on a selection of no step (`no step selected`: an --only that
@@ -45,7 +47,8 @@ SUITE_TMP=${TMPDIR:-/tmp}   # the caller's temporary directory: WORK is made in 
 WORK=$(mktemp -d) || exit 1
 HOME=$WORK/home; export HOME; mkdir -p "$HOME" "$WORK/out"
 KEEP=
-trap 'for _p in $(jobs -p); do kill "$_p" 2>/dev/null; done; rm -rf "$WORK"' EXIT
+PYC=   # the bytecode cache of the run (below), read-only: made writable before it is removed
+trap 'for _p in $(jobs -p); do kill "$_p" 2>/dev/null; done; [ ! -d "$WORK/pyc" ] || chmod -R u+rwX "$WORK/pyc"; rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
 cd "$(dirname "$0")/.." || exit 1
 
@@ -231,6 +234,25 @@ fi
 npool=${#it_step[@]}
 for ((r = 1; r <= repeat; r++)); do for i in "${ser[@]+"${ser[@]}"}"; do it_step+=("$i"); it_rep+=("$r"); done; done
 
+# ---- the bytecode cache of the run: the compiled lib/ and the modules of python it uses (tests/bytecode.py), so that a python3 a test starts does not
+# compile them again. Every file is checked by hash against its source at each import, so an edited source is never run from an old file. That says
+# nothing of the code in the file, so nothing may change in the cache once it is made: it is outside the checkout, made fresh by every run and read-only,
+# and its state (pyc_state: each entry's mode, inode, size and time of last change, which no program can set back) is compared before and after every step. A
+# step during which it changed fails, whatever it said, and the steps that start later run without the cache. A cache that cannot be made is said and
+# left out: the steps are then slower, nothing else.
+pyc_state() { find "$WORK/pyc" -printf '%P|%y|%m|%i|%s|%C@\n' 2>&1 | LC_ALL=C sort | cksum; }
+make_pyc() {
+  local i need=0
+  [ -f tests/bytecode.py ] && [ -d lib ] || return 0   # a runner copied beside other tests has none
+  for i in "${it_step[@]+"${it_step[@]}"}"; do case ${s_cmd[i]} in shellcheck\ *) ;; *) need=1;; esac; done
+  [ "$need" = 1 ] || return 0
+  if python3 -I -B tests/bytecode.py "$PWD" "$WORK/pyc" "$jobs" >"$WORK/out/pyc.log" 2>&1; then
+    PYC=$WORK/pyc; PYC_STATE=$(pyc_state)
+  else
+    echo "tests/run.sh: no bytecode cache, the steps are slower: $(tail -n 1 "$WORK/out/pyc.log")"
+  fi
+}
+
 # ---- one step. It runs in a session of its own (so a timeout, or the end of the step, reaches every process it started), with
 # no standard input and no open file but its output. Its output goes to $WORK/out/K.log, its seconds to K.sec, its process group
 # to K.pgid, the processes left over to K.left and its status to K.rc (written last).
@@ -298,16 +320,17 @@ dirs_changed() {   # dirs_changed BEFORE AFTER -> a line "removed PATH" per dire
   LC_ALL=C comm -13 "$1" "$2" | sed 's/^/left /'
 }
 run_one() {
-  local k=$1 i=${it_step[$1]} h=$WORK/home-$1 t=$WORK/tmp-$1 r pg left
+  local k=$1 i=${it_step[$1]} h=$WORK/home-$1 t=$WORK/tmp-$1 r pg left pyc=$PYC
   local -a words
   mkdir -p "$h" "$t"
   case ${s_cmd[i]} in
     shellcheck\ *) words=(bash -c "$(declare -f sc_parse run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;   # a step that runs shellcheck, whatever its options
     *) read -ra words <<<"${s_cmd[i]}";;
   esac
+  [ -z "$pyc" ] || [ "$(pyc_state)" = "$PYC_STATE" ] || pyc=
   dirset > "$WORK/out/$k.dirs0"
   local s=$SECONDS
-  HOME=$h TMPDIR=$t SC_JOBS=$jobs SC_DIR=$WORK/sc-$k setsid -w bash -c "$(declare -f step_exec); step_exec \"\$@\"" _ "$WORK/out/$k.pgid" "${s_tmo[i]}" "${words[@]}" \
+  QARGI_TEST_PYC=$pyc HOME=$h TMPDIR=$t SC_JOBS=$jobs SC_DIR=$WORK/sc-$k setsid -w bash -c "$(declare -f step_exec); step_exec \"\$@\"" _ "$WORK/out/$k.pgid" "${s_tmo[i]}" "${words[@]}" \
     </dev/null >"$WORK/out/$k.log" 2>&1
   r=$?
   echo $((SECONDS - s)) > "$WORK/out/$k.sec"
@@ -320,6 +343,7 @@ run_one() {
       kill -KILL -- "-$pg" 2>/dev/null
     fi
   fi
+  [ -z "$pyc" ] || [ "$(pyc_state)" = "$PYC_STATE" ] || echo changed > "$WORK/out/$k.pyc"
   dirset > "$WORK/out/$k.dirs1"
   dirs_changed "$WORK/out/$k.dirs0" "$WORK/out/$k.dirs1" > "$WORK/out/$k.dirs"
   rm -rf "$h" "$t" "$WORK/sc-$k"
@@ -337,7 +361,7 @@ report() {   # the block of one finished step, printed in one piece
   [ "$repeat" -le 1 ] || label+=" (run ${it_rep[k]} of $repeat)"
   text=$label
   [ $((2 * sec)) -le $((3 * s_bud[i])) ] || over=1
-  { [ "$r" != 0 ] || [ -e "$WORK/out/$k.left" ] || { [ "$over" = 1 ] && [ "$enforce" = 1 ]; }; } && fail=1
+  { [ "$r" != 0 ] || [ -e "$WORK/out/$k.left" ] || [ -e "$WORK/out/$k.pyc" ] || { [ "$over" = 1 ] && [ "$enforce" = 1 ]; }; } && fail=1
   if [ "$fail" = 0 ]; then
     text+=$'\n'$(tail -3 "$WORK/out/$k.log")
   else
@@ -346,7 +370,8 @@ report() {   # the block of one finished step, printed in one piece
     text+=$'\n'"exit status $r, $(wc -c <"$WORK/out/$k.log") bytes of output"
     if [ "$r" = 124 ] || [ "$r" = 137 ]; then text+=$'\n'"TIMEOUT: ${s_cmd[i]} was stopped after ${s_tmo[i]}s"; fi
     if [ -e "$WORK/out/$k.left" ]; then text+=$'\n'"LEFT RUNNING after ${s_cmd[i]} (killed):"$'\n'"$(cat "$WORK/out/$k.left")"; fi
-    if [ "$r" = 0 ] && [ ! -e "$WORK/out/$k.left" ]; then text+=$'\n'"OVER BUDGET: ${sec}s, budget ${s_bud[i]}s (--enforce-budgets)"; fi
+    if [ -e "$WORK/out/$k.pyc" ]; then text+=$'\n'"BYTECODE CACHE CHANGED while ${s_cmd[i]} ran (by it or by a step beside it): what it ran may not be the source, so its result does not count"; fi
+    if [ "$r" = 0 ] && [ ! -e "$WORK/out/$k.left" ] && [ ! -e "$WORK/out/$k.pyc" ]; then text+=$'\n'"OVER BUDGET: ${sec}s, budget ${s_bud[i]}s (--enforce-budgets)"; fi
     [ -n "$KEEP" ] || KEEP=$(mktemp -d "${TMPDIR:-/tmp}/qargi-suite-logs.XXXXXX")
     text+=$'\n'"log: $(keep_log "$k")"
     text+=$'\n'"FAILED: ${s_cmd[i]}"; rc=1; failed+=("${s_cmd[i]}")
@@ -375,6 +400,7 @@ if [ ${#sel[@]} -eq 0 ]; then   # a run that checked nothing is no pass (--plan,
   echo "FAILED: no step selected"; rc=1; failed+=("no step selected")
 fi
 
+make_pyc
 running=()
 reap() {   # prints the finished steps not printed yet
   local x

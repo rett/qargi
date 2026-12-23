@@ -55,6 +55,7 @@ class Tree(unittest.TestCase):
                 shutil.copytree(src, os.path.join(self.tool, n), symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
             else:
                 shutil.copy2(src, self.tool)
+        hermetic.link_bytecode(self.tool)
         self.code = os.path.join(self.tool, "lib", "providers", "claude-code", "adapter")
         self.platform = os.path.join(self.tool, "lib", "providers", "claude-platform", "adapter")
 

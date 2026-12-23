@@ -92,6 +92,7 @@ if __name__ == "__main__":
     native_stop(sys.argv[2])
     raise SystemExit(0)
 
+_pyc = os.environ.get("QARGI_TEST_PYC", "")   # the bytecode cache of the suite run (tests/run.sh, tests/bytecode.py), or empty
 for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_"))]:
     del os.environ[_k]
 # the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one
@@ -106,11 +107,36 @@ atexit.register(shutil.rmtree, ROOT, True)
 for _d in ("home", "bin", "tmp"):
     os.makedirs(os.path.join(ROOT, _d))
 native_stop(os.path.join(ROOT, "stop"))
-# the wrapper: the real python3 with -B (`python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script starts that way)
+# the bytecode cache of a suite run, read through ROOT/pyc as in tests/hermetic.sh (the reasons are there); "" when there is none, or one this test could write to
+PYC = _pyc if _pyc and os.path.isfile(os.path.join(_pyc, "roots")) and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
+
+
+def link_bytecode(tool):
+    """python3 (the wrapper below) finds the compiled modules of tool/lib, a checkout or a copy of the tool, in the cache; a module of it that was
+    edited is compiled from its source (the cache is checked by hash). Does nothing without a cache."""
+    if not PYC:
+        return
+    at = ROOT + "/pyc" + os.path.realpath(tool)
+    for d in ("bin", "tests"):          # for a path spelled bin/../lib
+        os.makedirs(os.path.join(at, d), exist_ok=True)
+    if not os.path.lexists(os.path.join(at, "lib")):
+        os.symlink(os.path.join(PYC, "lib"), os.path.join(at, "lib"))
+
+
+if PYC:
+    with open(os.path.join(PYC, "roots")) as _f:
+        for _d in _f.read().splitlines():
+            os.makedirs(os.path.dirname(ROOT + "/pyc" + _d), exist_ok=True)
+            os.symlink(PYC + "/std" + _d, ROOT + "/pyc" + _d)
+    link_bytecode(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# the wrapper: the real python3 with -B (`python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script starts that way), and with the cache when there is one
 _py = shutil.which("python3")
 if _py:
     with open(os.path.join(ROOT, "bin", "python3"), "w") as _f:
-        _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
+        if PYC:
+            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; esac\nexec '%s' -B -X pycache_prefix='%s/pyc' \"$@\"\n" % (_py, _py, ROOT))
+        else:
+            _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)
 os.environ.update(HOME=os.path.join(ROOT, "home"), QARGI_CONF=os.path.join(ROOT, "conf"), QARGI_STATE=os.path.join(ROOT, "state"),
                   XDG_CONFIG_HOME=os.path.join(ROOT, "home", ".config"), XDG_STATE_HOME=os.path.join(ROOT, "home", ".local", "state"),
