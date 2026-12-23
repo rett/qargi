@@ -277,6 +277,40 @@ class Product(Box):
         self.assertIn("OK no commits (status DONE)", text)
         self.assertIn(self.BINDING, text)
 
+    def test_local_report(self):
+        published, manifest = self.out / "report.md", self.out / "manifest.json"
+        refs = self.run_dir / "refs.before"
+        local = refs.read_text()
+        self.report(name="draft.txt")
+        command = 'qargi local report "$RUN_DIR" --from draft.txt'
+        for text in (local, "remote %s refs/heads/main\n" % self.BASE):
+            with self.subTest(refs=text.split()[0]):
+                refs.write_text(text)
+                self.member(command)
+                self.assertEqual(published.read_text(), (self.out / "draft.txt").read_text())
+                self.assertEqual(json.loads(manifest.read_text())["base"], {"branch": "main", "sha": self.BASE})
+                self.assertIn(self.BINDING, self.member('qargi review check "$OUT" --lead'))
+                published.unlink()
+                manifest.unlink()
+        # A new manifest needs the base. One the member wrote is kept, whatever the run says of its base.
+        refs.write_text("local refs/heads/other %s\n" % self.BASE)
+        self.assertIn("nothing was written", self.member(command, 1))
+        self.assertEqual([p.name for p in self.out.iterdir()], ["draft.txt"])
+        self.manifest(task="mine")
+        self.assertIn("kept", self.member(command))
+        self.assertEqual(json.loads(manifest.read_text())["task"], "mine")
+        self.assertTrue(published.exists())
+        # The lead's call still takes the base from the private record alone, with or without a manifest.
+        refs.write_text(local)
+        published.unlink()
+        for step in (lambda: None, manifest.unlink):
+            step()
+            before = sorted(p.name for p in self.out.iterdir())
+            for cwd in (self.root, self.clone):
+                result = subprocess.run([QARGI, "local", "report", self.run_dir, "--from", "draft.txt"], cwd=cwd, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertEqual(sorted(p.name for p in self.out.iterdir()), before)
+
     def test_a_saved_copy_is_the_leads(self):
         self.report()
         self.manifest()

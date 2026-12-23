@@ -3129,7 +3129,13 @@ $vout}"
       die "$SOUT/$RNAME exists already: nothing was written (--force replaces it)"
     fi
     rbase=$(reg_get "$RUN" base)
-    if reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
+    if [ -n "${QARGI_MEMBER_RUN:-}" ]; then
+      # a started member's own call (the mark names this run, checked above). Its sandbox masks the lead's private record, so the base comes from the run's
+      # own snapshot (a line is: local REF SHA, or for a run of a URL: remote SHA REF). It is only a claim in the member's manifest: no check takes a commit from it.
+      rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {l=$3} $1=="remote" && $3==b {r=$2} END {print (l != "" ? l : r)}' "$RUN/refs.before" 2>/dev/null)
+      [[ $rsha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || [ -e "$SOUT/manifest.json" ] || [ -L "$SOUT/manifest.json" ] \
+        || fail "$RUN/refs.before records no commit for the base branch $rbase, which a new manifest.json names: nothing was written"
+    elif reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
     else rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
     python3 -I "$QARGI_TOOL/lib/reports.py" publish "$SOUT" "$RMSG" "$RNAME" "$rbase" "$rsha" \
       "$(reg_get "$RUN" ability)" "$(reg_get "$RUN" slug)" "the report was written by the member (qargi local report)" || exit 1
