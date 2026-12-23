@@ -23,7 +23,8 @@ mkdir -p "$HOME" "$T/c/projects" "$SA" "$CB/projects" "$SB" "$CTL" "$T/bin"
 export CTL CB SB DA REALGIT; REALGIT=$(command -v git)
 
 # --- the stand-in for ssh. ssh-args: its arguments, one call a line; ops: the operation of each request; fail-OP: "HOW COUNT", what the next COUNT calls of that operation do
-# instead (none: no connection; no-qargi; garbage; lost: the request arrives and the answer does not); edit: a jq program over the answer to `ask`
+# instead (none: no connection; no-qargi; garbage; lost: the request arrives and the answer does not;
+# fake: it says that a run was started and starts none, and what is in edit is over); edit: a jq program over the answer to `ask`
 cat > "$T/bin/ssh" <<'S'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CTL/ssh-args"
@@ -35,6 +36,7 @@ case $how in
   none) rm "$in"; echo "ssh: connect to host build-b port 22: Connection refused" >&2; exit 255;;
   no-qargi) rm "$in"; echo "bash: line 1: qargi: command not found" >&2; exit 127;;
   garbage) rm "$in"; echo "Welcome to build-b"; exit 0;;
+  fake) rm -f "$in" "$CTL/edit"; echo '{"qargi-suite": 1, "answer": "started"}'; exit 0;;
 esac
 while [ "$1" != -- ]; do shift; done; shift 2
 [ "$1" = qargi ] || exit 126; shift
@@ -171,7 +173,9 @@ remote-verify-differs|doctor|nor one with another line of the doctor|.doctor.lin
 remote-verify-skips|short|nor one that lacks more than half of the list here|.skips = ["acl: no setfacl"]
 RULES
 forge '.skips += ["net: no route"]'; on; { saw '^    net: no route$' && saw -- '--again'; } && ok "the lines that were not run there alone are named, and --again" || no "extra lines: $(out)"
-on; { refused remote-verify-skips extra && kept; } && ok "a pass that was refused is judged again by the next call, and refused again" || no "judged again rc=$rc: $(out)"
+clean_a; forge .; echo "fake 1" > "$CTL/fail-run"; on names --again; { [ "$rc" = 1 ] && saw 'the one that was stored there before the run was started' && [ "$(sends)" = 1 ] && [ ! -e "$(rec)" ]; } \
+  && ok "--again does not take the result that was stored there before" || no "the old result after --again rc=$rc: $(out)"
+forge '.skips += ["net: no route"]'; on; on; { refused remote-verify-skips extra && kept; } && ok "a pass that was refused is judged again by the next call, and refused again" || no "judged again rc=$rc: $(out)"
 forge .; sed -i 's/"seconds": *[0-9]*/"seconds":7777/' "$D/document"; on; { refused remote-verdict-invalid signature && kept; } && ok "a document that was altered after it was signed is not taken" || no "altered rc=$rc: $(out)"
 forge '.result = "fail" | .failing_tests = ["FAIL: test_x"] | .failing_total = 1' "$T/other"; on; { [ "$rc" = 1 ] && saw 'failing: test_x \(1 of 1\)' && [ "$(jq -r .result "$(rec)")" = fail ]; } && ok "a fail is taken without a good signature: it refuses nothing" || no "unsigned fail rc=$rc: $(out)"
 
@@ -183,7 +187,11 @@ run $F finish names; { [ "$rc" = 1 ] && [ -z "$(tokof)" ]; } && ok "no finish on
 later; clean_ctl; on; { [ "$rc" = 0 ] && saw 'is the one already shown here: running again' && [ "$(sends)" = 1 ] && [ "$(jq -r .result "$(rec)")" = pass ]; } && ok "the same command runs the commit again, and the later pass counts" || no "after a fail rc=$rc: $(out)"
 later; clean_ctl; echo 3 > "$CTL/rc"; run $F verify names; { [ "$rc" = 1 ] && jq -e '.result == "fail" and (has("remote") | not)' "$(rec)" >/dev/null; } && ok "(setup) a later local run fails" || no "local fail rc=$rc: $(out)"
 later; clean_ctl; on; { [ "$rc" = 0 ] && saw 'is older than the last run of this commit here .* running again' && [ "$(sends)" = 1 ] && [ "$(count runs)" = 1 ]; } && ok "a stored pass that is older than a later local fail is not taken: the commit runs again" || no "older rc=$rc: $(out)"
-run $F status names; saw 'runs of this head, oldest first: fail .*pass .*fail .*pass' && ok "status shows every run of the head" || no "runs: $(out)"
+later; clean_ctl; echo 3 > "$CTL/rc"; run $F verify names; clean_ctl; jq -c . "$(rec)" > "$T/failed"   # (setup) and a local run fails once more
+echo '.state = "none" | del(.document, .signature)' > "$CTL/edit"; echo "fake 1" > "$CTL/fail-run"; on
+{ [ "$rc" = 1 ] && saw 'it is not the one of the run that was started, and it is not newer than the last run' && [ "$(sends)" = 1 ] && [ "$(count runs)" = 0 ] && cmp -s <(jq -c . "$(rec)") "$T/failed"; } \
+  && ok "an older pass that comes back as the answer to a start is not taken after a newer fail" || no "replay rc=$rc: $(out)"
+run $F status names; saw 'runs of this head, oldest first: fail .*pass .*fail .*pass .*fail' && ok "status shows every run of the head" || no "runs: $(out)"
 
 # --- 5. stops on the other side, and the wait
 clean_a; clean_b; clean_ctl

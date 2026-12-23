@@ -60,6 +60,7 @@ NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 OID_RE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,39}")
+NONCE_RE = re.compile(r"[0-9a-f]{32}")
 ENV_ID_RE = re.compile(r"[0-9a-f]{1,64}")
 CODE_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
 TRACKING = ("refs/remotes/origin/develop", "refs/remotes/origin/master")   # the refs besides the tags that a run's clone has
@@ -68,9 +69,9 @@ NAMES_MAX, NAME_CUT = 200, 300   # the failing tests a document names, as the en
 DOCTOR_SECONDS = 900
 KEY_CHECK = b"qargi suite serve: this key signs\n"
 ASK_KEYS = {"op", "project", "commit", "candidates"}
-RUN_KEYS = {"op", "project", "name", "commit", "tree", "command", "environment_id", "refs", "doctor", "qargi", "queue_wait", "again", "bundle"}
+RUN_KEYS = {"op", "project", "name", "commit", "tree", "command", "environment_id", "refs", "doctor", "qargi", "queue_wait", "again", "nonce", "bundle"}
 RECORD_KEYS = {"sha", "result", "at", "command", "seconds", "mode", "tree", "run", "gates", "environment", "skips"}
-DOCUMENT_KEYS = RECORD_KEYS | {"project", "doctor", "host", "refs", "failing_tests", "failing_total"}
+DOCUMENT_KEYS = RECORD_KEYS | {"nonce", "project", "doctor", "host", "refs", "failing_tests", "failing_total"}
 ANSWER_MAX = 16 * REQUEST_MAX     # an answer holds a document of at most 1 MiB as a JSON string
 TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 AHEAD_SECONDS = 600              # how far the clock of the other host may be ahead
@@ -193,6 +194,7 @@ def checked(doc):
     need(doc["environment_id"] is None or matches(ENV_ID_RE, doc["environment_id"]), "environment_id", doc["environment_id"])
     need(doc["queue_wait"] is None or whole(doc["queue_wait"], 0, 999999999), "queue_wait", doc["queue_wait"])
     need(type(doc["again"]) is bool, "again", doc["again"])
+    need(matches(NONCE_RE, doc["nonce"]), "the nonce", doc["nonce"])
     q = doc["qargi"]
     need(isinstance(q, dict) and set(q) == {"version", "code"} and matches(VERSION_RE, q["version"]) and matches(SHA256_RE, q["code"]), "qargi", q)
     d = doc["doctor"]
@@ -550,7 +552,7 @@ def write_document(d, record, doctor_found, keyfile, log):
         raise Bad("record", "the record of the run is not one of the commit and tree asked")
     principal, _ = public_key(keyfile)
     names, total = failing(log) if record["result"] != "pass" and log else ([], 0)
-    doc = dict(record, project=req["project"], doctor=doctor_found, host={"principal": principal, "qargi": code_digest()}, refs=req["refs"], failing_tests=names, failing_total=total)
+    doc = dict(record, nonce=req["nonce"], project=req["project"], doctor=doctor_found, host={"principal": principal, "qargi": code_digest()}, refs=req["refs"], failing_tests=names, failing_total=total)
     text = (canonical(doc) + "\n").encode("ascii")
     if len(text) > S.max_payload(NS):
         raise Bad("document-size", "the document of the run has %d bytes and at most %d can be signed: the skip report or the lines of the doctor are too long" % (len(text), S.max_payload(NS)))
@@ -717,7 +719,7 @@ def read_answer(path):
     if not isinstance(a.get("held"), list) or not all(matches(OID_RE, x) for x in a["held"]) or a.get("state") not in ("none", "queued", "running", "done", "gone"):
         fail("its state")
     out = {"answer": word, "principal": principal, "key": key, "qargi": a["qargi"], "held": a["held"], "state": a["state"], "queue": None, "reason": None, "document": None,
-           "signature": None, "at": None, "project": {"stored": p["stored"], "problem": plain_lines(p["problem"]) if "problem" in p else None, "command": p.get("command"),
+           "signature": None, "at": None, "nonce": None, "project": {"stored": p["stored"], "problem": plain_lines(p["problem"]) if "problem" in p else None, "command": p.get("command"),
                                                       "environment_id": p.get("environment_id")}}
     q, r = a.get("queue"), a.get("reason")
     if a["state"] in ("queued", "running") and isinstance(q, dict):
@@ -730,7 +732,7 @@ def read_answer(path):
     if a["state"] == "done":
         if not isinstance(a.get("document"), str):
             fail("a result without its document")
-        out.update(document=a["document"], signature=a["signature"] if isinstance(a.get("signature"), str) else "", at=ended(a["document"]))
+        out.update(document=a["document"], signature=a["signature"] if isinstance(a.get("signature"), str) else "", **told(a["document"]))
     return out
 
 
@@ -739,13 +741,15 @@ def value(v):
     return "nothing" if v is None else shown(plain(v), 200)
 
 
-def ended(document):
-    """The time a document says its run ended, or None: what the newest run is decided from, before the document is judged."""
+def told(document):
+    """When a document says its run ended, and the nonce of the request it was started with, each None when it says none: what the newest run is decided from, before the
+    document is judged."""
     try:
-        at = parse_json(document).get("at")
+        doc = parse_json(document)
+        at, nonce = doc.get("at"), doc.get("nonce")
     except (ValueError, RecursionError, AttributeError):
-        return None
-    return at if stamp(at) is not None else None
+        at = nonce = None
+    return {"at": at if stamp(at) is not None else None, "nonce": nonce if matches(NONCE_RE, nonce) else None}
 
 
 def stamp(at):
@@ -798,7 +802,8 @@ def judge(a, want, reference, signers):
         doc = parse_json(a["document"])
     except (ValueError, RecursionError):
         doc = None
-    if not isinstance(doc, dict) or not set(doc) <= DOCUMENT_KEYS or doc.get("result") not in ("pass", "fail") or not whole(doc.get("seconds"), 0, 10 ** 9):
+    if not isinstance(doc, dict) or not set(doc) <= DOCUMENT_KEYS or doc.get("result") not in ("pass", "fail") or not whole(doc.get("seconds"), 0, 10 ** 9) \
+            or not matches(NONCE_RE, doc.get("nonce")):
         return no("invalid", "document")
     env = doc.get("environment", {})
     if not isinstance(env, dict) or not isinstance(doc.get("gates", []), list):

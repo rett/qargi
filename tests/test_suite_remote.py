@@ -22,6 +22,7 @@ import marshal_sign as S  # noqa: E402
 import suite_remote as R  # noqa: E402
 
 OID = "1" * 40
+NONCE = "a" * 32
 TREE = "2" * 40
 
 
@@ -109,7 +110,7 @@ class Document(Scratch):
         super().setUp()
         self.key = self.path("marshal_ed25519")
         self.signers = self.write("signers", S.keygen(self.key, "qargi-b").replace(S.NS, R.NS) + "\n")
-        self.request = {"project": "app", "commit": OID, "tree": TREE, "refs": {"refs/remotes/origin/develop": OID, "refs/remotes/origin/master": None}, "qargi": R.code_digest()}
+        self.request = {"nonce": NONCE, "project": "app", "commit": OID, "tree": TREE, "refs": {"refs/remotes/origin/develop": OID, "refs/remotes/origin/master": None}, "qargi": R.code_digest()}
         self.write("request.json", json.dumps(self.request))
         self.record = {"sha": OID, "tree": TREE, "result": "pass", "at": "2026-01-01T00:00:00Z", "command": "true", "seconds": 2, "mode": "", "run": "command", "skips": ["a", "a"],
                        "environment": {"id": "0" * 12, "readback": {"load": 0.25}}}
@@ -130,7 +131,7 @@ class Document(Scratch):
         self.make()
         got = R.check_record(self.stored(), self.signers)
         self.assertEqual(got, {"ok": True, "principal": "qargi-b"})
-        self.assertEqual(self.stored()["skips"], ["a", "a"])
+        self.assertEqual((self.stored()["skips"], self.stored()["nonce"]), (["a", "a"], NONCE))
 
     def test_a_record_that_does_not(self):
         self.make()
@@ -339,6 +340,10 @@ class Answers(Scratch):
         for doc, at in (('{"at": "2026-01-01T00:00:00Z"}', "2026-01-01T00:00:00Z"), ('{"at": "2026-13-01T00:00:00Z"}', None), ('{"at": 1}', None), ("[]", None), ("x", None)):
             self.assertEqual(self.read(self.ask(state="done", document=doc, signature="s"))["at"], at, doc)
 
+    def test_a_result_says_which_start_it_belongs_to(self):
+        for nonce, want in ((NONCE, NONCE), ("x", None), (None, None), ([], None)):
+            self.assertEqual(self.read(self.ask(state="done", document=json.dumps({"nonce": nonce}), signature="s"))["nonce"], want, nonce)
+
     def test_why_a_run_has_no_result(self):
         got = self.read(self.ask(state="gone", reason={"code": "doctor-differs", "text": "t", "what": "line 1", "asked": None, "found": "ok"}))
         self.assertEqual(got["reason"], {"code": "doctor-differs", "text": "t", "what": "line 1", "here": "nothing", "there": '"ok"'})
@@ -365,7 +370,7 @@ class Judge(Scratch):
         doctor = {"command": "sh doctor", "exit": 0, "lines": ["ok: tool 1.0"]}
         self.want = {"project": "app", "commit": OID, "tree": TREE, "command": "true", "environment_id": None, "doctor": doctor}
         self.reference = {"sha": "3" * 40, "at": "2026-01-01T00:00:00Z", "skips": ["a", "b", "b", "c"]}
-        self.doc = {"project": "app", "sha": OID, "tree": TREE, "result": "pass", "at": "2026-01-02T00:00:09Z", "command": "true", "seconds": 9, "mode": "", "run": "command",
+        self.doc = {"nonce": NONCE, "project": "app", "sha": OID, "tree": TREE, "result": "pass", "at": "2026-01-02T00:00:09Z", "command": "true", "seconds": 9, "mode": "", "run": "command",
                     "skips": ["a", "b", "b"], "doctor": copy.deepcopy(doctor), "host": {"principal": "qargi-b", "qargi": R.code_digest()}, "refs": {}, "failing_tests": [], "failing_total": 0}
 
     def judge(self, change=None, key=None, ns=None, after=None, want=None):
@@ -391,7 +396,7 @@ class Judge(Scratch):
     def test_what_is_not_the_run_that_was_asked_for(self):
         for what, change in (("project", {"project": "other"}), ("commit", {"sha": "4" * 40}), ("tree", {"tree": "4" * 40}), ("command", {"command": "false"}),
                              ("environment", {"environment": {"id": "0" * 12}}), ("time", {"at": "2999-01-01T00:00:00Z"}), ("time", {"at": "yesterday"}), ("time", {"at": None}),
-                             ("document", {"more": 1}), ("document", {"result": "interrupted"}), ("document", {"seconds": -1}), ("document", {"environment": []}), ("document", {"gates": 1})):
+                             ("document", {"more": 1}), ("document", {"nonce": None}), ("document", {"nonce": "x"}), ("document", {"result": "interrupted"}), ("document", {"seconds": -1}), ("document", {"environment": []}), ("document", {"gates": 1})):
             with self.subTest(change):
                 self.refused("invalid", what, lambda d, c=change: d.update(c))
         self.refused("invalid", "environment", want={"environment_id": "0" * 12})

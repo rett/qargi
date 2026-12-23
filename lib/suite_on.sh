@@ -10,6 +10,7 @@
 ON_SR=$QARGI_TOOL/lib/suite_remote.py
 ON_TMP=''     # the directory of this verb below the state: requests, answers, the bundle
 ON_PID=''     # the ssh or the sleep this shell waits for
+ON_NONCE=''   # a random value in the request of the last start, which the document of that run holds
 ON_WHY='' ON_SAID=''   # why no answer came (on_send)
 on_py() { python3 -I "$ON_SR" "$@"; }
 # on_clean -> what the exit trap of feature.sh calls
@@ -97,11 +98,12 @@ on_history() { python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --k
 on_start() {
   local out n again=$1
   rm -f -- "$ON_TMP/bundle"
+  ON_NONCE=$(python3 -I -c 'import secrets; print(secrets.token_hex(16))') || fail "the request could not be made: no random value came"
   out=$(jq -c --slurpfile a "$ON_TMP/first.json" '. + {held: $a[0].held}' "$ON_TMP/offer" | on_py pack --repo "$REPO" --feature "$NAME_ARG" --out "$ON_TMP/bundle") || out=''
   on_made "$out"; printf '%s\n' "$out" > "$ON_TMP/packed"
   on_made "$(jq -nc --slurpfile o "$ON_TMP/offer" --slurpfile b "$ON_TMP/packed" --slurpfile d "$ON_TMP/doctor" --argjson q "$(on_py code)" --arg p "$PROJ" --arg n "$NAME_ARG" --arg c "$TESTCMD" \
-    --arg e "$SUITE_ENV_ID" --arg w "$QUEUE_WAIT" --argjson again "$again" '$o[0] | {op: "run", project: $p, name: $n, commit, tree, command: $c, environment_id: (if $e == "" then null else $e end), refs, doctor: $d[0], qargi: $q,
-      queue_wait: (if $w == "" then null else ($w | tonumber) end), again: $again, bundle: $b[0].bundle}' | on_py compose --out "$ON_TMP/run")"
+    --arg e "$SUITE_ENV_ID" --arg w "$QUEUE_WAIT" --argjson again "$again" --arg nonce "$ON_NONCE" '$o[0] | {op: "run", project: $p, name: $n, commit, tree, command: $c, environment_id: (if $e == "" then null else $e end), refs, doctor: $d[0], qargi: $q,
+      queue_wait: (if $w == "" then null else ($w | tonumber) end), again: $again, nonce: $nonce, bundle: $b[0].bundle}' | on_py compose --out "$ON_TMP/run")"
   if [ -f "$ON_TMP/bundle" ]; then set -- "$ON_TMP/bundle"; else set --; fi
   if ! on_send 300 "$ON_TMP/run" "$@"; then
     out="$ON_WHY"$'\n'"$ON_SAID"
@@ -187,7 +189,7 @@ on_collect() {
 
 # verify_on -> the verb, from the head h of the branch on; its status is 0 only for a pass that counts
 verify_on() {
-  local first next state at known known0='' why started='' void='' fails starts=0 doctor
+  local first next state at known known0='' why started='' void='' fails starts=0 doctor old mine
   ON_SIGNERS=$DA_STATE/marshal/$PROJ.suite-signers
   # a pass at the head is enough while it counts; --again asks for one more run all the same
   if [ -z "$AGAIN" ] && [ "$(verified "$BR")" = "$h pass" ]; then
@@ -241,14 +243,19 @@ verify_on() {
     case $state in
       queued|running) on_queue "${started:+doctor equal ($doctor); }"; on_sleep "$next";;
       done)
-        # the newest run decides: a stored result is taken only when it ended after every run of the commit that is known here. A run removes what was stored when it
-        # starts, so what stands there after a start of this verb is newer than all that was known at the start, whatever the two clocks say
+        # the newest run decides: a stored result is taken only when it ended after every run of the commit that is known here. The run that this verb started is newer than
+        # all that was known at the start, whatever the two clocks say: the signed text of its document holds the nonce of that request, so no other result passes for it
         at=$(on_a '.at // ""') known=$(on_known)
-        if [ -n "$AGAIN" ] && [ -z "$started" ] && jq -e --slurpfile f "$ON_TMP/first.json" '.document == $f[0].document' "$ON_TMP/answer.json" >/dev/null; then
-          why="a result is stored there (${at:-no time}) and --again asks for a new run"
-        elif [ -z "$at" ] || [ -z "$known" ] || [[ $at > $known ]] || { [ -n "$started" ] && [ "$known" = "$known0" ]; } || { [ -n "$void" ] && [ "$at" = "$known" ]; }; then on_collect; return
+        old='' mine=''
+        ! jq -e --slurpfile f "$ON_TMP/first.json" '.document == $f[0].document' "$ON_TMP/answer.json" >/dev/null || old=1
+        [ -z "$ON_NONCE" ] || [ "$(on_a .nonce)" != "$ON_NONCE" ] || mine=1
+        if [ -n "$started" ] && [ -n "$old" ]; then
+          echo "$ON_DEST: the result there (${at:-no time}) is the one that was stored there before the run was started, and not one of that run: it is not taken. The same command asks for a run there again; qargi feature verify $NAME_ARG runs the suite here"
+          return 1
+        elif [ -n "$AGAIN" ] && [ -z "$started" ] && [ -n "$old" ]; then why="a result is stored there (${at:-no time}) and --again asks for a new run"
+        elif [ -z "$at" ] || [ -z "$known" ] || [[ $at > $known ]] || { [ -n "$mine" ] && [ "$known" = "$known0" ]; } || { [ -n "$void" ] && [ "$at" = "$known" ]; }; then on_collect; return
         elif [ -n "$started" ]; then
-          echo "$ON_DEST: the result there ($at) is not newer than the last run of ${h:0:7} known here ($known), which decides: it is not taken. qargi feature status $NAME_ARG shows the runs; the same command runs the commit there again"
+          echo "$ON_DEST: the result there ($at) is not taken: $([ -n "$mine" ] || echo "it is not the one of the run that was started, and ")it is not newer than the last run of ${h:0:7} known here ($known), which decides. The first time is of the clock there and the other may be of the clock here: keep both set. qargi feature status $NAME_ARG shows the runs; the same command asks for a run there again; qargi feature verify $NAME_ARG runs the suite here"
           return 1
         elif [ "$at" = "$known" ]; then why="the result stored there ($at) is the one already shown here: running again"
         else why="the result stored there ($at) is older than the last run of this commit here ($known): running again"; fi;;

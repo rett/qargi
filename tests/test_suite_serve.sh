@@ -66,7 +66,7 @@ request() {
   local c=$1 f=${2:-.}; shift; [ $# = 0 ] || shift
   git -C "$A" for-each-ref --format='%(refname) %(objectname)' refs/tags refs/remotes/origin/develop | jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add + {"refs/remotes/origin/master": null}' > "$T/refs"
   jq -n --arg c "$c" --arg t "$(git -C "$A" rev-parse "$c^{tree}")" --argjson q "$CODE" --argjson d "$DOCTOR" --slurpfile r "$T/refs" \
-    '{op: "run", project: "app", name: "names", commit: $c, tree: $t, command: "sh suite.sh", environment_id: null, refs: $r[0], doctor: $d, qargi: $q, queue_wait: null, again: false, bundle: null}' \
+    '{op: "run", project: "app", name: "names", commit: $c, tree: $t, command: "sh suite.sh", environment_id: null, refs: $r[0], doctor: $d, qargi: $q, queue_wait: null, again: false, nonce: ("0" * 32), bundle: null}' \
     | jq "$@" "$f" > "$T/req"
 }
 # bundled RANGE...: $T/bundle, and the request names it
@@ -137,7 +137,7 @@ full '.project = "other"'; send "$T/bundle"
 
 # --- 3. names that would mean something to a shell, and requests that are not whole
 for f in '.name = "x$(touch '"$CTL"'/owned)"' '.name = "a\nb"' '.name = "a'"'"'b"' '.project = "app;touch '"$CTL"'/owned"' '.project = "../app"' '.commit = "HEAD"' '.refs["refs/heads/x"] = null' \
-         '.refs["refs/tags/a\nb"] = null' '.refs["refs/tags/a..b"] = null' '.refs["--stdin"] = null' 'del(.refs["refs/remotes/origin/master"])' '.queue_wait = "1"' '.again = 1' \
+         '.refs["refs/tags/a\nb"] = null' '.refs["refs/tags/a..b"] = null' '.refs["--stdin"] = null' 'del(.refs["refs/remotes/origin/master"])' '.queue_wait = "1"' '.again = 1' '.nonce = "1"' 'del(.nonce)' \
          '.more = 1' 'del(.doctor)' '.environment_id = "$(x)"' '.commit += "\n"'; do
   full "$f"; send "$T/bundle"
   { refused request-invalid && nothing && [ ! -e "$CTL/owned" ]; } && ok "refused by its pattern: $f" || no "pattern $f rc=$rc: $(out)"

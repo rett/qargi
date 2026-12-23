@@ -28,7 +28,7 @@ What the verb does:
 4. It asks again after 5 seconds and then each minute, and prints a line when the state changed. A question that is not answered is asked again. Ctrl-C (exit 130) leaves the run there; the same command shows it again and takes its result.
 5. It judges the result and records it.
 
-The newest run decides: a result that is not newer than the last run known here starts a new run and is not taken. A fail refuses nothing later: the same commit may run again, there or here. The two clocks are compared for this, so keep them set; a result from more than ten minutes in the future is refused.
+The newest run decides: a result that is not newer than the last run known here starts a new run and is not taken. The run that the verb itself started is newer than all that was known when it started, and its signed document shows that it is that run by the `nonce` of the request; any other result that comes after a start is held to the times. A fail refuses nothing later: the same commit may run again, there or here. The two clocks are compared for this, so keep them set; a result from more than ten minutes in the future is refused.
 
 ## When a pass counts
 
@@ -88,6 +88,7 @@ Every member is checked by its form, and a member that is missing or unknown is 
 | `qargi` | `{"version", "code"}` of the asking host; `code` is the sha256 over one line `SHA256  PATH` for each file below `bin/` and `lib/` and for `VERSION`, sorted by path, without `__pycache__` and `*.pyc` |
 | `queue_wait` | the bound of the wait for the slot in seconds, or `null` |
 | `again` | `true` runs the commit again although its result is stored here |
+| `nonce` | a new random value for each start (32 hex digits), which the document of the run repeats |
 | `bundle` | `{"bytes", "sha256"}` of the `git bundle` that follows, or `null` when this host has every object |
 
 ## The answers
@@ -118,7 +119,7 @@ A pass and a fail both leave a document. A run that ends in another way (a refus
 
 ## The document
 
-The document is one line of JSON, sorted, in ASCII, of at most 1 MiB: the record of the run as `feature verify` keeps it (`sha`, `tree`, `result`, `at`, `command`, `seconds`, `mode`, `run`, and `gates`, `environment` and [`skips`](skip-report.md) when there are any) with `project`, `doctor` (the lines of the second run), `host` (`principal`, `qargi`), `refs`, `failing_tests` (at most 200 names of a failed run) and `failing_total`. The signature is an SSH signature over its exact bytes in the namespace `qargi-suite-run/1`, by the key that `ask` names. `qargi marshal signers add --suite` is how the owner of the asking host [accepts that key](../flow/marshal.md).
+The document is one line of JSON, sorted, in ASCII, of at most 1 MiB: the record of the run as `feature verify` keeps it (`sha`, `tree`, `result`, `at`, `command`, `seconds`, `mode`, `run`, and `gates`, `environment` and [`skips`](skip-report.md) when there are any) with `nonce` (the one of the request), `project`, `doctor` (the lines of the second run), `host` (`principal`, `qargi`), `refs`, `failing_tests` (at most 200 names of a failed run) and `failing_total`. The signature is an SSH signature over its exact bytes in the namespace `qargi-suite-run/1`, by the key that `ask` names. `qargi marshal signers add --suite` is how the owner of the asking host [accepts that key](../flow/marshal.md).
 
 There is no document (and the reason says why) when it would be larger than 1 MiB, which means a skip report or a doctor with too many lines, or when the qargi of this host changed while the run was going on.
 
