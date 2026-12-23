@@ -97,15 +97,16 @@ $REL verify 0.2.0 >/dev/null 2>&1; $REL start 0.2.0 --date 2026-03-04 --plan "$(
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 h=$(rev "$R" release/0.2.0)
 # since release.tag_sign the plan has a tenth line, tag_sign=true or false: the token of a finish without it is not one with it
-t=$($REL finish 0.2.0 | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.2.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" "" "" "$(dest_line "$O")" tag_sign=false "github.com/acme/x master release/0.2.0 $h #1"
-site "$t" "release finish" "rfn:0.2.0" "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name" "$T/w" "release finish"
+# the last line is the state of the checks that the plan shows
+t=$($REL finish 0.2.0 | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.2.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" "" "" "$(dest_line "$O")" tag_sign=false "github.com/acme/x master release/0.2.0 $h #1" pass
+site "$t" "release finish" "rfn:0.2.0" "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name checks:name" "$T/w" "release finish"
 $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(rev "$R" refs/tags/0.2.0)" != none ] && ok "release finish: the token still applies" || no "release finish apply: $($REL finish 0.2.0 --plan "$t" --approved go 2>&1 | tail -3)"
 # --keep and --ignore-checks are lines of the plan: the same plan with them is another token, the old one
 $REL verify 0.3.0 >/dev/null 2>&1; $REL start 0.3.0 --date 2026-03-05 --allow-empty-notes --plan "$($REL start 0.3.0 --date 2026-03-05 --allow-empty-notes | tok)" --approved go >/dev/null 2>&1
 t=$($REL push 0.3.0 | tok); $REL push 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 h=$(rev "$R" release/0.3.0)
-t=$($REL finish 0.3.0 --keep | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.3.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" 1 "" "$(dest_line "$O")" tag_sign=false "github.com/acme/x master release/0.3.0 $h #1"
-site "$t" "release finish" "rfn:0.3.0" "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name" "$T/w" "release finish --keep"
+t=$($REL finish 0.3.0 --keep | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.3.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" 1 "" "$(dest_line "$O")" tag_sign=false "github.com/acme/x master release/0.3.0 $h #1" pass
+site "$t" "release finish" "rfn:0.3.0" "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name checks:name" "$T/w" "release finish --keep"
 
 # a finish cut off after its push: the plan of the resume is the record of the run, one line
 mkproj rres

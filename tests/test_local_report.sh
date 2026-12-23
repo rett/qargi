@@ -47,7 +47,7 @@ out=$($DA review check "$R1/out" 2>&1); rc=$?
 HF=$T/s/history/app.jsonl
 jq -e --arg id "${R1##*/}" --arg h "$(sha256sum "$R1/out/report.md" | cut -d' ' -f1)" --arg b "$(git -C "$A" rev-parse develop)" \
   'select(.entry_kind == "review") | .kind == "qargi-history-entry" and .schema == 1 and .project == "app" and .run == $id and .slug == "rep1" and .verdict == "accept" and .report_sha256 == $h
-   and .base == "develop" and .base_sha == $b and .role == "review" and .class == "read-only" and .runtime == null and .vendor == null and .tests_run == null and (.id | test("^[0-9a-f]{16}$"))' "$HF" >/dev/null \
+   and .base == "develop" and .base_sha == $b and .role == "review" and .class == "read-only" and .profile == "review" and .runtime == "claude-code" and .model == "unknown" and .vendor == "claude" and .tests_run == null and (.id | test("^[0-9a-f]{16}$"))' "$HF" >/dev/null \
   && [ "$(wc -l < "$HF")" = 1 ] && ! grep -q 'if n > 0' "$HF" && [ "$(stat -c %a "$HF")" = 600 ] \
   && ok "review check leaves a review entry: the verdict, the sha256 of the report, the run, role, class and base from the registry, and no report text" || no "review entry: $(cat "$HF" 2>&1)"
 printf '# Findings\n\nnone\n\nverdict: revise\n' | $DA local report "$R1" --force >/dev/null 2>&1

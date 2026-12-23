@@ -2,15 +2,15 @@
 """`qargi review check` takes no red check of the member's own for a finished task: a manifest whose status is not BLOCKED and whose done.exit_code is
 present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry that
 is not an object whose result is exactly `pass` or `not run` and whose exit_code, when given, is exactly 0 (`failed`, `error`, a pass with exit code 1, no
-result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read
-as before, and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
+result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a DONE of a role that commits
+with no done.command or no done.exit_code fails (DoneProof), and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
 WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
 error, a pass whose verdict line is no pass), in any non-BLOCKED run, and a write run whose manifest has no secret-scan gate at all fails.
 A read-only run may omit the gate but cannot return patches, even when BLOCKED. The gate is a claim: the check applies the series on BASE_SHA of the task block and runs the
 secret scan itself (SeriesRescan), and a scan that fails or cannot run fails the check whatever the manifest says. Offline (gitleaks runs locally).
 Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import copy, json, os, shutil, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHECK = os.path.join(ROOT, "lib", "review_check.py")
@@ -214,22 +214,6 @@ class RedCheck(unittest.TestCase):
         rc, out = self.check(man)
         self.assertEqual(rc, 1, out)
         self.assertIn("reports status (none), but its done.exit_code is 1", out)
-
-    def test_missing_exit_code_is_read_as_before(self):
-        man = self.manifest()
-        del man["done"]["exit_code"]
-        rc, out = self.check(man)
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("FAIL", out)
-        man2 = copy.deepcopy(man)
-        del man2["done"]
-        rc, out = self.check(man2)
-        self.assertEqual(rc, 0, out)
-        man3 = self.manifest()
-        man3["done"]["exit_code"] = None
-        rc, out = self.check(man3)
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("FAIL", out)
 
     def test_blocked_manifest_may_report_a_red_check(self):
         man = self.manifest()
@@ -478,6 +462,147 @@ class SecretScanGate(unittest.TestCase):
         rc, out = self.check_run(man, "write")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
+
+
+class DoneProof(unittest.TestCase):
+    """A manifest of a role that commits that says status DONE needs a done.command and a done.exit_code of 0: a DONE without its proof fails, for a series and
+    for a run with no commits, beside a task block or in a directory of `qargi collect`. A BLOCKED manifest, a report-only run and a prepared run whose lead
+    recorded no DONE (no task block) are left as they were."""
+    setUpClass = classmethod(RedCheck.setUpClass.__func__)
+    tearDownClass = classmethod(RedCheck.tearDownClass.__func__)
+    manifest = RedCheck.manifest
+    COMMAND, CODE, BOTH = "done.command", "done.exit_code", "done.command and no done.exit_code"
+    WITHOUT = ((COMMAND, {"exit_code": 0}), (COMMAND, {"command": "", "exit_code": 0}), (COMMAND, {"command": " \t", "exit_code": 0}),
+               (COMMAND, {"command": None, "exit_code": 0}), (COMMAND, {"command": ["true"], "exit_code": 0}),
+               (CODE, {"command": "true"}), (CODE, {"command": "true", "exit_code": None}), (BOTH, {}), (BOTH, None), (BOTH, "absent"))
+
+    def check(self, done, status="DONE", kind="prepared", commits=True, report=False, cls=None, registered=None, empty=None):
+        """(exit status, output) of the checker. kind: `prepared` a run with its task block, `no-block` a prepared run without one, `collected` a directory
+        with neither (qargi collect). cls is the class in the run directory, registered the one in the lead's registry; empty gives --allow-empty."""
+        type(self).n += 1
+        run = os.path.join(self.tmp, "proof%d" % self.n)
+        out = os.path.join(run, "out")
+        os.makedirs(out)
+        if kind != "collected":
+            place(run, self.repo, self.base)
+        if kind == "no-block":
+            os.remove(os.path.join(run, "task.md"))
+            with open(os.path.join(run, "refs.before"), "w") as f:
+                f.write("local refs/heads/main %s\n" % self.base)
+        if cls:
+            with open(os.path.join(run, "class"), "w") as f:
+                f.write(cls + "\n")
+        man = dict(self.manifest(), status=status, done=done)
+        if done == "absent":
+            del man["done"]
+        if commits:
+            shutil.copytree(self.patches, os.path.join(out, "patches"))
+        else:
+            man.update(commits=[], touched_paths=[])
+        if report:
+            with open(os.path.join(out, "report.md"), "w") as f:
+                f.write("# Findings\nNone\n# Checked\nsecret-scan pass 1 commits, 0 allowed\nverdict: accept\n")
+        with open(os.path.join(out, "manifest.json"), "w") as f:
+            json.dump(man, f)
+        state = os.path.join(run, "state")
+        os.makedirs(state)
+        if registered:
+            with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
+                f.write(json.dumps({"run": run, "class": registered}) + "\n")
+        empty = not (commits or report) if empty is None else empty
+        r = subprocess.run([sys.executable, "-I", CHECK, out] + (["--allow-empty"] if empty else []), capture_output=True, text=True,
+                           env=dict(os.environ, QARGI_STATE=state))
+        return r.returncode, r.stdout + r.stderr
+
+    def refused(self, rc, out, what):
+        self.assertEqual(rc, 1, out)
+        lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
+        self.assertEqual(len(lines), 1, out)            # one reason, and no warning that says the same
+        self.assertIn("the manifest reports status DONE with no %s: a DONE without its proof is no finished task" % what, lines[0])
+        self.assertIn("report BLOCKED instead of DONE", lines[0])
+        self.assertNotIn("WARN manifest has no done.command", out)
+
+    def test_a_done_series_without_its_proof_fails(self):
+        for what, done in self.WITHOUT:
+            with self.subTest(done=done):
+                rc, out = self.check(done)
+                self.refused(rc, out, what)
+
+    def test_a_done_run_with_no_commits_and_no_proof_fails(self):
+        for what, done in ((self.COMMAND, {"exit_code": 0}), (self.CODE, {"command": "true"}), (self.BOTH, "absent")):
+            with self.subTest(done=done):
+                rc, out = self.check(done, commits=False)
+                self.refused(rc, out, what)
+        rc, out = self.check({"command": "true", "exit_code": 0}, commits=False)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_collected_directory_is_held_to_it_without_a_task_block(self):
+        # a cloud member writes its manifest under the same contract; the lead has no task block beside it to compare the command with
+        for commits in (True, False):
+            with self.subTest(commits=commits):
+                rc, out = self.check("absent", kind="collected", commits=commits)
+                self.refused(rc, out, self.BOTH)
+                rc, out = self.check({"command": "make test", "exit_code": 0}, kind="collected", commits=commits)
+                self.assertEqual(rc, 0, out)
+
+    def test_a_prepared_run_with_no_task_block_is_read_as_before(self):
+        for commits in (True, False):
+            for done in ("absent", {"command": "true"}, {"exit_code": 0}):
+                with self.subTest(commits=commits, done=done):
+                    rc, out = self.check(done, kind="no-block", commits=commits)
+                    self.assertEqual(rc, 0, out)
+                    self.assertNotIn("FAIL", out)
+        rc, out = self.check({"command": "true", "exit_code": 1}, kind="no-block")      # a red one is red there too
+        self.assertEqual(rc, 1, out)
+
+    def test_a_blocked_run_needs_no_proof(self):
+        for commits in (True, False):
+            for done in ("absent", None, {"command": "true"}, {"command": "true", "exit_code": 1}):
+                with self.subTest(commits=commits, done=done):
+                    rc, out = self.check(done, status="BLOCKED", commits=commits)
+                    self.assertEqual(rc, 0, out)
+                    self.assertNotIn("FAIL", out)
+
+    def test_a_report_only_run_needs_no_proof(self):
+        for done in ("absent", {"command": "", "exit_code": None, "output_tail": ""}):     # the second is what the lead writes for a review (lib/reports.py)
+            for kind in ("prepared", "collected"):
+                with self.subTest(done=done, kind=kind):
+                    rc, out = self.check(done, kind=kind, commits=False, report=True, cls="read-only")
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn("OK report-only run", out)
+
+    def test_a_report_does_not_make_a_write_run_report_only(self):
+        # The member decides whether OUT holds a report, so the file must not choose the checks of a run whose class the lead recorded.
+        complete, blocked = {"command": "true", "exit_code": 0}, dict(status="BLOCKED", commits=False, report=True)
+        for registered in (False, True):
+            how = dict(cls=None if registered else "write", registered="write" if registered else None)
+            with self.subTest(registered=registered):
+                for done in ("absent", complete):
+                    rc, out = self.check(done, commits=False, report=True, **how)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("FAIL report.md: a report is no product of a write run", out)
+                    self.assertNotIn("OK ", out)
+                rc, out = self.check("absent", commits=False, report=True, empty=True, **how)
+                self.refused(rc, out, self.BOTH)
+                rc, out = self.check(complete, commits=False, report=True, empty=True, **how)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("OK no commits (status DONE)", out)
+                self.assertNotIn("report-only", out)
+                rc, out = self.check("absent", **blocked, **how)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("OK no commits (status BLOCKED)", out)
+        # The registry decides over the file in the run directory, both ways.
+        rc, out = self.check("absent", commits=False, report=True, cls="read-only", registered="write")
+        self.assertEqual(rc, 1, out)
+        rc, out = self.check("absent", commits=False, report=True, cls="write", registered="read-only")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_report_of_a_run_with_no_recorded_class_is_read_as_before(self):
+        for kind in ("prepared", "collected"):
+            with self.subTest(kind=kind):
+                rc, out = self.check("absent", kind=kind, commits=False, report=True)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("OK report-only run", out)
 
 
 class SeriesRescan(unittest.TestCase):

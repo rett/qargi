@@ -64,6 +64,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import packs_txn as T  # noqa: E402
 import refusal  # noqa: E402
+from scope_match import in_scope  # noqa: E402
 
 DRAFTS = ".qargi-drafts"
 PACK_NAME = r"[a-z0-9][a-z0-9-]{0,40}"
@@ -472,19 +473,6 @@ def widened(row):
         if isinstance(r, dict) and isinstance(r.get("added"), list):
             out += [p for p in r["added"] if isinstance(p, str) and p]
     return out
-
-
-def in_scope(path, scope):
-    """lib/review_check.py in_scope: a pattern with a wildcard matches the whole path, any other entry is the path or a directory above it."""
-    import fnmatch
-    for s in scope:
-        s = s[2:] if s.startswith("./") else s
-        if any(c in s for c in "*?["):
-            if fnmatch.fnmatchcase(path, s):
-                return True
-        elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"):
-            return True
-    return False
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ the draft

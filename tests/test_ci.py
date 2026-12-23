@@ -246,6 +246,9 @@ class Workflow(unittest.TestCase):
 
         probe(["identify", repo, "master", branch, head], [pr], ["baseRefName"])
         probe(["checks", "0"], [checks], ["bucket"])
+        probe(["outside"], [checks], ["bucket"])
+        probe(["combined", "0", head, "1"], [dict(data=dict(repository=dict(object=dict(oid=head, statusCheckRollup=dict(
+            state="SUCCESS", contexts=dict(totalCount=1, checkRunCountsByState=[dict(state="SUCCESS", count=1)], statusContextCountsByState=[]))))))], ["count"])
         probe(["github-run", repo, "master", branch, head, "1"],
               [dict(total_count=1, workflow_runs=[run])], ["conclusion"])
         probe(["github-jobs", path, repo, head, "9", "1"],
@@ -346,22 +349,21 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("needs", job)
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
         self.assertEqual(job.get("permissions", self.doc["permissions"]), {"contents": "read"})
-        checkout, tools, sysctl, identity, tests, check = job["steps"]
-        suite = self.doc["jobs"]["suite"]["steps"]
-        self.assertEqual(checkout, suite[0])
-        self.assertEqual(tools["uses"], suite[1]["uses"])
-        packages = yaml.safe_load(text(ACTIONS[1]))["inputs"]["packages"]["default"].split()
-        self.assertCountEqual(tools["with"]["packages"].split(), packages + ["bubblewrap"])
-        self.assertIn("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", sysctl["run"])
-        self.assertIn("if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then", sysctl["run"])
-        self.assertIn("sudo sysctl -w kernel.unprivileged_userns_clone=1", sysctl["run"])
-        self.assertEqual(identity, suite[2])
+        checkout, tools, identity, tests, check = job["steps"]
+        self.assertEqual([checkout, tools, identity], self.doc["jobs"]["suite"]["steps"][:3])
         self.assertEqual(tests["env"]["QARGI_TEST_REQUIRE_SANDBOX"], "1")
         self.assertEqual(tests["shell"], "bash")  # Actions runs an explicit bash with -e and pipefail
         self.assertIn('HOME=$(mktemp -d -p "$RUNNER_TEMP")', tests["run"])
         self.assertEqual([line.strip() for line in tests["run"].splitlines() if "tests/" in line], SANDBOX_TESTS)
         self.assertIn('2>&1 | tee "$RUNNER_TEMP/member-sandbox.log"', tests["run"])
         self.assertEqual(check["if"], "always()")
+
+    def test_every_job_that_runs_tests_gets_bubblewrap(self):
+        default = yaml.safe_load(text(ACTIONS[1]))["inputs"]["packages"]["default"]
+        for name in ("pr", "suite", "smoke", "member-sandbox"):
+            with self.subTest(name):
+                tools, = [s for s in self.doc["jobs"][name]["steps"] if s.get("uses") == "./.github/actions/tools"]
+                self.assertIn("bubblewrap", tools.get("with", {}).get("packages", default).split())
 
     def test_the_member_sandbox_log_must_exist_and_have_no_skip(self):
         script = self.doc["jobs"]["member-sandbox"]["steps"][-1]["run"]
@@ -711,10 +713,34 @@ class Pins(unittest.TestCase):
         apt, release = [s for s in steps if s.get("uses", "").startswith("actions/cache@")]
         self.assertEqual(apt["uses"], release["uses"])
         self.assertEqual(apt["with"]["key"], "apt-ubuntu-24.04-${{ inputs.packages }}-v1")
-        self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["jq", "python3-yaml", "shellcheck"])   # python3-yaml: the tests that parse the workflow fail in CI without it
+        self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["bubblewrap", "jq", "python3-yaml", "shellcheck"])   # python3-yaml: the tests that parse the workflow fail in CI without it
         install, = [s for s in steps if "apt-get install" in s.get("run", "")]
         self.assertEqual(install["env"]["PACKAGES"], "${{ inputs.packages }}")
         self.assertNotIn("gitleaks", install["run"])
+
+    def test_the_action_allows_user_namespaces_and_tries_bubblewrap(self):
+        need_yaml()
+        steps = yaml.safe_load(text(ACTIONS[1]))["runs"]["steps"]
+        install, = [n for n, s in enumerate(steps) if "apt-get install" in s.get("run", "")]
+        allow, = [n for n, s in enumerate(steps) if "sysctl" in s.get("run", "")]
+        self.assertLess(install, allow)
+        self.assertEqual(steps[allow]["shell"], "bash")
+        self.assertNotIn("if", steps[allow])
+        run = steps[allow]["run"]
+        for line in ("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", "if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then",
+                     "sudo sysctl -w kernel.unprivileged_userns_clone=1"):
+            self.assertIn(line, [x.strip() for x in run.splitlines()])
+        with tempfile.TemporaryDirectory() as d:                                                 # sudo and bwrap are stand-ins: nothing of the host changes
+            for name, body in (("sudo", "exit 0"), ("bwrap", 'case $1 in --version) ;; *) echo TABLE; exit "$BWRAP_RC" ;; esac')):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n%s\n" % body)
+                os.chmod(f.name, 0o755)
+            for rc in (0, 1):
+                with self.subTest(bwrap=rc):
+                    p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], capture_output=True, text=True,
+                                       env=dict(os.environ, PATH=d + ":/usr/bin:/bin", BWRAP_RC=str(rc)))
+                    self.assertEqual(p.returncode, rc, p.stderr)
+                    self.assertIn("TABLE\n", p.stdout)
 
     def test_gitleaks_release_matches_the_secret_scan(self):
         need_yaml()

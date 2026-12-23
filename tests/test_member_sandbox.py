@@ -24,7 +24,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 import member_sandbox as M
-from test_gate_sandbox import ENDED_ORPHAN, MANY_ORPHANS
+from test_gate_sandbox import ENDED_ORPHAN, MANY_ORPHANS, Held, lock_free, one_second_for_the_dead
 
 PROCESS = {"net": "host", "userns": "nested", "dev": "full"}
 PRIVATE = {"net": "private", "userns": "disabled", "dev": "minimal"}
@@ -2549,6 +2549,34 @@ assert sys.stdin.read() == "prompt"
                                  (MANY_ORPHANS + "kill -TERM $$", 143)):
                 with self.subTest(shape=shape, modes=modes, script=script):
                     self.assertEqual(M.run(self.row, ["/bin/bash", "-c", script] if modes else script, shape, modes), code)
+
+    def held(self, shape, modes, secs=None):
+        """-> (M.run's status, whether the lock was free when it returned) for a command that leaves a process held on its way out."""
+        for name in ("lock", "traced"):
+            (self.out / name).unlink(missing_ok=True)
+        held = Held(self.out, secs)
+        status = M.run(self.row, ["/bin/bash", "-c", held.script] if modes else held.script, shape, modes)
+        return status, held.let_go(self)
+
+    def test_a_call_returns_only_when_what_it_left_is_gone(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS), ("process", PRIVATE)):
+            self.require_box(shape)
+            with self.subTest(shape=shape, modes=modes):
+                self.assertEqual(self.held(shape, modes, 1), (0, True))
+        # A pid namespace that the command made itself, with a process whose parent there is gone.
+        with self.subTest("nested"):
+            self.assertEqual(M.run(self.row, ["/bin/bash", "-c", 'exec 9>"$OUT/lock"; flock 9 || exit 1; bwrap --unshare-all --dev-bind / / --proc /proc '
+                                              '-- /bin/bash -c "(sleep 120 &); : >\\"$OUT/nested\\"; sleep 120" & '
+                                              'n=0; while test ! -e "$OUT/nested"; do n=$((n + 1)); test $n -lt 200 || exit 2; sleep 0.05; done'],
+                                   "process", PROCESS), 0)
+            self.assertTrue(lock_free(self.out))
+
+    def test_a_process_that_does_not_go_away_fails_the_call_after_a_bounded_wait(self):
+        for shape, modes in (("per_call", None), ("process", PROCESS), ("process", PRIVATE)):
+            self.require_box(shape)
+            with self.subTest(shape=shape, modes=modes), one_second_for_the_dead(), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.held(shape, modes), (125, False))
+                self.assertIn("the helper did not report the step's end", err.getvalue())
 
     def test_per_call_refuses_a_terminal_on_standard_output(self):
         # bwrap --dev would bind that terminal at /dev/console. The launcher names the cause, and the helper refuses the mount without it.

@@ -29,7 +29,8 @@
   ```
 
 - Pushing the tag publishes the GitHub release: `.github/workflows/release.yml` takes the version's section of `CHANGELOG.md` as the notes and attaches the
-  source archive of the tag and its checksum. Only a tag on `master`'s history counts, and an existing release is left alone. A tag pushed before the
+  source archive of the tag and its checksum. Only an annotated tag on `master`'s history counts, signed by the owner once the owner
+  has a key ([Before the first key](docs/flow/owner-keys.md#before-the-first-key)), and an existing release is left alone. A tag pushed before the
   workflow existed is published by running the workflow by hand with that tag.
 - Tags are the bare version number, for example `0.1.0`.
 
@@ -90,9 +91,10 @@ step names, or that two steps name, or selects a part `PARTS` does not declare, 
 
 CI (`.github/workflows/test.yml`) runs the fast tier and the covered steps on a pull request into a branch other than master (the
 label `full-suite` on the pull request runs the whole suite), and the whole suite in five shards on a push to develop, on a pull
-request into master and on a manual run; there is no scheduled run. The time limit of a job is computed from the budgets, as the
-comment in the workflow shows, and `tests/test_ci.py` fails when the limit falls below that, so budgets that grow past it show in
-the same pull request.
+request into master and on a manual run; there is no scheduled run. Every job that runs tests takes its tools from
+`.github/actions/tools`, which also installs bubblewrap and allows unprivileged user namespaces, so the sandbox tests run in all of
+them. The time limit of a job is computed from the budgets, as the comment in the workflow shows, and `tests/test_ci.py` fails when
+the limit falls below that, so budgets that grow past it show in the same pull request.
 
 A push to develop does not always run the whole suite. A feature finish push whose merge commit carries an accepted proof line runs only the
 fast tier; a push whose tree a passed whole-suite run already tested carries that verdict (and runs the fast tier); and the pull request

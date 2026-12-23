@@ -358,7 +358,7 @@ out=$(QARGI_ACTOR=$LBL "$DA" local prepare --repo "$R" --base feature/alpha --sl
 # Recreate a pre-lifecycle nested run from alpha's files, with its own name and internal TMP.
 RC=$(mktemp -d "$RB/qargi.XXXXXX") || exit 1
 cp -a "$RA0/." "$RC/" && mkdir -p "$RC/tmp" && printf '%s\n' "$RC/tmp" > "$RC/tmpdir" || exit 1
-jq -ec --arg a "$RA0" --arg c "$RC" --arg tmp "$RC/tmp" 'select(.run == $a) | del(.lifecycle, .in_session_runtime, .command_request)
+jq -ec --arg a "$RA0" --arg c "$RC" --arg tmp "$RC/tmp" 'select(.run == $a) | del(.lifecycle, .in_session_runtime, .command_request, .runtime, .model)
   | .run = $c | .tmpdir = $tmp | .slug = "cc"' "$T/s/local-runs.jsonl" > "$T/nested" &&
   cat "$T/nested" >> "$T/s/local-runs.jsonl" || exit 1
 # 3. A registered run owns its out even inside another run, despite a competing manifest at its root.

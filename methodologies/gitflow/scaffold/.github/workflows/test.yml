@@ -1,5 +1,16 @@
 # Runs the project's whole test suite on pull requests and on pushes to develop.
+# The two lines after `name` are what the check of a release on GitHub reads: the comment lists the names of the jobs that must have
+# passed (the one job `test`, or one job for each declared gate, named after it), and `run-name` records the pull request, its base and
+# its head commit. Keep both lines as they are, and the list the same as the names of the jobs.
 name: test
+{{^gates}}
+# qargi-release-checks: ["test"]
+{{/gates}}
+{{#gates}}
+# qargi-release-checks: {{gate_names_json}}
+{{/gates}}
+# Capture the event's target even if the live PR is subsequently edited.
+run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
 
 on:
   pull_request:

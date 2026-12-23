@@ -394,8 +394,13 @@ def tests_of(value):
     return None
 
 
+UNKNOWN = "unknown"                                 # what an entry says of a profile, runtime or model the lead's registry does not record
+REQUESTED = ("profile", "runtime", "model")
+
+
 def review_entry(project, a):
-    """The entry of a review report from the facts review_check.py wrote (the verdict word, the sha256 of the report and tests_run) and what the lead's registry records of the run."""
+    """The entry of a review report from the facts review_check.py wrote (the verdict word, the sha256 of the report and tests_run) and what the lead's registry records of the run.
+    The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none."""
     try:
         with open(a.facts) as f:
             facts = json.load(f)
@@ -406,7 +411,7 @@ def review_entry(project, a):
     entry = {"schema": SCHEMA, "kind": ENTRY_KIND, "entry_kind": "review", "id": secrets.token_hex(8), "project": project, "time": now(),
              "run": a.run, "slug": a.slug, "verdict": facts["verdict"], "report_sha256": facts["report_sha256"],
              "base": a.base or None, "base_sha": a.base_sha if a.base_sha and SHA_RE.match(a.base_sha) else None,
-             "role": a.role or None, "class": a.cls or None, "runtime": a.runtime or None, "model": a.model or None,
+             "role": a.role or None, "class": a.cls or None, **{k: getattr(a, k) or UNKNOWN for k in REQUESTED},
              "vendor": vendor_of(a.runtime), "tests_run": tests_of(facts.get("tests_run"))}
     return entry
 
@@ -703,7 +708,7 @@ def table(entries):
 
 SHOW_ORDER = ("id", "entry_kind", "project", "time", "verb", "name", "branch", "head", "tree", "result", "attempt", "started", "ended", "seconds", "queue_wait_s",
               "load_start", "load_end", "command", "environment_id", "log", "run", "slug", "verdict", "report_sha256", "base", "base_sha", "role",
-              "class", "runtime", "model", "vendor", "tests_run")
+              "class", "profile", "runtime", "model", "vendor", "tests_run")
 
 
 def log_note(path):
@@ -712,6 +717,9 @@ def log_note(path):
 
 
 def show_text(e):
+    """The text of an entry. A review entry that lacks one of the REQUESTED fields, or has null in it, is shown with `unknown` there; --json prints it as stored."""
+    if e.get("entry_kind") == "review":
+        e = dict(e, **{k: UNKNOWN for k in REQUESTED if e.get(k) is None})
     lines = []
     for k in SHOW_ORDER:
         if k in e and k not in ("gates", "failing_tests"):

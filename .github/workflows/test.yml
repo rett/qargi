@@ -1,5 +1,6 @@
 # The test suite.
-#   Every run also tests the member sandbox with bubblewrap on a runner that allows unprivileged user namespaces.
+#   Every job that runs tests gets bubblewrap and unprivileged user namespaces from .github/actions/tools. The job member-sandbox runs on
+#     every event and fails when a member sandbox test is skipped.
 #   pull request into a branch other than master: the fast tier plus the steps whose `covers` globs match the files the pull
 #     request changed (tests/run.sh --tier fast --changed-from). The label `full-suite` on the pull request runs the whole suite
 #     instead.
@@ -235,14 +236,6 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       - uses: ./.github/actions/tools
-        with:
-          packages: jq python3-yaml shellcheck bubblewrap
-      - name: Allow unprivileged user namespaces for bubblewrap
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
-            sudo sysctl -w kernel.unprivileged_userns_clone=1
-          fi
       - name: Git identity for the tests that commit
         run: |
           git config --global user.name ci
