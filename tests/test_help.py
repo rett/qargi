@@ -77,6 +77,21 @@ class Sync(unittest.TestCase):
         self.assertIn("unavailable at both observations", text)
         self.assertIn("remote refs remain unobserved", text)
 
+    def test_finish_help_says_what_the_code_does_with_a_record_that_holds_no_tree(self):
+        text = " ".join(C.COMMANDS["feature"]["verbs"]["finish"]["desc"].split())
+        self.assertNotIn("held to its head alone", text)
+        self.assertIn("a record that holds no tree", text)
+        self.assertIn("is refused as a suite that is not proven: exit 1, code finish-suite-unproven, and verify again", text)
+        man = " ".join(H.man().replace("\\-", "-").split())
+        self.assertNotIn("held to its head alone", man)
+
+    def test_the_gates_note_says_to_declare_the_cheapest_gate_first_and_what_a_new_order_does(self):
+        note = " ".join(C.GATES_NOTE.split())
+        self.assertIn("Declare the gates cheapest first: a run stops at the first failed gate", note)
+        self.assertIn("a new order makes the earlier runs stale", note)
+        for verb in ("feature", "release"):
+            self.assertIn(note, " ".join(C.COMMANDS[verb]["verbs"]["verify"]["desc"].split()))
+
     def test_storage_and_guard_topics_disclose_runtime_scope(self):
         files = " ".join(C.TOPICS["files"][1])
         self.assertIn("dev mode", files)

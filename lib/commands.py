@@ -153,7 +153,9 @@ GATES_NOTE = ("Declared gates: the project answer gates is an ordered list of {n
               "The verdict line is still 'full suite: pass|fail at SHA', and the run record and the status lines list each gate with its result. "
               "A gate may also list ci_jobs, the CI jobs (names or ids) that run its check under another name: the CI scan of release verify reports them as covered by the gate. "
               "A feature gate may name a release gate in covered_by when that gate's command runs the same check: release verify then lists the gate as covered by it and does not run it "
-              "(its result is 'covered by NAME' when NAME passed, 'not run' when NAME failed or was not reached); feature verify still runs it. The name must be a release gate.")
+              "(its result is 'covered by NAME' when NAME passed, 'not run' when NAME failed or was not reached); feature verify still runs it. The name must be a release gate. "
+              "Declare the gates cheapest first: a run stops at the first failed gate, so a cheap gate that fails first spares the cost of the slower ones after it. "
+              "The order is part of the identity of the gates (the command a record keeps), so a new order makes the earlier runs stale: a verify of the old order no longer counts, and the suite runs again.")
 OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, when another suite may be running: a whole-suite run of the project in progress, a local run "
                    "of the repository with a file changed in the last QARGI_ACTIVE_MINUTES minutes (default 10), or a tests/run.sh process in the repository (Linux); a run of this user that holds or waits in the queue of the whole-suite runs is named by the queue (below), not warned about.")
 RELEASE_TAG_OWNER_NOTE = "With release.tag_sign the tag is taken by its object id: refs/tags/VERSION, read with replace objects off, must be an annotated tag that verifies by its id now as the owner's signed tag of VERSION on its commit (against the owner signers file as it is now) and be the object the owner receipt records when there is one (tag-foreign otherwise); while an owner-signed finish of VERSION is prepared, signed and not pushed, or past an attempted push, the tag is refused. "
@@ -531,8 +533,8 @@ COMMANDS = {
                                  "scan that errs refuses (exit 1, code finish-secret-scan, with the verdict line; nothing pushed or moved): a missing or skipped secret scan is a failed check. "
                                  "--dry-run does not scan. "
                                  "Whatever the options, the merge into develop must have the tree the whole suite passed on: the tree of the feature head merged and the tree the record holds "
-                                 "(a record that holds none was written before records held a tree and is held to its head alone; a new feature verify never writes one, as it refuses a checkout "
-                                 "whose tree it cannot establish, code verify-tree-unknown); a merge of another tree is refused (exit 1, code finish-tree-unverified) after it is built and "
+                                 "(a record that holds no tree, one written before records held a tree or by a run whose tree was not established, is refused as a suite that is not proven: exit 1, code "
+                                 "finish-suite-unproven, and verify again; a new feature verify never writes one, as it refuses a checkout whose tree it cannot establish, code verify-tree-unknown); a merge of another tree is refused (exit 1, code finish-tree-unverified) after it is built and "
                                  "before the intent record, the push or any ref. A finish that was cut off is completed by the same command, which runs these gates again, whatever steps the "
                                  "finish had done, before any step that is left (develop moving, its record, the deletion of the branch here and on origin). "
                                  + EXPECT_TREE_NOTE + " It applies to the completion of a finish that was cut off too, whose token covers it. "
@@ -846,7 +848,7 @@ COMMANDS = {
         },
     },
     "history": {
-        "summary": "The history of the whole-suite runs and of the review reports of a project: evidence, newest first",
+        "summary": "The history of the whole-suite runs and of the review reports of a project: evidence, newest first, and the figures of its runs",
         "desc": ("Every run of qargi feature verify and qargi release verify leaves one entry in the history of its project when it ends, pass or fail (and as interrupted when the verb is "
                  "stopped before it had a verdict), and every qargi review check of a report-only run of the lead's registry leaves one for the report. The file is STATE/history/PROJECT.jsonl: "
                  "one JSON object a line, appended and never rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
@@ -855,15 +857,23 @@ COMMANDS = {
                  "(1 plus the earlier runs of the same head, tree and command) and the path of its log, kept under STATE/suite-logs/runs/ID.log (the newest 20 of a project, and the latest pass of each branch). "
                  "A review entry names the run, the verdict word, the sha256 of the report (never its text), the base, and the role, class, runtime, model and vendor (the family the runtime's descriptor gives) "
                  "as the lead's registry records them. Lead only under the current member guard, as qargi backlog graph is. The page docs/reference/history.md describes the file; "
-                 "qargi help json qargi-history-entry and qargi-history show the fields."),
+                 "qargi help json qargi-history-entry and qargi-history show the fields. "
+                 "stats prints the figures of the suite entries, read only (nothing is written, no record, cache, ref or lock file): the runs, hours and median seconds by result and in total, the hours of queue wait, "
+                 "the runs, passes, fails, interruptions and hours of each verb and name (a feature or a release; in text the 10 with the most hours), the superseded passes (a pass of a name that a later pass of the same verb "
+                 "and name follows on another head: a pass that cannot have been the last one; the history does not know whether a pass was merged, so the last pass is not called used), the reruns of a key (head, tree, command "
+                 "and environment id) that already had a fail and how many of them passed, the same by tree, the heads with more than one interruption, the passes, median, 90th percentile and last three seconds of each command "
+                 "identity and environment id, and, for a run with declared gates, the passes, fails and median seconds of each gate and the fails of a gate that ran after a slower gate had ended in the same run. Each id counts "
+                 "once, only suite entries count, and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
+                 "figure and counted as without, never guessed. It reads the same file as the list, with the same skipped lines, project and member guard."),
         "scripts": ["history.py"],
-        "usage": [("ACTION", ("show",), True), ("ID", "none", True)],
+        "usage": [("ACTION", ("show", "stats"), True), ("ID", "none", True)],
         "opts": [PROJECT_OPT,
-                 opt("--kind", "only entries of this kind: suite or review (a list, not show)", "KIND", ("suite", "review")),
-                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite entry or the base of a review entry (a list, not show)", "SHA"),
-                 opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show)", "N"),
-                 opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry)")],
-        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history show 0123456789abcdef --json"],
+                 opt("--kind", "only entries of this kind: suite or review (a list, not show or stats)", "KIND", ("suite", "review")),
+                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite entry or the base of a review entry (a list, not show or stats)", "SHA"),
+                 opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
+                 opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
+                 opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],
+        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
     },
     "suite": {
         "summary": "The queue of the whole-suite runs of this user: take the slot, see who holds it",

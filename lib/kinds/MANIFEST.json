@@ -96,6 +96,13 @@
    "frozen": {}
   },
   {
+   "kind": "qargi-history-stats",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "e438c50c4b70b80382a9ddbef7eb7d15545186546455a70a0eb2e30d542ed35f",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-lead-state",
    "status": "draft",
    "schema": 1,
