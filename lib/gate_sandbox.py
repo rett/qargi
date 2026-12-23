@@ -62,8 +62,8 @@ namespace maps the caller's uid to itself. Nested user namespaces are disabled (
 capabilities in a namespace of its own and mount there. No bwrap version is ever compared: the probes decide.
 
 The profile `none` runs the step with setsid (a new session whose id is the leader's pid, held by the kernel while any process of the session
-lives), finds what is left by session id (field 6 of /proc/PID/stat) and by process group, and kills it with SIGKILL. A process that leaves the
-session escapes (spec 14).
+lives), finds what is left by session id (field 6 of /proc/PID/stat) and by process group, kills it with SIGKILL and looks again until
+nothing is found, for about two seconds. A process that leaves the session escapes (spec 14).
 
 Where the tools come from: bwrap is QARGI_BWRAP when set, else the first bwrap in /usr/bin:/bin (the caller's PATH never counts); the helper's python3
 is the first in /usr/bin:/bin, else the running interpreter. A python3 that the view hides (under $HOME) fails the availability probe.
@@ -1130,7 +1130,8 @@ def run_sandboxed(profile, view, argv, env, log_fd, bwrap=None, python=None):
 # ------------------------------------------------------------------------------------------------------------------------------- none
 
 def _session_members(sid):
-    """The pids (not zombies) whose session id (field 6 of /proc/PID/stat) or process group is sid, the caller excluded."""
+    """The pids whose session id (field 6 of /proc/PID/stat) or process group is sid, the caller excluded. A zombie has ended and is left out,
+    unless it has other threads (field 20): then only its first thread has ended, and the others run or still hold its files."""
     out, me = [], os.getpid()
     for n in os.listdir("/proc"):
         if not n.isdigit() or int(n) == me:
@@ -1141,7 +1142,7 @@ def _session_members(sid):
         except OSError:
             continue
         rest = st[st.rfind(")") + 2:].split()
-        if len(rest) < 4 or rest[0] == "Z":
+        if len(rest) < 18 or (rest[0] == "Z" and int(rest[17]) < 2):
             continue
         if rest[3] == str(sid) or rest[2] == str(sid):
             out.append(int(n))
@@ -1149,7 +1150,8 @@ def _session_members(sid):
 
 
 def kill_session(sid, rounds=200):
-    """SIGKILL every process of session sid until none is found. -> True when one was found at the first look."""
+    """SIGKILL every process of session sid until none is found, for about two seconds. -> True when one was found at the first look, which is
+    a failure of the step, so one that is still there at the end never goes with a pass."""
     first = _session_members(sid)
     found = first
     for _ in range(rounds):

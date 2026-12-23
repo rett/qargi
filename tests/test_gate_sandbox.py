@@ -1241,6 +1241,21 @@ class NoneRunner(StepBase):
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("exit", 4, True))
         self.assertTrue(wait_gone("sleep 4103.5"))
 
+    def test_a_process_whose_first_thread_ended_is_a_left_process(self):
+        leave = {"x86_64": 60, "aarch64": 93}.get(os.uname().machine)
+        if not leave:
+            self.skipTest("the number of the system call is not known for this machine")
+        with open(os.path.join(self.pins, "left.py"), "w") as f:
+            f.write("import ctypes, fcntl, os, sys, threading, time\nf = open(sys.argv[1], 'w')\nfcntl.flock(f, fcntl.LOCK_EX)\nr, w = os.pipe()\n"
+                    "if os.fork():\n    os.read(r, 1)\n    os._exit(0)\n"
+                    "def rest():\n    while ') Z ' not in open('/proc/%%d/stat' %% os.getpid()).read():\n        time.sleep(0.01)\n"
+                    "    os.write(w, b'x')\n    time.sleep(20)\n    os._exit(0)\n"
+                    "threading.Thread(target=rest).start()\nctypes.CDLL(None).syscall(%d, 0)\n" % leave)
+        home = os.path.join(self.priv, "home")
+        r = self.step('exec python3 "$GATE_PINS/left.py" "%s/lock"' % home, G.parse_profile(G.NONE_BYTES))
+        self.assertTrue(lock_free(home), r)
+        self.assertEqual((r["reason"], r["left"]), ("left-processes", True))
+
 
 def runtime_dir():
     """The caller's runtime directory when it is set to a writable directory, else "". The live tests that need it make a directory of their
