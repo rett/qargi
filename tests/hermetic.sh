@@ -45,6 +45,8 @@ python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" \
 # the cache to the paths python looks for them under (the source's path below the prefix), so that a copy of the tool gets a link of its own (link_bytecode)
 # and nothing is written to the cache, which every test shares. A cache this test could write to is not used (it is not finished, or the user is root, whom
 # no mode stops). compileall is started without it: what it compiles belongs beside the source (install.sh), not in a cache.
+# So are lib/prepared_request.py and lib/local_run.py: `agent for` knows them by the command line of the process that asks it (request_lookup of lib/agent.sh,
+# which takes no option but -B and -I before the script), and would answer them as a call from outside a run; what these two start reads the cache.
 HERMETIC_PYC=
 if [ -n "$_pyc" ] && [ -f "$_pyc/roots" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
 # link_bytecode DIR: python3 finds the compiled modules of DIR/lib, a checkout or a copy of the tool, in the cache; a module of DIR that was edited is
@@ -60,7 +62,7 @@ if [ -n "$HERMETIC_PYC" ]; then
 fi
 if _py=$(command -v python3); then
   if [ -n "$HERMETIC_PYC" ]; then
-    printf '#!/bin/sh\ncase "$*" in *compileall*) exec %s -B "$@";; esac\nexec %s -B -X pycache_prefix=%s "$@"\n' "'$_py'" "'$_py'" "'$HERMETIC/pyc'" > "$HERMETIC/bin/python3"
+    printf '#!/bin/sh\ncase "$*" in *compileall*|*/lib/prepared_request.py*|*/lib/local_run.py*) exec %s -B "$@";; esac\nexec %s -B -X pycache_prefix=%s "$@"\n' "'$_py'" "'$_py'" "'$HERMETIC/pyc'" > "$HERMETIC/bin/python3"
   else
     printf '#!/bin/sh\nexec %s -B "$@"\n' "'$_py'" > "$HERMETIC/bin/python3"
   fi

@@ -134,7 +134,7 @@ _py = shutil.which("python3")
 if _py:
     with open(os.path.join(ROOT, "bin", "python3"), "w") as _f:
         if PYC:
-            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; esac\nexec '%s' -B -X pycache_prefix='%s/pyc' \"$@\"\n" % (_py, _py, ROOT))
+            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*|*/lib/prepared_request.py*|*/lib/local_run.py*) exec '%s' -B \"$@\";; esac\nexec '%s' -B -X pycache_prefix='%s/pyc' \"$@\"\n" % (_py, _py, ROOT))
         else:
             _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)

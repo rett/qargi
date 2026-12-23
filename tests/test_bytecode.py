@@ -4,6 +4,7 @@ checkout with the real runner and helpers and steps of its own: a python3 that a
 of the tool; an edited source is run as it is now, also with its old size and modification time; a test cannot write to the cache with the rights it
 has, and a step during which the cache changed fails, also when the change was taken back, while the steps after it run without the cache; a file
 that is unreadable, of another python or cut off means a compilation or an error, never other code; a run whose cache cannot be made says so and goes on;
+the two scripts lib/agent.sh knows by their command line are started without the cache;
 a test started by hand has the plain python3 wrapper. On this checkout: an import of the large modules of lib/ compiles nothing.
 Run: python3 tests/test_bytecode.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -201,6 +202,19 @@ class ByHand(Case):
     def test_compileall_writes_beside_the_source_not_into_the_cache(self):
         rc, out = self.by_hand('mkdir "$T/lib"; cp "$SRC/lib/probe.py" "$T/lib"; link_bytecode "$T"; python3 -I -m compileall -q "$T/lib" && ls "$T/lib/__pycache__" | wc -l', self.cache())
         self.assertEqual((rc, out), (0, "1"))
+
+    def test_the_two_scripts_agent_for_knows_by_their_command_line_keep_it(self):
+        """request_lookup of lib/agent.sh reads the command line of the process that asks: python, -B and -I, then the script, and nothing else."""
+        for name in ("prepared_request", "local_run"):
+            self.write("lib/%s.py" % name, "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix)\n")
+        self.write("lib/other.py", "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix is not None)\n")
+        c = self.cache()
+        body = 'for s in prepared_request local_run other; do python3 -I "$SRC/lib/$s.py" a; done'
+        self.assertEqual(self.by_hand(body, c), (0, "True None\nTrue None\nFalse True"))
+        self.write("tests/test_p.py", "import hermetic, subprocess, sys\nfor s in ('prepared_request', 'local_run', 'other'):\n"
+                   "    subprocess.run(['python3', '-I', sys.argv[1] + '/lib/%s.py' % s, 'a'])\n")
+        p = subprocess.run([sys.executable, "-B", os.path.join(self.src, "tests", "test_p.py"), self.src], env=dict(self.env, QARGI_TEST_PYC=c), capture_output=True, text=True)
+        self.assertEqual(p.stdout, "True None\nTrue None\nFalse True\n", p.stderr)
 
 
 class Cache(unittest.TestCase):
