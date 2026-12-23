@@ -78,6 +78,10 @@ for f in $FL docs/flow/git-flow.md; do
 done
 bad=$(grep -rliE 'never run a failed head|failed head is not run again' skills docs || true)
 [ -z "$bad" ] && ok "no text of the flow forbids a second whole run of a failed head" || no "a second whole run of a failed head is forbidden in: $bad"
+# --approved holds the owner's own words: the verdict goes into the message that asks the owner
+bad=$(grep -rlE 'audited `--approved`' skills docs || true)
+has $FL 'Quote it verbatim in the message that asks the owner for the finish, never in `--approved`' && [ -z "$bad" ] \
+  && ok "the advisor's verdict goes into the message that asks the owner, never into --approved" || no "the place of the advisor's verdict: $bad"
 ! has $FL 'spawn it on that file' && ok "the advisor is not spawned on a bare file" || no "qargi-flow still spawns the advisor on a file with no run"
 # a reviewer's DONE is the check with --lead (a revise verdict is a good report, exit 1 without it), and a verdict is never changed to pass a check
 for f in contract/read-only.md skills/qargi-task/SKILL.md; do
