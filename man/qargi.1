@@ -3349,9 +3349,14 @@ your go\-ahead for exactly that plan, in your words.
 .RS
 .TP
 .BI "signers " "SUBCOMMAND [PRINCIPAL]"
-List, add or remove the keys trusted to sign this project's marshal records (add | remove | list).
+List, add or remove the keys trusted to sign this project's marshal records, or its whole\-suite runs (add | remove | list).
 .br
-Edits $STATE/marshal/PROJECT.signers, which never goes into the repository or the refs. It is this machine's trust configuration, so it works under a switch written before 0.3.11 too (step 3 of the owner's procedure adds signers before enable). add and remove are audited as marshal:signers and refused in a member run; list is open to members.
+Edits $STATE/marshal/PROJECT.signers, which never goes into the repository or the refs. It is this machine's trust configuration, so it works under a switch written before 0.3.11 too (step 3 of the owner's procedure adds signers before enable). add and remove are audited as marshal:signers and refused in a member run; list is open to members. With \-\-suite the file is $STATE/marshal/PROJECT.suite\-signers and its lines carry the namespace qargi\-suite\-run/1: the keys whose results of whole\-suite runs on another host the owner accepts (no verb reads such a result yet). A line of the other namespace is refused, and the plan token names the file, so a plan for one file never applies to the other.
+.RS
+.TP
+.B \-\-suite
+act on the keys whose whole\-suite runs the owner accepts, not on the signers of the marshal records.
+.RE
 .RS
 .TP
 .BI "\-\-project " "PROJECT"
@@ -3360,7 +3365,7 @@ the project, instead of the one inferred from here.
 .RS
 .TP
 .BI "\-\-line " "LINE"
-the signers line printed by key init (add).
+the signers line to trust (add): the one key init prints; with \-\-suite the same key with namespaces="qargi\-suite\-run/1".
 .RE
 .RS
 .TP

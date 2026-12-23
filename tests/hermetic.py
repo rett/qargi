@@ -8,7 +8,8 @@ grok, gemini and each runtime and command word of lib/providers/*.json) is a nat
 did not bring its own fake cannot reach the real tools, not even through a local run's ladder, which passes over scripts. The locale, time zone and umask are fixed, git reads no configuration of the
 host or the user and has a default branch name (no identity: a test that commits sets its own), and python writes no bytecode (the first
 `python3` on PATH is a wrapper that adds -B, because PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts use). A test can still build its own
-environment from os.environ and override any of it."""
+environment from os.environ and override any of it.
+In a run that keeps a skip report (SUITE_SKIPS names the step's file, tests/run.sh) every skip of unittest is also a line `TEST ID<TAB>REASON` of that file."""
 import atexit
 import glob
 import json
@@ -100,6 +101,18 @@ for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TE
 for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
            "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE"):
     os.environ.pop(_k, None)
+# the skip report of the step: the variable is taken out of the environment, so that nothing the test starts writes there, and each skip unittest counts is a line
+_skips = os.environ.pop("SUITE_SKIPS", "")
+if _skips:
+    import unittest
+
+    def _reported(add_skip, path):
+        def addSkip(self, test, reason):
+            with open(path, "a", encoding="utf-8", errors="backslashreplace") as f:
+                f.write("%s\t%s\n" % (" ".join(test.id().split()), " ".join(str(reason).split())))
+            return add_skip(self, test, reason)
+        return addSkip
+    unittest.TestResult.addSkip = _reported(unittest.TestResult.addSkip, _skips)
 # A TMPDIR that is gone (removed under the test) is not replaced by another directory: tempfile would quietly fall back to /tmp,
 # outside the temporary root the caller gave the test. The test does not run (the same rule as tests/hermetic.sh).
 if os.environ.get("TMPDIR") and not (os.path.isdir(os.environ["TMPDIR"]) and os.access(os.environ["TMPDIR"], os.W_OK)):

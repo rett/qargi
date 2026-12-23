@@ -19,7 +19,7 @@
 #   marshal.sh disable [--project P] [--plan TOKEN --approved WORDS]   switch back to the local records (with integrity on: plan, then apply)
 #   marshal.sh enable --integrity off|advisory|strict [--project P] [--plan TOKEN --approved WORDS]   set how records are signed
 #   marshal.sh key init [--principal P] [--plan TOKEN --approved WORDS]   make this machine's signing key
-#   marshal.sh signers add --line L | remove P | list [--project P] [--plan TOKEN --approved WORDS]   who is trusted to sign
+#   marshal.sh signers add --line L | remove P | list [--suite] [--project P] [--plan TOKEN --approved WORDS]   who is trusted to sign (--suite: the whole-suite runs)
 #   marshal.sh resign NAME [--project P] [--plan TOKEN --approved WORDS]   sign an unsigned open record
 #   marshal.sh forget NAME [--project P] [--plan TOKEN --approved WORDS]   drop this machine's accepted mark of NAME (integrity on)
 # enable without options prints the plan and a plan token; applying is --plan TOKEN --approved WORDS (audit line
@@ -35,7 +35,8 @@
 # was deleted or re-created on the remote) stops reporting "rollback detected"; the plan prints the rev and the oid of the mark, the token
 # covers both, applying a changed mark is refused (marshal:forget); with integrity off, or with no mark for NAME, it exits 2. The signing key is the
 # file $DA_CONF/credentials/marshal_ed25519 (mode 600, made by key init, never overwritten, never in an argument list, the audit log
-# or the tracker); the trusted signers are the file $DA_STATE/marshal/PROJECT.signers; the mode is the field integrity of the
+# or the tracker); the trusted signers are the file $DA_STATE/marshal/PROJECT.signers, and with --suite the keys whose whole-suite runs the owner accepts are
+# $DA_STATE/marshal/PROJECT.suite-signers (namespace qargi-suite-run/1; the plan token names the file, so a token of one never applies to the other); the mode is the field integrity of the
 # switch file (default off). handoff needs no lease and works for a feature someone else leads; it changes no record, ref or audit line and
 # fetches nothing (the shared records are read from the cache this machine holds); only --write FILE makes a file (new, mode 600, never
 # inside a repository or the qargi directories), which the guard refuses to a member. A member may read none of them (lib/guard.py). status and check take --no-fetch: read the cache of the remote refs only (the
@@ -180,10 +181,10 @@ marshal_main() {
        qargi marshal handoff [NAME] [--project P] [--as ID] [--write FILE] [--json]
        qargi marshal enable [--project P] [--remote NAME] [--integrity off|advisory|strict] [--plan TOKEN --approved WORDS] | disable [--project P] [--plan TOKEN --approved WORDS]
        qargi marshal key init [--principal P] [--plan TOKEN --approved WORDS]
-       qargi marshal signers add --line L | remove PRINCIPAL [--project P] [--plan TOKEN --approved WORDS] | list [--project P]
+       qargi marshal signers add --line L | remove PRINCIPAL [--suite] [--project P] [--plan TOKEN --approved WORDS] | list [--suite] [--project P]
        qargi marshal resign NAME [--project P] [--plan TOKEN --approved WORDS]
        qargi marshal forget NAME [--project P] [--plan TOKEN --approved WORDS]"
-  local name='' PROJ='' as='' all='' brief='' json='' history='' nofetch='' nowrite='' assume='' want sub='' line='' principal='' integ='' rem=''
+  local name='' PROJ='' as='' all='' brief='' json='' history='' nofetch='' nowrite='' assume='' want sub='' line='' principal='' integ='' rem='' suite='' sns=qargi-marshal
   local -a opt=()
   case $verb in
     key) sub=${1:-}; [ "$sub" = init ] || { echo "qargi: $usage" >&2; exit 2; }; shift;;
@@ -196,7 +197,7 @@ marshal_main() {
   case $verb in
     enable) want=' --project --plan --approved --integrity --remote ';;
     key) want=' --principal --plan --approved ';;
-    signers) want=' --project --line --plan --approved ';;
+    signers) want=' --project --line --plan --approved --suite ';;
     resign|forget) want=' --project --plan --approved ';;
     disable) want=' --project --plan --approved ';;
     claim) want=' --project --as --goal --as-successor-of --assume-unreachable-ok ';;
@@ -211,9 +212,9 @@ marshal_main() {
   esac
   while [ $# -gt 0 ]; do
     case $1 in
-      --all|--history|--brief|--json|--no-fetch|--no-write|--assume-unreachable-ok)
+      --all|--history|--brief|--json|--no-fetch|--no-write|--assume-unreachable-ok|--suite)
         case $want in *" $1 "*) ;; *) echo "qargi: unknown option $1 for marshal $verb; $usage" >&2; exit 2;; esac
-        case $1 in --all) all=1;; --history) history=1;; --brief) brief=1;; --json) json=1;; --no-fetch) nofetch=1;; --no-write) nowrite=1;; --assume-unreachable-ok) assume=1;; esac; shift;;
+        case $1 in --all) all=1;; --history) history=1;; --brief) brief=1;; --json) json=1;; --no-fetch) nofetch=1;; --no-write) nowrite=1;; --assume-unreachable-ok) assume=1;; --suite) suite=1; sns=qargi-suite-run/1;; esac; shift;;
       --*)
         case $want in *" $1 "*) ;; *) echo "qargi: unknown option $1 for marshal $verb; $usage" >&2; exit 2;; esac
         [ $# -ge 2 ] || { echo "qargi: $1 needs a value; $usage" >&2; exit 2; }
@@ -242,7 +243,7 @@ marshal_main() {
     *) [ -n "$name" ] || { echo "qargi: marshal $verb needs a feature NAME; $usage" >&2; exit 2; };;
   esac
   [ -z "$integ" ] || case $integ in off|advisory|strict) ;; *) echo "qargi: --integrity is off, advisory or strict, not '$integ'" >&2; exit 2;; esac
-  if [ "$verb" = signers ] && [ "$sub" = add ] && [ -z "$line" ]; then echo "qargi: marshal signers add needs --line L (one allowed signers line: PRINCIPAL namespaces=\"qargi-marshal\" ssh-ed25519 KEY)" >&2; exit 2; fi
+  if [ "$verb" = signers ] && [ "$sub" = add ] && [ -z "$line" ]; then echo "qargi: marshal signers add needs --line L (one allowed signers line: PRINCIPAL namespaces=\"$sns\" ssh-ed25519 KEY)" >&2; exit 2; fi
   [ -z "$history" ] || [ -n "$all" ] || { echo "qargi: marshal status --history goes with --all" >&2; exit 2; }
   [ "$verb" != status ] || [ -z "$all" ] || [ -z "$name" ] || { echo "qargi: marshal status takes NAME or --all, not both" >&2; exit 2; }
   if [ "$verb" = key ]; then
@@ -319,35 +320,40 @@ marshal_main() {
     exit 0
   fi
   if [ "$verb" = signers ]; then
-    local sf=$DA_STATE/marshal/$PROJ.signers stok dry sgn
-    if [ "$sub" = list ]; then python3 -I "$MARSHAL_LIB/marshal_sign.py" signers list --file "$sf"; exit $?; fi
+    # two files, each with its own namespace: the signers of the marshal's records, and with --suite the keys whose whole-suite runs the owner accepts
+    local sf=$DA_STATE/marshal/$PROJ.${suite:+suite-}signers swhat="marshal of $PROJ" stok dry sgn
+    [ -z "$suite" ] || swhat="whole-suite runs of $PROJ"
+    if [ "$sub" = list ]; then python3 -I "$MARSHAL_LIB/marshal_sign.py" signers list --file "$sf" --ns "$sns"; exit $?; fi
     if [ -L "$sf" ]; then die "$sf is a symlink: it is neither trusted nor written through"; fi
     sgn=$name; [ "$sub" != add ] || sgn=${line%% *}; sgn=${sgn//[[:cntrl:]]/}; sgn=${sgn:-signer}   # the signer the plan acts on (the first word of the line to add, or the principal to remove)
-    stok=$(printf 'marshal signers %s %s %s' "$sub" "$PROJ" "${line:-$name}" | plan_token --basis "words:name" --verb "marshal signers" --target "$PROJ:${sgn:0:200}")
+    stok=$(printf 'marshal signers %s%s %s %s' "$sub" "${suite:+ suite-signers}" "$PROJ" "${line:-$name}" | plan_token --basis "words:name" --verb "marshal signers" --target "$PROJ:${sgn:0:200}")
     if [ -z "${APPROVED:-}" ] && [ -z "${PLAN_ARG:-}" ]; then
       if [ "$sub" = add ]; then
         # the line is checked against a copy of the file before a plan is printed for it
         dry=$(mktemp -d "$DA_STATE/.marshal-signers.XXXXXX")
         if [ -f "$sf" ]; then cp -- "$sf" "$dry/signers"; fi
-        python3 -I "$MARSHAL_LIB/marshal_sign.py" signers add --file "$dry/signers" --line "$line" || { rm -rf "$dry"; exit 2; }
+        python3 -I "$MARSHAL_LIB/marshal_sign.py" signers add --file "$dry/signers" --line "$line" --ns "$sns" || { rm -rf "$dry"; exit 2; }
         rm -rf "$dry"
-        echo "would trust the signer ${line%% *} for the records of $PROJ on this machine: records signed by that key are accepted from then on ($sf)"
+        if [ -n "$suite" ]; then echo "would trust the signer ${line%% *} for the whole-suite runs of $PROJ on this machine: the owner accepts the results of runs on another host that this key signed ($sf)"
+        else echo "would trust the signer ${line%% *} for the records of $PROJ on this machine: records signed by that key are accepted from then on ($sf)"; fi
+      elif [ -n "$suite" ]; then
+        echo "would stop trusting the signer $name for the whole-suite runs of $PROJ on this machine: the owner no longer accepts the results of runs on another host that its key signed ($sf)"
       else
         echo "would stop trusting the signer $name for the records of $PROJ on this machine: records signed by its key read as INVALID from then on ($sf)"
       fi
-      echo "plan token: $stok   (apply with: qargi marshal signers $sub --project $PROJ ${line:+--line '$line' }$([ "$sub" = remove ] && echo "$name ")--plan $stok --approved \"...\")"
+      echo "plan token: $stok   (apply with: qargi marshal signers $sub ${suite:+--suite }--project $PROJ ${line:+--line '$line' }$([ "$sub" = remove ] && echo "$name ")--plan $stok --approved \"...\")"
       exit 0
     fi
     [ -n "${APPROVED:-}" ] || die "signers $sub needs --approved WORDS (the owner's words); run it without --plan for the plan"
     need_plan "$stok"
     if [ "$sub" = add ]; then
-      python3 -I "$MARSHAL_LIB/marshal_sign.py" signers add --file "$sf" --line "$line" || exit $?
-      audit_log "marshal:signers" "add $PROJ ${line%% *}"
-      echo "marshal of $PROJ: trusts ${line%% *}"
+      python3 -I "$MARSHAL_LIB/marshal_sign.py" signers add --file "$sf" --line "$line" --ns "$sns" || exit $?
+      audit_log "marshal:signers" "add $PROJ ${line%% *}${suite:+ --suite}"
+      echo "$swhat: trusts ${line%% *}"
     else
-      python3 -I "$MARSHAL_LIB/marshal_sign.py" signers remove --file "$sf" --principal "$name" || exit $?
-      audit_log "marshal:signers" "remove $PROJ $name"
-      echo "marshal of $PROJ: no longer trusts $name"
+      python3 -I "$MARSHAL_LIB/marshal_sign.py" signers remove --file "$sf" --principal "$name" --ns "$sns" || exit $?
+      audit_log "marshal:signers" "remove $PROJ $name${suite:+ --suite}"
+      echo "$swhat: no longer trusts $name"
     fi
     exit 0
   fi
