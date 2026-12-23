@@ -208,6 +208,7 @@ class Shortened(Base):
 class Random(Base):
     def test_random_sections_are_never_over_the_limit_and_keep_entries_whole(self):
         rnd = random.Random(7)
+        ran = 0
         for case in range(60):
             lines = []
             for h in range(rnd.randint(0, 4)):
@@ -223,9 +224,10 @@ class Random(Base):
             src = self.write("r.md", text)
             out = os.path.join(self.d, "r.out")
             r = self.run_rn("fit", src, out, "--version", "9.9.9", "--limit", str(limit))
-            if r.returncode == 2:
+            if r.returncode == 2 and "cannot hold the notice" in r.stderr:
                 continue
             self.assertEqual(r.returncode, 0, r.stderr)
+            ran += 1
             with open(out, encoding="utf-8") as f:
                 got = f.read()
             self.assertLessEqual(len(got), limit, case)
@@ -234,6 +236,7 @@ class Random(Base):
                 k = m.group(1)
                 orig = re.search(r"^- .*?%s .*\n(  continued %s\n)?" % (re.escape(k), re.escape(k)), text, re.M).group(0)
                 self.assertIn(orig.rstrip("\n"), got, case)
+        self.assertGreater(ran, 50)
 
 
 if __name__ == "__main__":
