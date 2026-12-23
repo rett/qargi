@@ -40,6 +40,7 @@ exit "\$(cat $CTL/rc 2>/dev/null || echo 0)"
 S
 cat > "$A/doctor.sh" <<S
 echo doctor >> $CTL/doctors
+until [ ! -e $CTL/doctor-hold ]; do sleep 0.05; done
 echo "ok: tool 1.0"; cat $CTL/tool 2>/dev/null
 exit "\$(cat $CTL/doctor-rc 2>/dev/null || echo 0)"
 S
@@ -225,6 +226,18 @@ echo "ok: updated" > "$CTL/tool"; let_slot; until_state "$H" gone
 reset; hold_slot; full '.queue_wait = 0'; send "$T/bundle"; until_state "$H" gone
 { [ "$(a .reason.code)" = suite-queue-busy ] && [ "$(runs)" = 0 ]; } && ok "queue_wait bounds the wait, and the reason is the code of the refusal" || no "queue_wait: $(out)"
 let_slot
+# a commit whose suite passes only with a file that its doctor leaves (an ignored one, which git status does not show): in a clean checkout the suite fails, so it fails here
+git -C "$A" checkout -q -b feature/leaves "$D0"; echo built > "$A/.gitignore"
+printf '[ ! -e built/helper ] || echo "fail: the checkout is not clean"\nmkdir -p built; echo x > built/helper; echo "ok: tool 1.0"; echo doctor >> %s\n' "$CTL/doctors" > "$A/doctor.sh"
+printf 'echo run >> %s\n[ -e built/helper ] || { echo "FAIL: test_needs_helper"; exit 1; }\n' "$CTL/runs" > "$A/suite.sh"
+git -C "$A" add -A; git -C "$A" commit -q -m leaves; L=$(git -C "$A" rev-parse HEAD)
+reset; request "$L"; bundled refs/heads/feature/leaves --tags refs/remotes/origin/develop "^$D0"; send "$T/bundle"; until_state "$L" "done"
+{ [ "$(runs)" = 1 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && a .document | jq -e '.result == "fail" and .failing_tests == ["FAIL: test_needs_helper"] and .doctor.lines == ["ok: tool 1.0"]' >/dev/null; } \
+  && ok "the suite and each run of the doctor start in a clean checkout: what a doctor leaves makes no pass" || no "left by the doctor: $(out)"
+# killed while the doctor runs: its checkout is one that the next run removes
+reset; touch "$CTL/doctor-hold"; full; send "$T/bundle"; wait_until '[ -s "$CTL/doctors" ]' 30; read -r p _ < "$(d_of "$H")/lock/pid"; kill -KILL -- "-$p"; until_state "$H" gone
+n=$(find "$SB" -maxdepth 1 -name 'release-wt.*' | wc -l); rm "$CTL/doctor-hold"; full; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
+{ [ "$n" = 1 ] && [ "$r1" = started ] && [ -z "$(find "$SB" -maxdepth 1 -name 'release-wt.*')" ]; } && ok "the checkout of a doctor that was running when the run was killed goes with the next run" || no "killed in the doctor: $n $r1 $(find "$SB" -maxdepth 1 -name 'release-wt.*')"
 
 # --- 7. two callers at once, a run that is killed
 reset; touch "$CTL/hold"; full; wire "$T/bundle" > "$T/wire"

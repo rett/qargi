@@ -12,7 +12,8 @@
 # $DA_STATE/suite-remote/PROJECT/COMMIT/ is the directory of a commit:
 #   lock/         the pid lock of the run (pid_lock, gitflow.sh); its holder is the run that is alive
 #   request.json  the request, while the run goes on and after a run that ended without a result
-#   clone/ bundle what the run is made in and of, gone when it ends; checkout holds the path of its checkout, which the next run removes when this one was killed
+#   clone/ bundle what the run is made in and of, gone when it ends; checkout holds the path of the checkout it has now (one at a time: each doctor run and the suite has
+#                 its own), which the next run removes when this one was killed
 #   output errors what the run printed, kept after a run that ended without a result (the output of the suite itself is in suite-logs/PROJECT.remote-COMMIT.log)
 #   reason.json   why a run ended without a result; a run that was killed leaves none
 #   document signature   the result, a pass or a fail, and the signature over its bytes (namespace qargi-suite-run/1). A new run removes them when it starts
@@ -158,11 +159,16 @@ serve_exit() {
   [ ! -f "$SDIR/document" ] || rm -f -- "$SDIR/request.json" "$SDIR/output" "$SDIR/errors"
   INTENT_LOCK=$lock; intent_unlock   # last: whoever sees no holder sees the end of the run
 }
-# serve_doctor WHEN -> the project's doctor command in the checkout of the run; SDOC is what it gave. A difference from the asking host ends the run
+# serve_checkout -> WT: a new checkout of the commit, named in SDIR/checkout for the run after a killed one. The one before it is gone (cleanup) when this is called
+serve_checkout() { worktree "$COMMIT"; printf '%s\n' "$WT" > "$SDIR/checkout" || fail "the path of the checkout could not be kept in $SDIR"; }
+# serve_doctor WHEN -> the project's doctor command in a checkout of its own, removed again: what a doctor leaves behind (a build directory, bytecode) is no part of the commit, and a
+# suite that found it there could pass where a verify on the asking host fails. SDOC is what it gave. A difference from the asking host ends the run
 serve_doctor() {
   local d
+  serve_checkout
   # shellcheck disable=SC2154  # af is set by project_load
   SDOC=$(run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 python3 -I "$SR" doctor --repo "$WT" --answers "$af") || fail "the doctor command could not be run"
+  cleanup
   d=$(jq -nc --slurpfile r "$SDIR/request.json" --slurpfile f <(printf '%s' "$SDOC") '{asked: $r[0].doctor, found: $f[0]}' | sremote differs) || fail "the doctor lines could not be compared"
   [ "$(jq -r .equal <<<"$d")" != true ] || return 0
   sremote reason --dir "$SDIR" --code doctor-differs --text "$(jq -r .text <<<"$d")" >/dev/null
@@ -182,10 +188,10 @@ serve_detached() {
   name=$(sreq .name)
   serve_project
   REPO=$SDIR/clone   # from here every function of gitflow.sh reads and writes the clone of the run, never the project's own
-  worktree "$COMMIT"; printf '%s\n' "$WT" > "$SDIR/checkout"
   serve_doctor "before the queue"
   squeue_acquire "suite serve" "$name" "$COMMIT" "$(sreq '.queue_wait // ""')" --command="$TESTCMD" --env-id="${SUITE_ENV_ID:-}"
   serve_doctor "with the slot"     # an update of a tool while the run waited its turn
+  serve_checkout                   # the suite starts in a checkout that nothing has touched, as in a verify
   history_prepare "feature verify" "$name" "feature/$name" "$COMMIT"
   t0=$SECONDS
   if run_suite_logged "remote-${COMMIT:0:12}" >/dev/null; then res=pass; else res=fail; fi   # its output is in the log
