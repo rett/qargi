@@ -159,9 +159,11 @@ refuses "a failing preflight refuses the start, leaving no branch" "release.pref
 out=$(rstart 0.2.0 2>&1); grep -q "preflight boom" <<<"$out" && grep -q "nothing was changed" <<<"$out" && ok "the refusal carries the tail of the preflight's output" || no "preflight tail: $out"
 rm "$T/pre.fail"; : > "$T/pre.log"
 rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 && [ "$(sort -u "$T/pre.log")" = 0.2.0 ] && [ "$(wc -l < "$T/pre.log")" = 2 ] && ok "a passing preflight lets the start go on (it runs for the plan and for the apply), and {version} is replaced in its arguments" || no "preflight start: $(cat "$T/pre.log")"
+cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
+chmod +x "$T/gh"; export QARGI_GH=$T/gh
 touch "$T/pre.fail"; t=$($REL push 0.2.0 | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
-out=$(QARGI_GH=true $REL push 0.2.0 --plan "$t" --approved go 2>&1) && no "push with a failing preflight" || { grep -q "release.preflight failed (exit 3)" <<<"$out" && [ -z "$(git -C "$T/pre-origin.git" for-each-ref refs/heads/release)" ] && ok "a failing preflight refuses the push before anything is pushed" || no "push preflight: $out"; }
-rm "$T/pre.fail"; QARGI_GH=true $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && [ -n "$(git -C "$T/pre-origin.git" for-each-ref refs/heads/release)" ] && ok "a passing preflight lets the push go on" || no "push passing preflight"
+out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1) && no "push with a failing preflight" || { grep -q "release.preflight failed (exit 3)" <<<"$out" && [ -z "$(git -C "$T/pre-origin.git" for-each-ref refs/heads/release)" ] && ok "a failing preflight refuses the push before anything is pushed" || no "push preflight: $out"; }
+rm "$T/pre.fail"; $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && [ -n "$(git -C "$T/pre-origin.git" for-each-ref refs/heads/release)" ] && ok "a passing preflight lets the push go on" || no "push passing preflight"
 mk badpre; rel '{"preflight":"make check"}'; seal
 refuses "a preflight that is text, not a list, refuses" "release.preflight: a command as a list of words"
 

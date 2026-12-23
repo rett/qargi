@@ -5,7 +5,9 @@
   merged.py --batch --state DIR     standard input: four NUL-ended words for each run (repo, tip, branch, answers JSON; the last two may be empty); standard output: the exit
                                     status of each on a line. The same answers for many runs in one process (qargi local list asks once for all of its rows)
 
-TIP is the commit a run's applied file records (qargi review apply: the second word), which a member can write; NAME is the first word of that file, the
+  merged.py --batch-runs --state DIR   NUL-ended pairs of registry JSON and compatibility marker path. Private tips have no branch override.
+
+For marker-only legacy runs, TIP is the commit a run's applied file records (qargi review apply: the second word), which a member can write; NAME is the first word of that file, the
 branch review apply made. When the lead's ref journal ($STATE/ref-journal.jsonl) has a review:apply line for that branch in this repository, its tip is
 the one tested and the file's is ignored (the journal is the lead's, the file the member's). The tip counts as merged when it (or the commit the lead
 rewrote it to) is on a local branch other than agent/*, other than a worktree-bridge-* branch and other than a ref the run's answers declare the runtime's
@@ -188,8 +190,51 @@ def main_batch(state):
     return 0
 
 
+def list_batch(state):
+    """Use private authority even without RUN. Only a legacy marker can ask for a branch lookup."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import attempts as A
+    words = sys.stdin.buffer.read().split(b"\0")
+    items, indices, statuses = [], [], []
+    for raw, path in zip(words[::2], words[1::2]):
+        marker = path and os.path.isfile(path)
+        statuses.append("unknown" if not marker else "2")
+        try:
+            row = json.loads(raw)
+            _, applied = A.observe_apply(state, row, listing=True)
+            branch = None
+            if applied:
+                statuses[-1] = "2"
+                if applied["status"] != "done":
+                    continue
+                tip = applied["tip"]
+            elif not marker:
+                statuses[-1] = "none"
+                continue
+            elif "lifecycle" in row:
+                continue
+            else:
+                with open(path, errors="replace") as f:
+                    fields = f.readline(4097).split()
+                branch = fields[0] if fields else None
+                tip = fields[1] if len(fields) > 1 else ""
+            repo = row.get("repo")
+            if isinstance(repo, str) and repo and "\0" not in repo:
+                indices.append(len(statuses) - 1)
+                items.append(dict(repo=repo, tip=tip, branch=branch, answers=row.get("answers")))
+        except (A.Refuse, OSError, ValueError, RecursionError):
+            continue
+    for i, result in zip(indices, merged_batch(state, items)):
+        statuses[i] = str(result)
+    for status in statuses:
+        print(status)
+    return 0
+
+
 def main(argv):
     usage = "usage: merged.py REPO TIP --state DIR [--branch NAME] [--answers JSON]\n       merged.py --batch --state DIR   (NUL-ended words on standard input)"
+    if len(argv) == 3 and argv[0] == '--batch-runs' and argv[1] == "--state":
+        return list_batch(argv[2])
     if len(argv) == 3 and argv[0] == "--batch" and argv[1] == "--state":
         return main_batch(argv[2])
     if len(argv) < 4 or argv[2] != "--state":

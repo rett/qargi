@@ -18,18 +18,7 @@
         "--chdir", "$ROOT/scratch/qargi.abcdef/clone",
         "--ro-bind", "/", "/",
         "--proc", "/proc",
-        "--tmpfs", "/dev",
-        "--dev-bind", "/dev/full", "/dev/full",
-        "--dev-bind", "/dev/null", "/dev/null",
-        "--dev-bind", "/dev/random", "/dev/random",
-        "--dev-bind", "/dev/urandom", "/dev/urandom",
-        "--dev-bind", "/dev/zero", "/dev/zero",
-        "--symlink", "/proc/self/fd", "/dev/fd",
-        "--symlink", "/proc/self/fd/0", "/dev/stdin",
-        "--symlink", "/proc/self/fd/1", "/dev/stdout",
-        "--symlink", "/proc/self/fd/2", "/dev/stderr",
-        "--dir", "/dev/shm",
-        "--remount-ro", "/dev",
+        "--dev", "/dev",
         "--tmpfs", "/dev/shm",
         "--tmpfs", "$ROOT",
         "--ro-bind", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef",
@@ -49,7 +38,7 @@
         "--"
       ],
       "writable": [
-        "$ROOT", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev/full", "/dev/null", "/dev/random", "/dev/shm", "/dev/urandom", "/dev/zero", "/proc"
+        "$ROOT", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev", "/dev/full", "/dev/null", "/dev/pts", "/dev/random", "/dev/shm", "/dev/tty", "/dev/urandom", "/dev/zero", "/proc"
       ],
       "exposed": [
         "$ROOT/conf/agents.json", "$ROOT/conf/install.json", "$ROOT/conf/instances.json", "$ROOT/conf/projects/p.json", "$ROOT/conf/secret-scan/p.allow", "$ROOT/lead/installed", "$ROOT/lead/tools", "$ROOT/scratch/qargi.abcdef", "$ROOT/state/local-runs.jsonl", "$ROOT/state/sessions.json"
@@ -73,18 +62,7 @@
         "--chdir", "$ROOT/scratch/qargi.abcdef/clone",
         "--ro-bind", "/", "/",
         "--proc", "/proc",
-        "--tmpfs", "/dev",
-        "--dev-bind", "/dev/full", "/dev/full",
-        "--dev-bind", "/dev/null", "/dev/null",
-        "--dev-bind", "/dev/random", "/dev/random",
-        "--dev-bind", "/dev/urandom", "/dev/urandom",
-        "--dev-bind", "/dev/zero", "/dev/zero",
-        "--symlink", "/proc/self/fd", "/dev/fd",
-        "--symlink", "/proc/self/fd/0", "/dev/stdin",
-        "--symlink", "/proc/self/fd/1", "/dev/stdout",
-        "--symlink", "/proc/self/fd/2", "/dev/stderr",
-        "--dir", "/dev/shm",
-        "--remount-ro", "/dev",
+        "--dev", "/dev",
         "--tmpfs", "/dev/shm",
         "--tmpfs", "$ROOT",
         "--ro-bind", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef",
@@ -104,7 +82,7 @@
         "--"
       ],
       "writable": [
-        "$ROOT", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev/full", "/dev/null", "/dev/random", "/dev/shm", "/dev/urandom", "/dev/zero", "/proc"
+        "$ROOT", "$ROOT/scratch/qargi.abcdef/home", "$ROOT/scratch/qargi.abcdef/out", "$ROOT/temporary", "/dev", "/dev/full", "/dev/null", "/dev/pts", "/dev/random", "/dev/shm", "/dev/tty", "/dev/urandom", "/dev/zero", "/proc"
       ],
       "exposed": [
         "$ROOT/conf/agents.json", "$ROOT/conf/install.json", "$ROOT/conf/instances.json", "$ROOT/conf/projects/p.json", "$ROOT/conf/secret-scan/p.allow", "$ROOT/lead/installed", "$ROOT/lead/tools", "$ROOT/scratch/qargi.abcdef", "$ROOT/scratch/qargi.abcdef/clone", "$ROOT/state/local-runs.jsonl", "$ROOT/state/sessions.json"

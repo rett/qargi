@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Offline release fixture. Read the head from the project's bare origin so
+# a fix or a history join changes the pull request only once it is pushed.
+set -eu
+T=${QARGI_CONF%/*}
+echo "$*" >> "$T/gh.log"
+case "$*" in
+  *"release view"*) echo "release not found" >&2; exit 1;;
+  *"release create"*)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --notes-file ]; then cp "$2" "$T/notes.copy"; fi
+      shift
+    done
+    echo https://example.net/r
+    exit;;
+  *"pr "*|"api --hostname github.com "*) ;;
+  *) exit 1;;
+esac
+answers=$QARGI_CONF/projects/$QARGI_PROJECT.json
+repo=$(jq -r '.repo.url | sub("^https://"; "") | sub("[.]git$"; "") | ascii_downcase' "$answers")
+origin=${PR_TEST_HOST:-$(git -C "$(jq -r .repo.path "$answers")" remote get-url origin)}
+pr=${PR_TEST_FILE:-$T/$QARGI_PROJECT.pr}
+num=${PR_TEST_NUM:-1}
+if [ "$1" = api ]; then
+  [ "$#" = 4 ] && [ "$2 $3" = '--hostname github.com' ] || exit 1
+  slug=${repo#github.com/}
+  api=repos/$slug
+  if [[ $4 == "$api/git/ref/heads/"* ]]; then
+    ref=refs/heads/${4#"$api/git/ref/heads/"}
+    sha=$(git -C "$origin" rev-parse -q --verify "$ref") || exit 1
+    jq -nc --arg ref "$ref" --arg sha "$sha" --arg url "https://api.github.com/$api/git" '
+      {ref:$ref,url:($url+"/"+$ref),object:{type:"commit",sha:$sha,url:($url+"/commits/"+$sha)}}'
+    # A failed invocation may have already printed a complete response.
+    exit "${PR_TEST_REF_RC:-0}"
+  fi
+  mode=${PR_TEST_RUN:-good}
+  while read -r branch; do
+    sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$branch") || continue
+    runs="$api/actions/runs?event=pull_request&head_sha=$sha&per_page=100" page=1
+    if [[ $4 == "$runs&page="* ]]; then page=${4##*=}; fi
+    case ${4%"&page=$page"} in
+      "$runs")
+        jq -nc --argjson page "$page" --arg mode "$mode" --arg repo "$slug" --arg sha "$sha" --arg branch "$branch" --argjson n "$num" '
+          {id:81, workflow_id:22, run_number:7, run_attempt:2, path:".github/workflows/build.yaml",
+           event:"pull_request", status:"completed", conclusion:"success", head_sha:$sha, head_branch:$branch,
+           display_title:("qargi release PR \($n) into master at " + $sha),
+           repository:{id:3,full_name:$repo}, head_repository:{id:3,full_name:$repo},
+           pull_requests:[{number:$n, head:{sha:$sha,ref:$branch,repo:{id:3}},base:{ref:"master",repo:{id:3}}}]}
+          | if $mode=="target" then .display_title |= sub("master"; "develop")
+            elif $mode=="base" then .pull_requests[0].base.ref="develop"
+            elif $mode=="head" then .head_sha=("a"*40)
+            elif $mode=="number" then .pull_requests[0].number+=1
+            elif $mode=="fork" then .head_repository.full_name="fork/repo"
+            elif $mode=="push" then .event="push"
+            elif $mode=="pending" then .status="queued"
+            elif $mode=="missing" then .pull_requests=[]
+            elif $mode=="absent" then del(.pull_requests)
+            elif $mode=="ambiguous" then .pull_requests += .pull_requests
+            elif $mode=="event-number" then .display_title |= sub("PR [0-9]+"; "PR 99")
+            elif $mode=="event-head" then .display_title |= sub(" at .*"; " at stale")
+            else . end
+          | if $mode=="newer" then [., (.run_number+=1 | .status="queued" | .id+=1)]
+            elif $mode=="retarget" then [., (.run_number+=1 | .id+=1 | .display_title |= sub("master"; "develop"))]
+            elif $mode=="own-second" then [(.run_number+=1 | .id+=1 | .display_title |= sub("PR [0-9]+"; "PR 99")), .]
+            elif $mode=="fork-only" then [.head_repository={id:9,full_name:"other/fork"}]
+            elif $mode=="fork-mixed" then [., (.run_number+=1 | .id+=1 | .head_repository.id=9)]
+            elif $mode=="fork-title" then [(.run_number+=1 | .id+=1 | .head_repository={id:9,full_name:"other/fork"}), .]
+            elif $mode=="fork-deleted" then [(.run_number+=1 | .id+=1 | .head_repository=null | .display_title="deleted"), .]
+            elif $mode=="fork-newer" then [(.run_number+=1 | .id+=1 | .head_repository={id:9,full_name:"other/fork"} | .status="queued"
+              | .pull_requests=[] | .display_title |= sub("PR [0-9]+"; "PR 99")), .]
+            elif any($mode; .=="two-pages" or .=="short-page" or .=="repeated-page" or .=="many") then . as $run |
+              [range(if $mode=="many" then 1001 else 120 end) as $i | $run
+               | .run_number+=(200-$i) | .id+=(200-$i) | .head_repository={id:(9+$i),full_name:"other/fork\($i)"}] + [$run]
+            else [.] end
+          | if $mode=="none" then [] else . end
+          | length as $n
+          | .[100*($page-1):100*$page]
+          | if $mode=="short-page" and $page==2 then .[1:] elif $mode=="repeated-page" and $page==2 then .[-2]=.[-1] else . end
+          | {total_count:$n,workflow_runs:.}'
+        exit;;
+      "$api/contents/.github/workflows/build.yaml?ref=$sha")
+        event="run-name: \${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}"
+        jq -nc --arg mode "$mode" --arg event "$event" '{type:"file",path:".github/workflows/build.yaml",encoding:"base64",
+          content:((if $mode=="static" then "run-name: constant" else $event end) + "\n" +
+            (if $mode=="untrusted" then "name: unrelated" else "# qargi-release-checks: [\"build\"]" end) | @base64)}'
+        exit;;
+    esac
+  done < "$pr"
+  if [ "$4" = "$api/actions/runs/81/attempts/2/jobs?per_page=100" ]; then
+    # Use the commit queried for this run, even with several open release branches.
+    sha=$(sed -n 's/.*head_sha=\([a-f0-9]*\)&per_page=100$/\1/p' "$T/gh.log" | tail -1)
+    jq -nc --arg mode "$mode" --arg sha "$sha" --arg repo "$repo" '
+      {id:91,run_id:81,run_attempt:2,name:"build",head_sha:$sha,status:"completed",conclusion:"success",
+       html_url:("https://"+$repo+"/actions/runs/81/job/91")}
+      | if $mode=="unrelated" then .name="docs" elif $mode=="attempt" then .run_attempt=1
+        elif $mode=="no-url" then del(.html_url) elif $mode=="wrong-url" then .id+=1
+        elif $mode=="failed" then .conclusion="failure" else . end
+      | {total_count:1,jobs:[.]}'
+    [ "$mode" != partial ]
+    exit
+  fi
+  exit 1
+fi
+[ "$1" = -R ] && [ "$2" = "$repo" ] && [ "$3" = pr ] || exit 1
+case $4 in
+  create)
+    [ "$5" = --base ] && [ "$6" = master ] && [ "$7" = --head ] || exit 1
+    echo "$8" >> "$pr"
+    echo "https://$repo/pull/$num";;
+  list)
+    [ "$5" = --head ] && [ "$7" = --state ] && [ "$8" = open ] || exit 1
+    [ "$#" = 12 ] && [ "$9 ${10} ${11}" = '--limit 101 --json' ] &&
+      [ "${12}" = number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner ] || exit 1
+    if ! grep -qxF "$6" "$pr" 2>/dev/null || ! sha=$(git -C "$origin" rev-parse -q --verify "refs/heads/$6"); then
+      echo '[]'
+      exit
+    fi
+    # The file pr.lag holds "HEAD COUNT". Once origin has left HEAD, the pull request stays at it for COUNT more lookups.
+    if [ -s "$T/pr.lag" ]; then
+      read -r old n < "$T/pr.lag"
+      if [ "$sha" != "$old" ] && [ "$n" -gt 0 ]; then echo "$old $((n - 1))" > "$T/pr.lag"; sha=$old; fi
+    fi
+    jq -nc --arg repo "$repo" --arg branch "$6" --arg sha "$sha" --arg base "${PR_TEST_BASE:-master}" --argjson n "$num" '
+      ($repo | split("/")) as $parts |
+      [{number:$n,url:("https://" + $repo + "/pull/" + ($n|tostring)),state:"OPEN",baseRefName:$base,
+        headRefName:$branch,headRefOid:$sha,isCrossRepository:false,headRepository:{name:$parts[2]},headRepositoryOwner:{login:$parts[1]}}]';;
+  checks)
+    [ "$5" = "$num" ] && [ "$6" = --json ] && [ "$7" = name,bucket,link ] || exit 1
+    if [ -e "$T/checks-fail" ] || [ "$(cat "$T/ci" 2>/dev/null)" = fail ]; then
+      echo '[{"name":"ci","bucket":"fail"}]'
+      exit 1
+    fi
+    if [ -e "$T/fail-next" ]; then mv "$T/fail-next" "$T/checks-fail"; fi
+    jq -nc --arg repo "$repo" '[{name:"build",bucket:"pass",link:("https://"+$repo+"/actions/runs/81/job/91")}]';;
+  *) exit 1;;
+esac

@@ -5,8 +5,8 @@ is not an object whose result is exactly `pass` or `not run` and whose exit_code
 result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a manifest with no done.exit_code is read
 as before, and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
 WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
-error, a pass whose verdict line is no pass), in any run, and a write run (RUN/class not read-only, RUN/ability not review, or no class
-file) whose manifest has no secret-scan gate at all fails. The gate is a claim: the check applies the series on BASE_SHA of the task block and runs the
+error, a pass whose verdict line is no pass), in any non-BLOCKED run, and a write run whose manifest has no secret-scan gate at all fails.
+A read-only run may omit the gate but cannot return patches, even when BLOCKED. The gate is a claim: the check applies the series on BASE_SHA of the task block and runs the
 secret scan itself (SeriesRescan), and a scan that fails or cannot run fails the check whatever the manifest says. Offline (gitleaks runs locally).
 Run: python3 tests/test_review_check_red.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -268,18 +268,28 @@ class SecretScanGate(unittest.TestCase):
     tearDownClass = classmethod(RedCheck.tearDownClass.__func__)
     manifest = RedCheck.manifest
 
-    def check_run(self, man, cls=None):
-        """(exit status, output) of the checker on RUN/out, with RUN/class holding cls when it is given (the coordinator writes that file)."""
+    READ_ONLY = ({"cls": "read-only"}, {"ability": "review"})
+
+    def check_run(self, man, cls=None, *, ability=None, prepared=True, report_only=False):
+        """Check real patch mail or a report, independently of the run's class and ability."""
         type(self).n += 1
         run = os.path.join(self.tmp, "run%d" % self.n)
         out = os.path.join(run, "out")
-        place(run, self.repo, self.base)
-        shutil.copytree(self.patches, os.path.join(out, "patches"))
+        if prepared:
+            place(run, self.repo, self.base)
+        if report_only:
+            os.makedirs(out)
+            man = dict(man, commits=[], touched_paths=[], base={"branch": "main", "sha": self.base})
+            with open(os.path.join(out, "report.md"), "w") as f:
+                f.write("%s\n# Findings\nNone\n# Checked\nRead the change\nverdict: accept\n" % man["status"])
+        else:
+            shutil.copytree(self.patches, os.path.join(out, "patches"))
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
-        if cls is not None:
-            with open(os.path.join(run, "class"), "w") as f:
-                f.write(cls + "\n")
+        for name, value in (("class", cls), ("ability", ability)):
+            if value is not None:
+                with open(os.path.join(run, name), "w") as f:
+                    f.write(value + "\n")
         r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
@@ -305,13 +315,13 @@ class SecretScanGate(unittest.TestCase):
                 {"result": "pass", "exit_code": 1},
                 {"result": "pass", "verdict_line": "secret-scan fail: gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"},
                 {"result": "pass", "verdict_line": "no leaks found"}, {"result": "pass", "verdict_line": None}, {"result": "PASS"})
-        for cls in (None, "write", "read-only"):
+        for markers in ({}, {"cls": "write"}, *self.READ_ONLY):
             for red in reds:
-                with self.subTest(cls=cls, red=red):
+                with self.subTest(**markers, red=red):
                     gate = dict(self.PASS, **red)
                     if red.get("verdict_line", "") is None:
                         del gate["verdict_line"]
-                    rc, out = self.check_run(self.scanned(gate), cls)
+                    rc, out = self.check_run(self.scanned(gate), report_only=markers in self.READ_ONLY, **markers)
                     self.assertEqual(rc, 1, out)
                     lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
                     self.assertEqual(len(lines), 1, out)       # one line for the gate: its own reason, never also the generic one
@@ -382,25 +392,32 @@ class SecretScanGate(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", CHECK, out, "--allow-empty"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_read_only_or_blocked_run_needs_no_scan_gate(self):
-        rc, out = self.check_run(self.unscanned(), "read-only")
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("FAIL", out)
+    def test_read_only_runs_reject_patch_mail_even_when_blocked(self):
+        for markers in self.READ_ONLY:
+            for prepared in (True, False):
+                for status in ("DONE", "BLOCKED"):
+                    with self.subTest(**markers, prepared=prepared, status=status):
+                        man = dict(self.unscanned(), status=status)
+                        rc, out = self.check_run(man, prepared=prepared, **markers)
+                        self.assertEqual(rc, 1, out)
+                        lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
+                        self.assertEqual(lines, ["FAIL a read-only run returns a report and cannot include patches in OUT/patches"], out)
+
+    def test_a_read_only_report_needs_no_scan_gate(self):
+        for markers in self.READ_ONLY:
+            for prepared in (True, False):
+                with self.subTest(**markers, prepared=prepared):
+                    rc, out = self.check_run(self.unscanned(), prepared=prepared, report_only=True, **markers)
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn("OK report-only run: report.md", out)
+                    self.assertNotIn("FAIL", out)
+
+    def test_a_blocked_write_run_needs_no_scan_gate(self):
         man = self.unscanned()
         man["status"] = "BLOCKED"
         rc, out = self.check_run(man, "write")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
-        type(self).n += 1
-        run = os.path.join(self.tmp, "run%d" % self.n)
-        place(run, self.repo, self.base)
-        shutil.copytree(self.patches, os.path.join(run, "out", "patches"))
-        with open(os.path.join(run, "out", "manifest.json"), "w") as f:
-            json.dump(self.unscanned(), f)
-        with open(os.path.join(run, "ability"), "w") as f:
-            f.write("review\n")
-        r = subprocess.run([sys.executable, "-I", CHECK, os.path.join(run, "out")], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_no_write_review_quotes_the_dispatchers_range_verdict(self):
         passed = self.PASS["verdict_line"]

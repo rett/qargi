@@ -226,6 +226,17 @@ class Local(unittest.TestCase):
         rep = json.loads(self.report("--json").stdout)
         self.assertEqual([r["saved"] for r in rep["local"]["runs"]], [os.path.join(self.state, "runs", "qargi.vanish")])
 
+    def test_saved_review_recovery_uses_registered_class(self):
+        rid = "qargi.review"
+        saved = os.path.join(self.state, "runs", rid)
+        os.makedirs(os.path.join(saved, "out"))
+        with open(os.path.join(self.state, "local-runs.jsonl"), "a") as f:
+            f.write(json.dumps({"run": os.path.join(self.root, rid), "class": "read-only", "ability": "advisor"}) + "\n")
+        out = self.report().stdout
+        self.assertIn(f"qargi local verify --saved {rid}, then qargi review check {saved}/out --lead", out)
+        self.assertNotIn("review apply", out)
+        self.assertEqual(json.loads(self.report("--json").stdout)["local"]["runs"][0]["class"], "read-only")
+
     def test_since_and_instance(self):
         self.register(make_run(self.root, "qargi.busy", 2, None, "l", "recent"), "recent", 10)
         self.register(make_run(self.root, "qargi.old", 2, None, "l", "ancient"), "ancient", 100000)
