@@ -108,9 +108,13 @@ refusal changes nothing.
      and then only the unnamed directories older than N days (default 2).
    - Every `qargi local clean RUN` (also by `--applied` and `--stale`) also removes the saved scrub record of the run that
      `qargi review check` keeps in the state, so a run that was checked and never applied leaves none behind.
-3. When the feature is complete: `qargi feature sync NAME` (merges develop in), `qargi feature verify
-   NAME` (the one whole-suite run per feature), then `qargi feature finish NAME`, the only merge into
-   develop. `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
+3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
+   sign-off of exactly that head (a review run; its verdict is advice), `qargi feature verify NAME` (the one whole-suite run per
+   feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
+   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. After a failed run,
+   commit the fix, rerun the failed checks, get the sign-off for the fix and verify again; a failed head is not run again without a
+   new commit. qargi does not check this order: `feature finish` asks for the passing run and not for a sign-off.
+   `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. Whole-suite runs of one user never overlap on a host: before its suite
    starts `verify` (and `release verify`) waits its turn in a first-in, first-out queue, prints one line naming the holder and its place when
@@ -120,7 +124,9 @@ refusal changes nothing.
    **gates**, the answer `gates`: an ordered list of `{"name": "...", "command": "...", "tier": "feature" | "release"}` (the command is a
    command line or a list of words, as `test_command`; names are unique and non-empty; `qargi project set` and `project validate` check
    the list). `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
-   feature gates, then the release gates. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
+   feature gates, then the release gates. Declare the gates of a tier cheapest first (a linter before the long tests): a run stops at
+   the first failed gate, so a cheap failure then costs seconds and not the whole run. The order is part of what a run record is
+   compared by, so a new order makes the earlier runs stale. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
    it; otherwise `verify` notes that it is not run). The verdict line is the same, `full suite: pass|fail at SHA`, so `feature finish`
    and the release steps work as before; the run record lists each gate with its result (`pass`, `fail`, or `not run` after a failure) and
    `feature status` and `release status` show a `gates:` line. A failed run names the failing gate. Absent, nothing changes.
@@ -179,7 +185,8 @@ refusal changes nothing.
    digits, `git rev-parse COMMIT^{tree}`) holds the merge to the tree you name: another tree is refused (`merge-tree-unexpected`, exit 1) and
    nothing moves. The plan shows the tree and the token covers it, so another TREE is another token.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
-   suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
+   suite: the pass of the finished feature counts, unless the project declares a release-tier gate or, with no gates, a
+   `release.test_command` that is not its `test_command`; `qargi release verify VERSION` then runs on develop first) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
    audit log line. `qargi release push VERSION` opens the pull
    request into master so CI runs on the commit to be released; `qargi release finish VERSION`
