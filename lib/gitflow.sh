@@ -1099,11 +1099,11 @@ record_suite() {
 # record_put BRANCH -> the record on standard input becomes the record of BRANCH
 record_put() { rdir_put "$(rec "$1")"; }
 # rdir_put FILE -> standard input becomes FILE, a file of RDIR: a temporary file beside it and a rename, so that a reader sees the old one or the new one and never a
-# part. The status is 1, and the old file stays, when it cannot be written or the input is empty.
+# part. The status is 1, and the old file stays, when it cannot be written or the input is empty (an empty line too: what `<<<` makes of an empty value).
 rdir_put() {
   local t
   t=$(mktemp "$RDIR/.record.XXXXXX") || return 1
-  if cat > "$t" && [ -s "$t" ] && mv -f "$t" "$1"; then return 0; fi
+  if cat > "$t" && grep -q . "$t" && mv -f "$t" "$1"; then return 0; fi
   rm -f "$t"; return 1
 }
 # skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and

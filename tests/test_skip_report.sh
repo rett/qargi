@@ -8,7 +8,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; SE=$PWD/lib/suite_env.py HW=$PWD/lib/history_write.py
+T=$(mktemp -d); fail=0; ROOT=$PWD DA=$PWD/bin/qargi; SE=$PWD/lib/suite_env.py HW=$PWD/lib/history_write.py
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
@@ -114,6 +114,10 @@ all=$(refs | xargs cat)
 setrel 'echo end >> "$SUITE_SKIPS"; exit 3'; run $DA release verify 0.2.0; r1=$rc
 setrel 'echo "no signer" >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0
 { [ "$r1" = 1 ] && [ "$rc" = 0 ] && [ "$(refs | xargs cat)" = "$all" ] && [ "$(refs | wc -l)" = 2 ]; } && ok "a fail and a pass without a complete report write no reference" || no "no reference r1=$r1 rc=$rc: $(refs)"
+
+# the writer of both files: the old one stays when there is nothing to write
+( export RDIR=$T/s/releases; eval "$(sed -n '/^rdir_put() {/,/^}/p' "$ROOT/lib/gitflow.sh")"; ! rdir_put "$one" <<<'' && ! rdir_put "$one" </dev/null ) && [ "$(cat "$one")" = "$before" ] && [ -z "$(find "$T/s/releases" -name '.record*')" ] \
+  && ok "an empty input leaves the old file and no temporary one" || no "empty input: $(cat "$one"; ls -A "$T/s/releases")"
 
 # --- 7. status and the finish plan: the count of the skips, and the runs of the head from the history
 jq 'del(.release.test_command)' "$P" > "$P.new" && mv "$P.new" "$P"
