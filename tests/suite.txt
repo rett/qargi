@@ -4,7 +4,8 @@
 # steps) or serial (runs alone after the pool). timeout: the step is stopped after this many seconds and fails. budget: the
 # seconds the step takes on the reference machine; a budget is the last recorded duration of the step on the reference machine,
 # rounded up by a tenth; the run reports a step that takes more than 1.5x its budget. covers: globs of the files the step tests,
-# space separated; it lets a run be chosen by the files a change touches.
+# space separated; it lets a run be chosen by the files a change touches. The budget and the covers also place a step in the phases of a run
+# (tests/run.sh): a parallel step budgeted at 30 s or less runs in phase 1, another parallel one that covers the change in phase 2, the rest in phase 3.
 # Every tests/test_* file is listed here and every tests/ path listed exists: tests/run.sh checks both in every run.
 # The command may not contain a `|`.
 # The timeouts of twenty steps were raised to three times what a whole run at -j 6 measured (a4281337), after a run beside other work on the host stopped four of them at limits set for -j 3; budgets unchanged.
