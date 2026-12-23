@@ -1,7 +1,7 @@
 {
  "purpose": "Release notes longer than the forge allows no longer fail the publishing of a release: the release workflow and release publish shorten them by one rule and link the full changelog",
  "started": "2026-12-23T22:20:53Z",
- "goal": "Release notes longer than the forge allows no longer fail the publishing of a release: the release workflow and release publish shorten them by one rule and link the full changelog",
+ "goal": "notes over the limit are shortened by rule in release.yml and release publish; then the owner-approved rerun of the release workflow for tag 0.3.24 from develop",
  "plan": "",
  "note": "",
  "status": "active",
@@ -11,12 +11,12 @@
   "since": "2026-12-23T22:20:53Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-23T22:20:53Z",
+ "renewed_at": "2026-12-23T22:20:57Z",
  "finished_at": null,
  "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
  "record": 2,
- "rev": 1,
- "updated_at": "2026-12-23T22:20:53Z",
+ "rev": 2,
+ "updated_at": "2026-12-23T22:20:57Z",
  "feature": "release-notes-limit",
  "project": "qargi"
 }
