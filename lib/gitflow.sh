@@ -1165,11 +1165,12 @@ gates_line() {
   l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  gates: $l"
 }
-# skips_line BRANCH -> "  cases not run: N ..." from the last record of BRANCH, when it holds `skips` (suite_skips); nothing for a run with no complete skip report
+# skips_line BRANCH -> "  lines not run: N ..." from the last record of BRANCH, when it holds `skips` (suite_skips); nothing for a run with no complete skip report. Lines and not
+# cases: a suite may report every line of its log that speaks of a skip, and what such a line says is the suite's own.
 skips_line() {
   local f n; f=$(rec "$1"); [ -f "$f" ] || return 0
   n=$(jq -r 'if (.skips | type) == "array" then .skips | length else empty end' "$f" 2>/dev/null) || return 0
-  [ -z "$n" ] || echo "  cases not run: $n (the suite's own report)"
+  [ -z "$n" ] || echo "  lines not run: $n (the suite's own report)"
 }
 # suite_history_line HEAD -> "  runs of this head, oldest first: fail (ran AT; took Ns), pass (...)": the whole-suite runs of the commit HEAD that the history holds
 # (lib/history.py), the newest ten. The record of a branch holds the last run only, so a fail before a pass of the same commit is seen here and nowhere else. It is shown

@@ -125,12 +125,12 @@ jq 'del(.release.test_command)' "$P" > "$P.new" && mv "$P.new" "$P"
 setcmd "printf 'no acl\nno group\nend\n' >> \"\$SUITE_SKIPS\"; test -e $T/good"
 $F start g >/dev/null 2>&1; commit feature/g two
 run $F verify g; r1=$rc; run $F status g
-{ [ "$r1" = 1 ] && saw '^full suite: fail at this head$' && saw "^  cases not run: 2 \(the suite's own report\)$" && ! saw 'runs of this head'; } && ok "status prints the count, and no history line for the one run the record shows" || no "one run r1=$r1: $(out)"
+{ [ "$r1" = 1 ] && saw '^full suite: fail at this head$' && saw "^  lines not run: 2 \(the suite's own report\)$" && ! saw 'runs of this head'; } && ok "status prints the count, and no history line for the one run the record shows" || no "one run r1=$r1: $(out)"
 touch "$T/good"; run $F verify g; r1=$rc; at='ran [0-9TZ:-]+; took [0-9]+s'
 run $F status g
 { [ "$r1" = 0 ] && saw '^full suite: pass at this head$' && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$"; } && ok "status prints a fail and the pass after it, at one commit" || no "fail then pass r1=$r1: $(out)"
 run $F finish g
-{ [ "$rc" = 0 ] && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$" && saw "^  cases not run: 2 \(the suite's own report\)$" && [ -n "$(tokof)" ]; } && ok "the finish plan prints both, and refuses nothing" || no "plan rc=$rc: $(out)"
+{ [ "$rc" = 0 ] && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$" && saw "^  lines not run: 2 \(the suite's own report\)$" && [ -n "$(tokof)" ]; } && ok "the finish plan prints both, and refuses nothing" || no "plan rc=$rc: $(out)"
 # runs of another host, of another command, and more than ten: written as the verbs write them
 h=$(git -C "$R" rev-parse feature/g); tree=$(git -C "$R" rev-parse 'feature/g^{tree}')
 entry() { python3 -I "$HW" suite --project app --verb "feature verify" --name g --branch feature/g --head "$h" --tree "$tree" --started 2026-12-01T10:00:00Z --seconds 9 "$@"; }
