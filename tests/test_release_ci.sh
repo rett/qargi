@@ -463,7 +463,8 @@ while IFS='|' read -r bucket code state; do
   case $bucket in cancel|unheard-of) continue;; esac
   setchecks 0 "$outside"; t=$($REL finish 0.2.0 --ignore-checks "the other service is green" | tok); thenchecks "$code" "$(bad "$bucket")"
   out=$($REL finish 0.2.0 --ignore-checks "the other service is green" --plan "$t" --approved go 2>&1); rc=$?
-  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=$state" && grep -q "nothing was merged or pushed" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  why=''; [ "$bucket" != skipping ] || why='Reason: the check "ci/second" did not pass'
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=$state" && grep -q "nothing was merged or pushed.*$why" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
     && ok "and at the apply ($bucket)" || no "outside apply $bucket: rc=$rc $out"
 done <<'OUTSIDE'
 fail|1|failing

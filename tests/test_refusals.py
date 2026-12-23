@@ -805,6 +805,16 @@ class TheShellHelpers(unittest.TestCase):
                 r = subprocess.run(PY + [os.path.join(LIB, "release_pr.py"), "outside"], input=text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
                 self.assertEqual((r.returncode, r.stdout), want, r.stderr)
 
+    def test_a_refusal_of_checks_that_were_read_gives_the_reason(self):
+        script = "verb=finish PRC_ERROR='' PRC_WHY='the check \"cov\" did not pass'; pr_checks_refuse \"$PHASE\" 'the checks are not passed'"
+        for phase in ("plan", "apply", "resume", "final"):
+            for state in ("rejected", "failing", "pending"):
+                with self.subTest(phase=phase, state=state):
+                    rc, out, err = self.release_helper(f"PRC_STATE={state}; " + script, PHASE=phase)
+                    self.assertEqual((rc, out, contract(err)["detail"]), (1, "", f"phase={phase} checks={state}"))
+                    self.assertIn('the checks are not passed. Reason: the check "cov" did not pass', err)
+                    self.assertNotIn("run-name:", err)
+
     def test_passed_checks_that_no_run_proves_are_outside_only_on_a_head_without_a_workflow(self):
         repo = tempfile.mkdtemp(prefix="release-outside.")
         self.addCleanup(shutil.rmtree, repo, True)

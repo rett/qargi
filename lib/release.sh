@@ -1516,8 +1516,8 @@ pr_scope_refuse() {
   esac
   pr_identity_refuse "$@"
 }
-# pr_checks_refuse PHASE TEXT, for checks_decide. Rejected run evidence gets the decoder's
-# reason and what a workflow must have. Without that, waiting for the checks is no help.
+# pr_checks_refuse PHASE TEXT, for checks_decide. Checks that were read get the decoder's reason,
+# and rejected run evidence also what a workflow must have. Without that, waiting for the checks is no help.
 pr_checks_refuse() {
   local line
   [ -z "${PRC_ERROR:-}" ] || fail "$PRC_ERROR. $2"
@@ -1526,6 +1526,7 @@ pr_checks_refuse() {
   if [ -n "${PRC_RUN:-}" ]; then
     line=$(python3 -I "$PR_TOOL" run-name) || line="the documented run-name: line"
     REFUSE_MORE+=". Reason: ${PRC_WHY:-unknown}. Only a workflow with these two lines at the top level can prove a release: \`# qargi-release-checks: [\"JOB\", ...]\` with the names of its required jobs, and \`$line\` ($PR_DOC). If yours lacks them, waiting does not help: add them on $BR (qargi release fix $VER${HOTFIX:+ --hotfix}), push and wait for the new run"
+  elif [ -n "${PRC_WHY:-}" ] && ! checks_coverable; then REFUSE_MORE+=". Reason: $PRC_WHY"
   fi
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
 }
@@ -1693,7 +1694,7 @@ checks_decide() {
   gone=$(workflows_gone) || fail "cannot compare the workflow files of master and of the released head ${h:0:12}: nothing was pushed"
   if [ -n "$gone" ]; then
     while IFS= read -r line; do echo "warning: master has the workflow $line, and the released head ${h:0:12} does not"; done <<<"$gone"
-    PRC_WHY+="${PRC_WHY:+; }the released head lacks workflow files that master has: ${gone//$'\n'/, }"
+    ! checks_coverable || PRC_WHY+="${PRC_WHY:+; }the released head lacks workflow files that master has: ${gone//$'\n'/, }"
   fi
   now=$(checks_state)
   case $phase in
