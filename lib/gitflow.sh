@@ -665,7 +665,7 @@ suite_env_finding() { # MODE MESSAGE [AFTER]: with refuse a refusal (AFTER ends 
 suite_env_status() {  # AGAIN: the command line that verifies again
   local f rid
   [ -z "${SUITE_ENV_FINDING:-}" ] || echo "  $SUITE_ENV_FINDING"
-  f=$(rec "$1"); [ -f "$f" ] || return 0
+  f=$(rec "$1"); [ -s "$f" ] || return 0   # an emptied record (record_drop) is no run
   rid=$(jq -r '.environment.id // ""' "$f" 2>/dev/null) || return 0
   if [ "$rid" != "${SUITE_ENV_ID:-}" ]; then
     if [ -n "${SUITE_ENV_FINDING:-}" ] && [ -z "${SUITE_ENV_ID:-}" ]; then   # an invalid declaration or an unreadable file is not "off": the answers give no declaration at all
@@ -1089,12 +1089,23 @@ suite_mode() {
 # long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
 # (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
 # chooses). `feature finish` reads both to write its proof line (proof_line). With a skip report from every command of the run it holds `skips` (suite_skips).
-# A run of develop is also the new skip reference of its identity (skips_reference_keep).
+# A run of develop is also the new skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
+# pass the record of an earlier run stays. After a fail it goes: an older pass of the same commit would let `feature finish` merge although the newest run failed.
 record_suite() {
-  local j
-  j=$(suite_record "$2" "$3" "$4") && [ -n "$j" ] || exit 1   # suite_record said why
-  record_put "$1" <<<"$j" || fail "the record of the whole-suite run of $1 could not be written ($(rec "$1")): the run does not count, and a record of an earlier run stays as it was"
+  local j f
+  if ! { j=$(suite_record "$2" "$3" "$4") && [ -n "$j" ] && record_put "$1" <<<"$j"; }; then
+    f=$(rec "$1")
+    [ "$3" != pass ] || fail "the record of the whole-suite run of $1 could not be written ($f): this pass does not count, and a record of an earlier run stays as it was"
+    record_drop "$1" || fail "the record of the whole-suite run of $1 could not be written, and the record of an earlier run could not be removed ($f): the suite failed at $2, and $f does not say so; remove it before any finish"
+    fail "the record of the whole-suite run of $1 could not be written ($f): the suite failed at $2, and the record of an earlier run no longer counts; verify again once the file can be written"
+  fi
   [ "$1" != develop ] || skips_reference_keep <<<"$j"
+}
+# record_drop BRANCH -> BRANCH has no record of a run any more: the file is removed or, in a directory that refuses that, emptied (every reader takes an empty file for no
+# run). Neither needs free space. The status is 1 when the old record is still there.
+record_drop() {
+  local f; f=$(rec "$1")
+  rm -f -- "$f" 2>/dev/null || { : > "$f"; } 2>/dev/null
 }
 # record_put BRANCH -> the record on standard input becomes the record of BRANCH
 record_put() { rdir_put "$(rec "$1")"; }

@@ -3,6 +3,7 @@
 # own in SUITE_SKIPS, and the record of the run holds the cases it did not run (`skips`) only when every report ends with a line `end`; a suite that knows nothing
 # of it passes and is recorded as before. The record of develop also gives the skip reference, one file for each identity.
 # feature status and the plan of feature finish print the count of the skips and the earlier runs of the head from the history.
+# A run whose record cannot be written: after a fail the record of an earlier run goes, so that no older pass of the commit counts; after a pass it stays.
 # Run: tests/test_skip_report.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -140,5 +141,32 @@ for _ in 1 2 3 4 5 6 7 8 9; do entry --command=other --result pass; done
 run $F status g
 saw '^  runs of this head, the newest 10 of 13: interrupted \(' && ok "a long list is cut to the newest ten and says so" || no "cut: $(out)"
 run finish g; { [ "$rc" = 0 ] && [ "$(jq -r .sha "$DREC")" = "$(git -C "$R" rev-parse develop)" ]; } && ok "the finish goes on: the newest whole pass of the commit counts" || no "finish g rc=$rc: $(out)"
+
+# --- 8. a record that cannot be written: after a fail no older pass of the commit counts, after a pass the older record stays
+KREC=$T/s/releases/app-feature_k.json; mkdir -p "$T/shim"
+printf '#!/bin/sh\ncase "$*" in */releases/.record.*) echo "mktemp: no space" >&2; exit 1;; esac\nexec %s "$@"\n' "$(type -P mktemp)" > "$T/shim/mktemp"; chmod +x "$T/shim/mktemp"
+setcmd "test ! -e $T/red"; $F start k >/dev/null 2>&1; commit feature/k three; dev=$(git -C "$R" rev-parse develop)
+passed() { rm -f "$T/red"; $F verify k >/dev/null 2>&1; jq -e '.result == "pass"' "$KREC" >/dev/null || no "setup: no recorded pass of k"; }
+refused() { # the finish plan, and the apply of the token TK made while the pass counted, are refused, status shows no run, and develop stays
+  local why='the whole suite has no passing run at the head of feature/k' r1 r2
+  run $F finish k; r1=$rc; saw "$why" || return 1
+  run $F finish k --plan "$TK" --approved "merge it"; r2=$rc; saw "$why" || return 1
+  run $F status k; [ "$r1" = 1 ] && [ "$r2" = 1 ] && saw '^full suite: not run on this branch$' && [ "$(git -C "$R" rev-parse develop)" = "$dev" ]
+}
+passed; run $F finish k; TK=$(tokof); [ -n "$TK" ] || no "setup: no finish token after the pass: $(out)"
+touch "$T/red"; PATH=$T/shim:$PATH run $F verify k; said=$(out)
+{ [ "$rc" = 1 ] && grep -q "could not be written ($KREC): the suite failed at .* no longer counts" <<<"$said" && [ ! -e "$KREC" ] && refused; } \
+  && ok "a fail that cannot be recorded removes the older pass, and finish refuses" || no "unrecorded fail: $(cat "$KREC" 2>&1) $said / $(out)"
+passed; before=$(cat "$KREC"); PATH=$T/shim:$PATH run $F verify k
+{ [ "$rc" = 1 ] && out | grep -qF "could not be written ($KREC): this pass does not count" && [ "$(cat "$KREC")" = "$before" ]; } \
+  && ok "a pass that cannot be recorded leaves the older record" || no "unrecorded pass rc=$rc: $(out)"
+if [ "$(id -u)" != 0 ]; then
+  touch "$T/red"; chmod 555 "$T/s/releases"; run $F verify k; chmod 755 "$T/s/releases"; said=$(out)
+  { [ "$rc" = 1 ] && grep -q "no longer counts" <<<"$said" && [ -e "$KREC" ] && [ ! -s "$KREC" ] && refused; } \
+    && ok "in a directory that refuses the removal the older pass is emptied, and finish refuses" || no "read-only directory: $(cat "$KREC" 2>&1) $said / $(out)"
+  passed; touch "$T/red"; chmod 444 "$KREC"; chmod 555 "$T/s/releases"; run $F verify k; chmod 755 "$T/s/releases"
+  { [ "$rc" = 1 ] && saw 'could not be removed \(.*/app-feature_k\.json\): the suite failed at .* remove it before any finish'; } \
+    && ok "an older record that cannot be dropped either is named" || no "undroppable record rc=$rc: $(out)"
+fi
 
 exit "$fail"
