@@ -787,6 +787,53 @@ class TheShellHelpers(unittest.TestCase):
                 self.assertEqual(err.strip(), "qargi: " + want)
                 self.assertNotIn("qargi-refusal/1 ", err)
 
+    def test_a_pull_request_that_changed_during_the_finish_says_nothing_was_pushed_and_never_the_owners_words(self):
+        # The owner's words (--approved) are what the plan was approved in, kept in the record of the finish. A refusal of the finish names the phase and
+        # the evidence, not the words, in the contract line and in the human lines. (--ignore-checks has its own text, which an override echoes.)
+        words = "the owner approved this in these words 7f3a"
+        script = '''
+            verb=finish IGNORE_CHECKS='' PR_SCOPE=confirmed APPROVED=$WORDS
+            remote_tip() { RSTATE=found RTIP=$h; }
+            g() { echo "refs/heads/$BR $h symref="; }
+            pr_checks() { PR_STATE=found PR_WHY='' PRC_STATE=$CHECKS PR_SCOPE=$SCOPE; }
+            pr_confirm_finish
+        '''
+        for name, checks, scope, want, detail in (
+                ("another pull request", "pass", "replacement", "the pull request identity changed during finish: nothing was pushed", "phase=final"),
+                ("failing checks", "failing", "confirmed", "pull request checks are failing at final confirmation: nothing was pushed", "phase=final checks=failing")):
+            with self.subTest(name):
+                rc, out, err = self.release_helper(script, WORDS=words, CHECKS=checks, SCOPE=scope)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(want, err)
+                self.assertEqual(contract(err)["detail"], detail)
+                self.assertNotIn(words, err)
+
+    def test_a_prepared_finish_whose_pull_request_cannot_be_confirmed_keeps_the_preparation_and_the_signature_request(self):
+        words = "the owner approved this in these words 7f3a"
+        script = '''
+            verb=finish TS_STATE=$TSSTATE TS_STALE='' PR_SCOPE=prepared APPROVED=$WORDS
+            source <(sed -n '/^ts_pr_scope() {/,/^}/p' "$QARGI_TOOL/lib/release.sh")
+            pr_checks() { PR_STATE=$STATE PR_WHY="$WHY" PRC_STATE=invalid PRC_WHY="$WHY"; }
+            ts_pr_scope checks
+        '''
+        for name, tsstate, state, why, want, refusal in (
+                ("a replaced pull request", "prepared", "found", "pull request identity changed while reading checks",
+                 "cannot confirm the prepared pull request identity (pull request identity changed while reading checks): the preparation and any signature request are kept", True),
+                ("a lookup that failed", "prepared", "unchecked", "pull request lookup failed",
+                 "cannot confirm the prepared pull request identity (pull request lookup failed): nothing was pushed, the preparation and any signature request or signed tag are kept", False),
+                ("a preparation that is not prepared any more", "signed", "found", "x",
+                 "the pull request identity changed since preparation: nothing was pushed, and the signed tag and preparation are kept", True)):
+            with self.subTest(name):
+                rc, out, err = self.release_helper(script, TSSTATE=tsstate, STATE=state, WHY=why, WORDS=words)
+                self.assertEqual((rc, out), (1, ""), err)
+                self.assertIn(want, err)
+                self.assertNotIn(words, err)
+                if refusal:
+                    obj = contract(err)
+                    self.assertEqual((obj["code"], obj["verb"], obj["detail"]), ("release-pr-identity", "release finish", "phase=resume"))
+                else:
+                    self.assertNotIn("qargi-refusal/1 ", err)
+
     def test_bulk_keeps_leading_and_later_records_separate(self):
         script = """
             source <(sed -n '/^bulk_kept() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
