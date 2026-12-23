@@ -1605,9 +1605,9 @@ sys.exit(A.main())
 """)
         python = self.bin / 'python3'
         python.write_text("""#!/usr/bin/env bash
-if [ "${1:-}" = -I ] && [ "${2##*/}" = attempts.py ]; then
+if [ "${1:-}" = -I ] && [ "${2:-}" = -c ] && [ "${5:-}" = attempts ]; then
   touch %(used)s
-  exec %(python)s -I %(shim)s "${@:2}"
+  exec %(python)s -I %(shim)s "$4/attempts.py" "${@:6}"
 fi
 exec %(python)s "$@"
 """ % dict(python=shlex.quote(shutil.which('python3')), shim=shlex.quote(str(shim)), used=shlex.quote(str(self.root / 'shim-used'))))
