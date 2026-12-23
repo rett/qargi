@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The notes of a GitHub release, made to fit the page. GitHub.com refuses a release whose body is longer than LIMIT characters (characters,
-not bytes). `qargi release publish` (lib/release.sh) calls it; standard library only.
+not bytes). The release workflow (.github/workflows/release.yml, run from a checkout of the workflow's own revision, so that it works for a
+tag whose tree lacks this file) and `qargi release publish` (lib/release.sh) both call it; standard library only.
 
   release_notes.py size FILE
       prints "CHARS LIMIT": the characters of FILE (UTF-8) and the limit. Notes a lead wrote (--notes-file, release.notes_file) are never

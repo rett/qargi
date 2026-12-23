@@ -28,7 +28,7 @@
   QARGI_LIVE=1 bash tests/live/codex_qualify.sh --arm all
   ```
 
-- Pushing the tag publishes the GitHub release: `.github/workflows/release.yml` takes the version's section of `CHANGELOG.md` as the notes and attaches the
+- Pushing the tag publishes the GitHub release: `.github/workflows/release.yml` takes the version's section of `CHANGELOG.md` as the notes (shortened by `lib/release_notes.py` of the workflow's own revision when it is longer than the 125000 characters a release holds) and attaches the
   source archive of the tag and its checksum. Only an annotated tag on `master`'s history counts, signed by the owner once the owner
   has a key ([Before the first key](docs/flow/owner-keys.md#before-the-first-key)), and an existing release is left alone. A tag pushed before the
   workflow existed is published by running the workflow by hand with that tag.
