@@ -107,6 +107,12 @@ EXPECT_TREE_NOTE = ("With --expect-tree TREE the merge, once built (a conflict r
                     "so another TREE is another token.")
 REMOTE_NOTE = ("It asks the live origin with git ls-remote (QARGI_REMOTE_TIMEOUT seconds, default 10) where the branches are, not the last fetch, "
                "and says 'remote not checked' when origin cannot be reached.")
+ON_NOTE = ("With --on DEST the suite runs on another host that has the same project and the same qargi: every call is ssh DEST qargi suite serve, the exact head goes there as a git bundle and nothing is pushed. "
+           "Before a commit is sent the owner must have accepted the key of that host (qargi marshal signers add --suite), and its qargi, test command and verify.environment must equal those here; the lines of the project's doctor command are compared there before the suite starts. "
+           "A pass comes back signed and counts only for exactly that commit and tree, and only when it left out no line that this host runs: what the suite reports as not run is held to the list of the last local pass that landed on develop (docs/reference/skip-report.md). "
+           "Such a pass counts for feature finish and never for a release. The verb waits and asks again; Ctrl-C (exit 130) leaves the run there, and the same command shows it again and takes its result. "
+           "A pass recorded for the head is enough while it counts; a fail refuses nothing, and the same command runs the commit again. --queue-wait then bounds the wait in the queue there, and --waive-environment does not go with it. "
+           "Exit 0 only for a pass that counts, 1 for a fail, a refusal (remote-verify-..., remote-verdict-invalid) or a run that ended without a result, with nothing recorded for the last two; not in a member run (exit 2). docs/reference/suite-serve.md has the setup.")
 SUITE_FAIL_NOTE = ("The output of the suite is kept in STATE/suite-logs/PROJECT.feature-NAME.log (PROJECT.release-VERSION.log for a release; the last run of each). When "
                    "the suite fails, the last lines of the output are the failing steps and tests that its report names, where the runner kept the logs of the failed steps, and the path of that log. "
                    "Any gate or test command may print the lines that are named, at the start of a line: a failing step is a line matching ^FAILED: (the step follows); a failing test is a line "
@@ -491,13 +497,16 @@ COMMANDS = {
                                 "The merge as built is held to the same rule before the target moves: a merge whose tree adds or changes such a path against the target "
                                 "(a conflict resolved by hand with --resolved included) is refused the same way, nothing moved, and a kept resolution is named. " + EXPECT_TREE_NOTE + " " + FLOW_UNREACHABLE_NOTE)),
             "status": verb("Show the feature: commits ahead of develop and whether the whole suite passed at its head", [("NAME", "none")], [PROJECT_OPT],
-                           desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME."),
-            "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")], [PROJECT_OPT, FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
+                           desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME. A result of a run on another host (feature verify --on) names that host and says whether the pass counts."),
+            "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")],
+                           [PROJECT_OPT, opt("--on", "run the suite on another host, asked over ssh: DEST is a destination of ssh that needs no question (a host of its configuration, USER@HOST or ssh://USER@HOST:PORT)", "DEST"),
+                            opt("--again", "with --on: run the commit there again, also when a pass is recorded here or a result is stored there"),
+                            FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
                            desc=("The record holds the tree of the checkout the suite ran on, read with replace objects off, which feature finish holds the merge to. A checkout whose tree "
                                  "is not established (a checkout hook changed tracked files, git status failed in it, or its tree could not be read) is refused before the suite runs "
                                  "(exit 1, code verify-tree-unknown): nothing is run or recorded, an earlier record of the branch stays as it was, and a waiver given for the run is spent. "
-                                 + GATES_NOTE + " " + ENV_NOTE + " " + OTHER_RUNS_NOTE + " " + QUEUE_NOTE + " " + SUITE_FAIL_NOTE + " " + FLOW_UNREACHABLE_NOTE),
-                           examples=["qargi feature verify login", 'qargi feature verify login --waive-environment cpu --plan TOKEN --approved "go ahead"']),
+                                 + GATES_NOTE + " " + ENV_NOTE + " " + OTHER_RUNS_NOTE + " " + QUEUE_NOTE + " " + SUITE_FAIL_NOTE + " " + ON_NOTE + " " + FLOW_UNREACHABLE_NOTE),
+                           examples=["qargi feature verify login", "qargi feature verify login --on build-b", 'qargi feature verify login --waive-environment cpu --plan TOKEN --approved "go ahead"']),
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
                            [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
@@ -524,7 +533,8 @@ COMMANDS = {
                                  "and the line is a claim read from the verify record, not a proof that a suite ran: the release pull request into master always runs the whole suite (docs/flow/git-flow.md). "
                                  "Every step is held to one whole-suite record, read once: it must be a pass at the feature head merged, of the project's current test command (or gates) and "
                                  "verify.environment, or the finish is refused (exit 1, code finish-suite-unproven), and that very record is the one carried to develop, so a run that failed "
-                                 "again at the same head is never carried. A feature head with a replace ref is refused (exit 1, code finish-head-replaced), and whether the feature holds develop "
+                                 "again at the same head is never carried. A pass of a run on another host (feature verify --on) counts while its record says what was signed there and the owner accepts the key, which is checked before the plan "
+                                 "and again on the merge (exit 1, code finish-remote-unproven); it gives no proof line and is not carried to develop, so qargi release verify runs here before a release starts. A feature head with a replace ref is refused (exit 1, code finish-head-replaced), and whether the feature holds develop "
                                  "is read with replace objects off. "
                                  "Before the intent record, the push or any ref it runs qargi secret-scan over exactly the commits it puts on develop: from the tip origin has of develop, asked live, "
                                  "to the merge. When origin has no develop, the push creates it with every commit of the merge that origin has on no ref, so the scan starts at the commit of the merge's history that origin has "
@@ -907,7 +917,7 @@ COMMANDS = {
                                  "Exit 0 after the text or a complete document, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file."),
                            examples=["qargi suite status", "qargi suite status --json"]),
             "serve": verb("Answer one request of another host, on standard input, for a whole-suite run of an exact commit here", [], [],
-                          desc=("What ssh runs on the host that is to run the suite: it reads one request (the line qargi-suite 1 LEN, LEN bytes of JSON and the bytes of a git bundle when the request names one) and prints one JSON object. "
+                          desc=("What qargi feature verify NAME --on HOST starts over ssh on the host that is to run the suite: it reads one request (the line qargi-suite 1 LEN, LEN bytes of JSON and the bytes of a git bundle when the request names one) and prints one JSON object. "
                                 "A request of the kind ask only reads: it answers the signing key, the version and code digest of this qargi, the test command and the environment id of the project, the commits this host has, and what there is of a run of the commit (none, queued, running, done with the signed result, or gone with the reason). "
                                 "A request of the kind run checks that the project, its command, verify.environment and this qargi are those of the asking host and that the signing key signs, builds a throwaway clone with exactly the commit, the tags and the remote-tracking refs of develop and master that the request names (the project's own repository is only read), "
                                 "starts the run in a session of its own and returns. The run ends before it waits in the queue, and again before the suite starts, when the project's doctor command differs from the asking host's in its command, status or lines. A pass and a fail both leave a document, the record of the run signed with this host's marshal key in the namespace qargi-suite-run/1. "

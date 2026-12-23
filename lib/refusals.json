@@ -621,6 +621,86 @@
       "message": "the request for a whole-suite run was refused here ({cause}); nothing was run",
       "next": {"lead": "on the asking host: correct what the cause and the text name (the project, its test command, verify.environment and qargi must be equal on both hosts; this host needs its signing key, qargi marshal key init, and for the clone a repository it can read and room in its state directory) and send the request again, or verify there; nothing was run here", "host": "on the asking host: correct what the cause and the text name (the project, its test command, verify.environment and qargi must be equal on both hosts; this host needs its signing key, qargi marshal key init, and for the clone a repository it can read and room in its state directory) and send the request again, or verify there; nothing was run here"}
     },
+    "remote-verify-unreachable": {
+      "rule": "feature verify --on DEST goes on only with an answer of qargi suite serve on the other host",
+      "why": "without an answer nothing is known of that host, and a guess (that nothing runs there, that it is set up the same) would cost a run of an hour or more or show a result nobody signed",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"host": "name", "cause": "enum:timeout,no-connection,no-qargi,no-answer"},
+      "message": "feature verify --on {host}: no usable answer came from there ({cause}); nothing is recorded here",
+      "next": {"lead": "try the same call by hand, ssh DEST qargi suite serve </dev/null (it says that the request is invalid when all is well): ssh must reach the host without a question (BatchMode), qargi must be on the PATH of a shell that is not a login shell, and be of the same version; then run the same command again, or verify here with qargi feature verify NAME", "host": "try the same call by hand, ssh DEST qargi suite serve </dev/null (it says that the request is invalid when all is well): ssh must reach the host without a question (BatchMode), qargi must be on the PATH of a shell that is not a login shell, and be of the same version; then run the same command again, or verify here with qargi feature verify NAME"}
+    },
+    "remote-verify-refused": {
+      "rule": "feature verify --on DEST takes no result from a host that refused the request",
+      "why": "the other host checks the request whole and refuses what it cannot run or sign, so there is no run whose result could count",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"host": "name", "cause": "label"},
+      "message": "feature verify --on {host}: that host refused the request ({cause}); nothing is recorded here",
+      "next": {"lead": "correct there what its text names (its signing key, the repository it can read, room in its state directory), then run the same command again, or verify here with qargi feature verify NAME", "host": "correct there what its text names (its signing key, the repository it can read, room in its state directory), then run the same command again, or verify here with qargi feature verify NAME"}
+    },
+    "remote-verify-host-unknown": {
+      "rule": "A commit goes to another host for its whole-suite run only when the owner accepted the key which that host signs with",
+      "why": "the pass that comes back counts for a finish on that signature alone, so whose key it is was decided by the owner before the run, never by the answer itself",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"host": "name", "cause": "enum:no-key,unknown,key-differs"},
+      "message": "feature verify --on {host}: the owner has not accepted a key of that host for the whole-suite runs of the project ({cause}); no commit was sent there and nothing is recorded",
+      "next": {"lead": "the text above names the command for the owner (qargi marshal signers add --suite, or qargi marshal key init on that host when it has no key); compare the key with the file on that host first; then run the same command again, or verify here with qargi feature verify NAME", "host": "the text above names the command for the owner (qargi marshal signers add --suite, or qargi marshal key init on that host when it has no key); compare the key with the file on that host first; then run the same command again, or verify here with qargi feature verify NAME"}
+    },
+    "remote-verify-differs": {
+      "rule": "A whole-suite run on another host counts only when that host has the same project, test command, verify.environment, qargi and doctor lines as this one",
+      "why": "a pass under another command, with other tools or by other code of qargi says something about another setup and not about the one this host would have used",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"host": "name", "what": "enum:doctor,doctor-missing,qargi,project,command,environment,identity"},
+      "message": "feature verify --on {host}: the two hosts are not the same ({what}); nothing is recorded here",
+      "next": {"lead": "make equal what the text names: install the same version of the tool or of qargi on both hosts, or store the same answer on both (qargi project set PROJECT); a doctor whose lines hold a path, a time or a name of the host prints stable lines instead; then run the same command again (with --again when a result is stored there), or verify here with qargi feature verify NAME", "host": "make equal what the text names: install the same version of the tool or of qargi on both hosts, or store the same answer on both (qargi project set PROJECT); a doctor whose lines hold a path, a time or a name of the host prints stable lines instead; then run the same command again (with --again when a result is stored there), or verify here with qargi feature verify NAME"}
+    },
+    "remote-verify-no-reference": {
+      "rule": "A pass from another host is taken only when this host knows, from a whole-suite pass of its own on develop, which lines it leaves out itself",
+      "why": "a suite that skips a case still passes; only the list of this host tells a case that never runs here either from one that was skipped there and hides a failure",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"project": "name", "cause": "enum:none,not-in-history"},
+      "message": "feature verify --on: {project} has no list of the lines not run here that the feature can be compared with ({cause}); nothing was sent or run",
+      "next": {"lead": "a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it (qargi feature verify NAME), or run qargi release verify VERSION; for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again", "host": "a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it (qargi feature verify NAME), or run qargi release verify VERSION; for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again"}
+    },
+    "remote-verify-skips": {
+      "rule": "A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list",
+      "why": "a case that was skipped there was not tested anywhere, and a list that is missing or lost its lines cannot show it: such a pass would stand for more than was run",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"host": "name", "what": "enum:missing,empty,short,extra"},
+      "message": "feature verify --on {host}: the lines that were not run there do not allow the pass to count here ({what}); nothing is recorded",
+      "next": {"lead": "install there what the lines name, and let the doctor command of the project name that tool too, then run the same command with --again; when the feature itself adds a line that is not run, or for a list that the suite did not write, verify here with qargi feature verify NAME", "host": "install there what the lines name, and let the doctor command of the project name that tool too, then run the same command with --again; when the feature itself adds a line that is not run, or for a list that the suite did not write, verify here with qargi feature verify NAME"}
+    },
+    "remote-verdict-invalid": {
+      "rule": "A result from another host is taken only when it is the signed result of exactly the commit, tree, command and verify.environment that this host asked for",
+      "why": "a pass counts for the exact commit it was made on; one of another commit, one that the accepted key did not sign or one with a waived part of verify.environment proves nothing about the head that a finish would merge",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"host": "name", "cause": "enum:document,project,commit,tree,command,environment,time,signature,waived"},
+      "message": "feature verify --on {host}: the result that came from there cannot be taken ({cause}); nothing is recorded",
+      "next": {"lead": "for time, set the clocks of the two hosts; for signature, look whether the key of that host was replaced or its result file changed; then run the same command with --again for a new run, or verify here with qargi feature verify NAME", "host": "for time, set the clocks of the two hosts; for signature, look whether the key of that host was replaced or its result file changed; then run the same command with --again for a new run, or verify here with qargi feature verify NAME"}
+    },
+    "finish-remote-unproven": {
+      "rule": "feature finish takes a pass from another host only while its record says what was signed there and the owner still accepts the key",
+      "why": "the record is a file of this host; what makes the pass of another host count is the signed text in it, so an edited record or a key that the owner took back leaves no pass at that head",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: the recorded whole-suite pass at the head {head} of {branch} was made on another host and does not count; this run moved nothing",
+      "next": {"lead": "run the whole suite of that head again, here with qargi feature verify NAME or there with qargi feature verify NAME --on DEST, then run {verb} again; when the key was taken back by mistake the owner accepts it again (qargi marshal signers add --suite)", "host": "run the whole suite of that head again, here with qargi feature verify NAME or there with qargi feature verify NAME --on DEST, then run {verb} again; when the key was taken back by mistake the owner accepts it again (qargi marshal signers add --suite)"}
+    },
     "methodology-no-flow": {
       "rule": "A verb of the git-flow shape runs only on a project whose methodology has that flow",
       "why": "the feature, release and hotfix verbs, and the others that need develop and master, cut and merge branches a plain methodology does not have, so on such a project they would act on branches that are not there; a methodology whose flow cannot be read is not run as git-flow either, because that would be a guess",

@@ -1,8 +1,50 @@
 # A whole-suite run for another host
 
-`qargi suite serve` runs the whole suite of one exact commit on this host for another one and signs the result. It is what `ssh` starts on the host that runs: one request on standard input, one JSON object on standard output, nothing pushed anywhere. This page describes that side: the request, the run, the signed document and what the host needs. No verb of qargi sends such a request yet.
+`qargi suite serve` runs the whole suite of one exact commit on this host for another one and signs the result. It is what `ssh` starts on the host that runs: one request on standard input, one JSON object on standard output, nothing pushed anywhere. The host that asks is the one where `qargi feature verify NAME --on DEST` runs. This page describes both: what to set up, what the asking host decides, the request, the run and the signed document.
+
+A pass from another host counts for `qargi feature finish` and never for a release.
 
 The run is the one `qargi feature verify` makes: the same loader of the project, the same checkout, the same [queue](suite-queue.md), the same launcher ([verify.environment](verify-environment.md)), the same log and [history](history.md). What differs is where it is made (a throwaway clone and not the project's own repository) and that a difference between the two hosts ends it before the suite starts.
+
+## `feature verify --on`
+
+```
+qargi feature verify NAME --on DEST [--again] [--queue-wait SECONDS]
+```
+
+`DEST` is a destination of `ssh` (a host of its configuration, `USER@HOST` or `ssh://USER@HOST:PORT`). Every call is `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -- DEST qargi suite serve`, with a bound of 30 seconds for a question and 300 for a start, so `ssh` must reach the host without asking anything.
+
+The setup, once per project and host:
+
+1. On the other host: what [the next section](#what-the-host-needs) lists.
+2. Here: `qargi feature verify NAME --on DEST` names the key of that host and the command that accepts it (`remote-verify-host-unknown`). Compare the key with `credentials/marshal_ed25519.pub` there; the owner accepts it with [`qargi marshal signers add --suite`](../flow/marshal.md).
+3. Here: one local whole-suite pass that landed on develop, by `feature finish` or by `release verify` on develop, whose suite reported what it did not run. It leaves the [list of this host](skip-report.md#the-reference), without which a run elsewhere cannot be compared (`remote-verify-no-reference`).
+
+What the verb does:
+
+1. A pass recorded for the head is enough while it counts, wherever it was made; `--again` runs the commit all the same.
+2. It runs the project's doctor command on a checkout of the head and asks the other host what it holds. An unknown key, another qargi, project, test command or `verify.environment` ends it before a commit is sent.
+3. It takes a result that is stored there when it ended after every run of the commit that is known here, waits for a run that goes on, and otherwise sends the commit (a git bundle of what that host lacks) and asks for a run. Nothing is pushed.
+4. It asks again after 5 seconds and then each minute, and prints a line when the state changed. A question that is not answered is asked again. Ctrl-C (exit 130) leaves the run there; the same command shows it again and takes its result.
+5. It judges the result and records it.
+
+The newest run decides: a result that is not newer than the last run known here starts a new run and is not taken. A fail refuses nothing later: the same commit may run again, there or here. The two clocks are compared for this, so keep them set; a result from more than ten minutes in the future is refused.
+
+## When a pass counts
+
+| What must hold | Otherwise |
+| --- | --- |
+| the document is one of exactly this project, commit and tree, of the test command (or gates) and the `verify.environment` of this host, with no part of it waived | `remote-verdict-invalid` |
+| its signature verifies under a key the owner accepted for the project | `remote-verdict-invalid` |
+| the version and the code of qargi there are those here | `remote-verify-differs` |
+| the doctor command, its exit status and its lines are those here | `remote-verify-differs` |
+| the report of the lines not run is complete, holds no line that is not in the list of this host (repeats count), is not empty when that list has lines, and lacks at most half of them | `remote-verify-skips` |
+
+A refusal records nothing, and the result stays there: the same command judges it again, and `--again` asks for a new run. A fail is recorded without these checks once it is of the commit asked for, since it lets nothing pass.
+
+The record of the branch is then the document with a member `remote`: `principal`, `document` (the exact text that was signed), `signature` and `reference` (`sha`, `at`, `lines` and `lacking` of the list it was compared with). `feature status` names the host. `feature finish` compares the record with the signed text member for member and verifies the signature again, before its plan and once more on the merge it built, also when it completes a finish that was cut off: an edited record, or one whose key the owner took back, is refused with `finish-remote-unproven`. Its plan says where the run was made and gives no proof line, so CI runs the whole suite of the merge. Develop gets no record and no new list from such a finish, so `release start` refuses until `qargi release verify VERSION` has run here.
+
+The [history](history.md) of this host gets an entry with `host` for each result it took.
 
 ## What the host needs
 

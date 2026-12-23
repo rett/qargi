@@ -49,4 +49,5 @@ qargi also keeps the cases that this host leaves out as of the last pass on deve
 
 - There is one file for each identity, which is what makes two runs comparable: the test command (or the gates and their commands) and the id of `verify.environment`. `ID` is made from the two. A run under another identity writes a file of its own and leaves the others as they are.
 - Only a pass that has `skips` writes it. After a fail, or a pass without a complete report, the reference stays what it was.
-- No verb decides anything from it yet, and no release verb reads it.
+- [`qargi feature verify NAME --on DEST`](suite-serve.md) holds the report of a run on another host to it: a line that is not in the list, or that comes more often than there, was not run on that host although this one runs it, and the pass does not count. So a line that a feature adds or rewords needs one local run, which becomes the list when the feature is finished; and a line must be the same on every host and in every run, without a path, a time or a number that varies. A pass from another host never writes the list.
+- No release verb reads it.

@@ -120,6 +120,11 @@ refusal changes nothing.
    starts `verify` (and `release verify`) waits its turn in a first-in, first-out queue, prints one line naming the holder and its place when
    they change, and records the wait as `queue_wait_s` in the history (it is not in the seconds of the suite); `--queue-wait SECONDS` bounds
    the wait and refuses at the bound with `suite-queue-busy` (see the [queue reference](../reference/suite-queue.md); `qargi suite run -- COMMAND` puts a suite run by hand in the same queue).
+   The run can be made on another host that has the project and the same qargi: `qargi feature verify NAME --on DEST` asks it over `ssh`, sends
+   the exact head as a git bundle and pushes nothing. The pass comes back signed by a key the owner accepted, counts for exactly that commit and
+   tree, and only when it left out nothing that this host runs. It counts for `feature finish` and never for a release: finish gives no proof line
+   and develop keeps no record, so `qargi release verify VERSION` runs here before `release start`
+   ([setup, rules and refusals](../reference/suite-serve.md)).
    The command `verify` runs is the project's `test_command` (for a release, `release.test_command` when set). A project may instead declare
    **gates**, the answer `gates`: an ordered list of `{"name": "...", "command": "...", "tier": "feature" | "release"}` (the command is a
    command line or a list of words, as `test_command`; names are unique and non-empty; `qargi project set` and `project validate` check

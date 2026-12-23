@@ -106,6 +106,21 @@ sha_of() { g rev-parse -q --verify "refs/heads/$1" || true; }
 # (SUITE_ENV_ID, empty when the setting is off): a set, changed or removed declaration, or a new launcher, makes earlier runs stale.
 verified() { local f; f=$(rec "$1"); [ -f "$f" ] && jq -r --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" 'select(.command == $c and (.environment.id // "") == $e) | .sha + " " + .result' "$f" 2>/dev/null; }
 
+# remote_record_ok RECORD -> whether a record that counts by `verified` may be taken for what it says (RECORD is its JSON text): one of a run of this host may, and one of a run on
+# another host (it has the member `remote`: qargi feature verify --on) while it still says, member for member, what the signed text in it says and the signature verifies under the
+# suite signers of the project as they are now (qargi marshal signers add --suite). RR_HOST is the signer, empty for a run of this host; RR_WHY says why status 1
+RR_HOST='' RR_WHY=''
+remote_record_ok() {
+  local o
+  RR_HOST='' RR_WHY=''
+  [ "$(jq -r 'has("remote")' <<<"$1" 2>/dev/null)" != false ] || return 0
+  RR_HOST=$(jq -r '.remote.principal | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}$"))' <<<"$1" 2>/dev/null); RR_HOST=${RR_HOST:-unnamed}
+  o=$(python3 -I "$QARGI_TOOL/lib/suite_remote.py" record --file <(printf '%s' "$1") --signers "$DA_STATE/marshal/$PROJ.suite-signers" 2>/dev/null) || o='{}'
+  [ "$(jq -r '.ok' <<<"$o" 2>/dev/null)" != true ] || return 0
+  RR_WHY=$(jq -r '.why // "the record could not be checked"' <<<"$o" 2>/dev/null)
+  return 1
+}
+
 # journal_ref REPO REF OLD NEW VERB -> appends one line to the lead's ref journal ($DA_STATE/ref-journal.jsonl) after a local
 # branch or tag was created (OLD empty), moved or deleted (NEW empty) by one of qargi's own verbs. `qargi local verify` and
 # `local clean` accept a change of a run's refs that this journal explains, and name the verb, so the changes the lead made while
@@ -1058,6 +1073,7 @@ other_runs_warning() {
     [ "$pid" != "$$" ] || continue   # this run's own mark
     case $qp in *" $pid "*) continue;; esac   # named by the queue
     b=${f##*/}; b=${b#"$PROJ".}; b=${b%.pid}
+    case $b in verify-on.*) continue;; esac   # it waits for a run on another host
     echo "qargi: warning: another whole-suite run of $PROJ is in progress ($b, pid $pid): two suites at once slow both and can fail on timeouts; going on" >&2
   done
   reg_load
@@ -1102,14 +1118,20 @@ suite_mode() {
 # A run of develop is also the new skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
 # pass the record of an earlier run stays. After a fail it goes: an older pass of the same commit would let `feature finish` merge although the newest run failed.
 record_suite() {
-  local j f
-  if ! { j=$(suite_record "$2" "$3" "$4") && [ -n "$j" ] && record_put "$1" <<<"$j"; }; then
+  local j
+  j=$(suite_record "$2" "$3" "$4") || j=''
+  record_keep "$1" "$2" "$3" <<<"$j"
+  [ "$1" != develop ] || skips_reference_keep <<<"$j"
+}
+# record_keep BRANCH SHA RESULT -> the record on standard input (empty: it could not be made) becomes the record of BRANCH, or the verb ends as record_suite says
+record_keep() {
+  local f
+  if ! record_put "$1"; then
     f=$(rec "$1")
     [ "$3" != pass ] || fail "the record of the whole-suite run of $1 could not be written ($f): this pass does not count, and a record of an earlier run stays as it was"
     record_drop "$1" || fail "the record of the whole-suite run of $1 could not be written, and the record of an earlier run could not be removed ($f): the suite failed at $2, and $f does not say so; remove it before any finish"
     fail "the record of the whole-suite run of $1 could not be written ($f): the suite failed at $2, and the record of an earlier run no longer counts; verify again once the file can be written"
   fi
-  [ "$1" != develop ] || skips_reference_keep <<<"$j"
 }
 # record_drop BRANCH -> BRANCH has no record of a run any more: the file is removed or, in a directory that refuses that, emptied (every reader takes an empty file for no
 # run). Neither needs free space. The status is 1 when the old record is still there.
@@ -1179,8 +1201,21 @@ gates_line() {
 # cases: a suite may report every line of its log that speaks of a skip, and what such a line says is the suite's own.
 skips_line() {
   local f n; f=$(rec "$1"); [ -f "$f" ] || return 0
-  n=$(jq -r 'if (.skips | type) == "array" then .skips | length else empty end' "$f" 2>/dev/null) || return 0
+  n=$(jq -r 'if (.skips | type) == "array" and (has("remote") | not) then .skips | length else empty end' "$f" 2>/dev/null) || return 0
   [ -z "$n" ] || echo "  lines not run: $n (the suite's own report)"
+}
+# remote_note BRANCH -> for a record of a run on another host, what the verdict line of `feature status` says of it: whose run it was, and whether it counts (remote_record_ok)
+remote_note() {
+  local j; j=$(cat "$(rec "$1")" 2>/dev/null) || return 0
+  if remote_record_ok "$j"; then
+    [ -z "$RR_HOST" ] || printf ' (run on another host, %s%s)' "$RR_HOST" "$(jq -r 'if .result == "pass" then "; counts for finish, not for a release" else "" end' <<<"$j")"
+  else printf ' (run on another host, %s; %s)' "$RR_HOST" "$(jq -r --arg w "$RR_WHY" 'if .result == "pass" then "it does not count: " + $w else "not signed by an accepted key" end' <<<"$j")"; fi
+}
+# remote_lines BRANCH -> the lines of the plan of `feature finish` for a pass of a run on another host, which finish_remote_gate has checked; nothing for a run of this host
+remote_lines() {
+  jq -r 'select(has("remote")) | .remote as $r | ($r.reference | if type == "object" then . else {} end) as $f
+    | "whole suite: pass at \(.sha[:7]), run on another host (\($r.principal)), ended \(.at), signature good",
+      "  not run there: \(.skips | length) line(s), each also not run here at develop \($f.sha // "" | tostring | .[:7]) (local pass of \($f.at // "" | tostring | .[:10])); not run here, run there: \($f.lacking // "unknown") line(s)"' "$(rec "$1")" 2>/dev/null || true
 }
 # suite_history_line HEAD -> "  runs of this head, oldest first: fail (ran AT; took Ns), pass (...)": the whole-suite runs of the commit HEAD that the history holds
 # (lib/history.py), the newest ten. The record of a branch holds the last run only, so a fail before a pass of the same commit is seen here and nowhere else. It is shown
@@ -1210,6 +1245,7 @@ proof_line() {
   [ -f "$f" ] || { PROOF_WHY='no verify record'; return 0; }
   snap=$(jq -c 'select(type == "object")' "$f" 2>/dev/null) || snap=''
   [ -n "$snap" ] && [ "$(wc -l <<<"$snap")" = 1 ] || { PROOF_WHY='the verify record is malformed'; return 0; }
+  [ "$(jq 'has("remote")' <<<"$snap")" = false ] || { PROOF_WHY='the whole suite ran on another host'; return 0; }   # the line would claim a run that the record's host did not make
   # every field starts with a mark, so that an empty one is not lost when the line is split
   fields=$(jq -r --arg m "$mark" 'def s: if type == "string" then . else "" end;
     [ ($m + (.sha | s)), ($m + (.result | s)), ($m + (.tree | s)), ($m + (.run | s)), ($m + (.at | s)),
