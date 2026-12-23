@@ -207,7 +207,7 @@ compares them with that page.
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
 | [`release-pr-identity`](#release-pr-identity) | release | 1 | live | The release branch and pull request must match the expected repository, target, head and pull request number |
-| [`release-pr-checks`](#release-pr-checks) | release | 1 | live | Release finish requires passing checks for the confirmed pull request unless the owner has explicitly accepted the risk |
+| [`release-pr-checks`](#release-pr-checks) | release | 1 | live | Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head |
 | [`push-recovery-destination`](#push-recovery-destination) | release | 1 | live | Recovery must check the destination of the attempted release push |
 | [`tag-foreign`](#tag-foreign) | release | 1 | live | An owner-signed release uses only the tag object its finish signed and recorded, here and at the publication repository |
 | [`push-dest-multiple`](#push-dest-multiple) | release | 1 | live | The push of an owner-signed release goes to one receiving repository |
@@ -1866,12 +1866,12 @@ compares them with that page.
 
 ### release-pr-checks
 
-- Rule: Release finish requires passing checks for the confirmed pull request unless the owner has explicitly accepted the risk.
-- Why: the release needs evidence that CI passed on the exact head being released.
+- Rule: Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head.
+- Why: the release needs evidence that the tests passed on the exact head being released.
 - Exit 1, live.
 - Fields: `verb` (verb), `phase` (enum:plan,apply,resume,final), `checks` (label).
 - Message: `release finish lacks passing pull request checks ({checks})`
-- Next, for a lead: check release status, resolve the CI problem and plan the finish again. With unverified checks the workflow may lack the two lines that docs/flow/git-flow.md asks for
+- Next, for a lead: check release status, resolve the CI problem and plan the finish again. With rejected checks the workflow may lack the two lines that docs/flow/git-flow.md asks for
 
 ### push-recovery-destination
 

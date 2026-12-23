@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # `qargi release` and the pull request's CI: fix makes a worktree on the release branch and --push re-pushes it, push says "updated PR #N" when
-# the pull request is open, status shows the checks and the checklist after the release, finish lists the checks and refuses on failing or
-# pending ones unless --ignore-checks gives the person's words. GitHub is a stub ($QARGI_GH), never reached.
+# the pull request is open, status shows the checks and the checklist after the release, finish lists the checks and refuses while they have not
+# passed; --ignore-checks covers only checks that cannot be read, with a recorded local pass. GitHub is a stub ($QARGI_GH), never reached.
 # Run: tests/test_release_ci.sh [pr|finish|all]
 set -eu
 shopt -u nocasematch  # Selector validation must be case-sensitive like part().
@@ -82,7 +82,10 @@ case "$*" in
   *"pr checks"*)
     [ "$2" = github.com/acme/relci ] && [ "$5" = "$(cat "$T/pr.num")" ] && [ "$6 $7" = '--json name,bucket,link' ] || exit 1
     if [ -f "$T/retarget" ]; then echo base > "$T/mode"; fi
-    cat "$T/checks.out"; exit "$(cat "$T/checks.rc")";;
+    cat "$T/checks.out"; rc=$(cat "$T/checks.rc")
+    # The files then.out and then.rc, when they exist, are the answer from the next read on.
+    if [ -f "$T/then.out" ]; then mv "$T/then.out" "$T/checks.out"; mv "$T/then.rc" "$T/checks.rc"; fi
+    exit "$rc";;
   *"release view"*"--json assets"*) cat "$T/assets.out" 2>/dev/null;;
   *"release view"*) if [ "$(cat "$T/release.state" 2>/dev/null)" = found ]; then echo "title"; else echo "release not found" >&2; exit 1; fi;;
 esac
@@ -90,6 +93,7 @@ G
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 green='[{"name":"build","bucket":"pass","link":"https://github.com/acme/relci/actions/runs/81/job/91"}]'
 setchecks() { printf '%s\n' "$2" > "$T/checks.out"; echo "$1" > "$T/checks.rc"; }
+thenchecks() { printf '%s\n' "$2" > "$T/then.out"; echo "$1" > "$T/then.rc"; }   # what gh answers after the next read
 # forks N: N pull requests into master from forks whose branch has the release branch's name and head. The last fork is deleted.
 forks() {
   jq -nc --argjson n "$1" --arg sha "$(git -C "$R" rev-parse release/0.2.0)" '
@@ -243,10 +247,9 @@ done
 out=$(PR_TEST_RUN=fork-newer $REL finish 0.2.0 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "finish plans beside a fork's pull request and newer run" || no "finish beside forks: rc=$rc $out"
 touch "$T/nopr"; forks 1
-out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
-grep -q "warning: no pull request for release/0.2.0" <<<"$out" && ! grep -q 'all passed' <<<"$out" && [ -n "$t" ] &&
-  out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ "$rc" = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=nopr" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+out=$($REL finish 0.2.0 2>&1); rc=$?
+grep -q "warning: no pull request for release/0.2.0" <<<"$out" && ! grep -q 'all passed' <<<"$out" && [ -z "$(tok <<<"$out")" ] &&
+  [ "$rc" = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nopr" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
   && ok "a fork's pull request at the release head is no release pull request" || no "fork alone: rc=$rc $out"
 rm "$T/nopr" "$T/forks"
 for mode in fork-only fork-mixed own-second short-page repeated-page many target base head number fork push pending missing newer untrusted unrelated attempt failed partial \
@@ -281,18 +284,23 @@ before=$(release_refs) || no "read release refs"
 for mode in none target head number unrelated missing no-url static untrusted partial; do
   out=$(PR_TEST_RUN=$mode $REL finish 0.2.0 2>&1); rc=$?
   if [ "$mode" = partial ]; then
-    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out" && ! grep -q 'run-name:' <<<"$out"
+    ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'CI evidence lookup or decoder failed' <<<"$out" && ! grep -q 'run-name:' <<<"$out" && grep -q 'are unreadable' <<<"$out"
   else
-    pr_refusal release-pr-checks finish "phase=plan checks=unverified" &&
+    pr_refusal release-pr-checks finish "phase=plan checks=rejected" && grep -q 'are rejected' <<<"$out" &&
       more=$(grep '^  more: ' <<<"$out") && grep -Fq "$RUN_LINE" <<<"$more" && grep -Fq '# qargi-release-checks: ["JOB", ...]' <<<"$more" &&
-      grep -Fq docs/flow/git-flow.md <<<"$more" && grep -Fq 'release fix 0.2.0' <<<"$more" && grep -Fq -- '--ignore-checks' <<<"$more"
+      grep -Fq docs/flow/git-flow.md <<<"$more" && grep -Fq 'release fix 0.2.0' <<<"$more" && ! grep -Fq -- '--ignore-checks' <<<"$out"
   fi &&
-    [ "$rc" = 1 ] && grep -q 'are unverified' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(release_refs)" = "$before" ] \
+    [ "$rc" = 1 ] && [ -z "$(tok <<<"$out")" ] && [ "$(release_refs)" = "$before" ] \
     && ok "no finish on $mode evidence" || no "$mode finish: rc=$rc $out"
 done
-out=$(PR_TEST_RUN=target $REL finish 0.2.0 --ignore-checks "manual review" 2>&1)
-[ -n "$(tok <<<"$out")" ] && grep -q 'unverified.*ignored on your word' <<<"$out" \
-  && ok "an unverified run can be overridden for this scope" || no "override run: $out"
+# With a recorded local pass, words cover run evidence that could not be read, never evidence that was read and rejected.
+$REL verify 0.2.0 >/dev/null 2>&1 || no "verify the release head"
+out=$(PR_TEST_RUN=target $REL finish 0.2.0 --ignore-checks "manual review" 2>&1); rc=$?
+[ "$rc" = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=rejected" && [ -z "$(tok <<<"$out")" ] && grep -q 'does not cover this' <<<"$out" \
+  && ok "rejected run evidence refuses with words too" || no "override rejected run: rc=$rc $out"
+out=$(PR_TEST_RUN=partial $REL finish 0.2.0 --ignore-checks "manual review" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q 'cannot be read (unreadable: .*lookup or decoder failed).*ignored on your word: manual review' <<<"$out" \
+  && ok "a failed read of the run can be passed over for this scope" || no "override run: rc=$rc $out"
 for status in 124 255; do
   for bucket in fail pending; do
     setchecks "$status" "[{\"name\":\"build\",\"bucket\":\"$bucket\"}]"
@@ -325,9 +333,8 @@ for bad in cancel skipping malformed exit pending link absent; do
     && ok "cannot pass on $bad check data" || no "checks $bad: $out"
 done
 setchecks 0 '[]'
-out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
-out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=nochecks" && grep -q "nochecks" <<<"$out" && ok "empty successful CLI output cannot pass" || no "empty checks: rc=$rc $out"
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=noci" && [ -z "$(tok <<<"$out")" ] && ok "empty successful CLI output cannot pass" || no "empty checks: rc=$rc $out"
 # --- status: the checks of the pull request
 setchecks 1 '[{"name":"build","bucket":"fail"},{"name":"lint","bucket":"pass"},{"name":"docs","bucket":"pending"}]'
 out=$($REL status 0.2.0 2>&1)
@@ -343,6 +350,11 @@ grep -q "warning: gh is not installed, so the pull request checks" <<<"$out" && 
 # A hosted repository on another forge cannot use the same slug on GitHub.
 setans '.repo.url="https://example.net/acme/relci.git"'
 : > "$T/gh.log"
+rm -f "$T/s/releases/relci-release_0.2.0.json"   # no recorded run of the release head
+out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=unsupported" && [ -z "$(tok <<<"$out")" ] && grep -q "run qargi release verify 0.2.0" <<<"$out" \
+  && ok "another forge: words alone do not release, the refusal names the local run" || no "other forge, no local pass: rc=$rc $out"
+$REL verify 0.2.0 >/dev/null 2>&1 || no "verify the release head for the other forge"
 out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" 2>&1); rc=$?; t=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t" ] && grep -q "no pull request adapter" <<<"$out" && ! grep -Eq 'pr (list|checks|create)' "$T/gh.log" \
   && ! grep -q '^api ' "$T/gh.log" && ok "another forge gets no GitHub checks and can plan a scoped override" || no "other forge: rc=$rc $out"
@@ -358,16 +370,14 @@ out=$($REL finish 0.2.0 --ignore-checks "reviewed manually" --plan "$t" --approv
   && ok "a manual review cannot move to another repository" || no "override moved: rc=$rc $out"
 setans '.repo.url="https://github.com/acme/relci.git"'
 
-# An override for no PR still requires the remote branch. A plain fetch
-# leaves the tracking ref behind after a deletion on the server.
-touch "$T/nopr"
-t=$($REL finish 0.2.0 --ignore-checks "manual review" | tok)
+# An override for a failed lookup still requires the remote branch. A plain
+# fetch leaves the tracking ref behind after a deletion on the server.
+t=$(QARGI_GH=false $REL finish 0.2.0 --ignore-checks "manual review" | tok)
 git -C "$T/origin.git" update-ref -d refs/heads/release/0.2.0
-out=$($REL finish 0.2.0 --ignore-checks "manual review" --plan "$t" --approved go 2>&1); rc=$?
+out=$(QARGI_GH=false $REL finish 0.2.0 --ignore-checks "manual review" --plan "$t" --approved go 2>&1); rc=$?
 [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-identity finish phase=final && grep -q "cannot confirm release/0.2.0" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
   && ok "a stale tracking ref cannot stand in for the live release head" || no "deleted head: rc=$rc $out"
 git -C "$R" push -q origin release/0.2.0
-rm "$T/nopr"
 
 # --- finish: the plan lists the checks and refuses while one fails or is pending
 setchecks 1 '[{"name":"build","bucket":"fail"},{"name":"lint","bucket":"pass"}]'
@@ -375,36 +385,101 @@ out=$($REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=failing" && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && grep -qx "  check build: fail" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "a failing check refuses the plan, which names the check and gives no token" || no "finish failing: rc=$rc $out"
 setchecks 8 '[{"name":"build","bucket":"pending"}]'
 out=$($REL finish 0.2.0 2>&1); rc=$?
-[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=pending" && grep -q "are pending" <<<"$out" && grep -q -- "--ignore-checks" <<<"$out" && ok "a pending check refuses the plan and names the way past" || no "finish pending: rc=$rc $out"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=pending" && grep -q "are pending" <<<"$out" && ! grep -q -- "--ignore-checks" <<<"$out" && ok "a pending check refuses the plan and offers no way past" || no "finish pending: rc=$rc $out"
 out=$($REL finish 0.2.0 --ignore-checks "" 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "needs the reason" <<<"$out" && ok "--ignore-checks needs words" || no "ignore empty: rc=$rc $out"
 out=$($REL start 0.2.0 --ignore-checks x 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "belongs to release finish" <<<"$out" && ok "--ignore-checks belongs to finish alone" || no "start ignore: rc=$rc $out"
+# --ignore-checks at the plan. The recorded local pass holds here, so only the state of the checks decides. What was read and has not passed refuses.
+while IFS='|' read -r state rc body; do
+  setchecks "$rc" "$body"
+  out=$($REL finish 0.2.0 --ignore-checks "the docs job is known to be slow" 2>&1); rc=$?
+  if [ "$state" = "rejected by exit" ]; then ! grep -q '^qargi-refusal/1 ' <<<"$out" && grep -q 'are rejected' <<<"$out"; else pr_refusal release-pr-checks finish "phase=plan checks=$state"; fi &&
+    [ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "does not cover this: it is only for checks that cannot be read" <<<"$out" && ! grep -q "docs job" <<<"$out" \
+    && ok "words do not pass over checks that were read ($state: $body)" || no "words on $state: rc=$rc $out"
+done <<'READ'
+failing|1|[{"name":"build","bucket":"fail"},{"name":"lint","bucket":"pass"}]
+failing|0|[{"name":"build","bucket":"cancel"}]
+pending|8|[{"name":"build","bucket":"pending"}]
+rejected|0|[{"name":"build","bucket":"skipping"}]
+rejected|0|[{"name":"build","bucket":"unheard-of"}]
+rejected|0|[{"name":"build","bucket":"fail"},{"name":
+rejected by exit|124|[{"name":"build","bucket":"fail"}]
+rejected by exit|1|a notice [{"name":"build","bucket":"pending"}]
+READ
+touch "$T/nopr"
 out=$($REL finish 0.2.0 --ignore-checks "the docs job is known to be slow" 2>&1); rc=$?
-t=$(tok <<<"$out")
-[ $rc = 0 ] && [ -n "$t" ] && grep -q "ignored on your word: the docs job is known to be slow" <<<"$out" && grep -q -- '--ignore-checks "the docs job is known to be slow"' <<<"$out" && ok "with --ignore-checks the plan goes on, and the apply line carries the words" || no "finish ignore plan: rc=$rc $out"
+rm "$T/nopr"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nopr" && [ -z "$(tok <<<"$out")" ] && grep -q "release push 0.2.0), which opens the pull request" <<<"$out" \
+  && ok "words do not stand in for a missing pull request, and the refusal names the push" || no "words on nopr: rc=$rc $out"
+# What cannot be read: refused without words, planned with them.
+setchecks 0 '[]'
+for how in nogh lookup exit text none; do
+  gh=$T/gh want=unreadable
+  case $how in
+    nogh) gh=$T/nogh want=nogh;; lookup) gh=false;; exit) setchecks 124 "$green";; text) setchecks 0 'no answer';;
+    none) want=noci; setchecks 1 "no checks reported on the 'release/0.2.0' branch";;
+  esac
+  out=$(QARGI_GH=$gh $REL finish 0.2.0 2>&1); rc=$?
+  out2=$(QARGI_GH=$gh $REL finish 0.2.0 --ignore-checks "the docs job is known to be slow" 2>&1); rc2=$?
+  [ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "release verify 0.2.0" <<<"$out" && grep -q -- "--ignore-checks" <<<"$out" && [ $rc2 = 0 ] && [ -n "$(tok <<<"$out2")" ] \
+    && grep -q "cannot be read ($want.*ignored on your word: the docs job is known to be slow" <<<"$out2" && grep -q -- '--ignore-checks "the docs job is known to be slow"' <<<"$out2" \
+    && ok "checks that cannot be read ($how) refuse the plan and can be passed over in words" || no "unreadable $how: rc=$rc $out / rc=$rc2 $out2"
+done
+t=$(tok <<<"$out2")
 # the token covers the words: another reason is another plan
 out=$($REL finish 0.2.0 --ignore-checks "another reason" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a plan made for other words does not apply" || no "token for other words: rc=$rc $out"
+# No checks reported: a workflow of the released commit means there is something to read, one in the work tree alone does not.
+mkdir -p "$WTP/.github/workflows" && echo "on: pull_request" > "$WTP/.github/workflows/ci.yml"
+out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "cannot be read (noci" <<<"$out" && ok "a workflow that is not committed is none of the released head" || no "uncommitted workflow: rc=$rc $out"
+was=$(git -C "$R" rev-parse release/0.2.0)
+git -C "$WTP" add .github && git -C "$WTP" commit -q -m "A workflow" && git -C "$R" push -q origin release/0.2.0 || no "commit a workflow"
+out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nochecks" && [ -z "$(tok <<<"$out")" ] && ok "no checks reported refuses with words when the released head has a workflow" || no "nochecks: rc=$rc $out"
+# The local pass is of exactly the released commit: the one of the head before does not count.
+out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --ignore-checks "gh is away" 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nogh" && [ -z "$(tok <<<"$out")" ] && grep -q "run qargi release verify 0.2.0" <<<"$out" && ! grep -q "gh is away" <<<"$out" \
+  && ok "a pass at another head is no local pass, and the refusal names the run" || no "stale pass: rc=$rc $out"
+git -C "$WTP" reset -q --hard "$was" && git -C "$R" push -q --force origin release/0.2.0 && git -C "$R" fetch -q origin || no "undo the workflow"
+setans '.test_command="false"'; $REL verify 0.2.0 >/dev/null 2>&1
+out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --ignore-checks "gh is away" 2>&1); rc=$?
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "run qargi release verify 0.2.0" <<<"$out" && ok "a failed local run is no pass" || no "failed local run: rc=$rc $out"
+setans '.test_command="true"'; $REL verify 0.2.0 >/dev/null 2>&1 || no "verify the release head again"
+# The words count for the state of their plan. The token binds it.
+refused_state() { # LABEL: nothing was tagged, and the plan is stale because the checks are in another state
+  [ $rc = 1 ] && grep -q '"code":"plan-stale".*"detail":"moved=[a-z,-]*checks[" ]' <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "$1" || no "$1: rc=$rc $out"
+}
+setchecks 0 "$green"
+t=$($REL finish 0.2.0 --ignore-checks "just in case" | tok)
+out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --ignore-checks "just in case" --plan "$t" --approved go 2>&1); rc=$?
+[ -n "$t" ] && refused_state "words planned while the checks passed do not cover checks that cannot be read at the apply"
+t=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --ignore-checks "gh is away" | tok)
+setchecks 124 "$green"
+out=$($REL finish 0.2.0 --ignore-checks "gh is away" --plan "$t" --approved go 2>&1); rc=$?
+[ -n "$t" ] && refused_state "words for one reason do not cover another"
+# The second read, in the apply: failing, and unreadable, after a plan and a first read that passed.
+for late in 'failing|1|[{"name":"build","bucket":"fail"}]' "unreadable|124|$green"; do
+  IFS='|' read -r state code body <<<"$late"
+  setchecks 0 "$green"
+  t=$($REL finish 0.2.0 --ignore-checks "just in case" | tok)
+  thenchecks "$code" "$body"
+  out=$($REL finish 0.2.0 --ignore-checks "just in case" --plan "$t" --approved go 2>&1); rc=$?
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=$state" && grep -q "nothing was merged or pushed" <<<"$out" && ! grep -q "ignored on your word\|just in case" <<<"$out" \
+    && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "words given while the checks passed do not cover $state checks at the apply" || no "apply $state: rc=$rc $out"
+done
 # the apply reads the checks again: a check that fails after the plan refuses it
 setchecks 0 "$green"
 t=$($REL finish 0.2.0 | tok)
 setchecks 1 '[{"name":"build","bucket":"fail"}]'
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=failing" && grep -q "checks of the pull request of release/0.2.0 are failing" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a check that fails between plan and apply refuses the apply and tags nothing" || no "apply failing: rc=$rc $out"
-# no gh: the plan warns, the apply refuses unless the words are given
+# no gh, no words: the plan refuses, as its apply would
 out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 2>&1); rc=$?
-t=$(tok <<<"$out")
-[ $rc = 0 ] && [ -n "$t" ] && grep -q "warning: gh is not installed" <<<"$out" && ok "without gh the plan warns and goes on" || no "finish nogh plan: rc=$rc $out"
-out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "gh is needed to read the pull request's checks" <<<"$out" && ok "and the apply refuses" || no "finish nogh apply: rc=$rc $out"
-# no pull request: a warning in the plan
-touch "$T/nopr"
-out=$($REL finish 0.2.0 2>&1); rc=$?
-[ $rc = 0 ] && grep -q "warning: no pull request for release/0.2.0" <<<"$out" && ok "no pull request is a warning in the plan" || no "finish nopr: rc=$rc $out"
-rm -f "$T/nopr"
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "warning: gh is not installed" <<<"$out" && grep -q "gh is needed to read the pull request's checks" <<<"$out" && ok "without gh the plan refuses" || no "finish nogh plan: rc=$rc $out"
 # A failure that starts during the project's last check must block the tag
-# and push. With words supplied but initially unused it must be audited.
+# and push, also with words, which were given while the checks passed.
 setans ".release.finish_check=[\"cp\",\"$T/late\",\"$T/checks.out\"]"
 old=$(git -C "$T/origin.git" rev-parse master)
 setchecks 0 "$green"
@@ -419,10 +494,33 @@ for late in pending fail; do
     && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
     && ok "final confirmation stops on $late" || no "late $late: rc=$rc $out"
 done
-setchecks 0 "$green"
+final_words() { # STATE LABEL: nothing was tagged or pushed at the final confirmation, whatever the words
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=$1" && ! grep -q "ignored on your word\|reviewed by hand" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+    && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] && ok "$2" || no "$2: rc=$rc $out"
+}
+echo '[{"name":"build","bucket":"fail"}]' > "$T/late"; setchecks 0 "$green"
 t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
 out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && grep -q "checks ignored on your word: reviewed by hand" <<<"$out" && grep -q "checks ignored: reviewed by hand (scope: github.com/acme/relci master release/0.2.0 $(git -C "$R" rev-parse 0.2.0^2) #8)" "$T/s/audit.log" \
+final_words failing "words given while the checks passed do not cover a failure at the final confirmation"
+echo 'no answer' > "$T/late"; setchecks 0 "$green"
+out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
+final_words unreadable "nor checks that cannot be read by then"
+setans 'del(.release.finish_check)'
+# The merge into master is what is released. When its tree is not the tested one, the local pass is of something else.
+setchecks 124 "$green"
+m0=$(git -C "$R" rev-parse master)
+g2=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$g2" master && echo by-hand > "$g2/only-master.txt" && git -C "$g2" add -A && git -C "$g2" commit -q -m "A commit on master alone" \
+  && git -C "$R" update-ref refs/heads/master "$(git -C "$g2" rev-parse HEAD)" && git -C "$R" push -q origin master || no "a commit on master alone"
+git -C "$R" worktree remove --force "$g2"
+old=$(git -C "$T/origin.git" rev-parse master)
+t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
+out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
+[ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=unreadable" && grep -q "the merge into master has another tree" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] && ok "a merge with another tree than the tested head is not covered by the local pass" || no "other tree: rc=$rc $out"
+git -C "$R" update-ref refs/heads/master "$m0" && git -C "$R" push -q --force origin master && git -C "$R" fetch -q origin || no "undo the commit on master"
+t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
+out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && grep -q "checks ignored on your word: reviewed by hand" <<<"$out" && grep -q "checks ignored: reviewed by hand (scope: github.com/acme/relci master release/0.2.0 $(git -C "$R" rev-parse 0.2.0^2) #8) (reason: unreadable: gh pr checks failed (exit 124); whole suite passed at $(git -C "$R" rev-parse 0.2.0^2))" "$T/s/audit.log" \
   && ok "finish with --ignore-checks merges, tags and records the words in its output and the audit log" || no "finish ignored: rc=$rc $out"
 [ ! -e "$WTP" ] && ! git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && ok "finish removed the fix worktree and the branch" || no "worktree left: $(git -C "$R" worktree list)"
 
@@ -517,6 +615,25 @@ out=$($REL finish 0.2.2 2>&1); rc=$?
 [ "$rc" = 4 ] && cmp -s "$rec" "$T/prepared" && ok "the original PR still awaits signing" || no "same PR: $out"
 # Stand in for the pause after signing. There is no signature or tag to publish.
 jq '.state="signed" | .refs[2].new=.refs[2].commit' "$rec" > "$T/paused" && mv "$T/paused" "$rec"
+# The checks are read again before the signature. The recorded words cover the state recorded with them, here passed checks, and nothing else.
+[ "$(jq -r '.ctx.checks_for' "$rec")" = pass ] && $REL verify 0.2.2 >/dev/null 2>&1 && ok "the preparation records the state of the checks" || no "recorded state: $(jq -c .ctx "$rec")"
+cp "$rec" "$T/prepared"
+resume_refuses() { # STATE LABEL
+  [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=resume checks=$1" && [ -z "$(tok <<<"$out")" ] && ! grep -q "ignored on\|reviewed manually" <<<"$out" && cmp -s "$rec" "$T/prepared" && ok "$2" || no "$2: rc=$rc $out"
+}
+setchecks 1 '[{"name":"build","bucket":"fail"}]'
+out=$($REL finish 0.2.2 2>&1); rc=$?; resume_refuses failing "the signed resume refuses failing checks with recorded words"
+setchecks 8 '[{"name":"build","bucket":"pending"}]'
+out=$($REL finish 0.2.2 2>&1); rc=$?; resume_refuses pending "the signed resume refuses pending checks with recorded words"
+setchecks 124 "$green"
+out=$($REL finish 0.2.2 2>&1); rc=$?; resume_refuses unreadable "words recorded while the checks passed do not cover checks that cannot be read at the resume"
+jq '.ctx.checks_for="unreadable: gh pr checks failed (exit 1)"' "$T/prepared" > "$rec"; cp "$rec" "$T/prepared"
+out=$($REL finish 0.2.2 2>&1); rc=$?; resume_refuses unreadable "nor do words recorded for another reason"
+jq '.ctx.checks_for="unreadable: gh pr checks failed (exit 124)"' "$T/prepared" > "$rec"
+out=$($REL finish 0.2.2 2>&1)
+grep -q "cannot be read (unreadable: gh pr checks failed (exit 124)); ignored on the words recorded at the preparation: reviewed manually" <<<"$out" && ! grep -q '"code":"release-pr-checks"' <<<"$out" \
+  && ok "words recorded for this state hold at the resume, with the local pass" || no "resume, same state: $out"
+setchecks 0 "$green"
 echo two > "$T/mode"
 out=$($REL finish 0.2.2 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "pull request identity changed since preparation" <<<"$out" && [ -z "$(tok <<<"$out")" ] \

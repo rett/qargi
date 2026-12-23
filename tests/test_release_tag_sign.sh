@@ -457,10 +457,15 @@ prepare 0.5.0 --ignore-checks "manual signed review" && sign 0.5.0 >/dev/null 2>
 fresh=$(REL finish 0.5.0 | tok)
 : > "$T/fail-next"
 out=$(REL finish 0.5.0 --plan "$fresh" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=final checks=failing" && [ "$(rev "$O" refs/tags/0.5.0)" = none ] && [ "$(state release-0.5.0)" = signed ] \
+  && ok "words recorded while the checks passed do not cover a check that fails at the final confirmation of the signed push" || no "0.5.0 late failure: rc=$rc $out"
+out=$(REL finish 0.5.0 2>&1); rc=$?
+[ "$rc" = 1 ] && finish_refusal release-pr-checks "phase=resume checks=failing" && [ -z "$(tok <<<"$out")" ] && [ "$(state release-0.5.0)" = signed ] \
+  && ok "nor at the resume, and the signed tag is kept" || no "0.5.0 resume on a failure: rc=$rc $out"
 rm -f "$T/checks-fail"
-[ "$rc" = 0 ] && [ "$(rev "$O" "refs/tags/0.5.0^{commit}")" = "$(rev "$R" master)" ] \
-  && grep -qF "checks ignored: manual signed review (scope: github.com/acme/app master release/0.5.0 $branch #9)" "$T/s/audit.log" \
-  && ok "prepared and signed again, the release records a late override on the new scope" || no "0.5.0 again: $out"
+out=$(REL finish 0.5.0 --plan "$fresh" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(rev "$O" "refs/tags/0.5.0^{commit}")" = "$(rev "$R" master)" ] && ! grep -q "manual signed review" "$T/s/audit.log" \
+  && ok "prepared and signed again, the release goes out once its checks pass, and the unused words are not recorded" || no "0.5.0 again: $out"
 unset PR_TEST_NUM
 
 # --- under the approved cut: the preparation runs under it, the push of the signed tag does not

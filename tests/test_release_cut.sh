@@ -281,8 +281,12 @@ git -C "$w" commit -q --allow-empty -m later; out=$($REL status 0.2.0 2>&1); git
 grep -q "^next: qargi release push 0.2.0 (with its own plan.*a branch-only push needs its own plan" <<<"$out" && ! grep -q -- "--plan $ct" <<<"$out" && ok "another forge: a later fix goes to the push's own plan again" || no "forge status, later fix: $out"
 m0=$(git -C "$O" rev-parse master)
 out=$($REL finish 0.2.0 --plan "$ct" 2>&1); rc=$?
-[ "$rc" = 1 ] && grep -q '"code":"release-pr-checks".*"detail":"phase=apply checks=unsupported"' <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+[ "$rc" = 1 ] && grep -q '"code":"release-pr-checks".*"detail":"phase=plan checks=unsupported"' <<<"$out" && grep -q "release verify 0.2.0" <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
   && ok "another forge: finish without words on the checks is refused" || no "forge finish without words: rc=$rc $out"
+out=$($REL finish 0.2.0 --ignore-checks "reviewed on the forge" --plan "$ct" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"detail":"phase=plan checks=unsupported"' <<<"$out" && grep -q "run qargi release verify 0.2.0" <<<"$out" && [ "$(git -C "$O" rev-parse master)" = "$m0" ] \
+  && ok "another forge: words without a local pass of the released head are refused" || no "forge finish without a local pass: rc=$rc $out"
+$REL verify 0.2.0 >/dev/null 2>&1 || no "verify the release head of the other forge"
 out=$($REL finish 0.2.0 --ignore-checks "reviewed on the forge" --plan "$ct" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -n "$(git -C "$O" rev-parse -q --verify refs/tags/0.2.0)" ] && [ "$(fgdone)" = finish,fix,push,start ] && grep '"verb":"release:finish"' "$T/s/audit.log" | tail -1 | grep -q "reviewed on the forge" \
   && [ "$(wc -l < "$T/gh.log")" = "$calls" ] && ok "another forge: the command the cut named finishes the release, and GitHub was never asked" || no "forge finish: rc=$rc $out"
