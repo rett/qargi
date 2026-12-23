@@ -235,7 +235,7 @@ def combined(text, rc, head, listed):
 
     `gh pr checks` keeps one row for each name, the check that started last, so
     a failed or running check of another app can be missing in its list. The
-    combined state counts every one. LISTED is the number of rows gh gave.
+    combined state counts those of every app. LISTED is the number of rows gh gave.
     """
     if rc != "0":
         if re.search(r'"statusCheckRollup"\s*:\s*\{\s*"state"\s*:\s*"(?!SUCCESS")', text):

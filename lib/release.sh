@@ -1814,7 +1814,7 @@ github_checks() {
 }
 # github_outside ROWS: green checks of a head without a workflow file, so they come from another service or an app and no run of this commit can prove them.
 # No workflow says which of them are required, so each one must have passed. A decoder that fails is no pass either. ROWS has one check of each name only, so
-# GitHub's combined state of exactly this commit, which counts every check, decides. Its failed lookup is unreadable, like any other.
+# GitHub's combined state of exactly this commit, which counts the checks of every app, decides. Its failed lookup is unreadable, like any other.
 github_outside() {
   local result answer rc=0 name=${PR_REPO#github.com/}
   # shellcheck disable=SC2016  # the $ names are variables of the query

@@ -297,7 +297,7 @@ refusal changes nothing.
 
    `gh pr checks` lists one check for each name, the one that started last, so it can leave out a failed or running check
    of another app. For `outside` finish therefore also reads GitHub's combined state of the released commit, which
-   counts every check, and requires that each one passed. A failed one there makes the state `failing`, one that has not ended `pending` and any
+   counts the newest run of each check of every app (not the runs of GitHub Actions that belong to no push or pull request), and requires that each one passed. A failed one there makes the state `failing`, one that has not ended `pending` and any
    other result `rejected`. When that lookup fails, the state is `unreadable`, or `rejected` when its output shows
    a state that is no pass. One limit stays: when one app reports a check of the same name again for the commit, GitHub
    counts only its newest run, as for a check that was run again.
