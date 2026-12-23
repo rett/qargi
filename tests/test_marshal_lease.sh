@@ -19,7 +19,7 @@ cd "$T" || exit 1   # a lead's directory: below a run directory (this test may i
 R=$T/app; git init -q -b master "$R"
 echo 0.1.0 > "$R/VERSION"; git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
 git -C "$R" checkout -q -b parked
-jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
+jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true", models:{provider:{local:"claude-code"}}}' > "$T/c/projects/app.json"
 F="$DA feature"
 rec() { echo "$S/features/app-$1.json"; }
 j() { jq -r "$2" "$(rec "$1")"; }
@@ -66,9 +66,10 @@ QARGI_LEAD=bob at $LATE "$DA" marshal check l2; rc=$?
 at $LATE "$DA" marshal check l2; rc=$?
 [ $rc = 0 ] && [ "$(j l2 .renewed_at)" = "$(iso $t0)" ] && ok "marshal check itself stays a read: it renews nothing" || no "SPEC check is a read: $(cat "$(rec l2)")"
 
-# --- the runs: local verify, clean, review check and apply keep the lease of the feature the run is based on
+# --- the runs: local verify, clean, review check and apply keep the lease of the feature the run is based on.
+# A review run, whose product is the report below: review check passes it and leaves its entry in the history
 mkfeat r1
-prep() { QARGI_MARSHAL_NOW=$1 "$DA" local prepare --repo "$R" --base feature/r1 --slug "$2" --scratch "$T/scratch" >"$T/o" 2>"$T/e"; }
+prep() { QARGI_MARSHAL_NOW=$1 "$DA" local prepare --repo "$R" --base feature/r1 --slug "$2" --scratch "$T/scratch" --role review >"$T/o" 2>"$T/e"; }
 prep $((t0 + 10)) rt1; rc=$?
 RUN=$(sed -n 's/^RUN=//p' "$T/o")
 [ $rc = 0 ] && [ -d "$RUN" ] && ok "prepare: a run based on the feature" || no "prepare: rc=$rc $(out)"

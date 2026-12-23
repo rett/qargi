@@ -130,6 +130,8 @@ case $4 in
       echo '[{"name":"ci","bucket":"fail"}]'
       exit 1
     fi
+    # PR_TEST_CHECKS is "STATUS TEXT", an answer that holds no check list.
+    if [ -n "${PR_TEST_CHECKS:-}" ]; then echo "${PR_TEST_CHECKS#* }"; exit "${PR_TEST_CHECKS%% *}"; fi
     if [ -e "$T/fail-next" ]; then mv "$T/fail-next" "$T/checks-fail"; fi
     jq -nc --arg repo "$repo" '[{name:"build",bucket:"pass",link:("https://"+$repo+"/actions/runs/81/job/91")}]';;
   *) exit 1;;

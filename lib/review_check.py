@@ -17,6 +17,7 @@ The gate is a claim: a series with patches of a prepared run (RUN/refs.before), 
 itself (rescan_problems); a scan that fails or cannot run fails the check.
 A series whose manifest does not say status DONE is checked as any other (a BLOCKED one with a NOTE, a status that is no known one with a WARN), and review apply never applies it.
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
+A report is no product of a write run (the same class as above): one beside no patches does not make the run report-only, and the run is checked as one with no commits.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
 import hashlib, json, os, re, stat, sys
@@ -99,7 +100,7 @@ def proof_problems(man, out):
     done.exit_code (a null one is none; the value of a present one is red_problems' to judge, as is a done that is no object). Asked of a series of patches and of a
     run with no commits; the products of a role that commits, from any runtime, all have a manifest the member wrote under that contract, a cloud session's
     (qargi collect, no RUN/refs.before beside it and no task block to compare with) like a local one's. Left out: a BLOCKED manifest (and any status that is not DONE, which review
-    apply refuses); a report-only run (its manifest is the lead's, with an empty done, or claims no check: the callers never ask); and a run qargi local prepare
+    apply refuses); a report-only run, which no run of the class write is (its manifest is the lead's, with an empty done, or claims no check: the callers never ask); and a run qargi local prepare
     made without a task block, whose lead recorded no DONE."""
     if not claims_done(man):
         return []
@@ -130,18 +131,20 @@ def secret_scan_gate(g):
     name = g.get("name") if isinstance(g, dict) else None
     return isinstance(name, str) and bool(SECRET_SCAN_NAME.fullmatch(re.sub(r"[-_\s]+", " ", name.strip().lower())))
 
-def read_only_run(out):
-    """Prefer the lead's class over a mutable run mirror."""
+def class_of_run(out):
+    """`read-only`, `write`, or None when no class is recorded. Prefer the lead's class over a mutable run mirror."""
     cls = registry_line(out).get("class")
     if cls in ("read-only", "write"):
-        return cls == "read-only"
+        return cls
     run_dir = os.path.dirname(os.path.abspath(out))
     def word(name):
         try:
             return reports.read(os.path.join(run_dir, name), 200).decode().strip()
         except (OSError, ValueError):
             return ""
-    return word("class") == "read-only" or word("ability") == "review"
+    if word("class") == "read-only" or word("ability") == "review":
+        return "read-only"
+    return "write" if word("class") == "write" else None
 
 def check_scan(out, selected, man):
     """The scan verdict of a run without patches against the lead's private record. A started member (the mark, which has to name this run) gets the structural
@@ -457,7 +460,8 @@ def patch_inventory(out):
 patches = patch_inventory(run)
 # Neither a partial inventory nor a patch series can stand in for a review
 # and its dispatch evidence. Decide the class once, before reading any mail.
-read_only = read_only_run(run)
+run_class = class_of_run(run)
+read_only = run_class == "read-only"
 if patches and read_only:
     F("a read-only run returns a report and cannot include patches in OUT/patches")
 if fails:
@@ -472,7 +476,9 @@ if not patches:
         F("cannot select one regular report: %s" % clean_text(e))
         print("\n".join(fails))
         sys.exit(1)
-    if selected:
+    # A report is no product of a write run: the member would choose which checks its run gets by adding a file. A run of no recorded class is read by what it holds
+    # (the review of a team, a collected directory).
+    if selected and run_class != "write":
         base, text = selected
         if text.strip() and re.search(r"(?mi)^#+\s*findings\b", text):
             # the report is `# Findings`, `# Checked`, and a last line `verdict: accept` or `verdict: revise`; manifest.json travels with it
@@ -533,6 +539,11 @@ if not patches:
         print("OK no commits (status %s)%s" % (m0.get("status"), ": " + m0["blocked_reason"] if m0.get("blocked_reason") else ""))
         if warns or notes: print("\n".join(warns + notes))
         sys.exit(0)
+    elif selected and run_class == "write":
+        F("%s: a report is no product of a write run. Return the patches in OUT/patches, or a manifest.json with commits [], which the lead checks with --allow-empty" % selected[0])
+        uncommitted(run, m0.get("status") if m0 is not None else None)
+        print("\n".join(fails + warns + notes))
+        sys.exit(1)
     if fails:
         print("\n".join(fails))
     print("FAIL no patches found in %s, and no report.md (or PREFIXreport.md) with a Findings section" % run)

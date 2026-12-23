@@ -1243,7 +1243,7 @@ after_release() { python3 -I "$RSITE" next "$af" "$METH" "$VER" 2>/dev/null || t
 
 # release_finish_tail -> everything `finish` does once the merges are made, the tag exists and (with an origin) the push is done: the journal
 # lines, the local branches, the deletion of the release branch, the audit line, the notices. It reads m0 s0 nm ns rm0 rs0 rb0 k1 k2 second h
-# tagsha PUSHED KEEP IGNORED IGNORE_CHECKS CHECKS_FOR (set by the finish, or loaded from the intent record by release_finish_resume) and marks each step in the
+# tagsha PUSHED KEEP IGNORED IGNORE_CHECKS CHECKS_FOR LOCAL_PASS (set by the finish, or loaded from the intent record by release_finish_resume) and marks each step in the
 # record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
 release_finish_tail() {
   local key=$KIND-$VER
@@ -1334,7 +1334,7 @@ release_finish_resume() {
   f=$(intent_file "$key")
   m0=$(jq -r '.refs[0].local_old' "$f"); rm0=$(jq -r '.refs[0].origin_old' "$f"); nm=$(jq -r '.refs[0].new' "$f")
   s0=$(jq -r '.refs[1].local_old' "$f"); rs0=$(jq -r '.refs[1].origin_old' "$f"); ns=$(jq -r '.refs[1].new' "$f"); tagsha=$(jq -r '.refs[2].new' "$f")
-  h=$(jq -r '.ctx.head' "$f"); second=$(jq -r '.ctx.second' "$f"); KEEP=$(jq -r '.ctx.keep' "$f"); IGNORED=$(jq -r '.ctx.ignored' "$f"); IGNORE_CHECKS=$(jq -r '.ctx.ignore_checks' "$f"); CHECKS_FOR=$(jq -r '.ctx.checks_for // ""' "$f")
+  h=$(jq -r '.ctx.head' "$f"); second=$(jq -r '.ctx.second' "$f"); KEEP=$(jq -r '.ctx.keep' "$f"); IGNORED=$(jq -r '.ctx.ignored' "$f"); IGNORE_CHECKS=$(jq -r '.ctx.ignore_checks' "$f"); CHECKS_FOR=$(jq -r '.ctx.checks_for // ""' "$f"); LOCAL_PASS=$(jq -r '.ctx.local_pass // ""' "$f")
   rb0=$(jq -r '.ctx.rb0' "$f"); k1=$(jq -r '.ctx.k1' "$f"); k2=$(jq -r '.ctx.k2' "$f"); PUSHED=''; [ "$(jq -r '.pushed' "$f")" != true ] || PUSHED=1
   # the push addresses the plan of the finish covered and their fingerprint, for the deletion still to come (a record without the fingerprint names none that binds)
   PDEST=$(jq -r 'if (.ctx.dest | type) == "string" and (.ctx.dest_fp | type) == "string" then .ctx.dest else "-" end' "$f"); PFP=$(jq -r '.ctx.dest_fp // ""' "$f")
@@ -1494,8 +1494,9 @@ PR_TOOL=$QARGI_TOOL/lib/release_pr.py
 PR_DOC=docs/flow/git-flow.md   # its section on release checks shows the two workflow lines
 PR_BASE=master
 PR_SCOPE=local PR_TARGET='' TS_PR_STATUS=''
-# For checks_decide: the state of the checks that the words of --ignore-checks were given for, the one the plan in force showed, and the merge into master once it is made
-CHECKS_FOR='' CHECKS_SEEN='' nm=''
+# For checks_decide: the state of the checks that the words of --ignore-checks were given for, the one the plan in force showed, the head whose pass of the whole suite it
+# required when it passed the checks over, and the merge into master once it is made
+CHECKS_FOR='' CHECKS_SEEN='' LOCAL_PASS='' nm=''
 # Only the phase and check state belong in the contract. Keep the specific
 # evidence and the outcome of the push in the human diagnostic.
 pr_identity_refuse() {
@@ -1664,15 +1665,28 @@ pr_confirm_finish() {
 checks_state() {
   if checks_unreadable; then echo "$PRC_STATE${PRC_WHY:+: $PRC_WHY}"; else echo "$PRC_STATE"; fi
 }
+# workflows_gone -> the workflow files that master has and the released head does not, one a line (git quotes a name with special characters)
+workflows_gone() {
+  local was now
+  was=$(g ls-tree --name-only "$(sha_of master)" -- .github/workflows/) \
+    && now=$(g ls-tree --name-only "$h" -- .github/workflows/) || return 1
+  { grep -Ei '\.ya?ml"?$' <<<"$was" || true; } | { grep -vxF -e "$now" || true; }
+}
 # checks_unreadable -> 0 when there was nothing to read: no gh, not signed in, a failed lookup or decoder, no adapter for the forge, no CI definition. Every other state
 # (an unknown one too) was read, or is a missing pull request, which a push opens
 checks_unreadable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci) return 0;; esac; return 1; }
 # checks_decide PHASE (plan, apply, resume or final; pr_checks has just read the checks) -> the one decision whether finish goes on with the checks as they are. It
 # returns when they passed, or when they cannot be read and all of this holds: --ignore-checks has the owner's words, the words were given for this very state (CHECKS_FOR,
 # set at the plan and kept in the record of a prepared finish) and the plan in force showed it (CHECKS_SEEN), and the whole suite has a recorded pass at the released head
-# (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan.
+# (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
+# files of master goes on under the same rule, since a project may give its CI up, but a line of its own names each file, and so does the reason of a state that words cover.
 checks_decide() {
-  local phase=$1 now what kept again fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  local phase=$1 now what kept again gone line way fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  gone=$(workflows_gone) || fail "cannot compare the workflow files of master and of the released head ${h:0:12}: nothing was pushed"
+  if [ -n "$gone" ]; then
+    while IFS= read -r line; do echo "warning: master has the workflow $line, and the released head ${h:0:12} does not"; done <<<"$gone"
+    PRC_WHY+="${PRC_WHY:+; }the released head lacks workflow files that master has: ${gone//$'\n'/, }"
+  fi
   now=$(checks_state)
   case $phase in
     plan) CHECKS_FOR=$now CHECKS_SEEN=$now kept="nothing was changed" again="plan the finish again";;
@@ -1706,26 +1720,32 @@ checks_decide() {
     [ -z "$IGNORE_CHECKS" ] || what+=". --ignore-checks does not cover this: it is only for checks that cannot be read"
     pr_checks_refuse "$phase" "$what"
   fi
+  # Without an adapter or a workflow there is nothing that could become readable. A preparation then needs a new plan, which takes words.
+  case $PRC_STATE:$phase in
+    unsupported:resume|noci:resume) way="Prepare the finish again: once $BR moved ($fix), its plan gives this preparation up";;
+    unsupported:*|noci:*) way='';;
+    *) way="Make them readable, then $again";;
+  esac
   if [ -z "$IGNORE_CHECKS" ]; then
-    if [ "$phase" = resume ]; then what+=". Make them readable, then $again (words for --ignore-checks belong to the plan of the preparation)"
-    else what+=". Make them readable, then $again. To finish without them: a passing run of the whole suite at this head ($suite), and your own words at a new plan: --ignore-checks \"...\""; fi
+    if [ "$phase" = resume ]; then what+=". $way (words for --ignore-checks belong to the plan of the preparation)"
+    else what+=". ${way:+$way. }To finish without them: a passing run of the whole suite at this head ($suite), and your own words at a new plan: --ignore-checks \"...\""; fi
     pr_checks_refuse "$phase" "$what"
   fi
   if [ "$now" != "$CHECKS_FOR" ] || [ "$now" != "$CHECKS_SEEN" ]; then
-    REFUSE_MORE="$what. The words of --ignore-checks were given while the checks were in another state ($([ "$now" != "$CHECKS_FOR" ] && echo "${CHECKS_FOR:-not recorded}" || echo "$CHECKS_SEEN")) and do not cover this one ($now). $([ "$phase" = resume ] && echo "Make the checks readable" || echo "Look at the checks"), then $again"
+    REFUSE_MORE="$what. The words of --ignore-checks were given while the checks were in another state ($([ "$now" != "$CHECKS_FOR" ] && echo "${CHECKS_FOR:-not recorded}" || echo "$CHECKS_SEEN")) and do not cover this one ($now). $([ "$phase" = resume ] && echo "$way" || echo "Look at the checks, then $again")"
   elif [ "$(verified "$BR")" != "$h pass" ]; then
     REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite at exactly the head that is released, ${h:0:12}, and none is recorded: run $suite, then $again"
   elif [ -n "$nm" ] && [ "$(g rev-parse -q --verify "$nm^{tree}")" != "$(g rev-parse -q --verify "$h^{tree}" || echo none)" ]; then
     REFUSE_MORE="$what. The passing run of the whole suite was of ${h:0:12}, and the merge into master has another tree (master holds changes that $BR lacks), so what would be released was not tested. Merge master into $BR ($fix), push, run $suite, then $again"
   else
     echo "the checks cannot be read$([ "$phase" != final ] || echo " at final confirmation") ($now); ignored on $([ "$phase" = resume ] && echo "the words recorded at the preparation" || echo "your word"): $IGNORE_CHECKS (the whole suite passed at ${h:0:12}, the head that is released)"
-    [ "$phase" = plan ] || IGNORED=1
+    [ "$phase" = plan ] || IGNORED=1 LOCAL_PASS=$h
     return 0
   fi
   refuse release-pr-checks verb="release $verb" phase="$phase" checks="$PRC_STATE"
 }
-# checks_audit -> what the audit line and the closing line add when the checks were passed over
-checks_audit() { [ -z "$IGNORED" ] || echo " checks ignored: $IGNORE_CHECKS (scope: $PR_SCOPE) (reason: ${CHECKS_FOR:-not recorded}; whole suite passed at $h)"; }
+# checks_audit -> what the audit line adds when the checks were passed over. It names a pass of the whole suite only when checks_decide required one
+checks_audit() { [ -z "$IGNORED" ] || echo " checks ignored: $IGNORE_CHECKS (scope: $PR_SCOPE) (reason: ${CHECKS_FOR:-not recorded}${LOCAL_PASS:+; whole suite passed at $LOCAL_PASS})"; }
 # GitHub Actions adapter. Keep the host explicit even with GH_HOST set.
 # Only decoder exit 1 means rejected evidence. A failed API read can
 # leave a complete response, so stop before decoding it.
@@ -1751,15 +1771,16 @@ github_run_proven() {
 # The state is rejected when what was read is no evidence of a pass, unreadable when
 # there was nothing to read. PRC_RUN marks run evidence that the decoder rejected.
 github_checks() {
-  local out rc=0 result
+  local out rc=0 result why
   out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket,link </dev/null 2>&1) || rc=$?
   if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
-    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND <<<"$result"
+    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND why <<<"$result"
     if [[ $result == *$'\n'* ]]; then PRC_LINES=${result#*$'\n'}; fi
     case $PRC_STATE in
       rejected|unreadable)
         [ "$rc" = 0 ] || PRC_ERROR="gh pr checks failed (exit $rc)"
-        PRC_WHY=${PRC_ERROR:-"no check of the pull request passed"};;
+        PRC_WHY=${why:-$PRC_ERROR}
+        [ -z "$why" ] || [ -z "$PRC_ERROR" ] || PRC_WHY+=" ($PRC_ERROR)";;
       nochecks) pr_nochecks;;
       candidate)
         if github_run_proven "$out"; then PRC_STATE=pass
@@ -1775,7 +1796,7 @@ github_checks() {
     case $out in
       *"no checks reported"*) pr_nochecks;;
       *"auth login"*|*"not logged in"*|*"authentication"*) PRC_STATE=noauth;;
-      *) PRC_STATE=unreadable PRC_WHY="no valid check results";;
+      *) PRC_STATE=unreadable PRC_WHY="no valid check results (gh pr checks exit $rc)";;
     esac
     [ "$rc" = 0 ] || [ "$PRC_STATE" = nochecks ] || [ "$PRC_STATE" = noci ] || PRC_ERROR="gh pr checks failed (exit $rc)"
   fi
@@ -2418,16 +2439,16 @@ ts_pending() { printf 'refs/qargi/pending/%s/%s\n' "$VER" "$1"; }   # master|sec
 ts_zero() { if [ "$(g rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then printf '%064d\n' 0; else printf '%040d\n' 0; fi; }   # the id a create-only update-ref expects
 ts_is() { [ -f "$(intent_file "$KIND-$VER")" ] && [ "$(jq -r '.schema' "$(intent_file "$KIND-$VER")" 2>/dev/null)" = 2 ]; }   # a record of the owner-signed finish
 ts_gitdir() { g rev-parse --path-format=absolute --git-common-dir; }
-# ts_load -> the values of the record: TS_STATE, m0 rm0 nm s0 rs0 ns tagsha h second KEEP IGNORED IGNORE_CHECKS CHECKS_FOR CHECKS_SEEN rb0 k1 k2 PUSHED PDEST PFP, TS_PREP (the token of the
+# ts_load -> the values of the record: TS_STATE, m0 rm0 nm s0 rs0 ns tagsha h second KEEP IGNORED IGNORE_CHECKS CHECKS_FOR CHECKS_SEEN LOCAL_PASS rb0 k1 k2 PUSHED PDEST PFP, TS_PREP (the token of the
 # preparation plan) and TS_REC (the file)
 ts_load() {
   TS_REC=$(intent_file "$KIND-$VER")
   PR_SCOPE=$(jq -r '.ctx.pr_scope // empty' "$TS_REC")
   local v
   v=$(jq -r '[.state, .refs[0].local_old, .refs[0].origin_old, .refs[0].new, .refs[1].local_old, .refs[1].origin_old, .refs[1].new, .refs[2].new, .ctx.head, .ctx.second,
-              .ctx.keep, .ctx.ignored, .ctx.ignore_checks, .ctx.checks_for, .ctx.checks_seen, .ctx.rb0, .ctx.k1, .ctx.k2, (if .pushed then "1" else "" end), .ctx.dest, .ctx.dest_fp, .ctx.prep_token] | map(. // "") | join("\u001f")' "$TS_REC") \
+              .ctx.keep, .ctx.ignored, .ctx.ignore_checks, .ctx.checks_for, .ctx.checks_seen, .ctx.local_pass, .ctx.rb0, .ctx.k1, .ctx.k2, (if .pushed then "1" else "" end), .ctx.dest, .ctx.dest_fp, .ctx.prep_token] | map(. // "") | join("\u001f")' "$TS_REC") \
     || fail "the record of the finish of $VER ($TS_REC) cannot be read: nothing was changed"
-  IFS=$'\x1f' read -r TS_STATE m0 rm0 nm s0 rs0 ns tagsha h second KEEP IGNORED IGNORE_CHECKS CHECKS_FOR CHECKS_SEEN rb0 k1 k2 PUSHED PDEST PFP TS_PREP <<<"$v"
+  IFS=$'\x1f' read -r TS_STATE m0 rm0 nm s0 rs0 ns tagsha h second KEEP IGNORED IGNORE_CHECKS CHECKS_FOR CHECKS_SEEN LOCAL_PASS rb0 k1 k2 PUSHED PDEST PFP TS_PREP <<<"$v"
 }
 # ts_inputs -> TS_STALE (the inputs that moved since the preparation, one line each) and TS_FOREIGN (refs at an id this finish did not make), for prepared and signed:
 # the release head, master and the second target here, the parents of the two merges, the pending refs (one that is missing is made again at its recorded id, the
@@ -2582,13 +2603,13 @@ ts_prepare() {
   done
   intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --arg kind "$KIND" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
     --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
-    --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg igf "$CHECKS_FOR" --arg pr "$PR_SCOPE" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" --arg pt "$tok" \
+    --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg igf "$CHECKS_FOR" --arg lp "$LOCAL_PASS" --arg pr "$PR_SCOPE" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" --arg pt "$tok" \
     --arg pm "$(ts_pending master)" --arg ps "$(ts_pending second)" \
     '{schema:2, verb:$verb, project:$project, name:$name, kind:$kind, state:"prepared", tag_sign:true, pushed:$pushed,
       refs:[{ref:"refs/heads/master", local_old:$m0, origin_old:$rm0, new:$nm, receipt:{state:"unknown"}}, {ref:("refs/heads/" + $s2), local_old:$s0, origin_old:$rs0, new:$ns, receipt:{state:"unknown"}},
             {ref:("refs/tags/" + $name), local_old:"", origin_old:"", new:"", commit:$nm, receipt:{state:"unknown"}}],
       pending:{master:$pm, second:$ps},
-      ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, checks_for:$igf, pr_scope:$pr, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp, prep_token:$pt}, done:[]}')"
+      ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, checks_for:$igf, local_pass:$lp, pr_scope:$pr, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp, prep_token:$pt}, done:[]}')"
   z=$(ts_zero)
   for r in master second; do
     want=$nm; [ "$r" = master ] || want=$ns
@@ -2710,8 +2731,8 @@ ts_resume() {
     PDEST=$SD_DEST PFP=$SD_FP
     push_dest_held "$SD_DEST" "$SD_FP" "master, $second and the tag $VER" || fail "nothing was pushed; the signed tag and the preparation are kept"
     push_journal_url ${SD_RAW[@]+"${SD_RAW[@]}"}
-    intent_update "$KIND-$VER" '.state = "push-attempted" | .ctx.ignored = $ig | .ctx.checks_seen = $cs | .ctx.dest = $d | .ctx.dest_fp = $f | .expect = {address: $a, master: $m, second: $s, tag: ""}' \
-      --arg ig "$IGNORED" --arg cs "$CHECKS_SEEN" --arg d "$SD_DEST" --arg f "$SD_FP" --arg a "$(dest_spell "$TS_ADDR")" --arg m "$rm0" --arg s "$rs0"
+    intent_update "$KIND-$VER" '.state = "push-attempted" | .ctx.ignored = $ig | .ctx.checks_seen = $cs | .ctx.local_pass = $lp | .ctx.dest = $d | .ctx.dest_fp = $f | .expect = {address: $a, master: $m, second: $s, tag: ""}' \
+      --arg ig "$IGNORED" --arg cs "$CHECKS_SEEN" --arg lp "$LOCAL_PASS" --arg d "$SD_DEST" --arg f "$SD_FP" --arg a "$(dest_spell "$TS_ADDR")" --arg m "$rm0" --arg s "$rs0"
     prc=0; pout=$(g push --porcelain --no-progress --atomic --no-follow-tags --force-with-lease="refs/heads/master:$rm0" --force-with-lease="refs/heads/$second:$rs0" \
       --force-with-lease="refs/tags/$VER:" origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "$tagsha:refs/tags/$VER") || prc=$?
     ra=$(push_receipt "$pout" refs/heads/master "$rm0" "$nm"); rs=$(push_receipt "$pout" "refs/heads/$second" "$rs0" "$ns"); rt=$(push_receipt "$pout" "refs/tags/$VER" "" "$tagsha")
@@ -3567,11 +3588,11 @@ case $verb in
     [ -z "$TS_ON" ] || ts_prepare   # release.tag_sign: the record in state prepared and the pending refs, then exit 4 (the owner signs; finish pushes under its own plan)
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
       --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
-      --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg igf "$CHECKS_FOR" --arg pr "$PR_SCOPE" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" \
+      --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg igf "$CHECKS_FOR" --arg lp "$LOCAL_PASS" --arg pr "$PR_SCOPE" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" --arg dfp "$pfp" \
       '{schema:1, verb:$verb, project:$project, name:$name, pushed:$pushed,
         refs:[{ref:"refs/heads/master", local_old:$m0, origin_old:$rm0, new:$nm, receipt:{state:"unknown"}}, {ref:("refs/heads/" + $s2), local_old:$s0, origin_old:$rs0, new:$ns, receipt:{state:"unknown"}},
               {ref:("refs/tags/" + $name), local_old:"", origin_old:"", new:"", commit:$nm, receipt:{state:"unknown"}}],
-        ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, checks_for:$igf, pr_scope:$pr, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp}, done:[]}')"
+        ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, checks_for:$igf, local_pass:$lp, pr_scope:$pr, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest, dest_fp:$dfp}, done:[]}')"
     g tag -a "$VER" -m "$VER" "$nm"
     tagsha=$(g rev-parse "refs/tags/$VER")
     intent_update "$KIND-$VER" '.refs[2].new = $t' --arg t "$tagsha"

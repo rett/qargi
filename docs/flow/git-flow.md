@@ -276,7 +276,7 @@ refusal changes nothing.
    | State of the checks | What it means | With words and the local pass |
    |---|---|---|
    | `failing`, `pending` | a check failed or has not ended | refused |
-   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, gh failed although its rows show a failed or pending check | refused |
+   | `rejected` | the evidence was read and proves no pass: the run or its jobs do not fit this release, no check passed, gh failed although its rows show a failed or pending check, gh gave the exit status for pending checks (8) with output that is no check list | refused |
    | `nochecks` | none is reported, and the released commit has a file `.github/workflows/*.yml` or `*.yaml` | refused |
    | `nopr` | there is no pull request; `release push` opens one | refused |
    | `nogh`, `noauth` | gh is missing or not signed in | goes on |
@@ -289,6 +289,12 @@ refusal changes nothing.
    not cover another state later: plan again. Under a cut the state is the one that the call reads first. The merge into
    master must also have the tree of the tested head. It has another one when master holds changes that the
    branch lacks: merge master into the branch, push and verify again.
+
+   A release may remove workflow files, as a project that gives its CI up does. finish does not refuse that. For each
+   workflow file that master has and the released head does not, the plan prints a line `warning: master has the
+   workflow FILE, and the released head SHA does not`, and the apply, the final confirmation and the resume print it
+   again. When the checks cannot be read, the reason of their state names the same files, so the plan token binds
+   them, the record of a prepared finish keeps them, and the audit line has them beside the words.
 
    Status and finish read checks by pull request number and confirm the identity before and after reading them.
    Another repository or base, a different branch or commit, or multiple open matches cannot qualify. A fork's

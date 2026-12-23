@@ -666,15 +666,21 @@ class TheShellHelpers(unittest.TestCase):
             CHECKS_FOR=$FOR CHECKS_SEEN=$SEEN
             verified() { printf '%s\\n' "$RECORD"; }
             if [ -n "$TREE" ]; then nm=bbbb; fi
-            g() { case "$*" in *"bbbb^{tree}") echo "$TREE";; *"$h^{tree}") echo tree-of-head;; *) exit 70;; esac; }
+            g() {
+                case "$*" in
+                    *"bbbb^{tree}") echo "$TREE";; *"$h^{tree}") echo tree-of-head;; *refs/heads/master) echo cccc;;
+                    "ls-tree --name-only cccc -- .github/workflows/") echo "$MASTER";; "ls-tree --name-only $h -- .github/workflows/") echo "$HEAD_FILES";; *) exit 70;;
+                esac
+            }
             checks_decide "$PHASE"
             echo "went on, ignored=$IGNORED, for=$CHECKS_FOR"
+            verb=finish PR_SCOPE=scope; checks_audit
         '''
         head = "a" * 40
 
-        def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree=""):
+        def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree="", master="", files=""):
             line = state + (": " + why if why else "")
-            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree,
+            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree, MASTER=master, HEAD_FILES=files,
                                        FOR=line if asked is None else asked, SEEN=line if seen is None else seen)
 
         def refused(result, phase, state, *texts):
@@ -708,6 +714,9 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertIn(words, out)
                     rc, out, err = run(phase, state, given="", why=why)
                     self.assertEqual((rc, out), (1, ""), "without words nothing is passed over")
+                    # Nobody can make checks readable where there is no adapter or no workflow.
+                    self.assertEqual("Make them readable" in err, state not in ("unsupported", "noci"), err)
+                    self.assertIn("Prepare the finish again" if phase == "resume" and state in ("unsupported", "noci") else "--ignore-checks", err)
                     # The local pass: none, a failed one, and one of another commit.
                     for record in ("", head + " fail", "b" * 40 + " pass"):
                         refused(run(phase, state, why=why, record=record), phase, state, "run qargi release verify 1.0.0")
@@ -719,6 +728,35 @@ class TheShellHelpers(unittest.TestCase):
                         refused(run(phase, state, why=why, seen="pass"), phase, state, "in another state (pass)")
                     refused(run(phase, state, why=why, tree="tree-of-master"), phase, state, "the merge into master has another tree")
                     self.assertEqual(run(phase, state, why=why, tree="tree-of-head")[0], 0)
+        # A release may drop workflow files of master, and says so: a line for each, and in the reason that the token and the audit line carry.
+        w = ".github/workflows/"
+        master, files = f"{w}README.md\n{w}ci.yml\n{w}kept.yaml\n{w}lint.YAML", f"{w}kept.yaml\n{w}new.yml"
+        lines = [f"warning: master has the workflow {w}{name}, and the released head {head[:12]} does not" for name in ("ci.yml", "lint.YAML")]
+        gone = f"the released head lacks workflow files that master has: {w}ci.yml, {w}lint.YAML"
+        for phase in ("plan", "apply", "resume", "final"):
+            for state, why in unreadable:
+                with self.subTest(phase=phase, state=state, gone=True):
+                    line = f"{state}: {why + '; ' if why else ''}{gone}"
+                    rc, out, err = run(phase, state, why=why, master=master, files=files, asked=line, seen=line)
+                    self.assertEqual((rc, err), (0, ""))
+                    self.assertEqual([l for l in out.splitlines() if l.startswith("warning:")], lines)
+                    self.assertIn(f"for={line}\n", out)
+                    if phase != "plan":
+                        self.assertIn(f"(reason: {line}; whole suite passed at {head})", out)
+                        # Words given before the release lacked the files do not cover it.
+                        rc, out, err = run(phase, state, why=why, master=master, files=files)
+                        self.assertEqual((rc, contract(err)["code"]), (1, "release-pr-checks"), out)
+            with self.subTest(phase=phase, state="pass", gone=True):
+                rc, out, err = run(phase, "pass", master=master, files=files)
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual([l for l in out.splitlines() if l.startswith("warning:")], lines)
+                self.assertIn("for=pass\n", out)
+
+    def test_the_audit_line_names_a_local_pass_only_when_one_was_required(self):
+        script = 'IGNORED=1 IGNORE_CHECKS=words PR_SCOPE=scope CHECKS_FOR=nogh LOCAL_PASS=$PASSED; checks_audit'
+        for passed, end in (("", "nogh)\n"), ("a" * 40, f"nogh; whole suite passed at {'a' * 40})\n")):
+            with self.subTest(passed=passed):
+                self.assertEqual(self.release_helper(script, PASSED=passed), (0, " checks ignored: words (scope: scope) (reason: " + end, ""))
 
     def test_output_that_was_read_is_never_unreadable(self):
         def verdict(text, rc):
@@ -730,9 +768,33 @@ class TheShellHelpers(unittest.TestCase):
                 ("not signed in", "1", 1), ("[" + row % "pass" + ",{", "0", 1), ("[" + row % "pass" + "]", "1", "rejected"), ("[]", "8", "rejected"),
                 ("[" + row % "skipping" + "]", "0", "rejected"), ("[" + row % "unheard-of" + "]", "0", "rejected"), ("[" + row % "unheard-of" + "]", "2", "rejected"),
                 ("[" + row % "fail" + "]", "124", "rejected"), ("[" + row % "pending" + "]", "255", "rejected"), ("[" + row % "cancel" + ",{", "0", "rejected"),
-                ("a notice\n[" + row % "fail" + "]", "1", "rejected"), ('[{"name":"a","bucket":"pass","bucket":"fail"}]', "0", "rejected")):
+                ("a notice\n[" + row % "fail" + "]", "1", "rejected"), ('[{"name":"a","bucket":"pass","bucket":"fail"}]', "0", "rejected"),
+                ("a notice", "8", "rejected"), ("", "8", "rejected"), ("[" + row % "pass" + ",{", "8", "rejected"), ("no checks reported on the branch", "8", "rejected"),
+                ('[{"name":"a","bucket":["pass"]}]', "0", "rejected"), ('[{"name":"a"}]', "0", "rejected"), ('[{"bucket":"pass"}]', "0", "rejected"), ("[1]", "0", "rejected")):
             with self.subTest(text=text, rc=rc):
                 self.assertEqual(verdict(text, rc), want)
+
+    def test_a_rejected_check_list_gives_its_own_reason(self):
+        row = '{"name":"unit tests","bucket":"%s"}'
+        for text, rc, want in (
+                ("[" + row % "skipping" + "]", "0", "no check of the pull request passed"),
+                ("[" + row % "unheard-of" + "]", "0", 'the check "unit tests" has a result that qargi does not know'),
+                ("[" + row % "fail" + ",{", "0", "the check list shows a failed or pending check, but it is cut off or mixed with other text"),
+                ("[1]", "0", "the check list has a row that is no check with a name"), ('[{"name":" ","bucket":"pass"}]', "0", "the check list has a check without a readable name"),
+                ("a notice", "8", "gh says that checks are pending (exit 8), but its output is no check list (gh pr checks failed (exit 8))"),
+                ("[]", "8", "gh says that checks are pending (exit 8), but lists none (gh pr checks failed (exit 8))"),
+                ("[" + row % "pass" + "]", "1", "the exit status 1 of gh does not fit the checks it lists (gh pr checks failed (exit 1))"),
+                ("[" + row % "fail" + "]", "8", "the exit status 8 of gh does not fit the checks it lists (gh pr checks failed (exit 8))"),
+                ("[" + row % "pending" + "]", "124", "the check list shows a failed or pending check (gh pr checks failed (exit 124))")):
+            with self.subTest(text=text, rc=rc):
+                got = self.release_helper('PR_NUM=1 PRC_ERROR=""; ghq() { printf "%s" "$BODY"; return "$STATUS"; }; github_checks; echo "$PRC_STATE: $PRC_WHY"', BODY=text, STATUS=rc)
+                self.assertEqual(got, (0, f"rejected: {want}\n", ""))
+
+    def test_an_unreadable_answer_names_the_exit_status_of_gh(self):
+        for rc in ("0", "1", "4"):
+            with self.subTest(rc=rc):
+                got = self.release_helper('PR_NUM=1 PRC_ERROR=""; ghq() { echo "a notice"; return "$STATUS"; }; github_checks; echo "$PRC_STATE: $PRC_WHY"', STATUS=rc)
+                self.assertEqual(got, (0, f"unreadable: no valid check results (gh pr checks exit {rc})\n", ""))
 
     def test_no_checks_reported_is_read_from_the_released_commit(self):
         repo = tempfile.mkdtemp(prefix="release-ci.")
@@ -793,6 +855,7 @@ class TheShellHelpers(unittest.TestCase):
         git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
         head = git("rev-parse", "HEAD")
+        git("branch", "master")   # checks_decide compares its workflow files with the head's
         ref = "refs/heads/release/1.0.0"
         # Revision lookup can fall back to this tag when the branch is missing.
         git("update-ref", "refs/tags/" + ref, head)
@@ -831,6 +894,7 @@ class TheShellHelpers(unittest.TestCase):
                 rc, out, err = self.release_helper('''
                     verb=finish IGNORE_CHECKS=override
                     remote_tip() { RSTATE=found RTIP=$h; }
+                    workflows_gone() { :; }
                     g() {
                         [ "$1" = for-each-ref ] && [ "$3" = "refs/heads/$BR" ] || exit 70
                         printf '%s' "$BODY"
