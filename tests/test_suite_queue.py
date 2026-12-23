@@ -882,6 +882,18 @@ class Expected(Base):
         self.wait("short", (1, False))
         self.assertEqual([w["name"] for w in self.seen()[0]["waiting"]], ["long", "short"])
 
+    def test_the_note_of_a_member_run(self):
+        self.assertEqual(Q.beside_note(self.state, NOW), "", "no queue")
+        Q.prepare(self.state)
+        self.assertEqual(Q.beside_note(self.state, NOW), "", "a free slot")
+        self.hold((1200, True), ago=240)
+        self.assertEqual(Q.beside_note(self.state, NOW), "a whole-suite run holds this host until about ~12:16: checks of this member run beside it")
+        self.assertEqual(Q.beside_note(self.state, NOW + 1200), "a whole-suite run holds this host, 4 min past its expected end (about ~12:16): checks of this member run beside it")
+        os.unlink(os.path.join(self.d, Q.RECORD))
+        self.assertEqual(Q.beside_note(self.state, NOW), "a whole-suite run holds this host: checks of this member run beside it")
+        with mock.patch.object(Q, "status_data", side_effect=OSError("no")):
+            self.assertEqual(Q.beside_note(self.state, NOW), "", "it never stops a run")
+
     def test_the_shell_side_passes_the_command_on_and_says_the_length(self):
         """squeue_acquire and squeue_expect_line as feature verify and release verify call them (tests/test_fverify.sh has the verbs)."""
         self.history("app", (600, CMD, None), (900, CMD, None), (300, CMD, None), (45, "other", "e1"))

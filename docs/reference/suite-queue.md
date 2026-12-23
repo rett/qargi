@@ -65,6 +65,7 @@ They are shown here:
 - `qargi suite status`, in the column `EXPECTED`.
 - The line of a waiting run (above).
 - `feature verify` and `release verify`, which print the expected length when they have the slot: `expected length: 12 min (the median of the last three passes of this command)`, or the same with `~`, or `unknown`. Lengths are whole minutes, rounded up.
+- `qargi local run`, which prints one note on standard error when the slot is held as it starts: `a whole-suite run holds this host until about 14:05: checks of this member run beside it`. It never waits or refuses because of it.
 
 ## `--queue-wait SECONDS`
 

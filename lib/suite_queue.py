@@ -27,7 +27,7 @@ when that is what it sees.
 
 The expected length of a run (expected_s, whole seconds; expected_approx, true when it is a guess from other runs) is advice for a reader. The verb that enters the queue
 works it out once, before it is in line: from the history of the project (lib/history.py expected(); a history that cannot be read makes it unknown) or from
-`suite run --expect`. forecast() adds the lengths up to the times that `status` and the line of the wait show. Nothing here decides from
+`suite run --expect`. forecast() adds the lengths up to the times that `status`, the line of the wait and the note of a member run show. Nothing here decides from
 a length or from such a time who gets the slot, when a wait ends or whether a record is dropped. A record without the fields (an older version wrote it, or
 nothing is known) reads as unknown.
 
@@ -484,6 +484,24 @@ def ends_text(h, now):
     if h["ends_at"] is None:
         return "?"
     return "ends about " + time_text(h["ends_at"], h["expected_approximate"], now) + (", %d min past" % minutes(h["overdue_seconds"]) if h["overdue_seconds"] else "")
+
+
+def beside_note(state, now=None):
+    """The sentence a member run says when a whole-suite run holds the slot at its start, or nothing (empty). It is a word to a reader: when it cannot be worked out,
+    nothing is said and the member run goes on."""
+    now = now or time.time()
+    try:
+        doc = status_data(state, now)
+        h = doc["holder"]
+        if doc["state"] != "held":
+            return ""
+        until = ""
+        if h and h["ends_at"] is not None:
+            when = time_text(h["ends_at"], h["expected_approximate"], now)
+            until = ", %d min past its expected end (about %s)" % (minutes(h["overdue_seconds"]), when) if h["overdue_seconds"] else " until about " + when
+        return "a whole-suite run holds this host%s: checks of this member run beside it" % until
+    except Exception:
+        return ""
 
 
 def status_text(doc, now=None):
