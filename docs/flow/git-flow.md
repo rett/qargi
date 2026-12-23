@@ -340,8 +340,10 @@ refusal changes nothing.
    run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
    ```
 
-   Copy the top-level `run-name` line exactly. It records the event's PR number, base and full head commit
-   even if someone retargets the PR later. Include `edited` in the pull request triggers to get a new run.
+   Copy the top-level `run-name` line exactly, in place of one the workflow has already. It records the event's
+   PR number, base and full head commit even if someone retargets the PR later. The workflow must run on pull
+   requests into master. A hotfix starts from master, so until a release has carried the lines there, add them on
+   each hotfix branch. Include `edited` in the pull request triggers to get a new run.
    Qargi trusts the repository's workflow authors and GitHub's records. Review changes to the declaration,
    event expressions and what the jobs execute. This repository declares all five shards and `result`
    and schedules CI on pull request edits, including a change of base.
