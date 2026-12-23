@@ -1,0 +1,22 @@
+{
+ "purpose": "Collect ended orphan processes while a sandboxed call still runs, so that programs that wait for a killed process to go away work inside the sandbox",
+ "started": "2026-12-23T01:47:12Z",
+ "goal": "Collect ended orphan processes while a sandboxed call still runs, so that programs that wait for a killed process to go away work inside the sandbox",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-23T01:47:12Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-23T01:47:12Z",
+ "finished_at": null,
+ "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-23T01:47:12Z",
+ "feature": "sandbox-reaping",
+ "project": "qargi"
+}
