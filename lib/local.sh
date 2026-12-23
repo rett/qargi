@@ -956,12 +956,24 @@ legacy_remove_work() {
   remove_tree "$1"
 }
 
+# prepare_registry_wait -s|-x: take the registry lock on descriptor 9 (opened by the caller) for prepare. A cleanup holds it until its last file is gone, so
+# that no run is registered under a directory being removed, and a large tree takes a while. After ten seconds say what prepare waits for, then wait on:
+# giving up here would throw away a finished clone. Only a wait of half an hour more, or a lock that cannot be taken at all, ends it.
+prepare_registry_wait() {
+  local rc=0 lock=$DA_STATE/local-runs.jsonl.lock
+  flock "$1" -w 10 9 || rc=$?
+  [ "$rc" = 1 ] || return "$rc"
+  echo "qargi: note: waiting for the registry lock $lock: another qargi command holds it, most likely a cleanup (qargi local clean) in progress, which keeps it until its files are gone. This goes on by itself when the lock is free" >&2
+  rc=0; flock "$1" -w 1800 9 || rc=$?
+  [ "$rc" != 1 ] || echo "qargi: the registry lock $lock is still held after 30 minutes: look for a qargi local clean that hangs, then prepare again" >&2
+  return "$rc"
+}
 # Don't read half a registration from a concurrent prepare. Share the
 # registry lock only for the preflight or allocation, never across cloning.
 prepare_tmp() (
   local lock=$DA_STATE/local-runs.jsonl.lock
   umask 077
-  lock_open9 "$lock" && flock -s -w 10 9 && lock_ok 9 "$lock" && lc "$@"
+  lock_open9 "$lock" && prepare_registry_wait -s && lock_ok 9 "$lock" && lc "$@"
 )
 
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
@@ -2307,7 +2319,7 @@ WRAP
        + (if $rt == "" then {} else {runtime:$rt, model_confirmed:($mc == "true")} + (if $md == "" or $md == "-" then {} else {model:$md} end) end)
        + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)') || fail "could not build the registration for $RUN"
     ( umask 077
-      lock_open9 "$DA_STATE/local-runs.jsonl.lock" && flock -w 10 9 && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
+      lock_open9 "$DA_STATE/local-runs.jsonl.lock" && prepare_registry_wait -x && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
         printf '%s\n' "$REGROW" >> "$DA_STATE/local-runs.jsonl"
     ) \
       || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed)"
