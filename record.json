@@ -4,19 +4,14 @@
  "goal": "",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-23T07:27:03Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-23T14:25:12Z",
- "finished_at": null,
+ "finished_at": "2026-12-23T14:52:26Z",
  "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
  "record": 2,
- "rev": 6,
- "updated_at": "2026-12-23T14:25:12Z",
+ "rev": 7,
+ "updated_at": "2026-12-23T14:52:26Z",
  "feature": "sandbox-hidden-mounts",
  "project": "qargi"
 }
