@@ -45,8 +45,9 @@ capability set empty, no_new_privs set, exactly the caller's uid and gid mapped 
 the profile unshares) not the gate's, the network namespace never the gate's and holding only `lo`, up, no nested user namespace possible, `/`
 read-only, a tmpfs at each hidden area (/run and /var/run included), each expose path a read-only mount, and no read-write mount outside the
 view's writable parts that a path or a held file leads to. bubblewrap below 0.13, or a kernel below 5.12, leaves a host mount that lies under
-another mount read-write. The helper passes such a mount over only when a mount without propagation lies on its root or on the root of a mount
-above it, and no process of the view holds anything under there; every other one is refused by name. It then runs the step's shell with
+another mount read-write. The helper passes such a mount over only when a mount that the view made (its new /proc, or the new tmpfs of a hidden
+area) lies on its root or on the root of a mount above it, and no process of the view holds anything under there; every other one is refused by
+name. A mount that came from the host does not count as a cover: the host can unmount it while the step runs. It then runs the step's shell with
 the allowlisted environment, waits for it and collects each orphan that ends meanwhile, finds whether any process of the namespace remains
 (its own children, and a scan of /proc), kills every process of the namespace, and reports on a private descriptor: one line when contained,
 one when done. No contained line is no-containment; a contained line with no done line (the helper was killed) is error. When the helper exits, bwrap's init exits and the kernel kills
@@ -741,12 +742,14 @@ if not flags & 1:
 
 # The mount table. _MOUNT_TABLE is a pure function and _CHECK_MOUNTS needs only exp and refuse, so the tests run both on their own. Neither may
 # hold a $ (they go through the Template below).
-_MOUNT_TABLE = r'''def mount_table(text):
+_MOUNT_TABLE = r'''def mount_table(text, new):
     # -> (mounts, hidden) of a mountinfo text; a mount is (place, options, type, device, id, parent). hidden has the ids of the mounts that no
-    # path leads into while the view lives: a mount without propagation lies on the root of the mount or of one of its ancestors. A cover with
-    # propagation does not count (an unmount outside takes it away), nor one on a directory of a mount (a rename moves what is below out from
-    # under it). A table that is not a plain tree hides nothing; a line that cannot be read is a ValueError or an IndexError.
-    mounts, row, kids, alone = [], {}, {}, set()
+    # path leads into while the view lives: a mount that the view made lies on the root of the mount or of one of its ancestors. new says which
+    # those are: {place: (type, the device that the host has there)}, and the view's own mount has the type, another device and no propagation.
+    # A copy of a host mount never counts, not even one without propagation: an unmount on the host goes by the propagation of the mount below
+    # and takes the copy away. Nor does a cover on a directory of a mount: a rename moves what is below out from under it. A table that is not a
+    # plain tree hides nothing; a line that cannot be read is a ValueError or an IndexError.
+    mounts, row, kids, made = [], {}, {}, set()
     if not text.endswith("\n"):
         raise ValueError("no final newline")
     for line in text[:-1].split("\n"):
@@ -760,8 +763,8 @@ _MOUNT_TABLE = r'''def mount_table(text):
             raise ValueError(line)
         row[mid] = (place, parent)
         kids.setdefault(parent, []).append(mid)
-        if sep == 6:                              # no optional field: no propagation
-            alone.add(mid)
+        if sep == 6 and place in new and parts[sep + 1] == new[place][0] and parts[2] != new[place][1]:      # sep 6: no optional field, no propagation
+            made.add(mid)
         mounts.append((place, parts[5].split(","), parts[sep + 1], parts[2], mid, parent))
     roots = [m for m in row if row[m][1] not in row or row[m][1] == m]
     if len(roots) != 1 or row[roots[0]][0] != "/":
@@ -775,7 +778,7 @@ _MOUNT_TABLE = r'''def mount_table(text):
         if len(set(row[k][0] for k in below)) != len(below):
             return mounts, set()
         for k in below:
-            if k in alone and row[k][0] == place:
+            if k in made and row[k][0] == place:
                 cover[m] = k
     hidden = set()
     for m in row:
@@ -844,8 +847,10 @@ def held_mounts():
             except (ValueError, IndexError):
                 refuse("the mount of an open file cannot be read")
     return held
+# Where the view makes a mount of its own. A place whose device on the host is not known is left out, so a mount there hides nothing.
+new = {p: ("proc" if p == "/proc" else "tmpfs", exp["host_dev"][p]) for p in ["/proc"] + exp["tmpfs"] if p in exp["host_dev"]}
 try:
-    mounts, hidden = mount_table(read_mounts())
+    mounts, hidden = mount_table(read_mounts(), new)
 except (OSError, ValueError, IndexError):
     mounts = None
 if mounts is None:
@@ -1059,11 +1064,11 @@ def expect(profile, view, step=True, *, userns="disabled", net="private", stdin=
     """What the helper checks from inside: the caller's ids, the gate's namespaces (private unless net is host), the
     tmpfs over each hidden area (/run and /var/run among them), each expose path a read-only mount, and the only mounts that may be read-write
     where a path or a held file leads to them (submounts of / included). A private network must have only lo, up. host_dev holds the device of each hidden
-    area on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and the
-    recursive bind of / brings them in)."""
+    area and of /proc on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and
+    the recursive bind of / brings them in), and only a new one hides what lies under it."""
     modes = _overrides({"userns": userns, "net": net, "stdin": stdin})
     tmpfs = _tmpfs_targets(view)
-    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(tmpfs),
+    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(["/proc"] + tmpfs),
             "expose": sorted({os.path.realpath(e) for e in expose_paths(profile)}), "writable": _writable_mounts(view, profile, step),
             **modes}
 
