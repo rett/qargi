@@ -419,7 +419,8 @@ fast | par | 300 | 26 | python3 tests/test_suite_queue.py | bin/qargi lib/suite_
 fast | par | 300 | 3 | python3 tests/test_suite_remote.py | lib/suite_remote.py lib/marshal_sign.py lib/gates.py
 # qargi suite serve on one host with a second state directory: 84 cases, about seventy calls of the verb and some fifteen detached runs, measured 87s (not the reference machine); budget ceil(87 * 1.10) = 96s.
 full | par | 400 | 96 | bash tests/test_suite_serve.sh | bin/qargi lib/suite.sh lib/suite_serve.sh lib/suite_remote.py lib/marshal_sign.py lib/gitflow.sh lib/suite_queue.py lib/suite_queue.sh lib/suite_env.py lib/env.py lib/history_write.py lib/refusals.json
-full | par | 900 | 241 | bash tests/test_suite_on.sh | bin/qargi lib/feature.sh lib/suite_on.sh lib/suite_serve.sh lib/suite_remote.py lib/gitflow.sh lib/history.py lib/history_write.py lib/marshal_sign.py lib/refusals.json
+# feature verify --on with a stand-in for ssh and a second state directory: measured 312s beside four other steps on eight CPUs (not the reference machine); budget ceil(312 * 1.10) = 344s.
+full | par | 1000 | 344 | bash tests/test_suite_on.sh | bin/qargi lib/feature.sh lib/suite_on.sh lib/suite_serve.sh lib/suite_remote.py lib/gitflow.sh lib/history.py lib/history_write.py lib/marshal_sign.py lib/refusals.json
 # review check fails a manifest that reports its own red check as DONE (lib/review_check.py, contract/write.md): a small test of the checker; budget 3s.
 fast | par | 300 | 3 | python3 tests/test_review_check_red.py | lib/review_check.py contract/write.md
 # feature merge and finish held to the exact tree that passed (--expect-tree, finish-tree-unverified): builds feature repositories; budget 60s.
