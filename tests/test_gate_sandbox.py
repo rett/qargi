@@ -984,6 +984,8 @@ import json, os, subprocess, sys, time
 def mount(*args):
     subprocess.run(["mount", *args], check=True)
 mount("--make-rshared", "/")
+if sys.argv[1] == "disk":                         # as on a host with a disk at /mnt: bubblewrap below 0.13 leaves it read-write under base
+    mount("-t", "tmpfs", "disk", "/mnt")
 mount("-t", "tmpfs", "base", "/mnt")
 os.makedirs("/mnt/work/clone/.git")
 for name in ("low", "work/home", "work/tmp", "work/pins"):
@@ -993,7 +995,7 @@ os.mkdir("/mnt/low/sub")
 mount("-t", "tmpfs", "E", "/mnt/low/sub")
 mount("-t", "tmpfs", "U", "/mnt/low")
 mount("--make-private", "/mnt/low")
-gate = subprocess.Popen(["unshare", "--user", "--map-user=1000", "--map-group=1000", sys.executable, "-I", "-c", *sys.argv[1:]],
+gate = subprocess.Popen(["unshare", "--user", "--map-user=1000", "--map-group=1000", sys.executable, "-I", "-c", *sys.argv[2:]],
                         stdout=subprocess.PIPE, text=True)
 while gate.poll() is None and not os.path.exists("/mnt/work/clone/started"):
     time.sleep(0.05)
@@ -1048,18 +1050,22 @@ class MountHolders(unittest.TestCase):
                 self.assertEqual(said, d + place + " (tmpfs) is mounted read-write and is not a writable part of the view")
 
     def test_an_unmount_on_the_host_opens_nothing_to_a_step(self):
-        p = subprocess.run(self.ENTER[:4] + ["--kill-child", sys.executable, "-I", "-c", HOST, GATE_SIDE, os.path.join(ROOT, "lib")],
-                           capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        r = json.loads(p.stdout)
-        self.assertEqual(r["written"], [], r)
-        if r["started"]:                                                                          # bubblewrap from 0.13 left nothing read-write
-            self.assertEqual(r["step"]["reason"], "exit", r)
-            self.assertIn("Read-only file system", r["log"])
-        else:
-            self.assertEqual(r["step"]["reason"], "no-containment", r)
-            self.assertIn("/mnt/low (tmpfs) is mounted read-write", r["step"]["detail"])
-            self.assertIn("/mnt/low/sub (tmpfs)", r["step"]["detail"])
+        for at_mnt in ("nothing", "disk"):
+            with self.subTest(at_mnt):
+                p = subprocess.run(self.ENTER[:4] + ["--kill-child", sys.executable, "-I", "-c", HOST, at_mnt, GATE_SIDE, os.path.join(ROOT, "lib")],
+                                   capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                r = json.loads(p.stdout)
+                self.assertEqual(r["written"], [], r)
+                if r["started"]:                                                                  # bubblewrap from 0.13 left nothing read-write
+                    self.assertEqual(r["step"]["reason"], "exit", r)
+                    self.assertIn("Read-only file system", r["log"])
+                    continue
+                self.assertEqual(r["step"]["reason"], "no-containment", r)
+                self.assertIn(" is mounted read-write and is not a writable part of the view", r["step"]["detail"])
+                # Which name comes first depends on what the host has at /mnt.
+                for name in ["/mnt/low (tmpfs)", "/mnt/low/sub (tmpfs)"] + (["/mnt (tmpfs)"] if at_mnt == "disk" else []):
+                    self.assertIn(name, r["step"]["detail"])
 
 
 class StepBase(unittest.TestCase):
