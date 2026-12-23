@@ -1778,7 +1778,7 @@ class Import:
         P = self.project
         if f["rel"].endswith(".signers"):
             lines = []
-            for ln in data.decode(errors="replace").splitlines():
+            for ln in data.decode(errors="replace").split("\n"):
                 if ln.strip() and not ln.lstrip().startswith("#"):
                     lines.append("  signer withheld: %s (trust it here: qargi marshal signers add --project %s --line %s)" % (clean(ln)[:300], shlex.quote(P), shlex.quote(clean(ln))))
             return Item(f, t, want, "withheld", why="the trusted signers are the owner's (qargi marshal signers add)"), lines
