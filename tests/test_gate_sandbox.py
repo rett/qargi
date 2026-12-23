@@ -22,6 +22,8 @@ FIX_SHA = "569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3"
 SYS_PATH = "/usr/bin:/bin"
 # hermetic: allow tmp,lock (the expose roots of rev 3 D1: profile text the parser judges; the live tests write under them only in a directory they make)
 RUN, VAR_RUN, TMP = "/run", "/var/run", "/tmp"
+# How the helper reads a wait status, for a test that replaces its os module.
+WAIT_STATUS = {n: getattr(os, n) for n in ("WIFEXITED", "WEXITSTATUS", "WIFSTOPPED", "WSTOPSIG", "WTERMSIG")}
 # Shell text for a live sandbox, also of tests/test_member_sandbox.py. ENDED_ORPHAN exits 9 when an orphan that ended stays there while the
 # call runs. MANY_ORPHANS does so for 200 of them, then starts 100 that end around the time the script does.
 ENDED_ORPHAN = """pid=$( (sleep 0.2 >/dev/null 2>&1 & echo $!) )
@@ -529,7 +531,7 @@ class EngineModes(unittest.TestCase):
         source = G.helper_command("python3", expect=exp)[-1]
         compile(source, "<helper>", "exec")
         checks = source[source.index("host_net ="):source.index("left = []")]
-        fake = mock.Mock(ST_RDONLY=1, waitstatus_to_exitcode=os.waitstatus_to_exitcode)
+        fake = mock.Mock(ST_RDONLY=1, **WAIT_STATUS)
         fake.wait.return_value = (42, 0)
         fake.statvfs.return_value.f_flag = 1
         fake.readlink.side_effect = lambda path: exp["ns"]["net"] if path.endswith("/net") else "private"
@@ -554,8 +556,6 @@ class EngineModes(unittest.TestCase):
             spec["expect"]["net"] = "host"
             del spec["expect"]["userns"]
             fake.waitpid.return_value = (42, 256)
-            fake.WIFEXITED.return_value = True
-            fake.WEXITSTATUS.return_value = 1
             with self.assertRaisesRegex(G.Refused, "nested user namespace"):
                 exec(checks, scope)
             fake.readlink.side_effect = lambda path: "private"
@@ -566,8 +566,9 @@ class EngineModes(unittest.TestCase):
     def test_the_status_is_the_main_process_s_whatever_orphan_ends_first(self):
         source = G.helper_command("python3")[-1]
         run = source[source.index("code = 0\nif spec"):source.index("left = []")]
-        for status, code in ((0, 0), (7 << 8, 7), (signal.SIGKILL, 137), (signal.SIGTERM, 143)):
-            fake = mock.Mock(waitstatus_to_exitcode=os.waitstatus_to_exitcode)
+        for status, code in ((0, 0), (7 << 8, 7), (signal.SIGKILL, 137), (signal.SIGTERM, 143),
+                             (signal.SIGUSR1 << 8 | 0x7f, 138)):   # the last: stopped under a trace
+            fake = mock.Mock(**WAIT_STATUS)
             fake.wait.side_effect = [(50, signal.SIGSEGV), (51, 3 << 8), (52, 0), (42, int(status))]
             scope = {"os": fake, "spec": {"argv": ["cmd"], "env": {}}}
             with self.subTest(code=code), mock.patch.object(subprocess, "Popen") as start:
@@ -859,6 +860,11 @@ class Live(StepBase):
         r = self.step(ENDED_ORPHAN + "(sleep 4205.5 </dev/null >/dev/null 2>&1 &)")                # one that still runs is left behind as before
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("left-processes", 0, True))
         self.assertFalse(alive("sleep 4205.5"))
+
+    def test_a_traced_main_process_that_a_signal_stops_is_a_failure_with_that_signal(self):
+        r = self.step("exec python3 -c 'import ctypes, os; ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
+        self.assertEqual(r["exit"], 138)
+        self.assertNotEqual(r["reason"], "error")
 
     def test_many_orphans_do_not_change_the_status(self):
         for end, code in (("exit 7", 7), ("kill -KILL $$", 137), ("kill -TERM $$", 143)):
