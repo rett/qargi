@@ -59,8 +59,9 @@
 #                                           after the checks pass: merge, tag, back-merge, delete the branch, push. The plan lists the pull request's checks
 #                                           and refuses while they have not passed. Checks that were read and did not pass (failing, pending, rejected evidence, none
 #                                           reported though the head has a workflow) and a missing pull request always refuse. Only checks that cannot be read (no gh, not
-#                                           signed in, a failed lookup, another forge, no CI definition at the head) can be passed over: with --ignore-checks, the person's
-#                                           words on why, and a recorded pass of `verify` at exactly the released head. The words cover only the state the plan showed,
+#                                           signed in, a failed lookup, another forge, no CI definition at the head), and checks that all passed though the head has no
+#                                           workflow that could prove them (outside), can be passed over: with --ignore-checks, the person's words on why, and a recorded
+#                                           pass of `verify` at exactly the released head. The words cover only the state the plan showed,
 #                                           which its token binds; reason and words are recorded (checks_decide, the one place that decides).
 #                                           With the answer release.finish_check (a command line or a list of words, {version} replaced) the plan lists it, and once
 #                                           the plan is approved it runs in a copy of the branch before any merge, tag or push; a non-zero exit refuses, nothing moved.
@@ -1515,8 +1516,8 @@ pr_scope_refuse() {
   esac
   pr_identity_refuse "$@"
 }
-# pr_checks_refuse PHASE TEXT, for checks_decide. Rejected run evidence gets the decoder's
-# reason and what a workflow must have. Without that, waiting for the checks is no help.
+# pr_checks_refuse PHASE TEXT, for checks_decide. Checks that were read get the decoder's reason,
+# and rejected run evidence also what a workflow must have. Without that, waiting for the checks is no help.
 pr_checks_refuse() {
   local line
   [ -z "${PRC_ERROR:-}" ] || fail "$PRC_ERROR. $2"
@@ -1525,6 +1526,7 @@ pr_checks_refuse() {
   if [ -n "${PRC_RUN:-}" ]; then
     line=$(python3 -I "$PR_TOOL" run-name) || line="the documented run-name: line"
     REFUSE_MORE+=". Reason: ${PRC_WHY:-unknown}. Only a workflow with these two lines at the top level can prove a release: \`# qargi-release-checks: [\"JOB\", ...]\` with the names of its required jobs, and \`$line\` ($PR_DOC). If yours lacks them, waiting does not help: add them on $BR (qargi release fix $VER${HOTFIX:+ --hotfix}), push and wait for the new run"
+  elif [ -n "${PRC_WHY:-}" ] && ! checks_coverable; then REFUSE_MORE+=". Reason: $PRC_WHY"
   fi
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
 }
@@ -1660,23 +1662,30 @@ pr_confirm_finish() {
     || pr_scope_refuse final "the pull request identity changed during finish: nothing was pushed"
   checks_decide final
 }
-# checks_state -> the state of the checks as the plan shows it, one line: what the plan token binds and the record of a finish keeps. A state in which the checks cannot
-# be read carries its reason, because the words for one reason do not cover another
+# checks_state -> the state of the checks as the plan shows it, one line: what the plan token binds and the record of a finish keeps. A state that words can cover
+# carries its reason, because the words for one reason do not cover another
 checks_state() {
-  if checks_unreadable; then echo "$PRC_STATE${PRC_WHY:+: $PRC_WHY}"; else echo "$PRC_STATE"; fi
+  if checks_coverable; then echo "$PRC_STATE${PRC_WHY:+: $PRC_WHY}"; else echo "$PRC_STATE"; fi
 }
-# workflows_gone -> the workflow files that master has and the released head does not, one a line (git quotes a name with special characters)
+# workflow_files COMMIT -> the files in the tree of exactly this commit that GitHub would run as workflows, one a line (git quotes a name with special characters).
+# Fails when the tree cannot be read
+workflow_files() {
+  local files
+  files=$(GIT_NO_REPLACE_OBJECTS=1 g ls-tree --name-only "$1" -- .github/workflows/) || return 1
+  grep -Ei '\.ya?ml"?$' <<<"$files" || [ "$?" = 1 ]
+}
+# workflows_gone -> the workflow files that master has and the released head does not, one a line
 workflows_gone() {
   local was now
-  was=$(g ls-tree --name-only "$(sha_of master)" -- .github/workflows/) \
-    && now=$(g ls-tree --name-only "$h" -- .github/workflows/) || return 1
-  { grep -Ei '\.ya?ml"?$' <<<"$was" || true; } | { grep -vxF -e "$now" || true; }
+  was=$(workflow_files "$(sha_of master)") && now=$(workflow_files "$h") || return 1
+  [ -z "$was" ] || grep -vxF -e "$now" <<<"$was" || true
 }
-# checks_unreadable -> 0 when there was nothing to read: no gh, not signed in, a failed lookup or decoder, no adapter for the forge, no CI definition. Every other state
-# (an unknown one too) was read, or is a missing pull request, which a push opens
-checks_unreadable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci) return 0;; esac; return 1; }
+# checks_coverable -> 0 when words and a local pass can stand in for the checks. Either there was nothing to read: no gh, not signed in, a failed lookup or decoder, no
+# adapter for the forge, no CI definition. Or every reported check passed and the head has no workflow, so nothing can prove them (outside). Every other state (an
+# unknown one too) was read and is no pass, or is a missing pull request, which a push opens
+checks_coverable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci|outside) return 0;; esac; return 1; }
 # checks_decide PHASE (plan, apply, resume or final; pr_checks has just read the checks) -> the one decision whether finish goes on with the checks as they are. It
-# returns when they passed, or when they cannot be read and all of this holds: --ignore-checks has the owner's words, the words were given for this very state (CHECKS_FOR,
+# returns when they passed, or when words can cover their state (checks_coverable) and all of this holds: --ignore-checks has the owner's words, the words were given for this very state (CHECKS_FOR,
 # set at the plan and kept in the record of a prepared finish) and the plan in force showed it (CHECKS_SEEN), and the whole suite has a recorded pass at the released head
 # (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
 # files of master goes on under the same rule, since a project may give its CI up, but a line of its own names each file, and so does the reason of a state that words cover.
@@ -1685,7 +1694,7 @@ checks_decide() {
   gone=$(workflows_gone) || fail "cannot compare the workflow files of master and of the released head ${h:0:12}: nothing was pushed"
   if [ -n "$gone" ]; then
     while IFS= read -r line; do echo "warning: master has the workflow $line, and the released head ${h:0:12} does not"; done <<<"$gone"
-    PRC_WHY+="${PRC_WHY:+; }the released head lacks workflow files that master has: ${gone//$'\n'/, }"
+    ! checks_coverable || PRC_WHY+="${PRC_WHY:+; }the released head lacks workflow files that master has: ${gone//$'\n'/, }"
   fi
   now=$(checks_state)
   case $phase in
@@ -1705,11 +1714,12 @@ checks_decide() {
     noauth) what="gh is not signed in, so the pull request's checks cannot be read (gh auth login)";;
     unsupported) what="qargi cannot read the review and the checks of $BR on this forge";;
     noci) what="the pull request of $BR reports no checks, and there are none to read: ${h:0:12} has no workflow under .github/workflows/";;
+    outside) what="every reported check of the pull request of $BR passed, but qargi cannot prove them: ${h:0:12} has no workflow under .github/workflows/";;
     nochecks) what="the pull request of $BR reports no checks, though ${h:0:12} has a workflow under .github/workflows/";;
     nopr) what="there is no pull request for $BR, so no CI ran on it";;
   esac
   what+=": $kept"
-  if ! checks_unreadable; then
+  if ! checks_coverable; then
     case $PRC_STATE in
       pending) what+=". Wait for them, then $again";;
       nopr) what+=". Push the branch (qargi release push $VER${HOTFIX:+ --hotfix}), which opens the pull request, and wait for its checks";;
@@ -1717,18 +1727,18 @@ checks_decide() {
       *) what+=". Fix and push again ($fix), or run the failed checks again on the forge, then $again"
          [ "$phase" != resume ] || what+=" (once $BR moved, its plan gives the preparation up)";;
     esac
-    [ -z "$IGNORE_CHECKS" ] || what+=". --ignore-checks does not cover this: it is only for checks that cannot be read"
+    [ -z "$IGNORE_CHECKS" ] || what+=". --ignore-checks does not cover this: it is only for checks that cannot be read, or that all passed on a head without a workflow"
     pr_checks_refuse "$phase" "$what"
   fi
-  # Without an adapter or a workflow there is nothing that could become readable. A preparation then needs a new plan, which takes words.
+  # Without an adapter or a workflow there is nothing that could become readable or proven. A preparation then needs a new plan, which takes words.
   case $PRC_STATE:$phase in
-    unsupported:resume|noci:resume) way="Prepare the finish again: once $BR moved ($fix), its plan gives this preparation up";;
-    unsupported:*|noci:*) way='';;
+    unsupported:resume|noci:resume|outside:resume) way="Prepare the finish again: once $BR moved ($fix), its plan gives this preparation up";;
+    unsupported:*|noci:*|outside:*) way='';;
     *) way="Make them readable, then $again";;
   esac
   if [ -z "$IGNORE_CHECKS" ]; then
     if [ "$phase" = resume ]; then what+=". $way (words for --ignore-checks belong to the plan of the preparation)"
-    else what+=". ${way:+$way. }To finish without them: a passing run of the whole suite at this head ($suite), and your own words at a new plan: --ignore-checks \"...\""; fi
+    else what+=". ${way:+$way. }To finish all the same: a passing run of the whole suite at this head ($suite), and your own words at a new plan: --ignore-checks \"...\""; fi
     pr_checks_refuse "$phase" "$what"
   fi
   if [ "$now" != "$CHECKS_FOR" ] || [ "$now" != "$CHECKS_SEEN" ]; then
@@ -1738,7 +1748,7 @@ checks_decide() {
   elif [ -n "$nm" ] && [ "$(g rev-parse -q --verify "$nm^{tree}")" != "$(g rev-parse -q --verify "$h^{tree}" || echo none)" ]; then
     REFUSE_MORE="$what. The passing run of the whole suite was of ${h:0:12}, and the merge into master has another tree (master holds changes that $BR lacks), so what would be released was not tested. Merge master into $BR ($fix), push, run $suite, then $again"
   else
-    echo "the checks cannot be read$([ "$phase" != final ] || echo " at final confirmation") ($now); ignored on $([ "$phase" = resume ] && echo "the words recorded at the preparation" || echo "your word"): $IGNORE_CHECKS (the whole suite passed at ${h:0:12}, the head that is released)"
+    echo "the checks $([ "$PRC_STATE" = outside ] && echo "passed without a workflow that proves them" || echo "cannot be read")$([ "$phase" != final ] || echo " at final confirmation") ($now); ignored on $([ "$phase" = resume ] && echo "the words recorded at the preparation" || echo "your word"): $IGNORE_CHECKS (the whole suite passed at ${h:0:12}, the head that is released)"
     [ "$phase" = plan ] || IGNORED=1 LOCAL_PASS=$h
     return 0
   fi
@@ -1771,7 +1781,7 @@ github_run_proven() {
 # The state is rejected when what was read is no evidence of a pass, unreadable when
 # there was nothing to read. PRC_RUN marks run evidence that the decoder rejected.
 github_checks() {
-  local out rc=0 result why
+  local out rc=0 result why files
   out=$(ghq -R "$PR_REPO" pr checks "$PR_NUM" --json name,bucket,link </dev/null 2>&1) || rc=$?
   if result=$(python3 -I "$PR_TOOL" checks "$rc" <<<"$out"); then
     read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND why <<<"$result"
@@ -1784,8 +1794,9 @@ github_checks() {
       nochecks) pr_nochecks;;
       candidate)
         if github_run_proven "$out"; then PRC_STATE=pass
+        elif rc=$? && files=$(workflow_files "$h") && [ -z "$files" ]; then github_outside "$out"
         else
-          if [ "$?" = 1 ]; then PRC_STATE=rejected PRC_RUN=1
+          if [ "$rc" = 1 ]; then PRC_STATE=rejected PRC_RUN=1
           else PRC_STATE=unreadable PRC_ERROR="CI evidence lookup or decoder failed" PRC_REASON=''; fi
           PRC_WHY="CI run or required jobs not verified for this pull request, target and head${PRC_REASON:+: $PRC_REASON}${PRC_ERROR:+ ($PRC_ERROR)}"
         fi;;
@@ -1801,13 +1812,35 @@ github_checks() {
     [ "$rc" = 0 ] || [ "$PRC_STATE" = nochecks ] || [ "$PRC_STATE" = noci ] || PRC_ERROR="gh pr checks failed (exit $rc)"
   fi
 }
+# github_outside ROWS: green checks of a head without a workflow file, so they come from another service or an app and no run of this commit can prove them.
+# No workflow says which of them are required, so each one must have passed. A decoder that fails is no pass either. ROWS has one check of each name only, so
+# GitHub's combined state of exactly this commit, which counts the checks of every app, decides. Its failed lookup is unreadable, like any other.
+github_outside() {
+  local result answer rc=0 name=${PR_REPO#github.com/}
+  # shellcheck disable=SC2016  # the $ names are variables of the query
+  local query='query($owner:String!,$name:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$oid){... on Commit{oid statusCheckRollup{state
+    contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}'
+  if ! result=$(python3 -I "$PR_TOOL" outside <<<"$1"); then
+    PRC_STATE=rejected PRC_WHY=${result:-the check list could not be decoded again}
+    return 0
+  fi
+  answer=$(ghq api --hostname github.com graphql -f query="$query" -f owner="${name%%/*}" -f name="${name#*/}" -f oid="$h" </dev/null 2>/dev/null) || rc=$?
+  if result=$(python3 -I "$PR_TOOL" combined "$rc" "$h" "$PRC_PASS" <<<"$answer"); then
+    read -r PRC_STATE PRC_PASS PRC_FAIL PRC_PEND PRC_WHY <<<"$result"
+    case $PRC_STATE in
+      outside) PRC_WHY="every reported check passed, and no workflow under .github/workflows/ at the released head can prove them";;
+      unreadable) PRC_ERROR=$PRC_WHY;;
+    esac
+  elif [ "$?" = 1 ]; then PRC_STATE=rejected PRC_WHY="the combined state of the commit proves no pass${result:+: $result}"
+  else PRC_STATE=unreadable PRC_ERROR="combined state decoder failed" PRC_WHY=$PRC_ERROR; fi
+}
 # No checks reported: nothing to read (noci) only when the released commit, not the work
 # tree, has no workflow file that GitHub would run. A commit that cannot be read is nochecks.
 pr_nochecks() {
   local files
   PRC_STATE=nochecks
-  files=$(g ls-tree --name-only "$h" -- .github/workflows/) || return 0
-  grep -Eqi '\.ya?ml"?$' <<<"$files" || PRC_STATE=noci PRC_WHY="no workflow under .github/workflows/ at the released head"
+  files=$(workflow_files "$h") || return 0
+  [ -n "$files" ] || PRC_STATE=noci PRC_WHY="no workflow under .github/workflows/ at the released head"
 }
 # Only a built-in adapter can establish a pass. Never report checks if the
 # identity changed during the read, even on status. While awaiting a
@@ -1867,11 +1900,12 @@ pr_checks_print() {
     rejected) echo "warning: $PRC_WHY (rejected$([ -z "$PRC_RUN" ] || echo "; what a workflow needs: $PR_DOC"))";;
     unsupported) echo "warning: no pull request adapter for this repository";;
     pass) echo "pull request checks of $BR: all passed${PRC_LINES:+ ($PRC_PASS passed)}";;
-    failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed";;
-    pending) echo "pull request checks of $BR: $PRC_PEND pending, $PRC_PASS passed";;
+    failing) echo "pull request checks of $BR: $PRC_FAIL failing, $PRC_PEND pending, $PRC_PASS passed${PRC_WHY:+ ($PRC_WHY)}";;
+    pending) echo "pull request checks of $BR: $PRC_PEND pending, $PRC_PASS passed${PRC_WHY:+ ($PRC_WHY)}";;
     nopr) echo "warning: no pull request for $BR, so no CI ran on it (qargi release push $VER${HOTFIX:+ --hotfix})";;
     nochecks) echo "warning: the pull request of $BR reports no checks, though its head has a workflow under .github/workflows/";;
     noci) echo "warning: the pull request of $BR reports no checks, and its head has no workflow under .github/workflows/, so there are none to read";;
+    outside) echo "warning: every reported check of $BR passed ($PRC_PASS), but its head has no workflow under .github/workflows/ that could prove them: finish needs your words and a passing release verify at this head";;
     nogh) echo "warning: gh is not installed, so the pull request checks of $BR were not read";;
     noauth) echo "warning: gh is not authenticated, so the pull request checks of $BR were not read (gh auth login)";;
     *) echo "warning: could not read the pull request checks of $BR (${PRC_WHY:-no answer})";;

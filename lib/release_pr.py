@@ -214,6 +214,62 @@ def checks(rows, rc):
     return "\n".join(["%s %d %d %d" % (verdict, *tally), *lines])
 
 
+def outside(rows):
+    """Rows that checks() found to be a candidate, on a head without a workflow.
+
+    Nothing declares which checks are required there, so a skipped or neutral
+    one is no pass.
+    """
+    for row in rows:
+        if row["bucket"] != "pass":
+            raise ValueError(f'the check "{" ".join(row["name"].split())}" did not pass, and without a workflow every reported check must')
+
+
+# The results of GitHub (CheckRunState and StatusState) that are no pass, as gh sorts them.
+FAILED = {"ACTION_REQUIRED", "CANCELLED", "ERROR", "FAILURE", "STARTUP_FAILURE", "TIMED_OUT"}
+PENDING_STATES = {"EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "STALE", "WAITING"}
+
+
+def combined(text, rc, head, listed):
+    """The verdict of GitHub's combined state of one commit, for a head without a workflow.
+
+    `gh pr checks` keeps one row for each name, the check that started last, so
+    a failed or running check of another app can be missing in its list. The
+    combined state counts those of every app. LISTED is the number of rows gh gave.
+    """
+    if rc != "0":
+        if re.search(r'"statusCheckRollup"\s*:\s*\{\s*"state"\s*:\s*"(?!SUCCESS")', text):
+            return rejected("the combined state of the commit is no pass, and its answer is incomplete")
+        return f"unreadable 0 0 0 the lookup of the combined state of the commit failed (exit {rc})"
+    commit = evidence(text)["data"]["repository"]["object"]
+    rollup = commit["statusCheckRollup"]
+    contexts = rollup["contexts"]
+    counts = {}
+    for row in contexts["checkRunCountsByState"] + contexts["statusContextCountsByState"]:
+        state, count = row["state"], row["count"]
+        if type(count) is not int or count < 0:
+            raise ValueError("invalid count")
+        if count:
+            counts[state] = counts.get(state, 0) + count
+    for state in (rollup["state"], *counts):
+        if not re.fullmatch(r"[A-Z_]+", state):
+            raise ValueError("invalid state")
+    total = sum(counts.values())
+    if commit["oid"] != head or type(contexts["totalCount"]) is not int or total != contexts["totalCount"] or total < int(listed):
+        raise ValueError("the combined state of the commit does not cover every listed check")
+    passed = counts.get("SUCCESS", 0)
+    failed = sum(n for state, n in counts.items() if state in FAILED)
+    pending = sum(n for state, n in counts.items() if state in PENDING_STATES)
+    if rollup["state"] == "SUCCESS" and passed == total:
+        return f"outside {passed} 0 0"
+    why = (f"GitHub's combined state of the commit is {rollup['state']}, with the results "
+           + ", ".join(f"{n} {state}" for state, n in sorted(counts.items()))
+           + ". The list of gh pr checks has only the last of the checks with one name")
+    if failed or pending:
+        return f"{'failing' if failed else 'pending'} {passed} {failed} {pending} {why}"
+    return rejected(why, passed)
+
+
 def page(doc, key):
     rows = doc[key]
     if (not isinstance(rows, list) or not 1 <= len(rows) <= JOB_PAGE or type(doc["total_count"]) is not int
@@ -347,6 +403,10 @@ if __name__ == "__main__":
             print(identify(evidence(sys.stdin.read()), *args))
         elif op == "checks":
             print(read_checks(sys.stdin.read(), *args))
+        elif op == "outside":
+            outside(evidence(sys.stdin.read()))
+        elif op == "combined":
+            print(combined(sys.stdin.read(), *args))
         elif op == "run-name":
             print("run-name: " + RUN_NAME)
         elif op == "github-run":

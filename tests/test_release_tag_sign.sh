@@ -606,6 +606,42 @@ out=$(REL finish 0.6.1 --hotfix --plan "$t" --approved "push it" 2>&1); rc=$?
   && ok "in the same state the signed push goes on, names the removed workflow, and the audit line has the words, the reason and the local pass" || no "resume, same state: rc=$rc $out $(tail -2 "$T/s/audit.log")"
 unset PR_TEST_CHECKS
 [ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.1^{commit}")" = "$(rev "$R" master)" ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" master)" ] && [ ! -e "$(rec hotfix-0.6.1)" ] && ok "and finish --hotfix pushes it; develop takes the tagged master commit" || no "hotfix push: rc=$rc $out"
+# The next hotfix has no workflow either, and another CI service reports its checks. The recorded words hold at the resume while every one of them passed.
+setup REL verify 0.6.2; rstart 0.6.2 --hotfix --date 2026-01-07 --allow-empty-notes
+w=$(mktemp -d "$T/w.XXXXXX") || exit 1
+setup git -C "$R" worktree add -q "$w" hotfix/0.6.2
+awk 'index($0, "## [0.6.2]") == 1 { print; print ""; print "- the next fix"; next } { print }' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
+git -C "$w" commit -q -am "the next fix"; git -C "$R" worktree remove --force "$w"
+rpush 0.6.2 --hotfix; setup REL verify 0.6.2 --hotfix
+export PR_TEST_RUN=none PR_TEST_CHECKS='0 [{"name":"ci/outside","bucket":"pass"}]'
+h=$(rev "$R" hotfix/0.6.2); words="green on the other service"; why="outside: every reported check passed, and no workflow under .github/workflows/ at the released head can prove them"
+t=$(REL finish 0.6.2 --hotfix --ignore-checks "$words" 2>/dev/null | tok)
+out=$(REL finish 0.6.2 --hotfix --ignore-checks "$words" --plan "$t" --approved "prepare it" 2>&1); rc=$?
+[ -n "$t" ] && [ $rc = 4 ] && [ "$(state hotfix-0.6.2)" = prepared ] && [ "$(jq -r .ctx.checks_for "$(rec hotfix-0.6.2)")" = "$why" ] && ok "passed checks of another service: the preparation records the state its words were given for" || no "outside prepare: rc=$rc $out"
+setup sign 0.6.2 --hotfix
+t=$(REL finish 0.6.2 --hotfix 2>/dev/null | tok)
+while IFS='|' read -r code bucket want; do
+  out=$(PR_TEST_CHECKS="$code [{\"name\":\"ci/outside\",\"bucket\":\"pass\"},{\"name\":\"ci/late\",\"bucket\":\"$bucket\"}]" REL finish 0.6.2 --hotfix --plan "$t" --approved "push it" 2>&1); rc=$?
+  [ -n "$t" ] && [ $rc = 1 ] && finish_refusal release-pr-checks "phase=resume checks=$want" && ! grep -qF "$words" <<<"$out" && [ "$(state hotfix-0.6.2)" = signed ] && [ "$(rev "$O" refs/tags/0.6.2)" = none ] \
+    && ok "the signed push refuses an outside check that is now $bucket" || no "outside resume $bucket: rc=$rc $out"
+done <<'LATE'
+1|fail|failing
+8|pending|pending
+1|cancel|failing
+0|skipping|rejected
+0|unheard-of|rejected
+LATE
+for late in 'FAILURE failing' 'IN_PROGRESS pending'; do
+  echo "0 SUCCESS ${late% *}" > "$T/pr.combined"
+  out=$(REL finish 0.6.2 --hotfix --plan "$t" --approved "push it" 2>&1); rc=$?; rm "$T/pr.combined"
+  [ $rc = 1 ] && finish_refusal release-pr-checks "phase=resume checks=${late#* }" && [ "$(state hotfix-0.6.2)" = signed ] && [ "$(rev "$O" refs/tags/0.6.2)" = none ] \
+    && ok "the signed push refuses a check that gh leaves out for another of its name (${late% *})" || no "outside resume, hidden $late: rc=$rc $out"
+done
+out=$(REL finish 0.6.2 --hotfix --plan "$t" --approved "push it" 2>&1); rc=$?
+unset PR_TEST_RUN PR_TEST_CHECKS
+[ $rc = 0 ] && [ "$(rev "$O" "refs/tags/0.6.2^{commit}")" = "$(rev "$R" master)" ] && grep -qF "($why); ignored on the words recorded at the preparation: $words" <<<"$out" \
+  && grep -F '"verb":"release:finish"' "$T/s/audit.log" | grep -F "checks ignored: $words" | grep -qF "(reason: $why; whole suite passed at $h)" \
+  && ok "and goes on while every outside check passed, with the words, the reason and the local pass in the audit line" || no "outside resume: rc=$rc $out $(tail -2 "$T/s/audit.log")"
 fi
 
 if part requests; then

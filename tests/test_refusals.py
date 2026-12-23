@@ -455,6 +455,17 @@ def contract(err):
     return json.loads(lines[0][len("qargi-refusal/1 "):])
 
 
+def combined_state(head, results, state=None, total=None):
+    """GitHub's answer to the query of the combined state: a count for each result, of check runs and of statuses."""
+    if state is None:
+        state = "FAILURE" if {"FAILURE", "ERROR", "TIMED_OUT"} & set(results) else "PENDING" if {"IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED"} & set(results) else "SUCCESS"
+    statuses = {"ERROR", "EXPECTED", "PENDING"}
+    count = lambda some: [{"state": s, "count": results.count(s)} for s in sorted(some)]
+    contexts = {"totalCount": len(results) if total is None else total,
+                "checkRunCountsByState": count((set(results) | {"FAILURE"}) - statuses), "statusContextCountsByState": count(statuses)}
+    return json.dumps({"data": {"repository": {"object": {"oid": head, "statusCheckRollup": {"state": state, "contexts": contexts}}}}})
+
+
 class TheShellHelpers(unittest.TestCase):
     def release_helper(self, script, **env):
         """Load only the PR helpers, without running a release command."""
@@ -659,7 +670,7 @@ class TheShellHelpers(unittest.TestCase):
                     else:
                         self.assertNotIn("qargi-refusal/1 ", err)
 
-    def test_one_function_decides_at_every_phase_and_words_cover_only_the_unreadable_state_they_were_given_for(self):
+    def test_one_function_decides_at_every_phase_and_words_cover_only_the_state_they_were_given_for(self):
         words = "the owner's words 7f3a"
         script = '''
             verb=finish IGNORE_CHECKS=$WORDS PRC_STATE=$STATE PRC_WHY=$WHY PRC_ERROR='' PRC_REASON='' IGNORED='' nm=''
@@ -692,8 +703,10 @@ class TheShellHelpers(unittest.TestCase):
                 self.assertIn(text, err)
             self.assertNotIn(words, err)
 
-        unreadable = [("unreadable", "pull request lookup failed"), ("nogh", "gh is not installed"), ("noauth", ""), ("unsupported", ""),
-                      ("noci", "no workflow under .github/workflows/ at the released head")]
+        coverable = [("unreadable", "pull request lookup failed"), ("nogh", "gh is not installed"), ("noauth", ""), ("unsupported", ""),
+                     ("noci", "no workflow under .github/workflows/ at the released head"),
+                     ("outside", "every reported check passed, and no workflow can prove them")]
+        lasting = ("unsupported", "noci", "outside")
         for phase in ("plan", "apply", "resume", "final"):
             with self.subTest(phase=phase, state="pass"):
                 rc, out, err = run(phase, "pass")
@@ -706,7 +719,7 @@ class TheShellHelpers(unittest.TestCase):
                     rc, out, err = run(phase, state, given="")
                     self.assertEqual((rc, out), (1, ""), err)
                     self.assertNotIn("--ignore-checks", err, "no way past is offered that does not help")
-            for state, why in unreadable:
+            for state, why in coverable:
                 with self.subTest(phase=phase, state=state):
                     rc, out, err = run(phase, state, why=why)
                     self.assertEqual((rc, err), (0, ""))
@@ -714,9 +727,9 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertIn(words, out)
                     rc, out, err = run(phase, state, given="", why=why)
                     self.assertEqual((rc, out), (1, ""), "without words nothing is passed over")
-                    # Nobody can make checks readable where there is no adapter or no workflow.
-                    self.assertEqual("Make them readable" in err, state not in ("unsupported", "noci"), err)
-                    self.assertIn("Prepare the finish again" if phase == "resume" and state in ("unsupported", "noci") else "--ignore-checks", err)
+                    # Nobody can make checks readable or prove them where there is no adapter or no workflow.
+                    self.assertEqual("Make them readable" in err, state not in lasting, err)
+                    self.assertIn("Prepare the finish again" if phase == "resume" and state in lasting else "--ignore-checks", err)
                     # The local pass: none, a failed one, and one of another commit.
                     for record in ("", head + " fail", "b" * 40 + " pass"):
                         refused(run(phase, state, why=why, record=record), phase, state, "run qargi release verify 1.0.0")
@@ -734,7 +747,7 @@ class TheShellHelpers(unittest.TestCase):
         lines = [f"warning: master has the workflow {w}{name}, and the released head {head[:12]} does not" for name in ("ci.yml", "lint.YAML")]
         gone = f"the released head lacks workflow files that master has: {w}ci.yml, {w}lint.YAML"
         for phase in ("plan", "apply", "resume", "final"):
-            for state, why in unreadable:
+            for state, why in coverable:
                 with self.subTest(phase=phase, state=state, gone=True):
                     line = f"{state}: {why + '; ' if why else ''}{gone}"
                     rc, out, err = run(phase, state, why=why, master=master, files=files, asked=line, seen=line)
@@ -789,6 +802,117 @@ class TheShellHelpers(unittest.TestCase):
             with self.subTest(text=text, rc=rc):
                 got = self.release_helper('PR_NUM=1 PRC_ERROR=""; ghq() { printf "%s" "$BODY"; return "$STATUS"; }; github_checks; echo "$PRC_STATE: $PRC_WHY"', BODY=text, STATUS=rc)
                 self.assertEqual(got, (0, f"rejected: {want}\n", ""))
+
+    def test_without_a_workflow_every_reported_check_must_have_passed(self):
+        def rows(*buckets):
+            return json.dumps([{"name": f"ci/{i} {b}", "bucket": b} for i, b in enumerate(buckets)])
+
+        for text, want in (
+                (rows("pass"), (0, "")), (rows("pass", "pass"), (0, "")),
+                (rows("pass", "skipping"), (1, 'the check "ci/1 skipping" did not pass, and without a workflow every reported check must\n')),
+                (rows("pass", "unheard-of"), (1, 'the check "ci/1 unheard-of" did not pass, and without a workflow every reported check must\n')),
+                ('[{"name":"a","bucket":"pass","bucket":"fail"}]', (1, "duplicate response field\n"))):
+            with self.subTest(text=text):
+                r = subprocess.run(PY + [os.path.join(LIB, "release_pr.py"), "outside"], input=text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                self.assertEqual((r.returncode, r.stdout), want, r.stderr)
+
+    def test_a_refusal_of_checks_that_were_read_gives_the_reason(self):
+        script = "verb=finish PRC_ERROR='' PRC_WHY='the check \"cov\" did not pass'; pr_checks_refuse \"$PHASE\" 'the checks are not passed'"
+        for phase in ("plan", "apply", "resume", "final"):
+            for state in ("rejected", "failing", "pending"):
+                with self.subTest(phase=phase, state=state):
+                    rc, out, err = self.release_helper(f"PRC_STATE={state}; " + script, PHASE=phase)
+                    self.assertEqual((rc, out, contract(err)["detail"]), (1, "", f"phase={phase} checks={state}"))
+                    self.assertIn('the checks are not passed. Reason: the check "cov" did not pass', err)
+                    self.assertNotIn("run-name:", err)
+
+    def test_passed_checks_that_no_run_proves_are_outside_only_on_a_head_without_a_workflow(self):
+        repo = tempfile.mkdtemp(prefix="release-outside.")
+        self.addCleanup(shutil.rmtree, repo, True)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args], text=True).strip()
+
+        git("init", "-q", "-b", "source")
+        git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "no workflow")
+        bare = git("rev-parse", "HEAD")
+        os.makedirs(os.path.join(repo, ".github", "workflows"))
+        with open(os.path.join(repo, ".github", "workflows", "ci.YML"), "w") as f:
+            f.write("on: pull_request\n")
+        git("add", "-A")
+        git("commit", "-q", "--no-gpg-sign", "-m", "a workflow")
+        workflow = git("rev-parse", "HEAD")
+        # A directory that is a symbolic link holds no workflow, as git-flow.md says.
+        os.rename(os.path.join(repo, ".github", "workflows"), os.path.join(repo, "wf"))
+        os.symlink("../wf", os.path.join(repo, ".github", "workflows"))
+        git("add", "-A")
+        git("commit", "-q", "--no-gpg-sign", "-m", "a link to a directory")
+        linked = git("rev-parse", "HEAD")
+        # The commit that is released decides, never one that a replace ref puts in its place.
+        git("replace", workflow, bare)
+
+        def state(head, body, status="0", api="0", decoder="", op="outside", checks=2, results=(), combined="0"):
+            script = """
+                PR_NUM=1 PRC_ERROR='' h=$HEAD_OID
+                ghq() {
+                    case $4 in checks) printf '%s' "$BODY"; return "$STATUS";; graphql) printf '%s' "$COMBINED"; return "$COMBINED_RC";; esac
+                    echo '{"total_count":0,"workflow_runs":[]}'; return "$API"
+                }
+                python3() { if [ "$3" = "$OP" ] && [ -n "$DECODER" ]; then return "$DECODER"; fi; command python3 "$@"; }
+                github_checks 2>/dev/null; echo "$PRC_STATE${PRC_RUN:+ run}"
+            """
+            rc, out, err = self.release_helper(script, REPO=repo, HEAD_OID=head, BODY=body, STATUS=status, API=api, DECODER=decoder, OP=op,
+                                               COMBINED=combined_state(head, results or ["SUCCESS"] * checks), COMBINED_RC=combined)
+            self.assertEqual(rc, 0, err)
+            return out.strip()
+
+        row = '{"name":"ci/%s","bucket":"%s","link":"https://ci.example.net/1"}'
+        one, two = "[" + row % ("a", "pass") + "]", "[" + row % ("a", "pass") + "," + row % ("b", "%s") + "]"
+        for body in (one, two % "pass"):
+            self.assertEqual(state(bare, body), "outside")
+            self.assertEqual(state(bare, body, api="1"), "outside", "whether Actions answers does not matter without a workflow")
+            self.assertEqual(state(linked, body), "outside")
+            self.assertEqual(state(workflow, body), "rejected run")
+            self.assertEqual(state(workflow, body, api="1"), "unreadable")
+            self.assertEqual(state("c" * 40, body), "rejected run", "a tree that cannot be read is not one without a workflow")
+        for bucket, status, want in (("fail", "1", "failing"), ("cancel", "1", "failing"), ("pending", "8", "pending"), ("skipping", "0", "rejected"), ("unheard-of", "0", "rejected")):
+            with self.subTest(bucket=bucket):
+                self.assertEqual(state(bare, two % bucket, status), want)
+        for code in ("1", "2", "127"):
+            self.assertEqual(state(bare, one, decoder=code), "rejected", "a decoder that fails is no pass")
+            self.assertEqual(state(bare, one, decoder=code, op="combined"), "rejected" if code == "1" else "unreadable", "nor is one of the combined state")
+        # The list has one passed row for a name, and the combined state counts another check of that name.
+        for hidden, want in (("FAILURE", "failing"), ("IN_PROGRESS", "pending"), ("SKIPPED", "rejected")):
+            with self.subTest(hidden=hidden):
+                self.assertEqual(state(bare, one, results=("SUCCESS", hidden)), want)
+                self.assertEqual(state(bare, one, results=("SUCCESS", hidden), combined="1"), "unreadable" if hidden == "SKIPPED" else "rejected")
+        self.assertEqual(state(bare, one, combined="1"), "unreadable", "a failed lookup is never outside, whatever it printed")
+
+    def test_the_combined_state_counts_every_check_of_exactly_this_commit(self):
+        head = "a" * 40
+
+        def verdict(text, rc="0", listed="1"):
+            r = subprocess.run(PY + [os.path.join(LIB, "release_pr.py"), "combined", rc, head, listed], input=text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            return r.returncode, r.stdout
+
+        for results, want in (
+                (["SUCCESS"], "outside 1 0 0"), (["SUCCESS"] * 3, "outside 3 0 0"), (["SUCCESS", "FAILURE"], "failing 1 1 0"), (["SUCCESS", "TIMED_OUT"], "failing 1 1 0"),
+                (["SUCCESS", "ERROR", "PENDING"], "failing 1 1 1"), (["SUCCESS", "QUEUED"], "pending 1 0 1"), (["SUCCESS", "EXPECTED"], "pending 1 0 1"),
+                (["SUCCESS", "NEUTRAL"], "rejected 1 0 0"), (["SUCCESS", "UNHEARD_OF"], "rejected 1 0 0")):
+            with self.subTest(results=results):
+                rc, out = verdict(combined_state(head, results))
+                self.assertEqual((rc, " ".join(out.split()[:4])), (0, want))
+                if not want.startswith("outside"):
+                    self.assertIn(f"1 {results[1]}", out)
+        self.assertTrue(verdict(combined_state(head, ["SUCCESS"], state="PENDING"))[1].startswith("rejected 1 0 0 GitHub's combined state of the commit is PENDING"))
+        uncovered = (1, "the combined state of the commit does not cover every listed check\n")
+        self.assertEqual(verdict(combined_state("b" * 40, ["SUCCESS"])), uncovered)
+        self.assertEqual(verdict(combined_state(head, ["SUCCESS"], total=2)), uncovered)
+        self.assertEqual(verdict(combined_state(head, ["SUCCESS"]), listed="2"), uncovered)
+        for text in ("", "{", '{"data":{"repository":{"object":null}}}', '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":null}}}}' % head):
+            with self.subTest(text=text):
+                self.assertEqual(verdict(text), (1, "invalid response\n"))
+                self.assertEqual(verdict(text, rc="4"), (0, "unreadable 0 0 0 the lookup of the combined state of the commit failed (exit 4)\n"))
 
     def test_an_unreadable_answer_names_the_exit_status_of_gh(self):
         for rc in ("0", "1", "4"):

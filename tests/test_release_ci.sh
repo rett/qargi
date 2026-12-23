@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # `qargi release` and the pull request's CI: fix makes a worktree on the release branch and --push re-pushes it, push says "updated PR #N" when
 # the pull request is open, status shows the checks and the checklist after the release, finish lists the checks and refuses while they have not
-# passed; --ignore-checks covers only checks that cannot be read, with a recorded local pass. GitHub is a stub ($QARGI_GH), never reached.
+# passed; --ignore-checks covers only checks that cannot be read, or that all passed on a head without a workflow, with a recorded local pass. GitHub is a stub ($QARGI_GH), never reached.
 # Run: tests/test_release_ci.sh [pr|finish|all]
 set -eu
 shopt -u nocasematch  # Selector validation must be case-sensitive like part().
@@ -91,6 +91,7 @@ case "$*" in
 esac
 G
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
+outside='[{"name":"ci/outside","bucket":"pass","link":"https://ci.example.net/1"}]'   # a check of another CI service: no Actions run stands behind it
 green='[{"name":"build","bucket":"pass","link":"https://github.com/acme/relci/actions/runs/81/job/91"}]'
 setchecks() { printf '%s\n' "$2" > "$T/checks.out"; echo "$1" > "$T/checks.rc"; }
 thenchecks() { printf '%s\n' "$2" > "$T/then.out"; echo "$1" > "$T/then.rc"; }   # what gh answers after the next read
@@ -180,6 +181,8 @@ out=$($REL fix 0.2.0 --push --plan "$t" --approved go 2>&1); rc=$?
 git -C "$WTP" checkout -q -- fixed.txt || exit 1
 fi
 
+# The run evidence of the pr part belongs to a workflow of the released commit. The finish part starts without one.
+if part pr; then mkdir -p "$WTP/.github/workflows" && echo "on: pull_request" > "$WTP/.github/workflows/build.yaml" && git -C "$WTP" add .github || exit 1; fi
 git -C "$WTP" commit -q --allow-empty -m "Another fix" || exit 1
 if part pr; then
 # Neither the first match nor an "already exists" diagnostic establishes identity.
@@ -310,6 +313,7 @@ for status in 124 255; do
       ok "failed checks command ($status) cannot establish $bucket" || no "checks $status $bucket: rc=$rc $out"
   done
 done
+git -C "$WTP" rm -q -r .github && git -C "$WTP" commit -q -m "No workflow" && git -C "$R" push -q origin release/0.2.0 || no "take the workflow away for the finish part"
 else
   # Standalone finish needs only one push of the fixed head to the bare
   # origin. Give the stub PR the same number the audit assertion expects.
@@ -431,6 +435,67 @@ t=$(tok <<<"$out2")
 # the token covers the words: another reason is another plan
 out=$($REL finish 0.2.0 --ignore-checks "another reason" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a plan made for other words does not apply" || no "token for other words: rc=$rc $out"
+# Only another CI service reports checks, and the released head has no workflow: words and the local pass release it when every check passed.
+export PR_TEST_RUN=none
+setchecks 0 "$outside"
+out=$($REL status 0.2.0 2>&1)
+grep -q "warning: every reported check of release/0.2.0 passed (1), but its head has no workflow under .github/workflows/" <<<"$out" && ! grep -q "all passed" <<<"$out" && ok "status says that nothing can prove the checks of another service" || no "outside status: $out"
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=outside" && [ -z "$(tok <<<"$out")" ] && grep -q "release verify 0.2.0), and your own words at a new plan" <<<"$out" \
+  && ! grep -q "run-name:\|qargi-release-checks\|Make them readable" <<<"$out" && ok "passed outside checks refuse without words, and no workflow lines are asked for" || no "outside without words: rc=$rc $out"
+for api in none partial; do   # partial: the Actions lookup fails, which changes nothing where no workflow is
+  out=$(PR_TEST_RUN=$api $REL finish 0.2.0 --ignore-checks "the other service is green" 2>&1); rc=$?; t=$(tok <<<"$out")
+  [ $rc = 0 ] && [ -n "$t" ] && grep -q "passed without a workflow that proves them (outside: every reported check passed.*ignored on your word: the other service is green (the whole suite passed at $(git -C "$R" rev-parse release/0.2.0 | cut -c1-12)" <<<"$out" \
+    && [ "$($DA plan show "$t" --json | jq -r '.lines[-1] | .label + "=" + .value')" = "checks=outside: every reported check passed, and no workflow under .github/workflows/ at the released head can prove them" ] \
+    && ok "words and the local pass plan a release with passed outside checks, and the token binds the state (Actions: $api)" || no "outside with words, $api: rc=$rc $out"
+done
+mv "$T/s/releases/relci-release_0.2.0.json" "$T/pass.kept" || no "the record of the local pass"
+out=$($REL finish 0.2.0 --ignore-checks "the other service is green" 2>&1); rc=$?
+mv "$T/pass.kept" "$T/s/releases/relci-release_0.2.0.json"
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=outside" && [ -z "$(tok <<<"$out")" ] && grep -q "run qargi release verify 0.2.0" <<<"$out" && ok "words alone do not pass over outside checks" || no "outside, no local pass: rc=$rc $out"
+bad() { jq -c --arg b "$1" '. + [{name:"ci/second",bucket:$b,link:"https://ci.example.net/2"}]' <<<"$outside"; }   # a second outside check beside the passed one
+while IFS='|' read -r bucket code state; do
+  setchecks "$code" "$(bad "$bucket")"
+  out=$($REL finish 0.2.0 --ignore-checks "the other service is down" 2>&1); rc=$?
+  [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=$state" && [ -z "$(tok <<<"$out")" ] && grep -q "does not cover this" <<<"$out" && ! grep -q "run-name:\|qargi-release-checks\|service is down" <<<"$out" \
+    && ok "one outside check beside a passed one refuses with words ($bucket)" || no "outside $bucket: rc=$rc $out"
+  # The same at the second read, in the apply of a plan that showed passed checks, once for each state.
+  case $bucket in cancel|unheard-of) continue;; esac
+  setchecks 0 "$outside"; t=$($REL finish 0.2.0 --ignore-checks "the other service is green" | tok); thenchecks "$code" "$(bad "$bucket")"
+  out=$($REL finish 0.2.0 --ignore-checks "the other service is green" --plan "$t" --approved go 2>&1); rc=$?
+  why=''; [ "$bucket" != skipping ] || why='Reason: the check "ci/second" did not pass'
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=$state" && grep -q "nothing was merged or pushed.*$why" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+    && ok "and at the apply ($bucket)" || no "outside apply $bucket: rc=$rc $out"
+done <<'OUTSIDE'
+fail|1|failing
+cancel|1|failing
+pending|8|pending
+skipping|0|rejected
+unheard-of|0|rejected
+OUTSIDE
+# Two apps report a check with one name. gh lists only the one that started last, which passed, and the combined state of the commit counts both.
+setchecks 0 "$outside"
+while IFS='|' read -r result code state; do
+  echo "$code SUCCESS $result" > "$T/pr.combined"
+  out=$($REL finish 0.2.0 --ignore-checks "green outside" 2>&1); rc=$?
+  [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=$state" && [ -z "$(tok <<<"$out")" ] && grep -q "does not cover this.*Reason: .*combined state of the commit" <<<"$out" && ! grep -q "every reported check" <<<"$out" \
+    && ok "a check that gh leaves out for another of its name refuses with words ($result, exit $code)" || no "hidden $result $code: rc=$rc $out"
+  rm "$T/pr.combined"; t=$($REL finish 0.2.0 --ignore-checks "green outside" | tok); echo "$code SUCCESS $result" > "$T/pr.combined.next"
+  out=$($REL finish 0.2.0 --ignore-checks "green outside" --plan "$t" --approved go 2>&1); rc=$?
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=$state" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "and at the apply ($result, exit $code)" || no "hidden apply $result $code: rc=$rc $out"
+done <<'HIDDEN'
+FAILURE|0|failing
+IN_PROGRESS|0|pending
+SKIPPED|0|rejected
+FAILURE|1|rejected
+HIDDEN
+echo "0 SUCCESS" > "$T/pr.combined"; echo "1 SUCCESS" > "$T/pr.combined.next"
+out=$($REL finish 0.2.0 --ignore-checks "green outside" --plan "$t" --approved go 2>&1); rc=$?
+[ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=apply checks=unreadable" && grep -q "do not cover this one (unreadable: the lookup of the combined state" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "a combined state that cannot be read is not the state the words were given for" || no "combined state unreadable: rc=$rc $out"
+rm "$T/pr.combined"
+unset PR_TEST_RUN
+setchecks 1 "no checks reported on the 'release/0.2.0' branch"
 # No checks reported: a workflow of the released commit means there is something to read, one in the work tree alone does not.
 mkdir -p "$WTP/.github/workflows" && echo "on: pull_request" > "$WTP/.github/workflows/ci.yml"
 out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?
@@ -439,14 +504,24 @@ was=$(git -C "$R" rev-parse release/0.2.0)
 git -C "$WTP" add .github && git -C "$WTP" commit -q -m "A workflow" && git -C "$R" push -q origin release/0.2.0 && with=$(git -C "$R" rev-parse release/0.2.0) || no "commit a workflow"
 out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?
 [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=nochecks" && [ -z "$(tok <<<"$out")" ] && ok "no checks reported refuses with words when the released head has a workflow" || no "nochecks: rc=$rc $out"
+setchecks 0 "$outside"; $REL verify 0.2.0 >/dev/null 2>&1 || no "verify the head with a workflow"
+out=$(PR_TEST_RUN=none $REL finish 0.2.0 --ignore-checks "the other service is green" 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=rejected" && [ -z "$(tok <<<"$out")" ] && grep -Fq '# qargi-release-checks: ["JOB", ...]' <<<"$out" && ok "passed outside checks do not stand in for a workflow that the released head has" || no "outside beside a workflow: rc=$rc $out"
 # A workflow file that master has and the released head does not: the plan names it, and so does the reason its token binds.
 git -C "$WTP" reset -q --hard "$was" && git -C "$R" push -q --force origin release/0.2.0 && m0=$(git -C "$R" rev-parse master) || no "undo the workflow for a moment"
+setchecks 1 "no checks reported on the 'release/0.2.0' branch"; $REL verify 0.2.0 >/dev/null 2>&1 || no "verify the head without the workflow"
 g2=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$g2" master && mkdir -p "$g2/.github/workflows" && echo "on: push" > "$g2/.github/workflows/old.yml" && git -C "$g2" add -A \
   && git -C "$g2" commit -q -m "A workflow on master" && wf=$(git -C "$g2" rev-parse HEAD) && git -C "$R" worktree remove --force "$g2" && git -C "$R" update-ref refs/heads/master "$wf" || no "a workflow on master"
 out=$($REL finish 0.2.0 --ignore-checks "there is no CI" 2>&1); rc=$?; gone="warning: master has the workflow .github/workflows/old.yml, and the released head ${was:0:12} does not"
 [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -qxF "$gone" <<<"$out" && grep -q "cannot be read (noci: .*lacks workflow files that master has: .github/workflows/old.yml); ignored on your word" <<<"$out" \
   && [ "$($DA plan show "$(tok <<<"$out")" --json | jq -r '.lines[-1].value')" = "noci: no workflow under .github/workflows/ at the released head; the released head lacks workflow files that master has: .github/workflows/old.yml" ] \
   && ok "a release without a workflow of master is planned, and the plan and its token name the file" || no "workflow gone: rc=$rc $out"
+setchecks 0 "$outside"
+out=$(PR_TEST_RUN=none $REL finish 0.2.0 --ignore-checks "the tests moved" 2>&1); rc=$?
+[ $rc = 0 ] && grep -qxF "$gone" <<<"$out" && [ "$($DA plan show "$(tok <<<"$out")" --json | jq -r '.lines[-1].value')" = "outside: every reported check passed, and no workflow under .github/workflows/ at the released head can prove them; the released head lacks workflow files that master has: .github/workflows/old.yml" ] \
+  && ok "the same with passed checks of another service" || no "workflow gone, outside: rc=$rc $out"
+out=$(PR_TEST_RUN=none $REL finish 0.2.0 2>&1); rc=$?
+[ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=plan checks=outside" && grep -qxF "$gone" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "and not without words" || no "workflow gone, outside, no words: rc=$rc $out"
 git -C "$R" update-ref refs/heads/master "$m0" && git -C "$WTP" merge -q --ff-only "$with" && git -C "$R" push -q origin release/0.2.0 || no "put the workflow back"
 # The local pass is of exactly the released commit: the one of the head before does not count.
 out=$(QARGI_GH=$T/nogh $REL finish 0.2.0 --ignore-checks "gh is away" 2>&1); rc=$?
@@ -515,6 +590,24 @@ final_words failing "words given while the checks passed do not cover a failure 
 echo 'no answer' > "$T/late"; setchecks 0 "$green"
 out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
 final_words unreadable "nor checks that cannot be read by then"
+# Outside checks that passed at the plan and the apply, and no longer at the final confirmation.
+export PR_TEST_RUN=none
+for late in 'fail failing' 'pending pending' 'skipping rejected'; do
+  setchecks 0 "$outside"; bad "${late% *}" > "$T/late"
+  t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
+  out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=${late#* }" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
+    && ok "words for passed outside checks do not cover ${late% *} at the final confirmation" || no "outside, late $late: rc=$rc $out"
+done
+setans ".release.finish_check=[\"cp\",\"$T/late\",\"$T/pr.combined\"]"
+for late in 'FAILURE failing' 'IN_PROGRESS pending'; do
+  setchecks 0 "$outside"; echo "0 SUCCESS ${late% *}" > "$T/late"
+  t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
+  out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/pr.combined"
+  [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=${late#* }" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] \
+    && ok "nor another check of the same name that is ${late% *} by then" || no "outside, late and hidden $late: rc=$rc $out"
+done
+unset PR_TEST_RUN
 setans 'del(.release.finish_check)'
 # The merge into master is what is released. When its tree is not the tested one, the local pass is of something else.
 setchecks 124 "$green"
@@ -527,6 +620,12 @@ t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
 out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
 [ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=unreadable" && grep -q "the merge into master has another tree" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
   && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] && ok "a merge with another tree than the tested head is not covered by the local pass" || no "other tree: rc=$rc $out"
+setchecks 0 "$outside"
+t=$(PR_TEST_RUN=none $REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
+out=$(PR_TEST_RUN=none $REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
+[ -n "$t" ] && [ $rc = 1 ] && pr_refusal release-pr-checks finish "phase=final checks=outside" && grep -q "the merge into master has another tree" <<<"$out" && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && [ "$(git -C "$T/origin.git" rev-parse master)" = "$old" ] && ok "nor with passed outside checks" || no "other tree, outside: rc=$rc $out"
+setchecks 124 "$green"
 git -C "$R" update-ref refs/heads/master "$m0" && git -C "$R" push -q --force origin master && git -C "$R" fetch -q origin || no "undo the commit on master"
 t=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" | tok)
 out=$($REL finish 0.2.0 --ignore-checks "reviewed by hand" --plan "$t" --approved go 2>&1); rc=$?
@@ -576,6 +675,16 @@ grep -q "the checks passed, so --ignore-checks changes nothing" <<<"$out" && ! g
 out=$($REL finish 0.2.1 --ignore-checks "just in case" --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ! grep -q "checks ignored" <<<"$out" && ! grep -q "just in case" "$T/s/audit.log" && grep -q 'release:finish.*relci 0.2.1' "$T/s/audit.log" \
   && ok "the words are not recorded when the checks passed" || no "ignore on pass apply: rc=$rc $out $(tail -3 "$T/s/audit.log")"
+# A whole release whose checks only another service reports: planned, applied and confirmed on words and the local pass, which the audit line keeps.
+$REL verify 0.3.0 >/dev/null 2>&1; rstart 0.3.0 --allow-empty-notes >/dev/null 2>&1 || no "release 0.3.0 could not start"
+t=$($REL push 0.3.0 | tok); $REL push 0.3.0 --plan "$t" --approved go >/dev/null 2>&1; $REL verify 0.3.0 >/dev/null 2>&1 || no "verify 0.3.0"
+setchecks 0 "$outside"; h=$(git -C "$R" rev-parse release/0.3.0)
+t=$(PR_TEST_RUN=none $REL finish 0.3.0 --ignore-checks "green on the other service" | tok)
+out=$(PR_TEST_RUN=none $REL finish 0.3.0 --ignore-checks "green on the other service" --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$T/origin.git" rev-parse -q --verify "refs/tags/0.3.0^{commit}")" = "$(git -C "$R" rev-parse master)" ] && grep -q "passed without a workflow that proves them at final confirmation (outside:" <<<"$out" \
+  && grep -Fq "checks ignored: green on the other service (scope: github.com/acme/relci master release/0.3.0 $h #1) (reason: outside: every reported check passed, and no workflow under .github/workflows/ at the released head can prove them; whole suite passed at $h)" "$T/s/audit.log" \
+  && ok "a release with passed outside checks goes out, and the audit line has the words, the reason and the local pass" || no "outside finish: rc=$rc $out $(tail -2 "$T/s/audit.log")"
+setchecks 0 "$green"
 # Exercise the persisted scope and the first guard on signed resume without
 # a key. A changed PR must never authorize a push under the recorded override.
 setans '.release.tag_sign=true | .owner={principal:"owner@test.invalid", application:"ssh:relci-owner"}'

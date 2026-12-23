@@ -246,6 +246,9 @@ class Workflow(unittest.TestCase):
 
         probe(["identify", repo, "master", branch, head], [pr], ["baseRefName"])
         probe(["checks", "0"], [checks], ["bucket"])
+        probe(["outside"], [checks], ["bucket"])
+        probe(["combined", "0", head, "1"], [dict(data=dict(repository=dict(object=dict(oid=head, statusCheckRollup=dict(
+            state="SUCCESS", contexts=dict(totalCount=1, checkRunCountsByState=[dict(state="SUCCESS", count=1)], statusContextCountsByState=[]))))))], ["count"])
         probe(["github-run", repo, "master", branch, head, "1"],
               [dict(total_count=1, workflow_runs=[run])], ["conclusion"])
         probe(["github-jobs", path, repo, head, "9", "1"],
