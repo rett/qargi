@@ -291,6 +291,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The dry-run test prepares open runs outside the protected worktree root and stops at the named fixture if preparation fails or returns an invalid run directory.
 - The lifecycle integration tests build the pinned runtime plan from each registered run so sandbox checks precede the injected setup failure and prelaunch signals.
 - Each interrupted cleanup case with a replacement run now has its own scratch directory and registry so a preserved symlink and decoy row cannot block later cases.
+- `qargi flow plan check` compares two scopes with the matcher `qargi review check` applies to a member's paths (`lib/scope_match.py`), where a glob is matched against the whole path. It compared them segment by segment and called `lib/*.py` and `lib/sub/a.py` disjoint, though a member with the first scope may change the second path. A plan that passed can now get `scope-overlap-unordered`: order the two nodes with `after` or narrow a glob. The paths `qargi review check` accepts are unchanged.
 
 ### Security
 - `qargi release sign-tag --request` writes only what `bin/qargi-sign-check` reads: the project name of the prepared finish's record is checked as a project name (letters, digits and `._-`, at most 64) before it names the payload file, so an altered record cannot put a file outside the request directory, and the tagger's seconds have the checker's limit of 11 digits. A test holds the host's patterns of the project, a listed name and the tagger identical to the checker's.

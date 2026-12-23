@@ -492,14 +492,7 @@ if scope in ([], ["none"]):
     stop("the task block of the run records no SCOPE (review check then takes the member's own scope[]): there is nothing to widen", 4)
 for r in json.loads(recs or "[]"):
     scope += [p for p in (r.get("added") or []) if isinstance(p, str) and p not in scope]
-def in_scope(path, sc):                                                      # as review_check.py in_scope
-    import fnmatch
-    for s in sc:
-        s = s[2:] if s.startswith("./") else s
-        if any(c in s for c in "*?["):
-            if fnmatch.fnmatchcase(path, s): return True
-        elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"): return True
-    return False
+from scope_match import in_scope                                             # the matcher of review_check.py
 import guard
 try:
     held = [tuple(c) for c in guard.resource_dirs()[0]]

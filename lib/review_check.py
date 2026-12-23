@@ -19,10 +19,11 @@ A series whose manifest does not say status DONE is checked as any other (a BLOC
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
-import fnmatch, hashlib, json, os, re, stat, sys
+import hashlib, json, os, re, stat, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import reports
 from reports import registry_line
+from scope_match import in_scope
 from email.utils import parsedate_to_datetime
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -798,14 +799,6 @@ def task_scope(out):
     m = re.search(r"(?m)^[ \t]*(?:[-*][ \t]+)?SCOPE:[ \t]*(.*)$", text)
     paths = [p for p in re.split(r"[,\s]+", m.group(1)) if p] if m else []
     return None if paths in ([], ["none"]) else paths
-
-def in_scope(path, scope):
-    for s in scope:
-        s = s[2:] if s.startswith("./") else s
-        if any(c in s for c in "*?["):
-            if fnmatch.fnmatchcase(path, s): return True
-        elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"): return True
-    return False
 
 def widened():
     """The records of `qargi review widen` for the run: QARGI_SCOPE_WIDENED, a JSON list the lead's `review check` and `review apply` read from the lead's registry
