@@ -807,6 +807,28 @@ def check_allocation(scratch, parent):
         raise Refuse(str(e)) from e
 
 
+def registry_row(data, run_id, run):
+    """The line of the lifecycle run RUN (whose id, its last name, is RUN_ID) in DATA, the bytes of the lead's registry of local runs, or None when no line
+    names the id. Pure: Store.registry reads DATA under the shared registry lock and asks this, and a reader of one snapshot of the registry
+    (lib/run_state.py, for display) asks it of the bytes it read once. It refuses an oversized line anywhere, a line that does not parse (or is not
+    an object with a run) and holds the id, and a second line with the id or a line with the id under another path."""
+    found = None
+    for line in data.splitlines():
+        need(len(line) <= MAX_RECORD, "oversized registry line")
+        try:
+            row = decode(line)
+        except Refuse:
+            need(run_id.encode() not in line, "ambiguous malformed registry line")
+            continue
+        if type(row) is not dict or not isinstance(row.get("run"), str):
+            need(run_id.encode() not in line, "ambiguous malformed registry line")
+            continue
+        if os.path.basename(row["run"]) == run_id:
+            need(row["run"] == run and found is None, "ambiguous lifecycle run id in registry")
+            found = row
+    return found
+
+
 class Store:
     def __init__(self, run, *, cleanup=False):
         # Recovery selects private authority by the recorded name, even if that
@@ -899,21 +921,7 @@ class Store:
             except FileNotFoundError:
                 need(not require_file, "registry file is missing")
                 return None
-        found = None
-        for line in data.splitlines():
-            need(len(line) <= MAX_RECORD, "oversized registry line")
-            try:
-                row = decode(line)
-            except Refuse:
-                need(self.id.encode() not in line, "ambiguous malformed registry line")
-                continue
-            if type(row) is not dict or not isinstance(row.get("run"), str):
-                need(self.id.encode() not in line, "ambiguous malformed registry line")
-                continue
-            if os.path.basename(row["run"]) == self.id:
-                need(row["run"] == self.run and found is None, "ambiguous lifecycle run id in registry")
-                found = row
-        return found
+        return registry_row(data, self.id, self.run)
 
     def authority(self, active=False, *, cleanup=False):
         try:

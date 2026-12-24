@@ -3653,6 +3653,47 @@ class RegistryAndLocks(_AttemptCase):
             finally:
                 os.close(lock)
 
+    def test_the_registry_row_is_found_by_the_pure_registry_row(self):
+        """Store.registry reads the bytes under its shared lock and asks registry_row of them: the same row and the same refusal for every registry."""
+        own = A.encode(dict(run=str(self.run), lifecycle=1))
+        other = A.encode(dict(run="/other/qargi.Zzz999", lifecycle=1))
+        cases = (
+            (b"", None), (own, "row"), (other, None), (other + own + b"malformed\n\n", "row"),
+            (own + own, "ambiguous lifecycle run id in registry"),
+            (A.encode(dict(run="/elsewhere/" + self.run.name)), "ambiguous lifecycle run id in registry"),
+            (own + b"garbage naming " + self.run.name.encode() + b"\n", "ambiguous malformed registry line"),
+            (A.encode([str(self.run)]), "ambiguous malformed registry line"),
+            (own + A.encode(dict(run=["/x/" + self.run.name])), "ambiguous malformed registry line"),
+            (other + A.encode(dict(slug="x" * A.MAX_RECORD)), "oversized registry line"),
+        )
+        registry = self.state / "local-runs.jsonl"
+        for data, want in cases:
+            with self.subTest(data=data[:80]):
+                self.write(registry, data)
+                outcomes = []
+                for read in (self.store.registry, lambda: A.registry_row(data, self.store.id, self.store.run)):
+                    try:
+                        outcomes.append(("row", read()))
+                    except A.Refuse as e:
+                        outcomes.append(("refuse", str(e)))
+                self.assertEqual(outcomes[0], outcomes[1])
+                if want is None:
+                    self.assertEqual(outcomes[0], ("row", None))
+                elif want == "row":
+                    self.assertEqual(outcomes[0], ("row", A.decode(own)))
+                else:
+                    self.assertEqual(outcomes[0], ("refuse", want))
+        self.write(registry, own)
+        with mock.patch.object(A, "registry_row", wraps=A.registry_row) as row:
+            self.assertEqual(self.store.registry(), A.decode(own))
+        row.assert_called_once_with(own, self.store.id, self.store.run)
+        registry.unlink()
+        with mock.patch.object(A, "registry_row") as row:
+            self.assertIsNone(self.store.registry())
+            with self.assertRaisesRegex(A.Refuse, "registry file is missing"):
+                self.store.registry(require_file=True)
+        row.assert_not_called()
+
     def test_reg_del_reloads_and_preserves_unrelated_lines(self):
         with self.locked():
             self.prepare()
