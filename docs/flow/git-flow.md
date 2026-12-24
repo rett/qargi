@@ -137,7 +137,8 @@ refusal changes nothing.
    it; otherwise `verify` notes that it is not run). The verdict line is the same, `full suite: pass|fail at SHA`, so `feature finish`
    and the release steps work as before; the run record lists each gate with its result (`pass`, `fail`, or `not run` after a failure) and
    `feature status` and `release status` show a `gates:` line. A failed run names the failing gate, and when a gate of the same tier that
-   ran before it took longer, one more line says so: `advice: gate unit (3s) failed after gate e2e (612s) of tier feature, which took
+   ran before it took at least 2 s more and at least twice as long (whole seconds: the margin keeps a gate of milliseconds that reads
+   1 s from giving advice), one more line says so: `advice: gate unit (3s) failed after gate e2e (612s) of tier feature, which took
    longer: declare the gates cheapest first, since a run stops at the first failed gate`. The advice changes nothing: the verdict, the
    record and what `feature finish` accepts are those of any failed run. Absent, nothing changes.
    `verify` runs the gates in order; the CI workflow of the scaffold makes each gate its own job and the jobs run in parallel. A feature-tier

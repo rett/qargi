@@ -1028,8 +1028,9 @@ history_end() {
 # suite_failing_names LOG -> the failing-test lines of a suite log (`FAIL name`, `FAIL: name` and `--- FAIL: name`), each once, in the order they appear: what the failure
 # report below prints and what the history of the run (history_end) stores
 suite_failing_names() { grep -E '^(FAIL( |:)|--- FAIL: )' "$1" | awk '!s[$0]++' || true; }
-# gate_order_advice LOG GATE -> one advice line when the failed gate GATE ran after a gate of its own tier that took longer (the `== gate` lines of
-# run_gates in LOG): the declared order put a slower gate first. Advice only: it changes no result and refuses nothing.
+# gate_order_advice LOG GATE -> one advice line when the failed gate GATE ran after a gate of its own tier that took at least 2 s more and at least
+# twice as long (the `== gate` lines of run_gates in LOG): the declared order put a slower gate first. The seconds are whole seconds of $SECONDS, so a
+# gate of milliseconds may read 1 s; the margin keeps such a reading from giving advice. Advice only: it changes no result and refuses nothing.
 gate_order_advice() {
   local line
   line=$(awk -v g="$2" '
@@ -1039,7 +1040,7 @@ gate_order_advice() {
     # the end of a gate that ran, `== gate NAME: pass|fail (Ns)`
     /^== gate .*: (pass|fail) \([0-9]+s\)$/ { n = substr($0, 9); sub(/: (pass|fail) \([0-9]+s\)$/, "", n); s = $NF; gsub(/[^0-9]/, "", s)
       if (n == g && $0 ~ /: fail \([0-9]+s\)$/) {
-        for (k = 1; k <= m; k++) if (tier[ran[k]] == tier[g] && secs[k] + 0 > s + 0 && (slow == "" || secs[k] + 0 > slows + 0)) { slow = ran[k]; slows = secs[k] }
+        for (k = 1; k <= m; k++) if (tier[ran[k]] == tier[g] && secs[k] + 0 >= s + 2 && secs[k] + 0 >= 2 * s && (slow == "" || secs[k] + 0 > slows + 0)) { slow = ran[k]; slows = secs[k] }
         if (slow != "") printf "advice: gate %s (%ss) failed after gate %s (%ss) of tier %s, which took longer: declare the gates cheapest first, since a run stops at the first failed gate\n", g, s, slow, slows, tier[g]
         exit }
       ran[++m] = n; secs[m] = s }' "$1")

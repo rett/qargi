@@ -79,7 +79,8 @@ out=$($F finish gt 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'no passing run' <<<"$out" && ok "a changed gate makes the earlier run stale" || no "stale finish rc=$rc: $out"
 
 # --- 4. the first failure stops the run; the rest is not run
-setgates "[$(gate lint "$(g lint)" feature),$(gate unit "$(g unit 1)" feature),$(gate slow "$(g slow)" feature)]"
+# the failing unit takes at least 1 s, so it reads 1 s or more; advice would need lint (one echo) to read 3 s, that is to take over 2 s
+setgates "[$(gate lint "$(g lint)" feature),$(gate unit "sleep 1; $(g unit 1)" feature),$(gate slow "$(g slow)" feature)]"
 : > "$LOG"
 out=$($F verify gt 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(tr '\n' ' ' < "$LOG")" = "lint unit " ] && grep -q '^full suite: fail at ' <<<"$out" && ok "a failing gate stops the run with exit 1 and the fail verdict" || no "failing gate rc=$rc log=$(cat "$LOG"): $out"
@@ -87,14 +88,25 @@ grep -qx 'failing gate: unit' <<<"$out" && ok "the failing gate is named" || no 
 ! grep -q '^advice: gate' <<<"$out" && ok "no advice on the order when no gate before the failed one took longer" || no "advice without a slower gate: $out"
 jq -e '.result == "fail" and (.gates | map(.name + ":" + .result) == ["lint:pass","unit:fail","slow:not run"])' "$rec" >/dev/null && ok "the record has pass, fail and not run" || no "record: $(cat "$rec")"
 $F status gt 2>&1 | grep -qx '  gates: lint pass, unit fail, slow not run' && ok "status shows them" || no "status after failure"
-# a failed gate that ran after a slower gate of its tier: one advice line on the order, and nothing else changes
-setgates "[$(gate long "sleep 3; $(g long)" feature),$(gate unit "$(g unit 1)" feature)]"
+# a failed gate that ran after a slower gate of its tier: one advice line on the order, and nothing else changes. long reads 4 s or more and
+# unit (one echo) 0 s or 1 s, so the margin (2 s more and twice as long) holds whatever the rounding
+setgates "[$(gate long "sleep 4; $(g long)" feature),$(gate unit "$(g unit 1)" feature)]"
 : > "$LOG"
 out=$($F verify gt 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '^full suite: fail at ' <<<"$out" && grep -qx 'failing gate: unit' <<<"$out" \
-  && grep -qE '^advice: gate unit \([01]s\) failed after gate long \([3-9]s\) of tier feature, which took longer: declare the gates cheapest first, since a run stops at the first failed gate$' <<<"$out" \
+  && grep -qE '^advice: gate unit \([01]s\) failed after gate long \([4-9]s\) of tier feature, which took longer: declare the gates cheapest first, since a run stops at the first failed gate$' <<<"$out" \
   && jq -e '.result == "fail" and (.gates | map(.name + ":" + .result) == ["long:pass","unit:fail"])' "$rec" >/dev/null \
   && ok "a gate that fails after a slower one: the report advises declaring the gates cheapest first; the verdict and the record are a fail as before" || no "order advice rc=$rc: $out"
+# the margin, on logs of whole seconds and with no timing: advice only when an earlier gate of the tier took at least 2 s more and twice as long
+eval "$(sed -n '/^gate_order_advice() {/,/^}/p' lib/gitflow.sh)"
+adv() { # EARLIER-SECONDS FAILED-SECONDS [EARLIER-TIER] -> the advice line, or nothing
+  printf '== gate a (%s): x\n== gate a: pass (%ss)\n== gate b (feature): y\n== gate b: fail (%ss)\n' "${3:-feature}" "$1" "$2" > "$T/adv.log"
+  gate_order_advice "$T/adv.log" b
+}
+bad=
+for c in 1:0 2:1 3:2 5:3 9:8 0:0 2:0:release; do IFS=: read -r a b t <<<"$c"; [ -z "$(adv "$a" "$b" "$t")" ] || bad="$bad $c"; done
+for c in 2:0 3:1 4:1 4:2 6:3 612:3; do IFS=: read -r a b t <<<"$c"; grep -qx "advice: gate b (${b}s) failed after gate a (${a}s) of tier feature, .*" <<<"$(adv "$a" "$b" "$t")" || bad="$bad +$c"; done
+[ -z "$bad" ] && ok "the advice needs a margin of 2 s more and twice as long, in the same tier: 1 s before 0 s gives none" || no "advice margin:$bad"
 
 # --- 5. a test command that is itself a gate runs once, as a gate; gates that are all release-tier leave a feature verify nothing to run
 jq --arg c "$(g unit)" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"

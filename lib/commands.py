@@ -161,7 +161,7 @@ GATES_NOTE = ("Declared gates: the project answer gates is an ordered list of {n
               "A feature gate may name a release gate in covered_by when that gate's command runs the same check: release verify then lists the gate as covered by it and does not run it "
               "(its result is 'covered by NAME' when NAME passed, 'not run' when NAME failed or was not reached); feature verify still runs it. The name must be a release gate. "
               "Declare the gates cheapest first: a run stops at the first failed gate, so a cheap gate that fails first spares the cost of the slower ones after it. "
-              "When a failed gate ran after a gate of its tier that took longer, the failure report says so in one line (advice: gate NAME (Ns) failed after gate SLOWER (Ms) of tier TIER, "
+              "When a failed gate ran after a gate of its tier that took at least 2 s more and at least twice as long (the seconds are whole seconds), the failure report says so in one line (advice: gate NAME (Ns) failed after gate SLOWER (Ms) of tier TIER, "
               "which took longer: declare the gates cheapest first, since a run stops at the first failed gate); it changes no verdict and refuses nothing. "
               "The order is part of the identity of the gates (the command a record keeps), so a new order makes the earlier runs stale: a verify of the old order no longer counts, and the suite runs again.")
 OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, when another suite may be running: a whole-suite run of the project in progress, a local run "
