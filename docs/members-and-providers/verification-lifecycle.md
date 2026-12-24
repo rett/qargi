@@ -155,7 +155,7 @@ Usage and the version line come from the member's own stream, so qargi bounds th
 
 ## Outcome receipts
 
-Clean keeps the facts about a run's outcome that later measurement needs. After every cleanup check has passed and before the cleanup intent is recorded, clean of a lifecycle run writes one outcome receipt, `<state>/attempts/.receipts/ID.PREPARED.json` (mode 600 in a mode 700 directory). `ID` is the run id (`qargi.XXXXXX`). `PREPARED` is the identity that prepare gave this use of the run id: 32 hexadecimal digits, `prepared.identity` in the run's private state. No clean removes the receipt: it outlives the run, its saved copies and its attempt state. No command reads receipts yet and nothing removes them; each is at most 16384 bytes.
+Clean keeps the facts about a run's outcome that later measurement needs. After every cleanup check has passed and before the cleanup intent is recorded, clean of a lifecycle run writes one outcome receipt, `<state>/attempts/.receipts/ID.PREPARED.json` (mode 600 in a mode 700 directory). `ID` is the run id (`qargi.XXXXXX`). `PREPARED` is the identity that prepare gave this use of the run id: 32 hexadecimal digits, `prepared.identity` in the run's private state. No clean removes the receipt: it outlives the run, its saved copies and its attempt state. No command reads receipts yet and nothing removes them; each is at most 81920 bytes.
 
 To find the receipts of one run, list `<state>/attempts/.receipts/ID.*.json` with its run id, for example `qargi.Ab12Cd.*.json` for the run `qargi.Ab12Cd`. There is normally one. A run id that prepare hands out again, after the registry has stopped naming its earlier use, gets one receipt per use; the prepared identity in the name keeps them apart, and the later use never touches the receipt of the earlier one. The key `run` inside each of them holds the same run id.
 
@@ -163,14 +163,21 @@ The receipt is one JSON object with exactly these keys. A fact that is not recor
 
 | Key | Value | Source |
 |---|---|---|
-| `version` | `1` | |
+| `version` | `2` | |
 | `run` | the run id (`qargi.XXXXXX`), never its path | |
 | `slug`, `role`, `class` | the run's slug, role and class | the lead's registry row |
+| `project` | the project of the run (`[a-z][a-z0-9]{0,23}`) | the lead's registry row |
+| `profile` | the profile the run was prepared with (`[a-z][a-z0-9-]{0,63}`) | the lead's registry row |
+| `runtime` | the runtime the run was prepared for (`[a-z][a-z0-9-]{0,40}`) | the lead's registry row |
+| `mode` | `in-session` when the row names an in-session runtime, `command` when it names a runtime and no in-session one | the lead's registry row |
+| `asked_model` | the model asked at prepare, an alias for an in-session run (`[A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}`) | the lead's registry row (`model`) |
+| `prepared` | the time of prepare (`YYYY-MM-DDTHH:MM:SSZ`), so a run without a dispatch still has its wall time up to its verification | the lead's registry row (`started`) |
+| `repo_profile` | `{file, sha256, why}`: the file name of the repository profile the run got (`NAME.md`, at most 64 characters before `.md`, or `null` for none), the sha256 of its bytes, and a reason word for none (`[a-z][a-z0-9-]{0,39}`); a key the row does not have is `null`, and a value of another form is `null` as a whole. No release records it in the row yet, so it is `null` for now | the lead's registry row (`repo_profile`) |
 | `base` | `{branch, commit}`: the feature or base branch name and the base commit | the prepared record |
 | `final_commit` | the tip that `qargi review apply` built | the private apply record (`built` or `done`), else `null` |
 | `requested` | `{model, effort}`: the model id and effort that prepare resolved | the private prepared request; a `--model` or `--effort` given to `local run` is not in private state and is not shown |
-| `observed` | `{model, effort}` | reserved: both are `null` today, because the runtime's observed identity is not recorded in private state. The key and its shape belong to version 1, so a later release can fill it without a new version; read `null` as not recorded |
-| `attempts` | one `{n, outcome, started, ended}` per attempt; the last three are `null` for an attempt with no dispatch | the private attempt record |
+| `observed` | `{model, effort}`: `model` is the model the usage lines of the current attempt name, as the runtime reported it; `effort` is `null`, because no runtime reports one | the `usage` fact of the current attempt |
+| `attempts` | one `{n, outcome, started, ended, seconds, launched, usage}` per attempt: the outcome and the times of its dispatch, and its attempt facts (see Attempt facts above). A key is `null` for an attempt with no dispatch and for a fact its dispatch does not hold, such as an attempt that began before qargi recorded the facts | the private attempt record |
 | `attempt_count` | the number of attempts made | the private attempt record |
 | `verification` | `{state, at}`: `verified` or `unverified`, and the time of the verification in force | the current attempt |
 | `apply` | `done` or `built` (applied with `qargi review apply`), `closed` (taken by hand, `qargi local close`), `none` | the private apply record, then the registry |
@@ -179,9 +186,9 @@ The receipt is one JSON object with exactly these keys. A fact that is not recor
 | `deviations` | the number of entries of the manifest's `deviations` | the same manifest |
 | `disposition` | `cleaned` (an ordinary clean) or `discarded` (`clean --discard`) | |
 
-A reader decides by `disposition` what a receipt holds, not by its keys or by `version` alone. `cleaned` and `discarded` carry every key of the table. Any other value carries only what its writer could record: today that is `discarded, no receipt`, described below, which has `version` and `run` beside it and nothing else.
+A receipt version names an exact set of keys. A key that is present and `null` means that the fact was not recorded, and a later release may fill it under the same version; adding a key raises the version. So every key that planned work will fill is in version 2 now, `null` until then. A reader reads the version it knows and counts the others; within it, it decides by `disposition` what a receipt holds. `cleaned` and `discarded` carry every key of the table. Any other value carries only what its writer could record: today that is `discarded, no receipt`, described below, which has `version` and `run` beside it and nothing else. Receipts of version 1, written before this version, have neither the project nor the attempt facts. They are not read, and a final one stays on disk as it was written.
 
-The list `attempts` is truncated, not refused: it holds the most recent 64 attempts, and `attempt_count` still counts all of them. A receipt that would exceed the byte limit all the same is refused. The manifest values are the member's claims, read only from the saved copy that verification accepted: an unverified run, a run whose saved copy is not the current verified one, and an unreadable or oversized manifest give `null`. The run directory is never read. The receipt holds no path, credential, token, environment value, task text or report text: registry values are copied only when they have the form of a slug, a role or a class, and the manifest contributes two enumerated values and two counts.
+The list `attempts` is truncated, not refused: it holds the most recent 48 attempts, and `attempt_count` still counts all of them. With every value at its bound, the receipt is about 73 KB, so the byte limit is never reached by an ordinary clean; a receipt that would exceed it all the same is refused. The manifest values are the member's claims, read only from the saved copy that verification accepted: an unverified run, a run whose saved copy is not the current verified one, and an unreadable or oversized manifest give `null`. The run directory is never read. The receipt holds no path, credential, token, environment value, task text or report text: registry values are copied only when they have the form given in the table, and the manifest contributes two enumerated values and two counts. Nothing about a person is copied: the row's lead, actor and feature are left out. The attempt facts are copied as the attempt record holds them; the text in them that a member's stream gave (the reported model and the client's version line) is printable ASCII of at most 80 characters.
 
 A receipt is provisional until clean records its cleanup intent, and final from then on. It is written whole under a temporary name, synced, and then given its final name with a hard link, which cannot replace an existing file. Its content depends only on recorded state, with no clock reading, so a repeated clean finds the same bytes and writes nothing.
 

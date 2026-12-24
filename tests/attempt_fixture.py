@@ -6,7 +6,8 @@ to the owning process, rather than bypassing lifecycle checks for tests.
 
 The outcome receipt fixtures below describe a run with every recorded fact,
 and plant the material a receipt must never copy: a token-like environment
-variable, a credential path, task text and report text.
+variable, a credential path, task text, report text and the names of the
+people a registry row may hold (PERSON).
 """
 import contextlib
 import ctypes
@@ -21,8 +22,10 @@ import sys
 import tempfile
 import time
 
-RECEIPT_KEYS = frozenset("version run slug role class base final_commit requested observed attempts attempt_count "
-                         "verification apply done skips deviations disposition".split())
+RECEIPT_KEYS = frozenset("version run slug role class project profile runtime mode asked_model prepared repo_profile base final_commit "
+                         "requested observed attempts attempt_count verification apply done skips deviations disposition".split())
+RECEIPT_ATTEMPT_KEYS = frozenset("n outcome started ended seconds launched usage".split())
+PERSON = {"lead": "lead-person@example.invalid", "actor": "actor-person", "feature": "person-feature"}
 SECRET_ENV = {"EXAMPLE_SERVICE_" + "TOKEN": "tok-fixture-" + "9f3c1d7a5b2e4680"}
 SECRET_NAME = re.compile(r"token|secret|passw|cred|key|auth|cookie|env", re.I)
 TASK_TEXT = "TASK TEXT: rotate the example deployment"

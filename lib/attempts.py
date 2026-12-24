@@ -103,23 +103,37 @@ cleanup intent, writes <state>/attempts/.receipts/ID.PREPARED.json (mode 600
 in a mode 700 directory), which no clean removes. PREPARED is prepared.identity
 (32 hex digits), so a run id that prepare hands out again never meets the
 receipt of its earlier use; the receipts of one run id are ID.*.json. It is
-one canonical JSON object of at most MAX_RECEIPT (16384) bytes with exactly
+one canonical JSON object of at most MAX_RECEIPT (81920) bytes with exactly
 these keys; a fact that is not recorded, or not of its expected form, is null,
 never guessed:
-  version       1
+  version       2
   run           the run id (never its path)
   slug, role, class  from the lead registry row (slug, ability, class)
+  project       the row's project, [a-z][a-z0-9]{0,23}
+  profile       the row's profile, [a-z][a-z0-9-]{0,63}
+  runtime       the row's runtime (the one prepared), [a-z][a-z0-9-]{0,40}
+  mode          in-session (the row has an in_session_runtime of that form),
+                command (a runtime and no in_session_runtime)
+  asked_model   the row's model (the alias or id asked at prepare, for an
+                in-session run too), [A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}
+  prepared      the row's started, the prepare time (a UTC timestamp)
+  repo_profile  {file, sha256, why} from the row's repo_profile, each null
+                when the row has no such key: file the profile's file name
+                ([A-Za-z0-9][A-Za-z0-9._-]{0,63}.md) or null, sha256 64 hex
+                digits, why a reason word ([a-z][a-z0-9-]{0,39}); a row
+                value with another key or form gives null as a whole
   base          {branch, commit}: the prepared base name and base commit
   final_commit  tip of a built or done private apply record, else null
   requested     {model, effort}: model_id and effort of prepared.request; a
                 per-dispatch override is not in private state and not shown
-  observed      {model, effort}: RESERVED, both null today (no caller passes
-                the runtime's observed identity to this module yet). The key
-                and its shape belong to version 1: filling it later needs no
-                version bump, and a reader takes null as "not recorded"
-  attempts     [{n, outcome, started, ended}] from each dispatch (null
-                without one); TRUNCATED to the most recent
-                MAX_RECEIPT_ATTEMPTS (64), oldest dropped, never refused
+  observed      {model, effort}: model is the model the usage lines of the
+                current attempt name (its usage fact); effort is null, as no
+                runtime reports one
+  attempts     [{n, outcome, started, ended, seconds, launched, usage}] from
+                each dispatch (null without one, and a fact that the dispatch
+                does not hold): the attempt facts as check_launched and
+                check_usage admit them; TRUNCATED to the most recent
+                MAX_RECEIPT_ATTEMPTS (48), oldest dropped, never refused
   attempt_count the number of attempts made, including dropped ones
   verification  {state: verified|unverified, at}: the current attempt
   apply         done|built (private apply record), closed (registry), none
@@ -128,12 +142,21 @@ never guessed:
                 claims of out/manifest.json in the current verified saved
                 generation only; RUN is never read
   disposition   cleaned (ordinary clean) | discarded (explicit discard)
-Readers branch on disposition, never on the key set or on version alone:
+The row's lead, actor and feature are not copied: nothing about a person is.
+A receipt version names an exact set of keys. A key that is present and null
+means "not recorded"; a later release may fill such a key under the same
+version, but adding a key raises the version, so every key a planned part
+fills is present now and null until then. A reader reads the version it
+knows and counts the others; within it, it branches on disposition:
 "cleaned" and "discarded" carry every key above; any other value (today
 "discarded, no receipt", written in the receipt's place with version and run
-only) carries just what its writer could record.
+only) carries just what its writer could record. A receipt of version 1 is
+not read: a final one stays as it was written, and a provisional one under
+the run's own name is replaced whole, as any provisional receipt whose bytes
+differ from the recorded facts.
 No path, credential, environment value, task text or report text is copied.
-A document over the byte limit refuses; the attempt cap keeps it under it.
+A document over the byte limit refuses; the attempt cap keeps it under it
+(the worst case, every bound at its maximum, is under it: test_attempts.py).
 It is written whole: a temporary name, fsync, then a hard link under the
 final name, which never replaces, and removal of the temporary name. Its
 bytes are a function of recorded state alone (no clock), so a repeated
@@ -190,13 +213,13 @@ MAX_ATTEMPTS = 256
 MAX_SAVED = 32
 MAX_VERIFICATIONS = 32
 MAX_EPOCH = 253402300799
-MAX_RECEIPT = 16 * 1024
+MAX_RECEIPT = 80 * 1024    # the worst case of version 2 (48 attempts, every bound at its maximum, escapes included) is about 73 KB
 KEPT_LABEL = re.compile(r"live|staged|saved|a[0-9]{1,3}\.saved\.[0-9]{1,3}")
 KEPT_DIGEST = re.compile(r"[0-9a-f]{64}")
-MAX_RECEIPT_ATTEMPTS = 64
+MAX_RECEIPT_ATTEMPTS = 48
 MAX_MANIFEST = 1024 * 1024
 TMP_TOKEN = ".qargi-generation"    # the file prepare leaves in the run's TMP: the generation of that directory (work.json records its value)
-RECEIPT_VERSION = 1
+RECEIPT_VERSION = 2
 NO_RECEIPT = "discarded, no receipt"
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 
@@ -2634,12 +2657,60 @@ def ready(store, *, closed=False):
     return True
 
 
+RECEIPT_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}")
+RECEIPT_PROFILE = re.compile(r"[a-z][a-z0-9-]{0,63}")
+RECEIPT_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}")
+PROFILE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md")
+PROFILE_WHY = re.compile(r"[a-z][a-z0-9-]{0,39}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _admitted(check, value):
+    """A copy of value when check (check_launched, check_usage) admits it, else None. Total for any decoded JSON value."""
+    try:
+        check(value)
+    except Refuse:
+        return None
+    return json.loads(json.dumps(value))
+
+
+def receipt_time(value):
+    """A UTC timestamp of the form stamp() admits, else None. Total."""
+    try:
+        stamp(value)
+    except Refuse:
+        return None
+    return value
+
+
+def receipt_repo_profile(value):
+    """{file, sha256, why} of a registry row's repo_profile: each key that the row does not have is null, and a value with another key or
+    with one out of its form gives None. Total."""
+    if type(value) is not dict or "file" not in value or not set(value) <= {"file", "sha256", "why"}:
+        return None
+    out = {}
+    for key, pattern in (("file", PROFILE_FILE), ("sha256", SHA256), ("why", PROFILE_WHY)):
+        item = value.get(key)
+        if item is not None and _form(item, pattern) is None:
+            return None
+        out[key] = item
+    return out
+
+
+def receipt_mode(row):
+    """in-session when the row names an in-session runtime of the form, command when it names a runtime and no in-session one, else None."""
+    if "in_session_runtime" in row:
+        return "in-session" if _form(row["in_session_runtime"], FACT_RUNTIME) else None
+    return "command" if _form(row.get("runtime"), FACT_RUNTIME) else None
+
+
 def outcome(run_id, record, row, applied, claims, disposition):
     """The outcome receipt's facts from validated lead-owned records.
 
     record is a validated lifecycle record, row the registry row, applied the
     private apply record or None, claims the result of Store._claims. Registry
     values are copied only in their expected form; anything else is null.
+    The row's lead, actor and feature are never copied.
     """
     def text(value, pattern):
         return value if isinstance(value, str) and re.fullmatch(pattern, value, flags=re.ASCII) else None
@@ -2650,18 +2721,29 @@ def outcome(run_id, record, row, applied, claims, disposition):
     attempts = []
     for a in record["attempts"][-MAX_RECEIPT_ATTEMPTS:]:
         d = a["dispatch"] or {}
-        attempts.append(dict(n=a["n"], outcome=d.get("outcome"), started=d.get("started"), ended=d.get("ended")))
+        attempts.append(dict(n=a["n"], outcome=d.get("outcome"), started=d.get("started"), ended=d.get("ended"),
+                             seconds=d["seconds"] if integer(d.get("seconds"), 0, MAX_SECONDS) else None,
+                             launched=_admitted(check_launched, d["launched"]) if "launched" in d else None,
+                             usage=_admitted(check_usage, d["usage"]) if "usage" in d else None))
+    usage = attempts[-1]["usage"] if attempts else None
     return {
         "version": RECEIPT_VERSION,
         "run": run_id,
         "slug": text(row.get("slug"), r"[a-z0-9][a-z0-9-]{0,40}"),
         "role": text(row.get("ability"), r"[a-z][a-z0-9-]{0,63}"),
         "class": row.get("class") if row.get("class") in ("write", "read-only") else None,
+        "project": _form(row.get("project"), RECEIPT_PROJECT),
+        "profile": _form(row.get("profile"), RECEIPT_PROFILE),
+        "runtime": _form(row.get("runtime"), FACT_RUNTIME),
+        "mode": receipt_mode(row),
+        "asked_model": _form(row.get("model"), RECEIPT_MODEL),
+        "prepared": receipt_time(row.get("started")),
+        "repo_profile": receipt_repo_profile(row.get("repo_profile")),
         "base": dict(branch=prepared["base"], commit=prepared["base_sha"]),
         "final_commit": applied["tip"] if status else None,
         "requested": dict(model=request["model_id"] if request else None,
                           effort=request["effort"] if request else None),
-        "observed": dict(model=None, effort=None),
+        "observed": dict(model=usage.get("model") if usage else None, effort=None),
         "attempts": attempts,
         "attempt_count": len(record["attempts"]),
         "verification": dict(state="verified" if verified else "unverified",

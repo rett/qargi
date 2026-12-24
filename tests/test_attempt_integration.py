@@ -942,7 +942,7 @@ class ApplyAndSignals(Integration):
         self.assertEqual((st.st_mode & 0o7777, st.st_nlink), (0o600, 1))
         doc = json.loads(receipt.read_text())
         self.assertEqual({k: doc[k] for k in ("version", "run", "slug", "role", "class", "base", "apply", "disposition")},
-                         {"version": 1, "run": self.run.name, "slug": "example", "role": "review", "class": "read-only",
+                         {"version": 2, "run": self.run.name, "slug": "example", "role": "review", "class": "read-only",
                           "base": {"branch": "develop", "commit": self.sha}, "apply": "none", "disposition": "cleaned"})
         self.assertEqual((doc["verification"]["state"], doc["attempt_count"]), ("verified", 1))
         self.assertFalse(self.run.exists() or self.saved.exists() or Path(self.store.path).exists())
