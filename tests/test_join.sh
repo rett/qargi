@@ -147,6 +147,17 @@ run $F verify jn
 run $F status jn
 saw "^  member: feature/fa at $(tip feature/fa | cut -c1-7), merged at ${ha:0:7}: it moved since, and the join does not hold its head$" && ok "status names the member that moved" || no "status moved: $(out)"
 git -C "$R" update-ref refs/heads/feature/fa "$ha"
+# a graft file is refused before any ancestry of the join is read: a graft that gives the merge of feature/fa an older second parent would make the member look moved
+git -C "$R" config advice.graftFileDeprecated false
+gf=$(git -C "$R" rev-parse --git-path info/grafts); case $gf in /*) ;; *) gf=$R/$gf;; esac
+ma=$(git -C "$R" log --first-parent --merges --format='%H %s' develop..feature/jn | awk '$0 ~ /feature\/fa. into feature\/jn$/ {print $1; exit}')
+[ -n "$ma" ] && printf '%s %s %s\n' "$ma" "$(git -C "$R" rev-parse "$ma^1")" "$(git -C "$R" rev-parse "$ha^")" > "$gf"
+run $F finish jn
+{ [ -n "$ma" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"finish-graft-file","exit":1,"verb":"feature finish"' && ! saw 'join-member-moved' && ! saw '^plan token:'; } \
+  && ok "finish refuses a graft file before the join gate reads the members through it (finish-graft-file, not join-member-moved)" || no "graft before join: rc=$rc ma=$ma $(out)"
+run $F verify jn
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=finish-graft-file[,"]'; } && ok "and verify names the graft file first, as finish does" || no "graft before join at verify: rc=$rc $(out)"
+rm -f "$gf"
 run $F finish jn
 t=$(tokof)
 { [ "$rc" = 0 ] && [ -n "$t" ] && saw '^join of 2 feature\(s\): the one approval covers each member at the head named here$' \

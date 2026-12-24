@@ -638,14 +638,18 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   `feature merge` writes (`Merge branch 'feature/login' into feature/pair`), its second parent the member's head as merged. No record
   is kept beside the repository, so a join reads the same on every machine. A feature that merged only task branches has no member,
   and every verb behaves for it as before.
-- `feature merge` asks the marshal for the member as for the join: the caller must lead both. A third feature, or a join whose own
+- `feature merge` asks the marshal for the member as for the join: no other lead may hold either (a member nobody leads passes,
+  and its lease is released when the join lands it). A member's conflict resolved by hand and committed with another subject
+  (`--resolved`) is rewritten to the subject `feature merge` writes, its tree, parents, author, committer and message kept, so that
+  the join names the member; a signature on that commit is lost, as the rewritten commit is a new one. A third feature, or a join whose own
   members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A member that is a join itself, and
   the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
   are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
   branches is not a join, and its merges are not checked so.
 - `feature status` lists each member with its head (inside the join, moved since it was merged, or without a branch), and
   `feature list` ends the join's line with `[join of feature/audit, feature/login]` and reports no overlap of a join with its member.
-- `feature finish` asks the marshal for each member, refuses more than two features (`join-too-many`), a member that is a join
+- `feature finish` asks the marshal for each member, after the graft file (`finish-graft-file`) so that no ancestry is read through
+  a graft, refuses more than two features (`join-too-many`), a member that is a join
   itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
   (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
   (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,

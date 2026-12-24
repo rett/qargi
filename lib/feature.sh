@@ -16,7 +16,8 @@
 #                                                  local only, takes --plan T --approved W. A detached branch never meets develop, master,
 #                                                  release, hotfix or feature branches: every merge between them is refused.
 #                                                  BRANCH may be another feature (feature/A): NAME is then a join of two at most, which one run, one finish
-#                                                  and one approval cover (join_*: the caller leads each member; join-too-many, join-member-moved).
+#                                                  and one approval cover (join_*: no other lead holds a member, the marshal check, as for the feature itself;
+#                                                  join-too-many, join-member-moved).
 #                                                  start, merge and sync push the feature branch when the answer branches.push_features says so (push_feature),
 #                                                  after the secret scan of what the push sends passes (push-secret-scan: from origin's tip of the branch, else of
 #                                                  develop, to the head; a refusal comes after the verb's own work, and nothing is pushed).
@@ -218,8 +219,8 @@ open_run_gate() {
   DRY_INDEP=''
 }
 # finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
-# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), for a join the
-# checks of its members (join_ready_lines), the graft file (finish-graft-file), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
+# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
+# (finish-graft-file), for a join the checks of its members (join_ready_lines), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
 # listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), develop inside the head, read with replace objects off
 # (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as
 # finish asks it again), the history of a detached branch (detached-history) and a replace ref of the head (finish-head-replaced, which finish reads once the merge is
@@ -261,10 +262,10 @@ finishable_gate() {
     if [ -n "$bad" ]; then lines=$'\n'"  feature-runs-open: the open runs of the feature could not be listed ($bad), and finish refuses until they can be; clear it: repair the registry of local runs that qargi local list reads"
     else lines=$'\n'"  feature-runs-open: $n run(s) of the feature are open; clear it: take in or drop each run as its line says:$lines"; fi
   fi
-  [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal
   gf=$(g rev-parse --git-path info/grafts 2>/dev/null) && [ -n "$gf" ] || fail "where the graft file of $REPO is could not be read (git rev-parse --git-path info/grafts): nothing was run or recorded"
   case $gf in /*) ;; *) gf=$REPO/$gf;; esac
   if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
+  [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal, after the graft file as there
   if [ -z "$cut" ]; then
     # the drafts: draft_gate's reading, where finish stops at a fork point or a diff it cannot read, a check that fails here
     if branch_exists develop; then
@@ -491,8 +492,9 @@ join_other() {
   REFUSE_MORE="$BR holds ${w#*$'\t'}; nothing was changed"
   refuse join-other-feature verb="$1" branch="$BR" feature="${w%%$'\t'*}"
 }
-# join_finish_gate HEAD -> for a join (join_scan of HEAD), before the plan of finish: the caller leads each member (the marshal, as for the join itself; in a dry run
-# the question that writes nothing), the join holds two features at most (join-too-many), no run of a member is open (feature-runs-open, as for the join's own
+# join_finish_gate HEAD -> for a join (join_scan of HEAD), before the plan of finish and after the graft gate (no ancestry is read through a graft): no other lead
+# holds a member (the marshal check, as for the join itself: a member nobody leads passes, and its lease is released when it lands; in a dry run the question that
+# writes nothing), the join holds two features at most (join-too-many), no run of a member is open (feature-runs-open, as for the join's own
 # runs), and the head of each member is inside the join (join-member-moved): the run of the join did not see a member's later commits. Nothing for a plain feature.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 join_finish_gate() {
@@ -1080,7 +1082,8 @@ case $verb in
     jm=''
     case $EXTRA in
       feature/*)
-        # a feature merged into this one makes it a join, which one run, one finish and one approval cover: the caller must lead the member too, and a join holds two features at most
+        # a feature merged into this one makes it a join, which one run, one finish and one approval cover: no other lead may hold the member (the marshal check, as for the
+        # join itself; a member nobody leads passes), and a join holds two features at most
         jm=${EXTRA#feature/}
         marshal_gate "$jm"
         join_scan "$h"
@@ -1223,8 +1226,8 @@ case $verb in
     fi
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     open_run_gate "$NAME_ARG"
-    join_finish_gate "$h"   # a join: the caller leads each member, it holds two features at most, each member's runs are closed and its head is inside the join
-    graft_gate   # before the first ancestry check: a graft file changes the parents git reads, replace objects off or on
+    graft_gate   # before the first ancestry check, the join's included: a graft file changes the parents git reads, replace objects off or on
+    join_finish_gate "$h"   # a join: no other lead holds a member, it holds two features at most, each member's runs are closed and its head is inside the join
     # behind develop, with files both sides changed since they parted: a sync is due, and the files are named. A feature behind develop
     # with no such file is not refused here: the check on develop below says the same without the list.
     if branch_exists develop && ! g merge-base --is-ancestor develop "$BR"; then
