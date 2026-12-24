@@ -29,7 +29,8 @@ FREC=$T/s/releases/app-feature_f.json; DREC=$T/s/releases/app-develop.json; HF=$
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
 saw() { out | grep -qE -- "$1"; }
-hcount() { if [ -f "$HF" ]; then wc -l < "$HF"; else echo 0; fi; }
+# hcount: the entries of the whole-suite runs (of the verify verbs) in the history; a run by hand (qargi suite run) leaves a line of kind hand, which is none
+hcount() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 $F start f >/dev/null 2>&1
 
 # --- 1. unset: what the tree before the setting printed, recorded and kept in the history, byte for byte (normalised: the scratch directory, a sha, the times)
@@ -112,7 +113,7 @@ echo 0.20 > "$T/load"; wait "$pv"; rc=$?; took=$((SECONDS - t0))
 { [ "$rc" = 0 ] && [ -e "$T/ran" ] && [ "$took" -lt 30 ] && [ "$(grep -c '^qargi: suite host: ' "$T/e")" = 1 ] && grep -q '^full suite: pass at ' "$T/o" && [ "$(hcount)" = $((hn + 1)) ] \
     && [ "$(jq -r .result "$GREC")" = pass ]; } \
   && ok "once the load is at the bound the run goes on and passes, printing the line once" || no "fall: rc=$rc took=$took ran=$(ls "$T/ran" 2>&1) $(out)"
-[ "$(jq -rs '[.[] | select(.name == "g")] | map(.attempt) | join(",")' "$HF")" = 1 ] && ok "the refused runs counted no attempt" || no "attempts: $(cat "$HF")"
+[ "$(jq -rs '[.[] | select(.entry_kind == "suite" and .name == "g")] | map(.attempt) | join(",")' "$HF")" = 1 ] && ok "the refused runs counted no attempt" || no "attempts: $(cat "$HF")"
 
 # the free space: refused at once, the load not waited for; the scratch filesystem is the one TMPDIR names
 mkdir -p "$T/scratch"; echo 0.10 > "$T/load"; $Q --load 0.5 --wait 60 --free-mib 100 >/dev/null; hn=$(hcount); rm -f "$T/ran"; t0=$SECONDS

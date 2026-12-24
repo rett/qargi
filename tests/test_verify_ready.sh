@@ -43,7 +43,8 @@ feat() { $F start "$1" >/dev/null 2>&1; task "$2"; $F merge "$1" "agent/$2" >/de
 snap() { (cd "$T/s" && find . -path ./marshal -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum; find . -path ./marshal -prune -o -print | sort); }
 HF=$T/s/history/app.jsonl
 rec() { printf '%s' "$T/s/releases/app-feature_$1.json"; }
-nhist() { if [ -f "$HF" ]; then wc -l < "$HF"; else echo 0; fi; }
+# nhist: the entries of the whole-suite runs in the history (a run by hand, qargi suite run, leaves a line of kind hand, which is none)
+nhist() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 
 # --- 1. a feature that develop has moved past: refused before anything is made; --checkpoint runs it
 feat ra a1
