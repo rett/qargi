@@ -4139,29 +4139,63 @@ def kept_line(line):
     return attempts.stream_text(line)
 
 
-def client_qualification(name, surface="local", root=None, library=None):
-    """{runtime, origin, pin, line, version, path, matches, state, why} of a runtime's client against its pin, or None when the definition has no
-    pin (client_pin). state: same | differs | form-unknown (the line is not NAME VERSION, or not one qargi keeps) | not-found (no program of
-    the command on PATH, found as local run finds it: codex_version.launch) | no-answer (it did not print a version: why) | not-asked. Only a
-    shipped runtime is asked, once, with its version_argv and a bound of CLIENT_PROBE_SECS; a library runtime's command runs only at dispatch,
-    so it is never run here (not-asked). ProviderError when the runtime has no definition."""
+def client_launch(name, exe, project=None):
+    """(record, state, why) of the program a client_qualification asks: record {program, prefix} or None, and then state not-found or
+    unresolved with why. Without a project, the first program PATH names, or the native program it launches (codex_version.launch); no pin is
+    read. With one, the program its runs start, resolved as local run's find_command resolves it: a word by the ladder of
+    lib/runtime_exec.py with the project's answer models.runtime_exec.local.NAME (the pinned program and its script; PATH is not searched),
+    a path inside the definition's directory as that file. A pin that cannot be read (Refused) or whose files are not the approved ones (drift) is unresolved, never a PATH fallback."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import codex_version
+    import runtime_exec as RX
+    if not isinstance(exe, str) or not exe:
+        return None, "unresolved", "dispatch.argv[0] is not a command"
+    if project is None:
+        rec = codex_version.launch(exe)
+        return (rec, None, None) if rec else (None, "not-found", "%s is not on PATH" % exe)
+    if "/" in exe:
+        base = os.path.realpath(os.path.join(PROVIDERS, name))
+        path = os.path.realpath(os.path.join(base, exe))
+        if not path.startswith(base + os.sep) or not os.path.isfile(path) or not os.access(path, os.X_OK):
+            return None, "unresolved", "dispatch.argv[0] '%s' is not an executable inside lib/providers/%s/" % (exe, name)
+        return {"program": path, "prefix": []}, None, None
+    try:
+        rec = RX.resolve(exe, runtime_exec_record(project, name), runtime=name)
+    except Refused as e:
+        return None, "unresolved", str(e)
+    except RX.RuntimeExecError as e:
+        if e.code == RX.UNRESOLVED and not e.fields.get("passed"):
+            return None, "not-found", "%s is not on PATH" % exe
+        return None, "unresolved", "%s; a run of project %s refuses to start it" % (e.message(), project)
+    except OSError as e:
+        return None, "unresolved", "%s cannot be read on PATH (%s)" % (exe, e.strerror or e.__class__.__name__)
+    return rec, None, None
+
+
+def client_qualification(name, surface="local", root=None, library=None, project=None):
+    """{runtime, origin, pin, line, version, path, prefix, matches, state, why} of a runtime's client against its pin, or None when the
+    definition has no pin (client_pin). state: same | differs | form-unknown (the line is not NAME VERSION, or not one qargi keeps) |
+    not-found (no program of the command on PATH) | unresolved (with a project: the program its runs would start cannot be resolved: why) |
+    no-answer (it did not print a version: why) | not-asked. The program asked is client_launch's: with a project the one its runs start,
+    the owner's pin included. Only a shipped runtime is asked, once, with its version_argv and a bound of CLIENT_PROBE_SECS; a library
+    runtime's command runs only at dispatch, so it is never run here (not-asked). ProviderError when the runtime has no definition."""
     e = _entry(name, root, library)
     doc = definition(name, surface, root, library)
     pin = client_pin(doc)
     if pin is None:
         return None
-    q = {"runtime": name, "origin": e["origin"], "pin": pin, "line": None, "version": None, "path": None, "matches": None, "state": "not-asked", "why": None}
+    q = {"runtime": name, "origin": e["origin"], "pin": pin, "line": None, "version": None, "path": None, "prefix": [], "matches": None,
+         "state": "not-asked", "why": None}
     if e["origin"] != "shipped":
         return q
-    if HERE not in sys.path:
-        sys.path.insert(0, HERE)
     import subprocess
     import codex_version
     disp = doc["dispatch"]
-    rec = codex_version.launch(disp["argv"][0])
+    rec, state, why = client_launch(name, disp["argv"][0], project)
     if rec is None:
-        return dict(q, state="not-found", why="%s is not on PATH" % disp["argv"][0])
-    q["path"] = rec["program"]
+        return dict(q, state=state, why=why)
+    q["path"], q["prefix"] = rec["program"], list(rec["prefix"])
     try:
         code, line = codex_version.query(rec["program"], [*rec["prefix"], *disp["version_argv"]], timeout=CLIENT_PROBE_SECS)
     except subprocess.TimeoutExpired:
@@ -4178,20 +4212,22 @@ def client_qualification(name, surface="local", root=None, library=None):
 
 
 def client_row(q):
-    """(status, detail, fix) of a client_qualification for doctor's client-version row and provider show: ok, warn (differs) or unknown."""
+    """(status, detail, fix) of a client_qualification for doctor's client-version row and provider show: ok, warn (differs) or unknown.
+    The program asked is named with the words before the version arguments (a pinned script and its flags)."""
     pin, where = q["pin"], "dispatch.qualify.client_version"
+    who = " ".join(vis(w) for w in [q["path"], *q.get("prefix", [])]) if q["path"] else None
     if q["state"] == "same":
         return "ok", "%s: %s is the qualified version (%s)" % (q["runtime"], q["line"], where), []
     if q["state"] == "differs":
-        return ("warn", "%s: %s prints %s; qualified is %s (%s); a run goes on and records both" % (q["runtime"], vis(q["path"]), q["line"], pin, where),
+        return ("warn", "%s: %s prints %s; qualified is %s (%s); a run goes on and records both" % (q["runtime"], who, q["line"], pin, where),
                 ["fix: run the qualified client %s, or qualify this version and change %s" % (pin, where)])
     if q["state"] == "form-unknown":
         return "unknown", "%s: %s; qualified is %s" % (q["runtime"], "the version line '%s' is not NAME VERSION" % q["line"] if q["line"]
-                                                      else "%s prints no version line of 1 to 80 printable ASCII characters" % vis(q["path"]), pin), []
-    if q["state"] == "not-found":
-        return "unknown", "%s: %s; qualified is %s" % (q["runtime"], q["why"], pin), []
+                                                      else "%s prints no version line of 1 to 80 printable ASCII characters" % who, pin), []
+    if q["state"] in ("not-found", "unresolved"):
+        return "unknown", "%s: %s; qualified is %s" % (q["runtime"], vis(q["why"]), pin), []
     if q["state"] == "no-answer":
-        return "unknown", "%s: %s did not print its version (%s); qualified is %s" % (q["runtime"], vis(q["path"]), q["why"], pin), []
+        return "unknown", "%s: %s did not print its version (%s); qualified is %s" % (q["runtime"], who, q["why"], pin), []
     return ("unknown", "%s (%s): not asked; a %s runtime's command runs only at dispatch, where the run records its version; qualified is %s"
             % (q["runtime"], q["origin"], q["origin"], pin), [])
 
@@ -4230,7 +4266,7 @@ def _show2(name, e, doc, project=None):
     if comp and (comp["extensions"] or comp["ignored"]):
         _print_extensions(comp, project)
     if e["origin"] == "shipped" and client_pin(doc) is not None:   # any shipped runtime with a pin; only a differing version is printed
-        q = client_qualification(name, s)
+        q = client_qualification(name, s, project=project)       # with --project, the program that project's runs start
         if q and q["state"] == "differs":
             status, detail, fix = client_row(q)
             print("%s  client-version: %s" % (status, detail))

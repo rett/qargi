@@ -3,7 +3,7 @@
 were asked; the run temporary parent is a directory of the test (QARGI_RUN_TMP), never the real one; the project is invented. Nothing waits for a
 fixed time. Offline. Run: python3 tests/test_doctor.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2886,10 +2886,60 @@ class Command(Base):
         exe = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.180.0"\n')
         _, out, err = self.doctor("app", PATH=path)
         rows = self.client_rows(out)
-        self.assertTrue(rows[0].startswith("warn  client-version: codex: %s prints codex-cli 0.180.0; qualified is 0.179.0" % os.path.realpath(exe)), out)
+        # with a project, the program its runs start: a script that is no plain launcher is passed over, as a run of app passes it over
+        self.assertTrue(rows[0].startswith("unknown  client-version: codex: no native program for codex of runtime codex; passed over: %s (" % exe), out)
+        self.assertTrue(rows[0].endswith("; a run of project app refuses to start it; qualified is 0.179.0"), out)
         self.assertTrue(rows[1].startswith("unknown  client-version: libcx (library): not asked"), out)
+        self.assertFalse(os.path.exists(exe + ".calls"), "a program a run would not start is never asked")
+        _, out, err = self.doctor(PATH=path)
+        self.assertTrue(self.client_rows(out)[0].startswith("warn  client-version: codex: %s prints codex-cli 0.180.0; qualified is 0.179.0" % os.path.realpath(exe)), out)
         with open(exe + ".calls") as f:
-            self.assertEqual(f.read().splitlines(), ["--version"], "the shipped codex is asked once, the library runtime of the same command never")
+            self.assertEqual(f.read().splitlines(), ["--version"], "without a project the program PATH names is asked")
+
+    def test_client_version_with_a_project_asks_the_program_the_owner_pinned(self):
+        path = self.fakes + os.pathsep + self.farm({"codex"})
+        on_path = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.179.0"\n')
+        pin = os.path.join(os.path.realpath(self.t), "pin")
+        os.makedirs(pin)
+        bash = os.path.join(pin, "bash")
+        shutil.copy(os.path.realpath(shutil.which("bash")), bash)
+        os.chmod(bash, 0o755)
+        pinned = script(os.path.join(pin, "codex-pinned.sh"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.178.0"\n')
+
+        def sha(f):
+            with open(f, "rb") as h:
+                return hashlib.sha256(h.read()).hexdigest()
+
+        def pin_with(record):
+            self.project(models={"provider": {"local": "codex"}, "runtime_exec": {"local": {"codex": record}}})
+
+        record = {"program": bash, "sha256": sha(bash), "script": {"path": pinned, "sha256": sha(pinned)}, "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+        pin_with(record)
+        rc, out, err = self.doctor("app", PATH=path)
+        self.assertEqual((rc, self.client_rows(out)), (0, ["warn  client-version: codex: %s %s prints codex-cli 0.178.0; qualified is 0.179.0 (dispatch.qualify.client_version); "
+                                                           "a run goes on and records both\n    fix: run the qualified client 0.179.0, or qualify this version and change "
+                                                           "dispatch.qualify.client_version" % (bash, pinned)]), err)
+        with open(pinned + ".calls") as f:
+            self.assertEqual(f.read().splitlines(), ["--version"], "the pinned program is asked with its script, once")
+        self.assertFalse(os.path.exists(on_path + ".calls"), "PATH is not searched while the pin is there")
+        _, out, _ = self.doctor(PATH=path)
+        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.179.0 is the qualified version (dispatch.qualify.client_version)"],
+                         "without a project the client on PATH, which differs from the pinned one")
+        os.remove(on_path + ".calls")
+        with open(pinned, "a") as f:
+            f.write("# changed\n")
+        rc, out, err = self.doctor("app", PATH=path)
+        rows = self.client_rows(out)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(rows[0].startswith("unknown  client-version: codex: %s is not the file approved for codex (sha256 " % pinned), rows)
+        self.assertTrue(rows[0].endswith("the script: its sha256 differs; a run of project app refuses to start it; qualified is 0.179.0"), rows)
+        pin_with(dict(record, program="bin/bash"))
+        rc, out, err = self.doctor("app", PATH=path)
+        rows = self.client_rows(out)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(rows[0].startswith("unknown  client-version: codex: the program pinned for codex in project app cannot be read: "), rows)
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(os.path.exists(on_path + ".calls"), "a pin that cannot be used never falls back to PATH")
 
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()

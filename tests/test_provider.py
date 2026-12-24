@@ -4569,6 +4569,55 @@ class VersionAndQualification(unittest.TestCase):
             with open(exe + ".calls") as f:
                 self.assertEqual(f.read().splitlines(), ["--version"] * 5)
 
+    def test_show_with_a_project_asks_the_program_its_runs_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            bindir, pin, conf = (os.path.join(d, n) for n in ("bin", "pin", "conf"))
+            for n in (bindir, pin, os.path.join(conf, "projects")):
+                os.makedirs(n)
+
+            def stub(path, version):
+                with open(path, "w") as f:
+                    f.write('#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli %s"\n' % version)
+                os.chmod(path, 0o755)
+                return path
+
+            def sha(path):
+                with open(path, "rb") as f:
+                    return hashlib.sha256(f.read()).hexdigest()
+
+            on_path = stub(os.path.join(bindir, "codex"), "0.179.0")
+            bash = os.path.join(pin, "bash")
+            shutil.copy(os.path.realpath(shutil.which("bash")), bash)
+            os.chmod(bash, 0o755)
+            pinned = stub(os.path.join(pin, "codex-pinned.sh"), "0.178.0")
+            record = {"program": bash, "sha256": sha(bash), "script": {"path": pinned, "sha256": sha(pinned)}, "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+            with open(os.path.join(conf, "projects", "app.json"), "w") as f:
+                json.dump({"schema": 1, "project": "app", "repo": {"url": "https://example.net/acme/app", "path": ""}, "roles": {},
+                           "models": {"provider": {"local": "codex"}, "runtime_exec": {"local": {"codex": record}}}}, f)
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], QARGI_CONF=conf)
+
+            def warnings(*args):
+                r = subprocess.run([BIN, "provider", "show", "codex", *args], env=env, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return [line for line in r.stdout.splitlines() if line.startswith("warn  client-version")]
+
+            pin_version = shipped("codex.json")["dispatch"]["qualify"]["client_version"]
+            self.assertEqual(warnings("--project", "app"), ["warn  client-version: codex: %s %s prints codex-cli 0.178.0; qualified is %s "
+                                                            "(dispatch.qualify.client_version); a run goes on and records both" % (bash, pinned, pin_version)])
+            self.assertFalse(os.path.exists(on_path + ".calls"), "with the pin, PATH is not searched")
+            self.assertEqual(warnings(), [], "without a project, the client PATH names, which is the pin")
+            for f in (pinned, on_path):
+                with open(f + ".calls") as h:
+                    self.assertEqual(h.read().splitlines(), ["--version"])
+            with mock.patch.dict(os.environ, PATH=bindir, QARGI_CONF=conf), \
+                    mock.patch.object(P, "runtime_exec_record", side_effect=P.Refused("the program pinned for codex in project app cannot be read: x")):
+                q = P.client_qualification("codex", project="app")
+            self.assertEqual((q["state"], q["path"], q["why"]), ("unresolved", None, "the program pinned for codex in project app cannot be read: x"))
+            self.assertEqual(P.client_row(q), ("unknown", "codex: the program pinned for codex in project app cannot be read: x; qualified is %s" % pin_version, []))
+            with open(on_path + ".calls") as h:
+                self.assertEqual(h.read().splitlines(), ["--version"], "a pin that cannot be read never falls back to PATH")
+
     def test_version_matches_compares_the_second_word_exactly(self):
         for pin, line, want in (("1.2.3", "tool 1.2.3", True), ("1.2.3", "tool 1.2.3 (build 7)", True), ("1.2.3", "tool 1.2.30", False),
                                 ("1.2.3", "tool 2.0 (lib 1.2.3)", False), ("1.2.3", "tool 1.2", False), ("1.2.3", "1.2.3", None),
