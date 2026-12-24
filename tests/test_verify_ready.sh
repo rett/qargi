@@ -150,6 +150,10 @@ intent "0000000000000000000000000000000000000001" "00000000000000000000000000000
 run $F verify rh
 { [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: a finish of rh left a record that could not be judged \(.*\): feature finish stops at it; all of these checks are made$' && [ ! -e "$T/ran" ]; } \
   && ok "a record the question to origin cannot judge makes every check" || no "unjudged record: rc=$rc $(out)"
+echo 'not json' > "$IR"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && ! saw 'was cut off' && [ ! -e "$T/ran" ]; } \
+  && ok "a damaged record narrows no check, as finish makes them all" || no "damaged record: rc=$rc $(out)"
 rm -f "$IR"
 
 # the checks come before the slot of the queue: a head finish would refuse is refused as such while another run holds the slot, and does not wait for it

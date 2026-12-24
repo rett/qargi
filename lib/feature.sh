@@ -238,10 +238,10 @@ finishable_gate() {
   # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref.
   # The record is asked as finish asks it, in a subshell (intent_probe moves nothing): old is a stale record, which finish removes before it makes all of its checks
   if intent_has "feature-$NAME_ARG"; then
-    rc=0; ip=$( (intent_probe "feature-$NAME_ARG" >/dev/null; printf '%s' "$IP") 2>&1) || rc=$?
+    rc=0; ip=$( (intent_probe "feature-$NAME_ARG" >/dev/null; printf '\n%s' "$IP") 2>&1) || rc=$?   # the answer is the last line: what the probe says on stderr stands before it
     if [ "$rc" != 0 ]; then
       echo "qargi: note: a finish of $NAME_ARG left a record that could not be judged ($(printf '%s' "${ip#qargi: }" | head -1 | cut -c1-200)): feature finish stops at it; all of these checks are made" >&2
-    elif [ "$ip" = old ]; then
+    elif [ "${ip##*$'\n'}" = old ]; then
       echo "qargi: note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks, and so are all of these" >&2
     else
       cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2
