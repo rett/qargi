@@ -902,10 +902,15 @@ GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no
               "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
               "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
               "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
-              "owner", "grants", "release.tag_sign")   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
+              "owner", "grants", "release.tag_sign",   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
+              "lead.push", "branches.push_features", "branches.push_develop")   # the push answers (lib/gated_answers.py PUSH_ANSWERS): a widening in project set or unset takes a plan token and the owner's words
 OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
 PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
-HELD_WHOLE = OWNER_HELD + PIN_HELD
+# the push answers, held whole the same way: what is pushed to origin without the owner being asked each time (lead.push.local, cloud, branch_pattern, merge and
+# release, branches.push_features and push_develop). The stored value stays in both directions, also where the archive lacks the key (an absent push_develop is
+# true, wider than a stored false), and none stored means none is taken: a new machine gets no grant from an archive, the owner sets it again with words
+PUSH_HELD = ("lead.push", "branches.push_features", "branches.push_develop")
+HELD_WHOLE = OWNER_HELD + PIN_HELD + PUSH_HELD
 PROVIDER_KEYS = tuple(k for k in GATED_KEYS if k.startswith("models."))   # only the provider verbs store these
 OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
 # Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
@@ -966,6 +971,8 @@ def gate_answers(archive):
     safe direction (an absent release.tag_sign is an unsigned release tag): they keep the stored value whatever the archive holds, also where it lacks the key or
     the object that holds it (_held_exact). models.runtime_exec (PIN_HELD: the program, and script, the owner pinned for a runtime's members, stored by provider
     accept --executable or removed by --clear) is held whole the same way: a dropped pin sends the launch back to PATH, which is wider than the approved file.
+    So are the push answers (PUSH_HELD: lead.push, branches.push_features, branches.push_develop), which only qargi project set and unset change, a widening
+    with a plan token and the owner's words: an archive brings no grant, and drops none either.
     Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
@@ -1234,9 +1241,10 @@ def cmd_import(args):
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD]
+        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
+        pushed = [k for k in keys if k in PUSH_HELD]
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1250,6 +1258,10 @@ def cmd_import(args):
             print("note: %s would add, change or remove %s, the programs the owner pinned for the members of a runtime, which only qargi provider accept "
                   "NAME --surface local --executable PATH or --clear changes (a plan token and an approval); the stored value stays, also where the archive "
                   "lacks it, and none is added" % (path, ", ".join(pinned)), file=sys.stderr)
+        if pushed:
+            print("note: %s would add, change or remove %s, the push answers (what is pushed to origin without the owner being asked each time), which only qargi "
+                  "project set and unset change, a widening with a plan token and the owner's words; the stored value stays, also where the archive lacks it, and "
+                  "none is added" % (path, ", ".join(pushed)), file=sys.stderr)
     out = tty()[1] or sys.stdout
     present = [c for c in ORDER if manifest["components"].get(c)]
     aprojects = manifest.get("projects") or []

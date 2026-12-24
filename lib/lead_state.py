@@ -47,7 +47,7 @@ import lock and the lock of the project's answers of lib/answers_lock.py, the pa
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
 acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
 taken only relative, or absolute below QARGI_HOME/memory or the repository, never with `..` (path_answer_ok); the gated
-and owner answers and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
+and owner answers, the push answers (branches.push_features and branches.push_develop; lead.push never travels) and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
@@ -2707,6 +2707,8 @@ def answer_changes(stored, merged):
 def held_why(key, T):
     if key in T.OWNER_HELD:
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
+    if key in T.PUSH_HELD:
+        return "a push answer: only qargi project set changes it, a widening with a plan token and the owner's words"
     if key in T.PROVIDER_KEYS:
         return "only qargi provider enable|disable|accept store it, with a plan token and an approval"
     if key in T.OWN_VERB_KEYS:
