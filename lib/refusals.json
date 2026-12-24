@@ -521,6 +521,16 @@
       "message": "{verb}: the member {member} of {branch} is at {head}, which the join does not hold; nothing was changed",
       "next": {"lead": "merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish", "host": "merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish"}
     },
+    "join-other-feature": {
+      "rule": "A join holds the work of its members and of no other feature, and no member is a join itself",
+      "why": "finish checks the lead, the open runs and the head of each member, and lands each member, only for the features merged into the join as members: the work of another feature, carried in by a member that is a join itself, by a task branch based on it or by a merge of another subject, would land on the one run and the one approval unchecked, and its branch and lease would stay as if nothing had landed",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "feature": "ref"},
+      "message": "{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed",
+      "next": {"lead": "merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work", "host": "merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work"}
+    },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",
       "why": "verify is what compares the refs of the repository with the ones the run was prepared on, so a run that never passed it may have moved a branch nobody looked at, and the merge would take its work in unchecked",

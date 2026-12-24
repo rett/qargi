@@ -3,7 +3,8 @@
 # finish and one approval, and never more than two. Merge and finish refuse a member another lead holds, and a third feature (join-too-many); finish refuses
 # while a run of a member is open (feature-runs-open) or a member moved since it was merged (join-member-moved), lists each member and its head under the plan
 # token, and after the merge lands a member only when develop holds its head: a member that moved before a cut-off finish was completed is kept and named.
-# status and list show the members. A plain feature that merged only task branches prints, records and keeps in the history what the tree before the join did
+# A member that is a join itself, and the work of another feature that reaches the join another way (a task branch based on it, a merge with another subject),
+# are refused at merge and finish (join-other-feature). status and list show the members. A plain feature that merged only task branches prints, records and keeps in the history what the tree before the join did
 # (tests/fixtures/join-plain.golden). Offline: a bare repository is the origin. Scratch homes only.
 # Run: tests/test_join.sh
 set -u
@@ -183,5 +184,45 @@ run $F finish jg --plan "$t" --approved "go ahead"
     && [ "$(jq -r .status "$(mrec ga)")" = finished ] && [ "$(jq -r .status "$(mrec gb)")" = finished ] && [ "$(jq -r .status "$(mrec jg)")" = finished ] \
     && git -C "$R" merge-base --is-ancestor agent/ua develop && git -C "$R" merge-base --is-ancestor agent/ub develop; } \
   && ok "one finish lands the join and both members: their work is on develop, their branches deleted, their leases released" || no "finish jg: rc=$rc $(out)"
+
+# --- 9. a member that is a join itself is refused at merge; merged past feature merge, finish and verify refuse it, with a run open on the feature inside it
+feat na wa; $F start nk >/dev/null 2>&1; $F merge nk feature/na >/dev/null 2>&1; $F start nj >/dev/null 2>&1; nj0=$(tip feature/nj)
+run $F merge nj feature/nk
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature merge"' \
+    && saw '^qargi: refused \[join-other-feature\] feature merge: feature/nj would hold the work of feature/nk, which is a join itself or not a member of the join; nothing was changed$' \
+    && saw '^  more: feature/nj holds a member that is a join itself \(feature/nk \(of feature/na\)\): ' && [ "$(tip feature/nj)" = "$nj0" ]; } \
+  && ok "merge refuses a member that is a join itself (join-other-feature), though the count is two, and the join does not move" || no "join of a join at merge: rc=$rc $(out)"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/nj; git -C "$w" merge -q --no-ff -m "Merge branch 'feature/nk' into feature/nj" feature/nk; git -C "$R" worktree remove --force "$w"
+prepared=$("$DA" local prepare --repo "$R" --base feature/na --slug na-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); nrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+run $F finish nj
+{ [ -n "$nrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature finish"' && ! saw '^plan token:'; } \
+  && ok "finish refuses a join of a join, whose inner feature has a run open" || no "join of a join at finish: rc=$rc run=$nrun $(out)"
+run $F verify nj
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=join-other-feature"' && saw '^  join-other-feature: feature/nj holds a member that is a join itself \(feature/nk \(of feature/na\)\)'; } \
+  && ok "and verify refuses it before the run" || no "join of a join at verify: rc=$rc $(out)"
+run $F status nj
+saw '^  finish refuses it: it holds a member that is a join itself .*\(join-other-feature\)$' && ok "status says finish refuses it" || no "status join of a join: $(out)"
+"$DA" local clean "$nrun" --discard >/dev/null 2>&1
+
+# --- 10. the work of a third feature that reaches a join through a task branch, or by a merge with another subject, is refused
+feat sa xa; feat sc xc; $F start sj >/dev/null 2>&1; $F merge sj feature/sa >/dev/null 2>&1; sj0=$(tip feature/sj)
+git -C "$R" branch agent/xs feature/sc; commit_on agent/xs xs.txt
+run $F merge sj agent/xs
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature merge"' \
+    && saw '^qargi: refused \[join-other-feature\] feature merge: feature/sj would hold the work of feature/sc, ' && saw '^  more: feature/sj holds the work of feature/sc, which reached it other than as a member ' \
+    && [ "$(tip feature/sj)" = "$sj0" ]; } \
+  && ok "merge refuses a task branch that brings another feature's work into a join" || no "stray at merge: rc=$rc $(out)"
+$F start sp >/dev/null 2>&1
+run $F merge sp agent/xs
+[ "$rc" = 0 ] && ok "a plain feature still merges such a task branch, as before" || no "plain with stray: rc=$rc $(out)"
+run $F merge sp feature/sa
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature"' && saw '^qargi: refused \[join-other-feature\] feature merge: feature/sp would hold the work of feature/sc, '; } \
+  && ok "and refuses to make a join of it then" || no "plain then join: rc=$rc $(out)"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/sj; git -C "$w" merge -q --no-ff -m "bring in sc" feature/sc; git -C "$R" worktree remove --force "$w"
+run $F finish sj
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature finish"' && saw ' feature finish: feature/sj would hold the work of feature/sc, ' && ! saw '^plan token:'; } \
+  && ok "finish refuses a join that holds a third feature merged with another subject" || no "stray at finish: rc=$rc $(out)"
+run $F verify sj
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=join-other-feature"'; } && ok "and verify refuses it before the run" || no "stray at verify: rc=$rc $(out)"
 
 exit $fail

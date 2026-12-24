@@ -74,6 +74,7 @@ compares them with that page.
 | [`feature-runs-open`](#feature-runs-open) | feature | 1 | live | A feature is finished when none of its runs is open |
 | [`join-too-many`](#join-too-many) | feature | 1 | live | A join feature holds two features at most |
 | [`join-member-moved`](#join-member-moved) | feature | 1 | live | A join is finished only while the head of each member feature is inside it |
+| [`join-other-feature`](#join-other-feature) | feature | 1 | live | A join holds the work of its members and of no other feature, and no member is a join itself |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
@@ -572,6 +573,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `member` (ref), `head` (sha).
 - Message: `{verb}: the member {member} of {branch} is at {head}, which the join does not hold; nothing was changed`
 - Next, for a lead: merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish
+
+### join-other-feature
+
+- Rule: A join holds the work of its members and of no other feature, and no member is a join itself.
+- Why: finish checks the lead, the open runs and the head of each member, and lands each member, only for the features merged into the join as members: the work of another feature, carried in by a member that is a join itself, by a task branch based on it or by a merge of another subject, would land on the one run and the one approval unchecked, and its branch and lease would stay as if nothing had landed.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `feature` (ref).
+- Message: `{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed`
+- Next, for a lead: merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work
 
 ### feature-merge-unverified
 

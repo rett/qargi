@@ -294,6 +294,10 @@ join_ready_lines() {
   if [ "$JTOTAL" -gt 2 ]; then
     codes+=(join-too-many); lines+=$'\n'"  join-too-many: $BR joins $JTOTAL features$([ -z "$JNEST" ] || echo " ($JNEST)"), two at most; clear it: finish the others on runs of their own, and rebuild the join with two"
   fi
+  e=$(join_other_what)
+  if [ -n "$e" ]; then
+    codes+=(join-other-feature); lines+=$'\n'"  join-other-feature: $BR holds ${e#*$'\t'}; clear it: rebuild the join from its members, each merged straight into it with qargi feature merge $NAME_ARG feature/NAME"
+  fi
   for m in "${JN[@]}"; do
     rc=0; out=$(pymod lead_usage open-runs --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --feature "$m" </dev/null 2>&1) || rc=$?
     [ "$rc" != 0 ] || [ -n "$out" ] || continue
@@ -376,11 +380,11 @@ join_members() {
 }
 # join_scan HEAD -> the members of $BR at HEAD: JN (names), JH (the heads as merged), JC (the heads now, empty for a branch that is gone), JTOTAL (the features
 # the join holds: its members and theirs), JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is
-# not inside HEAD, "NAME HEAD" each)
-JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=()
+# not inside HEAD, "NAME HEAD" each), JSTRAY (join_strays of HEAD, for a join only)
+JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=() JSTRAY=()
 join_scan() {
   local n mh cur sub i
-  JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=()
+  JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=() JSTRAY=()
   while read -r n mh; do
     [ -n "$n" ] || continue
     cur=$(sha_of "feature/$n")
@@ -391,6 +395,29 @@ join_scan() {
   for i in "${!JN[@]}"; do
     [ -z "${JC[i]}" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "${JC[i]}" "$1" 2>/dev/null || JMOVED+=("${JN[i]} ${JC[i]}")
   done
+  [ "${#JN[@]}" = 0 ] || join_strays "$1"
+}
+# join_strays HEAD... -> JSTRAY: each open feature but $BR and the members (JN) whose head is inside one of HEAD... and not inside develop ("feature/NAME"): the work
+# of a feature that reached the join other than as a member (through a task branch based on it, through a member, through a member that is a join itself, or by a
+# merge with another subject), which no check of finish sees and no landing takes
+join_strays() {
+  local b c x d
+  JSTRAY=()
+  d=$(sha_of develop)
+  while read -r b; do
+    [ -n "$b" ] && [ "$b" != "$BR" ] || continue
+    case " ${JN[*]} " in *" ${b#feature/} "*) continue;; esac
+    c=$(sha_of "$b"); [ -n "$c" ] || continue
+    [ -z "$d" ] || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$c" "$d" 2>/dev/null || continue
+    for x in "$@"; do if GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$c" "$x" 2>/dev/null; then JSTRAY+=("$b"); break; fi; done
+  done < <(g for-each-ref --format='%(refname:short)' 'refs/heads/feature/*')
+}
+# join_other_what -> empty when the join holds the work of its members only; else "FEATURE<TAB>why", the first member that is a join itself (JNEST) or else the
+# first other feature whose work it holds (JSTRAY)
+join_other_what() {
+  if [ -n "$JNEST" ]; then printf '%s\t%s' "${JNEST%% (*}" "a member that is a join itself ($JNEST): finish would check and land only the member, not the features inside it"
+  elif [ "${#JSTRAY[@]}" -gt 0 ]; then printf '%s\t%s' "${JSTRAY[0]}" "the work of $(printf '%s, ' "${JSTRAY[@]}" | sed 's/, $//'), which reached it other than as a member (through a task branch based on it, through a member, or by a merge with another subject): finish would neither check nor land it"
+  fi
 }
 # join_line I HEAD -> how member I of the scan of HEAD stands, for status and the plan
 join_line() {
@@ -406,6 +433,14 @@ join_too_many() {
   REFUSE_MORE="$BR joins $(printf 'feature/%s ' "${JN[@]}" | sed 's/ $//')${JNEST:+, and these are joins themselves: $JNEST}; nothing was changed"
   refuse join-too-many verb="$1" branch="$BR" count="$JTOTAL"
 }
+# join_other VERB -> refuses (join-other-feature, exit 1) when the join holds the work of a feature that is not a member, or a member is a join itself
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+join_other() {
+  local w
+  w=$(join_other_what); [ -n "$w" ] || return 0
+  REFUSE_MORE="$BR holds ${w#*$'\t'}; nothing was changed"
+  refuse join-other-feature verb="$1" branch="$BR" feature="${w%%$'\t'*}"
+}
 # join_finish_gate HEAD -> for a join (join_scan of HEAD), before the plan of finish: the caller leads each member (the marshal, as for the join itself; in a dry run
 # the question that writes nothing), the join holds two features at most (join-too-many), no run of a member is open (feature-runs-open, as for the join's own
 # runs), and the head of each member is inside the join (join-member-moved): the run of the join did not see a member's later commits. Nothing for a plain feature.
@@ -418,6 +453,7 @@ join_finish_gate() {
     if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi
   done
   join_too_many "feature finish"
+  join_other "feature finish"
   for n in "${JN[@]}"; do open_run_gate "$n" "feature $n, a member of the join $NAME_ARG," "finish the join"; done
   [ "${#JMOVED[@]}" = 0 ] && return 0
   n=${JMOVED[0]%% *} cur=${JMOVED[0]#* }
@@ -995,7 +1031,12 @@ case $verb in
         printf ' %s ' "${JN[@]}" | grep -qF " $jm " || { JN+=("$jm"); JTOTAL=$((JTOTAL + 1)); }
         jsub=$(join_members "$t" "$EXTRA" | awk '{print "feature/" $1}' | tr '\n' ' ')
         if [ -n "$jsub" ]; then JNEST+="${JNEST:+, }$EXTRA (of ${jsub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$jsub"))); fi
-        join_too_many "feature merge";;
+        join_too_many "feature merge"
+        join_strays "$h" "$t"; join_other "feature merge";;
+      *)
+        # a task branch merged into a join brings in no other feature's work (one based on another feature would, past the count of its members)
+        join_scan "$h"
+        if [ "${#JN[@]}" -gt 0 ]; then join_strays "$h" "$t"; join_other "feature merge"; fi;;
     esac
     draft_gate "$t" "$h" "feature merge" "$EXTRA"
     run_verified_gate "$EXTRA" "feature merge"
@@ -1062,6 +1103,7 @@ case $verb in
       echo "join of ${#JN[@]} feature(s): one whole-suite run and one finish cover them; finish lands a member when develop holds its head"
       for i in "${!JN[@]}"; do echo "  member: $(join_line "$i" "$h")"; done
       [ "$JTOTAL" -le 2 ] || echo "  finish refuses it: the join holds $JTOTAL features, two at most (join-too-many)"
+      e=$(join_other_what); [ -z "$e" ] || echo "  finish refuses it: it holds ${e#*$'\t'} (join-other-feature)"
       [ "${#JMOVED[@]}" = 0 ] || echo "  finish refuses it while a member's head is outside the join (join-member-moved): merge that member again"
     fi
     v=$(verified "$BR"); ran=${v%% *}

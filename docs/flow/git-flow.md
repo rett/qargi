@@ -627,10 +627,14 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   is kept beside the repository, so a join reads the same on every machine. A feature that merged only task branches has no member,
   and every verb behaves for it as before.
 - `feature merge` asks the marshal for the member as for the join: the caller must lead both. A third feature, or a join whose own
-  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves.
+  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A member that is a join itself, and
+  the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
+  are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
+  branches is not a join, and its merges are not checked so.
 - `feature status` lists each member with its head (inside the join, moved since it was merged, or without a branch), and
   `feature list` ends the join's line with `[join of feature/audit, feature/login]` and reports no overlap of a join with its member.
-- `feature finish` asks the marshal for each member, refuses more than two features (`join-too-many`), an open run of a member
+- `feature finish` asks the marshal for each member, refuses more than two features (`join-too-many`), a member that is a join
+  itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
   (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
   (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,
   before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so the one

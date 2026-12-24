@@ -103,9 +103,11 @@ RESOLVED_OPT = opt("--resolved", "use the merge you resolved and committed in th
 EXPECT_TREE_OPT = opt("--expect-tree", "the tree the merge must have, in full (40 or 64 hex digits; git rev-parse COMMIT^{tree}): a merge of another tree is refused, exit 1, and nothing moves; the plan token covers it", "TREE")
 JOIN_MERGE_NOTE = ("BRANCH may be another feature (feature/A): NAME is then a join, which one whole-suite run, one finish and one approval cover for two reviewed features. "
                    "The caller must lead the member too (the marshal, as for NAME), and a join holds two features at most: a third, or a join whose own members would make more than two, "
-                   "is refused (exit 1, code join-too-many) and nothing moves. The members are read from the history of the join: each merge on its first-parent line since develop "
+                   "is refused (exit 1, code join-too-many) and nothing moves. A member that is a join itself, and the work of another open feature that would reach the join other than as a member "
+                   "(a task branch based on it, merged into a join), are refused (exit 1, code join-other-feature). The members are read from the history of the join: each merge on its first-parent line since develop "
                    "whose subject is the one this verb writes (Merge branch 'feature/A' into feature/NAME), its second parent the member's head as merged.")
 JOIN_FINISH_NOTE = ("For a join (feature merge NAME feature/A) the finish asks the marshal for each member as for NAME, refuses more than two features (exit 1, code join-too-many), "
+                    "a member that is a join itself or the work of an open feature (one whose head is not inside develop) that is not a member, whatever merge brought it in (exit 1, code join-other-feature), "
                     "an open run of a member (exit 1, code feature-runs-open, the member named) and a member whose head is not inside the join because it moved after it was merged "
                     "(exit 1, code join-member-moved: merge it again, sync, verify, then finish), and its plan lists each member with its head, which the token covers, so the one approval "
                     "covers exactly those heads. Once develop holds the merge a member lands only when develop holds its current head: its branch is deleted as finish deletes its own "
