@@ -11,7 +11,7 @@
 #     instances init, normalize and refresh-prompt, credential setup) are not applied here: their apply is covered by the tests of the verbs, which run beside this one;
 #   - the record never decides a token (the last section): with a clock that is no time, or no temporary directory, or a target the record refuses, the plan still prints its
 #     token and an apply that has no --plan is refused.
-# A plan of one printf of words (marshal, the `|` plans of registry, credential and skills) is ONE line, because the record's lines are the hashed text split on a newline: it has
+# A plan of one printf of words (marshal, the `|` plans of registry and skills) is ONE line, because the record's lines are the hashed text split on a newline: it has
 # one label. The units of the record are tests/test_plan_record.py; the first five verbs of slice 1 are tests/test_plan_record.sh.
 # Run: tests/test_plan_record_sites.sh
 set -u
@@ -324,9 +324,13 @@ jq -n '{schema:1,project:"alpha2",repo:{url:"https://github.com/example/x",path:
   lead:{model:"claude-opus-5-5",effort:"high"},teams:{t:{members:["build"]}},memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/alpha2.json"
 printf '%s' "github_pat_11AAAAAA0abcdefghijklmnopqrstuvwxyz0123456789SECRETVALUE" > "$T/tokfile"
 CRED=("$DA" credential setup lead-push alpha2 --from-file "$T/tokfile")
-t=$("${CRED[@]}" 2>&1 | tok); want "$T/w" '%s|%s|%s' alpha2 example/x "$T/c/credentials/alpha2-lead-push"
-site "$t" "credential setup" "alpha2:example/x" "grant:name" "$T/w" "credential setup"
-! grep -rq SECRETVALUE "$PLANS" && ok "(the token of the credential is no part of the plan: the record holds the name, the repository and the file)" || no "the secret is in a plan record"
+# the plan of the grant: a line each for the project, the repository and the token file, then the seven push answers as the plan shows them (each answer, its
+# old and its new value), so the token covers what the grant does to them
+t=$("${CRED[@]}" 2>&1 | tok)
+want "$T/w" '%s\n' alpha2 example/x "$T/c/credentials/alpha2-lead-push" $'lead.push.local\tfalse\tfalse' $'lead.push.cloud\t"none"\t"branches"' $'lead.push.branch_pattern\t"agent/*"\t"agent/*"' \
+  $'lead.push.merge\t"ask"\t"ask"' $'lead.push.release\t"ask"\t"ask"' $'branches.push_features\t"never"\t"never"' $'branches.push_develop\ttrue\ttrue'
+site "$t" "credential setup" "alpha2:example/x" "project:name repository:name credential-file:path push-answers:name" "$T/w" "credential setup"
+! grep -rq SECRETVALUE "$PLANS" && ok "(the token of the credential is no part of the plan: the record holds the name, the repository, the file and the push answers)" || no "the secret is in a plan record"
 
 # ---------------------------------------------------------------------------------------------------------------------------- skill accept and unaccept
 R2=$T/skrepo; git init -q -b main "$R2"; echo x > "$R2/README"; git -C "$R2" add -A; git -C "$R2" commit -q -m one

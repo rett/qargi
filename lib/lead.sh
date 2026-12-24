@@ -13,9 +13,13 @@
 #   lead.sh move-check [--project P] [--json]
 #                                            the lead's state as a bundle a new seat imports, and whether a move would lose anything (lib/lead_state.py)
 #
-# grant and revoke are interactive: each step prints its plan and asks you at the terminal, and your
-# answer is the approval that is recorded. They never run without a terminal; an agent uses the
-# separate verbs (credential setup, packs apply, instances refresh-prompt) with your words in --approved.
+# grant and revoke are interactive: each step prints its plan and asks you at the terminal. The first step of
+# grant records the cloud lead's push grant, a widening of the push answers: after your yes it asks you to type
+# your words, and those words, never a sentence qargi writes, are the approval it records (an empty line skips
+# the step and changes nothing). For the other steps, and for revoke, which only narrows the push answers, your
+# answer at the terminal is the approval that is recorded. They never run without a terminal, and a member run
+# is refused before anything is asked; the lead's session uses the separate verbs (credential setup, packs
+# apply, instances refresh-prompt) with your words in --approved.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
@@ -88,22 +92,50 @@ interactive() { [ -r "$TTY_IN" ] && [ -w "$TTY_OUT" ]; }
 need_tty() { interactive || die "$verb is interactive: run it in a terminal (from Claude Code: ! qargi lead $verb $PROJECT)"; }
 ask() { local a=; printf '%s ' "$1" > "$TTY_OUT"; read -r a < "$TTY_IN" || true; printf '%s' "$a"; }
 confirm() { case $(ask "$1 [y/N]") in y|Y|yes|YES) return 0;; *) return 1;; esac; }
+# confirm_words PROMPT: ask PROMPT [y/N] and, on a yes, the owner's words, both from one opening of the terminal; prints the words. Fails on any other
+# answer and on an empty line of words
+confirm_words() {
+  local a='' w=''
+  {
+    printf '%s [y/N] ' "$1" > "$TTY_OUT"; read -r a || true
+    case $a in y|Y|yes|YES) ;; *) return 1;; esac
+    printf '%s ' "Your words for this grant (they are recorded as the approval):" > "$TTY_OUT"; read -r w || true
+  } < "$TTY_IN"
+  [ -n "$w" ] || return 1
+  printf '%s' "$w"
+}
+# member_refuse: grant and revoke change the cloud lead's push grant, which a member never does: refused before anything is asked or read (member-lead-verb,
+# exit 2); a check that cannot tell is refused too (fail closed)
+member_refuse() {
+  local mrc=0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$here" || mrc=$?
+  case $mrc in
+    3) return 0;;
+    0) echo "qargi: lead $verb is not available in a member run: it changes the cloud lead's push grant; nothing was changed" >&2
+       QARGI_VERB="lead $verb" refuse member-lead-verb;;
+    *) echo "qargi: lead $verb could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the cloud lead's push grant; nothing was changed" >&2; exit 2;;
+  esac
+}
 ASKED="interactive: qargi lead $verb $PROJECT"
 APPROVAL="interactive: confirmed at the terminal by $(id -un) at $(now)"
 ok() { printf '  %-9s %s\n' "$1" "$2"; }
 
-# step TITLE QARGI-ARGUMENTS...: print the call's plan, ask, then apply exactly that plan. The plan is the call's --json
+# step [--words] TITLE QARGI-ARGUMENTS...: print the call's plan, ask, then apply exactly that plan. The plan is the call's --json
 # output (lib/jsonplan.py): its text and its token are read from the fields, not out of text. Error output follows the plan.
+# With --words the approval is the owner's words typed after the yes (confirm_words), else the confirmation at the terminal.
 step() {
-  local title=$1 doc err tok qargi=$here/../bin/qargi; shift
+  local words='' title doc err tok approval=$APPROVAL qargi=$here/../bin/qargi
+  [ "$1" != --words ] || { words=1; shift; }
+  title=$1; shift
   echo; echo "== $title"
   err=$(mktemp)
   doc=$("$qargi" "$@" --json 2>"$err") || { jq -r '.plan // .output // empty' <<<"$doc" 2>/dev/null; cat "$err"; rm -f "$err"; die "could not plan: $title"; }
   jq -r '.plan // .output // empty' <<<"$doc"; cat "$err"; rm -f "$err"
   tok=$(jq -r '.token // empty' <<<"$doc")
   [ -n "$tok" ] || return 0
-  confirm "Apply this?" || { echo "skipped: $title"; return 1; }
-  QARGI_NESTED='' "$qargi" "$@" --plan "$tok" --approved "$APPROVAL" 2>&1 | tail -4
+  if [ -n "$words" ]; then approval=$(confirm_words "Apply this?") || { echo "skipped: $title"; return 1; }
+  else confirm "Apply this?" || { echo "skipped: $title"; return 1; }; fi
+  QARGI_NESTED='' "$qargi" "$@" --plan "$tok" --approved "$approval" 2>&1 | tail -4
 }
 
 lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH HAS_MEMBERS VAULT DEPVAULTS
@@ -154,7 +186,7 @@ status() {
 }
 
 grant() {
-  need_tty; ant_ok
+  member_refuse; need_tty; ant_ok
   jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "$PROJECT defines no teams, so there is no lead to grant"
   lead_state
   [ -n "$INST" ] || die "the lead is not provisioned yet: qargi provision plan $LEAD, then apply it"
@@ -179,7 +211,7 @@ EOF
     ( umask 077; printf '%s' "$t" | tr -d ' \t\r\n' > "$tf" ); t=''
   fi
   [ -s "$tf" ] || die "no token given"
-  step "1/3 Check the token, store it, create the vault and record the grant" \
+  step --words "1/3 Check the token, store it, create the vault and record the grant" \
     credential setup lead-push "$PROJECT" --from-file "$tf" --asked "$ASKED" || return 1
   lead_state
   if [ "$HAS_TOOL" = true ]; then echo; echo "== 2/3 GitHub tool: already attached to the lead"; else
@@ -195,7 +227,7 @@ EOF
 }
 
 revoke() {
-  need_tty; ant_ok
+  member_refuse; need_tty; ant_ok
   local lp vid tf; lp=$(jq -c '.lead.push // {}' "$PCFG")
   [ "$(jq -r '.cloud // "none"' <<<"$lp")" = branches ] || { echo "The cloud lead of $PROJECT has no push grant."; return 0; }
   vid=$(jq -r '.vault_id // ""' <<<"$lp"); tf=$(jq -r '.credential_file // ""' <<<"$lp")
@@ -203,6 +235,8 @@ revoke() {
   echo "  - record cloud: none in the project answers, remove the GitHub tool and the Push rules from the lead"
   echo "  - detach and archive the vault credential ($vid) and delete the token file ($tf)"
   confirm "Revoke?" || { echo "Nothing changed."; return 1; }
+  # cloud none narrows the push answers, so the set is plain; were the stored grant changed meanwhile so that this value widened one of them, the gate
+  # of project set refuses it and nothing is taken away
   "$here/project.sh" set "$PROJECT" lead.push "$(jq -c '.cloud = "none" | del(.credential_file, .vault_id)' <<<"$lp")" >/dev/null || die "could not update the project answers"
   step "1/2 Remove the GitHub tool from the lead" packs apply "$LEAD" --asked "$ASKED" || true
   step "2/2 Rebuild the lead's prompt without the Push rules" instances refresh-prompt "$LEAD" --asked "$ASKED" || true
