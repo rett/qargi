@@ -277,6 +277,7 @@
           "uniqueItems": true,
           "items": {"type": "string"}
         },
+        "lead_session": {"$ref": "#/$defs/lead_session"},
         "adapter": {"type": ["string", "null"], "description": "an executable relative to the definition's directory (no .. and no absolute path); called as adapter VERB with a JSON request on stdin"},
         "adapter_verbs": {"type": "array", "items": {"type": "string"}, "description": "the verbs the adapter serves; absent means every verb of the adapter contract"}
       }
@@ -591,6 +592,66 @@
             "path": {"type": "string", "pattern": "^[.]?[A-Za-z0-9_][A-Za-z0-9._-]*/[.]?[A-Za-z0-9_][A-Za-z0-9._-]*$"}
           }
         }
+      }
+    },
+    "lead_session": {
+      "description": "How a lead session on this runtime starts and what qargi learns of it as data: the hook that runs when a session starts (start_hook), the hook events that only record a run (run_events) and the size of the text a start hook may return (context_cap_chars, cap_source: where that figure was read). Absent: the runtime has no start hook and no cap; a start text is then printed by `qargi lead start`, and what a tier keeps is the tiers' own limit. A start_hook, run_events or context_cap_chars of null or [] says the same for that part. A value that qargi has read only in the runtime's documentation says so in its verified_on (null) and source. Not available to an extension. provider check fails: an env_file that is not one of resources.shell.file_env, a settings scope that is not a scope of resources.settings.files, a pointer that is not a JSON pointer, an entry whose command lacks {qargi} or `hook session-start`, a run event whose verb is not one of the run-event verbs of qargi hook, a cap that is not a whole number from 2000 to 100000 or null.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start_hook": {
+          "description": "The hook that runs when a session starts, in the runtime's own settings files. event is the hook event's name, settings the scopes (of resources.settings.files) whose files may hold it, pointer where the event's entries are in a settings file, sources the sources of a start the event names (a matcher of the entry may leave some out), disable_pointer the key that turns every hook off. entry is the hook entry to merge, in which {qargi} is the qargi command and {runtime} the runtime's name. input says where the hook's JSON input has the session id and the source, and the most bytes read from it. env_file is the variable that names the file whose lines the session's shell runs before each command. output says where the hook's JSON output has the visible message, the text for the model and the event's name. verified_on is the date a real session was seen to do all this (null: not seen), source what the rest rests on.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["event", "settings", "pointer", "sources", "entry", "input", "output", "verified_on", "source"],
+          "properties": {
+            "event": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$"},
+            "settings": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"}},
+            "pointer": {"type": "string"},
+            "sources": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"}},
+            "disable_pointer": {"type": ["string", "null"]},
+            "entry": {"type": "object", "minProperties": 1},
+            "input": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["session_id_pointer", "source_pointer", "max_bytes"],
+              "properties": {
+                "session_id_pointer": {"type": "string"},
+                "source_pointer": {"type": "string"},
+                "max_bytes": {"type": "integer"}
+              }
+            },
+            "env_file": {"type": ["string", "null"], "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+            "output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["message_pointer", "context_pointer", "event_pointer"],
+              "properties": {
+                "message_pointer": {"type": "string"},
+                "context_pointer": {"type": "string"},
+                "event_pointer": {"type": "string"}
+              }
+            },
+            "verified_on": {"$ref": "#/$defs/date"},
+            "source": {"type": "string", "minLength": 1}
+          }
+        },
+        "run_events": {
+          "description": "The hook events whose entries only record a run for qargi supervise: the event's name, the verb of qargi hook that the entry calls, and the entry's timeout in seconds. Each verb is one of the run-event verbs of qargi hook, listed once.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event", "verb", "timeout"],
+            "properties": {
+              "event": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$"},
+              "verb": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"},
+              "timeout": {"type": "integer"}
+            }
+          }
+        },
+        "context_cap_chars": {"type": ["integer", "null"], "description": "the most characters of text a start hook may return before the runtime replaces the text by a file path and its beginning; null: no cap is known"},
+        "cap_source": {"type": "string", "minLength": 1, "description": "where the cap was read, and whether a real session showed it"}
       }
     },
     "res_shell": {

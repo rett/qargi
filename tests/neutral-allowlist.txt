@@ -201,6 +201,9 @@ lib/supervise.py:SubagentStart
 lib/supervise.py:Claude Code settings\.json
 bin/qargi:hook:subagent-start
 
+# lib/provider.py: the run-event verbs of qargi hook, which a definition's lead_session.run_events may name (the same seven as lib/supervise.py EVENTS; tests/test_lead_hooks.py holds the two together)
+lib/provider.py:^RUN_EVENT_VERBS = 
+
 # lib/commands.py: help text that names the local runtime
 lib/commands.py:claude-code renders for a local session
 lib/commands.py:~/\.claude/skills and any \.claude/skills

@@ -294,6 +294,32 @@
     "commands": "In Claude Code a line that starts with `!` runs as a shell command in the session; use it for a command the person must run, such as one that needs their terminal."
   },
   "lead_notes": ["commands", "exploration", "identity", "session-model", "skills-dir"],
+  "lead_session": {
+    "start_hook": {
+      "event": "SessionStart",
+      "settings": ["user", "project", "project-local"],
+      "pointer": "/hooks/SessionStart",
+      "sources": ["startup", "resume", "clear", "compact"],
+      "disable_pointer": "/disableAllHooks",
+      "entry": {"hooks": [{"type": "command", "command": "{qargi} hook session-start --runtime {runtime}", "timeout": 30}]},
+      "input": {"session_id_pointer": "/session_id", "source_pointer": "/source", "max_bytes": 65536},
+      "env_file": "CLAUDE_ENV_FILE",
+      "output": {"message_pointer": "/systemMessage", "context_pointer": "/hookSpecificOutput/additionalContext", "event_pointer": "/hookSpecificOutput/hookEventName"},
+      "verified_on": null,
+      "source": "the runtime's documentation of hooks; qargi's tests drive the handler with fixture input"
+    },
+    "run_events": [
+      {"event": "SubagentStart", "verb": "subagent-start", "timeout": 5},
+      {"event": "SubagentStop", "verb": "subagent-stop", "timeout": 5},
+      {"event": "PostToolUse", "verb": "tool-use", "timeout": 5},
+      {"event": "PostToolUseFailure", "verb": "tool-failure", "timeout": 5},
+      {"event": "Notification", "verb": "notification", "timeout": 5},
+      {"event": "StopFailure", "verb": "stop-failure", "timeout": 5},
+      {"event": "PreCompact", "verb": "pre-compact", "timeout": 5}
+    ],
+    "context_cap_chars": 10000,
+    "cap_source": "the runtime's documentation of hooks, read on 2026-12-22: additionalContext over 10,000 characters is replaced by a file path and its first 2,000; not verified on a real session"
+  },
   "adapter": "adapter",
   "adapter_verbs": ["resolve", "dispatch-local", "barrier-check"]
 }

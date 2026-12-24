@@ -283,3 +283,4 @@
 234 bash tests/test_release_tag_sign.sh requests
 18 python3 tests/test_bytecode.py
 25 bash tests/test_journal_steps.sh
+1 python3 tests/test_lead_hooks.py

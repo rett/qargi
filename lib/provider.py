@@ -61,6 +61,9 @@ As a library (import provider; stdlib only, found beside the descriptors, so it 
                                        the notes of that enabled runtime of the local surface (local_runtimes_of) in its place
   lead_topics(definition)              the topics of a definition's notes that are about the lead's own session on that runtime (lead_notes: a list
                                        of topics of its notes), as a set; every other topic is about the members the runtime runs
+  lead_session_of(name)                the lead_session object of the runtime NAME's definition (its start hook, run events and the cap of a start
+                                       text), validated, or {} when the definition has none; ProviderError when it is invalid. Data only: nothing
+                                       reads it yet but the validation
   lead_notes_of(name)                  (runtime, {topic: text}): the notes about the lead's own session of the lead runtime NAME (a usable runtime
                                        of the local surface), or Unsupported; member_notes_of(project, surface=local, runtime=None) is (runtime,
                                        the notes about its members, the topics it lists as about a lead session, whether it starts a member inside
@@ -2064,6 +2067,77 @@ def lead_topics(doc):
     return set(marks)
 
 
+# The run-event verbs of `qargi hook` (lib/supervise.py EVENTS has the same seven; tests/test_lead_hooks.py holds the two together).
+RUN_EVENT_VERBS = ("subagent-start", "subagent-stop", "tool-use", "tool-failure", "notification", "stop-failure", "pre-compact")
+LEAD_CAP_MIN, LEAD_CAP_MAX = 2000, 100000
+LEAD_INPUT_MAX_BYTES = (1024, 1048576)
+LEAD_HOOK_TIMEOUT = (1, 600)
+
+
+def _lead_session_problems(ls, res):
+    """The rules of a definition's lead_session that a schema cannot state; res is the definition's resources. The schema reports a value of
+    the wrong type, a missing or an unknown key and a date that is not one; this reports what a well-formed value gets wrong: the env_file is
+    not one of resources.shell.file_env, a settings scope is not one of resources.settings.files, a pointer is not a JSON pointer into nested
+    objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is not a run-event verb of qargi hook (or is listed
+    twice), the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none)."""
+    if not isinstance(ls, dict):
+        return []
+    res = res if isinstance(res, dict) else {}
+    bad = []
+    sh = res.get("shell") if isinstance(res.get("shell"), dict) else {}
+    st = res.get("settings") if isinstance(res.get("settings"), dict) else {}
+    scopes = [f.get("scope") for f in st.get("files") or [] if isinstance(f, dict)]
+    hook = ls.get("start_hook")
+    if isinstance(hook, dict):
+        w = "lead_session.start_hook"
+        env = hook.get("env_file")
+        files = [v for v in sh.get("file_env") or [] if isinstance(v, str)]
+        if isinstance(env, str) and env not in files:
+            bad.append("%s.env_file: %s is not one of resources.shell.file_env (%s)" % (w, _show(env), ", ".join(files) or "the definition has none"))
+        if isinstance(hook.get("settings"), list):
+            bad += ["%s.settings: %s is not a scope of resources.settings.files (%s)" % (w, _show(x), ", ".join(str(c) for c in scopes) or "the definition has none")
+                    for x in hook["settings"] if isinstance(x, str) and x not in scopes]
+        ptrs = [("pointer", hook.get("pointer")), ("disable_pointer", hook.get("disable_pointer"))]
+        for blk in ("input", "output"):
+            b = hook.get(blk)
+            ptrs += [(blk + "." + k, v) for k, v in sorted(b.items()) if k.endswith("_pointer")] if isinstance(b, dict) else []
+        bad += ["%s.%s: %s is not a JSON pointer into nested objects (/a/b)" % (w, k, _show(v)) for k, v in ptrs
+                if isinstance(v, str) and _json_pointer(v) is None]
+        inp = hook.get("input")
+        mb = inp.get("max_bytes") if isinstance(inp, dict) else None
+        if isinstance(mb, int) and not isinstance(mb, bool) and not LEAD_INPUT_MAX_BYTES[0] <= mb <= LEAD_INPUT_MAX_BYTES[1]:
+            bad.append("%s.input.max_bytes: %d is not a whole number from %d to %d" % ((w, mb) + LEAD_INPUT_MAX_BYTES))
+        entry = hook.get("entry")
+        if isinstance(entry, dict):
+            items = entry.get("hooks")
+            cmds = [x.get("command") for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+            if not cmds or not all(isinstance(c, str) for c in cmds):
+                bad.append("%s.entry: it needs a hooks list whose items each have a command (a text)" % w)
+            else:
+                bad += ["%s.entry: the command %s does not hold {qargi} and `hook session-start`" % (w, _show(c))
+                        for c in cmds if "{qargi}" not in c or "hook session-start" not in c]
+    events = ls.get("run_events")
+    seen = set()
+    for i, ev in enumerate(events if isinstance(events, list) else ()):
+        if not isinstance(ev, dict):
+            continue
+        w = "lead_session.run_events[%d]" % i
+        verb = ev.get("verb")
+        if isinstance(verb, str):
+            if verb not in RUN_EVENT_VERBS:
+                bad.append("%s.verb: %s is not a run-event verb of qargi hook (%s)" % (w, _show(verb), ", ".join(RUN_EVENT_VERBS)))
+            elif verb in seen:
+                bad.append("%s.verb: %s is listed twice" % (w, _show(verb)))
+            seen.add(verb)
+        t = ev.get("timeout")
+        if isinstance(t, int) and not isinstance(t, bool) and not LEAD_HOOK_TIMEOUT[0] <= t <= LEAD_HOOK_TIMEOUT[1]:
+            bad.append("%s.timeout: %d is not a whole number of seconds from %d to %d" % ((w, t) + LEAD_HOOK_TIMEOUT))
+    cap = ls.get("context_cap_chars")
+    if isinstance(cap, int) and not isinstance(cap, bool) and not LEAD_CAP_MIN <= cap <= LEAD_CAP_MAX:
+        bad.append("lead_session.context_cap_chars: %d is not a whole number from %d to %d, or null" % (cap, LEAD_CAP_MIN, LEAD_CAP_MAX))
+    return bad
+
+
 EXTENSION_KEYS = ("schema", "kind", "extension", "description", "extends", "surface", "provides", "requires", "adds")
 EXTENSION_ADDS = ("capabilities", "resources", "renderers", "dispatch", "barrier", "adapter_verbs")
 RESOURCES = ("skills", "agents", "instructions", "mcp", "settings", "memory", "transcripts")
@@ -2159,6 +2233,7 @@ def validate2(d, name=None):
     out += [("fail", m) for m in _resource_problems(d.get("resources"), surface=d.get("surface"))]
     out += [("fail", m) for m in _notes_problems(d.get("notes"))]
     out += [("fail", m) for m in _lead_notes_problems(d.get("lead_notes"), d.get("notes"))]
+    out += [("fail", m) for m in _lead_session_problems(d.get("lead_session"), d.get("resources"))]
     disp = d.get("dispatch")
     if isinstance(disp, dict) and isinstance(disp.get("env_pass"), list):
         out += [("fail", "dispatch.env_pass: %s is never handed on: %s" % (n, env_pass_problem(n))) for n in disp["env_pass"] if isinstance(n, str) and env_pass_problem(n)]
@@ -4516,6 +4591,24 @@ def lead_notes_of(name, root=None, library=None):
         raise Unsupported("unsupported lead runtime '%s': it cannot be used as it stands: %s" % (name, ex)) from ex
     notes = doc.get("notes") if isinstance(doc.get("notes"), dict) else {}
     return name, {t: notes[t] for t in marked}
+
+
+def lead_session_of(name, root=None, library=None):
+    """The lead_session object of the definition of the runtime NAME (copied): how a lead session on it starts and what qargi knows of it as
+    data (start_hook, run_events, context_cap_chars, cap_source), or {} when the definition has none. ProviderError when the object is invalid
+    (the schema's node and the rules of _lead_session_problems): a value that cannot be read is never taken for "no start hook". Nothing is
+    stored or changed. Data only: no verb reads it yet."""
+    doc = next(iter(_docs(_entry(name, root, library)).values()))
+    ls = doc.get("lead_session")
+    if ls is None:
+        return {}
+    raw = []
+    sch = schema2()
+    _check(ls, {"$ref": "#/$defs/lead_session"}, sch, "lead_session", raw)
+    bad = [_msg(p, m) for p, m in raw] or _lead_session_problems(ls, doc.get("resources"))
+    if bad:
+        raise ProviderError("provider %s is invalid: %s" % (doc.get("provider"), bad[0]))
+    return copy.deepcopy(ls)
 
 
 LEAD_RUNTIME_ENV = "QARGI_LEAD_RUNTIME"
