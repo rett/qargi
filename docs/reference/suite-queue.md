@@ -85,7 +85,7 @@ qargi suite quiet --load 0.5 --wait 300 [--free-mib 4096] set it
 qargi suite quiet --off                                   remove it
 ```
 
-- `--load L` is the bound of the 1-minute load divided by the CPUs of the host (a number above 0 and at most 64, with at most two decimals). `--wait SECONDS` (0 to 86400) is how long a run waits for the load to fall to it. `--free-mib N` is the least free space, in MiB, of the scratch filesystem of the run: the directory `TMPDIR` names when it is a directory, else `/tmp`.
+- `--load L` is the bound of the 1-minute load divided by the CPUs of the host (a number above 0 and at most 64, with at most two decimals). `--wait SECONDS` (0 to 86400) is how long a run waits for the load to fall to it. On a host that runs whole suites back to back, give it at least 120: the 1-minute load is an average that the kernel decays over about a minute, so it stays high for that long after the previous run or check ended, and a shorter wait refuses the next run for the load the queue's own last run left. `--free-mib N` is the least free space, in MiB, of the scratch filesystem of the run: the directory `TMPDIR` names when it is a directory, else `/tmp`.
 - It is kept in `suite-queue/quiet.json` (mode 600), beside the queue, and never in a repository or in the answers of a project. A lead-state bundle does not carry it, as it does not carry the queue: each host sets its own.
 
 **What a run does with it.** `feature verify`, `release verify` and `suite serve` read it once they have the slot, before the suite starts:
