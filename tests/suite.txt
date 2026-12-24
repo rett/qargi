@@ -299,8 +299,9 @@ fast | par | 300 | 5 | python3 tests/test_owner_sign.py | lib/owner_sig.py tests
 # Owner signatures on Git objects (lib/owner_sig.py verify_object()): signed tags and bootstrap commits by object id in scratch repositories,
 # replace refs, substituted bytes, grafts, the caller's GIT_* variables, tag and commit shape, one terminal signature, the sk flags (signed by
 # tests/conformance/check-record/skforge.py), verify_object() beside its code before the object read was factored out, tag_state() and the
-# tag-state and signing-state commands of lib/release_sign.py: 3.3s on a test host (not the reference machine); budget ceil(3.3 * 1.10) = 4s.
-fast | par | 300 | 4 | python3 tests/test_owner_object.py | lib/owner_sig.py lib/release_sign.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
+# tag-state and signing-state commands of lib/release_sign.py: 3.9s on a test host, the median of six runs of 3.6s to 4.6s (not the reference
+# machine); budget ceil(3.9 * 1.10) = 5s.
+fast | par | 300 | 5 | python3 tests/test_owner_object.py | lib/owner_sig.py lib/release_sign.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
 # The read-only owner signers status (qargi owner signers status): the location, the protection, the hash and the verdict of each line, with and without a project's owner answers.
 fast | par | 300 | 3 | python3 tests/test_owner_signers_status.py | lib/owner_sig.py lib/commands.py lib/doctor.py bin/qargi tests/owner_sig_harness.py tests/fixtures/owner-sig/*
 # The owner's checker of a signature request (bin/qargi-sign-check: check, sign, inspect) against scratch bare remotes, sha1 and sha256, the fixed
