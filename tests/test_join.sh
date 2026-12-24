@@ -239,4 +239,22 @@ run $F finish jk --plan "$t2" --approved "go ahead"
     && git -C "$O" rev-parse -q --verify refs/heads/feature/kb >/dev/null && [ "$(jq -r .status "$(mrec kb)")" = active ]; } \
   && ok "a member reset after the plan to a head develop holds is kept with its lease and named, the other lands" || no "reset member: rc=$rc t2=$t2 $(out)"
 
+# --- 12. a member whose conflict was resolved and committed by hand with a subject of its own is still a member: the merge gets the subject feature merge writes
+ctask() { git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/conf.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "conf $1"; git -C "$R" worktree remove --force "$w"; }
+$F start qj >/dev/null 2>&1; ctask cj; $F merge qj agent/cj >/dev/null 2>&1; $F start qa >/dev/null 2>&1; ctask ca; $F merge qa agent/ca >/dev/null 2>&1; hqa=$(tip feature/qa)
+run $F merge qj feature/qa; cdir=$T/s/conflicts/app-feature-qj-merge-feature_qa
+if [ "$rc" = 3 ] && [ -d "$cdir" ]; then echo both > "$cdir/conf.txt"; git -C "$cdir" add conf.txt; git -C "$cdir" commit -q -m "resolve conf with qa"; fi
+run $F merge qj feature/qa --resolved
+{ [ "$rc" = 0 ] && [ "$(git -C "$R" log -1 --format=%s feature/qj)" = "Merge branch 'feature/qa' into feature/qj" ] && [ "$(git -C "$R" log -1 --format=%B feature/qj | sed -n 3p)" = "resolve conf with qa" ] \
+    && [ "$(git -C "$R" rev-parse feature/qj^2)" = "$hqa" ] && [ "$(git -C "$R" show feature/qj:conf.txt)" = both ] \
+    && saw "^note: the merge of feature/qa has the subject \"Merge branch 'feature/qa' into feature/qj\" " && saw '^feature/qj is a join of feature/qa: '; } \
+  && ok "a resolution committed by hand with its own subject gets the subject of feature merge, its tree, parents and message kept" || no "resolved own subject: rc=$rc $(out) $(git -C "$R" log -1 --format=%B feature/qj)"
+run $F status qj
+saw "^  member: feature/qa at ${hqa:0:7}, inside the join$" && ok "status names that member" || no "status resolved: $(out)"
+prepared=$("$DA" local prepare --repo "$R" --base feature/qa --slug qa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); qrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+run $F finish qj
+{ [ -n "$qrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' && saw '^  more: feature qa, a member of the join qj, has 1 open run' && ! saw '^plan token:'; } \
+  && ok "and finish refuses while a run of that member is open" || no "resolved member run at finish: rc=$rc run=$qrun $(out)"
+"$DA" local clean "$qrun" --discard >/dev/null 2>&1
+
 exit $fail

@@ -378,6 +378,22 @@ join_members() {
   done < <(GIT_NO_REPLACE_OBJECTS=1 g log --first-parent --merges --format='%P%x09%s' "develop..$1" 2>/dev/null)
   printf '%s' "$out"
 }
+# join_merge_subject INTO MEMBER -> the merge of a member into the join (MERGED, from merge_step) as join_members reads it: a merge whose subject is not the one
+# feature merge writes (a conflict resolved and committed by hand with a subject of its own, or one a hook edited) is made again with that subject, the same tree,
+# parents, author and committer, its own message kept below the subject, so finish sees the member (its marshal, its runs, its head, the landing). A merge the
+# rewrite does not make a member of is refused (die), nothing moved. Nothing for a merge that has the subject.
+join_merge_subject() {
+  local want="Merge branch '$EXTRA' into $BR" id
+  if [ "$(GIT_NO_REPLACE_OBJECTS=1 g log -1 --format=%s "$MERGED")" != "$want" ]; then
+    id=$(GIT_NO_REPLACE_OBJECTS=1 g log -1 --date=raw --format='%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd' "$MERGED" | tr '\0' '\n') || die "could not read the merge of $EXTRA: nothing was moved"
+    local -a a; mapfile -t a <<<"$id"
+    MERGED=$({ printf '%s\n\n' "$want"; GIT_NO_REPLACE_OBJECTS=1 g log -1 --format=%B "$MERGED"; } | GIT_AUTHOR_NAME=${a[0]} GIT_AUTHOR_EMAIL=${a[1]} GIT_AUTHOR_DATE=${a[2]} \
+      GIT_COMMITTER_NAME=${a[3]} GIT_COMMITTER_EMAIL=${a[4]} GIT_COMMITTER_DATE=${a[5]} GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$MERGED^{tree}" -p "$1" -p "$2" -F -) \
+      || die "could not give the merge of $EXTRA the subject $want: nothing was moved"
+    echo "note: the merge of $EXTRA has the subject \"$want\" (its tree and parents are the ones resolved, its own message is kept below), so the join names the member" >&2
+  fi
+  join_members "$MERGED" "$BR" | grep -qxF "$jm $2" || die "the merge of $EXTRA into $BR does not name it as a member of the join (its subject must be $want): nothing was moved"
+}
 # join_scan HEAD -> the members of $BR at HEAD: JN (names), JH (the heads as merged), JC (the heads now, empty for a branch that is gone), JTOTAL (the features
 # the join holds: its members and theirs), JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is
 # not inside HEAD, "NAME HEAD" each), JSTRAY (join_strays of HEAD, for a join only)
@@ -1048,6 +1064,7 @@ case $verb in
     need_free_wt "$BR"
     # the commits the gates saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
     merge_step "$h" "$t" "feature-$NAME_ARG-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $BR" "refs/heads/$EXTRA"
+    [ -z "$jm" ] || join_merge_subject "$h" "$t"   # a join: the merge as built names the member, a resolution committed by hand with another subject included
     merge_draft_gate "$h" "$MERGED" "feature merge" "$EXTRA" "feature-$NAME_ARG-merge-${EXTRA//\//_}"
     g update-ref "refs/heads/$BR" "$MERGED" "$h" || die "could not move $BR (it changed meanwhile)"
     wt_follow "$BR" "$MERGED"

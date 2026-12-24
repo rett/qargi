@@ -105,7 +105,9 @@ JOIN_MERGE_NOTE = ("BRANCH may be another feature (feature/A): NAME is then a jo
                    "The caller must lead the member too (the marshal, as for NAME), and a join holds two features at most: a third, or a join whose own members would make more than two, "
                    "is refused (exit 1, code join-too-many) and nothing moves. A member that is a join itself, and the work of another open feature that would reach the join other than as a member "
                    "(a task branch based on it, merged into a join), are refused (exit 1, code join-other-feature). The members are read from the history of the join: each merge on its first-parent line since develop "
-                   "whose subject is the one this verb writes (Merge branch 'feature/A' into feature/NAME), its second parent the member's head as merged.")
+                   "whose subject is the one this verb writes (Merge branch 'feature/A' into feature/NAME), its second parent the member's head as merged. "
+                   "A conflict of a member resolved and committed by hand with another subject (--resolved) is given that subject, with the same tree, parents, author and committer "
+                   "and its own message kept below, before the join moves, so the member is read; a note says so.")
 JOIN_FINISH_NOTE = ("For a join (feature merge NAME feature/A) the finish asks the marshal for each member as for NAME, refuses more than two features (exit 1, code join-too-many), "
                     "a member that is a join itself or the work of an open feature (one whose head is not inside develop) that is not a member, whatever merge brought it in (exit 1, code join-other-feature), "
                     "an open run of a member (exit 1, code feature-runs-open, the member named) and a member whose head is not inside the join because it moved after it was merged "
