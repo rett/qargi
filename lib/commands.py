@@ -865,9 +865,9 @@ COMMANDS = {
         },
     },
     "history": {
-        "summary": "The history of the whole-suite runs and of the review reports of a project: evidence, newest first, and the figures of its runs",
+        "summary": "The history of the whole-suite runs, the suite run checks and the review reports of a project: evidence, newest first, and the figures of its runs",
         "desc": ("Every run of qargi feature verify and qargi release verify leaves one entry in the history of its project when it ends, pass or fail (and as interrupted when the verb is "
-                 "stopped before it had a verdict), and every qargi review check of a report-only run of the lead's registry leaves one for the report. The file is STATE/history/PROJECT.jsonl: "
+                 "stopped before it had a verdict), every qargi suite run in a project leaves one of the kind check (with --at REV: the commit, its tree, the command, the result, the exit status and the log) or hand (without it: the command, the result and the exit status), and every qargi review check of a report-only run of the lead's registry leaves one for the report. Entries of kind check and hand are evidence; no verb accepts them as a verdict: they write no record of a branch, are no attempt of a verify, and feature finish, release start and release finish refuse a head that has only such lines as they refuse one with no run. The file is STATE/history/PROJECT.jsonl: "
                  "one JSON object a line, appended and never rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
                  "is still the record of the branch. A suite entry names the verb, the feature or version, the branch, the head and the tree of the head, the command and the id of verify.environment it ran under, "
                  "each gate with its result and seconds, the result, the times, the failing tests (the lines the failure report prints, at most 200), the load average at the start and the end, the attempt "
@@ -880,13 +880,13 @@ COMMANDS = {
                  "and name follows on another head: a pass that cannot have been the last one; the history does not know whether a pass was merged, so the last pass is not called used), the reruns of a key (head, tree, command "
                  "and environment id) that already had a fail and how many of them passed, the same by tree, the heads with more than one interruption, the passes, median, 90th percentile and last three seconds of each command "
                  "identity and environment id, and, for a run with declared gates, the passes, fails and median seconds of each gate and the fails of a gate that ran after a slower gate had ended in the same run. Each id counts "
-                 "once, only suite entries count, and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
+                 "once, only suite entries count (the check and hand entries are counted apart: their runs, hours and median seconds by result, evidence in --json, and a last block in text), and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
                  "figure and counted as without, never guessed. It reads the same file as the list, with the same skipped lines, project and member guard."),
         "scripts": ["history.py"],
         "usage": [("ACTION", ("show", "stats"), True), ("ID", "none", True)],
         "opts": [PROJECT_OPT,
-                 opt("--kind", "only entries of this kind: suite or review (a list, not show or stats)", "KIND", ("suite", "review")),
-                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite entry or the base of a review entry (a list, not show or stats)", "SHA"),
+                 opt("--kind", "only entries of this kind: suite, review, check or hand (a list, not show or stats)", "KIND", ("suite", "review", "check", "hand")),
+                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite or check entry or the base of a review entry (a list, not show or stats)", "SHA"),
                  opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
                  opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
                  opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],

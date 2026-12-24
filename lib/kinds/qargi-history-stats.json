@@ -6,14 +6,14 @@
   "since": "0.3.24",
   "stream": "stdout",
   "verbs": ["history stats --json"],
-  "about": "The figures of the whole-suite runs of one project that `qargi history stats --json` prints: how many hours the runs cost and how many of them were of use. They are worked out from the suite entries of the history file (kind qargi-history-entry) and nothing else, each id counted once, over the entries whose `started` is at or after `since` (all of them when `since` is null). The figures are evidence and no gate: no verb decides from them, and they do not say what was merged. An entry that lacks the field a figure needs (an entry of an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that figure and counted in `without`; nothing is guessed. Seconds are whole seconds; a percentile is the nearest-rank percentile, a value of the list. The verb exits 0 after it printed a complete document, also when the history holds no suite entry (every count is then 0), and 70 when the document fails the check of this registry file (nothing is printed). A history file that cannot be read exits 1 with one line on standard error.",
+  "about": "The figures of the whole-suite runs of one project that `qargi history stats --json` prints: how many hours the runs cost and how many of them were of use. They are worked out from the suite entries of the history file (kind qargi-history-entry) and nothing else (the check and hand entries of qargi suite run are counted apart, in `evidence`), each id counted once, over the entries whose `started` is at or after `since` (all of them when `since` is null). The figures are evidence and no gate: no verb decides from them, and they do not say what was merged. An entry that lacks the field a figure needs (an entry of an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that figure and counted in `without`; nothing is guessed. Seconds are whole seconds; a percentile is the nearest-rank percentile, a value of the list. The verb exits 0 after it printed a complete document, also when the history holds no suite entry (every count is then 0), and 70 when the document fails the check of this registry file (nothing is printed). A history file that cannot be read exits 1 with one line on standard error.",
   "writes": {
     "history stats --json": []
   },
   "forms": {"ignore": [], "precedence": []},
   "document": {
     "type": "object",
-    "required": ["schema", "kind", "project", "since", "skipped", "suite_entries", "duplicate_ids", "results", "queue_wait", "names", "superseded_passes", "reruns", "interrupted_heads", "commands", "gates", "late_gate_fails", "without"],
+    "required": ["schema", "kind", "project", "since", "skipped", "suite_entries", "duplicate_ids", "results", "queue_wait", "names", "superseded_passes", "reruns", "interrupted_heads", "commands", "gates", "late_gate_fails", "without", "evidence"],
     "properties": {
       "schema": {"const": 1},
       "kind": {"const": "qargi-history-stats"},
@@ -113,9 +113,29 @@
           "gate_rows": {"type": "integer", "description": "Rows of a list of gates that have no name or no result, left out of `gates`."},
           "gate_seconds": {"type": "integer", "description": "Gates that passed or failed and have no whole seconds: counted as a pass or a fail, left out of the median and of the late fails."}
         }
+      },
+      "evidence": {
+        "type": "object",
+        "required": ["check", "hand", "unplaced"],
+        "description": "The runs of qargi suite run, counted apart and in no other figure: entries of kind check and hand are evidence; no verb accepts them as a verdict. Each id once, from `since` on.",
+        "properties": {
+          "check": {"$ref": "#/$defs/by_result", "description": "The entries of kind check: runs of qargi suite run --at REV on the tree of a commit. Pass is an exit status of 0."},
+          "hand": {"$ref": "#/$defs/by_result", "description": "The entries of kind hand: runs of a plain qargi suite run, a rehearsal of the whole suite among them."},
+          "unplaced": {"type": "integer", "description": "Check and hand entries with no readable `started`, left out because `since` was given."}
+        }
       }
     },
     "$defs": {
+      "by_result": {
+        "type": "object",
+        "required": ["total", "pass", "fail", "interrupted"],
+        "properties": {
+          "total": {"$ref": "#/$defs/summary"},
+          "pass": {"$ref": "#/$defs/summary"},
+          "fail": {"$ref": "#/$defs/summary"},
+          "interrupted": {"$ref": "#/$defs/summary"}
+        }
+      },
       "summary": {
         "type": "object",
         "required": ["runs", "seconds", "median_seconds"],

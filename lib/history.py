@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The history of the whole-suite runs and of the review reports of one project: one append-only file of JSON lines, kept as evidence.
+"""The history of the whole-suite runs, of the checks and hand runs of the suite queue and of the review reports of one project: one append-only file of JSON lines, kept as evidence.
 
   $QARGI_STATE/history/PROJECT.jsonl    one JSON object per line (kind qargi-history-entry, lib/kinds/qargi-history-entry.json)
-  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run, the newest KEEP_LOGS of each project (and the latest pass of each branch)
+  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS of each project (and the latest pass of each branch)
 
-The file is evidence and no gate: no verb decides anything from it. `verified()` and the per-branch record of lib/gitflow.sh decide what a
+The file is evidence and no gate: no verb decides anything from it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
+evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
 verify means; an entry only says that a run happened, on which commit and tree, with which command, and how it ended. A line is written once, by
 one write(2) of one buffer on a descriptor opened with O_APPEND, under an flock on the file itself, and fsynced; it is never rewritten, and nothing
 else in the file is touched (a line a crash left without its newline gets the newline first, as the start of the next line). The reader skips a
@@ -26,7 +27,7 @@ As a library (import history; standard library and lib/jsonkind.py only, no recu
                                         runs shows it, lib/suite_queue.py), from the runs of this host only; (None, False) when no pass says
 
 Command line: `qargi history` is lib/history.py (read: the list and show); lib/history_write.py is what the verbs of lib/gitflow.sh and lib/review.sh call to append.
-  history.py [--project P] [--kind suite|review] [--head SHA] [--limit N] [--json]
+  history.py [--project P] [--kind suite|review|check|hand] [--head SHA] [--limit N] [--json]
   history.py show ID [--project P] [--json]
   history.py stats [--project P] [--since DATE] [--json]
                                         the figures of the suite entries (read only: no record, cache, ref or lock file is written); see "the figures"
@@ -57,7 +58,8 @@ MAX_FAILING = 200                     # failing test names kept in an entry
 MAX_NAME = 300                        # characters of one stored name
 MAX_LIMIT = 1000
 DEFAULT_LIMIT = 20
-ENTRY_KINDS = ("suite", "review")
+ENTRY_KINDS = ("suite", "review", "check", "hand")
+EVIDENCE_KINDS = ("check", "hand")    # the runs of `qargi suite run`: evidence, never a verdict (no verb reads them; `stats` counts them apart)
 RESULTS = ("pass", "fail", "interrupted")
 VERBS = ("feature verify", "release verify")
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{0,23}$")
@@ -301,11 +303,11 @@ def keep_log(entry_id, source, state=None):
 
 
 def keep_logs(project, state=None, keep=KEEP_LOGS):
-    """Removes the logs of the project that the cap leaves out: of its suite entries that have a log, the newest `keep` stay, and so does the
-    log of the latest pass of each branch (the evidence a branch's last good run stands on). Returns the ids whose log was removed. Best
+    """Removes the logs of the project that the cap leaves out: of its suite and check entries that have a log, the newest `keep` stay, and so does the
+    log of the latest pass of each branch (the evidence a branch's last good run stands on; a check has no branch). Returns the ids whose log was removed. Best
     effort: a log that cannot be removed stays."""
     entries, _ = read(project, state, warn=False)
-    logged = [e for e in entries if e.get("entry_kind") == "suite" and isinstance(e.get("log"), str) and ID_RE.match(e.get("id", ""))]
+    logged = [e for e in entries if e.get("entry_kind") in ("suite", "check") and isinstance(e.get("log"), str) and ID_RE.match(e.get("id", ""))]
     protected, seen = set(), set()
     for e in reversed([e for e in entries if e.get("entry_kind") == "suite"]):
         b = e.get("branch")
@@ -380,6 +382,21 @@ def suite_entry(project, a, state=None):
     return entry, number
 
 
+def evidence_entry(project, a, kind, state=None):
+    """The entry of a run of `qargi suite run` (kind check: with --at, on the tree of a commit; hand: without it) from the arguments of `write check` or `write hand`.
+    It has no verb, branch, gates or attempt: it is no run of a verify, and nothing counts it as one."""
+    eid = secrets.token_hex(8)
+    ended = now()
+    status = None if a.result == "interrupted" or a.status == "" else int(a.status)
+    entry = {"schema": SCHEMA, "kind": ENTRY_KIND, "entry_kind": kind, "id": eid, "project": project, "time": ended, "name": a.name, "command": a.command,
+             "result": a.result, "status": status, "started": a.started, "ended": ended, "seconds": a.seconds, "queue_wait_s": max(a.queue_wait_s, 0),
+             "load_start": a.load_start if a.load_start and LOAD_RE.match(a.load_start) else None, "load_end": load_average()}
+    if kind == "check":
+        names = [n[:MAX_NAME] for n in read_lines(a.names)]
+        entry.update(head=a.head, tree=a.tree, environment_id=a.env_id or None, failing_tests=names[:MAX_FAILING], failing_total=len(names), log=keep_log(eid, a.log, state))
+    return entry
+
+
 def vendor_of(runtime):
     """The family name of the runtime's descriptor (its `family` field), or None when there is no such runtime or the descriptor has no family."""
     if not runtime:
@@ -426,7 +443,7 @@ def review_entry(project, a):
 
 
 # ---- the figures --------------------------------------------------------------------------------------------------------------
-# `stats` reads the suite entries and nothing else, and writes nothing. It is arithmetic on the entries, no verdict: a figure says what the history
+# `stats` reads the suite entries and, counted apart in `evidence`, the check and hand entries, and writes nothing. It is arithmetic on the entries, no verdict: a figure says what the history
 # holds, not what was merged or what to do. An entry that lacks the field a figure needs is left out of that figure and counted in `without`.
 
 WITHOUT = ("started", "seconds", "queue_wait_s", "result", "names", "superseded", "reruns_head", "reruns_tree", "interruptions", "commands",
@@ -497,6 +514,42 @@ def key_of(e, fields):
     return tuple(key)
 
 
+def summary(rows):
+    s = [seconds_of(e) for e in rows if seconds_of(e) is not None]
+    return {"runs": len(rows), "seconds": sum(s), "median_seconds": rank(s, 50)}
+
+
+def by_result(rows):
+    out = {"total": summary(rows)}
+    for r in RESULTS:
+        out[r] = summary([e for e in rows if e.get("result") == r])
+    return out
+
+
+def evidence_figures(entries, since=None):
+    """The runs, hours and median seconds by result of the check and hand entries (each id once; with since, those whose `started` is at or after it, and the
+    number left out because their start cannot be read): counted apart from the suite entries, since none of them is a verdict."""
+    out, seen, unplaced = {}, set(), 0
+    rows = {k: [] for k in EVIDENCE_KINDS}
+    for e in entries:
+        k = e.get("entry_kind")
+        if k not in rows or e["id"] in seen:
+            continue
+        seen.add(e["id"])
+        if since is not None:
+            t = time_of(e.get("started"), False)
+            if t is None:
+                unplaced += 1
+                continue
+            if t < since:
+                continue
+        rows[k].append(e)
+    for k in EVIDENCE_KINDS:
+        out[k] = by_result(rows[k])
+    out["unplaced"] = unplaced
+    return out
+
+
 def figures(entries, since=None):
     """The figures of the suite entries among `entries` (each id once, in file order) whose `started` is at or after `since` (seconds since the
     epoch; None: all), one dict of the kind qargi-history-stats without its project and skipped. See docs/reference/history.md for what each one is."""
@@ -520,12 +573,7 @@ def figures(entries, since=None):
                 kept.append(e)
         suite = kept
 
-    def summary(rows):
-        s = [seconds_of(e) for e in rows if seconds_of(e) is not None]
-        return {"runs": len(rows), "seconds": sum(s), "median_seconds": rank(s, 50)}
-    results = {"total": summary(suite)}
-    for r in RESULTS:
-        results[r] = summary([e for e in suite if e.get("result") == r])
+    results = by_result(suite)
     without["seconds"] = sum(1 for e in suite if seconds_of(e) is None)
     without["result"] = sum(1 for e in suite if e.get("result") not in RESULTS)
     waits = [e["queue_wait_s"] for e in suite if whole(e.get("queue_wait_s"))]
@@ -633,7 +681,8 @@ def figures(entries, since=None):
 
     return {"schema": SCHEMA, "kind": STATS_KIND, "since": None if since is None else time_text(since), "suite_entries": len(suite), "duplicate_ids": duplicates,
             "results": results, "queue_wait": {"seconds": sum(waits), "runs": len(waits)}, "names": names, "superseded_passes": superseded,
-            "reruns": rerun, "interrupted_heads": heads, "commands": commands, "gates": gates, "late_gate_fails": late, "without": without}
+            "reruns": rerun, "interrupted_heads": heads, "commands": commands, "gates": gates, "late_gate_fails": late, "without": without,
+            "evidence": evidence_figures(entries, since)}
 
 
 def hours(seconds):
@@ -657,7 +706,7 @@ def number(v):
 def stats_text(project, doc):
     """The text of the figures: hours with one decimal (the document has the seconds), at most TEXT_NAMES names, the commands cut at TEXT_COMMAND."""
     if not doc["suite_entries"]:
-        return "no suite entries of %s%s\n" % (project, "" if doc["since"] is None else " since " + doc["since"])
+        return "no suite entries of %s%s\n" % (project, "" if doc["since"] is None else " since " + doc["since"]) + evidence_text(doc["evidence"])
     r = doc["results"]
     out = ["%d suite %s of %s%s" % (doc["suite_entries"], "run" if doc["suite_entries"] == 1 else "runs", project, "" if doc["since"] is None else " since " + doc["since"]), ""]
     out += grid([("RESULT", "RUNS", "HOURS", "MEDIAN_S")] + [(k, str(r[k]["runs"]), hours(r[k]["seconds"]), number(r[k]["median_seconds"])) for k in ("total",) + RESULTS])
@@ -692,7 +741,20 @@ def stats_text(project, doc):
         out += ["", "left out of a figure for a missing field: " + ", ".join(left)]
     if doc["duplicate_ids"]:
         out.append("%d line(s) with an id already counted were left out" % doc["duplicate_ids"])
-    return "\n".join(out) + "\n"
+    return "\n".join(out) + "\n" + evidence_text(doc["evidence"], "\n")
+
+
+def evidence_text(ev, before=""):
+    """The lines of the check and hand runs (qargi suite run), none when there was none: their runs and hours by result. They are evidence, no verdict."""
+    if not any(ev[k]["total"]["runs"] for k in EVIDENCE_KINDS) and not ev["unplaced"]:
+        return ""
+    out = ["runs of qargi suite run (evidence, no verdict: not in the figures above):"]
+    for k, what in (("check", "check (--at REV)"), ("hand", "hand (without --at)")):
+        r = ev[k]
+        out.append("  %s: %d, %s hours; pass %d, fail %d, interrupted %d" % (what, r["total"]["runs"], hours(r["total"]["seconds"]), r["pass"]["runs"], r["fail"]["runs"], r["interrupted"]["runs"]))
+    if ev["unplaced"]:
+        out.append("  %d left out: their start cannot be placed against --since" % ev["unplaced"])
+    return before + "\n".join(out) + "\n"
 
 
 # ---- the read command ---------------------------------------------------------------------------------------------------------
@@ -708,7 +770,7 @@ def cell(v):
 def table(entries):
     rows = [("TIME", "KIND", "NAME", "HEAD", "TREE", "RESULT", "SECONDS", "ATTEMPT", "ID")]
     for e in entries:
-        suite = e.get("entry_kind") == "suite"
+        suite = e.get("entry_kind") in ("suite",) + EVIDENCE_KINDS     # a run: its name, head and result (a hand run has no head)
         rows.append((cell(e.get("time")), cell(e.get("entry_kind")), cell(e.get("name") if suite else e.get("slug")),
                      short(e.get("head") if suite else e.get("base_sha")), short(e.get("tree")),
                      cell(e.get("result") if suite else e.get("verdict")), cell(e.get("seconds")), cell(e.get("attempt")), cell(e.get("id"))))
@@ -716,7 +778,7 @@ def table(entries):
     return "\n".join("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows) + "\n"
 
 
-SHOW_ORDER = ("id", "entry_kind", "project", "time", "verb", "name", "branch", "host", "head", "tree", "result", "attempt", "started", "ended", "seconds", "queue_wait_s",
+SHOW_ORDER = ("id", "entry_kind", "project", "time", "verb", "name", "branch", "host", "head", "tree", "result", "status", "attempt", "started", "ended", "seconds", "queue_wait_s",
               "load_start", "load_end", "command", "environment_id", "log", "run", "slug", "verdict", "report_sha256", "base", "base_sha", "role",
               "class", "profile", "runtime", "model", "vendor", "tests_run")
 
