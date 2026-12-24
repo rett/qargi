@@ -22,6 +22,7 @@ The setup, once per project and host:
 
 What the verb does:
 
+0. Before anything else, and before anything is asked or sent, it makes the checks of `feature finish` that need no run, as `feature verify` on this host does: a head that finish would refuse today is refused as [`verify-not-finishable`](refusals.md#verify-not-finishable) and ssh is never called, unless `--checkpoint` is given ([git-flow](../flow/git-flow.md)).
 1. A pass recorded for the head is enough while it counts, wherever it was made; `--again` runs the commit all the same. A record that no longer says what was signed is written again from the result that is stored there.
 2. It runs the project's doctor command on a checkout of the head and asks the other host what it holds. An unknown key, another qargi, project, test command or `verify.environment` ends it before a commit is sent.
 3. It takes a result that is stored there when it ended after every run of the commit that is known here, waits for a run that goes on, and otherwise sends the commit (a git bundle of what that host lacks) and asks for a run. Nothing is pushed.
@@ -58,7 +59,7 @@ What bounds it:
 
 - The plan of `feature finish` names the key that signed the pass, and the finish still needs the owner's words.
 - The finish gives no proof line, so CI runs the whole suite of the merge.
-- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until a whole-suite run of this host has passed at the head of develop (`qargi release verify VERSION`, or the finish of a later feature whose run was made here).
+- The pass never serves a release: develop gets no record from such a finish, and `release start` refuses until a whole-suite run of this host has passed at the head of develop (`qargi release verify VERSION`, or the finish of a later feature whose run was made here). The release verbs check this themselves: where one needs the pass of this host (`release start` on develop, `release finish` without origin or with `--ignore-checks`), a record with `remote` does not count, and the refusal says that the run was made on another host and names `qargi release verify VERSION`.
 - Removing the line (`qargi marshal signers remove --suite`) ends what its passes count for: `feature finish` verifies the signature again.
 
 ## What the host needs

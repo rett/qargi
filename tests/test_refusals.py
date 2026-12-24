@@ -710,6 +710,7 @@ class TheShellHelpers(unittest.TestCase):
             verb=finish IGNORE_CHECKS=$WORDS PRC_STATE=$STATE PRC_WHY=$WHY PRC_ERROR='' PRC_REASON='' IGNORED='' nm=''
             CHECKS_FOR=$FOR CHECKS_SEEN=$SEEN
             verified() { printf '%s\\n' "$RECORD"; }
+            rec() { printf '%s\\n' "$RECFILE"; }   # the record file that verified read: one of a run on another host does not count (local_pass)
             if [ -n "$TREE" ]; then nm=bbbb; fi
             g() {
                 case "$*" in
@@ -723,9 +724,17 @@ class TheShellHelpers(unittest.TestCase):
         '''
         head = "a" * 40
 
-        def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree="", master="", files=""):
+        tmp = tempfile.mkdtemp(prefix="localpass.")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        local, remote = os.path.join(tmp, "local.json"), os.path.join(tmp, "remote.json")
+        with open(local, "w") as f:
+            json.dump({"sha": head, "result": "pass"}, f)
+        with open(remote, "w") as f:
+            json.dump({"sha": head, "result": "pass", "remote": {"principal": "qargi-b"}}, f)
+
+        def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree="", master="", files="", recfile=local):
             line = state + (": " + why if why else "")
-            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree, MASTER=master, HEAD_FILES=files,
+            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree, MASTER=master, HEAD_FILES=files, RECFILE=recfile,
                                        FOR=line if asked is None else asked, SEEN=line if seen is None else seen)
 
         def refused(result, phase, state, *texts):
@@ -767,6 +776,10 @@ class TheShellHelpers(unittest.TestCase):
                     # The local pass: none, a failed one, and one of another commit.
                     for record in ("", head + " fail", "b" * 40 + " pass"):
                         refused(run(phase, state, why=why, record=record), phase, state, "run qargi release verify 1.0.0")
+                    # A pass of the released head made on another host (the member `remote`) serves feature finish only.
+                    refused(run(phase, state, why=why, recfile=remote), phase, state,
+                            f"the passing run of the whole suite at {head[:12]} was made on another host (qargi-b, by qargi feature verify --on), "
+                            "and such a run serves feature finish only, never a release: run the whole suite on this host (qargi release verify 1.0.0)")
                     if phase == "plan":
                         continue
                     for asked in ("pass", "", "unreadable: gh pr checks failed (exit 124)"):

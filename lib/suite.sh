@@ -16,6 +16,11 @@
 #                                         as a verdict. A part of verify.environment that cannot be applied is refused (a check takes no waiver).
 #   suite.sh serve                        what ssh runs on the host that is to run a whole suite for another one: one request on standard input, one JSON object on standard
 #                                         output (lib/suite_serve.sh; docs/reference/suite-serve.md)
+#   suite.sh quiet [--load L --wait SECONDS [--free-mib N] | --off]
+#                                         the quiet start of this host (STATE/suite-queue/quiet.json): with no option print it; with --load and --wait set it (a
+#                                         feature verify, release verify or suite serve that has the slot waits up to SECONDS while the 1-minute load per CPU is
+#                                         above L, then is refused as suite-host-busy; with --free-mib also at once below N MiB free on the scratch filesystem);
+#                                         --off removes it. Unset by default. It decides when a run may start, never what a pass is
 #   suite.sh status [--json]              the holder and the waiters (position, project, verb, name, age, expected end or start); with --json one document of the draft kind qargi-suite-queue
 #
 # Moving a run forward in the queue is not offered: the order is the order of arrival.
@@ -174,6 +179,24 @@ case $verb in
       esac
     done
     exec python3 -I "$SQ_PY" status --state "$DA_STATE" ${json:+"$json"};;
+  quiet)
+    qu="usage: qargi suite quiet [--load L --wait SECONDS [--free-mib N] | --off]"
+    load='' wait='' free='' off=''
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --load|--wait|--free-mib) need_val "$1" "$#"; v=$2
+          case $1 in --load) load=$v;; --wait) wait=$v;; *) free=$v;; esac; shift 2;;
+        --off) off=1; shift;;
+        *) usage_die "$qu";;
+      esac
+    done
+    if [ -n "$off" ]; then
+      [ -z "$load$wait$free" ] || usage_die "$qu (--off takes no other option)"
+      exec python3 -I "$SQ_PY" quiet-off --state "$DA_STATE"
+    fi
+    if [ -z "$load$wait$free" ]; then exec python3 -I "$SQ_PY" quiet-show --state "$DA_STATE"; fi
+    { [ -n "$load" ] && [ -n "$wait" ]; } || usage_die "$qu (--load and --wait go together)"
+    exec python3 -I "$SQ_PY" quiet-set --state "$DA_STATE" --load "$load" --wait "$wait" ${free:+--free-mib "$free"};;
   serve) exec "$(dirname "$0")/suite_serve.sh" serve "$@";;
-  *) usage_die "usage: qargi suite run [--expect MINUTES] [--at REV] -- COMMAND [ARGS...] | qargi suite status [--json] | qargi suite serve";;
+  *) usage_die "usage: qargi suite run [--expect MINUTES] [--at REV] -- COMMAND [ARGS...] | qargi suite status [--json] | qargi suite quiet [--load L --wait SECONDS [--free-mib N] | --off] | qargi suite serve";;
 esac

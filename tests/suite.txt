@@ -120,6 +120,12 @@ full | par | 300 | 62 | bash tests/test_adopt.sh | lib/project.sh lib/methodolog
 full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/owned_refs.py lib/release_layout.py
 # NOT a measurement on the reference machine, an estimate to be re-recorded there at the next whole run: the queue checks (ten more verifies, waits of four seconds by the queue's own clock, two verifies of one name) roughly doubled this step. On the development host the step before the queue took 69s and with it 135s (alone, one after the other); the recorded 65s of the reference machine scaled by 135/69 gives 127s, recorded as 128s in tests/durations.txt, and the budget is that plus a tenth; the timeout is raised to keep the margin.
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
+# An estimate, not a measurement on the reference machine: 95 s on a development host beside one other step; re-recorded at the next whole run.
+full | par | 300 | 90 | bash tests/test_verify_ready.sh | lib/feature.sh lib/gitflow.sh lib/history.py lib/lead_usage.py lib/refusals.json
+# A join of two features (lib/feature.sh join_*): merge, verify, finish and its completion of about fifteen features of a scratch project. An estimate, not a measurement on the
+# reference machine: 193 s alone on a development host of 8 CPUs that carried other load (about 5), once the cases of a resolution by hand and a member checked out outside the
+# worktree root were added; re-recorded at the next whole run. Budget ceil(193 * 1.10) = 213 s; timeout about three times that.
+full | par | 640 | 213 | bash tests/test_join.sh | lib/feature.sh lib/gitflow.sh lib/marshal_store.py lib/refusals.json tests/fixtures/join-plain.golden tests/test_join.sh
 fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 # lib/release_notes.py, the notes of a release fitted to the 125000 characters of a release page: measured 6s alone.
 fast | par | 300 | 7 | python3 tests/test_release_notes.py | lib/release_notes.py lib/changelog_section.sh
@@ -139,6 +145,8 @@ full | par | 820 | 21 | bash tests/test_release_ci.sh finish | lib/release*.sh l
 fast | par | 300 | 18 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh lib/release_notes.py tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
 full | par | 600 | 102 | bash tests/test_release_push_dest.sh | lib/release*.sh lib/release*.py lib/feature.sh lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/release*.py
+# A release verb takes the pass of this host only, not a record of a run on another host: 17s alone on a host that is not the reference machine; budget ceil(17 * 1.10) = 19s.
+full | par | 300 | 19 | bash tests/test_release_local_pass.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1000 | 59 | bash tests/test_release_master_merge.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 # Initial scheduling uses targeted runs on eight CPUs under load (243s recovery,
@@ -421,6 +429,9 @@ fast | par | 300 | 6 | python3 tests/test_history.py | bin/qargi lib/history.py 
 fast | par | 300 | 26 | python3 tests/test_suite_queue.py | bin/qargi lib/suite_queue.py lib/suite_queue.sh lib/suite.sh lib/history.py lib/history_write.py lib/feature.sh lib/release.sh lib/gitflow.sh lib/lane.py lib/jsonkind.py lib/commands.py lib/help.py lib/guard.py lib/kinds/qargi-suite-queue.json docs/reference/suite-queue.md tests/test_suite_queue.py
 # qargi suite run --at REV (lib/suite.sh): a check of a scratch project on the path of feature verify, the refusals of finish, release start and release finish before and after, the launcher with a stand-in for systemd-run; measured 36s alone on a host that is not the reference machine; budget ceil(36 * 1.10) = 40s.
 full | par | 300 | 40 | bash tests/test_suite_check.sh | bin/qargi lib/suite.sh lib/gitflow.sh lib/feature.sh lib/release.sh lib/suite_env.py lib/suite_queue.sh lib/suite_queue.py lib/history.py lib/history_write.py lib/refusals.json lib/refusal.py lib/lib.sh tests/fixtures/fake-systemd-run tests/test_suite_check.sh
+# The quiet start of a host (qargi suite quiet): unset against what the tree before it printed (tests/fixtures/suite-quiet-off.golden), the wait, the refusals and the waiver; about twenty verifies of a scratch project.
+# Measured 100s on a second host (not the reference machine), most of it the verifies and the waits of 2s; budget ceil(100 * 1.10) = 110s, the timeout 300s.
+full | par | 300 | 110 | bash tests/test_suite_quiet.sh | lib/suite_queue.py lib/suite_queue.sh lib/suite.sh lib/refusals.json lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py tests/fixtures/suite-quiet-off.golden tests/test_suite_quiet.sh
 # The parts of a run for another host that decide without running anything (lib/suite_remote.py): 44 tests, 2s; the signatures are made with ssh-keygen.
 fast | par | 300 | 3 | python3 tests/test_suite_remote.py | lib/suite_remote.py lib/marshal_sign.py lib/gates.py
 # qargi suite serve on one host with a second state directory: 84 cases, about seventy calls of the verb and some fifteen detached runs, measured 87s (not the reference machine); budget ceil(87 * 1.10) = 96s.

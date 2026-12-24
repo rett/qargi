@@ -20,6 +20,8 @@
 743 python3 tests/test_member_skills.py
 264 bash tests/test_run_options.sh
 194 bash tests/test_fverify.sh
+95 bash tests/test_verify_ready.sh
+193 bash tests/test_join.sh
 103 python3 tests/test_startup.py
 147 bash tests/test_generator.sh
 248 bash tests/test_review.sh project
@@ -120,6 +122,7 @@
 39 bash tests/test_check_record_conformance.sh N
 216 bash tests/test_taskblock.sh
 54 bash tests/test_release_checks.sh
+17 bash tests/test_release_local_pass.sh
 76 bash tests/test_marshal_flow.sh
 95 bash tests/test_release_unrelated.sh
 41 bash tests/test_release_assets.sh
@@ -291,3 +294,4 @@
 60 bash tests/test_skip_report.sh
 16 bash tests/test_marshal_suite_signers.sh
 7 bash tests/test_runner_skips.sh
+100 bash tests/test_suite_quiet.sh

@@ -511,6 +511,36 @@
       "message": "{count} run(s) of this feature are still open: {runs}",
       "next": {"lead": "follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records", "host": "follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records"}
     },
+    "join-too-many": {
+      "rule": "A join feature holds two features at most",
+      "why": "two reviewed features may share one whole-suite run, one finish and one approval, and never more than two: with more, one failure in any of them throws away the run of all, and one approval covers more heads than the owner can weigh at once",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "count": "count"},
+      "message": "{verb}: {branch} would join {count} features, and a join takes two at most; nothing was changed",
+      "next": {"lead": "finish the other features on runs of their own; to take a feature out of a join, rebuild the join branch without its merge", "host": "finish the other features on runs of their own; to take a feature out of a join, rebuild the join branch without its merge"}
+    },
+    "join-member-moved": {
+      "rule": "A join is finished only while the head of each member feature is inside it",
+      "why": "the run of the join saw each member as it was merged; a commit made on a member afterwards was never run, reviewed or approved with the join, and the finish would land the member without it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "member": "ref", "head": "sha"},
+      "message": "{verb}: the member {member} of {branch} is at {head}, which the join does not hold; nothing was changed",
+      "next": {"lead": "merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish", "host": "merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish"}
+    },
+    "join-other-feature": {
+      "rule": "A join holds the work of its members and of no other feature, and no member is a join itself",
+      "why": "finish checks the lead, the open runs and the head of each member, and lands each member, only for the features merged into the join as members: the work of another feature, carried in by a member that is a join itself, by a task branch based on it or by a merge of another subject, would land on the one run and the one approval unchecked, and its branch and lease would stay as if nothing had landed",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "feature": "ref"},
+      "message": "{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed",
+      "next": {"lead": "merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work", "host": "merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work"}
+    },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",
       "why": "verify is what compares the refs of the repository with the ones the run was prepared on, so a run that never passed it may have moved a branch nobody looked at, and the merge would take its work in unchecked",
@@ -611,6 +641,16 @@
       "message": "{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite, or the command of a check of suite run --at, was not run and nothing was recorded",
       "next": {"lead": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again (a check: suite run with the same --at); an earlier record of the branch is left as it was", "host": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again (a check: suite run with the same --at); an earlier record of the branch is left as it was"}
     },
+    "verify-not-finishable": {
+      "rule": "feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint)",
+      "why": "a pass counts only for the exact commit it ran on, so a run on a head that finish would refuse for an open run, a develop it does not hold, a graft file, a replace ref, a draft or duplicate changelog numbers ends in a pass nobody can finish on: the fix is a new commit or a step outside the feature, and the hours of the run are lost; the checks are the ones finish makes before it reads the record, made earlier and nothing more",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "checks": "label-list"},
+      "message": "{verb}: feature finish would refuse {branch} today ({checks})",
+      "next": {"lead": "clear each check as its line under more says (the command is named there), then run {verb} again; with --checkpoint the run is a deliberate checkpoint instead: it runs, its pass is an ordinary pass, and feature finish makes these checks again", "host": "clear each check as its line under more says (the command is named there), then run {verb} again; with --checkpoint the run is a deliberate checkpoint instead: it runs, its pass is an ordinary pass, and feature finish makes these checks again"}
+    },
     "suite-queue-busy": {
       "rule": "A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out",
       "why": "two whole-suite runs of one user never overlap on a host, so a run waits for the slot of the one before it; a bound (--queue-wait SECONDS) lets a script or a supervisor stop waiting instead of holding its own verb for hours, and the refusal names the run that holds the slot so the wait is explained",
@@ -630,6 +670,16 @@
       "fields": {"cause": "enum:no-project,rev-unknown,environment,launcher"},
       "message": "suite run --at was refused ({cause}); the command did not run to a result and no line was written to the history",
       "next": {"lead": "the line after this one says what is wrong: run the check in the repository of a stored project or set QARGI_PROJECT, name a commit of that repository, or correct verify.environment (docs/reference/verify-environment.md), which refuses feature verify at that head the same way", "host": "the line after this one says what is wrong: run the check in the repository of a stored project or set QARGI_PROJECT, name a commit of that repository, or correct verify.environment (docs/reference/verify-environment.md), which refuses feature verify at that head the same way"}
+    },
+    "suite-host-busy": {
+      "rule": "With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named",
+      "why": "a whole run on a host that other work keeps busy, or whose scratch filesystem is nearly full, fails for the host and not for the change, and costs the hours of a run that proves nothing; the bound is the host's and decides only when a run may start, never what a pass is",
+      "class": "suite-queue",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "cause": "enum:load,free-space", "waited": "count"},
+      "message": "{verb} did not start its suite: this host is busy ({cause}) by the quiet start of qargi suite quiet, and the slot was given back",
+      "next": {"lead": "the more line says what was found and the bound; run {verb} again once the work beside it has ended or the scratch filesystem has room, or change the setting of this host (qargi suite quiet shows it, qargi suite quiet --off removes it); nothing was run, recorded or counted as an attempt, and no waiver was spent", "host": "the more line says what was found and the bound; run {verb} again once the work beside it has ended or the scratch filesystem has room, or change the setting of this host (qargi suite quiet shows it, qargi suite quiet --off removes it); nothing was run, recorded or counted as an attempt, and no waiver was spent"}
     },
     "suite-serve-refused": {
       "rule": "A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs",

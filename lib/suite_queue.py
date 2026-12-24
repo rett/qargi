@@ -58,6 +58,22 @@ directory only their user can write, but every field read from them is cut to pl
                                                         end of its bound
   suite_queue.py pids --state DIR                       the pids of the holder and of the waiters that are alive, one line, space separated (for the warning of other runs)
   suite_queue.py project                                the project in effect here (QARGI_PROJECT, else the one whose repository holds the current directory), or nothing
+  suite_queue.py quiet --state DIR --owner PID [--result FILE] [--poll S]
+                                                        the quiet start of this host (the file quiet.json of the queue directory, written by `qargi suite quiet`), for a
+                                                        feature verify, release verify or suite serve that holds the slot: with no file, exit 0 at once, reading nothing else
+                                                        and printing nothing. With it, exit 4 at once when the scratch filesystem of the run (TMPDIR when it is a directory,
+                                                        else /tmp) has less free space than the setting names; else, while the 1-minute load per CPU is above the bound, one
+                                                        line on standard error says what it waits for and until when, and the load is read again every POLL seconds, for at
+                                                        most the wait of the setting: exit 0 once it is at or below the bound, 4 when it is still above at the end. RESULT gets
+                                                        `status=ok|load|free`, `waited=SECONDS` and, for load and free, `found=TEXT` (what was found and the bound, in words).
+                                                        Exit 3 when OWNER is gone, 1 for a setting that cannot be read. Tests only: QARGI_TEST_LOAD=PATH (the first word of
+                                                        the file is the 1-minute load per CPU, read in place of /proc/loadavg and the count of CPUs, at every poll) and
+                                                        QARGI_TEST_FREE_MIB=N (the free MiB of the scratch filesystem) stand in for the host; nothing else reads them
+  suite_queue.py quiet-show --state DIR                 the setting in words (off when there is none)
+  suite_queue.py quiet-set --state DIR --load L --wait S [--free-mib N]
+                                                        write the setting (load per CPU: a number above 0 and at most 64 with at most two decimals; wait: whole seconds,
+                                                        0 to 86400; free: whole MiB, 1 to 16777216); print it in words
+  suite_queue.py quiet-off --state DIR                  remove the setting; print that it is off
 
 Exit status of status: 0 after a document or the text, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file
 (nothing is printed). Moving a run forward in the queue is not offered.
@@ -99,6 +115,11 @@ NOTHING = object()   # describe() was given no record to go by: it reads one
 TEXT = re.compile(r"[^A-Za-z0-9._:@+/ -]")
 HEAD = re.compile(r"^[0-9a-f]{7,64}$")
 PROJECT = re.compile(r"^[a-z][a-z0-9]{0,23}$")
+QUIET = "quiet.json"   # the quiet start of this host (qargi suite quiet): {schema, load_per_cpu, wait_s, free_mib}; no file, no setting
+QUIET_POLL = 1.0
+QUIET_LOAD = re.compile(r"^[0-9]{1,2}(\.[0-9]{1,2})?$")
+QUIET_WAIT_MAX = 86400
+QUIET_FREE_MAX = 16 * 1024 * 1024
 
 
 class QueueError(Exception):
@@ -581,6 +602,152 @@ def acquire_main(a):
     return {"ok": 0, "busy": EX_BUSY, "gone": EX_GONE, "reentry": EX_REENTRY}[status]
 
 
+# ---- the quiet start of this host (qargi suite quiet) ----------------------------------------------------------------------------
+
+def quiet_path(state):
+    return os.path.join(queue_dir(state), QUIET)
+
+
+def quiet_load_value(text_):
+    """The load bound as written (a string of digits with at most two decimals, above 0 and at most 64) as a float, else None."""
+    if not isinstance(text_, str) or not QUIET_LOAD.fullmatch(text_):
+        return None
+    v = float(text_)
+    return v if 0 < v <= 64 else None
+
+
+def quiet_read(state):
+    """The setting of this host: None when there is none, else {load (float), load_text, wait (s), free (MiB or None)}. A file that is not a setting
+    (a link, not JSON, a value out of its range) is a QueueError: a host that set a bound is not run as one without it."""
+    path = quiet_path(state)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise QueueError("the quiet setting %s cannot be read (%s)" % (path, e.strerror or e))
+    try:
+        with os.fdopen(fd, "rb") as f:
+            raw = f.read(4097)
+        doc = json.loads(raw.decode("utf-8")) if len(raw) <= 4096 else None
+    except (OSError, ValueError):
+        doc = None
+    ok = isinstance(doc, dict) and set(doc) == {"schema", "load_per_cpu", "wait_s", "free_mib"} and doc["schema"] == 1
+    load = quiet_load_value(doc.get("load_per_cpu")) if ok else None
+    wait = whole(doc.get("wait_s"), QUIET_WAIT_MAX) if ok else None
+    free = doc.get("free_mib") if ok else None
+    if load is None or wait is None or not (free is None or whole(free, QUIET_FREE_MAX)):
+        raise QueueError("the quiet setting %s is not one that qargi suite quiet writes: set it again (qargi suite quiet --load L --wait S) or remove it "
+                         "(qargi suite quiet --off); nothing was run" % path)
+    return {"load": load, "load_text": doc["load_per_cpu"], "wait": wait, "free": free}
+
+
+def quiet_words(q):
+    if q is None:
+        return "off: a whole-suite run starts as soon as it has the slot"
+    words = "on: a feature verify, release verify or suite serve that has the slot waits up to %d s while the 1-minute load per CPU is above %s, then is refused (suite-host-busy)" % (
+        q["wait"], q["load_text"])
+    if q["free"] is not None:
+        words += "; it is refused at once when the scratch filesystem of the run has less than %d MiB free" % q["free"]
+    return words
+
+
+def quiet_set(state, load, wait, free):
+    if quiet_load_value(load) is None:
+        raise ValueError("--load is the 1-minute load per CPU: a number above 0 and at most 64, with at most two decimals (0.5)")
+    if not re.fullmatch(r"[0-9]{1,5}", wait or "") or int(wait) > QUIET_WAIT_MAX:
+        raise ValueError("--wait is whole seconds from 0 to %d" % QUIET_WAIT_MAX)
+    if free is not None and (not re.fullmatch(r"[1-9][0-9]{0,7}", free) or int(free) > QUIET_FREE_MAX):
+        raise ValueError("--free-mib is whole MiB from 1 to %d" % QUIET_FREE_MAX)
+    prepare(state)
+    doc = {"schema": 1, "load_per_cpu": load, "wait_s": int(wait), "free_mib": None if free is None else int(free)}
+    L._atomic(quiet_path(state), (json.dumps(doc, sort_keys=True) + "\n").encode("utf-8"))
+    return quiet_read(state)
+
+
+def quiet_off(state):
+    try:
+        os.unlink(quiet_path(state))
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def load_per_cpu():
+    """The 1-minute load of this host divided by its CPUs; under the tests the first word of the file QARGI_TEST_LOAD names."""
+    stand = os.environ.get("QARGI_TEST_LOAD")
+    if stand:
+        with open(stand, encoding="utf-8") as f:
+            return float(f.read().split()[0])
+    return os.getloadavg()[0] / (os.cpu_count() or 1)
+
+
+def scratch_dir():
+    """The directory a suite makes its temporary files in: TMPDIR when it names a directory, else /tmp."""
+    t = os.environ.get("TMPDIR", "")
+    return t if t and os.path.isdir(t) else "/tmp"
+
+
+def free_mib(where):
+    """The MiB free to this user on the filesystem of where; under the tests QARGI_TEST_FREE_MIB."""
+    stand = os.environ.get("QARGI_TEST_FREE_MIB")
+    if stand:
+        return int(stand)
+    st = os.statvfs(where)
+    return st.f_bavail * st.f_frsize // (1024 * 1024)
+
+
+def quiet_check(state, owner, poll=QUIET_POLL, err=None, clock=time.monotonic, wall=time.time, sleep=time.sleep):
+    """(status, waited, found): ok when this host is quiet enough by its setting (or has none), free when the scratch filesystem has less room than
+    it names, load when the load per CPU stayed above the bound for the whole wait, gone when the owner ended. Prints one line while it waits."""
+    err = err or sys.stderr
+    q = quiet_read(state)
+    if q is None:
+        return "ok", 0, ""
+    if q["free"] is not None:
+        where = scratch_dir()
+        have = free_mib(where)
+        if have < q["free"]:
+            return "free", 0, "the scratch filesystem of the run (%s) has %d MiB free, below the %d MiB of qargi suite quiet" % (text(where, 200), have, q["free"])
+    load = load_per_cpu()
+    if load <= q["load"]:
+        return "ok", 0, ""
+    t0 = clock()
+    if q["wait"] > 0:
+        until = time.strftime("%H:%M:%S", time.localtime(wall() + q["wait"]))
+        print("qargi: suite host: the 1-minute load is %.2f per CPU, above the %s of qargi suite quiet: this run waits for it to fall, until %s at the latest" % (
+            load, q["load_text"], until), file=err, flush=True)
+    while True:
+        left = q["wait"] - (clock() - t0)
+        if left <= 0:
+            return "load", int(clock() - t0), "the 1-minute load was %.2f per CPU after %d s of waiting, above the %s of qargi suite quiet" % (
+                load, int(clock() - t0), q["load_text"])
+        sleep(min(poll, left))
+        if who(owner) is None:
+            return "gone", int(clock() - t0), ""
+        load = load_per_cpu()
+        if load <= q["load"]:
+            return "ok", math.ceil(clock() - t0), ""
+
+
+def quiet_main(a):
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, _stop)
+    try:
+        status, waited, found = quiet_check(a.state, a.owner, a.poll)
+    except (QueueError, OSError, ValueError, IndexError) as e:
+        print("qargi: suite quiet: %s" % (getattr(e, "strerror", None) or e), file=sys.stderr)
+        return 1
+    lines = ["status=%s" % status, "waited=%d" % waited] + (["found=%s" % found] if found else [])
+    if a.result:
+        try:
+            L._atomic(a.result, ("\n".join(lines) + "\n").encode("utf-8"))
+        except OSError as e:
+            print("qargi: suite quiet: cannot write %s: %s" % (a.result, e.strerror or e), file=sys.stderr)
+            return 1
+    return {"ok": 0, "load": EX_BUSY, "free": EX_BUSY, "gone": EX_GONE}[status]
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog="suite_queue.py", allow_abbrev=False)
     sub = p.add_subparsers(dest="what", required=True)
@@ -609,6 +776,20 @@ def main(argv):
     s = sub.add_parser("pids")
     s.add_argument("--state", required=True)
     sub.add_parser("project")
+    s = sub.add_parser("quiet")
+    s.add_argument("--state", required=True)
+    s.add_argument("--owner", type=int, required=True)
+    s.add_argument("--result", default="")
+    s.add_argument("--poll", type=float, default=QUIET_POLL)
+    s = sub.add_parser("quiet-show")
+    s.add_argument("--state", required=True)
+    s = sub.add_parser("quiet-set")
+    s.add_argument("--state", required=True)
+    s.add_argument("--load", required=True)
+    s.add_argument("--wait", required=True)
+    s.add_argument("--free-mib", default=None)
+    s = sub.add_parser("quiet-off")
+    s.add_argument("--state", required=True)
     a = p.parse_args(argv)
     try:
         if a.what == "prepare":
@@ -627,6 +808,25 @@ def main(argv):
             d = queue_dir(a.state)
             rec = live_holder(d)
             print(" ".join(str(x) for x in ([rec["pid"]] if rec else []) + [w["pid"] for w in waiters(d)]))
+            return 0
+        if a.what == "quiet":
+            if a.poll <= 0:
+                p.error("--poll is more than 0")
+            return quiet_main(a)
+        if a.what == "quiet-show":
+            print("suite quiet: " + quiet_words(quiet_read(a.state)))
+            return 0
+        if a.what == "quiet-set":
+            try:
+                q = quiet_set(a.state, a.load, a.wait, a.free_mib)
+            except ValueError as e:
+                print("qargi: %s" % e, file=sys.stderr)
+                return 2
+            print("suite quiet: " + quiet_words(q))
+            return 0
+        if a.what == "quiet-off":
+            gone = quiet_off(a.state)
+            print("suite quiet: " + quiet_words(None) + ("" if gone else " (it was off)"))
             return 0
         if a.what == "project":
             from help import infer_project

@@ -6,6 +6,8 @@ Running two whole suites at once can cause timeouts. For the same user on the sa
 - `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs. With `--at REV` it is a [check of a commit](#a-check-of-a-commit): the command runs on the tree of REV as `feature verify` runs its suite.
 - `qargi suite serve` takes the slot for a run that [another host asks for](suite-serve.md), as `feature verify` does; it is listed with the verb `suite serve` and the name of the feature.
 
+`qargi suite quiet` sets the [quiet start](#quiet-start) of this host: a bound of the load and the free space that a verify waits for, once it has the slot, before its suite starts.
+
 `qargi suite status [--json]` shows who holds the slot, who waits, and when each is expected to end or start (see [Expected ends and starts](#expected-ends-and-starts)). Checks a member runs in its clone stay outside the queue (see [Lead side only](#lead-side-only)).
 
 ## Where it is
@@ -72,6 +74,36 @@ They are shown here:
 ## `--queue-wait SECONDS`
 
 `qargi feature verify NAME` and `qargi release verify VERSION` take `--queue-wait SECONDS`, a whole number. Without it the wait has no bound. At the bound the run is **refused** as the catalogue code `suite-queue-busy` ([refusals](refusals.md#suite-queue-busy); exit 1), which names the holder and the seconds waited. The refusal comes before anything is run, claimed or written: no history entry, no record of the branch, no log, no attempt counted, no waiver of `verify.environment` spent, and no file of the run left in the queue. `--queue-wait 0` refuses at once when the slot is not free, and also when it is free and another run is ahead of this one.
+
+## Quiet start
+
+A whole run on a host that other work keeps busy, or whose scratch filesystem is nearly full, can fail for the host and not for the change. The quiet start holds such a run back before its suite starts. It is a setting of this host and this user, unset by default:
+
+```
+qargi suite quiet                                         print it
+qargi suite quiet --load 0.5 --wait 300 [--free-mib 4096] set it
+qargi suite quiet --off                                   remove it
+```
+
+- `--load L` is the bound of the 1-minute load divided by the CPUs of the host (a number above 0 and at most 64, with at most two decimals). `--wait SECONDS` (0 to 86400) is how long a run waits for the load to fall to it. `--free-mib N` is the least free space, in MiB, of the scratch filesystem of the run: the directory `TMPDIR` names when it is a directory, else `/tmp`.
+- It is kept in `suite-queue/quiet.json` (mode 600), beside the queue, and never in a repository or in the answers of a project. A lead-state bundle does not carry it, as it does not carry the queue: each host sets its own.
+
+**What a run does with it.** `feature verify`, `release verify` and `suite serve` read it once they have the slot, before the suite starts:
+
+1. With a free space set and less free than it names, the run is refused at once.
+2. With the load above the bound, it prints one line on standard error and reads the load again every second:
+
+   ```
+   qargi: suite host: the 1-minute load is 0.82 per CPU, above the 0.5 of qargi suite quiet: this run waits for it to fall, until 14:37:05 at the latest
+   ```
+
+   It goes on as soon as the load is at or below the bound. When the wait runs out it is refused (with `--wait 0`, at once and without the line).
+
+The refusal is [`suite-host-busy`](refusals.md#suite-host-busy) (exit 1), with a `more:` line that says what was found and the bound. It is made as `suite-queue-busy` is: the slot is given back first, and nothing is run, recorded or counted as an attempt, with no history entry, no record of the branch, no log and no waiver of `verify.environment` spent. A file that `qargi suite quiet` did not write (a link, other JSON, a value out of range) stops the run with an error and nothing run, so a host that set a bound is never run as one without it.
+
+**Unset**, the verbs find no file and go on: their output, the record of the branch and the history are those of a run without the feature. `qargi suite run`, a run by hand, is never held back. `feature verify --on HOST` asks another host: the setting of the host that runs the suite applies there, through its `suite serve`, and the refusal comes back as the reason of the run (`gone`, code `suite-host-busy`); the setting of the asking host does not apply to it.
+
+**Who sets it.** The lead of this host, or the person who owns the host: `qargi suite` is the lead's under the member guard, which also refuses a member a write into `suite-queue/`. Setting or removing it takes no plan token and no owner's words, unlike a loosening of `verify.environment`, because it changes neither what a pass means nor what is accepted: a pass is still a pass of the exact commit and tree under the same command and environment id, `feature finish` and `release start` read the same records and accept the same ones, and nothing in a record or a history entry says whether the setting was on. All it decides is whether a run starts now or is refused before it has started; a refused run leaves nothing that anything later reads.
 
 ## `qargi suite run [--expect MINUTES] -- COMMAND [ARGS...]`
 

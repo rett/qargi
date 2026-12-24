@@ -113,8 +113,20 @@ refusal changes nothing.
    feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
    this order: `feature finish` asks for the passing run and not for a sign-off.
+   Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
+   `feature finish` that need no run: no open run of the feature, develop inside the head (read with replace objects off), no graft
+   file, no replace ref of the head, no history of a detached branch, no draft, no duplicate changelog numbers, and origin's develop
+   inside develop (asked with `ls-remote`; an origin that cannot be asked is a note); while a finish that was cut off waits to be
+   completed, only the graft file and the replace ref, as its completion makes. A check that fails refuses the run
+   (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
+   taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
+   its pass is an ordinary pass, and `feature finish` makes all of its checks again.
+   `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
+   (`review: accept at COMMIT by SLUG, N commit(s) behind`, or that there is none). It is a note: a review entry is evidence, not
+   a sign-off.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
-   current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
+   current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
+   whether develop is still inside that head (when it is not, a sync and a new run are due). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run
    the suite again on the same head: qargi does not refuse it and asks for no new commit. A changed head needs its affected checks
    and a review of the new head. `feature finish` needs a passing run at the current head, and so does a release that needs a run of
@@ -607,6 +619,42 @@ names the tag (`merging tag VERSION (the master merge commit abc1234) conflicts`
 worktree and a run with `--resolved` uses it only when it is a merge of exactly the current master and the release branch head
 (any other file is removed and the merge made anew). A finish that fails otherwise (the second merge fails without a conflict, or its
 changelog check refuses) removes the file it wrote; one an earlier run wrote stays.
+
+## A join of two features
+
+Two features that are both reviewed and waiting may share one whole-suite run, one finish and one approval, never more than two.
+Start a join feature and merge each into it, then sync, verify and finish the join:
+
+```
+qargi feature start pair --purpose "login and audit, one run"
+qargi feature merge pair feature/login
+qargi feature merge pair feature/audit
+qargi feature sync pair && qargi feature verify pair && qargi feature finish pair
+```
+
+- The members are read from the history of the join: each merge on its first-parent line since develop whose subject is the one
+  `feature merge` writes (`Merge branch 'feature/login' into feature/pair`), its second parent the member's head as merged. No record
+  is kept beside the repository, so a join reads the same on every machine. A feature that merged only task branches has no member,
+  and every verb behaves for it as before.
+- `feature merge` asks the marshal for the member as for the join: the caller must lead both. A third feature, or a join whose own
+  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A member that is a join itself, and
+  the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
+  are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
+  branches is not a join, and its merges are not checked so.
+- `feature status` lists each member with its head (inside the join, moved since it was merged, or without a branch), and
+  `feature list` ends the join's line with `[join of feature/audit, feature/login]` and reports no overlap of a join with its member.
+- `feature finish` asks the marshal for each member, refuses more than two features (`join-too-many`), a member that is a join
+  itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
+  (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
+  (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,
+  before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so the one
+  approval covers exactly those heads.
+- Once develop holds the merge, a member lands only when its current head is the one the plan named and develop holds it: its
+  branch is deleted as finish deletes its own (here, and on origin under `branches.delete_merged` `local+remote` when the plan named
+  its tip there) and its lease is released. A member that moved meanwhile, for example before a finish that was cut off is
+  completed, to a head develop holds or not, is kept with its lease and named on standard error.
+- Never hold a ready feature back for a join, and never finish a member on the join's run. A failed run of a join is followed as any
+  failed run: a fix is a new commit on the join (or a member merged again) with its affected checks and a review, then verify.
 
 ## A dry run before asking the owner
 

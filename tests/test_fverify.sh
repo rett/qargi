@@ -160,22 +160,24 @@ kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
 out=$($F verify wn 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "a pid file whose process is gone is ignored" || no "dead pid: $out"
 rm -f "$T/s/busy/app.verify.other.pid"
-# a local run of this repository with recent activity
+# a local run of this repository with recent activity (a registry line of the warning alone, which the reader of the open runs cannot read: feature finish would
+# refuse, so each verify here is a deliberate checkpoint)
 RUN=$T/run1; mkdir -p "$RUN/clone/.git" "$RUN/out"; echo x > "$RUN/started"; echo y > "$RUN/clone/.git/index"
 jq -nc --arg r "$RUN" --arg p "$R" '{run:$r, slug:"x", repo:$p}' > "$T/s/local-runs.jsonl"
-out=$($F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
 grep -q "^qargi: warning: the local run $RUN of app had activity in the last 10 minutes" <<<"$out" && ok "a local run of the repository with a recent file: a warning" || no "recent run: $out"
 find "$RUN" -exec touch -d '3 hours ago' {} +
-out=$($F verify wn 2>&1)
-[ "$(warns "$out")" = 0 ] && ok "the same run, quiet for hours: no warning" || no "old run: $out"
-touch "$RUN/clone/.git/index"; out=$(QARGI_ACTIVE_MINUTES=0 $F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
+[ "$(warns "$out")" = 0 ] && grep -q "^full suite: pass" <<<"$out" && ok "the same run, quiet for hours: no warning" || no "old run: $out"
+touch "$RUN/clone/.git/index"; out=$(QARGI_ACTIVE_MINUTES=0 $F verify wn --checkpoint 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "QARGI_ACTIVE_MINUTES sets how recent counts" || no "minutes: $out"
 jq -nc --arg r "$RUN" --arg p "$R" --arg c "2026-01-01T00:00:00Z" '{run:$r, slug:"x", repo:$p, cleaned:$c}' > "$T/s/local-runs.jsonl"
-out=$($F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "a cleaned run is not counted" || no "cleaned run: $out"
 jq -nc --arg r "$RUN" --arg p "$T/elsewhere" '{run:$r, slug:"x", repo:$p}' > "$T/s/local-runs.jsonl"
-out=$($F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "nor is a run of another repository" || no "other repo run: $out"
+rm -f "$T/s/local-runs.jsonl"
 # a tests/run.sh process whose directory belongs to this repository (Linux: /proc)
 if [ -d /proc/$$ ]; then
   mkdir -p "$R/sleeper/tests" "$T/other/tests"; git init -q "$T/other"

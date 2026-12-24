@@ -55,7 +55,8 @@ $F start f >/dev/null 2>&1
 # what the tree before verify.environment printed for it (the tree at 791595a1, before the flow verbs used the launcher); this tree must print the same, byte for byte.
 # The differences are the state listing at its end: the history of the runs (history/PROJECT.jsonl and suite-logs/runs/, lib/history.py) and the queue of the whole-suite runs
 # (suite-queue/ and its lock file, lib/suite_queue.py) and the directories of the skip reports (suite-logs/*.skips) are new, added to the listing by hand, and so is the line `expected length:` of the two verify verbs (unknown for the first
-# run; after it a guess from the passes there are, each of less than a minute).
+# run; after it a guess from the passes there are, each of less than a minute), and so are the notes `review: ...` of feature verify and status and the lines of status on develop inside
+# each feature that holds a pass (lib/feature.sh review_note, develop_inside_lines).
 # OFF_GOLDEN_WRITE=FILE OFF_GOLDEN_ONLY=1 writes the file from the tree under test: only a deliberate change of what the verbs print with the setting off may do that.
 offscen() {
   say() { echo "### $*"; "$DA" "$@" 2>&1; echo "rc=$?"; }
