@@ -66,7 +66,8 @@
 92 bash tests/test_adopt.sh
 310 python3 tests/test_attempt_integration.py PrepareAndVerify
 155 bash tests/test_finish_secret_scan.sh
-35 bash tests/test_finish_trailers.sh
+35 bash tests/test_finish_trailers.sh read
+313 bash tests/test_finish_trailers.sh feature
 72 bash tests/test_marshal.sh
 259 bash tests/test_local.sh refs
 162 bash tests/test_plan_record_sites.sh

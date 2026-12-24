@@ -5,9 +5,18 @@
 # the one read of the whole range and the read of each commit agree on the built-in lines, a key with *, a listed key, a body line, invalid UTF-8 bytes and
 # 0x1e bytes, in the locales C.UTF-8 and C. The clean path runs one git process (git log), the rule off none; a range or a message that cannot be read, or
 # answers that cannot be read, fail closed; the commits of the long-lived branches and of a fork's upstream line are not read; a merge resolved by hand and
-# taken with --resolved is refused with its worktree kept and taken after an amend.
-# Hermetic: a scratch HOME, configuration and state, a repository with no origin. Run: tests/test_finish_trailers.sh
+# taken with --resolved is refused with its worktree kept and taken after an amend. No encoding a configuration or a commit names, no graft file, shallow file or
+# shallow clone hides a line; a line with TABs or of 200 kB is shown safely and at once.
+# The feature side (lib/feature.sh): feature verify refuses before the suite runs and --checkpoint notes it; feature finish refuses the plan, the apply, a dry run,
+# a merge a hook added a line to and a merge given with --resolved whose third parent brings one; the plan line and the token cover the rule, and with the rule off
+# neither has a word of it; a fork, a join, a cleaned run whose commit is reworded, and a finish that was cut off.
+# Hermetic: a scratch HOME, configuration and state, a repository with no origin (a bare one for the cut-off finish). Run: tests/test_finish_trailers.sh [PART]
+# PART picks what runs, one step of tests/suite.txt each: read (the check itself, lib/gitflow.sh, and --resolved) and feature (feature verify and finish); without it, both.
+PARTS="read feature"
 set -u
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_finish_trailers.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -45,7 +54,7 @@ refused() { grep -q "^qargi-refusal/1 {\"code\":\"$1\",\"exit\":1,\"verb\":\"$2\
 calls() { if [ -f "$T/gitcalls" ]; then wc -l < "$T/gitcalls"; else echo 0; fi; }
 tmp_empty() { [ -z "$(ls -A "$T/tmp")" ]; }
 
-# 1. the one read of the range and the read of each commit agree, message by message, in C.UTF-8 and C
+# the messages of the commits
 msg co 'task\n\nCo-Authored-By: Example Agent <agent@example.com>\n'
 msg gen 'task\n\nGenerated with an example tool\n'
 msg genby 'task\n\n  Generated-by: an example tool\n'
@@ -60,6 +69,9 @@ msg rs_only 'task\036 with a record separator\n\0360123456789abcdef0123456789abc
 msg clean 'task\n\nA body line, and one more.\n'
 msg space 'task\n\nCo-authored by: Example Agent <agent@example.com>\n'
 msg unihyphen 'task\n\nCo\342\200\220authored\342\200\220by: Example Agent <agent@example.com>\n'
+
+if part read; then
+# 1. the one read of the range and the read of each commit agree, message by message, in C.UTF-8 and C
 for loc in C.UTF-8 C; do
   for m in co gen genby star key body bad_co bad_start bad_only rs_co rs_only clean space unihyphen; do
     b=agree/$m; git -C "$R" branch -f "$b" develop; c=$(mkc "$b" "$T/m/$m")
@@ -292,5 +304,151 @@ git -C "$cd2" commit -q -m "Merge branch 'develop' into feature/ro" -m "Co-Autho
 out=$($DA feature sync ro --resolved 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R" merge-base --is-ancestor develop feature/ro && [ ! -d "$cd2" ] && ok "with the rule off the same merge is taken by --resolved, as before" || no "rule off resolved: rc=$rc $out"
 tmp_empty && ok "and TMPDIR is empty at the end" || no "TMPDIR holds: $(ls -A "$T/tmp")"
+
+fi
+if part feature; then
+# 12. the feature side: feature verify refuses before the run, feature finish on the plan, a dry run and the merge it made, and the plan token covers the rule
+F="$DA feature"; REC=$T/s/releases; CO='Co-Authored-By: Example Agent <agent@example.com>'
+fans() { answers "$1 | .test_command = \"echo ran >> $T/ran\""; rm -f "$T/ran"; }   # JQ: the answers, with a suite that leaves a line in $T/ran
+run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
+saw() { out | grep -qE -- "$1"; }
+sawf() { out | grep -qF -- "$1"; }
+code() { grep -m1 '^qargi-refusal/1 ' "$T/e" | grep -q "\"code\":\"$1\",\"exit\":1,\"verb\":\"$2\""; }   # CODE VERB
+tip() { git -C "$R" rev-parse -q --verify "$1^{commit}" 2>/dev/null; }
+addc() { # BRANCH MSGFILE: a commit on BRANCH that adds a file of its own, with the message as git commit takes it; prints its id
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$1" > "$w/${w##*/}.txt"; git -C "$w" add -A; git -C "$w" commit -q -F "$2"; git -C "$w" rev-parse HEAD
+  git -C "$R" worktree remove --force "$w"
+}
+start() { $F start "$1" >/dev/null 2>&1 || no "feature start $1"; }
+# develop holds a commit with a co-author line, and so does the branch upstream (a fork's upstream line): no feature below is held to either
+answers "$RULE"; tip upstream >/dev/null || git -C "$R" branch upstream master; addc upstream "$T/m/co" >/dev/null; addc develop "$T/m/co" >/dev/null
+plan() { run $F finish "$@"; TOK=$(tok < "$T/o"); }   # NAME [OPTION]: the plan of finish, its token in TOK
+
+# 12a. verify refuses before the suite runs, --checkpoint notes it, and finish refuses the plan, the apply and a dry run
+fans "$RULE"; start two2; a1=$(addc feature/two2 "$T/m/co"); addc feature/two2 "$T/m/clean" >/dev/null; a2=$(addc feature/two2 "$T/m/key"); d0=$(tip develop); h=$(tip feature/two2)
+run $F verify two2
+[ $rc = 1 ] && code verify-not-finishable "feature verify" && grep -q 'checks=finish-trailer-rejected"' "$T/e" && [ ! -e "$T/ran" ] && [ ! -e "$REC/app-feature_two2.json" ] \
+  && sawf "  finish-trailer-rejected: 2 commit(s) of feature/two2 that no long-lived branch holds carry an attribution line the project refuses (${a1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${a2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by)); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge), then verify the new head" \
+  && ok "feature verify refuses a head with refused lines (verify-not-finishable, the check named with each commit and line) before the suite runs" || no "verify: rc=$rc $(out)"
+run $F verify two2 --checkpoint
+[ $rc = 0 ] && [ -e "$T/ran" ] && sawf '  finish-trailer-rejected: 2 commit(s) of feature/two2 ' && sawf 'the run goes on as a deliberate checkpoint' && ok "with --checkpoint the same is a note and the run goes on" || no "checkpoint: rc=$rc $(out)"
+for o in "" "--dry-run" "--plan 0123456789ab --approved go"; do
+  # shellcheck disable=SC2086  # the options are words
+  run $F finish two2 $o
+  [ $rc = 1 ] && code finish-trailer-rejected "feature finish" && ! saw '^plan token: ' && [ "$(tip develop)" = "$d0" ] && [ "$(tip feature/two2)" = "$h" ] \
+    && sawf "feature finish: 2 commit(s) of feature/two2 carry an attribution line the project refuses (review.trailer_policy reject): ${a1:0:12}, ${a2:0:12}; nothing was run, merged, moved or pushed" \
+    && sawf "Reword them on feature/two2, which no long-lived branch holds: clean the feature's runs first (qargi local clean RUN), then git commit --amend for the tip, or git rebase -i --rebase-merges develop with reword (merge -c for a merge commit). Then qargi feature verify two2 (a pass counts only at the head it ran on) and finish" \
+    && ok "feature finish ${o:-(plan)} refuses the head although its suite passed: both commits named, develop unmoved" || no "finish $o: rc=$rc $(out)"
+done
+
+# 12b. the way the refusal names clears it; the plan line; a rule switched off or changed after the plan makes the plan stale
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/two2
+GIT_SEQUENCE_EDITOR='sed -i s/^pick/reword/' GIT_EDITOR='sed -i -E "/^(Co-Authored|Signed-off)/d"' git -C "$w" rebase -q -i --rebase-merges develop >/dev/null 2>&1; git -C "$R" worktree remove --force "$w"
+plan two2; [ $rc = 1 ] && saw 'the whole suite has no passing run at the head of feature/two2' && ok "after the reword the pass of the old head does not count" || no "old pass: rc=$rc $(out)"
+rm -f "$T/ran"; run $F verify two2; [ $rc = 0 ] && [ -e "$T/ran" ] && ok "after git rebase -i --rebase-merges develop with reword the new head is verified" || no "verify reworded: rc=$rc $(out)"
+PL='attribution lines (review.trailer_policy reject; also refused: Signed-off-by, Assisted-*): none in the 3 commit(s) of feature/two2 that no long-lived branch holds'
+plan two2; t1=$TOK
+[ $rc = 0 ] && [ -n "$t1" ] && [ "$(grep -A1 '^merge into: develop$' "$T/o" | tail -1)" = "$PL" ] && [ "$(jq -c '[.basis[]? | select(.label == "trailer-policy")] | length' "$T/s/plans/$t1.json")" = 1 ] \
+  && ok "the plan of a clean head has the line of the rule after 'merge into: develop', and its record the label trailer-policy" || no "plan: rc=$rc $(out) $(cat "$T/s/plans/$t1.json")"
+run $F finish two2 --dry-run; [ $rc = 0 ] && saw '^invalidated by: .*, push, proof, trailer-policy$' && ok "a dry run names trailer-policy among what invalidates the plan" || no "dry: rc=$rc $(out)"
+for q in '.' '.review = {trailer_policy: "reject", reject_trailers: ["Signed-off-by"]}'; do
+  answers "$q | .test_command = \"echo ran >> $T/ran\""; run $F finish two2 --plan "$t1" --approved go
+  [ $rc = 1 ] && code plan-stale "feature finish" && grep -q 'moved=trailer-policy' "$T/e" && [ "$(tip develop)" = "$d0" ] && ok "review answers changed after the plan ($q): plan-stale, moved trailer-policy" || no "stale $q: rc=$rc $(out)"
+done
+fans "$RULE"; run $F finish two2 --plan "$t1" --approved go
+[ $rc = 0 ] && [ "$(tip develop)" != "$d0" ] && ! tip feature/two2 >/dev/null && ok "with the rule as planned the finish goes through" || no "finish: rc=$rc $(out)"
+
+offn=0
+# 12c. the rule off: a refused line passes, no line of the plan speaks of it, and the token is the one of the nine lines it had before
+for q in '.' '.review = {trailer_policy: "none", reject_trailers: ["Signed-off-by"]}'; do
+  fans "$q"; n=off$((++offn)); start $n; addc feature/$n "$T/m/co" >/dev/null; run $F verify $n; vrc=$rc; plan $n; d0=$(tip develop)
+  pf=$(sed -n 's/^proof line: //p' "$T/o" | tr -d '\n' | sha256sum | cut -c1-40)
+  want=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' app "feature/$n" "$(tip "feature/$n")" "$d0" '' local '' '' "$pf" | sha256sum | cut -c1-12)
+  [ $vrc = 0 ] && [ $rc = 0 ] && [ "$TOK" = "$want" ] && ! saw 'attribution|trailer' && [ "$(sed -n 3p "$T/o")" = "finish feature $n of app: merge feature/$n into develop with --no-ff, delete the branch" ] && ok "rule off ($q): verify passes, the plan says nothing of it and its token is the one of the nine lines" || no "off $q: $vrc $rc $TOK want $want $(out)"
+  run $F finish $n --dry-run; saw '^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof$' && ok "and a dry run names the labels it named before" || no "off dry: $(out)"
+  run $F finish $n --plan "$TOK" --approved go; [ $rc = 0 ] && [ "$(tip develop)" != "$d0" ] && ok "and the finish goes through" || no "off finish: rc=$rc $(out)"
+done
+
+# 12d. a fork: the upstream line's commit is not read, one of the overlay is; develop holds the refused lines of 12c and nothing of them is read
+FORK="$RULE | .upstream = {remote: \"upstream\", branch: \"main\"}"
+fans "$FORK"; start fk; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/fk; git -C "$w" merge -q --no-ff -m "Merge branch 'upstream' into feature/fk" upstream; git -C "$R" worktree remove --force "$w"
+run $F verify fk; vrc=$rc; plan fk
+[ $vrc = 0 ] && [ $rc = 0 ] && saw 'none in the 1 commit\(s\) of feature/fk that no long-lived branch holds; the upstream line \(upstream\) is a third party.s and is not read$' && ok "a fork finishes with a co-author line in an upstream commit; the plan says that line is not read" || no "fork: $vrc $rc $(out)"
+c=$(addc feature/fk "$T/m/star"); run $F verify fk; vrc=$rc; run $F finish fk
+[ $vrc = 1 ] && [ $rc = 1 ] && code finish-trailer-rejected "feature finish" && saw "count=1 commits=${c:0:12}\"" && ok "and is refused for a line in the overlay" || no "overlay: $vrc $rc $(out)"
+
+# 12e. a join: a member's commit is read, and the texts say where it is cleared
+fans "$RULE"; for n in ja jb; do start $n; done; addc feature/ja "$T/m/clean" >/dev/null; c=$(addc feature/jb "$T/m/co"); start jn
+for n in ja jb; do run $F merge jn feature/$n; [ $rc = 0 ] || no "join merge $n: $(out)"; done
+J="feature/jn is a join: reword a member's commit in the member's own feature, then rebuild the join from its members"
+run $F verify jn; [ $rc = 1 ] && saw "finish-trailer-rejected: 1 commit\(s\) of feature/jn .*${c:0:12} line 3" && sawf "$J" && ok "a join whose member carries a refused line is refused by verify, which says to reword it in the member" || no "join verify: rc=$rc $(out)"
+run $F finish jn; [ $rc = 1 ] && code finish-trailer-rejected "feature finish" && sawf "$J" && ok "and by finish" || no "join finish: rc=$rc $(out)"
+
+# 12f. a hook on the merge the finish makes
+hook() { printf '#!/bin/sh\ngrep -q "^Merge branch .* into develop" "$1" || exit 0\n%s\n' "$1" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"; }
+start hk; addc feature/hk "$T/m/clean" >/dev/null; run $F verify hk; plan hk; t1=$TOK; d0=$(tip develop); h=$(tip feature/hk)
+hook "echo >> \"\$1\"; echo '$CO' >> \"\$1\""
+run $F finish hk --plan "$t1" --approved go
+m=$(sed -n 's/^  more: \([0-9a-f]\{12\}\) is the merge this finish made; line [0-9]* of its message: .*/\1/p' "$T/e")
+[ $rc = 1 ] && code finish-trailer-rejected "feature finish" && [ -n "$m" ] && [ "$(git -C "$R" rev-parse "$m^2")" = "$h" ] && [ "$(tip develop)" = "$d0" ] && [ "$(tip feature/hk)" = "$h" ] && ! ls "$T"/s/finish-intent/*hk* >/dev/null 2>&1 \
+  && sawf "\"$CO\" (review.trailer_policy is reject). qargi did not write that line: a commit-msg or prepare-commit-msg hook, a commit template or the runtime's attribution text added it. Remove it there (git config core.hooksPath, .git/hooks, commit.template), then run qargi feature finish hk again" && ! saw 'The merge is kept' \
+  && ok "a hook that appends a co-author line to the finish merge: refused, nothing moved, no intent record" || no "hook appends: rc=$rc $(out)"
+hook "sed -i 's/result pass/result best/' \"\$1\"; echo '$CO' >> \"\$1\""
+run $F finish hk --plan "$t1" --approved go
+[ $rc = 0 ] && [ "$(git -C "$R" log -1 --format=%B develop)" = "Merge branch 'feature/hk' into develop" ] && ok "a hook that edits the claim and adds a line: the merge is made again with the subject alone, and passes" || no "hook edits: rc=$rc $(out)"
+rm -f "$R/.git/hooks/commit-msg"
+
+# 12g. a merge made by hand and given with --resolved: what a third parent brings is read before anything moves; the number of parents refuses nothing
+start tp; addc feature/tp "$T/m/clean" >/dev/null; run $F verify tp; plan tp; t1=$TOK; d0=$(tip develop); h=$(tip feature/tp); KEPT=$T/s/conflicts/app-feature-tp-into-develop
+printf "Merge branch 'feature/tp' into develop\n\n%s\n\n[claim] The line above is what qargi feature finish read from its verify record and it proves nothing by itself.\n" "$(sed -n 's/^proof line: //p' "$T/o")" > "$T/m/tp"
+byhand() { # MSGFILE: a merge of develop, feature/tp and a third commit with that message waits as a resolved one; prints the third commit
+  local x m; x=$(git -C "$R" commit-tree "$h^{tree}" -p "$h~1" < "$1"); m=$(git -C "$R" commit-tree "$h^{tree}" -p "$d0" -p "$h" -p "$x" < "$T/m/tp"); git -C "$R" worktree add -q --detach "$KEPT" "$m"; echo "$x"; }
+x=$(byhand "$T/m/co")
+for i in "taken now" "kept from before"; do
+  run $F finish tp --resolved --plan "$t1" --approved go
+  [ $rc = 1 ] && code finish-trailer-rejected "feature finish" && saw "count=1 commits=${x:0:12}\"" && [ "$(tip develop)" = "$d0" ] && [ "$(tip feature/tp)" = "$h" ] && [ -f "$KEPT.done" ] && ! ls "$T"/s/finish-intent/*tp* >/dev/null 2>&1 \
+    && sawf ". They came in with the merge into develop as built ($(cut -d' ' -f3 "$KEPT.done" | cut -c1-12)): the commits of feature/tp at the head the plan covers have no such line. The merge has to be made anew, from develop and feature/tp alone. The merge is kept in $KEPT.done and would be used again: rm $KEPT.done, then run the finish again without --resolved" \
+    && ok "a refused line behind the third parent of a resolved merge ($i): refused, nothing moved, the kept file named" || no "third parent $i: rc=$rc $(out)"
+done
+{ cat "$T/m/tp"; echo "$CO"; } > "$T/m/kept"; m=$(git -C "$R" commit-tree "$h^{tree}" -p "$d0" -p "$h" < "$T/m/kept"); sed -i "s/[0-9a-f]*$/$m/" "$KEPT.done"
+run $F finish tp --resolved --plan "$t1" --approved go
+[ $rc = 1 ] && code finish-trailer-rejected "feature finish" && sawf "${m:0:12} is the merge this finish made; line 6 of its message" && sawf "then run qargi feature finish tp again. The merge is kept in $KEPT.done and would be used again: rm $KEPT.done, then run the finish again without --resolved" && [ "$(tip develop)" = "$d0" ] \
+  && ok "a kept merge whose own message has the line is refused, with the file to remove" || no "kept merge: rc=$rc $(out)"
+# the secret scan of the finish refuses every merge of more than two parents (it cannot read what only the merge adds): that is the answer for the ones this check passes
+rm -f "$KEPT.done"; byhand "$T/m/clean" >/dev/null; run $F finish tp --resolved --plan "$t1" --approved go
+[ $rc = 1 ] && code finish-secret-scan "feature finish" && ! saw finish-trailer-rejected && ok "a third parent whose commits are clean passes this check (the secret scan answers, as before): no merge is refused here for its number of parents" || no "clean third parent: rc=$rc $(out)"
+rm -f "$KEPT.done"; run $F finish tp --plan "$t1" --approved go; [ $rc = 0 ] && [ "$(tip develop)" != "$d0" ] && ok "and with the kept file removed the finish makes the merge anew and goes through" || no "anew: rc=$rc $(out)"
+fans '.'; start tq; addc feature/tq "$T/m/clean" >/dev/null; run $F verify tq; plan tq; d0=$(tip develop); h=$(tip feature/tq); KEPT=$T/s/conflicts/app-feature-tq-into-develop
+printf "Merge branch 'feature/tq' into develop\n\n%s\n" "$(sed -n 's/^proof line: //p' "$T/o")" > "$T/m/tp"; x=$(byhand "$T/m/co")
+run $F finish tq --resolved --plan "$TOK" --approved go
+[ $rc = 1 ] && code finish-secret-scan "feature finish" && ! saw finish-trailer-rejected && [ -n "$x" ] && ok "with the rule off a refused line behind a third parent is not this check's (the secret scan answers, as before)" || no "rule off, third parent: rc=$rc $(out)"
+
+# 12h. a run whose work was applied, merged and cleaned; a key added after it; an amend of its commit, a new verify and the finish
+mkdir -p "$T/shm" "$T/scr"; export QARGI_RUN_TMP=$T/shm
+fans '.review = {trailer_policy: "reject"} | .models = {provider: {local: "claude-code", cloud: "claude-platform"}}'; start rn
+RUN=$($DA local prepare --repo "$R" --base feature/rn --slug rn-task --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')
+( cd "$RUN/clone" || exit 1; B=$(git rev-parse HEAD); echo r > run.txt; git add -A; git commit -q -m "add run.txt" -m "The file the task asks for." -m "Signed-off-by: Example Author <author@example.com>"
+  mkdir -p "$RUN/out/patches"; git format-patch -q -o "$RUN/out/patches" "$B..HEAD"; echo "# series" > "$RUN/out/series.md"
+  jq -n --arg s "$(git rev-parse HEAD)" '{status:"DONE", commits:[{sha:$s, subject:"add run.txt"}], gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}],
+    commit_advice:[{sha:$s, subject:"add run.txt", why_separate:"x", depends_on:[], builds_alone:true}], patch_groups:[{name:"g", why:"one change", commits:[$s]}]}' > "$RUN/out/manifest.json" )
+run $DA review apply "$RUN"; arc=$rc; run $F merge rn agent/rn-task; mrc=$rc; run $DA local clean "$RUN"
+[ $arc = 0 ] && [ $mrc = 0 ] && [ $rc = 0 ] && [ ! -d "$RUN" ] && ok "(setup) a run's series is applied, merged and the run cleaned under the rule without the key" || no "run: $arc $mrc $rc $(out)"
+fans "$RULE"; c=$(git -C "$R" log --no-merges -1 --format=%H feature/rn); run $F verify rn
+[ $rc = 1 ] && saw "finish-trailer-rejected: 1 commit\(s\) of feature/rn .*${c:0:12} line 5: \"Signed-off-by: " && ok "a key added later is held against a member's commit that review check had passed" || no "later key: rc=$rc $(out)"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/rn
+GIT_SEQUENCE_EDITOR='sed -i s/^pick/reword/' GIT_EDITOR='sed -i /^Signed-off/d' git -C "$w" rebase -q -i --rebase-merges develop >/dev/null 2>&1; git -C "$R" worktree remove --force "$w"
+run $F verify rn; vrc=$rc; plan rn; run $F finish rn --plan "$TOK" --approved go
+[ $vrc = 0 ] && [ $rc = 0 ] && git -C "$R" cat-file -e develop:run.txt && ok "and after the reword, a new verify and the finish pass, the run being clean already" || no "rn: $vrc $rc $(out)"
+
+# 12i. a finish cut off after its push is completed without the check, and verify makes none either while it waits
+git init -q --bare "$T/o.git"; git -C "$R" remote add origin "$T/o.git"; git -C "$R" push -q origin master develop
+printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) %q "$@"; exit 1;; esac\nexec %q "$@"\n' "$REALGIT" "$REALGIT" > "$T/m/git"; mkdir "$T/lie"; mv "$T/m/git" "$T/lie/git"; chmod +x "$T/lie/git"
+fans '.'; start ct; addc feature/ct "$T/m/co" >/dev/null; run $F verify ct; plan ct; d0=$(tip develop)
+PATH=$T/lie:$PATH run $F finish ct --plan "$TOK" --approved go; crc=$rc; fans "$RULE"
+run $F verify ct; vrc=$rc; vok=''; saw 'a finish of ct was cut off' && ! saw finish-trailer-rejected && vok=1
+plan ct; prc=$rc; run $F finish ct --plan "$TOK" --approved go
+[ $crc != 0 ] && [ $vrc = 0 ] && [ -n "$vok" ] && [ $prc = 0 ] && [ $rc = 0 ] && [ "$(tip develop)" != "$d0" ] && ok "a finish whose commits origin holds already is completed under a rule switched on since" || no "cut off: $crc $vrc '$vok' $prc $rc $(out)"
+tmp_empty && ok "and TMPDIR is empty at the end" || no "TMPDIR holds: $(ls -A "$T/tmp")"
+fi
 
 exit $fail
