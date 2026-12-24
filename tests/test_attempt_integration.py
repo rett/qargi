@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
-import lead_usage
+import run_state
 from attempt_fixture import as_run, wire, ForkAfterEnumeration
 from dummy_signin import signin
 
@@ -740,7 +740,7 @@ for path in hidden:
         (self.run / "refs.before").write_text(forged)
         (self.run / "applied").write_text(f"agent/forged {self.sha}\n")
         self.assertIn("REFS CHANGED", self.cmd("local", "verify", self.run, ok=False))
-        runs = lead_usage.open_runs(str(self.state), str(self.repo), "")
+        runs = run_state.open_runs(str(self.state), str(self.repo), "")
         self.assertEqual(runs[0][4], "prepared, not verified")
 
     def test_between_attempt_and_journaled_moves(self):

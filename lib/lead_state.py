@@ -2855,14 +2855,14 @@ RELEASE_VERSION = r"([0-9]+\.[0-9]+\.[0-9]+)"   # the versions qargi release tak
 
 def move_check(a):
     """{project, ok, lost: [{kind, what, next}], left_out: [{what, why}]}: what a move of the lead would lose now, and what a bundle leaves out."""
-    L = load_lib("lead_usage")
+    L, RS = load_lib("lead_usage"), load_lib("run_state")
     answers = answers_of(a.conf, a.project) or {}
     repo = repo_of(answers)
     url = url_of(answers)
     lost = []
-    for run in L.open_runs(a.state, repo, url):
+    for run in RS.open_runs(a.state, repo, url):
         d, slug, role, base, what = run
-        lost.append({"kind": "run", "what": "a local run is %s: %s (%s %s on %s)" % (what, clean(d), clean(role), clean(slug), clean(base)), "next": L.closing(run)})
+        lost.append({"kind": "run", "what": "a local run is %s: %s (%s %s on %s)" % (what, clean(d), clean(role), clean(slug), clean(base)), "next": RS.closing(run)})
     for n in L.conflicts(a.state, a.project):
         lost.append({"kind": "merge", "what": "a merge is in conflict (%s under the conflicts directory)" % clean(n),
                      "next": "resolve it and run the same command with --resolved, or abandon it"})

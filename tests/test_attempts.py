@@ -201,7 +201,7 @@ class _ReportCase(_AttemptCase):
 class Publication(_ReportCase):
     def test_report_selection_and_status(self):
         import reports
-        import lead_usage
+        import run_state
         out = self.run / "out"
         out.mkdir()
         report = out / "review--report.md"
@@ -219,22 +219,22 @@ class Publication(_ReportCase):
                     doc["status"] = "DONE" if status == "BLOCKED" else "BLOCKED"
                     man.write_text(json.dumps(doc))
                     self.assertIn("conflicts", self.check_report(out, 1, "--lead"))
-        self.assertTrue(lead_usage.has_report(self.run))
+        self.assertTrue(run_state.has_report(self.run))
         other = out / "report.md"
         for make in (lambda: other.write_text(text), lambda: other.symlink_to(report),
                      lambda: os.mkfifo(other), lambda: other.write_bytes(b"x" * (reports.MAX_REPORT + 1))):
             make()
-            self.assertFalse(lead_usage.has_report(self.run))
+            self.assertFalse(run_state.has_report(self.run))
             self.assertNotEqual(self.shell('out_has_report "$1"', out).returncode, 0)
             self.check_report(out, 1, "--lead")
             other.unlink()
         report.rename(out / "xreport.md")
-        self.assertFalse(lead_usage.has_report(self.run))
+        self.assertFalse(run_state.has_report(self.run))
         self.check_report(out, 1)
         for make in (lambda: other.symlink_to("xreport.md"), lambda: os.mkfifo(other),
                      lambda: other.write_bytes(b"x" * (reports.MAX_REPORT + 1))):
             make()
-            self.assertFalse(lead_usage.has_report(self.run))
+            self.assertFalse(run_state.has_report(self.run))
             self.check_report(out, 1)
             other.unlink()
 
@@ -2299,7 +2299,7 @@ class Attempts(_ReportCase):
             os.close(7)
 
     def test_merge_verdicts_follow_private_tips_across_branch_reuse(self):
-        import lead_usage
+        import run_state
         repo = self.root / "repo"
 
         def git(*args):
@@ -2336,7 +2336,7 @@ class Attempts(_ReportCase):
         self.write(journal, A.encode(dict(entry, new=old)) + A.encode(dict(entry, new=new)))
 
         def check(expected):
-            opens = lead_usage.open_runs(str(self.state), str(repo), "")
+            opens = run_state.open_runs(str(self.state), str(repo), "")
             self.assertEqual([x[0] for x in opens], [] if expected == "yes" else [str(self.run)])
             if opens:
                 self.assertEqual(opens[0].private_tip, old)
