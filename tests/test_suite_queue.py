@@ -1126,6 +1126,66 @@ class Verbs(Base):
         self.assertEqual(os.listdir(self.dir), ["lock"], "a run left a file in the queue")
 
 
+def words(command):
+    """The words of a command line as the shell reads it back (the command of a history line has each word quoted that way)."""
+    return subprocess.run(["bash", "-c", 'eval "set -- $1"; printf "%s\\0" "$@"', "-", command], capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
+
+
+class HandLines(Base):
+    """A plain qargi suite run in a stored project leaves one line of kind hand in its history: evidence of the run, never a verdict."""
+    qargi, run_verb, command = Verbs.qargi, Verbs.run_verb, Verbs.command
+
+    def setUp(self):
+        super().setUp()
+        self.conf = os.path.join(self.tmp, "conf")
+        os.makedirs(os.path.join(self.conf, "projects"))
+        with open(os.path.join(self.conf, "projects", "app.json"), "w") as f:
+            f.write("{}\n")
+
+    def env(self, project="app"):
+        return dict(os.environ, QARGI_STATE=self.state, QARGI_CONF=self.conf, QARGI_PROJECT=project)
+
+    def lines(self):
+        path = os.path.join(self.state, "history", "app.jsonl")
+        with open(path) as f:
+            return [json.loads(l) for l in f]
+
+    def test_each_run_leaves_a_hand_line_with_its_result_and_exit_status(self):
+        r = self.qargi("suite", "run", "--", "sh", "-c", "echo out; exit 7")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (7, "out\n", ""), "the run is the command's, a word added to none of its streams")
+        r = self.qargi("suite", "run", "--expect", "3", "--", "echo", "a b", "--json")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "a b --json\n", ""))
+        es = self.lines()
+        reg = K.registry_path("qargi-history-entry")
+        for e in es:
+            self.assertEqual(K.validate(reg, json.dumps(e)), [], e)
+        self.assertEqual([(e["entry_kind"], e["name"], words(e["command"]), e["result"], e["status"]) for e in es],
+                         [("hand", "sh", ["sh", "-c", "echo out; exit 7"], "fail", 7), ("hand", "echo a b", ["echo", "a b", "--json"], "pass", 0)])
+        for e in es:
+            for k in ("head", "tree", "log", "verb", "branch", "attempt"):
+                self.assertNotIn(k, e, "a hand run is no run of a verify")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "releases")), "a hand run wrote a record of a branch")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "suite-logs")), "a hand run keeps no log")
+
+    def test_a_run_stopped_while_its_command_runs_is_interrupted(self):
+        base, cmd = self.command("stopped")
+        a = self.run_verb("suite", "run", "--", *cmd)
+        until(lambda: os.path.exists(base + ".started"), "the command to start")
+        a.p.send_signal(signal.SIGTERM)
+        open(base + ".go", "w").close()
+        self.assertEqual(a.p.wait(timeout=30), 143)
+        self.assertEqual([(e["result"], e["status"]) for e in self.lines()], [("interrupted", None)])
+
+    def test_no_line_outside_a_stored_project_and_none_for_a_run_that_never_started(self):
+        for project in ("", "other"):
+            r = subprocess.run([BIN, "suite", "run", "--", "true"], capture_output=True, text=True, env=self.env(project), timeout=60)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), project)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "history")))
+        r = self.qargi("suite", "run", "--", "sh", "-c", '"$0" suite run -- true', BIN)     # the inner run is refused before its command starts
+        self.assertIn("would wait for itself for ever", r.stderr)
+        self.assertEqual([words(e["command"]) for e in self.lines()], [["sh", "-c", '"$0" suite run -- true', BIN]], "the outer run only")
+
+
 class VerifyVerbs(Base):
     """feature verify and release verify in a scratch project: the expected length each prints when it has the slot, from the history its own runs write."""
 
