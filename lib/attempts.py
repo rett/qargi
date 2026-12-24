@@ -118,11 +118,17 @@ never guessed:
   asked_model   the row's model (the alias or id asked at prepare, for an
                 in-session run too), [A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}
   prepared      the row's started, the prepare time (a UTC timestamp)
-  repo_profile  {file, sha256, why} from the row's repo_profile, each null
-                when the row has no such key: file the profile's file name
-                ([A-Za-z0-9][A-Za-z0-9._-]{0,63}.md) or null, sha256 64 hex
-                digits, why a reason word ([a-z][a-z0-9-]{0,39}); a row
-                value with another key or form gives null as a whole
+  repo_profile  {file, sha256, why} from the row's repo_profile, where file
+                is required (a name or null) and sha256 and why are null when
+                the row has no such key: file the profile's file name, null
+                when its text is out of the form (sha256 and why are kept:
+                file null with a sha256 is a profile whose name is not kept,
+                while no profile at all has sha256 null and a why); a row
+                value with another key, a file that is not text, or a sha256
+                or why out of its form gives null as a whole. The part that
+                writes the row writes these forms: file
+                [A-Za-z0-9][A-Za-z0-9._-]{0,63}.md or null, sha256 64 hex
+                digits, why a reason word [a-z][a-z0-9-]{0,39}
   base          {branch, commit}: the prepared base name and base commit
   final_commit  tip of a built or done private apply record, else null
   requested     {model, effort}: model_id and effort of prepared.request; a
@@ -2685,12 +2691,16 @@ def receipt_time(value):
 
 
 def receipt_repo_profile(value):
-    """{file, sha256, why} of a registry row's repo_profile: each key that the row does not have is null, and a value with another key or
-    with one out of its form gives None. Total."""
+    """{file, sha256, why} of a registry row's repo_profile. file is required (a name or null); sha256 and why are null when the row has no
+    such key. A file name of text out of its form is not kept (file null; with a sha256 that means a profile whose name is not kept), and
+    sha256 and why are kept beside it. Another key, a file that is not text, or a sha256 or a why out of its form gives None. Total."""
     if type(value) is not dict or "file" not in value or not set(value) <= {"file", "sha256", "why"}:
         return None
-    out = {}
-    for key, pattern in (("file", PROFILE_FILE), ("sha256", SHA256), ("why", PROFILE_WHY)):
+    name = value["file"]
+    if name is not None and type(name) is not str:
+        return None
+    out = {"file": _form(name, PROFILE_FILE)}
+    for key, pattern in (("sha256", SHA256), ("why", PROFILE_WHY)):
         item = value.get(key)
         if item is not None and _form(item, pattern) is None:
             return None

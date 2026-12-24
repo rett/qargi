@@ -4284,7 +4284,7 @@ class Receipts(_OutcomeCase):
             self.intact(kept)
             self.assertFalse(self.receipt().exists())
 
-    HOSTILE = (None, 7, -1, 1.5, True, [], ["demo"], {}, {"file": "../x"}, "", " ", "-", "X" * 1000, "demo\n", "de mo",
+    HOSTILE = (None, 7, -1, 1.5, True, [], ["demo"], {}, {"file": "../x", "path": "/x"}, {"file": 7, "sha256": "1" * 64}, "", " ", "-", "X" * 1000, "demo\n", "de mo",
                "\x1b[31mred", "\u202edemo", "\u00fcml", "../demo", "/abs", "a" * 100, "2026-01-01 00:00:00", "2026-01-01T00:00:00+01:00")
     HOSTILE_FOR = dict(project=("UPPER", "demo-x", "a" * 25, "2026-01-01T00:00:00Z"), profile=("UPPER", "a" * 65, "9build"),
                        runtime=("UPPER", "a" * 42, "tool_cli"), model=("m" * 81, "-model", "model a", "model\x00"),
@@ -4318,15 +4318,21 @@ class Receipts(_OutcomeCase):
                           (dict(runtime="tool-cli", in_session_runtime=7), None), (dict(runtime="tool-cli", in_session_runtime=None), None)):
             with self.subTest(row=row):
                 self.assertEqual(doc(**row)["mode"], mode)
-        # repo_profile: {file, sha256, why}, each null when the row has no such key; another key or form gives null as a whole
+        # repo_profile: {file, sha256, why}, file required, sha256 and why null when the row has no such key; a file name out of its form is
+        # not kept while sha256 and why are; another key, a file that is not text, or a sha256 or why out of its form gives null as a whole
+        unnamed = dict(file=None, sha256="1" * 64, why=None)
         for value, kept in ((dict(file="Widget.md", sha256="1" * 64), dict(file="Widget.md", sha256="1" * 64, why=None)),
                             (dict(file=None, why="absent"), dict(file=None, sha256=None, why="absent")),
                             (dict(file=None), dict(file=None, sha256=None, why=None)),
                             (dict(file="Widget.md", sha256="1" * 63), None), (dict(file="Widget.md", sha256="A" * 64), None),
-                            (dict(file="../Widget.md"), None), (dict(file="Widget.txt"), None), (dict(file="/home/x/Widget.md"), None),
-                            (dict(file="W" * 64 + ".md"), dict(file="W" * 64 + ".md", sha256=None, why=None)), (dict(file="W" * 65 + ".md"), None), (dict(sha256="1" * 64), None),
+                            (dict(file="Widget.md", sha256=None, why="W" * 41), None),
+                            (dict(file="W" * 64 + ".md"), dict(file="W" * 64 + ".md", sha256=None, why=None)), (dict(sha256="1" * 64), None),
                             (dict(file=None, why="no ~/.qargi/config/profiles/Widget.md"), None), (dict(file=None, why="W" * 41), None),
-                            (dict(file="Widget.md", path="/elsewhere"), None), (dict(file=7), None), (["Widget.md"], None)):
+                            (dict(file="Widget.md", path="/elsewhere"), None), (dict(file=7), None), (dict(file=["Widget.md"], sha256="1" * 64), None),
+                            (["Widget.md"], None)) + tuple(
+                (dict(file=name, sha256="1" * 64), unnamed) for name in ("c++lib.md", "_site.md", ".hidden.md", "my lib.md", "lib\u00e9.md",
+                                                                          "../Widget.md", "Widget.txt", "/home/x/Widget.md", "W" * 65 + ".md", "")) + (
+                (dict(file="c++lib.md", why="unnamed"), dict(file=None, sha256=None, why="unnamed")),):
             with self.subTest(repo_profile=value):
                 self.assertEqual(doc(repo_profile=value)["repo_profile"], kept)
 
