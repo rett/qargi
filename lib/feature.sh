@@ -506,7 +506,7 @@ join_plan_lines() {
   for i in "${!JN[@]}"; do
     n=${JN[i]} cur=${JC[i]}
     if [ -z "$cur" ]; then echo "  member: feature/$n, merged at ${JH[i]:0:7}: no branch now (nothing is deleted, its lease is left as it is)"; continue; fi
-    echo "  member: feature/$n at ${cur:0:7}, inside the join: it lands with the join when develop holds its head ($([ -n "$KEEP" ] && echo "its branch is kept" || echo "feature/$n is deleted")${JRD[i]:+, origin/feature/$n (${JRD[i]:0:7}) is deleted}, its lease released); a member that moves before then is kept and named"
+    echo "  member: feature/$n at ${cur:0:7}, inside the join: it lands with the join when develop holds its head ($([ -n "$KEEP" ] && echo "its branch is kept" || echo "feature/$n is deleted")${JRD[i]:+, origin/feature/$n (${JRD[i]:0:7}) is deleted}, its lease released); a member that moves before then$([ -n "$KEEP" ] || echo ", or that is checked out outside the worktree root then,") is kept and named"
     [ -z "${JRNOTE[i]}" ] || echo "    note: ${JRNOTE[i]}"
     [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/feature/$n" "$cur" "    "
     [ -z "${JRD[i]}" ] || journal_reach_plan remote "refs/heads/feature/$n" "${JRD[i]}" "    "
@@ -514,7 +514,8 @@ join_plan_lines() {
 }
 # join_land -> in the tail of finish (fresh or completed), once develop holds the merge: each member of the record (JMEMB) whose head now is the one the plan
 # named and is inside develop lands (its branch is deleted as finish deletes its own, unless --keep, its tip on origin too when the plan named it, and its lease is released); a member
-# that moved after the plan (to a head develop holds or not), or whose branch is checked out outside the worktree root, is kept and named, its lease with it
+# that moved after the plan (to a head develop holds or not), or whose branch is not deleted because it is checked out outside the worktree root or in a worktree with
+# uncommitted changes, is kept and named, its lease with it
 join_land() {
   local n mh rd cur w dv del
   dv=$(sha_of develop)
@@ -534,8 +535,9 @@ join_land() {
     del=''
     if [ -z "$KEEP" ]; then
       w=$(held "feature/$n")
-      if [ -n "$w" ] && ! wt_in_root "$w"; then echo "note: member feature/$n is checked out in $w: it is not deleted" >&2
-      elif [ -n "$w" ] && [ -n "$(git -C "$w" status --porcelain 2>/dev/null)" ]; then echo "note: member feature/$n is checked out in $w, which has uncommitted changes: it is not deleted" >&2
+      # a branch that is not deleted stays open: it keeps its lease, as a member that moved does (only --keep keeps the branch and releases the lease)
+      if [ -n "$w" ] && ! wt_in_root "$w"; then echo "note: member feature/$n is checked out in $w: it is not deleted, and so its lease is kept" >&2; continue
+      elif [ -n "$w" ] && [ -n "$(git -C "$w" status --porcelain 2>/dev/null)" ]; then echo "note: member feature/$n is checked out in $w, which has uncommitted changes: it is not deleted, and so its lease is kept" >&2; continue
       else
         wt_drop "feature/$n"; g update-ref -d "refs/heads/feature/$n" "$cur"
         journal_reach local "refs/heads/feature/$n" "$cur" feature:finish; journal_ref "$REPO" "refs/heads/feature/$n" "$cur" "" feature:finish; del=1
@@ -948,7 +950,7 @@ feature_finish_resume() {
   echo "  develop ${d0:0:7} -> ${MERGED:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")${rdel:+; origin/$BR is deleted (${rdel:0:7})}"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
   [ -z "$JMEMB" ] || jq -r --arg keep "$KEEP" '.[] | if .head == "" then "  member: feature/\(.name): no branch at the finish, nothing is deleted"
-    else "  member: feature/\(.name) at \(.head[0:7]): it lands when develop holds its head now (\(if $keep != "" then "its branch is kept" else "its branch is deleted" end)\(if .rdel != "" then ", origin/feature/\(.name) too" else "" end), its lease released); one that moved is kept and named" end' <<<"$JMEMB"
+    else "  member: feature/\(.name) at \(.head[0:7]): it lands when develop holds its head now (\(if $keep != "" then "its branch is kept" else "its branch is deleted" end)\(if .rdel != "" then ", origin/feature/\(.name) too" else "" end), its lease released); one that moved\(if $keep != "" then "" else ", or that is checked out outside the worktree root," end) is kept and named" end' <<<"$JMEMB"
   [ -z "$EXPECT_TREE" ] || echo "  expect tree: $EXPECT_TREE (develop does not move to a merge of another tree)"
   [ -z "$RD_FRESH" ] || echo "  push addresses: $OD_SHOW (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them${rdel:+, and origin/$BR is not deleted})"
   [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"

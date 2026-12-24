@@ -150,7 +150,7 @@ git -C "$R" update-ref refs/heads/feature/fa "$ha"
 run $F finish jn
 t=$(tokof)
 { [ "$rc" = 0 ] && [ -n "$t" ] && saw '^join of 2 feature\(s\): the one approval covers each member at the head named here$' \
-    && saw "^  member: feature/fa at ${ha:0:7}, inside the join: it lands with the join when develop holds its head \(feature/fa is deleted, its lease released\); a member that moves before then is kept and named$" \
+    && saw "^  member: feature/fa at ${ha:0:7}, inside the join: it lands with the join when develop holds its head \(feature/fa is deleted, its lease released\); a member that moves before then, or that is checked out outside the worktree root then, is kept and named$" \
     && saw "^  member: feature/fb at ${hb:0:7}, inside the join: " \
     && [ "$(jq -c '[.basis[] | select(.label == "member") | .lines[]]' "$T/s/plans/$t.json")" = "[\"feature/fa $ha -\",\"feature/fb $hb -\"]" ]; } \
   && ok "the plan lists each member with its head, and the token covers those lines" || no "plan: rc=$rc $(out) $(cat "$T/s/plans/$t.json" 2>&1)"
@@ -256,5 +256,15 @@ run $F finish qj
 { [ -n "$qrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' && saw '^  more: feature qa, a member of the join qj, has 1 open run' && ! saw '^plan token:'; } \
   && ok "and finish refuses while a run of that member is open" || no "resolved member run at finish: rc=$rc run=$qrun $(out)"
 "$DA" local clean "$qrun" --discard >/dev/null 2>&1
+
+# --- 13. a member checked out outside the worktree root when the join lands is not deleted, and keeps its lease: its branch stays open
+git -C "$R" worktree add -q "$T/outside" feature/qa
+$F verify qj >/dev/null 2>&1; t=$($F finish qj 2>/dev/null | tok)
+run $F finish qj --plan "$t" --approved "go ahead"
+{ [ -n "$t" ] && [ "$rc" = 0 ] && [ "$(tip feature/qj)" = none ] && [ "$(tip feature/qa)" = "$hqa" ] && git -C "$R" merge-base --is-ancestor "$hqa" develop \
+    && saw "^note: member feature/qa is checked out in $T/outside: it is not deleted, and so its lease is kept$" && ! saw '^landed member feature/qa ' \
+    && [ "$(jq -r .status "$(mrec qa)")" = active ] && [ "$(jq -r .lead.id "$(mrec qa)")" = lead-one ]; } \
+  && ok "a member checked out outside the worktree root is kept with its lease and named" || no "outside member: rc=$rc t=$t $(out) $(jq -c '{status, lead}' "$(mrec qa)")"
+git -C "$R" worktree remove --force "$T/outside"
 
 exit $fail
