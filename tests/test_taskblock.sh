@@ -107,6 +107,7 @@ fsum=$(sha256sum < "$T/c/profiles/fixrepo.md" | cut -c1-64)
 { grep -qxF 'REPO_PROFILE=none: no task block is written (no --task-file), so no profile is given to the member' <<<"$PREP" \
   && [ "$(row "$RUN" .repo_profile)" = '{"file":null,"why":"no-task-block"}' ]; } \
   && ok "a run with no task block says none is given, and its row keeps the reason" || no "REPO_PROFILE without a task block: $PREP $(row "$RUN" .repo_profile)"
+[ "$(row "$RUN" 'has("effort")')" = false ] && ok "a run that asked for no effort level has no effort key in its row" || no "effort without a level: $(row "$RUN" .effort)"
 # a run prepared with --repo-url of a project whose repo.path directory has another name gets the profile of that name, not of the URL's last part (the URL is
 # rewritten to the fixture repository by git's own configuration, so nothing is fetched)
 W=$T/Widget; git clone -q "$R" "$W"

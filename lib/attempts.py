@@ -118,9 +118,8 @@ never guessed:
   asked_model   the row's model (the alias or id asked at prepare, for an
                 in-session run too), [A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}
   asked_effort  the row's effort, the effort asked at prepare, [a-z]{1,16};
-                prepare does not write that key into the row yet (adding it
-                means admitting the key in lib/paths_doc.py too), so this
-                is null until a later part records it
+                prepare writes it when it resolved an effort level, and a
+                row without it gives null
   prepared      the row's started, the prepare time (a UTC timestamp)
   repo_profile  {file, sha256, why} from the row's repo_profile, where file
                 is required (a name or null) and sha256 and why are null when

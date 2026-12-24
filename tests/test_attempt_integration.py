@@ -986,9 +986,9 @@ class ApplyAndSignals(Integration):
                          {k: facts[k] for k in ("launched", "seconds", "usage")})
         self.assertEqual((doc["attempts"][-1]["outcome"], doc["observed"], doc["disposition"]), ("ok", {"model": None, "effort": None}, "discarded"))
 
-    def test_a_real_prepare_gives_the_receipt_the_repository_profile(self):
+    def test_a_real_prepare_gives_the_receipt_the_repository_profile_and_the_effort(self):
         """qargi local prepare with a task block and a profile of the project's repository (CONF/profiles/repo.md, named after repo.path): the
-        registry row keeps repo_profile ({file, sha256}), and the receipt of local clean copies it."""
+        registry row keeps repo_profile ({file, sha256}) and the effort it resolved, and the receipt of local clean copies both."""
         text = "# Profile of the fixture\n\nGates: `true`.\n"
         (self.conf / "profiles").mkdir()
         (self.conf / "profiles/repo.md").write_text(text)
@@ -1001,11 +1001,14 @@ class ApplyAndSignals(Integration):
         self.record = Path(self.store.path) / "state.json"
         self.assertIn("REPO_PROFILE=%s (sha256 %s), in the task block" % (self.conf / "profiles/repo.md", digest[:12]), out.splitlines())
         self.assertIn("\nPROFILE:\n" + text, (self.run / "task.md").read_text())
-        self.assertEqual(self.registry_row()["repo_profile"], {"file": "repo.md", "sha256": digest})
+        row = self.registry_row()
+        request = self.state_json()["prepared"]["request"]
+        self.assertEqual((row["repo_profile"], row["effort"]), ({"file": "repo.md", "sha256": digest}, request["effort"]))
         identity = self.state_json()["prepared"]["identity"]
         self.cmd("local", "clean", self.run, "--discard")
         doc = json.loads((self.state / "attempts" / ".receipts" / ("%s.%s.json" % (self.run.name, identity))).read_text())
-        self.assertEqual(doc["repo_profile"], {"file": "repo.md", "sha256": digest, "why": None})
+        self.assertEqual((doc["repo_profile"], doc["asked_effort"]), ({"file": "repo.md", "sha256": digest, "why": None}, request["effort"]))
+        self.assertTrue(isinstance(doc["asked_effort"], str) and doc["asked_effort"])
 
     def test_report_publication_status_and_conflict(self):
         for command in (("review", "save"), ("local", "report")):

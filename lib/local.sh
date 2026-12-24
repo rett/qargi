@@ -2155,7 +2155,7 @@ case $verb in
       if [ -n "$SELECTOR" ]; then MEMBER=$(jq -r '.member // ""' <<<"$PRES"); MODEL=$OVMODEL; EFFORT=$OVEFFORT; fi
     fi
     # what the registry line records of every run besides its profile: the runtime (R, none when no runtime is known) and the model asked for (MODEL, none when nothing asked
-    # for one), for the review history; the repository profile of the task block (repo_profile:
+    # for one), for the review history; the effort asked for (EFFORT, as effort when it is a level, [a-z]{1,16}) and the repository profile of the task block (repo_profile:
     # {file, sha256} or {file: null, why}, file null when the name is not of the form the outcome receipt keeps), which the outcome receipt copies. A project with extra runtimes also records whether the runtime's model override is verified (MCONF, a display field: no runtime
     # reports the model that answered): its presence tells the views and the drift check that the project had extra runtimes at prepare (reg_extras)
     MCONF=''
@@ -2357,9 +2357,10 @@ WRAP
       die "cannot initialize prepared authority"
     fi
     REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
-      --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" \
+      --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" --arg ef "$EFFORT" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
        + {repo_profile: ($rprof | {file} + (if .sha256 == null then {} else {sha256} end) + (if .why == null then {} else {why} end))}
+       + (if ($ef | test("^[a-z]{1,16}$")) then {effort:$ef} else {} end)
        + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
        + (if $med == "" then {} else {medium:$med, medium_content:$medh} end)

@@ -41,6 +41,7 @@ exit 0
   },
   "base": "develop",
   "class": "write",
+  "effort": "low",
   "in_session_runtime": "claude-code",
   "lead": null,
   "lifecycle": 1,
