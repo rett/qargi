@@ -225,7 +225,7 @@ open_run_gate() {
 # no lock, no waiver spent), or with --checkpoint print the same lines as a note and the run goes on. finish makes all of its checks again, unchanged.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 finishable_gate() {
-  local h=$1 out rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut=''
+  local h=$1 out='' rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut=''
   local -a codes=()
   # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref
   if intent_has "feature-$NAME_ARG"; then cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2; fi
