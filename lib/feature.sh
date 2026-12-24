@@ -319,7 +319,7 @@ join_ready_lines() {
   join_scan "$1"
   [ "${#JN[@]}" -gt 0 ] || return 0
   if [ "$JTOTAL" -gt 2 ]; then
-    codes+=(join-too-many); lines+=$'\n'"  join-too-many: $BR joins $JTOTAL features$([ -z "$JNEST" ] || echo " ($JNEST)"), two at most; clear it: finish the others on runs of their own, and rebuild the join with two"
+    codes+=(join-too-many); lines+=$'\n'"  join-too-many: $BR joins $JTOTAL features$([ -z "$JNEST" ] || echo " ($JNEST)")$(join_own_words), two at most; clear it: finish the others on runs of their own, and rebuild the join with two"
   fi
   e=$(join_other_what)
   if [ -n "$e" ]; then
@@ -429,13 +429,29 @@ join_merge_subject() {
   fi
   join_members "$MERGED" "$BR" | grep -qxF "$jm $2" || fail "the merge of $EXTRA into $BR does not name it as a member of the join (its subject must be $want): nothing was moved"
 }
+# join_own HEAD -> the first commit of the join's own work, the work $BR at HEAD held before its first member merge (all of it when no member is merged yet): a
+# commit on its first-parent line since develop, oldest first, that is no merge, or a merge whose second parent develop does not hold (a task merge; a sync with
+# develop is no work of its own). Empty when there is none. Such a join counts as one feature itself, so it may take one member only; a task merge or a commit
+# after the first member merge is free: it is the fix of a failed run of the join.
+join_own() {
+  local c ps subj p2 n
+  while IFS=$'\t' read -r c ps subj; do
+    read -r _ p2 _ <<<"$ps"
+    case $subj in "Merge branch 'feature/"*"' into $BR")
+      n=${subj#"Merge branch 'feature/"}; n=${n%"' into $BR"}
+      if [ -n "$p2" ] && [[ $n =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && [ "${#n}" -le 40 ] && [ "feature/$n" != "$BR" ]; then return 0; fi;;
+    esac
+    if [ -z "$p2" ] || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$p2" develop 2>/dev/null; then echo "$c"; return 0; fi
+  done < <(GIT_NO_REPLACE_OBJECTS=1 g log --first-parent --reverse --format='%H%x09%P%x09%s' "develop..$1" 2>/dev/null)
+}
 # join_scan HEAD -> the members of $BR at HEAD: JN (names), JH (the heads as merged), JC (the heads now, empty for a branch that is gone), JTOTAL (the features
-# the join holds: its members and theirs), JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is
-# not inside HEAD, "NAME HEAD" each), JSTRAY (join_strays of HEAD, for a join only)
-JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=() JSTRAY=()
+# the join holds: its members and theirs, and the join itself when it has work of its own before its first member merge), JOWN (join_own of HEAD, for a join only),
+# JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is not inside HEAD, "NAME HEAD" each), JSTRAY
+# (join_strays of HEAD, for a join only)
+JN=() JH=() JC=() JTOTAL=0 JOWN='' JNEST='' JMOVED=() JSTRAY=()
 join_scan() {
   local n mh cur sub i
-  JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=() JSTRAY=()
+  JN=() JH=() JC=() JTOTAL=0 JOWN='' JNEST='' JMOVED=() JSTRAY=()
   while read -r n mh; do
     [ -n "$n" ] || continue
     cur=$(sha_of "feature/$n")
@@ -443,6 +459,7 @@ join_scan() {
     sub=$(join_members "$mh" "feature/$n" | awk '{print "feature/" $1}' | tr '\n' ' ')
     if [ -n "$sub" ]; then JNEST+="${JNEST:+, }feature/$n (of ${sub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$sub"))); fi
   done < <(join_members "$1" "$BR")
+  if [ "${#JN[@]}" -gt 0 ]; then JOWN=$(join_own "$1"); [ -z "$JOWN" ] || JTOTAL=$((JTOTAL + 1)); fi
   for i in "${!JN[@]}"; do
     [ -z "${JC[i]}" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "${JC[i]}" "$1" 2>/dev/null || JMOVED+=("${JN[i]} ${JC[i]}")
   done
@@ -477,11 +494,13 @@ join_line() {
   elif GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$cur" "$h" 2>/dev/null; then echo "feature/$n at ${cur:0:7}, inside the join"
   else echo "feature/$n at ${cur:0:7}, merged at ${mh:0:7}: it moved since, and the join does not hold its head"; fi
 }
+# join_own_words -> ", and it holds work of its own ...", the clause that says the join counts itself (JOWN), or nothing
+join_own_words() { [ -z "$JOWN" ] || echo ", and it holds work of its own before its first member merge (from ${JOWN:0:12}), which counts as one feature"; }
 # join_too_many VERB -> refuses (join-too-many, exit 1) when the scan found more than two features in the join
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 join_too_many() {
   [ "$JTOTAL" -gt 2 ] || return 0
-  REFUSE_MORE="$BR joins $(printf 'feature/%s ' "${JN[@]}" | sed 's/ $//')${JNEST:+, and these are joins themselves: $JNEST}; nothing was changed"
+  REFUSE_MORE="$BR joins $(printf 'feature/%s ' "${JN[@]}" | sed 's/ $//')${JNEST:+, and these are joins themselves: $JNEST}$(join_own_words); nothing was changed"
   refuse join-too-many verb="$1" branch="$BR" count="$JTOTAL"
 }
 # join_other VERB -> refuses (join-other-feature, exit 1) when the join holds the work of a feature that is not a member, or a member is a join itself
@@ -1087,6 +1106,8 @@ case $verb in
         jm=${EXTRA#feature/}
         marshal_gate "$jm"
         join_scan "$h"
+        # the first member: the join's work of its own so far (join_own) counts as one feature, as join_scan counts it once a member is in
+        if [ "${#JN[@]}" = 0 ]; then JOWN=$(join_own "$h"); [ -z "$JOWN" ] || JTOTAL=$((JTOTAL + 1)); fi
         printf ' %s ' "${JN[@]}" | grep -qF " $jm " || { JN+=("$jm"); JTOTAL=$((JTOTAL + 1)); }
         jsub=$(join_members "$t" "$EXTRA" | awk '{print "feature/" $1}' | tr '\n' ' ')
         if [ -n "$jsub" ]; then JNEST+="${JNEST:+, }$EXTRA (of ${jsub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$jsub"))); fi
@@ -1162,7 +1183,7 @@ case $verb in
     if [ "${#JN[@]}" -gt 0 ]; then
       echo "join of ${#JN[@]} feature(s): one whole-suite run and one finish cover them; finish lands a member when develop holds its head"
       for i in "${!JN[@]}"; do echo "  member: $(join_line "$i" "$h")"; done
-      [ "$JTOTAL" -le 2 ] || echo "  finish refuses it: the join holds $JTOTAL features, two at most (join-too-many)"
+      [ "$JTOTAL" -le 2 ] || echo "  finish refuses it: the join holds $JTOTAL features$(join_own_words), two at most (join-too-many)"
       e=$(join_other_what); [ -z "$e" ] || echo "  finish refuses it: it holds ${e#*$'\t'} (join-other-feature)"
       [ "${#JMOVED[@]}" = 0 ] || echo "  finish refuses it while a member's head is outside the join (join-member-moved): merge that member again"
     fi
