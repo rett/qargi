@@ -118,6 +118,38 @@ class Rules(unittest.TestCase):
             d["resources"]["settings"]["files"] = v
             self.assertEqual(P._lead_session_problems(d["lead_session"], d["resources"]), [], v)
 
+    def test_a_resources_or_shell_that_is_no_object_is_reported_by_the_schema_alone(self):
+        for v in (7, [], "shell"):
+            with self.subTest("resources %r" % (v,)):
+                d = code()
+                d["resources"] = v
+                self.one(d, "resources: %s is not of type object, null" % P._show(v))
+            with self.subTest("shell %r" % (v,)):
+                d = code()
+                d["resources"]["shell"] = v
+                self.one(d, "resources.shell: %s is not of type object, null" % P._show(v))
+
+    def test_a_settings_resource_that_is_no_object_breaks_no_rule_of_lead_session(self):
+        # an older rule of resources also reports the scopes of skills.exclusion then, so only the schema's error and the absence of a
+        # lead_session failure are checked.
+        for v in (7, [], "settings"):
+            with self.subTest(v):
+                d = code()
+                d["resources"]["settings"] = v
+                f = fails(d, "claude-code")
+                self.assertIn("resources.settings: %s is not of type object, null" % P._show(v), f)
+                self.assertEqual([m for m in f if m.startswith("lead_session")], [], f)
+
+    def test_a_null_shell_or_settings_resource_has_none(self):
+        d = code()
+        d["resources"]["shell"] = None
+        self.one(d, "lead_session.start_hook.env_file: 'CLAUDE_ENV_FILE' is not one of resources.shell.file_env (the definition has none)")
+        d = code()
+        d["resources"]["settings"] = None
+        f = [m for m in fails(d, "claude-code") if m.startswith("lead_session")]
+        self.assertEqual(len(f), 3, f)
+        self.assertTrue(all("is not a scope of resources.settings.files (the definition has none)" in m for m in f), f)
+
     def test_a_settings_scope_must_be_a_scope_of_the_settings_files(self):
         self.one(code(settings=["user", "managed"]), "lead_session.start_hook.settings: 'managed' is not a scope of resources.settings.files (user, project, project-local)")
 

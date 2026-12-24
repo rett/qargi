@@ -2080,17 +2080,22 @@ def _lead_session_problems(ls, res):
     not one of resources.shell.file_env, a settings scope is not one of resources.settings.files, a pointer is not a JSON pointer into nested
     objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is not a run-event verb of qargi hook (or is listed
     twice), the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none).
-    An entry's hooks item that is not an object is an entry without a command. A file_env or a settings files list of the wrong type is the
+    An entry's hooks item that is not an object is an entry without a command. A resources, resources.shell or resources.settings that is
+    absent or null has none; one that is present and not an object, and a file_env or a settings files list of the wrong type, is the
     schema's to report, and the rule that reads it is then not applied."""
     if not isinstance(ls, dict):
         return []
-    res = res if isinstance(res, dict) else {}
+
+    def part(v):
+        return {} if v is None else v if isinstance(v, dict) else None
+    res = part(res)
     bad = []
-    sh = res.get("shell") if isinstance(res.get("shell"), dict) else {}
-    st = res.get("settings") if isinstance(res.get("settings"), dict) else {}
-    sf, fe = st.get("files"), sh.get("file_env")
-    scopes = [f.get("scope") for f in sf if isinstance(f, dict)] if isinstance(sf, list) else [] if "files" not in st else None
-    files = [v for v in fe if isinstance(v, str)] if isinstance(fe, list) else [] if "file_env" not in sh else None
+    sh = None if res is None else part(res.get("shell"))
+    st = None if res is None else part(res.get("settings"))
+    sf = None if st is None else st.get("files")
+    fe = None if sh is None else sh.get("file_env")
+    scopes = None if st is None else [f.get("scope") for f in sf if isinstance(f, dict)] if isinstance(sf, list) else [] if "files" not in st else None
+    files = None if sh is None else [v for v in fe if isinstance(v, str)] if isinstance(fe, list) else [] if "file_env" not in sh else None
     hook = ls.get("start_hook")
     if isinstance(hook, dict):
         w = "lead_session.start_hook"
