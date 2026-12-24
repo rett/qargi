@@ -697,7 +697,8 @@ class Transport(Base):
                 conn.close()
         threading.Thread(target=run, daemon=True).start()
         port = lsock.getsockname()[1]
-        return RF.HttpsTransport(connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
+        return RF.HttpsTransport(resolve=lambda host, p, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, p))],
+                                 connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
                                  wrap=lambda sock, host: sock)
 
     def get(self, transport, limit=100000, seconds=10):

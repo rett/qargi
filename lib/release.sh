@@ -146,7 +146,9 @@
 #                                           The files of --asset, of every regular file of --asset-dir and of the answer release.assets (names or globs,
 #                                           {version} replaced) are attached by the same gh release create. A relative name is taken in the asset worktree
 #                                           of `assets` when there is one, else in the repository; a full path must lie in a worktree of the repository. The notes are --notes-file, else the answer
-#                                           release.notes_file ({version} replaced), else the changelog section. When release.sign is
+#                                           release.notes_file ({version} replaced), else the changelog section. A changelog section over the 125000
+#                                           characters of a release page is shortened by lib/release_notes.py (what the plan shows and the token covers);
+#                                           a notes file over it is refused (release-notes-too-long). When release.sign is
 #                                           set it refuses until `sign` recorded an ok for VERSION, the list and its .sig are as signed, made for the tag
 #                                           object as it is now, and the owner's signature verifies now; the list and its .sig are attached, and every
 #                                           other asset must be in the list by name and sha256. The plan token covers the notes and the hash of every asset.
@@ -420,6 +422,7 @@ suite_verdict() {
 
 # The signing of a release (lib/release_sign.py holds the answers' checks and the record). The record of VER is a file under STATE/release/.
 RS=$(dirname "$0")/release_sign.py
+RN=$(dirname "$0")/release_notes.py
 SIGNREC=$DA_STATE/release/$PROJ-$VER.sign.json
 # signers_warn RECEIPT: once per command, when a verification of an owner signature (its receipt, JSON with signers_path and unprotected) read the
 # fallback owner signers file of the qargi home rather than /etc/qargi/owner_signers, the warning line that says so. Every release verb that verifies
@@ -3853,12 +3856,27 @@ case $verb in
       IFS=$'\t' read -r _ nabs nrel <<<"$out"
       cp "$nabs" "$notes"
       grep -q '[^[:space:]]' "$notes" || die "the notes file $nrel is empty: nothing to publish"
+      # the lead's own notes are never rewritten: over the limit of a release page they are refused here, before anything is created
+      read -r nchars nlimit < <(python3 -I "$RN" size "$notes") || fail "could not measure the notes file $nrel"
+      if [ "$nchars" -gt "$nlimit" ]; then
+        # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+        REFUSE_MORE="the notes file $nrel ($([ -n "$NOTES_OPT" ] && echo "--notes-file" || echo "the answer release.notes_file")) has $nchars characters; GitHub.com refuses a release body over $nlimit. Nothing was published"
+        refuse release-notes-too-long verb="release publish" chars="$nchars" limit="$nlimit"
+      fi
       nsrc="the file $nrel"
     else
       g show "$tc:CHANGELOG.md" > "$notes" 2>/dev/null || die "the tagged commit of $VER has no CHANGELOG.md to take the notes from"
       sect=$(bash "$(dirname "$0")/changelog_section.sh" "$VER" "$notes" "$(jq -r '(.release? // {}).changelog.released // ""' "$af")" 2>/dev/null) || die "tag $VER: no changelog section for $VER in CHANGELOG.md at the tagged commit (it is missing or empty): nothing to publish"
       printf '%s\n' "$sect" > "$notes"
       nsrc="the $VER section of CHANGELOG.md at the tag"
+      # over the limit of a release page the section is shortened (lib/release_notes.py, the same rule as the release workflow): what is
+      # shown below, hashed into the token and sent is the shortened text; the link to the full list is of repo.url when it is https
+      nurl=$(jq -r '.repo.url // ""' "$af"); nurl=${nurl%/}; nurl=${nurl%.git}; [[ $nurl == https://* ]] || nurl=''
+      nfit=$(mktemp "$DA_STATE/.release-notes.XXXXXX")
+      out=$(python3 -I "$RN" fit "$notes" "$nfit" --version "$VER" --tag "$VER" ${nurl:+--repo-url "$nurl"}) || { rm -f "$nfit"; fail "could not fit the notes of $VER to a release page"; }
+      mv "$nfit" "$notes"
+      read -r nkind nlimit nchars norig nshown nhidden ntotal <<<"$out"
+      [ "$nkind" = whole ] || nsrc+=", shortened to $nchars of its $norig characters because a GitHub release holds at most $nlimit: $nshown of its $ntotal entries are shown, $nhidden are not, and the notes say where the full list is"
     fi
     # the assets: release.assets, every --asset and every file of --asset-dir, each a regular file inside the release asset worktree (qargi release assets)
     # or the repository (relative names are taken in the asset worktree when there is one), or inside another worktree of the repository (a full path);

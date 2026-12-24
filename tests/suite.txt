@@ -120,6 +120,8 @@ full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_p
 # NOT a measurement on the reference machine, an estimate to be re-recorded there at the next whole run: the queue checks (ten more verifies, waits of four seconds by the queue's own clock, two verifies of one name) roughly doubled this step. On the development host the step before the queue took 69s and with it 135s (alone, one after the other); the recorded 65s of the reference machine scaled by 135/69 gives 127s, recorded as 128s in tests/durations.txt, and the budget is that plus a tenth; the timeout is raised to keep the margin.
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
 fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
+# lib/release_notes.py, the notes of a release fitted to the 125000 characters of a release page: measured 6s alone.
+fast | par | 300 | 7 | python3 tests/test_release_notes.py | lib/release_notes.py lib/changelog_section.sh
 fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 fast | par | 300 | 4 | bash tests/test_verify_env.sh
 full | par | 700 | 105 | bash tests/test_release_preflight.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
@@ -133,7 +135,7 @@ fast | par | 300 | 40 | bash tests/test_release_gh.sh | lib/release*.sh lib/rele
 full | par | 660 | 16 | bash tests/test_release_ci.sh pr | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 820 | 21 | bash tests/test_release_ci.sh finish | lib/release*.sh lib/release*.py lib/gitflow.sh
 # Measured 16s alone, three times (the cases of a project with no owner key added to it); budget ceil(16 * 1.10) = 18s.
-fast | par | 300 | 18 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
+fast | par | 300 | 18 | bash tests/test_release_ci_owner.sh | .github/scripts/* .github/workflows/release.yml .github/workflows/owner-trust.yml lib/owner_sig.py lib/changelog_section.sh lib/release_notes.py tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py
 full | par | 600 | 102 | bash tests/test_release_push_dest.sh | lib/release*.sh lib/release*.py lib/feature.sh lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh

@@ -421,6 +421,16 @@
       "message": "the unreleased section of the changelog is empty, and no changelog fragment stands in for notes",
       "next": {"lead": "write the notes, pass --allow-empty-notes, or set the answer release.changelog.fragments so that the fragments count as notes", "host": "write the notes, pass --allow-empty-notes, or set the answer release.changelog.fragments so that the fragments count as notes"}
     },
+    "release-notes-too-long": {
+      "rule": "Notes the lead wrote for a release fit the page they are sent to",
+      "why": "GitHub.com refuses a release body over 125000 characters, and notes a lead wrote are sent as written: only the changelog section is shortened, by a rule that says so in the notes",
+      "class": "release",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "chars": "count", "limit": "count"},
+      "message": "the notes file has {chars} characters, more than the {limit} a release page holds; it is not shortened",
+      "next": {"lead": "shorten the notes file, or publish the changelog section instead (leave out --notes-file and the answer release.notes_file), then run {verb} again; nothing was changed", "host": "shorten the notes file, or publish the changelog section instead (leave out --notes-file and the answer release.notes_file), then run {verb} again; nothing was changed"}
+    },
     "release-fragments-unfolded": {
       "rule": "A release branch holds no unfolded changelog fragment when it is pushed or finished",
       "why": "a fragment left in the directory is a note that never reached the changelog",
