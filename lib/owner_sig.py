@@ -1253,12 +1253,10 @@ def _inside(path, roots):
     return any(real == r or real.startswith(r.rstrip("/") + "/") for r in roots)
 
 
-def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
-    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
-    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
-    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
-    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
-    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+def _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git):
+    """(keygen, git, object format, type, raw bytes) of the object OID of GIT_DIR: verify_object()'s checks of its arguments (usage), of where the
+    signers file, the key tool and git are (object-trust) and the read of the object (_read_object()), in that order and once. KEYGEN and GIT are
+    returned with their defaults filled in."""
     if not isinstance(git_dir, str) or not os.path.isabs(git_dir) or os.path.normpath(git_dir) != git_dir:
         raise OwnerSigError("usage", "the git directory is an absolute normal path, not %r" % (git_dir,))
     if not isinstance(oid, str) or not _OID_TEXT.match(oid):
@@ -1293,6 +1291,12 @@ def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_na
         fmt, otype, content = _read_object(git, git_dir, oid, home)
     finally:
         shutil.rmtree(home, ignore_errors=True)
+    return keygen, git, fmt, otype, content
+
+
+def _object_receipt(oid, kind, fmt, otype, content, *, signers, principal, application, tag_name, target, now, keygen):
+    """verify_object()'s receipt of the object _load_object() read (its FMT, OTYPE and CONTENT): the type is KIND, the tag's or the commit's
+    parts, then verify() in namespace git with git_object=True; OwnerSigError otherwise."""
     if otype != kind:
         _object_error("object-type", oid, "a %s object, not a %s%s" % (otype, kind, " (an annotated tag is required)" if kind == "tag" else ""))
     if kind == "tag":
@@ -1306,6 +1310,17 @@ def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_na
                      keygen=keygen, git_object=True)
     receipt.update(object_id=oid, object_type=otype, object_format=fmt, tag_name=tag_name, target=target, tree=tree, parents=parents)
     return receipt
+
+
+def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
+    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
+    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
+    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
+    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
+    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+    keygen, git, fmt, otype, content = _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git)
+    return _object_receipt(oid, kind, fmt, otype, content, signers=signers, principal=principal, application=application, tag_name=tag_name,
+                           target=target, now=now, keygen=keygen)
 
 
 # ---- signing ------------------------------------------------------------------------------------------------------

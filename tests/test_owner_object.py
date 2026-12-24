@@ -13,9 +13,11 @@ commit), in scratch repositories made by the real git.
                  object, a git that answers other bytes) are refused by the recomputed id; a grafts file refuses; the caller's GIT_*
                  variables are not read; only full ids name an object; a moved ref changes nothing; signers file, key tool and git outside
                  the subject repository; git from the fixed system list
+  before/after   verify_object() with its object read factored out (_load_object()) gives the receipt, or the refusal code and text, that the
+                 code before it gave, for a set of objects and calls
 Offline; needs the real git and ssh-keygen (bootstrap tools); no agent, no ~/.ssh, no device. Run: python3 tests/test_owner_object.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import os, shutil, stat, subprocess, sys, tempfile, unittest
+import datetime, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "lib"))
@@ -446,6 +448,134 @@ class Identity(Base):
         os.chmod(mine, 0o775)
         self.refused("git-unsafe", O.system_git, (mine,), root_uid=os.geteuid())
         self.assertFalse(stat.S_IMODE(os.stat(REAL_GIT).st_mode) & 0o022)
+
+
+# ---- the object read factored out: verify_object() answers as before -------------------------------------------------
+
+# verify_object() of lib/owner_sig.py as it was before its argument checks, trust checks and object read moved into _load_object() (develop
+# 25b67cf4), run in a copy of the module's namespace: the same helpers, the old order of the code.
+BEFORE = r'''
+def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
+    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
+    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
+    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
+    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
+    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+    if not isinstance(git_dir, str) or not os.path.isabs(git_dir) or os.path.normpath(git_dir) != git_dir:
+        raise OwnerSigError("usage", "the git directory is an absolute normal path, not %r" % (git_dir,))
+    if not isinstance(oid, str) or not _OID_TEXT.match(oid):
+        raise OwnerSigError("usage", "the object is named by its full object id (40 or 64 lower-case hexadecimal digits), never by a ref, "
+                            "a name or an abbreviation: %r" % (oid,))
+    if kind not in OBJECT_KINDS:
+        raise OwnerSigError("usage", "kind is tag or commit, not %r" % (kind,))
+    if kind == "tag":
+        if not isinstance(tag_name, str) or not _TAG_NAME.match(tag_name) or ".." in tag_name:
+            raise OwnerSigError("usage", "a tag is verified with its exact name (tag_name=), not %r" % (tag_name,))
+        if not isinstance(target, str) or not _OID_TEXT.match(target):
+            raise OwnerSigError("usage", "a tag is verified with the full id of the commit it must point at (target=), not %r" % (target,))
+    elif tag_name is not None or target is not None:
+        raise OwnerSigError("usage", "tag_name and target are for a tag, not for a commit")
+    if not isinstance(signers, Signers):
+        raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
+    keygen = KEYGEN if keygen is None else keygen
+    git = system_git() if git is None else git
+    if not isinstance(git, str) or not os.path.isabs(git):
+        raise OwnerSigError("usage", "the git tool is an absolute path, not %r" % (git,))
+    subject = [os.path.realpath(git_dir)]
+    if os.path.basename(subject[0]) == ".git":
+        subject.append(os.path.dirname(subject[0]))            # the work tree of a repository's .git directory
+    for what, path in (("the owner signers file", signers.path), ("the key tool", keygen), ("the git tool", git)):
+        if isinstance(path, str) and os.path.isabs(path) and _inside(path, subject):
+            raise OwnerSigError("object-trust", "%s %s is inside the repository being verified: signers, principal, application and "
+                                "executables never come from it" % (what, path))
+
+    home = tempfile.mkdtemp(prefix="owner-object.")
+    try:
+        os.chmod(home, 0o700)
+        fmt, otype, content = _read_object(git, git_dir, oid, home)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    if otype != kind:
+        _object_error("object-type", oid, "a %s object, not a %s%s" % (otype, kind, " (an annotated tag is required)" if kind == "tag" else ""))
+    if kind == "tag":
+        if len(target) != _HASHES[fmt]:
+            raise OwnerSigError("usage", "the target %s is not a full %s object id" % (target, fmt))
+        payload, sig = _tag_parts(content, oid, fmt, tag_name, target)
+        tree, parents = None, None
+    else:
+        payload, sig, tree, parents = _commit_parts(content, oid, fmt)
+    receipt = verify(payload, sig, signers=signers, principal=principal, namespace=NS_GIT, application=application, now=now,
+                     keygen=keygen, git_object=True)
+    receipt.update(object_id=oid, object_type=otype, object_format=fmt, tag_name=tag_name, target=target, tree=tree, parents=parents)
+    return receipt
+'''
+
+
+class BeforeAfter(Base):
+    """verify_object() gives the same receipt, or the same refusal code and text, as the code before _load_object() was factored out, for a set of
+    objects and calls: tags and commits that verify, every kind of refusal of the object, of the signature, of the signer and of the call."""
+
+    def setUp(self):
+        super().setUp()
+        ns = dict(vars(O))
+        exec(BEFORE, ns)
+        self.before = ns["verify_object"]
+        self.now = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+
+    def outcome(self, fn, git_dir, oid, kind, kw):
+        try:
+            return ("receipt", fn(git_dir, oid, kind, now=self.now, **kw))
+        except O.OwnerSigError as e:
+            return ("refused", e.code, str(e))
+
+    def test_the_same_answer_for_a_set_of_objects(self):
+        repo = self.repo()
+        gd = os.path.join(repo, ".git")
+        c = self.head(repo)
+        other = self.commit(repo)
+        self.signing(repo, "tag", "-s", "-m", "release 1.0", "1.0", c)
+        by_git = self.git(repo, "rev-parse", "refs/tags/1.0")
+        sk = self.tag(repo, c, signer=self.signer("ske"))
+        weak = self.tag(repo, c, signer=self.signer("skp", 0x01))
+        unsigned = self.tag(repo, c, sign=False)
+        pgp = self.write(repo, "tag", self.tag_bytes(c, sign=False) + b"-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n")
+        good = self.tag_bytes(c)
+        forged = self.write(repo, "tag", self.tag_bytes(c, message=b"another\n", sign=False) + good[good.index(b"-----BEGIN"):])
+        of_file = self.tag(repo, c, signer=self.signer(ns=O.NS_FILE))
+        blob = self.write(repo, "blob", b"data\n")
+        signed_commit = self.write(repo, "commit", self.commit_bytes(repo))
+        sk_commit = self.write(repo, "commit", self.commit_bytes(repo, signer=self.signer("ske")))
+        bare_commit = self.write(repo, "commit", self.commit_bytes(repo, sign=False))
+        absent = "0" * 40
+        others = H.signers(os.path.join(self.tmp, "trust2"), self.lines[1:])
+        inside = H.signers(os.path.join(repo, "trust"), self.lines)
+        tag = dict(signers=self.signers, principal=PRINCIPAL, application=APP, tag_name="1.0", target=c)
+        com = dict(signers=self.signers, principal=PRINCIPAL, application=APP)
+        cases = [(by_git, "tag", tag), (sk, "tag", tag), (weak, "tag", tag), (unsigned, "tag", tag), (pgp, "tag", tag), (forged, "tag", tag),
+                 (of_file, "tag", tag), (blob, "tag", tag), (c, "tag", tag), (absent, "tag", tag), (by_git, "tag", dict(tag, target=other)),
+                 (by_git, "tag", dict(tag, tag_name="1.0.1")), (by_git, "tag", dict(tag, tag_name="_1")), (by_git, "tag", dict(tag, tag_name="a..b")),
+                 (by_git, "tag", dict(tag, target=c[:12])), (by_git[:12], "tag", tag), (by_git, "commit", com), (by_git, "blob", com),
+                 (by_git, "tag", dict(tag, principal="someone@test.invalid")), (by_git, "tag", dict(tag, signers=others)),
+                 (sk, "tag", dict(tag, application="ssh:other")), (sk, "tag", dict(tag, application=None)),
+                 (by_git, "tag", dict(tag, signers=inside)), (by_git, "tag", dict(tag, git=os.path.join(repo, "git"))),
+                 (by_git, "tag", dict(tag, keygen=os.path.join(repo, "ssh-keygen"))), (by_git, "tag", dict(tag, signers=None)),
+                 (by_git, "tag", dict(tag, git="git")), (signed_commit, "commit", com), (sk_commit, "commit", com), (bare_commit, "commit", com),
+                 (signed_commit, "commit", dict(com, tag_name="1.0")), (signed_commit, "tag", tag)]
+        seen = set()
+        for i, (oid, kind, kw) in enumerate(cases):
+            for git_dir in (gd, "relative/.git"):
+                with self.subTest(case=i, git_dir=git_dir):
+                    before = self.outcome(self.before, git_dir, oid, kind, kw)
+                    self.assertEqual(self.outcome(O.verify_object, git_dir, oid, kind, kw), before)
+                    seen.add(before[1] if before[0] == "refused" else "receipt")
+        # the set reaches a receipt and every refusal of the object path
+        self.assertLessEqual({"receipt", "usage", "object-read", "object-type", "object-target", "object-tag-name", "object-sig", "object-trust",
+                              "sig-invalid", "sig-namespace", "sig-flags", "sig-principal", "sig-key", "sig-application"}, seen)
+        os.makedirs(os.path.join(gd, "info"), exist_ok=True)
+        with open(os.path.join(gd, "info", "grafts"), "w") as f:
+            f.write(c + "\n")
+        self.assertEqual(self.outcome(O.verify_object, gd, by_git, "tag", tag), self.outcome(self.before, gd, by_git, "tag", tag))
+        self.assertEqual(self.outcome(O.verify_object, gd, by_git, "tag", tag)[1], "object-grafts")
 
 
 if __name__ == "__main__":
