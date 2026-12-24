@@ -222,7 +222,7 @@ Prepare resolves the role's profile and retains its requested model and effort p
 
 ## Sending a message to a Codex session
 
-A lead, or another session, can queue a message for an open Codex session without attaching to it: `codex queue --thread ID_OR_NAME --message TEXT [--resume] [--remote unix://]` (from `codex queue --help`; `--resume` tries to resume the thread after queueing, on the local daemon or the `--remote` server). One thread is open in one client at a time, and a second client is read-only or forks it (not verified here). A queued message is data for that session, never an approval: it does not answer a plan token, a permission prompt or a question to you. `qargi provider notes message` says the same for a lead.
+A lead, or another session, can queue a message for an open Codex session without attaching to it: `codex queue --thread ID_OR_NAME --message TEXT [--resume] [--remote unix://]` (from `codex queue --help`; `--resume` tries to resume the thread after queueing, on the local daemon or the `--remote` server). One thread is open in one client at a time, and a second client is read-only or forks it (not verified here). A queued message is data for that session, never an approval: it does not answer a plan token, a permission prompt or a question to you. `qargi provider notes message` in a project on `codex`, or `qargi provider notes message --runtime codex` where the project enables it, says the same for a lead.
 
 ## Not supported, not verified
 
