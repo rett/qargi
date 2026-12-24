@@ -4271,7 +4271,10 @@ class Receipts(_OutcomeCase):
                         dict(status="BLOCKED", exit_code=255, skips=10 ** 7, deviations=10 ** 7), "discarded")
         self.assertEqual(set(doc), F.RECEIPT_KEYS)
         size = len(A.encode(doc))
-        self.assertLessEqual(size, A.MAX_RECEIPT)
+        # the limit is the next multiple of 8 KiB above the worst case with at least 4 KiB to spare (73773 bytes, the number the docs give)
+        self.assertEqual(size, 73773)
+        self.assertLessEqual(size + 4096, A.MAX_RECEIPT)
+        self.assertEqual(A.MAX_RECEIPT, -(-(size + 4096) // 8192) * 8192)
         self.assertEqual((A.MAX_RECEIPT, A.MAX_RECEIPT_ATTEMPTS, A.RECEIPT_VERSION), (80 * 1024, 48, 2))
         self.assertGreater(size, 64 * 1024)                                     # the case is the worst one: it would not fit 64 KiB
         # Truncated, not refused: the most recent attempts stay, each with every fact, and the count is of all.
