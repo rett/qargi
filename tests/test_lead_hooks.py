@@ -105,6 +105,19 @@ class Rules(unittest.TestCase):
         del d["resources"]["shell"]
         self.one(d, "the definition has none")
 
+    def test_a_file_env_that_is_no_list_is_reported_by_the_schema_alone(self):
+        for v in (7, True, "CLAUDE_ENV_FILE", None):
+            d = code()
+            d["resources"]["shell"]["file_env"] = v
+            self.one(d, "resources.shell.file_env: %s is not of type array" % P._show(v))
+
+    def test_a_settings_files_value_that_is_no_list_breaks_no_rule_of_lead_session(self):
+        # validate2 itself fails on such a value in an older rule of resources (on the backlog), so the rules are called alone here.
+        for v in (7, True, "user", None):
+            d = code()
+            d["resources"]["settings"]["files"] = v
+            self.assertEqual(P._lead_session_problems(d["lead_session"], d["resources"]), [], v)
+
     def test_a_settings_scope_must_be_a_scope_of_the_settings_files(self):
         self.one(code(settings=["user", "managed"]), "lead_session.start_hook.settings: 'managed' is not a scope of resources.settings.files (user, project, project-local)")
 

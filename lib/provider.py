@@ -2079,22 +2079,24 @@ def _lead_session_problems(ls, res):
     the wrong type, a missing or an unknown key and a date that is not one; this reports what a well-formed value gets wrong: the env_file is
     not one of resources.shell.file_env, a settings scope is not one of resources.settings.files, a pointer is not a JSON pointer into nested
     objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is not a run-event verb of qargi hook (or is listed
-    twice), the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none)."""
+    twice), the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none).
+    A file_env or a settings files list of the wrong type is the schema's to report, and the rule that reads it is then not applied."""
     if not isinstance(ls, dict):
         return []
     res = res if isinstance(res, dict) else {}
     bad = []
     sh = res.get("shell") if isinstance(res.get("shell"), dict) else {}
     st = res.get("settings") if isinstance(res.get("settings"), dict) else {}
-    scopes = [f.get("scope") for f in st.get("files") or [] if isinstance(f, dict)]
+    sf, fe = st.get("files"), sh.get("file_env")
+    scopes = [f.get("scope") for f in sf if isinstance(f, dict)] if isinstance(sf, list) else [] if "files" not in st else None
+    files = [v for v in fe if isinstance(v, str)] if isinstance(fe, list) else [] if "file_env" not in sh else None
     hook = ls.get("start_hook")
     if isinstance(hook, dict):
         w = "lead_session.start_hook"
         env = hook.get("env_file")
-        files = [v for v in sh.get("file_env") or [] if isinstance(v, str)]
-        if isinstance(env, str) and env not in files:
+        if isinstance(env, str) and files is not None and env not in files:
             bad.append("%s.env_file: %s is not one of resources.shell.file_env (%s)" % (w, _show(env), ", ".join(files) or "the definition has none"))
-        if isinstance(hook.get("settings"), list):
+        if isinstance(hook.get("settings"), list) and scopes is not None:
             bad += ["%s.settings: %s is not a scope of resources.settings.files (%s)" % (w, _show(x), ", ".join(str(c) for c in scopes) or "the definition has none")
                     for x in hook["settings"] if isinstance(x, str) and x not in scopes]
         ptrs = [("pointer", hook.get("pointer")), ("disable_pointer", hook.get("disable_pointer"))]
