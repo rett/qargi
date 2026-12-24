@@ -542,6 +542,11 @@ cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; jq 'del(.transcript_sha256, .re
 vout=$($DA local verify "$RUN" 2>&1); vrc=$?
 { [ "$vrc" = 0 ] && [ "$(grep -c 'records no transcript or report hash' <<<"$vout")" = 1 ]; } \
   && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
+# a dispatch.json the member made unparseable is read as one that records nothing; so is one nested deeper than the parser goes (no traceback)
+printf '{"transcript_sha256"' > "$RUN/dispatch.json"; vout=$($DA local verify "$RUN" 2>&1); vrc=$?; bad="rc=$vrc $vout"
+python3 -c 'import sys; sys.stdout.write("[" * 200000 + "]" * 200000)' > "$RUN/dispatch.json"; vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$bad" = "rc=$vrc $vout" ] && ! grep -q Traceback <<<"$vout" && ! grep -q 'changed after the run' <<<"$vout"; } \
+  && ok "a dispatch.json nested too deep to parse gives what an unparseable one gives: no traceback" || no "deep dispatch.json: rc=$vrc $vout (an unparseable one: $bad)"
 cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
 # the transcript's hash is of the member's output as the runner wrote it (a pipe, never the file): a member that rewrites OUT/transcript while it runs

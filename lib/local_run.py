@@ -4414,7 +4414,7 @@ def hash_check(run):
         os.close(fd)
     try:
         rec = json.loads(data.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):                # not JSON, or nested deeper than the parser goes: a record that does not read, as none
         return 0, []
     if not isinstance(rec, dict):
         return 0, []
