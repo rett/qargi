@@ -2080,7 +2080,8 @@ def _lead_session_problems(ls, res):
     not one of resources.shell.file_env, a settings scope is not one of resources.settings.files, a pointer is not a JSON pointer into nested
     objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is not a run-event verb of qargi hook (or is listed
     twice), the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none).
-    A file_env or a settings files list of the wrong type is the schema's to report, and the rule that reads it is then not applied."""
+    An entry's hooks item that is not an object is an entry without a command. A file_env or a settings files list of the wrong type is the
+    schema's to report, and the rule that reads it is then not applied."""
     if not isinstance(ls, dict):
         return []
     res = res if isinstance(res, dict) else {}
@@ -2112,7 +2113,7 @@ def _lead_session_problems(ls, res):
         entry = hook.get("entry")
         if isinstance(entry, dict):
             items = entry.get("hooks")
-            cmds = [x.get("command") for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+            cmds = [x.get("command") if isinstance(x, dict) else None for x in items] if isinstance(items, list) else []
             if not cmds or not all(isinstance(c, str) for c in cmds):
                 bad.append("%s.entry: it needs a hooks list whose items each have a command (a text)" % w)
             else:

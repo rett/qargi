@@ -150,7 +150,9 @@ class Rules(unittest.TestCase):
         self.one(code(entry={"hooks": [good, {"type": "command", "command": "{qargi} hook tool-use"}]}), "'{qargi} hook tool-use' does not hold")
 
     def test_an_entry_with_no_command_fails(self):
-        for entry in ({"hooks": []}, {"hooks": [{"type": "command"}]}, {"hooks": [{"command": 7}]}, {"matcher": "x"}):
+        good = {"type": "command", "command": "{qargi} hook session-start", "timeout": 30}
+        for entry in ({"hooks": []}, {"hooks": [{"type": "command"}]}, {"hooks": [{"command": 7}]}, {"matcher": "x"},
+                      {"hooks": ["junk", good]}, {"hooks": [good, 7]}, {"hooks": [good, None]}):
             with self.subTest(entry):
                 self.one(code(entry=entry), "lead_session.start_hook.entry: it needs a hooks list whose items each have a command")
 
