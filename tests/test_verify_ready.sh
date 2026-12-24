@@ -202,12 +202,12 @@ hrf=$(git -C "$R" rev-parse feature/rf)
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.aaaaaa --slug other-feature --facts "$facts" --base feature/ra --base-sha "$(git -C "$R" rev-parse feature/ra)" >/dev/null
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.bbbbbb --slug sign-off-rf --facts "$facts" --base feature/rf --base-sha "$hrf" >/dev/null
 run $F status rf
-saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
+saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head \\(a note: no sign-off, refuses nothing\\)$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
 task g2; $F merge rf agent/g2 >/dev/null 2>&1; task g3; $F merge rf agent/g3 >/dev/null 2>&1
 run $F verify rf
-{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind \(a note: no sign-off, refuses nothing\)$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
 run $F finish rf; t=$(tokof "$(cat "$T/o")")
-{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind \(a note: no sign-off, refuses nothing\)$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
 printf '{"verdict":"revise","report_sha256":"%s"}\n' "$(printf y | sha256sum | cut -d' ' -f1)" > "$facts"
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.cccccc --slug late-look --facts "$facts" --base feature/rf --base-sha "$(git -C "$R" rev-parse feature/rf)" >/dev/null
 run $F status rf

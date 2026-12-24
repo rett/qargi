@@ -376,10 +376,11 @@ review_note() {
   fi
   if [ "$e" = '{}' ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
   v=$(jq -r '.verdict' <<<"$e"); sha=$(jq -r '.base_sha // ""' <<<"$e"); slug=$(jq -r '.slug // "unknown"' <<<"$e" | tr -d '[:cntrl:]' | cut -c1-80)
-  if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)"
-  elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head"
-  elif g merge-base --is-ancestor "$sha" "$1" 2>/dev/null; then far=$(g rev-list --count "$sha..$1"); echo "review: $v at ${sha:0:12} by $slug, $far commit(s) behind"
-  else echo "review: $v at ${sha:0:12} by $slug, a commit that is not in the history of $BR at ${1:0:12}"
+  local note=' (a note: no sign-off, refuses nothing)'   # any report-only run based on the feature leaves such an entry
+  if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)$note"
+  elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head$note"
+  elif g merge-base --is-ancestor "$sha" "$1" 2>/dev/null; then far=$(g rev-list --count "$sha..$1"); echo "review: $v at ${sha:0:12} by $slug, $far commit(s) behind$note"
+  else echo "review: $v at ${sha:0:12} by $slug, a commit that is not in the history of $BR at ${1:0:12}$note"
   fi
 }
 # develop_inside_lines -> for each open feature whose whole-suite record is a pass at its head (verified, the current command and verify.environment), whether develop is
