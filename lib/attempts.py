@@ -21,9 +21,11 @@ API (snapshots are bounded bytes, never filenames supplied by the member):
   gate() -> baseline name/hash, epoch and strict/after-verify comparison phase
   gate_pending(refs, epoch=, owner_pid=None) -> bounded, state-bound plan owned
                  by this process, or a bounded ancestor before shell exec
-  begin(pending, refs) -> commit dispatch before accepted output mutation; consumes plan once
+  begin(pending, refs, launched=) -> commit dispatch before accepted output mutation; consumes plan once;
+                 launched (in process only) is the attempt's launch fact, checked by check_launched
   member(pid) -> record a newly spawned child/session leader (pid == pgid)
-  end(outcome) -> owner records completion after its member group is gone
+  end(outcome, facts=) -> owner records completion after its member group is gone; facts (in process
+                 only) are bounded by seconds_fact, usage_fact and stream_text and never make end refuse
   reconcile() -> refuse live/unknown dispatch, mark a dead dispatch lost, retain
                  stale saved copies; idempotent after interrupted begin/verify
   prepare_save() -> retain the old copy, commit and return a fresh marker
@@ -60,7 +62,8 @@ missing platform evidence is an error, not proof of death.
 CLI: COMMAND RUN; mutations consume one bounded JSON object on stdin (refs is a
 UTF-8 string). init: refs/epoch/base/base_sha, and tmp, the evidence make-tmp
 printed (init exits 3 when TMP is no longer that directory); gate-pending:
-refs/epoch; begin: pending/refs; member: pid; end: outcome; verified: refs.
+refs/epoch; begin: pending/refs (and report_scan_required); member: pid; end: outcome;
+verified: refs. The CLI never takes launched or facts: only the in-process runner writes them.
 make-tmp: {parent} (a directory, or null for RUN/tmp) makes TMP and prints its
 evidence {path, inode, parent, generation}; tmp-drop: that evidence, removes TMP
 while it is still that directory and prints true, else false. check-tmp SCRATCH
@@ -159,6 +162,7 @@ import ctypes
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -179,7 +183,7 @@ import provider
 from procenv import now, clean_path
 
 MAX_RECORD = 256 * 1024
-DISPATCH_HEADROOM = 1024
+DISPATCH_HEADROOM = 2048    # what end may still add to a dispatch begin committed: ended, outcome, report_scan and the attempt facts at their bounds
 MAX_REFS = 1024 * 1024
 MAX_REGISTRY = 8 * 1024 * 1024
 MAX_ATTEMPTS = 256
@@ -299,6 +303,112 @@ def checkout_names(value):
     need(type(value) is list and 1 <= len(value) <= 4096
          and all(isinstance(n, str) and 0 < len(n.encode("utf-8", "replace")) <= 255 and not re.search(r"[\x00-\x1f\x7f,]", n) for n in value)
          and value == sorted(set(value)), "invalid checkout skill names")
+
+
+# ---- attempt facts: what the in-process runner of qargi local run records of an attempt's launch (begin) and of its member's end (end) ----
+# Optional keys of a dispatch, all written only by Store.begin and Store.end in the runner itself, never through the CLI:
+#   launched  {runtime, model, effort, usage_rule, client} (begin): the plan's runtime; the model and the qargi effort level when the
+#             definition's argv template for the class passes them ({model}, {effort_native} with a native value), else null; whether the
+#             runtime has a usage rule (dispatch.output.usage); client {version, pin} when the runner asks the client its version
+#             (dispatch.version_argv), else null: pin is dispatch.qualify.client_version or null, version the line the client printed,
+#             filled by end (null until then, and when it was not read)
+#   seconds   (end, with a recorded member) the runner's own whole seconds, lock waits left out, 0..MAX_SECONDS
+#   usage     (end, with a recorded member and usage_rule true) {unknown: unreadable|changed|out-of-range}, or {events, tokens, model,
+#             cut}: the sums of the runtime's usage lines as usage_fact bounds them
+# Absent means not recorded. Text that comes from a member's stream passes stream_text. The functions that make these facts are total, so
+# nothing a member prints can make end refuse or the record fail validation; the validator admits exactly what they produce.
+MAX_SECONDS = 10_000_000
+MAX_EVENTS = 10 ** 9
+MAX_TOKENS = 2 ** 53 - 1
+MAX_TOKEN_FIELDS = 8
+STREAM_TEXT = re.compile(r"[\x20-\x7e]{1,80}")
+FACT_RUNTIME = re.compile(r"[a-z][a-z0-9-]{0,40}")
+FACT_EFFORT = re.compile(r"[a-z]{1,16}")
+FACT_FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+FACT_PIN = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")      # the form of dispatch.qualify.client_version (lib/provider.py QUALIFIED_VERSION)
+USAGE_UNKNOWN = ("unreadable", "changed", "out-of-range")
+
+
+def stream_text(value):
+    """Text that comes from a member's stream (the model its usage lines name, the version line its client prints), as qargi keeps it: the
+    value when it is printable ASCII of 1 to 80 characters, else None. Total: it never raises."""
+    return value if type(value) is str and STREAM_TEXT.fullmatch(value) else None
+
+
+def _form(value, pattern):
+    return value if type(value) is str and pattern.fullmatch(value) else None
+
+
+def launched_fact(runtime, model, effort, usage_rule, asks_version=False, pin=None):
+    """The launch fact begin records, made from the runner's plan: a value out of its form is None, so begin never refuses the runner's own."""
+    return {"runtime": _form(runtime, FACT_RUNTIME), "model": stream_text(model), "effort": _form(effort, FACT_EFFORT),
+            "usage_rule": usage_rule is True,
+            "client": {"version": None, "pin": _form(pin, FACT_PIN)} if asks_version is True else None}
+
+
+def check_launched(value):
+    """Refuse a launch fact that is not of the form launched_fact gives (the client's version is checked by stream_text)."""
+    shape(value, "runtime model effort usage_rule client")
+    need(value["runtime"] is None or _form(value["runtime"], FACT_RUNTIME) is not None, "invalid launched runtime")
+    need(value["model"] is None or stream_text(value["model"]) is not None, "invalid launched model")
+    need(value["effort"] is None or _form(value["effort"], FACT_EFFORT) is not None, "invalid launched effort")
+    need(type(value["usage_rule"]) is bool, "invalid launched usage rule")
+    client = value["client"]
+    if client is not None:
+        shape(client, "version pin")
+        need(client["version"] is None or stream_text(client["version"]) is not None, "invalid launched client version")
+        need(client["pin"] is None or _form(client["pin"], FACT_PIN) is not None, "invalid launched client pin")
+
+
+def seconds_fact(value):
+    """Whole seconds of a number of seconds, clamped to 0..MAX_SECONDS; None for anything that is not a finite number. Total."""
+    if type(value) is int:
+        return min(max(value, 0), MAX_SECONDS)
+    if type(value) is float and math.isfinite(value):
+        return int(min(max(value, 0.0), float(MAX_SECONDS)))
+    return None
+
+
+def usage_fact(u, forged):
+    """The usage fact of an attempt, from what lib/local_run.py read_usage returned (or anything else). Total: it never raises, and its result
+    always passes check_usage. A transcript the runner's copy no longer matches (forged true) gives {unknown: changed}; a result that is not
+    read_usage's form (None: the transcript could not be read) {unknown: unreadable}; an event count or a sum out of range {unknown:
+    out-of-range}. Otherwise {events, tokens, model, cut}: the first MAX_TOKEN_FIELDS whole-number fields whose names have the form, the model
+    only when stream_text keeps it, and cut true when a field was dropped or the read stopped at its byte limit (note)."""
+    try:
+        if forged is True:
+            return {"unknown": "changed"}
+        if type(u) is not dict or type(u.get("tokens")) is not dict or type(u.get("events")) is not int:
+            return {"unknown": "unreadable"}
+        if not 0 <= u["events"] <= MAX_EVENTS:
+            return {"unknown": "out-of-range"}
+        tokens, cut = {}, u.get("note") is not None
+        for name, n in u["tokens"].items():
+            if type(name) is not str or not FACT_FIELD.fullmatch(name) or type(n) is not int:
+                cut = True
+                continue
+            if not 0 <= n <= MAX_TOKENS:
+                return {"unknown": "out-of-range"}
+            if len(tokens) == MAX_TOKEN_FIELDS:
+                cut = True
+                continue
+            tokens[name] = n
+        return {"events": u["events"], "tokens": tokens, "model": stream_text(u.get("model")), "cut": cut}
+    except Exception:  # noqa: BLE001  (a member's output never makes the fact fail: what cannot be read is unreadable)
+        return {"unknown": "unreadable"}
+
+
+def check_usage(value):
+    """Refuse a usage fact that usage_fact cannot give."""
+    need(type(value) is dict, "invalid attempt usage")
+    if set(value) == {"unknown"}:
+        need(type(value["unknown"]) is str and value["unknown"] in USAGE_UNKNOWN, "invalid attempt usage")
+        return
+    shape(value, "events tokens model cut")
+    tokens = value["tokens"]
+    need(integer(value["events"], 0, MAX_EVENTS) and type(tokens) is dict and len(tokens) <= MAX_TOKEN_FIELDS
+         and all(_form(k, FACT_FIELD) is not None and integer(n, 0, MAX_TOKENS) for k, n in tokens.items())
+         and (value["model"] is None or stream_text(value["model"]) is not None) and type(value["cut"]) is bool, "invalid attempt usage")
 
 
 def stamp(value):
@@ -832,7 +942,7 @@ class Store:
                     os.close(saved)
             d = a["dispatch"]
             if d is not None:
-                optional = ("report_scan", "report_scan_required")
+                optional = ("report_scan", "report_scan_required", "launched", "seconds", "usage")
                 shape(d, "started runner member ended outcome" + "".join(
                     " " + k for k in optional if type(d) is dict and k in d))
                 if "report_scan_required" in d:
@@ -857,6 +967,17 @@ class Store:
                          "ended dispatch has no member evidence")
                 else:
                     need(d["outcome"] is None, "unfinished dispatch has outcome")
+                # the attempt facts (check_launched, seconds_fact, usage_fact): seconds, usage and the client's version only from end, with a member
+                ended = d["ended"] is not None and d["member"] is not None and d["outcome"] in ("ok", "failed", "cancelled")
+                launched = d.get("launched")
+                if launched is not None or "launched" in d:
+                    check_launched(launched)
+                    need(launched["client"] is None or launched["client"]["version"] is None or ended, "launched client version before end")
+                if "seconds" in d:
+                    need(ended and integer(d["seconds"], 0, MAX_SECONDS), "invalid attempt seconds")
+                if "usage" in d:
+                    need(ended and launched is not None and launched["usage_rule"], "attempt usage without a usage rule or an ended member")
+                    check_usage(d["usage"])
             need(type(a["history"]) is list and len(a["history"]) <= MAX_VERIFICATIONS, "invalid verification history")
             for v in a["history"] + ([a["verified"]] if a["verified"] is not None else []):
                 shape(v, "at snapshot sha256 nonce")
@@ -1143,8 +1264,9 @@ class Store:
                     phase="after-verify" if v else "strict",
                     opens_new=v is not None or a["dispatch"] is not None)
 
-    def begin(self, pending, refs, *, report_scan_required=None):
-        """Commit before any accepted output mutation, including report rotation."""
+    def begin(self, pending, refs, *, report_scan_required=None, launched=None):
+        """Commit before any accepted output mutation, including report rotation. launched: the attempt's launch fact (launched_fact), from the
+        in-process runner only; one of another form is refused before anything is written."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1152,6 +1274,10 @@ class Store:
         identity(pending["owner"])
         need(integer(pending["current"]), "invalid pending attempt")
         need(type(refs) is bytes and len(refs) <= MAX_REFS, "invalid begin snapshot")
+        if launched is not None:
+            check_launched(launched)
+            need(launched["client"] is None or launched["client"]["version"] is None, "launched client version before end")
+            launched = json.loads(json.dumps(launched))
         need(pending == self.gate_pending(refs, epoch=pending["epoch"]), "stale or wrong-owner lifecycle pending plan")
         self._recover_retained(record)
         self._retain(record, force=True)
@@ -1169,6 +1295,8 @@ class Store:
         a["dispatch"] = dict(started=now(), runner=owner(), member=None, ended=None, outcome=None)
         if report_scan_required is not None:
             a["dispatch"]["report_scan_required"] = report_scan_required
+        if launched is not None:
+            a["dispatch"]["launched"] = launched
         a["save_nonce"] = None
         need(len(encode(record)) + DISPATCH_HEADROOM <= MAX_RECORD, "lifecycle record has insufficient dispatch headroom")
         self._commit(record)
@@ -1191,7 +1319,10 @@ class Store:
         self._commit(record)
         return record
 
-    def end(self, outcome, scan=None):
+    def end(self, outcome, scan=None, facts=None):
+        """facts (from the in-process runner only): {seconds, usage, forged, client_version}, each optional, taken only when a member was
+        recorded. They pass seconds_fact, usage_fact and stream_text, and never make end refuse: should the record with them fail its
+        check, end commits it without them, so its refusals are those it has without facts."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1204,8 +1335,42 @@ class Store:
         if scan is not None:
             d["report_scan"] = scan
         d.update(ended=now(), outcome=outcome)
-        self._commit(record)
+        added = d["member"] is not None and self._add_facts(d, facts)
+        try:
+            self._commit(record)
+        except Refuse:
+            if not added:
+                raise
+            self._drop_facts(d)
+            self._commit(record)
         return record
+
+    @staticmethod
+    def _add_facts(d, facts):
+        """Put the runner's end facts into the dispatch d, bounded; True when anything was added. Total."""
+        if type(facts) is not dict:
+            return False
+        try:
+            launched, added = d.get("launched"), False
+            seconds = seconds_fact(facts.get("seconds"))
+            if seconds is not None:
+                d["seconds"], added = seconds, True
+            if launched is not None and launched["usage_rule"] and "usage" in facts:
+                d["usage"], added = usage_fact(facts["usage"], facts.get("forged")), True
+            if launched is not None and launched["client"] is not None:
+                launched["client"]["version"] = stream_text(facts.get("client_version"))
+                added = added or launched["client"]["version"] is not None
+            return added
+        except Exception:  # noqa: BLE001  (a fact never makes end refuse: what cannot be added is not recorded)
+            Store._drop_facts(d)
+            return False
+
+    @staticmethod
+    def _drop_facts(d):
+        d.pop("seconds", None)
+        d.pop("usage", None)
+        if d.get("launched") is not None and d["launched"]["client"] is not None:
+            d["launched"]["client"]["version"] = None
 
     @staticmethod
     def _quiescent(attempt):
@@ -2846,6 +3011,10 @@ def main(argv=None):
             need(cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop"), "unknown lifecycle command")
             if cmd == "end":
                 shape(args, "outcome")
+            if cmd == "begin":                       # the launch fact is the in-process runner's alone: the CLI cannot set it
+                need({"pending", "refs"} <= set(args) <= {"pending", "refs", "report_scan_required"}
+                     and (args.get("report_scan_required") is None or type(args["report_scan_required"]) is bool),
+                     "begin takes {pending, refs, report_scan_required}")
             if cmd == "gate-pending":
                 args.setdefault("owner_pid", os.getppid())
             if cmd == "make-tmp":

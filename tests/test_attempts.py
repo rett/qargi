@@ -2550,6 +2550,258 @@ class Attempts(_ReportCase):
                 self.store.clean_finish()
             self.assertTrue(tomb.exists())
 
+    # ---- attempt facts: the launch at begin, the runner's seconds and the reported usage at end (in process only) ----
+    LAUNCHED = dict(runtime="rt-a", model="model-a", effort="high", usage_rule=True, client=dict(version=None, pin="1.2.3"))
+    USAGE = {"events": 2, "tokens": {"tokens_in": 2000, "tokens_out": 450}}
+
+    def dispatched(self, launched=LAUNCHED, n=0):
+        """Begin an attempt with launched and record a member that has gone; the dispatch is left for end."""
+        refs = b"gate %d\n" % n
+        self.store.begin(self.store.gate_pending(refs, epoch=20 + n), refs, launched=launched)
+        child = dict(token="1", ppid=os.getpid(), pgid=12345)
+        probe = A.process
+        with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+            self.store.member(12345)
+
+    def ended(self, outcome="ok", scan=None, facts=None):
+        with mock.patch.object(A, "group_alive", return_value=False):
+            self.store.end(outcome, scan, facts)
+        return self.store.show()["attempts"][-1]["dispatch"]
+
+    def test_attempt_facts_round_trip_from_begin_to_end(self):
+        with self.locked():
+            self.prepare()
+            self.dispatched()
+            d = self.store.show()["attempts"][-1]["dispatch"]
+            self.assertEqual(d["launched"], self.LAUNCHED)
+            self.assertNotIn("seconds", d)
+            self.assertNotIn("usage", d)
+            d = self.ended(facts=dict(seconds=12.7, usage=dict(self.USAGE, model="model-a-2026"), forged=False, client_version="tool-cli 1.2.3"))
+            self.assertEqual(d["seconds"], 12)
+            self.assertEqual(d["usage"], {"events": 2, "tokens": {"tokens_in": 2000, "tokens_out": 450}, "model": "model-a-2026", "cut": False})
+            self.assertEqual(d["launched"], dict(self.LAUNCHED, client=dict(version="tool-cli 1.2.3", pin="1.2.3")))
+            self.assertEqual(json.loads(self.record.read_bytes())["attempts"][-1]["dispatch"], d)
+
+    def test_a_record_without_attempt_facts_and_a_crash_between_begin_and_end_stay_valid(self):
+        with self.locked():
+            self.prepare()
+            self.store.begin(self.store.gate_pending(b"gate", epoch=20), b"gate")
+            child = dict(token="1", ppid=os.getpid(), pgid=12345)
+            probe = A.process
+            with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+                self.store.member(12345)
+            d = self.ended(facts=dict(seconds=5, usage=self.USAGE))
+            self.assertEqual(set(d), {"started", "runner", "member", "ended", "outcome", "seconds"})   # no launch fact: usage is not taken
+            # a runner that dies after begin (before member, then after member, before end) leaves a record that validates; reconcile ends it lost
+            for member in (False, True):
+                record = self.store.begin(self.store.gate_pending(b"gate %d" % member, epoch=21 + member), b"gate %d" % member, launched=self.LAUNCHED)
+                if member:
+                    with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+                        self.store.member(12345)
+                    with mock.patch.object(A, "process", return_value=None), mock.patch.object(A, "group_alive", return_value=False):
+                        self.store.reconcile()
+                    d = self.store.show()["attempts"][-1]["dispatch"]
+                    self.assertEqual((d["outcome"], d["launched"]), ("lost", self.LAUNCHED))
+                    self.assertFalse({"seconds", "usage"} & set(d))
+                else:
+                    self.assertEqual(self.store.show()["attempts"][-1]["dispatch"]["launched"], self.LAUNCHED)
+                    with mock.patch.object(A, "group_alive", return_value=False):
+                        self.store.end("not-started", None, dict(seconds=3, usage=self.USAGE, client_version="tool-cli 1"))
+                    d = self.store.show()["attempts"][-1]["dispatch"]
+                    self.assertEqual((d["outcome"], d["launched"]), ("not-started", self.LAUNCHED))   # facts on a not-started end are ignored
+                    self.assertFalse({"seconds", "usage"} & set(d))
+                self.assertEqual(record["current"], self.store.show()["current"])
+
+    def test_begin_refuses_a_launch_fact_out_of_its_form(self):
+        bad = [dict(self.LAUNCHED, model="m" * 81), dict(self.LAUNCHED, model="model\x07a"), dict(self.LAUNCHED, model="modèle"),
+               dict(self.LAUNCHED, model=""), dict(self.LAUNCHED, extra=1), {k: v for k, v in self.LAUNCHED.items() if k != "client"},
+               dict(self.LAUNCHED, runtime="Rt"), dict(self.LAUNCHED, runtime="r" * 42), dict(self.LAUNCHED, effort="HIGH"),
+               dict(self.LAUNCHED, usage_rule=1), dict(self.LAUNCHED, client=dict(version="tool-cli 1.2.3", pin=None)),
+               dict(self.LAUNCHED, client=dict(version=None, pin="v1")), dict(self.LAUNCHED, client=dict(version=None)), [], "launched"]
+        with self.locked():
+            self.prepare()
+            before = self.record.read_bytes()
+            for launched in bad:
+                with self.subTest(launched=launched), self.assertRaises(A.Refuse):
+                    self.store.begin(self.store.gate_pending(b"gate", epoch=20), b"gate", launched=launched)
+                self.assertEqual(self.record.read_bytes(), before)
+            # what the runner hands begin is made by launched_fact, which turns every value out of its form into null: begin never refuses it
+            made = A.launched_fact("Rt" * 30, "m" * 81, "HIGH", 1, asks_version=True, pin="v1")
+            self.assertEqual(made, dict(runtime=None, model=None, effort=None, usage_rule=False, client=dict(version=None, pin=None)))
+            self.dispatched(made)
+            self.assertEqual(self.ended(facts={})["launched"], made)
+
+    def test_validator_admits_exactly_what_the_writer_produces(self):
+        with self.locked():
+            self.prepare()
+            self.dispatched()
+            begun = json.loads(self.record.read_bytes())
+            d = begun["attempts"][-1]["dispatch"]
+            for change in (dict(seconds=1), dict(usage={"unknown": "unreadable"}), dict(launched=dict(self.LAUNCHED, client=dict(version="v 1", pin=None))),
+                           dict(launched=None)):
+                with self.subTest(before_end=change), self.assertRaises(A.Refuse):
+                    self.store._commit(dict(begun, attempts=[dict(begun["attempts"][-1], dispatch=dict(d, **change))]))
+            ended = self.ended(facts=dict(seconds=7, usage=self.USAGE))
+            record = json.loads(self.record.read_bytes())
+            for change in (dict(seconds=A.MAX_SECONDS + 1), dict(seconds=-1), dict(seconds=1.5), dict(seconds=True),
+                           dict(usage={"unknown": "other"}), dict(usage={"unknown": "changed", "events": 1}),
+                           dict(usage=dict(ended["usage"], tokens={"f%d" % i: 1 for i in range(9)})),
+                           dict(usage=dict(ended["usage"], tokens={"Tokens": 1})), dict(usage=dict(ended["usage"], tokens={"t": 2 ** 53})),
+                           dict(usage=dict(ended["usage"], events=A.MAX_EVENTS + 1)), dict(usage=dict(ended["usage"], model="m\x1b[2J")),
+                           dict(usage=dict(ended["usage"], cut=None)), dict(usage={k: v for k, v in ended["usage"].items() if k != "cut"}),
+                           dict(launched=dict(self.LAUNCHED, usage_rule=False)), dict(outcome="lost")):
+                with self.subTest(after_end=change), self.assertRaises(A.Refuse):
+                    self.store._commit(dict(record, attempts=[dict(record["attempts"][-1], dispatch=dict(ended, **change))]))
+            self.assertEqual(self.store.show()["attempts"][-1]["dispatch"], ended)
+
+    def hostile_usage(self):
+        """What a member's stream can make of the usage read_usage returns, and what no read_usage gives: the end facts must hold them all."""
+        rnd = __import__("random").Random(4)
+        hostile = [None, [], "usage", {}, {"events": 1}, {"tokens": {}}, {"events": True, "tokens": {}}, {"events": -1, "tokens": {}},
+                   {"events": 10 ** 10, "tokens": {}}, {"events": 2.0, "tokens": {}}, {"events": 1, "tokens": []},
+                   {"events": 1, "tokens": {"t": -5}}, {"events": 1, "tokens": {"t": 2 ** 53}}, {"events": 1, "tokens": {"t": 10 ** 400}},
+                   {"events": 1, "tokens": {"t": 1.5}}, {"events": 1, "tokens": {"t": True}}, {"events": 1, "tokens": {"t": float("nan")}},
+                   {"events": 1, "tokens": {"f%d" % i: i for i in range(9)}}, {"events": 1, "tokens": {"Bad Name": 1, 7: 1, "x" * 41: 1}},
+                   {"events": 1, "tokens": {"t": {"nested": 1}}}, {"events": 1, "tokens": {"t": 1}, "model": "modèle-ü"},
+                   {"events": 1, "tokens": {"t": 1}, "model": "m\x1b]0;title\x07"}, {"events": 1, "tokens": {"t": 1}, "model": "\u202eevil"},
+                   {"events": 1, "tokens": {"t": 1}, "model": "m" * 81}, {"events": 1, "tokens": {"t": 1}, "model": 5},
+                   {"events": 1, "tokens": {"t": 1}, "model": "\"q\\" * 26}, {"events": 1, "tokens": {"t": 1}, "note": "only the first bytes"},
+                   {"events": 10 ** 6, "tokens": {"t": (2 ** 53 - 1)}}]
+        for _ in range(300):
+            names = ["".join(rnd.choice("abcXYZ_09 é\x00") for _ in range(rnd.randint(0, 45))) for _ in range(rnd.randint(0, 12))]
+            values = [rnd.choice([rnd.randint(-10, 10), rnd.randint(0, 2 ** 60), rnd.random() * 1e6, True, None, "1", 2 ** 53 - 1]) for _ in names]
+            hostile.append({"events": rnd.choice([0, 1, 10 ** 6, 10 ** 9, 10 ** 9 + 1, -1]), "tokens": dict(zip(names, values)),
+                            "model": rnd.choice([None, "model-a", "".join(chr(rnd.randint(0, 0x2fff)) for _ in range(rnd.randint(0, 90)))])})
+        return hostile
+
+    def test_usage_fact_is_total_and_every_result_validates(self):
+        for u in self.hostile_usage():
+            for forged in (False, True, None, "yes"):
+                got = A.usage_fact(u, forged)
+                A.check_usage(got)
+                if forged is True:
+                    self.assertEqual(got, {"unknown": "changed"})
+                elif "model" in got:
+                    self.assertTrue(got["model"] is None or (got["model"].isascii() and got["model"].isprintable() and len(got["model"]) <= 80))
+        self.assertEqual(A.usage_fact(None, False), {"unknown": "unreadable"})
+        self.assertEqual(A.usage_fact({"events": 1, "tokens": {"t": 2 ** 53}}, False), {"unknown": "out-of-range"})
+        self.assertEqual(A.usage_fact({"events": 1, "tokens": {"f%d" % i: i for i in range(9)}}, False),
+                         {"events": 1, "tokens": {"f%d" % i: i for i in range(8)}, "model": None, "cut": True})
+        for value, want in ((12.7, 12), (-3, 0), (10 ** 30, A.MAX_SECONDS), (float("inf"), None), (float("nan"), None), (True, None), ("9", None), (None, None)):
+            self.assertEqual(A.seconds_fact(value), want, value)
+        for text, want in (("tool-cli 1.2.3", "tool-cli 1.2.3"), ("t" * 81, None), ("tool\x1b[31m", None), ("tööl 1", None), ("", None), (b"tool 1", None)):
+            self.assertEqual(A.stream_text(text), want, text)
+
+    def test_hostile_end_facts_never_make_end_refuse(self):
+        hostile = self.hostile_usage()
+        seconds = [float("nan"), float("inf"), -5, 10 ** 30, "12", True, None, 3.5]
+        versions = ["tool-cli 1.2.3", "t" * 81, "tööl", "v\x00", None, 7, b"v 1"]
+        with self.locked():
+            self.prepare()
+            for n, u in enumerate(hostile[:28] + hostile[28::40]):
+                self.dispatched(n=n)
+                facts = dict(seconds=seconds[n % len(seconds)], usage=u, forged=n % 7 == 3, client_version=versions[n % len(versions)])
+                d = self.ended("ok" if n % 3 else "failed", None, facts)
+                A.check_usage(d["usage"])
+                self.assertEqual(d["usage"], A.usage_fact(u, n % 7 == 3))
+                self.assertEqual(d.get("seconds"), A.seconds_fact(facts["seconds"]))
+                self.assertEqual(d["launched"]["client"]["version"], A.stream_text(facts["client_version"]))
+            for facts in (None, "facts", [1], dict(usage=self.USAGE, forged="x")):   # facts that are no dict, or a forged that is not true
+                self.dispatched(n=99)
+                self.assertEqual(self.ended(facts=facts).get("usage"), None if type(facts) is not dict else A.usage_fact(self.USAGE, False))
+
+    def test_a_transcript_of_many_usage_events_and_of_huge_counts(self):
+        # read_usage over 10^5 real lines (10^6 take about 15 s here); a million events and more go through usage_fact and end below
+        rule = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["tokens_in", "tokens_out"], "model": "/model"}
+        path = self.root / "transcript"
+        line = b'{"type":"turn.completed","usage":{"tokens_in":3,"tokens_out":1},"model":"model-a"}\n'
+        path.write_bytes(line * 10 ** 5)
+        read = R.read_usage(str(path), rule)
+        self.assertEqual(read["events"], 10 ** 5)
+        self.assertEqual(A.usage_fact(read, False), {"events": 10 ** 5, "tokens": {"tokens_in": 3 * 10 ** 5, "tokens_out": 10 ** 5}, "model": "model-a", "cut": False})
+        million = dict(read, events=10 ** 6, tokens={"tokens_in": 3 * 10 ** 6, "tokens_out": 10 ** 6})
+        path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":%d,"tokens_out":-4},"model":"m\\u001b[2Jmodel"}\n' % (10 ** 30))
+        huge = R.read_usage(str(path), rule)
+        self.assertEqual(A.usage_fact(huge, False), {"unknown": "out-of-range"})
+        path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1.5,"tokens_out":2},"model":"m\\u001b[2Jmodel"}\n')
+        self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False), {"events": 1, "tokens": {"tokens_out": 2}, "model": None, "cut": False})
+        self.assertEqual(A.usage_fact(R.read_usage(str(self.root / "absent"), rule), False), {"unknown": "unreadable"})
+        with self.locked():
+            self.prepare()
+            for n, u in enumerate((read, million, dict(million, events=A.MAX_EVENTS + 1), huge)):
+                self.dispatched(n=n)
+                self.assertEqual(self.ended(facts=dict(seconds=1, usage=u, forged=False))["usage"], A.usage_fact(u, False))
+
+    def test_usage_needs_the_rule_and_a_recorded_member(self):
+        with self.locked():
+            self.prepare()
+            self.dispatched(dict(self.LAUNCHED, usage_rule=False, client=None))
+            d = self.ended(facts=dict(seconds=4, usage=self.USAGE, client_version="tool-cli 1"))
+            self.assertEqual((d["seconds"], "usage" in d, d["launched"]["client"]), (4, False, None))
+            self.dispatched(n=1)
+            d = self.ended(facts=dict(seconds=4))              # a rule, and no usage read (the runner ended before it read the transcript)
+            self.assertEqual(("usage" in d, d["launched"]["client"]["version"]), (False, None))
+
+    def worst_facts(self):
+        model = '"\\' * 40
+        usage = {"events": A.MAX_EVENTS, "tokens": {("f%d" % i) + "x" * 37: A.MAX_TOKENS for i in range(A.MAX_TOKEN_FIELDS)}, "model": model}
+        scan = dict(secret_scan="secret-scan pass %s commits, %s allowed" % ("9" * 46, "9" * 47), report_sha256="a" * 64, manifest_sha256="b" * 64)
+        self.assertEqual(len(scan["secret_scan"]), 128)
+        return scan, dict(seconds=A.MAX_SECONDS, usage=usage, forged=False, client_version='\\"' * 40)
+
+    def test_a_record_near_the_size_limit_still_ends_with_the_largest_facts(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            launched = dict(self.LAUNCHED, client=dict(version=None, pin="1" * 64))
+            self.dispatched(launched)
+            size = len(self.record.read_bytes())
+            scan, facts = self.worst_facts()
+            with mock.patch.object(A, "MAX_RECORD", size + A.DISPATCH_HEADROOM):
+                d = self.ended("ok", scan, facts)
+            self.assertEqual((d["seconds"], d["usage"]["cut"], len(d["usage"]["tokens"])), (A.MAX_SECONDS, False, A.MAX_TOKEN_FIELDS))
+            self.assertEqual(d["launched"]["client"]["version"], facts["client_version"])
+            self.assertLessEqual(len(self.record.read_bytes()) - size, A.DISPATCH_HEADROOM)
+            # with less room than the facts need, end still ends the attempt: without them, never with a refusal
+            self.dispatched(launched, n=1)
+            size = len(self.record.read_bytes())
+            with mock.patch.object(A, "MAX_RECORD", size + 400):
+                d = self.ended("ok", scan, facts)
+            self.assertEqual((d["outcome"], "seconds" in d, "usage" in d, d["launched"]["client"]["version"]), ("ok", False, False, None))
+            self.assertEqual(d["report_scan"], scan)
+
+    def test_begin_keeps_the_larger_dispatch_headroom(self):
+        with self.locked():
+            self.prepare()
+            pending = self.store.gate_pending(b"gate", epoch=20)
+            before = self.record.read_bytes()
+            self.assertEqual(A.DISPATCH_HEADROOM, 2048)
+            with mock.patch.object(A, "MAX_RECORD", len(before) + 1500):
+                with self.assertRaisesRegex(A.Refuse, "headroom"):
+                    self.store.begin(pending, b"gate", launched=self.LAUNCHED)
+            self.assertEqual(self.record.read_bytes(), before)
+
+    def test_the_cli_cannot_set_the_attempt_facts(self):
+        with self.locked():
+            self.prepare()
+            pending = self.store.gate_pending(b"gate", epoch=20)
+            before = self.record.read_bytes()
+        cli = [sys.executable, "-I", str(ROOT / "lib/attempts.py")]
+        for cmd, args in (("begin", dict(pending=pending, refs="gate", launched=self.LAUNCHED)),
+                          ("begin", dict(pending=pending, refs="gate", report_scan_required=1)),
+                          ("begin", dict(refs="gate")),
+                          ("end", dict(outcome="ok", facts=dict(seconds=1))),
+                          ("end", dict(outcome="ok", seconds=1))):
+            with self.subTest(cmd=cmd, args=sorted(args)):
+                got = subprocess.run(cli + [cmd, str(self.run)], input=json.dumps(args), capture_output=True, text=True, timeout=30)
+                self.assertEqual(got.returncode, 1, got.stderr)
+                self.assertIn("begin takes {pending, refs, report_scan_required}" if cmd == "begin" else "invalid lifecycle fields", got.stderr)
+                self.assertEqual(self.record.read_bytes(), before)
+        got = subprocess.run(cli + ["begin", str(self.run)], input=json.dumps(dict(pending=pending, refs="gate", report_scan_required=False)),
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(got.returncode, 1)
+        self.assertNotIn("begin takes", got.stderr)        # the shape passes; the plan is not this process's (no lock, another owner)
+
 
 class StateRecovery(_AttemptCase):
     def test_cleanup_ownership_refuses_links_permissions_and_missing_evidence(self):
