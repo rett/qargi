@@ -2099,6 +2099,8 @@ def dry(plan, run):
     print("PROMPT_VIA=" + plan["via"])
     print("PROMPT_FILE=" + plan["prompt_file"])
     print("TRANSCRIPT=" + os.path.join(run, "out", "transcript"))
+    if client_pin(plan):                                 # nothing is run for it: the version is read when the run starts
+        print("CLIENT_QUALIFIED=%s (the version is read when the run starts, in the member's sandbox)" % client_pin(plan))
     if plan["final"]:
         print("FINAL_MESSAGE=%s (its directory is made new when the run starts; the file is published as %s)" % (plan["final"]["path"], os.path.join(run, "out", REPORT)))
     for n in plan["notes"]:
@@ -4191,6 +4193,40 @@ def client_record(plan):
     return rec
 
 
+def client_pin(plan):
+    """The pin the attempt's launch fact records (A.launched_fact): dispatch.qualify.client_version of a runtime that is asked its version
+    (dispatch.version_argv), in the pin's form, else None."""
+    pin = plan.get("client_pin")
+    return pin if plan.get("version_argv") and isinstance(pin, str) and A.FACT_PIN.fullmatch(pin) else None
+
+
+def client_note(plan, client):
+    """The note on standard error, before the member starts, when the client's version line names another version than the pin
+    (provider.version_matches on the line as the launch fact keeps it, A.stream_text), else None. Shown only: the run goes on."""
+    pin, line = client_pin(plan), A.stream_text((client or {}).get("version"))
+    if pin is None or P.version_matches(pin, line) is not False:
+        return None
+    return ("qargi: note: the client of %s prints %s, not the qualified %s (dispatch.qualify.client_version): the run goes on, and the attempt's "
+            "launch fact records both (the outcome receipt keeps them after qargi local clean)" % (plan["runtime"], line, pin))
+
+
+def client_line(plan, client):
+    """The CLIENT= line of the run's end, for a runtime with a pin only (else None): the version line as the launch fact keeps it (A.stream_text)
+    and the pin, with the comparison of provider.version_matches."""
+    pin = client_pin(plan)
+    if pin is None:
+        return None
+    if client is None:
+        return "CLIENT=unknown (not asked: the run ended before the client was; qualified %s)" % pin
+    if client.get("version") is None:
+        return "CLIENT=unknown (%s; qualified %s)" % (client.get("reason") or "no version", pin)
+    line = A.stream_text(client["version"])
+    if line is None:
+        return "CLIENT=unknown (the version line is not kept: it is not 1 to 80 printable ASCII characters; qualified %s)" % pin
+    m = P.version_matches(pin, line)
+    return "CLIENT=%s (qualified %s%s)" % (line, pin, "" if m else ": differs" if m is False else ": the line is not NAME VERSION")
+
+
 CATALOG_FEATURES = ("omit_skill_descriptions", "compress_skill_paths")   # the client features that change what the skills catalog shows
 
 
@@ -4527,6 +4563,9 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             if client is not None:
                 begun["client"] = client
                 dispatch_state["client_version"] = client.get("version")   # for the launch fact, which end fills (A.stream_text bounds it)
+                note = client_note(plan, client)
+                if note:
+                    print(note, file=sys.stderr, flush=True)
             if "skills" in begun or client is not None:
                 write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
             sig.check()
@@ -4751,6 +4790,9 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
           + (" (the runtime ended ok, but the clone holds uncommitted changes and OUT holds no patches)" if work and work["refused"] else ""))
     print("EXIT=%s" % ("" if code is None else code))
     print("TRANSCRIPT=" + rec["transcript"])
+    cl = client_line(plan, rec.get("client"))
+    if cl:
+        print(cl)
     if work:
         print(worktree_line(work, run))
     if gitdir and gitdir["changed"]:

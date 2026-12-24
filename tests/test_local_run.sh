@@ -565,6 +565,7 @@ cp -- "$T/forge-seen" "$OUT/transcript"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
 RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
+grep -q '^CLIENT' <<<"$out" && no "a runtime without a pin printed a CLIENT line: $out" || ok "a runtime without a pin (no dispatch.version_argv) prints no CLIENT= line"
 
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
 RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
@@ -576,13 +577,35 @@ out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
   && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
 [ "$(lcd .launched)" = '{"client":{"pin":"7.1","version":"fakellm 7.1 (fixture)"},"effort":null,"model":null,"runtime":"fakever","usage_model":null,"usage_rule":false}' ] \
   && ok "and the launch fact of the lifecycle record names that version line, the definition's pin (dispatch.qualify.client_version), and no model or effort, which its argv does not pass" || no "launched client: $(lcd .launched)"
+# the version against the pin (provider.version_matches: the second word of NAME VERSION, exactly), shown only: CLIENT= after TRANSCRIPT=, a note when it differs
+{ grep -qxF 'CLIENT=fakellm 7.1 (fixture) (qualified 7.1)' <<<"$out" && [ "$(grep -A1 '^TRANSCRIPT=' <<<"$out" | tail -1)" = 'CLIENT=fakellm 7.1 (fixture) (qualified 7.1)' ] \
+  && ! grep -q 'qargi: note: the client' "$T/err"; } \
+  && ok "a client that prints the pin: CLIENT= names the line and the pin after TRANSCRIPT=, and no note" || no "client same: $out $(cat "$T/err")"
+dout=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "CLIENT_QUALIFIED=7.1 (the version is read when the run starts, in the member's sandbox)" <<<"$dout" && ! grep -q '^CLIENT=' <<<"$dout"; } \
+  && ok "the dry run prints CLIENT_QUALIFIED= with the pin and asks nothing" || no "dry client: rc=$rc $(grep -n CLIENT <<<"$dout")"
 cp -- "$T/bin/fakellm" "$T/fakellm.keep"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm 7.10 (fixture, built with 7.1)"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && grep -q '^ARG\[run\]' "$OUT/transcript" \
+  && grep -qxF "qargi: note: the client of fakever prints fakellm 7.10 (fixture, built with 7.1), not the qualified 7.1 (dispatch.qualify.client_version): the run goes on, and the attempt's launch fact records both (the outcome receipt keeps them after qargi local clean)" "$T/err" \
+  && grep -qxF 'CLIENT=fakellm 7.10 (fixture, built with 7.1) (qualified 7.1: differs)' <<<"$out" \
+  && [ "$(lcd .launched.client)" = '{"pin":"7.1","version":"fakellm 7.10 (fixture, built with 7.1)"}' ] \
+  && [ "$(jq -cS '.client | keys' "$RUN/dispatch.json")" = '["argv","chain","executable","notes","passed","prefix","sha256","source","version"]' ]; } \
+  && ok "another version (the pin elsewhere in the line is no match): a note before the member starts, the run goes on, CLIENT= says differs, the launch fact keeps both, dispatch.json adds no key" \
+  || no "client differs: rc=$rc $out $(cat "$T/err") $(lcd .launched.client) $(jq -c .client "$RUN/dispatch.json")"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF 'CLIENT=fakellm (qualified 7.1: the line is not NAME VERSION)' <<<"$out" && ! grep -q 'qargi: note: the client' "$T/err"; } \
+  && ok "a line that is not NAME VERSION is no match and no difference: CLIENT= says so, and no note" || no "client form: rc=$rc $out $(cat "$T/err")"
+cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"
 printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
 out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ] \
   && [ "$(jq -r .client.sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$HOME/pin/sh" | cut -c1-64)" ]; } \
   && ok "a client that cannot say its version is recorded as version null with the reason, and the run goes on" || no "client version failure: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out"
 [ "$(lcd .launched.client)" = '{"pin":"7.1","version":null}' ] && ok "and the launch fact records no version, and the pin still" || no "launched client without version: $(lcd .launched)"
+grep -qxF 'CLIENT=unknown (exited with status 4; qualified 7.1)' <<<"$out" && ok "and CLIENT= says unknown with the reason and the pin" || no "client unknown: $out"
 cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"; rm -f "$T/fakellm.keep"
 setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 

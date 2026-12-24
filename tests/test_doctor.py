@@ -2826,27 +2826,70 @@ class Managed(unittest.TestCase):
 
 
 class Command(Base):
-    def test_codex_version_is_an_optional_warning(self):
+    def client_rows(self, out):
+        """The client-version rows of the text output, each with its fix lines."""
+        return [text for name, text in self.blocks(out) if name == "client-version"]
+
+    def blocks(self, out):
+        found = []
+        for line in out.splitlines():
+            if line.startswith("    ") and found:
+                found[-1] = (found[-1][0], found[-1][1] + "\n" + line)
+            elif not line.startswith("    "):
+                found.append((line.split("  ", 1)[1].split(":", 1)[0], line))
+        return found
+
+    def test_client_version_without_a_project_is_a_row_for_each_shipped_client_on_path(self):
         path = self.fakes + os.pathsep + self.farm({"codex"})
         rc, out, err = self.doctor(PATH=path)
         self.assertEqual(rc, 0, err)
-        self.assertNotIn("codex-version", self.lines(out))
+        self.assertEqual(self.client_rows(out), [], "a client that is not on PATH gives no row without a project")
         exe = os.path.join(self.fakes, "codex")
         script(exe, '#!/bin/sh\n[ "$*" = "--version" ] || exit 2\necho "codex-cli $VERSION_STUB"\n')
         rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.179.0")
         self.assertEqual(rc, 0, err)
-        self.assertNotIn("codex-version", self.lines(out))
+        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.179.0 is the qualified version (dispatch.qualify.client_version)"])
         rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0 (fixture)")
         self.assertEqual(rc, 0, err)
-        status, line = self.lines(out)["codex-version"]
-        self.assertIn(os.path.realpath(exe), line)
-        self.assertEqual(status, "warn")
-        self.assertIn("0.179.0", line)
-        self.assertIn("0.178.0", line)
+        self.assertEqual(self.client_rows(out), ["warn  client-version: codex: %s prints codex-cli 0.178.0 (fixture); qualified is 0.179.0 (dispatch.qualify.client_version); "
+                                                 "a run goes on and records both\n    fix: run the qualified client 0.179.0, or qualify this version and change "
+                                                 "dispatch.qualify.client_version" % os.path.realpath(exe)])
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="")
+        self.assertEqual((rc, self.client_rows(out)), (0, ["unknown  client-version: codex: the version line 'codex-cli' is not NAME VERSION; qualified is 0.179.0"]), err)
         rc, out, _ = self.doctor("--json", "--strict", PATH=path, VERSION_STUB="0.176.0")
         doc = json.loads(out)
         self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1, 0))
-        self.assertIn("0.176.0", next(c["detail"] for c in doc["checks"] if c["name"] == "codex-version"))
+        self.assertEqual([(c["status"], c["detail"].split(" prints ")[1]) for c in doc["checks"] if c["name"] == "client-version"],
+                         [("warn", "codex-cli 0.176.0; qualified is 0.179.0 (dispatch.qualify.client_version); a run goes on and records both")])
+        self.assertFalse(any(c["name"] == "codex-version" for c in doc["checks"]), "client-version replaces codex-version")
+
+    def test_client_version_with_a_project_is_a_row_for_each_enabled_runtime_with_a_pin(self):
+        path = self.fakes + os.pathsep + self.farm({"codex"})
+        lib = os.path.join(os.environ["QARGI_CONF"], "packs", "providers", "libcx")
+        os.makedirs(lib)
+        self.addCleanup(shutil.rmtree, lib, True)
+        with open(os.path.join(ROOT, "lib", "providers", "codex.json")) as f:
+            doc = dict(json.load(f), provider="libcx")
+        with open(os.path.join(lib, "definition.json"), "w") as f:
+            json.dump(doc, f)
+        import provider as P
+        with open(os.path.join(lib, ".pack.json"), "w") as f:
+            json.dump({"kind": "provider", "sealed": True, "sha256": P.tree_hash(lib)}, f)
+        self.project(models={"provider": {"local": "claude-code"}})
+        rc, out, err = self.doctor("app", PATH=path)
+        self.assertEqual(self.client_rows(out), [], "claude-code declares no pin: no row")
+        self.project(models={"provider": {"local": "codex"}, "extra_runtimes": {"local": ["libcx", "claude-code"]}})
+        _, out, err = self.doctor("app", PATH=path)
+        self.assertEqual(self.client_rows(out), ["unknown  client-version: codex: codex is not on PATH; qualified is 0.179.0",
+                                                 "unknown  client-version: libcx (library): not asked; a library runtime's command runs only at dispatch, "
+                                                 "where the run records its version; qualified is 0.179.0"], err)
+        exe = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.180.0"\n')
+        _, out, err = self.doctor("app", PATH=path)
+        rows = self.client_rows(out)
+        self.assertTrue(rows[0].startswith("warn  client-version: codex: %s prints codex-cli 0.180.0; qualified is 0.179.0" % os.path.realpath(exe)), out)
+        self.assertTrue(rows[1].startswith("unknown  client-version: libcx (library): not asked"), out)
+        with open(exe + ".calls") as f:
+            self.assertEqual(f.read().splitlines(), ["--version"], "the shipped codex is asked once, the library runtime of the same command never")
 
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
@@ -2868,7 +2911,11 @@ class Command(Base):
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
         self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay",
                                                              "member-sandbox", "member-sandbox-nested", "member-sandbox-leaks", "lead-sandbox", "install", "window-source",
-                                                             "verify-environment", "project-env"])
+                                                             "verify-environment", "project-env", "client-version"])
+        # the client-version row of the hermetic stop that stands for codex on PATH (tests/hermetic.py): it prints no version, which is no warning
+        self.assertEqual(doc["checks"][-1]["status"], "unknown")
+        self.assertIn("codex: ", doc["checks"][-1]["detail"])
+        self.assertIn("did not print its version (exited with status", doc["checks"][-1]["detail"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
         self.assertTrue(any("RemoveIPC=no" in line for line in ipc["fix"]))
