@@ -914,6 +914,13 @@ need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always c
   moved=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/refusal.py" basis moved "$PLAN_ARG" "$1" 2>/dev/null) && [ -n "$moved" ] || moved=unrecorded
   refuse plan-stale "moved=$moved" ${tokarg[@]+"${tokarg[@]}"}
 }
+# push_answer_token NAME PATH VERB: the plan token of a widening of the push answers of the project NAME (lib/gated_answers.py PUSH_ANSWERS) by qargi project
+# VERB of PATH. Standard input holds the seven rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
+# and, of each row, the answer and its old and new value: the rows the plan shows. Another value, a narrowing moved in or a stored value changed meanwhile
+# give other rows and another token
+push_answer_token() {
+  { printf '%s\n%s\n' "$1" "$2"; cut -f1-3; } | plan_token --basis "project:name path:name push-answers:name" --verb "project $3" --target "$1:$2"
+}
 phrase_in() { # PHRASE WORDS: succeeds when WORDS carry PHRASE as words, in any letter case and with any blanks between them; a hyphen and an underscore are part of a word, so
   # "xphrase", "phrase-x" and "x-phrase" do not carry "phrase" (the phrase of a run option, the reads phrase of a runtime)
   [ -n "${1:-}" ] || return 1       # an empty phrase is never carried

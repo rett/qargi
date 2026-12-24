@@ -3303,6 +3303,20 @@
         {"verbs": ["project set", "project unset"], "text": "qargi: owner-answer-unapproved: PATH would change N of the owner answers of PROJECT (who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured); it takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: owner-answer-unapproved: the answers would change N of the owner answers of PROJECT, which no whole answers file stores: leave them in the file as they are stored, and change them with qargi project set|unset, which takes a plan token and the owner's words; nothing stored"}
       ]
+    },
+    "push-answer-unapproved": {
+      "rule": "A widening of a push answer takes a plan token and the owner's words",
+      "why": "lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the widening of a push answer has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower", "host": "show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower"},
+      "sites": [
+        {"verbs": ["project set", "project unset"], "text": "qargi: push-answer-unapproved: PATH would widen the push answers of PROJECT (N); a widening takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init", "project new", "project attach"], "text": "qargi: push-answer-unapproved: the answers would widen N of PROJECT (what is pushed to origin without the owner being asked each time), which no whole answers file stores: hold the push answers as they are stored or narrower (out of the file when none is stored), and widen them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
+      ]
     }
   }
 }

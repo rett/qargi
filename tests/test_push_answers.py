@@ -9,9 +9,16 @@ lead.push.release, branches.push_features and branches.push_develop.
              from agent/* is narrowed, any other change widened; a value outside its order is widened, from it and to it
   command    push-policy prints one line of canonical JSON, push-changed seven lines PATH<TAB>OLD<TAB>NEW<TAB>KIND in the table's order
              (a missing or empty stored file: nothing stored); a file that cannot be read exits 2
-Offline; no configuration is read. Run: python3 tests/test_push_answers.py"""
+  set        qargi project set and unset of a push answer: a widening is refused with the plan of the seven rows and the token as the last line
+             of standard output (push-answer-unapproved, nothing stored); it applies with that token and the owner's words, and the audit lines
+             project:set and project:push-grant both hold the words; a wrong token, another value, a stored value changed meanwhile, a plan with
+             another narrowing and missing words are refused; a narrowing and a change of nothing are plain; whole lead and branches objects
+             are judged key by key; a member run is refused both ways (member-lead-verb, exit 2)
+  whole      project init, new and attach store no file that widens the push answers (none stored: the defaults), store a narrower one with
+             a note, and refuse any change of them in a member run; attach --force keeps a stored grant
+Offline; the verbs run on a scratch configuration and state. Run: python3 tests/test_push_answers.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -246,6 +253,351 @@ class Command(unittest.TestCase):
         rc, out, err = self.run_verb("owner-policy")
         self.assertEqual((rc, out), (2, ""))
         self.assertIn("usage: gated_answers.py owner-policy FILE | owner-changed NEWFILE [STOREDFILE]", err)
+
+
+QARGI = os.path.join(ROOT, "bin", "qargi")
+TOKEN_RE = re.compile(r"^plan token: ([0-9a-f]{12})", re.M)
+WORDS = "yes, let the lead push agent branches"
+COVER = ("qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for "
+         "these values)")
+GIT_ID = {"GIT_AUTHOR_NAME": "Example Author", "GIT_AUTHOR_EMAIL": "author@example.com", "GIT_COMMITTER_NAME": "Example Author",
+          "GIT_COMMITTER_EMAIL": "author@example.com"}
+# the detection of attach and new with the answers of PUSH_TEST_EXTRA (JSON) merged in: what detection finds holds no push answer, so this is
+# the way a test brings one into the file those verbs store
+WRAPPER = """import json, os, subprocess, sys
+r = subprocess.run([sys.executable, "-I", %r] + sys.argv[1:], stdout=subprocess.PIPE, universal_newlines=True)
+out = r.stdout
+extra = os.environ.get("PUSH_TEST_EXTRA")
+if r.returncode == 0 and sys.argv[1:2] == ["detect"] and extra:
+    d = json.loads(out)
+    def merge(a, b):
+        for k, v in b.items():
+            if isinstance(v, dict) and isinstance(a.get(k), dict):
+                merge(a[k], v)
+            else:
+                a[k] = v
+    merge(d["answers"], json.loads(extra))
+    out = json.dumps(d)
+sys.stdout.write(out)
+sys.exit(r.returncode)
+"""
+
+
+class Verbs(unittest.TestCase):
+    """qargi project set, unset, init, new and attach on a scratch configuration, run from a directory outside any run (the member check reads it)."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.env = dict(os.environ, QARGI_CONF=os.path.join(self.t, "c"), QARGI_STATE=os.path.join(self.t, "s"), HOME=os.path.join(self.t, "h"), **GIT_ID)
+        os.makedirs(self.env["HOME"])
+        self.member = dict(self.env, QARGI_MEMBER_RUN="1")
+        tpl = self.q("project", "template", "demo")
+        self.assertEqual(tpl.returncode, 0, tpl.stderr)
+        self.template = json.loads(tpl.stdout)
+        self.template["repo"]["url"] = "https://github.com/example/demo"
+        self.write(os.path.join(self.t, "a.json"), self.template)
+        r = self.q("project", "init", "demo", "--answers", os.path.join(self.t, "a.json"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.stored_path = os.path.join(self.t, "c", "projects", "demo.json")
+
+    def q(self, *args, env=None, tool=QARGI):
+        return subprocess.run([tool] + list(args), cwd=self.t, env=env or self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    @staticmethod
+    def write(path, doc):
+        with open(path, "w") as f:
+            json.dump(doc, f, indent=2)
+
+    def stored(self, path=None):
+        with open(path or self.stored_path) as f:
+            return json.load(f)
+
+    def raw(self):
+        with open(self.stored_path, "rb") as f:
+            return f.read()
+
+    def put(self, **answers):
+        """Store ANSWERS (top-level keys) directly, as the owner's earlier approved sets would have."""
+        doc = self.stored()
+        doc.update(answers)
+        self.write(self.stored_path, doc)
+
+    def audit(self):
+        try:
+            with open(os.path.join(self.t, "s", "audit.log")) as f:
+                return [json.loads(line) for line in f.read().splitlines()]
+        except FileNotFoundError:
+            return []
+
+    def token(self, r):
+        return TOKEN_RE.search(r.stdout).group(1)
+
+    def refused(self, verb, path, *args):
+        """The widening is refused with the plan of the seven rows, the code and a token as the last line of standard output; nothing is stored
+        and no audit line written. Returns the result."""
+        before, lines = self.raw(), len(self.audit())
+        r = self.q("project", verb, "demo", path, *args)
+        self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
+        self.assertTrue(r.stderr.startswith("qargi: push-answer-unapproved: %s would widen the push answers of demo (" % path), r.stderr)
+        self.assertIn("); a widening takes a plan token and the owner's words; nothing changed\n", r.stderr)
+        out = r.stdout.splitlines()
+        self.assertEqual(out[0], "plan: project %s demo %s changes the push answers of demo (what is pushed to origin without the owner being asked "
+                                 "each time):" % (verb, path))
+        self.assertEqual([line.split(":")[0] for line in out[1:8]], ["  " + p for p in PATHS])
+        self.assertEqual(len(out), 9, r.stdout)
+        self.assertTrue(TOKEN_RE.match(out[8]), r.stdout)
+        self.assertEqual(self.raw(), before)
+        self.assertEqual(len(self.audit()), lines)
+        return r
+
+    def test_a_widening_is_refused_with_the_seven_rows_and_applies_with_the_token_and_the_words(self):
+        r = self.refused("set", "lead.push.local", "true")
+        self.assertEqual(r.stdout.splitlines()[1:8], [
+            "  lead.push.local: false -> true (widened)", '  lead.push.cloud: "none" (unchanged)',
+            '  lead.push.branch_pattern: "agent/*" (unchanged)', '  lead.push.merge: "ask" (unchanged)', '  lead.push.release: "ask" (unchanged)',
+            '  branches.push_features: "never" (unchanged)', "  branches.push_develop: true (unchanged)"])
+        t = self.token(r)
+        self.assertEqual(r.stdout.splitlines()[8], "plan token: %s   (apply with: qargi project set demo lead.push.local VALUE --plan %s --approved "
+                                                   "\"<the owner's words>\")" % (t, t))
+        self.assertEqual(r.stderr, "qargi: push-answer-unapproved: lead.push.local would widen the push answers of demo (lead.push.local); a widening "
+                                   "takes a plan token and the owner's words; nothing changed\n")
+        # the token is of the project, the path and the seven rows shown (answer, old and new value), and the plan record keeps those lines
+        rows = "".join("%s\t%s\t%s\n" % (p, G._json(old), G._json(new)) for p, old, new, _ in G.push_changed(doc_with("lead.push.local", True), self.stored()))
+        self.assertEqual(t, hashlib.sha256(("demo\nlead.push.local\n" + rows).encode()).hexdigest()[:12])
+        with open(os.path.join(self.t, "s", "plans", t + ".json")) as f:
+            rec = json.load(f)
+        self.assertEqual((rec["verb"], rec["target"]), ("project set", {"project": "demo", "object": "lead.push.local"}))
+        self.assertEqual([(b["label"], len(b["lines"])) for b in rec["basis"]], [("project", 1), ("path", 1), ("push-answers", 7)])
+        r = self.q("project", "set", "demo", "lead.push.local", "true", "--plan", t, "--approved", WORDS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.splitlines()
+        self.assertTrue(out[0].startswith("demo: lead.push.local = true"), r.stdout)
+        self.assertEqual(out[1:], ["was: (not set)", "push answers of demo: widened with the owner's words (lead.push.local false -> true); "
+                                                     "audit line project:push-grant"])
+        self.assertIs(self.stored()["lead"]["push"]["local"], True)
+        sha = hashlib.sha256(json.dumps(G.push_policy(self.stored()), sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
+        a, b = self.audit()[-2:]
+        self.assertEqual((a["verb"], a["approved"]), ("project:set", WORDS))
+        self.assertEqual((b["verb"], b["approved"], b["detail"]),
+                         ("project:push-grant", WORDS, "demo lead.push.local (policy %s: lead.push.local false -> true)" % sha))
+
+    def test_the_token_covers_the_rows_and_needs_the_words(self):
+        self.put(lead={"push": {"merge": "never"}})
+        same = '{"local": true, "merge": "never"}'
+        t = self.token(self.refused("set", "lead.push", same))
+        for value, more in ((same, ("--plan", t)),                                           # no words
+                            (same, ("--approved", WORDS)),                                   # no token
+                            (same, ("--plan", t, "--approved", "")),                         # empty words
+                            (same, ("--plan", "000000000000", "--approved", WORDS)),         # a wrong token
+                            ('{"local": true, "merge": "never", "release": "never"}', ("--plan", t, "--approved", WORDS)),   # another narrowing moved in
+                            ('{"local": true, "merge": "ask"}', ("--plan", t, "--approved", WORDS))):                        # another value
+            r = self.refused("set", "lead.push", value, *more)
+            self.assertIn(COVER, r.stderr, (value, more))
+            if value == same:
+                self.assertEqual(self.token(r), t, more)
+            else:
+                self.assertNotEqual(self.token(r), t, value)
+        self.put(lead={"push": {"merge": "never", "release": "never"}})      # a stored value changed meanwhile: other rows, another token
+        r = self.refused("set", "lead.push", same, "--plan", t, "--approved", WORDS)
+        self.assertIn('  lead.push.release: "never" -> "ask" (widened)', r.stdout.splitlines())
+        self.assertNotEqual(self.token(r), t)
+        r = self.q("project", "set", "demo", "lead.push", same, "--plan", self.token(r), "--approved", WORDS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("push answers of demo: widened with the owner's words (lead.push.local false -> true, lead.push.release \"never\" -> \"ask\"); "
+                      "audit line project:push-grant", r.stdout.splitlines())
+
+    def test_a_narrowing_and_a_change_of_nothing_are_plain(self):
+        self.put(lead={"push": {"local": True, "cloud": "none"}}, branches={"push_features": "always"})
+        r = self.q("project", "set", "demo", "lead.push.local", "false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("plan token:", r.stdout)
+        self.assertEqual(r.stdout.splitlines()[1:], ["was: true", "push answers of demo: narrower (lead.push.local true -> false); a narrowing takes no plan token"])
+        last = self.audit()[-1]
+        self.assertEqual((last["verb"], last["approved"]), ("project:set", ""))
+        for path, value in (("branches.push_features", "when-shared"), ("branches.push_develop", "false"), ("lead.push.merge", "never"),
+                            ("lead.push.branch_pattern", "agent/x-*")):
+            r = self.q("project", "set", "demo", path, value)
+            self.assertEqual(r.returncode, 0, (path, r.stderr))
+            self.assertRegex(r.stdout.splitlines()[-1], r"^push answers of demo: narrower \(%s .* -> .*\); a narrowing takes no plan token$" % re.escape(path))
+        r = self.q("project", "set", "demo", "lead.push.release", "ask", "--plan", "000000000000", "--approved", "x")   # the options are no usage error here
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[1:], ["was: (not set)"])                                             # nothing of the push answers changed
+        self.assertEqual([a["verb"] for a in self.audit()].count("project:push-grant"), 0)
+        r = self.refused("unset", "lead.push")        # it would put merge and the branch pattern back to their wider defaults
+        self.assertIn('  lead.push.merge: "never" -> "ask" (widened)', r.stdout.splitlines())
+        self.put(lead={"push": {"local": True, "cloud": "none"}})
+        r = self.q("project", "unset", "demo", "lead.push")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "push answers of demo: narrower (lead.push.local true -> false); a narrowing takes no plan token")
+        r = self.q("project", "set", "demo", "budget_cents", "600")
+        self.assertEqual((r.returncode, len(r.stdout.splitlines())), (0, 2), (r.stdout, r.stderr))    # another answer: the two lines of before
+
+    def test_unset_of_push_develop_false_is_a_widening(self):
+        self.put(branches={"push_develop": False})
+        r = self.refused("unset", "branches.push_develop")
+        self.assertIn("  branches.push_develop: false -> true (widened)", r.stdout.splitlines())
+        t = self.token(r)
+        self.assertEqual(r.stdout.splitlines()[-1], "plan token: %s   (apply with: qargi project unset demo branches.push_develop --plan %s --approved "
+                                                    "\"<the owner's words>\")" % (t, t))
+        r = self.q("project", "unset", "demo", "branches.push_develop", "--plan", t, "--approved", WORDS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("push_develop", self.stored().get("branches", {}))
+        a, b = self.audit()[-2:]
+        self.assertEqual((a["verb"], a["approved"], b["verb"], b["approved"]), ("project:unset", WORDS, "project:push-grant", WORDS))
+        self.assertTrue(b["detail"].startswith("demo branches.push_develop (policy "), b["detail"])
+
+    def test_whole_lead_and_branches_objects_are_judged_key_by_key(self):
+        self.refused("set", "lead", '{"push": {"local": true}, "context_window": null}')
+        self.refused("set", "branches", '{"push_features": "always"}')
+        self.put(lead={"push": {"local": True}, "context_window": None}, branches={"push_features": "when-shared", "delete_merged": "local"})
+        r = self.q("project", "set", "demo", "lead", '{"context_window": null}')       # leaves the stored grant out: narrows it
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "push answers of demo: narrower (lead.push.local true -> false); a narrowing takes no plan token")
+        r = self.refused("set", "branches", '{"push_features": "always", "delete_merged": "local"}')
+        self.assertIn('  branches.push_features: "when-shared" -> "always" (widened)', r.stdout.splitlines())
+        r = self.q("project", "set", "demo", "branches", '{"delete_merged": "local+remote"}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], 'push answers of demo: narrower (branches.push_features "when-shared" -> "never"); a narrowing takes no plan token')
+
+    def test_a_member_run_changes_no_push_answer_either_way(self):
+        self.put(lead={"push": {"local": True}})
+        before = self.raw()
+        for path, value in (("lead.push.local", "false"), ("lead.push.local", "true"), ("lead", '{"push": {"local": true}}'),
+                            ("branches.push_develop", "false"), ("branches", "{}"), ("lead.push.credential_file", '""')):
+            r = self.q("project", "set", "demo", path, value, env=self.member)
+            self.assertEqual(r.returncode, 2, (path, r.stdout, r.stderr))
+            self.assertIn("qargi: project set of %s is not available in a member run: it changes what is pushed to origin without the owner being "
+                          "asked; propose the value in your report\n" % path, r.stderr)
+            self.assertIn("qargi: refused [member-lead-verb] a member may not run this verb", r.stderr)
+            self.assertIn('"code":"member-lead-verb","exit":2,"verb":"project set","project":"demo"', r.stderr)
+            self.assertNotIn("plan token:", r.stdout)
+        r = self.q("project", "unset", "demo", "lead.push.local", env=self.member)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(self.raw(), before)
+        r = self.q("project", "set", "demo", "lead.context_window", "null", env=self.member)   # not a push answer: as before
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_init_stores_no_wider_file_and_a_narrower_one_with_a_note(self):
+        f = os.path.join(self.t, "w.json")
+        doc = self.stored()
+        for wider in ({"lead": {"push": {"local": True}}}, {"branches": {"push_features": "when-shared"}},
+                      {"lead": {"push": {"branch_pattern": "agent/*", "cloud": "none", "merge": "ask", "release": "ask", "local": True}}}):
+            self.write(f, dict(doc, **wider))
+            before = self.raw()
+            r = self.q("project", "init", "demo", "--answers", f, "--force")
+            self.assertEqual(r.returncode, 1, (wider, r.stdout, r.stderr))
+            self.assertIn("qargi: push-answer-unapproved: the answers would widen ", r.stderr)
+            self.assertIn("which no whole answers file stores: hold the push answers as they are stored or narrower (out of the file when none is stored), "
+                          "and widen them after with qargi project set demo PATH VALUE, which takes a plan token and the owner's words; nothing stored", r.stderr)
+            self.assertEqual(self.raw(), before)
+        self.write(f, dict(self.template, project="fresh", lead={"push": {"local": True}}))
+        r = self.q("project", "init", "fresh", "--answers", f)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("qargi: push-answer-unapproved: the answers would widen lead.push.local of fresh (what is pushed to origin", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "c", "projects", "fresh.json")))
+        self.put(lead={"push": {"local": True}, "context_window": None})
+        self.write(f, dict(doc, lead={"push": {"local": False}, "context_window": None}))
+        before = self.raw()
+        r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)       # a member: any change, either way
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("qargi: project init of demo is not available in a member run: it changes what is pushed to origin without the owner being asked "
+                      "(lead.push.local true -> false)", r.stderr)
+        self.assertIn("[member-lead-verb]", r.stderr)
+        self.assertEqual(self.raw(), before)
+        r = self.q("project", "init", "demo", "--answers", f, "--force")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("note: the answers narrow the push answers of demo (lead.push.local true -> false)", r.stdout.splitlines())
+        self.assertIs(self.stored()["lead"]["push"]["local"], False)
+        self.write(f, self.stored())                                                              # as stored: no note, and a member may
+        r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("push answers", r.stdout)
+
+    def tool(self):
+        """A scratch copy of the tool whose attach.py adds the answers of PUSH_TEST_EXTRA to what detect finds."""
+        tool = os.path.join(self.t, "tool")
+        os.makedirs(os.path.join(tool, "lib"))
+        for name in os.listdir(ROOT):
+            if name not in ("bin", "lib", ".git"):
+                os.symlink(os.path.join(ROOT, name), os.path.join(tool, name))
+        shutil.copytree(os.path.join(ROOT, "bin"), os.path.join(tool, "bin"), symlinks=True)
+        for name in os.listdir(LIB):
+            if name != "attach.py":
+                os.symlink(os.path.join(LIB, name), os.path.join(tool, "lib", name))
+        with open(os.path.join(tool, "lib", "attach.py"), "w") as f:
+            f.write(WRAPPER % os.path.join(LIB, "attach.py"))
+        return os.path.join(tool, "bin", "qargi")
+
+    def repo(self, name):
+        path = os.path.join(self.t, name)
+        subprocess.run(["git", "init", "-q", "-b", "main", path], check=True, env=self.env)
+        with open(os.path.join(path, "README"), "w") as f:
+            f.write("x\n")
+        subprocess.run(["git", "-C", path, "add", "-A"], check=True, env=self.env)
+        subprocess.run(["git", "-C", path, "commit", "-q", "-m", "one"], check=True, env=self.env)
+        return path
+
+    def test_attach_stores_no_wider_file_and_keeps_a_stored_grant(self):
+        qt, repo = self.tool(), self.repo("repo")
+        afp = os.path.join(self.t, "c", "projects", "afp.json")
+
+        def attach(extra, *more, env=None):
+            e = dict(env or self.env, PUSH_TEST_EXTRA=json.dumps(extra))
+            args = ("project", "attach", repo, "--name", "afp", "--url", "https://github.com/example/afp") + more
+            r = self.q(*args, env=e, tool=qt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return self.q(*args, "--plan", self.token(r), "--approved", "go", env=e, tool=qt)
+        r = attach({"lead": {"push": {"local": True}}})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("qargi: push-answer-unapproved: the answers would widen lead.push.local of afp", r.stderr)
+        self.assertFalse(os.path.exists(afp))
+        r = attach({"branches": {"push_develop": False}}, env=self.member)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("[member-lead-verb]", r.stderr)
+        self.assertFalse(os.path.exists(afp))
+        r = attach({"branches": {"push_develop": False}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("note: the answers narrow the push answers of afp (branches.push_develop true -> false)", r.stdout.splitlines())
+        doc = self.stored(afp)
+        doc["lead"] = {"push": {"local": True}}
+        doc["branches"] = {"push_features": "always"}
+        self.write(afp, doc)
+        r = attach({}, "--force")                                   # --force keeps the stored grant, which is no widening
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(G.push_policy(self.stored(afp)), G.push_policy(doc))
+        self.assertNotIn("push answers", r.stdout)
+        r = attach({}, "--force", env=self.member)                  # nothing of them changes: a member is not refused for them
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_new_stores_no_wider_file(self):
+        qt = self.tool()
+
+        def new(name, extra, env=None):
+            e = dict(env or self.env, PUSH_TEST_EXTRA=json.dumps(extra))
+            args = ("project", "new", name, "--dir", os.path.join(self.t, name), "--url", "https://github.com/example/" + name)
+            r = self.q(*args, env=e, tool=qt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return self.q(*args, "--plan", self.token(r), "--approved", "go", env=e, tool=qt)
+        r = new("wide", {"branches": {"push_features": "always"}})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("qargi: push-answer-unapproved: the answers would widen branches.push_features of wide", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "c", "projects", "wide.json")))
+        r = new("memb", {"lead": {"push": {"merge": "never"}}}, env=self.member)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("[member-lead-verb]", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "c", "projects", "memb.json")))
+        r = new("narrow", {"lead": {"push": {"merge": "never"}}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('note: the answers narrow the push answers of narrow (lead.push.merge "ask" -> "never")', r.stdout.splitlines())
+        self.assertEqual(self.stored(os.path.join(self.t, "c", "projects", "narrow.json"))["lead"]["push"]["merge"], "never")
+
+    def test_the_catalogue_names_the_code_and_the_verbs_print_it(self):
+        import refusal
+        e = refusal.load(ROOT)["codes"]["push-answer-unapproved"]
+        self.assertEqual((e["class"], e["exit"], e["status"], e["fields"]), ("project-rule", 1, "live", {}))
+        self.assertEqual({v for site in e["sites"] for v in site["verbs"]}, {"project set", "project unset", "project init", "project new", "project attach"})
+        with open(os.path.join(LIB, "project.sh")) as f:
+            self.assertIn("qargi: push-answer-unapproved:", f.read())
 
 
 if __name__ == "__main__":
