@@ -7,10 +7,11 @@ inspect it where its evidence does not support a command. lib/lead_usage.py (com
 
 Each lifecycle row is observed through its own authority (lib/attempts.py observe_apply, which reads the registry again under its shared
 lock and refuses an ambiguous run id): the path of the gate, the same for every caller. Whether applied work is merged is lib/merged.py's
-test, which local list and local clean ask too.
+test, which local list and local clean ask too: open_runs asks it for each applied run in the registry's order, with the ref journal read
+once and the repository's journal key resolved once for all of them.
 
 Read-only; python3 -I, standard library only. No command line of its own: lib/lead_usage.py is the one."""
-import os, re, shlex, stat, subprocess, sys
+import json, os, re, shlex, stat, subprocess, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 
@@ -97,12 +98,44 @@ def registry(state, strict=False):
     return registry_snapshot(state, strict=strict)
 
 
-def merged(repo, tip, state, branch=None, answers=None):
-    """True when the run's applied tip is merged: lib/merged.py, the test local list and local clean use too (a tip the lead rewrote counts by its new commit; the tip
-    the lead's journal records for BRANCH's review:apply replaces the file's; a bridge branch and a ref the run's answers declare owned settle nothing)."""
+class Journal:
+    """The records of the lead's ref journal (lib/merged.py journal_records), read when a merged test first needs them and kept for the
+    others: a list of them iterates as the file read again would."""
+
+    def __init__(self, M, state):
+        self.M, self.state, self.recs = M, state, None
+
+    def __iter__(self):
+        if self.recs is None:
+            self.recs = list(self.M.journal_records(self.state))
+        return iter(self.recs)
+
+
+def merged_check(state):
+    """A function with the arguments of lib/merged.py merged (repo, tip, state, branch, answers) and its answers, for all the runs one open_runs
+    reads: the ref journal is parsed once, the journal key of each repository resolved once (git_common), and the refs that settle nothing
+    built once for each set of answers, as merged_batch shares them. Each run is still asked at its own place in the order, so a failure
+    of git for one run is that run's, as it was."""
     sys.path.insert(0, HERE)
     import merged as M
-    return M.merged(repo, tip, state, branch, answers)
+    recs, skips, keys = Journal(M, state), {}, {}
+
+    def merged(repo, tip, state, branch=None, answers=None):
+        """True when the run's applied tip is merged: lib/merged.py, the test local list and local clean use too (a tip the lead rewrote counts by its new
+        commit; the tip the lead's journal records for BRANCH's review:apply replaces the file's; a bridge branch and a ref the run's answers declare
+        owned settle nothing)."""
+        if not repo:
+            return False
+        try:
+            key = json.dumps(answers)
+        except (TypeError, ValueError, RecursionError):
+            skip = M.excluder(answers)
+        else:
+            if key not in skips:
+                skips[key] = M.excluder(answers)
+            skip = skips[key]
+        return M.merged_tip(repo, tip, state, branch, answers, recs, skip, keys) == 0
+    return merged
 
 
 INSPECTION_FAILED = "inspection failed"
@@ -146,6 +179,7 @@ def open_runs(state, repo, url, records=None, feature=None):
     rp = os.path.realpath(repo) if repo else ""
     records = registry(state) if records is None else list(records)
     held = nested_holds(records)
+    merged = merged_check(state)
     res = []
     for i, r in enumerate(records):
         d = r["run"]
