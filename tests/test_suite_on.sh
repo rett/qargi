@@ -286,7 +286,8 @@ for f in left right; do git -C "$R" branch "feature/$f" develop; commit "feature
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" feature/both; for f in left right; do git -C "$w" merge -q --no-ff -m "Merge branch 'feature/$f' into feature/both" "feature/$f"; done
 git -C "$R" update-ref refs/heads/feature/both "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
 on both; { [ "$rc" = 0 ] && [ "$(count runs)" = 1 ]; } && ok "one run there of the merged head" || no "both rc=$rc: $(out)"
-apply $F finish both; { [ "$rc" = 0 ] && git -C "$R" merge-base --is-ancestor feature/left develop && git -C "$R" merge-base --is-ancestor feature/right develop; } && ok "and one finish" || no "finish both rc=$rc: $(out)"
+hl=$(git -C "$R" rev-parse feature/left); hr=$(git -C "$R" rev-parse feature/right)   # the members of the join, which its finish lands (their branches deleted)
+apply $F finish both; { [ "$rc" = 0 ] && git -C "$R" merge-base --is-ancestor "$hl" develop && git -C "$R" merge-base --is-ancestor "$hr" develop; } && ok "and one finish" || no "finish both rc=$rc: $(out)"
 
 [ "$fail" = 0 ] && echo "all ok"
 exit "$fail"
