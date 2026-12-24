@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lib/owner_sig.py verify_object(): the owner's signature on a Git object named by its id (a signed release tag, the signed bootstrap
+"""lib/owner_sig.py verify_object() and tag_state(): the owner's signature on a Git object named by its id (a signed release tag, the signed bootstrap
 commit), in scratch repositories made by the real git.
 
   tags           a tag signed by `git tag -s` (ssh-ed25519) and tags of the two test-only sk credentials of
@@ -18,6 +18,8 @@ commit), in scratch repositories made by the real git.
                  not verify (another key, a key not listed for git, an expired line, another target or name, a signature of another object,
                  a signature block that is no SSH signature), not checked (usage, odd tag names, git, the key tool, a failure); replace
                  objects do not substitute; one read of the object
+  commands       lib/release_sign.py tag-state and signing-state: one JSON line, exit 0 for every state and 1 for a wrong call, the owner
+                 answers or the line's principal, the home and the system signers file
   before/after   verify_object() with its object read factored out (_load_object()) gives the receipt, or the refusal code and text, that the
                  code before it gave, for a set of objects and calls
 Offline; needs the real git and ssh-keygen (bootstrap tools); no agent, no ~/.ssh, no device. Run: python3 tests/test_owner_object.py"""
@@ -29,6 +31,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 sys.path.insert(0, os.path.join(HERE, "conformance", "check-record"))
 import owner_sig as O  # noqa: E402
 import owner_sig_harness as H  # noqa: E402
+import release_sign as RS  # noqa: E402
 import skforge as F  # noqa: E402
 
 PRINCIPAL = "owner@test.invalid"
@@ -810,6 +813,144 @@ class TagState(Base):
         O._read_object = lambda *a: calls.append(a[2]) or saved(*a)
         self.assertEqual(O.tag_state(self.gd, self.genuine, "1.0", self.c, signers=self.signers)["state"], "signed")
         self.assertEqual(calls, [self.genuine])
+
+
+
+class Commands(Base):
+    """lib/release_sign.py tag-state and signing-state through main(argv, trust=...): one JSON line, exit 0 for every state, 1 for a wrong call; the
+    owner signers file read at the scratch root the test gives by function argument; owner_of()'s ValueError caught."""
+
+    def setUp(self):
+        super().setUp()
+        self.r = self.repo()
+        self.gd = os.path.join(self.r, ".git")
+        self.c = self.head(self.r)
+        self.signing(self.r, "tag", "-s", "-m", "release 1.0", "1.0", self.c)
+        self.genuine = self.git(self.r, "rev-parse", "refs/tags/1.0")
+        self.n = 0
+        self.home_dir = os.path.join(self.trust, "qargi-home")
+
+    def run_main(self, argv, root=None, home=None):
+        import contextlib, io
+        out, err = io.StringIO(), io.StringIO()
+        root = root or self.trust
+        trust = {"root": root, "home": home or os.path.join(root, "qargi-home"), "root_uid": os.geteuid()}
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = RS.main(argv, trust=trust)
+        lines = out.getvalue().splitlines()
+        if rc == 0:
+            self.assertEqual(len(lines), 1, out.getvalue())
+            return rc, json.loads(lines[0]), err.getvalue()
+        self.assertEqual(out.getvalue(), "")
+        return rc, None, err.getvalue()
+
+    def answers(self, **doc):
+        self.n += 1
+        af = os.path.join(self.tmp, "answers-%d.json" % self.n)
+        with open(af, "w") as f:
+            json.dump(doc, f)
+        return af
+
+    def tag_state(self, oid, tag="1.0", target=None, af=None, **kw):
+        argv = ["tag-state", "--repo", self.r, "--git-dir", self.gd, "--oid", oid, "--tag", tag, "--target", target or self.c]
+        rc, doc, err = self.run_main(argv + (["--af", af] if af else []), **kw)
+        self.assertEqual(rc, 0, err)
+        return doc
+
+    def test_tag_state(self):
+        doc = self.tag_state(self.genuine)
+        self.assertEqual((doc["state"], doc["principal_from"], doc["receipt"]["principal"], doc["signers_path"], doc["unprotected"]),
+                         ("signed", "line", PRINCIPAL, os.path.join(self.home_dir, "owner_signers"), True))
+        owner = {"principal": PRINCIPAL, "application": APP}
+        self.assertEqual(self.tag_state(self.genuine, af=self.answers(owner=owner))["principal_from"], "given")
+        self.assertEqual(self.tag_state(self.genuine, af=self.answers(owner=owner, release={"tag_sign": False}))["principal_from"], "given")
+        for af in (self.answers(owner={"principal": PRINCIPAL}), self.answers(release={}), os.path.join(self.tmp, "absent.json")):
+            with self.subTest(af=af):                                               # owner_of() refuses: the principal of the line
+                self.assertEqual(self.tag_state(self.genuine, af=af)["principal_from"], "line")
+        doc = self.tag_state(self.genuine, af=self.answers(owner={"principal": "someone@test.invalid", "application": APP}))
+        self.assertEqual((doc["state"], doc["code"]), ("no-key", "no-git-key"))
+        sk = self.tag(self.r, self.c, signer=self.signer("ske"))
+        self.assertEqual(self.tag_state(sk)["application_checked"], False)
+        self.assertEqual(self.tag_state(sk, af=self.answers(owner=owner))["application_checked"], True)
+        doc = self.tag_state(sk, af=self.answers(owner={"principal": PRINCIPAL, "application": "ssh:other"}))
+        self.assertEqual((doc["state"], doc["code"]), ("not-verified", "sig-application"))
+        self.assertEqual((self.tag_state(self.c)["state"], self.tag_state(self.c)["code"]), ("unsigned", "lightweight"))
+        doc = self.tag_state(self.genuine, target=self.commit(self.r))
+        self.assertEqual((doc["state"], doc["code"]), ("not-verified", "object-target"))
+        doc = self.tag_state(self.genuine, tag="_1.0")
+        self.assertEqual((doc["state"], doc["code"]), ("not-checked", "usage"))
+
+    def test_tag_state_and_the_signers_file(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(os.path.join(empty, "qargi-home"))
+        os.chmod(empty, 0o755)
+        doc = self.tag_state(self.genuine, root=empty)
+        self.assertEqual((doc["state"], doc["code"], doc["signers_path"]), ("no-key", "signers-missing", None))
+        self.assertEqual(self.tag_state(self.tag(self.r, self.c, sign=False), root=empty)["state"], "unsigned")
+        twice = os.path.join(self.tmp, "twice")
+        try:
+            H.signers(twice, self.lines + [self.lines[0].replace(PRINCIPAL, "again@test.invalid")])
+        except O.OwnerSigError:
+            pass
+        doc = self.tag_state(self.genuine, root=twice)
+        self.assertEqual((doc["state"], doc["code"]), ("no-key", "signers-grammar"))
+        system = os.path.join(self.tmp, "system")
+        etc = os.path.join(system, "etc", "qargi")
+        os.makedirs(etc)
+        for d in (system, os.path.join(system, "etc"), etc):
+            os.chmod(d, 0o755)
+        with open(os.path.join(etc, "owner_signers"), "w") as f:
+            f.write("\n".join(self.lines) + "\n")
+        os.chmod(os.path.join(etc, "owner_signers"), 0o644)
+        doc = self.tag_state(self.genuine, root=system)
+        self.assertEqual((doc["state"], doc["signers_path"], doc["unprotected"]), ("signed", os.path.join(etc, "owner_signers"), False))
+        self.assertNotIn("not protected", doc["why"])
+
+    def test_a_wrong_call_exits_1(self):
+        base = ["tag-state", "--repo", self.r, "--git-dir", self.gd, "--oid", self.genuine, "--tag", "1.0", "--target", self.c]
+        for argv in (base[:-2], base + ["--extra", "x"], base + ["--af"], ["tag-state"], ["signing-state", "--repo", self.r],
+                     ["signing-state", "--af", self.answers(), "--repo", self.r, "--json"],
+                     ["signing-state", "--af", os.path.join(self.tmp, "absent.json"), "--repo", self.r]):
+            with self.subTest(argv=argv[:1] + argv[-2:]):
+                rc, _, err = self.run_main(argv)
+                self.assertEqual(rc, 1)
+                self.assertTrue(err.startswith("qargi: "), err)
+
+    def test_a_failure_of_the_helper_is_not_checked(self):
+        saved = O.tag_state
+        self.addCleanup(setattr, O, "tag_state", saved)
+        O.tag_state = lambda *a, **kw: 1 / 0
+        doc = self.tag_state(self.genuine)
+        self.assertEqual((doc["state"], doc["code"], doc["receipt"]), ("not-checked", "error", None))
+        self.assertEqual(set(doc), KEYS)
+
+    def signing_state(self, af, **kw):
+        rc, doc, err = self.run_main(["signing-state", "--af", af, "--repo", self.r], **kw)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(set(doc), {"tag_sign", "principal", "signers_path", "unprotected", "keys", "code", "why"})
+        return doc
+
+    def test_signing_state(self):
+        owner = {"principal": PRINCIPAL, "application": APP}
+        doc = self.signing_state(self.answers(owner=owner, release={"tag_sign": True}))
+        self.assertEqual((doc["tag_sign"], doc["principal"], doc["keys"], doc["code"], doc["unprotected"]), (True, PRINCIPAL, 3, None, True))
+        self.assertIn("lists 3 keys for git for %s" % PRINCIPAL, doc["why"])
+        doc = self.signing_state(self.answers(owner={"principal": PRINCIPAL, "application": "ssh:other"}, release={"tag_sign": True}))
+        self.assertEqual(doc["keys"], 1)                                            # only the software key: the sk keys are of another application
+        doc = self.signing_state(self.answers(owner={"principal": "someone@test.invalid", "application": APP}, release={"tag_sign": True}))
+        self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
+        doc = self.signing_state(self.answers(release={"tag_sign": "true"}))
+        self.assertEqual((doc["tag_sign"], doc["principal"], doc["keys"]), (False, None, 3))
+        self.assertIn("for any principal", doc["why"])
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(os.path.join(empty, "qargi-home"))
+        os.chmod(empty, 0o755)
+        doc = self.signing_state(self.answers(owner=owner, release={"tag_sign": True}), root=empty)
+        self.assertEqual((doc["tag_sign"], doc["keys"], doc["code"], doc["signers_path"]), (True, 0, "signers-missing", None))
+        later = [ln.replace('namespaces="git,qargi-release-file/1"', 'namespaces="git",valid-before="20200101"') for ln in self.lines]
+        H.signers(os.path.join(self.tmp, "expired"), later)
+        doc = self.signing_state(self.answers(owner=owner), root=os.path.join(self.tmp, "expired"))
+        self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
 
 
 if __name__ == "__main__":
