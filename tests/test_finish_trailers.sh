@@ -89,7 +89,7 @@ git -C "$R" branch -f feature/clean develop
 for i in $(seq 1 30); do printf 'task %s\n\nA body line of task %s.\n' "$i" "$i" > "$T/m/c$i"; mkc feature/clean "$T/m/c$i" >/dev/null; done
 h=$(git -C "$R" rev-parse feature/clean)
 rm -f "$T/gitcalls"; out=$(PATH=$T/gw:$PATH fn 'trailer_gate "feature finish" feature/clean "$1" "CLEAR"; echo "rc=$?"' "$h" 2>&1)
-[ "$out" = rc=0 ] && [ "$(calls)" = 1 ] && grep -q '^-C .* -c log.showSignature=false log --no-color --format=%x1e%H%n%B [0-9a-f]* --not --glob=refs/heads/\[m\]aster --glob=refs/heads/\[d\]evelop --$' "$T/gitcalls" \
+[ "$out" = rc=0 ] && [ "$(calls)" = 1 ] && grep -q '^-C .* -c log.showSignature=false log --no-color --encoding=UTF-8 --format=%x1e%H %e%n%B [0-9a-f]* --not --glob=refs/heads/\[m\]aster --glob=refs/heads/\[d\]evelop --$' "$T/gitcalls" \
   && ok "trailer_gate on 30 clean commits passes with one git process: one git log of the range, the long-lived branches left out by their globs" || no "clean path: $out; calls: $(cat "$T/gitcalls" 2>/dev/null)"
 git -C "$R" branch -f feature/co develop; mkc feature/co "$T/m/co" >/dev/null; hco=$(git -C "$R" rev-parse feature/co)
 answers '.'
@@ -214,7 +214,23 @@ out=$(QARGI_DRY=1 fn 'trailer_gate "release push" feature/two "$1" CLEAR' "$h" 2
 [ $rc = 1 ] && grep -q '"verb":"release push".*"detail":"dry=1 branch=sha256:' <<<"$out" && [ "$(cd "$T/s" && find . | sort)" = "$before" ] && tmp_empty \
   && ok "in a dry run the gate refuses as a dry refusal and leaves nothing in the state or TMPDIR" || no "dry: rc=$rc $out"
 
-# 8. a merge resolved by hand and taken with --resolved: refused while its worktree is there, taken after an amend; with the rule off taken as before
+# 8. the messages are read as UTF-8 whatever the repository's configuration says, and a commit that names an encoding of its own is read decoded and as stored
+for k in i18n.logOutputEncoding i18n.commitEncoding; do
+  git -C "$R" config "$k" UTF-16; s=$(scan "$h"); git -C "$R" config --unset "$k"
+  [[ $s == "rc=1 pass=each n=2 shas=${c1:0:12},${c2:0:12}"* ]] && ok "$k UTF-16 hides no line of the range" || no "$k: $s"
+done
+# enc BRANCH ENCODING MSGFILE: a commit whose header names ENCODING and whose message is the bytes of MSGFILE
+enc() { local p c; git -C "$R" branch -f "$1" develop; p=$(git -C "$R" rev-parse develop); c=$(git -C "$R" -c "i18n.commitEncoding=$2" commit-tree "$p^{tree}" -p "$p" < "$3" 2>/dev/null) && git -C "$R" update-ref "refs/heads/$1" "$c" && echo "$c"; }
+msg even 'task\n\nCo-Authored-By: Example <a@example.com>\n'; [ $(($(wc -c < "$T/m/even") % 2)) = 0 ] || printf '\n' >> "$T/m/even"   # an even number of bytes decodes from UTF-16
+c=$(enc agree/utf16 UTF-16 "$T/m/even"); s=$(scan "$c")
+[ -z "$(git -C "$R" log -1 --encoding=UTF-8 --format=%B "$c" | grep -ai co-auth)" ] && [[ $s == "rc=1 pass=each n=1 shas=${c:0:12}"* ]] && grep -q "^hits=${c:0:12} line 3: \"Co-Authored-By: Example <a@example.com>\" (review.trailer_policy is reject)$" <<<"$s" \
+  && ok "a commit in plain ASCII that names UTF-16 is read as it is stored, and its line refused" || no "ASCII named UTF-16: $s"
+iconv -f UTF-8 -t IBM037 "$T/m/co" > "$T/m/ebcdic"; c=$(enc agree/ebcdic IBM037 "$T/m/ebcdic"); s=$(scan "$c")
+[ -s "$T/m/ebcdic" ] && [[ $s == "rc=1 pass=each n=1 shas=${c:0:12}"* ]] && ok "a message in an encoding that is no superset of ASCII is read decoded, and its line refused" || no "EBCDIC: $s"
+c=$(enc agree/latin1 ISO-8859-1 "$T/m/clean"); rm -f "$T/gitcalls"; s=$(PATH=$T/gw:$PATH scan "$c")
+[[ $s == "rc=0 pass=one n=0"* ]] && [ "$(calls)" = 2 ] && ok "a clean range with a commit that names an encoding passes with a second git log, not a read of each commit" || no "latin1: $s; $(calls) calls"
+
+# 11. a merge resolved by hand and taken with --resolved: refused while its worktree is there, taken after an amend; with the rule off taken as before
 conflict() { # NAME: feature NAME and develop change clash.txt each, and qargi feature sync NAME stops on the conflict (exit 3); prints the worktree kept
   local w
   $DA feature start "$1" >/dev/null 2>&1 || { echo "feature start $1 failed"; return 1; }

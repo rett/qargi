@@ -1613,6 +1613,9 @@ trailer_load() {
 # no hit there means no commit has one (TRAILER_PASS=one). A hit, a read that failed or any output that is no hit line (grep can take a message with bytes that are no
 # text in the locale for binary data and print no line) sends the check to the pass that decides (TRAILER_PASS=each): the range listed (rev-list, oldest first) and
 # each message read alone and matched, as qargi review check reads a member's series.
+# Messages are read as UTF-8 whatever i18n.logOutputEncoding and i18n.commitEncoding say: in an encoding such as UTF-16 no line of the output would match. A commit
+# that names an encoding of its own (%e) is read twice, as git decodes it and as its bytes are stored: git takes the name from the configuration of whoever commits,
+# so a message in plain ASCII can name UTF-16, which decodes to other characters, and a message in EBCDIC matches only decoded. A line refused in either is refused.
 trailer_scan() {
   local d rc=0
   TRAILER_N=0 TRAILER_SHAS='' TRAILER_HITS='' TRAILER_WHY='' TRAILER_PASS=''
@@ -1622,21 +1625,31 @@ trailer_scan() {
   rm -rf -- "$d"
   return "$rc"
 }
+# trailer_stored COMMIT FILE -> writes the message of COMMIT into FILE as the commit object stores it (one git cat-file; the headers are not in it, nothing is decoded)
+trailer_stored() { GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" cat-file commit "$1" > "$2.object" 2>/dev/null && sed '1,/^$/d' "$2.object" > "$2" 2>/dev/null; }
 _trailer_scan() { # TIP DIR
-  local tip=$1 d=$2 hit hrc revs c n=0 why at text
+  local tip=$1 d=$2 hit hrc revs c n=0 why at enc=1   # enc: a commit of the range may name an encoding (known to be none only once the range is read)
   local -a rl=()
-  if GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" -c log.showSignature=false log --no-color --format=%x1e%H%n%B "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- > "$d/range" 2>/dev/null; then
-    hrc=0; hit=$(scrub_trailer_hit "$d/range" 2>/dev/null) || hrc=$?
-    if [ "$hrc" = 0 ] && [ -z "$hit" ]; then TRAILER_PASS=one; return 0; fi
+  if GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" -c log.showSignature=false log --no-color --encoding=UTF-8 '--format=%x1e%H %e%n%B' "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- > "$d/range" 2>/dev/null; then
+    # a commit that names an encoding: the bytes it stores are read too, by a second git log appended to the same file
+    hrc=0; LC_ALL=C grep -aqE $'^\036[0-9a-f]+ .' "$d/range" 2>/dev/null || hrc=$?
+    [ "$hrc" != 1 ] || enc=''
+    if [ -z "$enc" ] || GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" -c log.showSignature=false log --no-color --no-notes --encoding=none --pretty=raw "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- >> "$d/range" 2>/dev/null; then
+      hrc=0; hit=$(scrub_trailer_hit "$d/range" 2>/dev/null) || hrc=$?
+      if [ "$hrc" = 0 ] && [ -z "$hit" ]; then TRAILER_PASS=one; return 0; fi
+    fi
   fi
   TRAILER_PASS=each
   revs=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" rev-list --reverse "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- 2>/dev/null) \
     || { TRAILER_WHY="the commits of ${tip:0:12} that no long-lived branch holds could not be listed"; return 2; }
   [ -z "$revs" ] || mapfile -t rl <<<"$revs"
   for c in ${rl[@]+"${rl[@]}"}; do
-    GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" -c log.showSignature=false log -1 --no-color --format=%B "$c" -- > "$d/message" 2>/dev/null \
+    GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" -c log.showSignature=false log -1 --no-color --encoding=UTF-8 --format=%B "$c" -- > "$d/message" 2>/dev/null \
       || { TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2; }
     hrc=0; hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
+    if [ "$hrc" = 0 ] && [ -z "$hit" ] && [ -n "$enc" ]; then
+      if trailer_stored "$c" "$d/message"; then hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?; else hrc=1; fi
+    fi
     case $hrc in
       0) ;;
       2) TRAILER_WHY="review.reject_trailers could not be read"; return 2;;
@@ -1680,7 +1693,7 @@ trailer_merge_gate() {
   [ -n "$TRAILER_LOADED" ] || trailer_load
   [ -n "$TRAILER_ON" ] || return 0
   d=$(mktemp -d "${TMPDIR:-/tmp}/qargi-trailers.XXXXXX") || fail "$1: no temporary directory could be made under ${TMPDIR:-/tmp} for the check of the attribution lines of the merge ${c:0:12}: nothing was moved or pushed"
-  if GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO" cat-file commit "$c" > "$d/commit" 2>/dev/null && sed '1,/^$/d' "$d/commit" > "$d/message" 2>/dev/null; then
+  if trailer_stored "$c" "$d/message"; then
     hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
   else hrc=1; fi
   rm -rf -- "$d"
