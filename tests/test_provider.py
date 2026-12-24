@@ -128,9 +128,9 @@ class Shipped(Tree):
         self.assertEqual(fails(cx, "codex"), [])
         # the live checks of codex-cli 0.167.1 on 2026-11-11: a write run end to end, the read-only sandbox, the token usage
         live = ("headless_dispatch", "read_only_barrier", "cost_report")
-        # and the live qualification run of 2026-12-19 (codex-cli 0.178.0) that dates the skills claim
-        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-19"))
-        self.assertIn("2026-12-19", cx["capabilities"]["skills"]["source"])
+        # and the live qualification run of 2026-12-24 (codex-cli 0.179.0) that dates the skills claim
+        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-24"))
+        self.assertIn("2026-12-24", cx["capabilities"]["skills"]["source"])
         for c in live:
             self.assertTrue(cx["capabilities"][c]["source"].startswith("codex-cli 0.167.1, "), c)       # the CLI version the evidence was seen with
             self.assertIn("2026-11-11", cx["capabilities"][c]["source"], c)
@@ -4552,7 +4552,7 @@ class VersionAndQualification(unittest.TestCase):
                 return subprocess.run([BIN, "provider", "show", name, *args], env=env, capture_output=True, text=True, check=True).stdout
 
             pin = shipped("codex.json")["capabilities"]["skills"]["qualified_with"]["client_version"]
-            for v in ("0.177.4", "0.179.0", pin, "unknown"):
+            for v in ("0.178.0", "0.180.0", pin, "unknown"):
                 env["VERSION_STUB"] = v + " (fixture)"
                 lines = [line for line in show("codex").splitlines() if line.startswith("warn ")]
                 if v in (pin, "unknown"):
@@ -4587,7 +4587,7 @@ class VersionAndQualification(unittest.TestCase):
             with mock.patch.object(P, "definition", return_value=doc):
                 warning = P.codex_version_warning()
             self.assertIn(real, warning)
-            self.assertIn("0.178.0", warning)
+            self.assertIn("0.179.0", warning)
 
     def test_timeout_stops_the_version_probes_process_group(self):
         import codex_version
@@ -4604,14 +4604,14 @@ class VersionAndQualification(unittest.TestCase):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])                     # given to dispatch.argv[0]: codex --version
         self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
-        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.178.0"})           # the pin of every proof run
+        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.179.0"})           # the pin of every proof run
         self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
         self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, {"skills"})   # only the dated skills claim
         sk = cx["capabilities"]["skills"]
-        self.assertEqual(sk["verified_on"], "2026-12-19")                                  # the day of the passing live qualification run
-        self.assertEqual(sk["qualified_with"], {"client_version": "0.178.0", "executable_sha256": "fd1a66f8a2b9da897fab5da8918ed8fa34c821e16ab15c1ecf3dc82dce89d3f4",
+        self.assertEqual(sk["verified_on"], "2026-12-24")                                  # the day of the passing live qualification run
+        self.assertEqual(sk["qualified_with"], {"client_version": "0.179.0", "executable_sha256": "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316",
                                                 "descriptions_shown": "no", "paths_compressed": True,
-                                                "digest_record": "4c1b023dad2da0875a9f71e6208fbba9e55e2ed5678b706f03cad8edfaa71b7e"})
+                                                "digest_record": "989004a9d9cd9eb6d6a3f3234c310a1dba0da675e9a745d2b81f818c67e712a9"})
         self.assertEqual(sk["qualified_with"]["client_version"], cx["dispatch"]["qualify"]["client_version"])   # the pin is what the run used
         self.assertEqual(P.qualified_problems(cx["capabilities"], shape=True), [])
         self.assertNotIn("remains unset", sk["note"])
@@ -4619,8 +4619,8 @@ class VersionAndQualification(unittest.TestCase):
             self.assertNotIn(stale, sk["note"])
         for fact in ("qargi doctor", "qargi provider show codex", "secret scan"):
             self.assertIn(fact, sk["note"])
-        for fact in (sk["verified_on"], "codex-cli " + sk["qualified_with"]["client_version"], "member-sandbox", "91ec5450",
-                     "Bundle SHA256 cab6e379b605945ad6461aaa8de4e2041803ccd2f63e704e7b0bde52193f3fd4",
+        for fact in (sk["verified_on"], "codex-cli " + sk["qualified_with"]["client_version"], "member-sandbox", "82b3cae0",
+                     "Bundle SHA256 36fbdd6d21fba4df3247933134d0a761608b055dc9029f6763f39dfe35312d00",
                      "uncommitted", "record.json", "qargi-qualify", sk["qualified_with"]["digest_record"]):
             self.assertIn(fact, sk["source"])
         for unqualified in ("interactive lead loading", "Desktop", "other client versions"):
