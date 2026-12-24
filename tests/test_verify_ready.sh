@@ -150,6 +150,10 @@ intent "0000000000000000000000000000000000000001" "00000000000000000000000000000
 run $F verify rh
 { [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: a finish of rh left a record that could not be judged \(.*\): feature finish stops at it; all of these checks are made$' && [ ! -e "$T/ran" ]; } \
   && ok "a record the question to origin cannot judge makes every check" || no "unjudged record: rc=$rc $(out)"
+echo 'not json' > "$IR"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && ! saw 'was cut off' && [ ! -e "$T/ran" ]; } \
+  && ok "a damaged record narrows no check, as finish makes them all" || no "damaged record: rc=$rc $(out)"
 rm -f "$IR"
 
 # the checks come before the slot of the queue: a head finish would refuse is refused as such while another run holds the slot, and does not wait for it
@@ -202,24 +206,24 @@ hrf=$(git -C "$R" rev-parse feature/rf)
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.aaaaaa --slug other-feature --facts "$facts" --base feature/ra --base-sha "$(git -C "$R" rev-parse feature/ra)" >/dev/null
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.bbbbbb --slug sign-off-rf --facts "$facts" --base feature/rf --base-sha "$hrf" >/dev/null
 run $F status rf
-saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
+saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head \\(a note: no sign-off, refuses nothing\\)$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
 task g2; $F merge rf agent/g2 >/dev/null 2>&1; task g3; $F merge rf agent/g3 >/dev/null 2>&1
 run $F verify rf
-{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind \(a note: no sign-off, refuses nothing\)$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
 run $F finish rf; t=$(tokof "$(cat "$T/o")")
-{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind \(a note: no sign-off, refuses nothing\)$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
 printf '{"verdict":"revise","report_sha256":"%s"}\n' "$(printf y | sha256sum | cut -d' ' -f1)" > "$facts"
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.cccccc --slug late-look --facts "$facts" --base feature/rf --base-sha "$(git -C "$R" rev-parse feature/rf)" >/dev/null
 run $F status rf
-saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
+saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
 run $F finish rf; t2=$(tokof "$(cat "$T/o")")
-saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
+saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
 # the entries are chosen by their base before any limit: a thousand newer review entries of another feature hide nothing
 jq -c 'select(.entry_kind == "review" and .base == "feature/ra")' "$HF" | head -1 > "$T/rv.json"
 awk -v n=1000 '{ for (i = 0; i < n; i++) { l = $0; sub(/"id":"[0-9a-f]*"/, sprintf("\"id\":\"%016x\"", 4096 + i), l); print l } }' "$T/rv.json" > "$T/rv.many"
 cat "$T/rv.many" >> "$HF"
 run $F status rf
-{ [ "$(jq -s '[.[] | select(.entry_kind == "review")] | length' "$HF")" -gt 1001 ] && saw '^review: revise at [0-9a-f]{12} by late-look, this head$'; } \
+{ [ "$(jq -s '[.[] | select(.entry_kind == "review")] | length' "$HF")" -gt 1001 ] && saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$'; } \
   && ok "the newest entry based on the feature is found behind a thousand newer entries of another feature" || no "behind the limit: $(out)"
 # a history that cannot be read is said to be so, never taken for one without a review entry
 mv "$HF" "$T/hf.kept"; ln -s "$T/hf.kept" "$HF"

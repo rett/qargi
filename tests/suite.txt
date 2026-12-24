@@ -126,7 +126,7 @@ full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/git
 # reference machine: 173 s alone on a second host of 8 CPUs at a load under 2, with the case of a graft file beside a join; re-recorded at the next whole run.
 # Budget ceil(173 * 1.10) = 191 s; timeout about three times what it took on a development host that carried other load.
 full | par | 640 | 191 | bash tests/test_join.sh | lib/feature.sh lib/gitflow.sh lib/marshal_store.py lib/refusals.json tests/fixtures/join-plain.golden tests/test_join.sh
-fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
+fast | par | 300 | 2 | bash tests/test_changelog_section.sh | CHANGELOG.md lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 # lib/release_notes.py, the notes of a release fitted to the 125000 characters of a release page: measured 6s alone.
 fast | par | 300 | 7 | python3 tests/test_release_notes.py | lib/release_notes.py lib/changelog_section.sh
 fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py

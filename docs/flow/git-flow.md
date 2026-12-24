@@ -124,7 +124,7 @@ refusal changes nothing.
    taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
    its pass is an ordinary pass, and `feature finish` makes all of its checks again.
    `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
-   (`review: accept at COMMIT by SLUG, N commit(s) behind`, or that there is none). It is a note: a review entry is evidence, not
+   (`review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)`, or that there is none). It is a note: a review entry is evidence, not
    a sign-off.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
@@ -642,7 +642,9 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   and its lease is released when the join lands it). A member's conflict resolved by hand and committed with another subject
   (`--resolved`) is rewritten to the subject `feature merge` writes, its tree, parents, author, committer and message kept, so that
   the join names the member; a signature on that commit is lost, as the rewritten commit is a new one. A third feature, or a join whose own
-  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A member that is a join itself, and
+  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A join that holds work of its own from before
+  its first member merge (a task merge or a commit on its first-parent line; a sync with develop is none) counts as one feature itself,
+  so it takes one member only; a task merged after the first member is free, as the fix of a failed run of the join. A member that is a join itself, and
   the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
   are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
   branches is not a join, and its merges are not checked so.

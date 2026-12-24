@@ -196,7 +196,7 @@
         ],
         "x-text": true,
         "x-when": "entry_kind is suite or check",
-        "description": "The path of the kept log, suite-logs/runs/ID.log; null when it could not be kept. The newest 20 logs of a project stay, and the log of the latest pass of each branch; a path may name a log that was removed since."
+        "description": "The path of the kept log, suite-logs/runs/ID.log; null when it could not be kept. The logs of the newest 20 runs of a project stay, apart from them those of its newest 20 checks, and the log of the latest pass of each branch; a path may name a log that was removed since."
       },
       "run": {
         "type": "string",

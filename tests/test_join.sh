@@ -5,7 +5,8 @@
 # token, and after the merge lands a member only when develop holds its head and it is the head of the plan: a member that moved before a cut-off finish was
 # completed, to a head develop holds or not, is kept and named.
 # A member that is a join itself, and the work of another feature that reaches the join another way (a task branch based on it, a merge with another subject),
-# are refused at merge and finish (join-other-feature). status and list show the members. A plain feature that merged only task branches prints, records and keeps in the history what the tree before the join did
+# are refused at merge and finish (join-other-feature). A join with work of its own before its first member merge counts as one feature itself and takes
+# one member only (join-too-many); a task merged after a member, and a sync with develop, count for nothing. status and list show the members. A plain feature that merged only task branches prints, records and keeps in the history what the tree before the join did
 # (tests/fixtures/join-plain.golden). Offline: a bare repository is the origin. Scratch homes only.
 # Run: tests/test_join.sh
 set -u
@@ -277,5 +278,47 @@ run $F finish qj --plan "$t" --approved "go ahead"
     && [ "$(jq -r .status "$(mrec qa)")" = active ] && [ "$(jq -r .lead.id "$(mrec qa)")" = lead-one ]; } \
   && ok "a member checked out outside the worktree root is kept with its lease and named" || no "outside member: rc=$rc t=$t $(out) $(jq -c '{status, lead}' "$(mrec qa)")"
 git -C "$R" worktree remove --force "$T/outside"
+
+# --- 14. a join with work of its own before its first member merge counts as one feature itself: it takes one member, and refuses a second at merge and at
+# finish; a task merged after the first member is free (the fix of a failed run), and a sync with develop is no work of its own
+feat oa ow1; feat ob ow2; feat oc ow3
+run $F merge oa feature/ob
+{ [ "$rc" = 0 ] && saw '^feature/oa is a join of feature/ob: '; } && ok "a feature with work of its own takes one member" || no "own + one: rc=$rc $(out)"
+o0=$(tip feature/oa)
+run $F merge oa feature/oc
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-too-many","exit":1,"verb":"feature merge"' && contract | grep -q 'count=3"' \
+    && saw '^qargi: refused \[join-too-many\] feature merge: feature/oa would join 3 features, and a join takes two at most; nothing was changed$' \
+    && saw '^  more: feature/oa joins feature/ob feature/oc, and it holds work of its own before its first member merge \(from [0-9a-f]{12}\), which counts as one feature; nothing was changed$' \
+    && [ "$(tip feature/oa)" = "$o0" ]; } \
+  && ok "and refuses a second member: its own work counts as one feature (join-too-many), and the join does not move" || no "own + two at merge: rc=$rc $(out)"
+task ow4
+run $F merge oa agent/ow4
+[ "$rc" = 0 ] && ok "a task merged after the first member is free" || no "task after member: rc=$rc $(out)"
+run $F status oa
+{ [ "$rc" = 0 ] && ! saw 'finish refuses it'; } && ok "and status names no refusal for it" || no "status own + one: rc=$rc $(out)"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/oa; git -C "$w" merge -q --no-ff -m "Merge branch 'feature/oc' into feature/oa" feature/oc; git -C "$R" worktree remove --force "$w"
+run $F finish oa
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-too-many","exit":1,"verb":"feature finish"' && contract | grep -q 'count=3"' && ! saw '^plan token:'; } \
+  && ok "finish refuses a join with work of its own and two members merged past feature merge" || no "own + two at finish: rc=$rc $(out)"
+run $F verify oa
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=join-too-many"' && saw '^  join-too-many: feature/oa joins 3 features, and it holds work of its own before its first member merge \(from [0-9a-f]{12}\), which counts as one feature, two at most; '; } \
+  && ok "and verify refuses it before the run" || no "own + two at verify: rc=$rc $(out)"
+run $F status oa
+saw '^  finish refuses it: the join holds 3 features, and it holds work of its own .*\(join-too-many\)$' && ok "status says finish refuses it" || no "status own + two: $(out)"
+feat pb pw1; feat pc pw2; $F start ps >/dev/null 2>&1; commit_on develop dv.txt
+run $F sync ps
+[ "$rc" = 0 ] || no "sync ps: rc=$rc $(out)"
+run $F merge ps feature/pb
+[ "$rc" = 0 ] || no "merge pb: rc=$rc $(out)"
+run $F merge ps feature/pc
+{ [ "$rc" = 0 ] && saw '^feature/ps is a join of feature/pb, feature/pc: '; } && ok "a sync with develop before the first member is no work of its own: the join takes two" || no "sync then two: rc=$rc $(out)"
+# a merge of several branches at once, made by hand under the subject of a member merge, is no member (join_members) and is work of the join's own
+feat xa xw1; feat xb xw2; $F start xj >/dev/null 2>&1; task xo1; task xo2
+c=$(git -C "$R" commit-tree -p feature/xj -p agent/xo1 -p agent/xo2 -m "Merge branch 'feature/zz' into feature/xj" "agent/xo1^{tree}"); git -C "$R" update-ref refs/heads/feature/xj "$c"
+run $F merge xj feature/xa
+[ "$rc" = 0 ] || no "octopus, first member: rc=$rc $(out)"
+run $F merge xj feature/xb
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-too-many","exit":1,"verb":"feature merge"' && saw "first member merge \(from ${c:0:12}\)"; } \
+  && ok "a merge of several branches under a member's subject counts as the join's own work: a second member is refused" || no "octopus, second member: rc=$rc $(out)"
 
 exit $fail
