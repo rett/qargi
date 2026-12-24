@@ -1329,7 +1329,7 @@ def feature_files(ctx, name):
 def join_members(ctx, name):
     """The names of the features merged into feature/NAME as members of a join, read as lib/feature.sh join_members reads them: each merge on its first-parent
     line since develop whose subject is the one feature merge writes ("Merge branch 'feature/M' into feature/NAME")."""
-    out = git(ctx, "log", "--first-parent", "--merges", "--format=%s", "develop..feature/" + name) or ""
+    out = git(ctx, "log", '--first-parent', '--merges', "--format=%s", "develop..feature/" + name) or ""
     pre, post = "Merge branch 'feature/", "' into feature/" + name
     return {s[len(pre):-len(post)] for s in out.split("\n") if s.startswith(pre) and s.endswith(post) and len(s) > len(pre) + len(post)}
 
