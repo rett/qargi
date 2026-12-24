@@ -970,6 +970,12 @@ class Commands(Base):
         H.signers(os.path.join(self.tmp, "expired"), later)
         doc = self.signing_state(self.answers(owner=owner), root=os.path.join(self.tmp, "expired"))
         self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
+        files_only = [ln.replace('namespaces="git,qargi-release-file/1"', 'namespaces="qargi-release-file/1"') for ln in self.lines]
+        H.signers(os.path.join(self.tmp, "files-only"), files_only)                  # keys for release files only: none for git
+        for af in (self.answers(owner=owner), self.answers()):
+            with self.subTest(af=af):
+                doc = self.signing_state(af, root=os.path.join(self.tmp, "files-only"))
+                self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
 
 
 if __name__ == "__main__":
