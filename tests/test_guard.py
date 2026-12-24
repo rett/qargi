@@ -11337,7 +11337,9 @@ class LeadScriptsDirect(HookCase):
 class LeadStateIsTheLeads(HookCase):
     """`qargi lead state export` writes the lead's state and its handoff note into a bundle, `import` takes one into the lead's configuration, state and
     repository (from a plan and the owner's words): both are the lead's. lib/lead.sh and lib/lead_state.py, the scripts behind them, are judged as the verb,
-    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open."""
+    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open. The cloud lead's push
+    grant is the lead's too: `credential setup` (also through lib/cred.sh), `lead grant` and `lead revoke` are refused, and so is project set of a push answer
+    (lib/gated_answers.py PUSH_ANSWERS) or of an object that holds one; `credential check`, `lead status` and the other lead and branches answers stay open."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
@@ -11369,6 +11371,53 @@ class LeadStateIsTheLeads(HookCase):
                   "cat lib/lead_state.py", "grep -n import lib/lead_state.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def refused(self, c, words):
+        r = self.bash(c)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), (c, r.stderr))
+        self.assertTrue(r.stderr.startswith("[member-lead-verb] qargi guard: "), (c, r.stderr))
+        self.assertIn(words, r.stderr, c)
+
+    def test_the_push_answers_and_the_verbs_of_the_cloud_grant_are_the_leads(self):
+        push = "changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report"
+        for path, c in (("lead.push.local", "qargi project set demo lead.push.local true"), ("lead", "qargi project set demo lead '{\"push\": {\"local\": true}}'"),
+                        ("branches", "qargi project set demo branches '{\"push_features\": \"always\"}'"), ("branches.push_develop", "qargi project set demo branches.push_develop false"),
+                        ("lead.push", "qargi project set demo lead.push '{\"cloud\": \"none\"}'"), ("lead.push.credential_file", "qargi project set demo lead.push.credential_file /x/f"),
+                        ("branches.push_features", "bash lib/project.sh set demo branches.push_features never"), ("lead.push.cloud", "bash -c 'qargi project set demo lead.push.cloud branches'")):
+            self.refused(c, "qargi project set of %s %s" % (path, push))
+        setup = "qargi credential setup stores the lead's write token and records the cloud lead's push grant (lead.push.cloud) and is not available to an agent; report what you need in your task output"
+        for c in ("qargi credential setup lead-push demo --from-file /x/t --asked 'a write token for the cloud lead'", "bash lib/cred.sh setup lead-push demo", "./lib/cred.sh setup lead-push demo",
+                  "/opt/q/lib/cred.sh setup lead-push demo --plan 0123456789ab --approved go", "echo lead-push demo | xargs qargi credential setup", "env X=1 qargi credential setup lead-push demo",
+                  "echo demo | xargs bash lib/cred.sh setup lead-push"):
+            self.refused(c, setup)
+        for c in ("echo setup lead-push demo | xargs qargi credential", "echo setup lead-push demo | xargs bash lib/cred.sh", "echo setup | xargs -I{} qargi credential {} lead-push demo"):
+            self.refused(c, "qargi credential through xargs with no verb written out")
+        for c in ("qargi credential $V lead-push demo", "bash lib/cred.sh $(echo setup) lead-push demo"):
+            self.refused(c, "a verb that a variable or a substitution builds")
+        grant = "qargi lead grant creates or rotates the cloud lead's push grant, with the owner's words at the terminal, and is not available to an agent; report what you need in your task output"
+        for c in ("qargi lead grant demo", "QARGI_TTY_IN=/tmp/words qargi lead grant demo", "bash lib/lead.sh grant demo", "echo demo | xargs qargi lead grant", "bash -c 'qargi lead grant demo'"):
+            self.refused(c, grant)
+        for c in ("qargi lead revoke demo", "bash lib/lead.sh revoke demo"):
+            self.refused(c, "qargi lead revoke takes the cloud lead's push grant away and is not available to an agent; report what you need in your task output")
+        for c in ("qargi project set demo lead.model X", "qargi project set demo lead.effort high", "qargi project set demo lead.context_window 200000",
+                  "qargi project set demo branches.delete_merged local", "qargi lead status demo", "qargi credential check demo", "bash lib/cred.sh check demo",
+                  "echo demo | xargs qargi credential check", "cat lib/cred.sh", "grep -n setup lib/cred.sh"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_every_push_answer_and_its_holders_are_kept_from_a_member(self):
+        """The guard's PUSH_ANSWER_PATH covers each path of lib/gated_answers.py PUSH_ANSWERS and each object that holds one (PUSH_HOLDERS), and nothing
+        else of lead and branches."""
+        r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import gated_answers as A; print(json.dumps([sorted(A.PUSH_ANSWERS), list(A.PUSH_HOLDERS)]))",
+                            LIBDIR], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        paths, holders = json.loads(r.stdout)
+        self.assertEqual(len(paths), 7)
+        kept = self.J.m.member_kept_answer
+        for p in paths + holders + ["lead.push.local.x", "lead.push.vault_id"]:
+            self.assertIn("changes what is pushed to origin", kept(p) or "", p)
+        for p in ("lead.model", "lead.effort", "lead.context_window", "branches.delete_merged", "leads", "lead.pushes", "branches.push"):
+            self.assertIsNone(kept(p), p)
 
 
 class ParameterSubscripts(HookCase):
