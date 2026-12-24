@@ -639,10 +639,10 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,
   before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so the one
   approval covers exactly those heads.
-- Once develop holds the merge, a member lands only when develop holds its current head: its branch is deleted as finish deletes
-  its own (here, and on origin under `branches.delete_merged` `local+remote` when the plan named its tip there) and its lease is
-  released. A member that moved meanwhile, for example before a finish that was cut off is completed, is kept with its lease and
-  named on standard error.
+- Once develop holds the merge, a member lands only when its current head is the one the plan named and develop holds it: its
+  branch is deleted as finish deletes its own (here, and on origin under `branches.delete_merged` `local+remote` when the plan named
+  its tip there) and its lease is released. A member that moved meanwhile, for example before a finish that was cut off is
+  completed, to a head develop holds or not, is kept with its lease and named on standard error.
 - Never hold a ready feature back for a join, and never finish a member on the join's run. A failed run of a join is followed as any
   failed run: a fix is a new commit on the join (or a member merged again) with its affected checks and a review, then verify.
 

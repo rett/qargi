@@ -2,7 +2,8 @@
 # A join of two (lib/feature.sh join_*): two reviewed features merged into a join feature by `qargi feature merge JOIN feature/A` share one whole-suite run, one
 # finish and one approval, and never more than two. Merge and finish refuse a member another lead holds, and a third feature (join-too-many); finish refuses
 # while a run of a member is open (feature-runs-open) or a member moved since it was merged (join-member-moved), lists each member and its head under the plan
-# token, and after the merge lands a member only when develop holds its head: a member that moved before a cut-off finish was completed is kept and named.
+# token, and after the merge lands a member only when develop holds its head and it is the head of the plan: a member that moved before a cut-off finish was
+# completed, to a head develop holds or not, is kept and named.
 # A member that is a join itself, and the work of another feature that reaches the join another way (a task branch based on it, a merge with another subject),
 # are refused at merge and finish (join-other-feature). status and list show the members. A plain feature that merged only task branches prints, records and keeps in the history what the tree before the join did
 # (tests/fixtures/join-plain.golden). Offline: a bare repository is the origin. Scratch homes only.
@@ -224,5 +225,18 @@ run $F finish sj
   && ok "finish refuses a join that holds a third feature merged with another subject" || no "stray at finish: rc=$rc $(out)"
 run $F verify sj
 { [ "$rc" = 1 ] && contract | grep -q 'checks=join-other-feature"'; } && ok "and verify refuses it before the run" || no "stray at verify: rc=$rc $(out)"
+
+# --- 11. a member reset after the plan to an older head that develop holds is kept and named: the approval named another head
+feat ka va; feat kb vb; $F start jk >/dev/null 2>&1; $F merge jk feature/ka >/dev/null 2>&1; $F merge jk feature/kb >/dev/null 2>&1
+git -C "$R" push -q origin feature/ka feature/kb feature/jk
+$F verify jk >/dev/null 2>&1; t=$($F finish jk 2>/dev/null | tok); hkb=$(tip feature/kb)
+PUSH_MODE=lie run $F finish jk --plan "$t" --approved "go ahead"
+git -C "$R" update-ref refs/heads/feature/kb "$hkb^1"; okb=$(tip feature/kb)
+t2=$($F finish jk 2>/dev/null | tok)
+run $F finish jk --plan "$t2" --approved "go ahead"
+{ [ -n "$t2" ] && [ "$rc" = 0 ] && git -C "$R" merge-base --is-ancestor "$okb" develop && [ "$(tip feature/kb)" = "$okb" ] && [ "$(tip feature/ka)" = none ] \
+    && saw "^note: member feature/kb is at ${okb:0:7}, not at ${hkb:0:7}, the head the plan named: it is kept, and so is its lease$" && ! saw '^landed member feature/kb ' && saw '^landed member feature/ka ' \
+    && git -C "$O" rev-parse -q --verify refs/heads/feature/kb >/dev/null && [ "$(jq -r .status "$(mrec kb)")" = active ]; } \
+  && ok "a member reset after the plan to a head develop holds is kept with its lease and named, the other lands" || no "reset member: rc=$rc t2=$t2 $(out)"
 
 exit $fail

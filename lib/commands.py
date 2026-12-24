@@ -110,9 +110,9 @@ JOIN_FINISH_NOTE = ("For a join (feature merge NAME feature/A) the finish asks t
                     "a member that is a join itself or the work of an open feature (one whose head is not inside develop) that is not a member, whatever merge brought it in (exit 1, code join-other-feature), "
                     "an open run of a member (exit 1, code feature-runs-open, the member named) and a member whose head is not inside the join because it moved after it was merged "
                     "(exit 1, code join-member-moved: merge it again, sync, verify, then finish), and its plan lists each member with its head, which the token covers, so the one approval "
-                    "covers exactly those heads. Once develop holds the merge a member lands only when develop holds its current head: its branch is deleted as finish deletes its own "
+                    "covers exactly those heads. Once develop holds the merge a member lands only when its current head is the one the plan named and develop holds it: its branch is deleted as finish deletes its own "
                     "(here, and on origin under branches.delete_merged local+remote when the plan named it), and its lease is released; a member that moved meanwhile (a finish cut off "
-                    "and completed later) is kept with its lease and named. feature verify NAME makes the same checks of the members, the marshal apart, before its run (verify-not-finishable).")
+                    "and completed later), to a head develop holds or not, is kept with its lease and named. feature verify NAME makes the same checks of the members, the marshal apart, before its run (verify-not-finishable).")
 EXPECT_TREE_NOTE = ("With --expect-tree TREE the merge, once built (a conflict resolved by hand with --resolved included), is compared with TREE before any ref moves: a merge whose tree "
                     "(read with git's replace objects off) is another is refused (exit 1, code merge-tree-unexpected) and the branches here and on origin stay where they were. "
                     "A pass counts only for the exact tree it ran on: give the tree the gates passed. Where the verb prints a plan, the plan shows the tree and its token covers it, "

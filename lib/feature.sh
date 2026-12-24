@@ -496,9 +496,9 @@ join_plan_lines() {
     [ -z "${JRD[i]}" ] || journal_reach_plan remote "refs/heads/feature/$n" "${JRD[i]}" "    "
   done
 }
-# join_land -> in the tail of finish (fresh or completed), once develop holds the merge: each member of the record (JMEMB) whose head now is inside develop
-# lands (its branch is deleted as finish deletes its own, unless --keep, its tip on origin too when the plan named it, and its lease is released); a member
-# that moved after the plan, or whose branch is checked out outside the worktree root, is kept and named, its lease with it
+# join_land -> in the tail of finish (fresh or completed), once develop holds the merge: each member of the record (JMEMB) whose head now is the one the plan
+# named and is inside develop lands (its branch is deleted as finish deletes its own, unless --keep, its tip on origin too when the plan named it, and its lease is released); a member
+# that moved after the plan (to a head develop holds or not), or whose branch is checked out outside the worktree root, is kept and named, its lease with it
 join_land() {
   local n mh rd cur w dv del
   dv=$(sha_of develop)
@@ -509,6 +509,10 @@ join_land() {
     if [ -z "$cur" ]; then echo "member feature/$n: no branch now, nothing deleted"; continue; fi
     if ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$cur" "$dv"; then
       echo "note: member feature/$n is at ${cur:0:7}, which develop does not hold (it moved after it was merged into the join): it is kept, and so is its lease; finish it on a run of its own" >&2
+      continue
+    fi
+    if [ "$cur" != "$mh" ]; then   # the one approval covered the member at the head of the plan: one moved to another head, even one develop holds, is not deleted on it
+      echo "note: member feature/$n is at ${cur:0:7}, not at $([ "$mh" = - ] && echo "the head the plan named (it named none)" || echo "${mh:0:7}, the head the plan named"): it is kept, and so is its lease" >&2
       continue
     fi
     del=''
