@@ -45,6 +45,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi marshal signers remove` (also with `--suite`) of a signer that is not listed is refused with exit 1: it printed a plan, wrote an audit line and said `no longer trusts NAME`, although nothing was removed. A line of the file that qargi cannot read and OpenSSH may still trust (a tab before the comment, white space before the signer, several namespaces or none) is named with its number by `signers list` and `signers remove`, and a removal beside such a line no longer says that the signer is not trusted any more.
 - The plan of `qargi lead state import` shows a withheld line of the marshal's signers as the one line it is: a line separator such as U+2028 in its comment made two signers of it, each with a command of its own to trust it.
 - The signers accepted for whole-suite runs on another host (`marshal/PROJECT.suite-signers`) count as automated signers: an owner signers file that lists one of their keys is refused (`signers-not-distinct`), `qargi doctor --managed` reports a readable private key they list as a marshal key, and the guard names the file for what it is when it refuses a member's write.
+
 ### Changed
 - The shipped Codex headless skills qualification now pins codex-cli 0.179.0. On 2026-12-24 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`, and the offline bundle check passed. `qargi doctor` and `qargi provider show codex` now compare the installed version with 0.179.0.
 
