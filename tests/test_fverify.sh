@@ -160,22 +160,24 @@ kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
 out=$($F verify wn 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "a pid file whose process is gone is ignored" || no "dead pid: $out"
 rm -f "$T/s/busy/app.verify.other.pid"
-# a local run of this repository with recent activity
+# a local run of this repository with recent activity (a registry line of the warning alone, which the reader of the open runs cannot read: feature finish would
+# refuse, so each verify here is a deliberate checkpoint)
 RUN=$T/run1; mkdir -p "$RUN/clone/.git" "$RUN/out"; echo x > "$RUN/started"; echo y > "$RUN/clone/.git/index"
 jq -nc --arg r "$RUN" --arg p "$R" '{run:$r, slug:"x", repo:$p}' > "$T/s/local-runs.jsonl"
-out=$($F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
 grep -q "^qargi: warning: the local run $RUN of app had activity in the last 10 minutes" <<<"$out" && ok "a local run of the repository with a recent file: a warning" || no "recent run: $out"
 find "$RUN" -exec touch -d '3 hours ago' {} +
-out=$($F verify wn 2>&1)
-[ "$(warns "$out")" = 0 ] && ok "the same run, quiet for hours: no warning" || no "old run: $out"
-touch "$RUN/clone/.git/index"; out=$(QARGI_ACTIVE_MINUTES=0 $F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
+[ "$(warns "$out")" = 0 ] && grep -q "^full suite: pass" <<<"$out" && ok "the same run, quiet for hours: no warning" || no "old run: $out"
+touch "$RUN/clone/.git/index"; out=$(QARGI_ACTIVE_MINUTES=0 $F verify wn --checkpoint 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "QARGI_ACTIVE_MINUTES sets how recent counts" || no "minutes: $out"
 jq -nc --arg r "$RUN" --arg p "$R" --arg c "2026-01-01T00:00:00Z" '{run:$r, slug:"x", repo:$p, cleaned:$c}' > "$T/s/local-runs.jsonl"
-out=$($F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "a cleaned run is not counted" || no "cleaned run: $out"
 jq -nc --arg r "$RUN" --arg p "$T/elsewhere" '{run:$r, slug:"x", repo:$p}' > "$T/s/local-runs.jsonl"
-out=$($F verify wn 2>&1)
+out=$($F verify wn --checkpoint 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "nor is a run of another repository" || no "other repo run: $out"
+rm -f "$T/s/local-runs.jsonl"
 # a tests/run.sh process whose directory belongs to this repository (Linux: /proc)
 if [ -d /proc/$$ ]; then
   mkdir -p "$R/sleeper/tests" "$T/other/tests"; git init -q "$T/other"
@@ -228,6 +230,10 @@ wait_until 'started 1' "$QW" && ok "the first verify's suite is running" || no "
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qb > "$T/qb.out" 2>&1 & pb=$!
 on_line() { grep -q '^qargi: suite queue: position 1, holder is app feature verify qa (running ' "$T/qb.out"; }
 wait_until on_line "$QW" && ok "a second verify, started while the first's suite runs, waits and prints the holder and its place" || no "no queue line: $(cat "$T/qb.out")"
+# no run of this command has passed yet, and others of the project have: the length is a guess, and so is every time that builds on it (lib/history.py expected)
+{ grep -Eq '^expected length: ~[0-9]+ min \(approximate: the last passes of app under any command\)$' "$T/qa.out" && grep -Eq '\(running [^)]*\), starts about ~[0-2][0-9]:[0-5][0-9]$' "$T/qb.out" \
+    && qstatus | jq -e '(.holder.expected_seconds | type) == "number" and .holder.expected_approximate and (.holder.ends_at | type) == "string" and .waiting[0].starts_approximate and (.waiting[0].starts_at | type) == "string"' >/dev/null; } \
+  && ok "the holder says its expected length when it has the slot, the waiting run its expected start, and the status has both, marked approximate" || no "expected times: $(cat "$T/qa.out" "$T/qb.out") $(qstatus)"
 wait_until 'waited_for 4' "$QW" && ok "it has waited four seconds by the queue's clock" || no "no waiter: $(qstatus)"
 [ "$(cat "$T/s/busy/app.verify.qb.pid" 2>/dev/null)" = "$pb" ] && ok "its busy mark stands while it waits (a second verify of this name is seen, a compact is not safe)" || no "no busy mark of the waiting verify: $(ls "$T/s/busy" 2>&1)"
 doc=$(qstatus)
@@ -267,7 +273,8 @@ $F verify qd --queue-wait 2>/dev/null; r1=$?; $F verify qd --queue-wait soon >/d
 [ "$r1$r2$r3$r4" = 2222 ] && ok "--queue-wait needs a whole number and belongs to the two verify verbs (exit 2)" || no "usage errors: $r1 $r2 $r3 $r4"
 touch "$T/go"; reap "$pc"
 [ "$rc_" = 0 ] && ok "the holder went on to pass" || no "holder rc=$rc_: $(cat "$T/qc.out")"
-$F verify qd >/dev/null 2>&1
+out=$($F verify qd 2>&1)
+grep -Eq '^expected length: [0-9]+ min \(the median of the last three passes of this command\)$' <<<"$out" && ok "after three passes of the command its expected length is their median, not marked" || no "expected length after three passes: $out"
 [ "$(hq '[.[] | select(.name == "qd")] | map(.attempt) | join(",")')" = 1 ] && ok "the refused run counted no attempt: the one that ran is attempt 1" || no "attempts of qd: $(hq '[.[] | select(.name == "qd")]')"
 # a waiter that is killed leaves nothing in the way; a holder that is killed leaves no stale lock, but its suite is still running, so the slot stays taken until that suite ends
 rm -f "$T/starts" "$T/go"

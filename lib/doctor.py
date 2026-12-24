@@ -1197,10 +1197,11 @@ def trust_blobs(ctx, signers):
 
 
 def marshal_blobs():
-    """[(source, key blob)] of the marshal's allowed signers files of the state (STATE/marshal/*.signers): the public halves of marshal keys."""
+    """[(source, key blob)] of the marshal's signers files of the state (STATE/marshal/*.signers, and *.suite-signers: the keys accepted for whole-suite
+    runs on another host, which are the marshal keys of those hosts): the public halves of marshal keys."""
     import owner_sig as O
     out = []
-    for f in sorted(glob.glob(os.path.join(glob.escape(PA.state()), "marshal", "*.signers"))):
+    for f in sorted(f for end in O.MARSHAL_SIGNERS for f in glob.glob(os.path.join(glob.escape(PA.state()), "marshal", "*" + end))):
         out += [(f, b) for b in O._keys_in_text(O._small_file(f) or "")]
     return out
 

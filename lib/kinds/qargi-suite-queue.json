@@ -6,7 +6,7 @@
   "since": "0.3.10",
   "stream": "stdout",
   "verbs": ["suite status --json"],
-  "about": "The queue of the whole-suite runs of this user, as `qargi suite status` shows it: the slot (`state`), the run that holds it (`holder`) and the runs that wait for it, in the order they will be served. A whole-suite run (feature verify, release verify, `suite run`) holds the slot only while its suite runs, so two never overlap on one host. `state` is `free` (nobody holds the slot), `held` (a lock is held; `holder` names the run when its record is there and its process is alive, else it is null) or `unknown` (the lock cannot be read from /proc/locks and no live record names a holder); the state is read from the kernel's lock table, never from the records alone, so a holder that was killed is not shown. `waiting` lists only the runs whose process is alive. A field read from a file in the queue directory is cut to plain characters. The verb exits 0 with a document and prints nothing else on standard output; a queue that cannot be read is exit 1 with one line on standard error and no document, a document that fails the check of this registry file is exit 70 with one line on standard error and no document, and a wrong call is exit 2. Nothing else is written: the queue directory is only read (a waiter file of a process that is gone is not removed), no lock is kept (the lock file is probed for a moment where /proc/locks cannot say whether it is held), no token is made and no process is signalled.",
+  "about": "The queue of the whole-suite runs of this user, as `qargi suite status` shows it: the slot (`state`), the run that holds it (`holder`) and the runs that wait for it, in the order they will be served. A whole-suite run (feature verify, release verify, `suite run`) holds the slot only while its suite runs, so two never overlap on one host. `state` is `free` (nobody holds the slot), `held` (a lock is held; `holder` names the run when its record is there and its process is alive, else it is null) or `unknown` (the lock cannot be read from /proc/locks and no live record names a holder); the state is read from the kernel's lock table, never from the records alone, so a holder that was killed is not shown. `waiting` lists only the runs whose process is alive. A field read from a file in the queue directory is cut to plain characters. The expected lengths, ends and starts are advice for a reader: nothing decides from them. The verb exits 0 with a document and prints nothing else on standard output; a queue that cannot be read is exit 1 with one line on standard error and no document, a document that fails the check of this registry file is exit 70 with one line on standard error and no document, and a wrong call is exit 2. Nothing else is written: the queue directory is only read (a waiter file of a process that is gone is not removed), no lock is kept (the lock file is probed for a moment where /proc/locks cannot say whether it is held), no token is made and no process is signalled.",
   "writes": {
     "suite status --json": [
       {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
@@ -26,19 +26,23 @@
     "$defs": {
       "holder": {
         "type": ["object", "null"],
-        "required": ["pid", "project", "verb", "name", "head", "age_seconds"],
+        "required": ["pid", "project", "verb", "name", "head", "age_seconds", "expected_seconds", "expected_approximate", "ends_at", "overdue_seconds"],
         "properties": {
           "pid": {"type": "integer", "description": "The process that holds the lock: the shell of the verb that runs the suite."},
           "project": {"type": ["string", "null"], "description": "The stored project of the run; null for a `suite run` outside any project."},
           "verb": {"type": "string", "x-text": true, "description": "`feature verify`, `release verify` or `suite run`."},
-          "name": {"type": "string", "x-text": true, "description": "The feature, the version, or the command (its first word) of a `suite run`."},
-          "head": {"type": ["string", "null"], "description": "The commit the suite runs on; null for a `suite run`."},
-          "age_seconds": {"type": "integer", "description": "Whole seconds since the run took the slot."}
+          "name": {"type": "string", "x-text": true, "description": "The feature, the version, or the command (its first word) of a `suite run`, followed by `at REV` for a check (--at REV)."},
+          "head": {"type": ["string", "null"], "description": "The commit the suite runs on; null for a `suite run` without --at."},
+          "age_seconds": {"type": "integer", "description": "Whole seconds since the run took the slot."},
+          "expected_seconds": {"type": ["integer", "null"], "description": "The expected length of the run in whole seconds, from the history of its project or from `suite run --expect`; null when it is not known (no pass in the history, a `suite run` without `--expect`, or a record that an older version wrote)."},
+          "expected_approximate": {"type": "boolean", "description": "Whether `expected_seconds` is a guess from passes of the project under any command; false when it is null."},
+          "ends_at": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "The expected end, UTC: when the run took the slot plus `expected_seconds`, approximate when `expected_approximate` is true; null when it is not known. It may be past."},
+          "overdue_seconds": {"type": ["integer", "null"], "description": "Whole seconds since `ends_at`, 0 before it; null when `ends_at` is null."}
         }
       },
       "waiter": {
         "type": "object",
-        "required": ["position", "pid", "project", "verb", "name", "head", "waiting_seconds"],
+        "required": ["position", "pid", "project", "verb", "name", "head", "waiting_seconds", "expected_seconds", "expected_approximate", "starts_at", "starts_approximate"],
         "properties": {
           "position": {"type": "integer", "description": "1 for the run that is served next."},
           "pid": {"type": "integer", "description": "The process that waits: the shell of the verb."},
@@ -46,10 +50,14 @@
           "verb": {"type": "string", "x-text": true},
           "name": {"type": "string", "x-text": true},
           "head": {"type": ["string", "null"]},
-          "waiting_seconds": {"type": "integer", "description": "Whole seconds since it began to wait."}
+          "waiting_seconds": {"type": "integer", "description": "Whole seconds since it began to wait."},
+          "expected_seconds": {"type": ["integer", "null"], "description": "The expected length of the run in whole seconds, from the history of its project or from `suite run --expect`; null when it is not known (no pass in the history, a `suite run` without `--expect`, or a record that an older version wrote)."},
+          "expected_approximate": {"type": "boolean", "description": "Whether `expected_seconds` is a guess from passes of the project under any command; false when it is null."},
+          "starts_at": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "The expected start, UTC: the expected end of the holder (now, when that is past or the slot is free) plus the expected lengths of the waiters before this one; null when one of them is not known."},
+          "starts_approximate": {"type": "boolean", "description": "Whether `starts_at` builds on an approximate length or on a holder that is past its expected end; false when it is null."}
         }
       }
     }
   },
-  "history": [{"schema": 1, "since": "0.3.10", "change": "first draft"}]
+  "history": [{"schema": 1, "since": "0.3.10", "change": "first draft; since 0.3.24, still a draft, a holder has expected_seconds, expected_approximate, ends_at and overdue_seconds, a waiter expected_seconds, expected_approximate, starts_at and starts_approximate"}]
 }

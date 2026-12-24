@@ -108,10 +108,25 @@ refusal changes nothing.
      and then only the unnamed directories older than N days (default 2).
    - Every `qargi local clean RUN` (also by `--applied` and `--stale`) also removes the saved scrub record of the run that
      `qargi review check` keeps in the state, so a run that was checked and never applied leaves none behind.
-3. When the feature is complete: `qargi feature sync NAME` (merges develop in), `qargi feature verify
-   NAME` (the one whole-suite run per feature), then `qargi feature finish NAME`, the only merge into
-   develop. `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
-   current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
+3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
+   sign-off of exactly that head (a review run; its verdict is advice), `qargi feature verify NAME` (the one whole-suite run per
+   feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
+   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
+   this order: `feature finish` asks for the passing run and not for a sign-off.
+   Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
+   `feature finish` that need no run: no open run of the feature, develop inside the head (read with replace objects off), no graft
+   file, no replace ref of the head, no history of a detached branch, no draft, no duplicate changelog numbers, and origin's develop
+   inside develop (asked with `ls-remote`; an origin that cannot be asked is a note); while a finish that was cut off waits to be
+   completed, only the graft file and the replace ref, as its completion makes. A check that fails refuses the run
+   (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
+   taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
+   its pass is an ordinary pass, and `feature finish` makes all of its checks again.
+   `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
+   (`review: accept at COMMIT by SLUG, N commit(s) behind`, or that there is none). It is a note: a review entry is evidence, not
+   a sign-off.
+   `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
+   current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
+   whether develop is still inside that head (when it is not, a sync and a new run are due). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run
    the suite again on the same head: qargi does not refuse it and asks for no new commit. A changed head needs its affected checks
    and a review of the new head. `feature finish` needs a passing run at the current head, and so does a release that needs a run of
@@ -119,14 +134,25 @@ refusal changes nothing.
    starts `verify` (and `release verify`) waits its turn in a first-in, first-out queue, prints one line naming the holder and its place when
    they change, and records the wait as `queue_wait_s` in the history (it is not in the seconds of the suite); `--queue-wait SECONDS` bounds
    the wait and refuses at the bound with `suite-queue-busy` (see the [queue reference](../reference/suite-queue.md); `qargi suite run -- COMMAND` puts a suite run by hand in the same queue).
+   The run can be made on another host that has the project and the same qargi: `qargi feature verify NAME --on DEST` asks it over `ssh`, sends
+   the exact head as a git bundle and pushes nothing. The pass comes back signed by a key the owner accepted, counts for exactly that commit and
+   tree, and only when it left out nothing that this host runs. It counts for `feature finish` and never for a release: finish gives no proof line
+   and develop keeps no record, so `qargi release verify VERSION` runs here before `release start`
+   ([setup, rules and refusals](../reference/suite-serve.md)).
    The command `verify` runs is the project's `test_command` (for a release, `release.test_command` when set). A project may instead declare
    **gates**, the answer `gates`: an ordered list of `{"name": "...", "command": "...", "tier": "feature" | "release"}` (the command is a
    command line or a list of words, as `test_command`; names are unique and non-empty; `qargi project set` and `project validate` check
    the list). `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
-   feature gates, then the release gates. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
+   feature gates, then the release gates. Declare the gates of a tier cheapest first (a linter before the long tests): a run stops at
+   the first failed gate, so a cheap failure then costs seconds and not the whole run. The order is part of what a run record is
+   compared by, so a new order makes the earlier runs stale. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
    it; otherwise `verify` notes that it is not run). The verdict line is the same, `full suite: pass|fail at SHA`, so `feature finish`
    and the release steps work as before; the run record lists each gate with its result (`pass`, `fail`, or `not run` after a failure) and
-   `feature status` and `release status` show a `gates:` line. A failed run names the failing gate. Absent, nothing changes.
+   `feature status` and `release status` show a `gates:` line. A failed run names the failing gate, and when a gate of the same tier that
+   ran before it took at least 2 s more and at least twice as long (whole seconds: the margin keeps a gate of milliseconds that reads
+   1 s from giving advice), one more line says so: `advice: gate unit (3s) failed after gate e2e (612s) of tier feature, which took
+   longer: declare the gates cheapest first, since a run stops at the first failed gate`. The advice changes nothing: the verdict, the
+   record and what `feature finish` accepts are those of any failed run. Absent, nothing changes.
    `verify` runs the gates in order; the CI workflow of the scaffold makes each gate its own job and the jobs run in parallel. A feature-tier
    gate's job runs on every pull request; a release-tier gate's job runs only on a pull request from a `release/` or `hotfix/` branch (and
    when the workflow is started by hand), as only `release verify` runs that gate.
@@ -143,6 +169,11 @@ refusal changes nothing.
    controller on, and an environment built from an allowlist. This is stricter than CI and than your shell, a part that cannot be
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
+   A suite may name the cases it did not run, in the file that `SUITE_SKIPS` names; the record of the run then holds them as `skips`. See
+   [Skip report](../reference/skip-report.md). `feature status` and the plan of `feature finish` print how many they are, and the earlier runs of
+   the head from the [history](../reference/history.md) (a fail before the pass, say); neither refuses anything.
+   A verify whose record cannot be written (a full disk, say) exits 1 and says so. After a pass the record of an earlier run stays; after a
+   fail that record is removed, or emptied where it cannot be removed, so an older pass of the same commit no longer counts.
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
    the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, which the `verify.environment` launcher sets in every environment it builds,
    after the declaration, and lists in its readback; a `verify.environment` that sets it to another value or passes it is overridden, and the
@@ -178,15 +209,17 @@ refusal changes nothing.
    the same head is never carried. A feature head with a replace ref is refused (`finish-head-replaced`, exit 1), and whether the feature
    holds develop is read with replace objects off. `feature finish` refuses a merge whose tree (read with replace objects off) is not
    the tree the whole-suite run tested: the tree of the feature head and the tree the record holds must agree (`finish-tree-unverified`,
-   exit 1, before any ref moves). A record with no tree was written before records held one, and is held to its head alone; a new
-   `feature verify` never writes one, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
+   exit 1, before any ref moves). A record with no tree was written before records held one; it shows no tree the suite ran on, so it
+   is refused too (`finish-suite-unproven`): run `qargi feature verify NAME` again. A new `feature verify` never writes such a
+   record, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
    by the same command, which runs these gates again, whatever steps the finish had done, before any step that is left (develop moving,
    its record, the deletion of the branch here and on origin). Origin's develop is asked with `git ls-remote` and never fetched, so no ref
    changes before the token and the gates. `--expect-tree TREE` on `feature merge` and `feature finish` (the full id, 40 or 64 hex
    digits, `git rev-parse COMMIT^{tree}`) holds the merge to the tree you name: another tree is refused (`merge-tree-unexpected`, exit 1) and
    nothing moves. The plan shows the tree and the token covers it, so another TREE is another token.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
-   suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
+   suite: the pass of the finished feature counts, unless the project declares a release-tier gate or, with no gates, a
+   `release.test_command` that is not its `test_command`; `qargi release verify VERSION` then runs on develop first) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
    audit log line. `qargi release push VERSION` opens the pull
    request into master so CI runs on the commit to be released. For a GitHub.com project, the repository comes from
@@ -586,6 +619,42 @@ names the tag (`merging tag VERSION (the master merge commit abc1234) conflicts`
 worktree and a run with `--resolved` uses it only when it is a merge of exactly the current master and the release branch head
 (any other file is removed and the merge made anew). A finish that fails otherwise (the second merge fails without a conflict, or its
 changelog check refuses) removes the file it wrote; one an earlier run wrote stays.
+
+## A join of two features
+
+Two features that are both reviewed and waiting may share one whole-suite run, one finish and one approval, never more than two.
+Start a join feature and merge each into it, then sync, verify and finish the join:
+
+```
+qargi feature start pair --purpose "login and audit, one run"
+qargi feature merge pair feature/login
+qargi feature merge pair feature/audit
+qargi feature sync pair && qargi feature verify pair && qargi feature finish pair
+```
+
+- The members are read from the history of the join: each merge on its first-parent line since develop whose subject is the one
+  `feature merge` writes (`Merge branch 'feature/login' into feature/pair`), its second parent the member's head as merged. No record
+  is kept beside the repository, so a join reads the same on every machine. A feature that merged only task branches has no member,
+  and every verb behaves for it as before.
+- `feature merge` asks the marshal for the member as for the join: the caller must lead both. A third feature, or a join whose own
+  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A member that is a join itself, and
+  the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
+  are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
+  branches is not a join, and its merges are not checked so.
+- `feature status` lists each member with its head (inside the join, moved since it was merged, or without a branch), and
+  `feature list` ends the join's line with `[join of feature/audit, feature/login]` and reports no overlap of a join with its member.
+- `feature finish` asks the marshal for each member, refuses more than two features (`join-too-many`), a member that is a join
+  itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
+  (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
+  (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,
+  before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so the one
+  approval covers exactly those heads.
+- Once develop holds the merge, a member lands only when its current head is the one the plan named and develop holds it: its
+  branch is deleted as finish deletes its own (here, and on origin under `branches.delete_merged` `local+remote` when the plan named
+  its tip there) and its lease is released. A member that moved meanwhile, for example before a finish that was cut off is
+  completed, to a head develop holds or not, is kept with its lease and named on standard error.
+- Never hold a ready feature back for a join, and never finish a member on the join's run. A failed run of a join is followed as any
+  failed run: a fix is a new commit on the join (or a member merged again) with its affected checks and a review, then verify.
 
 ## A dry run before asking the owner
 

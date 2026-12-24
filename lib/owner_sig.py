@@ -804,6 +804,7 @@ def read_signers(*, automated, root="/", home=None, root_uid=0):
 
 # ---- the automated signers' keys ----------------------------------------------------------------------------------
 
+MARSHAL_SIGNERS = (".signers", ".suite-signers")   # the ends of the file names in STATE/marshal that list the keys of automated signers (lib/marshal.sh signers, --suite)
 _ANY_KEY_TYPE = re.compile(r"(ssh-|sk-|ecdsa-|webauthn-)[A-Za-z0-9@.-]+\Z")
 
 
@@ -839,7 +840,8 @@ def _small_file(path):
 
 def automated_keys(conf=None, state=None, repo=None, extra=()):
     """[(source, key)] of the automated signers qargi knows on this host: the public keys under CONF/credentials (the marshal's key, a
-    grantee's key), every marshal allowed signers file STATE/marshal/*.signers, the gate's REPO/.check-record/allowed_signers when REPO is
+    grantee's key), every signers file of the marshal (MARSHAL_SIGNERS below STATE/marshal: the marshal keys whose records, and whose
+    whole-suite runs on another host, are accepted here), the gate's REPO/.check-record/allowed_signers when REPO is
     given, and EXTRA (source, key) pairs (a render pin's fingerprint, a grant's grantee key). CONF and STATE default to lib/paths.py's."""
     if conf is None or state is None:
         import paths
@@ -847,7 +849,7 @@ def automated_keys(conf=None, state=None, repo=None, extra=()):
         state = paths.state() if state is None else state
     files = []
     for d, pred in ((os.path.join(conf, "credentials"), lambda n: n.endswith(".pub")),
-                    (os.path.join(state, "marshal"), lambda n: n.endswith(".signers"))):
+                    (os.path.join(state, "marshal"), lambda n: n.endswith(MARSHAL_SIGNERS))):
         try:
             files += [os.path.join(d, n) for n in sorted(os.listdir(d)) if pred(n)]
         except OSError:

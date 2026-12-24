@@ -1683,6 +1683,18 @@ workflows_gone() {
   was=$(workflow_files "$(sha_of master)") && now=$(workflow_files "$h") || return 1
   [ -z "$was" ] || grep -vxF -e "$now" <<<"$was" || true
 }
+# remote_pass_note BRANCH SHA -> empty, unless the record that `verified` counts for BRANCH is a pass at SHA made on another host (it has the member `remote`:
+# qargi feature verify --on, or one placed by hand): then the clause a release verb refuses with. Such a run serves feature finish alone (remote_record_ok), never a release
+remote_pass_note() {
+  local f p
+  [ "$(verified "$1")" = "$2 pass" ] || return 0
+  f=$(rec "$1"); [ "$(jq -r 'has("remote")' "$f" 2>/dev/null)" = true ] || return 0
+  p=$(jq -r '.remote.principal | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}$"))' "$f" 2>/dev/null) || p=''
+  echo "the passing run of the whole suite at ${2:0:12} was made on another host (${p:-unnamed}, by qargi feature verify --on), and such a run serves feature finish only, never a release: run the whole suite on this host (qargi release verify $VER${HOTFIX:+ --hotfix})"
+}
+# local_pass BRANCH -> what `verified` says of BRANCH, only when it is the record of a run of this host: where a release verb needs the pass of this host, a record of a run
+# on another host gives nothing (remote_pass_note says so)
+local_pass() { local v; v=$(verified "$1"); [ -n "$(remote_pass_note "$1" "${v%% *}")" ] || printf '%s\n' "$v"; }
 # checks_coverable -> 0 when words and a local pass can stand in for the checks. Either there was nothing to read: no gh, not signed in, a failed lookup or decoder, no
 # adapter for the forge, no CI definition. Or every reported check passed and the head has no workflow, so nothing can prove them (outside). Every other state (an
 # unknown one too) was read and is no pass, or is a missing pull request, which a push opens
@@ -1690,10 +1702,10 @@ checks_coverable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci|
 # checks_decide PHASE (plan, apply, resume or final; pr_checks has just read the checks) -> the one decision whether finish goes on with the checks as they are. It
 # returns when they passed, or when words can cover their state (checks_coverable) and all of this holds: --ignore-checks has the owner's words, the words were given for this very state (CHECKS_FOR,
 # set at the plan and kept in the record of a prepared finish) and the plan in force showed it (CHECKS_SEEN), and the whole suite has a recorded pass at the released head
-# (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
+# (local_pass: of this host), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
 # files of master goes on under the same rule, since a project may give its CI up, but a line of its own names each file, and so does the reason of a state that words cover.
 checks_decide() {
-  local phase=$1 now what kept again gone line way fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  local phase=$1 now what kept again gone line way rn fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
   gone=$(workflows_gone) || fail "cannot compare the workflow files of master and of the released head ${h:0:12}: nothing was pushed"
   if [ -n "$gone" ]; then
     while IFS= read -r line; do echo "warning: master has the workflow $line, and the released head ${h:0:12} does not"; done <<<"$gone"
@@ -1746,8 +1758,10 @@ checks_decide() {
   fi
   if [ "$now" != "$CHECKS_FOR" ] || [ "$now" != "$CHECKS_SEEN" ]; then
     REFUSE_MORE="$what. The words of --ignore-checks were given while the checks were in another state ($([ "$now" != "$CHECKS_FOR" ] && echo "${CHECKS_FOR:-not recorded}" || echo "$CHECKS_SEEN")) and do not cover this one ($now). $([ "$phase" = resume ] && echo "$way" || echo "Look at the checks, then $again")"
-  elif [ "$(verified "$BR")" != "$h pass" ]; then
-    REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite at exactly the head that is released, ${h:0:12}, and none is recorded: run $suite, then $again"
+  elif [ "$(local_pass "$BR")" != "$h pass" ]; then
+    rn=$(remote_pass_note "$BR" "$h")
+    if [ -n "$rn" ]; then REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite on this host at exactly the head that is released, and $rn, then $again"
+    else REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite at exactly the head that is released, ${h:0:12}, and none is recorded: run $suite, then $again"; fi
   elif [ -n "$nm" ] && [ "$(g rev-parse -q --verify "$nm^{tree}")" != "$(g rev-parse -q --verify "$h^{tree}" || echo none)" ]; then
     REFUSE_MORE="$what. The passing run of the whole suite was of ${h:0:12}, and the merge into master has another tree (master holds changes that $BR lacks), so what would be released was not tested. Merge master into $BR ($fix), push, run $suite, then $again"
   else
@@ -2693,7 +2707,8 @@ ts_checks() {
     echo "pull request scope: $PR_SCOPE"
     checks_decide resume
   else
-    [ "$(verified "$BR")" = "$h pass" ] || fail "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}); nothing was moved"
+    local rn; rn=$(remote_pass_note "$BR" "$h"); rn=${rn:+, and $rn}
+    [ "$(local_pass "$BR")" = "$h pass" ] || fail "the repository has no origin, so no CI${rn:-: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})}; nothing was moved"
   fi
 }
 # ts_resume -> finish of a release whose record is in state signed, push-attempted or completed (see above)
@@ -3193,8 +3208,8 @@ case $verb in
     branch_exists "$BASE" || die "no $BASE branch to start from"
     g rev-parse -q --verify "refs/tags/$VER" >/dev/null && die "the tag $VER exists already"
     if [ "$KIND" = release ]; then
-      v=$(verified "$BASE")
-      [ "$v" = "$(sha_of develop) pass" ] || die "the whole suite has no passing run at the head of develop (qargi release verify $VER); run it at the checkpoint, then start"
+      v=$(local_pass "$BASE"); rn=$(remote_pass_note "$BASE" "$(sha_of develop)")
+      [ "$v" = "$(sha_of develop) pass" ] || die "${rn:-the whole suite has no passing run at the head of develop (qargi release verify $VER); run it at the checkpoint}, then start"
     fi
     date_given=$DATE; [ -n "$DATE" ] || DATE=$(date +%F)
     printf '%s' "$DATE" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || usage_die "--date YYYY-MM-DD"
@@ -3318,9 +3333,10 @@ case $verb in
     ci_scan "$WT"
     [ -z "$STRICT" ] || [ "$CI_UNMATCHED" = 0 ] || die "--strict: $CI_UNMATCHED CI job(s) match no declared gate name ($([ -n "${GATES:-}" ] && echo 'named above' || echo 'no gate is declared')); nothing was run. Declare a gate of the job's name or id, or run it without --strict"
     other_runs_warning
-    squeue_acquire "release verify" "$VER" "$h" "$QUEUE_WAIT"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
+    squeue_acquire "release verify" "$VER" "$h" "$QUEUE_WAIT" --command="$TESTCMD" --env-id="${SUITE_ENV_ID:-}"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
     suite_env_claim_now   # the waiver is used here, once nothing can refuse the run any more (a --strict or a --queue-wait refusal above spends nothing)
     echo "running the whole suite on $on at $(g rev-parse --short "$on"): $TESTCMD"
+    squeue_expect_line
     [ -z "$SUITE_ENV" ] || echo "verify.environment: on (id $SUITE_ENV_ID): the suite starts through the launcher$([ -z "$ENV_WAIVE" ] || echo ", waiving $ENV_WAIVE")"
     gates_note
     t0=$SECONDS   # after the wait: the seconds of the record are the suite's
@@ -3570,7 +3586,8 @@ case $verb in
       [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$planned_scope" ] || pr_scope_refuse apply "the pull request identity changed after the plan: nothing was merged or pushed"
       checks_decide apply
     else
-      [ "$(verified "$BR")" = "$h pass" ] || die "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})"
+      rn=$(remote_pass_note "$BR" "$h"); rn=${rn:+, and $rn}
+      [ "$(local_pass "$BR")" = "$h pass" ] || die "the repository has no origin, so no CI${rn:-: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})}"
       echo "note: no origin remote, so no CI ran on $BR; the local whole-suite run stands in" >&2
     fi
     need_free master "$second"; need_free_wt "$BR"   # a clean worktree that qargi made for the fix may hold BR: it is removed below

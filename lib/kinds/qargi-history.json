@@ -70,10 +70,12 @@
           "entry_kind": {
             "enum": [
               "suite",
-              "review"
+              "review",
+              "check",
+              "hand"
             ],
             "x-open": true,
-            "description": "What the entry records: `suite` a whole-suite run of feature verify or release verify, `review` the report of a report-only run that qargi review check read. A reader treats a word it does not know as `unknown` and ignores the entry."
+            "description": "What the entry records: `suite` a whole-suite run of feature verify or release verify, `review` the report of a report-only run that qargi review check read, `check` a run of `qargi suite run --at REV` on the tree of a commit, `hand` a run of a plain `qargi suite run`. Entries of kind check and hand are evidence; no verb accepts them as a verdict. A reader treats a word it does not know as `unknown` and ignores the entry."
           },
           "id": {
             "type": "string",
@@ -88,7 +90,7 @@
           "time": {
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
-            "description": "When the entry was made, UTC. For a suite entry it is `ended`."
+            "description": "When the entry was made, UTC. For a suite, check or hand entry it is `ended`."
           },
           "verb": {
             "enum": [
@@ -100,8 +102,8 @@
           "name": {
             "type": "string",
             "x-text": true,
-            "x-when": "entry_kind is suite",
-            "description": "The feature name (feature verify) or the version (release verify)."
+            "x-when": "entry_kind is suite, check or hand",
+            "description": "The feature name (feature verify) or the version (release verify); for a check the REV as it was given, for a hand run what the suite queue showed (the command and its first argument)."
           },
           "branch": {
             "type": "string",
@@ -109,30 +111,36 @@
             "x-when": "entry_kind is suite",
             "description": "The branch whose head was run (the release branch, or the base branch when the release has none)."
           },
+          "host": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}$",
+            "x-when": "entry_kind is suite",
+            "description": "The principal of the host the run was made on, only when that is another host than the one that keeps this history; an entry without it is a run of this host."
+          },
           "head": {
             "type": "string",
             "pattern": "^[0-9a-f]{40,64}$",
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite or check",
             "description": "The commit that was run."
           },
           "tree": {
             "type": "string",
             "pattern": "^[0-9a-f]{40,64}$",
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite or check",
             "description": "The tree of that commit: two heads with one tree are one content."
           },
           "command": {
             "type": "string",
             "x-text": true,
-            "x-when": "entry_kind is suite",
-            "description": "The command identity the run is keyed by: the project's test command, or the identity of the declared gates (what `verified` compares)."
+            "x-when": "entry_kind is suite, check or hand",
+            "description": "The command identity the run is keyed by: the project's test command, or the identity of the declared gates (what `verified` compares). For a check or a hand run, the command that followed --, each word quoted as the shell reads it."
           },
           "environment_id": {
             "type": [
               "string",
               "null"
             ],
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite or check",
             "description": "The id of verify.environment, null when the setting is off (the second half of what `verified` compares)."
           },
           "gates": {
@@ -151,27 +159,35 @@
               "interrupted"
             ],
             "x-open": true,
-            "x-when": "entry_kind is suite",
-            "description": "`interrupted`: the verb ended before it had a verdict (a signal, or a stop after the run such as a launcher that left no report)."
+            "x-when": "entry_kind is suite, check or hand",
+            "description": "`interrupted`: the verb ended before it had a verdict (a signal, or a stop after the run such as a launcher that left no report). For a check or a hand run, pass is an exit status of 0 and fail any other: no verdict either way."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "x-when": "entry_kind is check or hand",
+            "description": "The exit status of the command; null when the run was interrupted."
           },
           "started": {
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
-            "x-when": "entry_kind is suite"
+            "x-when": "entry_kind is suite, check or hand"
           },
           "ended": {
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
-            "x-when": "entry_kind is suite"
+            "x-when": "entry_kind is suite, check or hand"
           },
           "seconds": {
             "type": "integer",
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite, check or hand",
             "description": "Whole seconds of the run, as the per-branch record of the run has them."
           },
           "queue_wait_s": {
             "type": "integer",
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite, check or hand",
             "description": "Whole seconds, rounded up, that the run waited in the queue of the whole-suite runs (`qargi suite status`) before its suite started; 0 when it did not wait. Not counted in `seconds`, and an entry written before the queue has no such field."
           },
           "failing_tests": {
@@ -180,13 +196,13 @@
               "type": "string",
               "x-text": true
             },
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite or check",
             "x-bound": true,
             "description": "At most 200 names, each cut at 300 characters. The failing-test lines the summary of a failed verify prints (FAIL, FAIL: and --- FAIL: lines of the log), in the order they appear, without repeats."
           },
           "failing_total": {
             "type": "integer",
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite or check",
             "description": "How many such lines the log held, which is more than the length of failing_tests when the list was cut."
           },
           "load_start": {
@@ -195,7 +211,7 @@
               "null"
             ],
             "pattern": "^[0-9]+\\.[0-9]+$",
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite, check or hand",
             "description": "The first field of /proc/loadavg when the run started, as the text it has (a document holds integers only); null when it cannot be read."
           },
           "load_end": {
@@ -204,8 +220,8 @@
               "null"
             ],
             "pattern": "^[0-9]+\\.[0-9]+$",
-            "x-when": "entry_kind is suite",
-            "description": "The same when the run ended."
+            "x-when": "entry_kind is suite, check or hand",
+            "description": "The same when the run ended; null for a run of another host."
           },
           "attempt": {
             "type": "integer",
@@ -218,7 +234,7 @@
               "null"
             ],
             "x-text": true,
-            "x-when": "entry_kind is suite",
+            "x-when": "entry_kind is suite or check",
             "description": "The path of the kept log, suite-logs/runs/ID.log; null when it could not be kept. The newest 20 logs of a project stay, and the log of the latest pass of each branch; a path may name a log that was removed since."
           },
           "run": {

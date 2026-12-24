@@ -283,7 +283,7 @@ class SyntheticCases(Case):
                          (PIN, False, "not-stated", "no", False))
         self.assertEqual(v["catalog_entry"], a["catalog"]["entry"])
         self.assertEqual(v["client"], a["client"])
-        self.assertEqual(PIN, "0.178.0")
+        self.assertEqual(PIN, "0.179.0")
 
     def test_02_wrong_source_output_is_not_a_read(self):
         """The delivered path named in a comment, the text printed from another file: the output is right, the source is not."""
@@ -1135,7 +1135,7 @@ class TheRule(Case):
         d = self.definition()
         self.assertEqual(E.evidence_rule(d), d["dispatch"]["output"]["commands"])
         self.assertEqual(sorted(E.evidence_rule(d)), ["command", "exit", "messages", "note", "output", "select", "status", "wrapper"])
-        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.178.0"})
+        self.assertEqual(E.evidence_of(d), {"rule": d["dispatch"]["output"]["commands"], "pin": "0.179.0"})
 
     def test_a_malformed_rule_is_refused_naming_the_key(self):
         for key, value, named in (("select", {}, "select"), ("select", {"type": "item.completed"}, "select"),
