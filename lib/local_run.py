@@ -2116,7 +2116,8 @@ def read_usage(path, rule):
     cannot be read as a file of the run (it is opened without following a link or waiting for a writer, as a regular file only). A line counts when
     it is a JSON object whose select pointers all have their values, none of whose skip pointers has its value, and whose tokens pointer is an
     object; each field that is a whole number of at least 0 is added. A field that no counted line reports is left out of tokens and named in
-    unreported: absent is not zero. model: the last text at the model pointer, when the rule has one."""
+    unreported: absent is not zero. model: the last text at the model pointer, when the rule has one. The member writes the transcript, so a line
+    is read only up to the bound of the scan (USAGE_SCAN_MAX), and a line that does not parse, nested too deep included, is passed over."""
     fields = list(rule["fields"])
     sums, events, model, read, note = {}, 0, None, 0, None
     try:
@@ -2127,14 +2128,17 @@ def read_usage(path, rule):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
         with os.fdopen(fd, "rb", closefd=False) as f:
-            for raw in f:
+            while True:
+                raw = f.readline(USAGE_SCAN_MAX - read + 1)      # no line, however long and with or without a newline, reads past the bound
+                if not raw:
+                    break
                 read += len(raw)
                 if read > USAGE_SCAN_MAX:
                     note = "only the first %d bytes of the transcript were read" % USAGE_SCAN_MAX
                     break
                 try:
                     rec = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):              # not JSON, or nested deeper than the parser goes: not a usage line
                     continue
                 if not isinstance(rec, dict):
                     continue

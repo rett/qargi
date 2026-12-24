@@ -2757,6 +2757,50 @@ class Attempts(_ReportCase):
                 self.dispatched(n=n)
                 self.assertEqual(self.ended(facts=dict(seconds=1, usage=u, forged=False))["usage"], A.usage_fact(u, False))
 
+    def test_a_hostile_transcript_is_read_within_its_bound_and_never_raises(self):
+        """A line nested deeper than the JSON parser goes, and a line without a newline that is longer than the scan's byte bound: read_usage
+        passes over the first and stops at the bound in the second, reading no line past it, and returns its form (no RecursionError)."""
+        rule = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["tokens_in"], "model": "/model"}
+        good = b'{"type":"turn.completed","usage":{"tokens_in":3},"model":"model-a"}\n'
+        path = self.root / "transcript"
+        for deep in (b"[" * 200000, b'{"a":' * 200000, b"[" * 200000 + b"]" * 200000):
+            with self.subTest(deep=deep[:8]):
+                path.write_bytes(deep + b"\n" + good + deep + b"\n" + good)
+                read = R.read_usage(str(path), rule)
+                self.assertEqual(read, {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a"})
+                self.assertEqual(A.usage_fact(read, False), {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a", "cut": False})
+        real, longest = os.fdopen, []
+        class Spy:
+            """The runner's file object, with the length of each line it hands read_usage."""
+            def __init__(self, f):
+                self.f = f
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                self.f.close()
+            def readline(self, *size):
+                raw = self.f.readline(*size)
+                longest.append(len(raw))
+                return raw
+            def __iter__(self):
+                for raw in self.f:
+                    longest.append(len(raw))
+                    yield raw
+        bound = 4096
+        path.write_bytes(good + b"x" * (64 * bound))                       # a last line of 64 bounds without a newline
+        with mock.patch.object(R, "USAGE_SCAN_MAX", bound), mock.patch.object(R.os, "fdopen", side_effect=lambda *a, **k: Spy(real(*a, **k))):
+            read = R.read_usage(str(path), rule)
+        self.assertEqual(read, {"events": 1, "tokens": {"tokens_in": 3}, "model": "model-a",
+                                "note": "only the first %d bytes of the transcript were read" % bound})
+        self.assertLessEqual(max(longest), bound + 1 - len(good))
+        self.assertEqual(A.usage_fact(read, False), {"events": 1, "tokens": {"tokens_in": 3}, "model": "model-a", "cut": True})
+        # at the bound exactly, the scan is whole and says nothing
+        path.write_bytes(good * 2)
+        with mock.patch.object(R, "USAGE_SCAN_MAX", 2 * len(good)):
+            self.assertEqual(R.read_usage(str(path), rule), {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a"})
+        with mock.patch.object(R, "USAGE_SCAN_MAX", 2 * len(good) - 1):
+            self.assertEqual(R.read_usage(str(path), rule)["events"], 1)
+
     def test_usage_needs_the_rule_and_a_recorded_member(self):
         with self.locked():
             self.prepare()

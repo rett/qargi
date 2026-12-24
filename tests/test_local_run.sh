@@ -1043,7 +1043,9 @@ if [ -L "\$a" ]; then echo AUTHLINK=yes; echo "AUTHTARGET=\$(readlink -f "\$a")"
 [ ! -f "\$a" ] || echo "AUTHSUM=\$(sha256sum < "\$a" | cut -c1-64)"
 cat > /dev/null
 # the events of codex exec --json: two turns report their usage (the second without one count and with a count that is not a number);
-# a line that is not JSON and another event's usage are not counted; in the mode unreported, one turn reports two of the five counts
+# a line that is not JSON and another event's usage are not counted; in the mode unreported, one turn reports two of the five counts; in the mode
+# nested, a line of the stream is nested deeper than the JSON parser goes
+[ "\$(cat "$T/codex-mode" 2>/dev/null)" != nested ] || { head -c 200000 /dev/zero | tr '\0' '['; echo; }
 echo '{"type":"thread.started","thread_id":"t-1"}'
 if [ "\$(cat "$T/codex-mode" 2>/dev/null)" = unreported ]; then
   echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'
@@ -1106,6 +1108,15 @@ out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
 { [ "$rc" = 0 ] && [ "$(lcd .usage)" = '{"unknown":"changed"}' ] && [ "$(cat "$OUT/transcript")" = 'rewritten by the member' ] && grep -q 'changed while the member ran' "$T/err" \
   && [ "$(jq -c .usage "$RUN/dispatch.json")" = '{"events":0,"tokens":{}}' ] && grep -q '^USAGE=none: ' <<<"$out"; } \
   && ok "a transcript changed while the member ran: the attempt's usage is unknown (changed), and the run ends as before" || no "forged usage: rc=$rc $(lcd) $(jq -c .usage "$RUN/dispatch.json") $out $(cat "$T/err")"
+# a line of the member's stream nested deeper than the JSON parser goes is passed over, as a line that is not JSON: the runner ends the attempt
+# as it ends any run, with the sums of the other lines, and no traceback
+echo nested > "$T/codex-mode"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^\[\[\[\[' "$OUT/transcript" && ! grep -q Traceback "$T/err" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] \
+  && [ "$(jq -cS .usage.tokens "$RUN/dispatch.json")" = '{"cache_write_input_tokens":7,"cached_input_tokens":300,"input_tokens":2000,"output_tokens":450,"reasoning_output_tokens":50}' ] \
+  && grep -q '^USAGE=input_tokens=2000 .* (2 events)$' <<<"$out" && [ "$(lcd .outcome)" = '"ok"' ] && [ "$(lcd .usage.events)" = 2 ]; } \
+  && ok "a deeply nested line in the transcript: the run ends ok with the sums of the usage lines, in dispatch.json and the lifecycle record" \
+  || no "nested transcript: rc=$rc $(lcd) $(jq -c '[.outcome, .usage]' "$RUN/dispatch.json") $out $(head -c 2000 "$T/err")"
 rm -f "$T/codex-mode"
 { [ ! -e "$RUN/home/.codex/auth.json" ] && [ ! -L "$RUN/home/.codex/auth.json" ] && [ "$(sha256sum < "$MEM/auth.json" | cut -c1-64)" = "$SUM" ]; } \
   && ok "the link is removed when the run ends, and the user's file is as it was" || no "home link left: $(ls -lA "$RUN/home/.codex")"
