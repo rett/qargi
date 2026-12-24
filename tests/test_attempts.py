@@ -4242,15 +4242,16 @@ class Receipts(_OutcomeCase):
     def worst_case(self):
         """A record and a registry row with every bound a receipt copies at its maximum, each text in the characters JSON escapes the most:
         256 attempts, each with the largest attempt facts the validator admits."""
+        # false is one byte longer than true, so usage_model and cut are false: the largest value of each
         wide = "\u00e9" * 512                                                # 1024 bytes, six bytes each once escaped (\u00e9)
         quoted = '"' * 80                                                     # printable ASCII of 80 characters, two bytes each once escaped
         stamp = "2026-01-01T00:00:00Z"
         tokens = {("t%d" % i).ljust(40, "_"): A.MAX_TOKENS for i in range(A.MAX_TOKEN_FIELDS)}
         def dispatch():
             return dict(F.dispatch("cancelled", stamp, stamp), seconds=A.MAX_SECONDS,
-                        launched=dict(runtime="r" * 41, model=quoted, effort="e" * 16, usage_rule=True, usage_model=True,
+                        launched=dict(runtime="r" * 41, model=quoted, effort="e" * 16, usage_rule=True, usage_model=False,
                                       client=dict(version=quoted, pin="9" * 64)),
-                        usage=dict(events=A.MAX_EVENTS, tokens=dict(tokens), model=quoted, cut=True))
+                        usage=dict(events=A.MAX_EVENTS, tokens=dict(tokens), model=quoted, cut=False))
         attempts = [dict(n=n, dispatch=dispatch(), verified=None) for n in range(1, A.MAX_ATTEMPTS + 1)]
         attempts[-1]["verified"] = dict(at=stamp)
         record = dict(prepared=dict(base=wide, base_sha="a" * 64, request=dict(model_id=wide, effort="medium")),
@@ -4271,8 +4272,8 @@ class Receipts(_OutcomeCase):
                         dict(status="BLOCKED", exit_code=255, skips=10 ** 7, deviations=10 ** 7), "discarded")
         self.assertEqual(set(doc), F.RECEIPT_KEYS)
         size = len(A.encode(doc))
-        # the limit is the next multiple of 8 KiB above the worst case with at least 4 KiB to spare (73773 bytes, the number the docs give)
-        self.assertEqual(size, 73773)
+        # the limit is the next multiple of 8 KiB above the worst case with at least 4 KiB to spare (73869 bytes, the number the docs give)
+        self.assertEqual(size, 73869)
         self.assertLessEqual(size + 4096, A.MAX_RECEIPT)
         self.assertEqual(A.MAX_RECEIPT, -(-(size + 4096) // 8192) * 8192)
         self.assertEqual((A.MAX_RECEIPT, A.MAX_RECEIPT_ATTEMPTS, A.RECEIPT_VERSION), (80 * 1024, 48, 2))

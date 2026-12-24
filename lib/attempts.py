@@ -176,7 +176,7 @@ observed.model) and the client's version line (launched.client.version) are
 the runtime's and the member's own statements, bounded to 80 printable ASCII
 characters (stream_text) and not checked.
 A document over the byte limit refuses; the attempt cap keeps it under it
-(the worst case, every bound at its maximum, is 73773 bytes, and the limit
+(the worst case, every bound at its maximum, is 73869 bytes, and the limit
 is the next multiple of 8 KiB above it with at least 4 KiB to spare:
 test_attempts.py).
 It is written whole: a temporary name, fsync, then a hard link under the
@@ -235,7 +235,7 @@ MAX_ATTEMPTS = 256
 MAX_SAVED = 32
 MAX_VERIFICATIONS = 32
 MAX_EPOCH = 253402300799
-MAX_RECEIPT = 80 * 1024    # the next multiple of 8 KiB above the worst case of version 2 with 4 KiB to spare: 73773 bytes (48 attempts, every bound at its maximum, escapes included)
+MAX_RECEIPT = 80 * 1024    # the next multiple of 8 KiB above the worst case of version 2 with 4 KiB to spare: 73869 bytes (48 attempts, every bound at its maximum, escapes included)
 KEPT_LABEL = re.compile(r"live|staged|saved|a[0-9]{1,3}\.saved\.[0-9]{1,3}")
 KEPT_DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_RECEIPT_ATTEMPTS = 48
