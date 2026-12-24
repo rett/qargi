@@ -521,9 +521,11 @@ COMMANDS = {
                             opt("--again", "with --on: run the commit there again, also when a pass is recorded here or a result is stored there"),
                             opt("--checkpoint", "a deliberate checkpoint: run also when feature finish would refuse the head today; the checks that fail are printed as a note"),
                             FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
-                           desc=("First, before it takes the slot of the queue and before anything is sent with --on, it makes the checks of feature finish that need no run: no open run of the feature, "
-                                 "develop inside the head (read with replace objects off), no graft file, no replace ref of the head, no history of a detached branch, no draft under .qargi-drafts/, "
-                                 "no duplicate changelog item numbers, and origin's develop inside develop (asked live with git ls-remote; an origin that cannot be asked is a note); while a finish of the feature that was cut off waits to be completed, only the graft file and the replace ref, the checks its completion makes. A check that fails "
+                           desc=("First, before it takes the slot of the queue and before anything is sent with --on, it makes the checks of feature finish that need no run, in finish's order: no open run of the feature, "
+                                 "no graft file, no draft under .qargi-drafts/ (a diff that cannot be listed fails the check, as it stops finish), no duplicate changelog item numbers, develop inside the head (read with replace objects off), "
+                                 "origin's develop inside develop (asked live with git ls-remote; an origin that cannot be asked is a note), no history of a detached branch, and no replace ref of the head. "
+                                 "While a finish of the feature that was cut off waits to be completed, only the graft file and the replace ref, the checks its completion makes; the record of a finish that stopped "
+                                 "before anything reached origin or moved here is stale (finish removes it and makes all of its checks), and all the checks are made. A check that fails "
                                  "refuses the run (exit 1, code verify-not-finishable), naming each failed check and what clears it: nothing is run, queued or recorded, no lock is taken and no waiver is spent. "
                                  "With --checkpoint the same lines are a note and the run goes on; its pass is an ordinary pass, and feature finish makes all of its checks again. "
                                  "Then it prints the newest review entry of the history whose base is the feature, a note ('review: accept at COMMIT by SLUG, N commit(s) behind', or that there is none). "

@@ -116,6 +116,52 @@ run $F verify rc
 run $F verify rc
 [ "$rc" = 0 ] && [ -e "$T/ran" ] && ok "once the run is cleaned the verify runs" || no "after clean: rc=$rc $(out)"
 
+# duplicate changelog numbers: the duplicate lines as the checker lists them, without its advice (which is the one for a checkout after a run); several checks in finish's order
+jq '.release.changelog.numbered = true' "$P" > "$P.new" && mv "$P.new" "$P"
+feat rg h1; rm -f "$T/ran"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/rg; printf '# Changelog\n\n## [Unreleased]\n1. one\n1. two\n' > "$w/CHANGELOG.md"
+git -C "$w" commit -qam "two items of one number"; git -C "$R" worktree remove --force "$w"
+run $F verify rg
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=changelog-numbers"' && saw '^  changelog-numbers: the changelog has duplicate item numbers \(1: lines 4, 5\); clear it: qargi changelog renumber in the feature, and commit$' \
+    && ! saw 'Fix:' && ! saw 'run the whole suite again' && [ ! -e "$T/ran" ]; } \
+  && ok "duplicate changelog numbers are named by their lines, without the checker's advice to run the whole suite (changelog-numbers)" || no "changelog: rc=$rc $(out)"
+devcommit d5; printf '%s %s\n' "$(git -C "$R" rev-parse agent/h1)" "$(git -C "$R" rev-parse agent/h1^)" > "$gf"
+run $F verify rg
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=finish-graft-file,changelog-numbers,develop-not-contained"' \
+    && [ "$(sed -n 's/^  \([a-z]*-[a-z-]*\): .*/\1/p' "$T/e" | paste -sd,)" = finish-graft-file,changelog-numbers,develop-not-contained ]; } \
+  && ok "the checks are made and named in finish's order: the graft file, the changelog, then develop" || no "order: rc=$rc $(out)"
+rm -f "$gf"; jq '.release.changelog.numbered = false' "$P" > "$P.new" && mv "$P.new" "$P"
+
+# an intent record of a finish: one that stopped before anything reached origin is stale, and every check is made; one cut off after its push narrows them
+feat rh i1; devcommit d6; IR=$T/s/finish-intent/app-feature-rh.json; mkdir -p "$T/s/finish-intent"; chmod 700 "$T/s/finish-intent"
+od=$(git -C "$R" ls-remote origin refs/heads/develop | cut -f1); hh=$(git -C "$R" rev-parse feature/rh)
+intent() { jq -nc --arg lo "$(git -C "$R" rev-parse develop)" --arg oo "$1" --arg new "$2" \
+  '{schema:1, verb:"feature:finish", project:"app", name:"rh", pushed:true, refs:[{ref:"refs/heads/develop", local_old:$lo, origin_old:$oo, new:$new, receipt:{state:"unknown"}}], ctx:{}, done:[]}' > "$IR"; }
+intent "$od" "$hh"; cp "$IR" "$T/ir.before"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: an earlier finish of rh stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks' \
+    && ! saw 'was cut off' && cmp -s "$IR" "$T/ir.before" && [ ! -e "$T/ran" ]; } \
+  && ok "a record of a finish whose push never reached origin is stale: every check is made, and the record is left as it was" || no "stale record: rc=$rc $(out)"
+intent "0000000000000000000000000000000000000001" "$od"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 0 ] && [ -e "$T/ran" ] && saw '^qargi: note: a finish of rh was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref' && ! saw 'verify-not-finishable'; } \
+  && ok "a record whose push reached origin narrows the checks to the ones its completion makes" || no "cut-off record: rc=$rc $(out)"
+intent "0000000000000000000000000000000000000001" "0000000000000000000000000000000000000002"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: a finish of rh left a record that could not be judged \(.*\): feature finish stops at it; all of these checks are made$' && [ ! -e "$T/ran" ]; } \
+  && ok "a record the question to origin cannot judge makes every check" || no "unjudged record: rc=$rc $(out)"
+rm -f "$IR"
+
+# the checks come before the slot of the queue: a head finish would refuse is refused as such while another run holds the slot, and does not wait for it
+"$DA" suite run -- sh -c "touch $T/slot; until [ -e $T/go ]; do sleep 0.05; done" >/dev/null 2>&1 & hp=$!
+wait_until '[ -e "$T/slot" ]' 30 || no "the slot was not taken"
+rm -f "$T/ran"; t0=$SECONDS
+run $F verify rh --queue-wait 0
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"verify-not-finishable"' && ! grep -q 'suite-queue-busy' "$T/e" && ! saw 'suite queue:' && [ $((SECONDS - t0)) -lt 20 ] && [ ! -e "$T/ran" ]; } \
+  && ok "with the slot held by another run and --queue-wait 0 the head is refused as verify-not-finishable, not suite-queue-busy, and nothing waits" || no "before the slot: rc=$rc $(out)"
+touch "$T/go"; wait "$hp"; rm -f "$T/go" "$T/slot"
+$F sync rh >/dev/null 2>&1
+
 # --- 3. a waiver given to a refused verify is not spent: the same token is good for the run that follows
 mkdir -p "$T/fakebin"; cp "$ROOT/tests/fixtures/fake-systemd-run" "$T/fakebin/systemd-run"; chmod +x "$T/fakebin/systemd-run"
 export FAKE_SYSTEMD_MODE_FILE=$T/mode; echo nouser > "$T/mode"; PATH_PLAIN=$PATH; export PATH=$T/fakebin:$PATH

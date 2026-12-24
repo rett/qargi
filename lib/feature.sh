@@ -218,19 +218,35 @@ open_run_gate() {
   DRY_INDEP=''
 }
 # finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
-# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
-# (finish-graft-file), a replace ref of the head (finish-head-replaced), the history of a detached branch (detached-history), develop inside the head, read with replace
-# objects off (develop-not-contained), a draft the feature adds against develop (draft-not-mergeable), duplicate changelog item numbers (changelog-numbers) and origin's
-# develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as finish asks it again). What needs the run
-# (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch checked out somewhere) is left
-# to finish. While a finish of the feature that was cut off waits to be completed, only the checks its completion makes (the graft file, the replace ref) are made. Every check that fails is named, with what clears it. They refuse the verify as verify-not-finishable (exit 1: nothing run, queued or recorded, no slot,
-# no lock, no waiver spent), or with --checkpoint print the same lines as a note and the run goes on. finish makes all of its checks again, unchanged.
+# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), for a join the
+# checks of its members (join_ready_lines), the graft file (finish-graft-file), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
+# listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), develop inside the head, read with replace objects off
+# (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as
+# finish asks it again), the history of a detached branch (detached-history) and a replace ref of the head (finish-head-replaced, which finish reads once the merge is
+# built). What needs the run (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch
+# checked out somewhere) is left to finish. An intent record of a finish of the feature is asked as finish asks it (intent_probe, which reads and changes nothing): a
+# finish that was cut off and waits to be completed (origin, or the refs here, hold what it made) is completed by the next finish, which makes only the graft file and
+# the replace ref of these checks, so only those are made; a record of a finish that stopped before anything reached origin or moved here is stale (finish removes it
+# and makes all of its checks), and so is one the probe cannot judge (finish stops at it): all the checks are made. Every check that fails is named, with what clears
+# it. They refuse the verify as verify-not-finishable (exit 1: nothing run, queued or recorded, no slot, no lock, no waiver spent), or with --checkpoint print the same
+# lines as a note and the run goes on. finish makes all of its checks again, unchanged.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 finishable_gate() {
-  local h=$1 out='' rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut=''
+  local h=$1 out='' rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut='' ip
   local -a codes=()
-  # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref
-  if intent_has "feature-$NAME_ARG"; then cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2; fi
+  # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref.
+  # The record is asked as finish asks it, in a subshell (intent_probe moves nothing): old is a stale record, which finish removes before it makes all of its checks
+  if intent_has "feature-$NAME_ARG"; then
+    rc=0; ip=$( (intent_probe "feature-$NAME_ARG" >/dev/null; printf '%s' "$IP") 2>&1) || rc=$?
+    if [ "$rc" != 0 ]; then
+      echo "qargi: note: a finish of $NAME_ARG left a record that could not be judged ($(printf '%s' "${ip#qargi: }" | head -1 | cut -c1-200)): feature finish stops at it; all of these checks are made" >&2
+    elif [ "$ip" = old ]; then
+      echo "qargi: note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks, and so are all of these" >&2
+    else
+      cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2
+    fi
+    rc=0
+  fi
   # the open runs: the reader finish's open_run_gate reads, one snapshot
   [ -n "$cut" ] || out=$(pymod lead_usage open-runs --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --feature "$NAME_ARG" </dev/null 2>&1) || rc=$?
   if [ "$rc" != 0 ] || [ -n "$out" ]; then
@@ -249,38 +265,48 @@ finishable_gate() {
   gf=$(g rev-parse --git-path info/grafts 2>/dev/null) && [ -n "$gf" ] || fail "where the graft file of $REPO is could not be read (git rev-parse --git-path info/grafts): nothing was run or recorded"
   case $gf in /*) ;; *) gf=$REPO/$gf;; esac
   if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
-  if g rev-parse -q --verify "${GIT_REPLACE_REF_BASE:-refs/replace/}$h" >/dev/null 2>&1; then
-    codes+=(finish-head-replaced); lines+=$'\n'"  finish-head-replaced: the head ${h:0:12} has a replace ref; clear it: find who made it and why, then git replace -d $h"
-  fi
-  [ -z "$cut" ] || { finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}; return 0; }
-  if ! msg=$( (detached_mix "$BR" develop) 2>&1 ); then
-    codes+=(detached-history); lines+=$'\n'"  detached-history: ${msg#qargi: }; no command clears it on this head: the feature is rebuilt without that history"
-  fi
-  if ! branch_exists develop; then
-    codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
-  elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
-    behind=$(g rev-list --count "$h..develop" 2>/dev/null) || behind='?'
-    ov=$(comm -12 <(g diff --name-only --no-renames "develop...$h" | sort) <(g diff --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
-    codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: develop has $behind commit(s) that $BR lacks${ov:+ (both changed: ${ov% })}; clear it: qargi feature sync $NAME_ARG"
-  fi
-  if branch_exists develop; then
-    base=$(g merge-base develop "$h" 2>/dev/null) || base=$(empty_tree)
-    if draft_paths "$base" "$h" && [ "$DRAFT_N" != 0 ]; then
-      codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: $BR adds or changes $DRAFT_N path(s) under .qargi-drafts/ since it parted from develop ($DRAFT_FILES); clear it: a commit that removes them (a draft enters the library through qargi skill|tool import --from-run)"
+  if [ -z "$cut" ]; then
+    # the drafts: draft_gate's reading, where finish stops at a fork point or a diff it cannot read, a check that fails here
+    if branch_exists develop; then
+      rc=0; base=$(g merge-base develop "$h" 2>/dev/null) || rc=$?
+      if [ "$rc" = 1 ] && [ -z "$base" ]; then base=$(empty_tree); rc=0; fi
+      if [ "$rc" != 0 ] || [ -z "$base" ]; then
+        codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: where $BR parted from develop could not be read (git merge-base exited $rc), so it is not known whether it carries a draft (.qargi-drafts/), and finish refuses until it can be; clear it: repair the repository (git fsck)"
+      elif ! draft_paths "$base" "$h"; then
+        codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: what $BR changes since it parted from develop could not be listed (git diff), so it is not known whether it carries a draft (.qargi-drafts/), and finish refuses until it can be; clear it: repair the repository (git fsck)"
+      elif [ "$DRAFT_N" != 0 ]; then
+        codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: $BR adds or changes $DRAFT_N path(s) under .qargi-drafts/ since it parted from develop ($DRAFT_FILES); clear it: a commit that removes them (a draft enters the library through qargi skill|tool import --from-run)"
+      fi
+      rc=0
+    fi
+    # the duplicate numbers as the checker lists them ("N: lines A, B"), without its own advice, which is the one for a checkout after a run
+    if ! msg=$(changelog_check "$h"); then
+      msg=$(printf '%s\n' "$msg" | sed -n 's/^ *\([0-9][0-9]*: lines .*\)$/\1/p' | head -3 | paste -sd';' - | sed 's/;/; /g')
+      codes+=(changelog-numbers); lines+=$'\n'"  changelog-numbers: the changelog has duplicate item numbers${msg:+ ($msg)}; clear it: qargi changelog renumber in the feature, and commit"
+    fi
+    if ! branch_exists develop; then
+      codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
+    elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
+      behind=$(g rev-list --count "$h..develop" 2>/dev/null) || behind='?'
+      ov=$(comm -12 <(g diff --name-only --no-renames "develop...$h" | sort) <(g diff --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
+      codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: develop has $behind commit(s) that $BR lacks${ov:+ (both changed: ${ov% })}; clear it: qargi feature sync $NAME_ARG"
+    fi
+    if branch_exists develop && g remote get-url origin >/dev/null 2>&1; then
+      remote_tip develop
+      case $RSTATE in
+        found)
+          if ! g cat-file -e "$RTIP^{commit}" 2>/dev/null || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$RTIP" "$(sha_of develop)"; then
+            codes+=(finish-develop-behind-origin); lines+=$'\n'"  finish-develop-behind-origin: develop here does not hold origin/develop (${RTIP:0:12}); clear it: git fetch origin, bring develop to what origin/develop holds, then qargi feature sync $NAME_ARG"
+          fi;;
+        unchecked) note="origin could not be asked where develop is ($RWHY): feature finish asks it again";;
+      esac
+    fi
+    if ! msg=$( (detached_mix "$BR" develop) 2>&1 ); then
+      codes+=(detached-history); lines+=$'\n'"  detached-history: ${msg#qargi: }; no command clears it on this head: the feature is rebuilt without that history"
     fi
   fi
-  if ! msg=$(changelog_check "$h"); then
-    codes+=(changelog-numbers); lines+=$'\n'"  changelog-numbers: the changelog has duplicate item numbers ($(printf '%s' "$msg" | head -3 | tr '\n' ' ' | sed 's/ *$//')); clear it: qargi changelog renumber in the feature, and commit"
-  fi
-  if branch_exists develop && g remote get-url origin >/dev/null 2>&1; then
-    remote_tip develop
-    case $RSTATE in
-      found)
-        if ! g cat-file -e "$RTIP^{commit}" 2>/dev/null || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$RTIP" "$(sha_of develop)"; then
-          codes+=(finish-develop-behind-origin); lines+=$'\n'"  finish-develop-behind-origin: develop here does not hold origin/develop (${RTIP:0:12}); clear it: git fetch origin, bring develop to what origin/develop holds, then qargi feature sync $NAME_ARG"
-        fi;;
-      unchecked) note="origin could not be asked where develop is ($RWHY): feature finish asks it again";;
-    esac
+  if g rev-parse -q --verify "${GIT_REPLACE_REF_BASE:-refs/replace/}$h" >/dev/null 2>&1; then
+    codes+=(finish-head-replaced); lines+=$'\n'"  finish-head-replaced: the head ${h:0:12} has a replace ref; clear it: find who made it and why, then git replace -d $h"
   fi
   [ -z "$note" ] || echo "qargi: note: $note" >&2
   finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}

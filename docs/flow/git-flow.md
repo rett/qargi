@@ -114,10 +114,12 @@ refusal changes nothing.
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
    this order: `feature finish` asks for the passing run and not for a sign-off.
    Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
-   `feature finish` that need no run: no open run of the feature, develop inside the head (read with replace objects off), no graft
-   file, no replace ref of the head, no history of a detached branch, no draft, no duplicate changelog numbers, and origin's develop
-   inside develop (asked with `ls-remote`; an origin that cannot be asked is a note); while a finish that was cut off waits to be
-   completed, only the graft file and the replace ref, as its completion makes. A check that fails refuses the run
+   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no draft (a diff that cannot be
+   listed fails the check, as it stops finish), no duplicate changelog numbers, develop inside the head (read with replace objects
+   off), origin's develop inside develop (asked with `ls-remote`; an origin that cannot be asked is a note), no history of a
+   detached branch, and no replace ref of the head. While a finish that was cut off waits to be completed, only the graft file and
+   the replace ref, as its completion makes; the record of a finish that stopped before anything reached origin is stale (finish
+   removes it and makes all of its checks), and all the checks are made. A check that fails refuses the run
    (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
    taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
    its pass is an ordinary pass, and `feature finish` makes all of its checks again.
