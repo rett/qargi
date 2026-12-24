@@ -2,7 +2,7 @@
 """The history of the whole-suite runs, of the checks and hand runs of the suite queue and of the review reports of one project: one append-only file of JSON lines, kept as evidence.
 
   $QARGI_STATE/history/PROJECT.jsonl    one JSON object per line (kind qargi-history-entry, lib/kinds/qargi-history-entry.json)
-  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS of each project (and the latest pass of each branch)
+  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS runs and the newest KEEP_LOGS checks of each project (and the latest pass of each branch)
 
 The file is evidence and no gate: no verb decides anything from it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
 evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
@@ -53,7 +53,7 @@ ENTRY_KIND = "qargi-history-entry"
 LIST_KIND = "qargi-history"
 STATS_KIND = "qargi-history-stats"
 SCHEMA = 1
-KEEP_LOGS = 20                        # the newest logs kept for each project
+KEEP_LOGS = 20                        # the newest logs kept for each project, of its runs and apart of its checks
 MAX_FAILING = 200                     # failing test names kept in an entry
 MAX_NAME = 300                        # characters of one stored name
 MAX_LIMIT = 1000
@@ -306,11 +306,15 @@ def keep_log(entry_id, source, state=None):
 
 
 def keep_logs(project, state=None, keep=KEEP_LOGS):
-    """Removes the logs of the project that the cap leaves out: of its suite and check entries that have a log, the newest `keep` stay, and so does the
-    log of the latest pass of each branch (the evidence a branch's last good run stands on; a check has no branch). Returns the ids whose log was removed. Best
-    effort: a log that cannot be removed stays."""
+    """Removes the logs of the project that the cap leaves out: of its suite entries that have a log the newest `keep` stay, and so do the newest `keep`
+    of its check entries, a cap of their own, so that checks never push out the log of a failed run; the log of the latest pass of each branch stays too (the
+    evidence a branch's last good run stands on; a check has no branch). Returns the ids whose log was removed. Best effort: a log that cannot be removed
+    stays."""
     entries, _ = read(project, state, warn=False)
-    logged = [e for e in entries if e.get("entry_kind") in ("suite", "check") and isinstance(e.get("log"), str) and ID_RE.match(e.get("id", ""))]
+    logged = []
+    for kind in ("suite", "check"):
+        mine = [e for e in entries if e.get("entry_kind") == kind and isinstance(e.get("log"), str) and ID_RE.match(e.get("id", ""))]
+        logged += mine[:max(0, len(mine) - keep)]
     protected, seen = set(), set()
     for e in reversed([e for e in entries if e.get("entry_kind") == "suite"]):
         b = e.get("branch")
@@ -318,7 +322,7 @@ def keep_logs(project, state=None, keep=KEEP_LOGS):
             seen.add(b)
             protected.add(e.get("id"))
     removed = []
-    for e in logged[:max(0, len(logged) - keep)]:
+    for e in logged:
         if e["id"] in protected:
             continue
         try:

@@ -1180,11 +1180,18 @@ class Evidence(Base):
         self.write("check", result="fail", status="2")
         self.assertEqual(self.write_suite(command="make check", env_id="e1")["attempt"], 1)
 
-    def test_the_logs_of_checks_are_capped_with_the_suite_logs_and_never_protected(self):
+    def test_the_logs_of_checks_have_a_cap_of_their_own_and_are_never_protected(self):
         first = self.write("check")
+        old = self.write_suite(result="fail")
         for _ in range(H.KEEP_LOGS):
             self.write_suite(result="fail")
-        self.assertFalse(os.path.exists(first["log"]), "the log of the oldest check stays over the cap")
+        self.assertTrue(os.path.exists(first["log"]), "runs pushed out the log of a check")
+        self.assertFalse(os.path.exists(old["log"]), "the log of the oldest run stays over the cap of the runs")
+        failed = self.write_suite(result="fail")
+        for _ in range(H.KEEP_LOGS):
+            self.write("check")
+        self.assertTrue(os.path.exists(failed["log"]), "checks pushed out the log of a failed run")
+        self.assertFalse(os.path.exists(first["log"]), "the log of the oldest check stays over the cap of the checks")
 
     def test_the_list_shows_them_and_filters_by_their_kind(self):
         self.write_suite()
