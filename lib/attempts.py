@@ -170,7 +170,11 @@ only) carries just what its writer could record. A receipt of version 1 is
 not read: a final one stays as it was written, and a provisional one under
 the run's own name is replaced whole, as any provisional receipt whose bytes
 differ from the recorded facts.
-No path, credential, environment value, task text or report text is copied.
+qargi itself copies no path, credential, environment value, task text or
+report text. The model texts the usage lines name (usage.model, and
+observed.model) and the client's version line (launched.client.version) are
+the runtime's and the member's own statements, bounded to 80 printable ASCII
+characters (stream_text) and not checked.
 A document over the byte limit refuses; the attempt cap keeps it under it
 (the worst case, every bound at its maximum, is 73773 bytes, and the limit
 is the next multiple of 8 KiB above it with at least 4 KiB to spare:
@@ -356,8 +360,8 @@ def checkout_names(value):
 #             (dispatch.version_argv), else null: pin is dispatch.qualify.client_version or null, version the line the client printed,
 #             filled by end (null until then, and when it was not read)
 #   seconds   (end, with a recorded member) the runner's own whole seconds, lock waits left out, 0..MAX_SECONDS
-#   usage     (end, with a recorded member and usage_rule true) {unknown: unreadable|changed|out-of-range}, or {events, tokens, model,
-#             cut}: the sums of the runtime's usage lines as usage_fact bounds them
+#   usage     (end, with a recorded member and usage_rule true, only when the runner read the transcript) {unknown:
+#             unreadable|changed|out-of-range}, or {events, tokens, model, cut}: the sums of the runtime's usage lines as usage_fact bounds them
 # Absent means not recorded. Text that comes from a member's stream passes stream_text. The functions that make these facts are total, so
 # nothing a member prints can make end refuse or the record fail validation; the validator admits exactly what they produce.
 MAX_SECONDS = 10_000_000
