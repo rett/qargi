@@ -93,10 +93,11 @@ run $DA history stats --json
 # --- 7. what is refused before anything runs, and the usage
 n=$(lines)
 run $DA suite run --at no-such-rev -- touch "$T/ran"
-[ "$rc" = 1 ] && saw "suite run --at: 'no-such-rev' names no commit in the repository of app" && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && [ -z "$(leftover)" ] && [ "$(ls -A "$T/s/suite-queue")" = lock ] \
+[ "$rc" = 1 ] && saw '^qargi-refusal/1 \{"code":"suite-check-refused".*"verb":"suite run","project":"app".*"detail":"cause=rev-unknown"' \
+  && saw "^  more: suite run --at: 'no-such-rev' names no commit in the repository of app" && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && [ -z "$(leftover)" ] && [ "$(ls -A "$T/s/suite-queue")" = lock ] \
   && ok "a revision that names no commit is refused: nothing runs, no line, no worktree, nothing in the queue" || no "no rev: rc=$rc: $(out)"
 QARGI_PROJECT=nope run $DA suite run --at develop -- touch "$T/ran"
-[ "$rc" = 1 ] && saw 'runs on the repository of a stored project' && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && ok "outside a stored project a check is refused" || no "no project: rc=$rc: $(out)"
+[ "$rc" = 1 ] && saw '"detail":"cause=no-project"' && saw '^  more: suite run --at runs on the repository of a stored project' && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && ok "outside a stored project a check is refused" || no "no project: rc=$rc: $(out)"
 for args in "--at" "--at --" "--at -- true" "--at develop --at develop -- true" "--at -x -- true" "--at develop true"; do
   # shellcheck disable=SC2086  # the words of the case, on purpose
   run $DA suite run $args; [ "$rc" = 2 ] && saw 'usage: qargi suite run \[--expect MINUTES\] \[--at REV\] -- COMMAND' || no "usage '$args': rc=$rc: $(out)"
@@ -129,12 +130,12 @@ mkdir -p "$T/fakebin"; cp "$ROOT/tests/fixtures/fake-systemd-run" "$T/fakebin/sy
 export FAKE_SYSTEMD_MODE_FILE=$T/mode FAKE_SYSTEMD_LOG=$T/fakelog
 setenv '{"cpu_quota":"max"}'; echo old > "$T/mode"; n=$(lines)
 run env PATH="$T/fakebin:$PATH" $DA suite run --at feature/f -- touch "$T/ran"
-[ "$rc" = 1 ] && saw '^qargi: verify-env-cpu-systemd-too-old: verify.environment cannot be applied to this check' && saw 'takes no waiver' && ! saw 'plan token' && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && [ -z "$(leftover)" ] \
+[ "$rc" = 1 ] && saw '"detail":"cause=environment"' && saw '^  more: verify-env-cpu-systemd-too-old: verify.environment cannot be applied to this check' && saw 'takes no waiver' && ! saw 'plan token' && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && [ -z "$(leftover)" ] \
   && ok "a part the launcher's attempt refuses ends the check before anything runs, with no token and no line" || no "attempt refused: rc=$rc: $(out)"
 # a scope that is not the run's own (the stand-in makes none): refused the same way, and the record of the branch is untouched
 echo ok > "$T/mode"
 run env PATH="$T/fakebin:$PATH" $DA suite run --at feature/f -- touch "$T/ran"
-[ "$rc" = 1 ] && saw '^qargi: verify-env-cpu-readback: verify.environment cannot be applied to this check' && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && [ -z "$(leftover)" ] && cmp -s "$FREC" "$T/rec.before" \
+[ "$rc" = 1 ] && saw '"detail":"cause=environment"' && saw '^  more: verify-env-cpu-readback: verify.environment cannot be applied to this check' && [ ! -e "$T/ran" ] && [ "$(lines)" = "$n" ] && [ -z "$(leftover)" ] && cmp -s "$FREC" "$T/rec.before" \
   && ok "a scope the launcher cannot read back is refused before the command runs: no line, the record untouched" || no "readback: rc=$rc: $(out)"
 jq 'del(.verify)' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$SE" approved set app null --by test --state "$T/s" >/dev/null
 

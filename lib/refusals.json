@@ -611,6 +611,16 @@
       "message": "the suite queue is busy: {holder} holds the slot, and the wait of {waited} s reached --queue-wait",
       "next": {"lead": "qargi suite status shows the holder and the waiters; run {verb} again when the holder has ended, or without --queue-wait to wait for the slot; nothing was run, recorded or counted as an attempt", "host": "qargi suite status shows the holder and the waiters; run {verb} again when the holder has ended, or without --queue-wait to wait for the slot; nothing was run, recorded or counted as an attempt"}
     },
+    "suite-check-refused": {
+      "rule": "qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets",
+      "why": "a check is evidence about one exact commit, run as feature verify runs its suite: a check of no commit, of a repository qargi has no answers for, or under a verify.environment the launcher cannot apply would be evidence about nothing; a check takes no waiver, because a waiver is the owner's, for one official run",
+      "class": "suite-queue",
+      "exit": 1,
+      "status": "live",
+      "fields": {"cause": "enum:no-project,rev-unknown,environment,launcher"},
+      "message": "suite run --at was refused ({cause}); the command did not run to a result and no line was written to the history",
+      "next": {"lead": "the line after this one says what is wrong: run the check in the repository of a stored project or set QARGI_PROJECT, name a commit of that repository, or correct verify.environment (docs/reference/verify-environment.md), which refuses feature verify at that head the same way", "host": "the line after this one says what is wrong: run the check in the repository of a stored project or set QARGI_PROJECT, name a commit of that repository, or correct verify.environment (docs/reference/verify-environment.md), which refuses feature verify at that head the same way"}
+    },
     "suite-serve-refused": {
       "rule": "A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs",
       "why": "the result of the run is signed here and counts on the asking host for exactly what was asked; a run of another commit, under another command or by other code, or one whose result cannot be signed, would cost an hour or more and count for nothing, or for something nobody asked",

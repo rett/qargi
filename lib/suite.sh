@@ -46,14 +46,15 @@ hand_end() {
 # suite_failure_report and the queue) and none of suite serve, which builds a clone of its own. history_end is the one function it replaces: the line it appends is
 # of kind check, and the exit trap of gitflow.sh (on_exit) calls it as for a verify, with the result interrupted when the run is stopped before it ended.
 check_run() {
-  local rev=$1 h tree rc=0 res
+  local rev=$1 h tree rc=0 res PROJECT=$PROJ   # PROJECT: the project of the contract line of a refusal
   shift
-  [ -n "$PROJ" ] && [ -f "$DA_CONF/projects/$PROJ.json" ] || die "suite run --at runs on the repository of a stored project: run it in that repository or set QARGI_PROJECT; nothing was run"
+  [ -n "$PROJ" ] && [ -f "$DA_CONF/projects/$PROJ.json" ] \
+    || { REFUSE_MORE="suite run --at runs on the repository of a stored project: run it in that repository or set QARGI_PROJECT; nothing was run"; refuse suite-check-refused cause=no-project; }
   project_load
   GATES='' TESTCMD=$(printf '%q ' "$@"); TESTCMD=${TESTCMD% }   # the one command of the run, as run_suite starts it (bash -c); never the declared gates
   suite_env_load refuse
   h=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$rev^{commit}" 2>/dev/null) || h=''
-  [ -n "$h" ] || die "suite run --at: '$rev' names no commit in the repository of $PROJ ($REPO); nothing was run"
+  [ -n "$h" ] || { REFUSE_MORE="suite run --at: '$(refusal_text "$rev")' names no commit in the repository of $PROJ ($REPO); nothing was run"; refuse suite-check-refused cause=rev-unknown; }
   tree=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$h^{tree}")
   check_env_attempt
   worktree "$h"
@@ -79,11 +80,12 @@ check_env_attempt() {
   local out rc=0 codes
   [ -n "$SUITE_ENV" ] || return 0
   out=$(python3 -I "$SE" probe --decl "$SUITE_ENV" </dev/null) || rc=$?
-  case $rc in 0) return 0;; 1) ;; *) die "the launcher could not make its attempt for this check (exit $rc): ${out:-no output}; nothing was run or recorded";; esac
+  case $rc in 0) return 0;; 1) ;; *) fail "the launcher could not make its attempt for this check (exit $rc): ${out:-no output}; nothing was run or recorded";; esac
   codes=$(jq -r '(.refused // []) | join(" ")' <<<"$out" 2>/dev/null) || codes=''
   jq -r '(.details // [])[] | "qargi: \(.code): \(.part // "-"): \(.found)"' <<<"$out" >&2 2>/dev/null || true
   codes=${codes:-verify-env-invalid}
-  die "${codes%% *}: verify.environment cannot be applied to this check (${codes// /, }); nothing was run or recorded. A check runs as the official run does and takes no waiver: feature verify is refused here the same way, unless the owner waives the part for that one run"
+  REFUSE_MORE="${codes%% *}: verify.environment cannot be applied to this check (${codes// /, }); nothing was run or recorded. A check runs as the official run does and takes no waiver: feature verify is refused here the same way, unless the owner waives the part for that one run"
+  refuse suite-check-refused cause=environment
 }
 # check_settle -> after the run, as suite_env_settle after a verify: a run the launcher refused, or that left no report, has no result and leaves no line
 check_settle() {
@@ -92,11 +94,12 @@ check_settle() {
   if [ -s "$ENV_DIR/refused" ]; then
     HIST_PENDING=''
     codes=$(tr ' ' '\n' < "$ENV_DIR/refused" | awk 'NF && !s[$0]++' | tr '\n' ' '); codes=${codes% }
-    die "${codes%% *}: the launcher refused this check (${codes// /, }); the command did not run to a result and no line was written. Each refusal is in the log above"
+    REFUSE_MORE="${codes%% *}: the launcher refused this check (${codes// /, }); the command did not run to a result and no line was written. Each refusal is in the log above"
+    refuse suite-check-refused cause=launcher
   fi
   if [ -s "$ENV_DIR/noreport" ]; then
     HIST_PENDING=''
-    die "the launcher left no report for this check: the command did not run to a result and no line was written. The last lines of the log:"$'\n'"$(tail -5 "${SUITE_LOG:-/dev/null}" 2>/dev/null | sed 's/^/  /')"
+    fail "the launcher left no report for this check: the command did not run to a result and no line was written. The last lines of the log:"$'\n'"$(tail -5 "${SUITE_LOG:-/dev/null}" 2>/dev/null | sed 's/^/  /')"
   fi
 }
 # history_end RESULT -> (replaces the one of gitflow.sh for --at) the line of kind check of this run, with the exit status of COMMAND (none when interrupted), its failing
