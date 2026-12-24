@@ -583,7 +583,7 @@ COMMANDS = {
     "marshal": {
         "summary": "Who leads which open feature: lease, status, goal, plan, handoff",
         "desc": ("The marshal keeps one record per open feature: its lead (identity and lease), status, goal, plan and a note, and derives the "
-                 "tasks, branches, worktrees and overlap from git and the local runs. Query it before beginning work or changing a plan: "
+                 "tasks, branches, worktrees and overlap from git and the local runs (a join and its member, feature merge JOIN feature/A, are no overlap). Query it before beginning work or changing a plan: "
                  "qargi marshal check NAME. A lead is a session with an identity (how a session gets one from its runtime: qargi provider notes identity), or whoever passes --as. "
                  "--as is an option of the marshal verbs only: the other verbs that act for a lead (feature, local, review and the release cut) take no --as, "
                  "and their identity is the one in QARGI_LEAD, else the anonymous one, the instance id of this qargi state. "

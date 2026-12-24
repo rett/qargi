@@ -80,7 +80,7 @@ run $F merge jn feature/fa
 { [ "$rc" = 0 ] && saw '^feature/jn is a join of feature/fa: one whole-suite run and one finish cover them; feature finish jn lands feature/fa when develop holds its head \(its branch deleted, its lease released\)$'; } \
   && ok "a feature merged into a feature makes a join, and the merge says what the finish will do with it" || no "merge fa: rc=$rc $(out)"
 run $F merge jn feature/fb
-[ "$rc" = 0 ] && saw '^feature/jn is a join of feature/fa, feature/fb: ' && ok "a second feature joins it" || no "merge fb: rc=$rc $(out)"
+{ [ "$rc" = 0 ] && saw '^feature/jn is a join of feature/fa, feature/fb: ' && ! saw 'also changes'; } && ok "a second feature joins it, and the join and its member are no overlap" || no "merge fb: rc=$rc $(out)"
 ha=$(tip feature/fa) hb=$(tip feature/fb)
 run $F status jn
 { [ "$rc" = 0 ] && saw '^join of 2 feature\(s\): one whole-suite run and one finish cover them; finish lands a member when develop holds its head$' \
@@ -183,8 +183,8 @@ t=$($F finish jg 2>/dev/null | tok)
 run $F finish jg --plan "$t" --approved "go ahead"
 { [ "$rc" = 0 ] && [ "$(tip feature/ga)" = none ] && [ "$(tip feature/gb)" = none ] && [ "$(tip feature/jg)" = none ] && saw '^landed member feature/ga ' && saw '^landed member feature/gb ' \
     && [ "$(jq -r .status "$(mrec ga)")" = finished ] && [ "$(jq -r .status "$(mrec gb)")" = finished ] && [ "$(jq -r .status "$(mrec jg)")" = finished ] \
-    && git -C "$R" merge-base --is-ancestor agent/ua develop && git -C "$R" merge-base --is-ancestor agent/ub develop; } \
-  && ok "one finish lands the join and both members: their work is on develop, their branches deleted, their leases released" || no "finish jg: rc=$rc $(out)"
+    && git -C "$R" merge-base --is-ancestor agent/ua develop && git -C "$R" merge-base --is-ancestor agent/ub develop && ! saw 'also changes'; } \
+  && ok "one finish lands the join and both members: their work is on develop, their branches deleted, their leases released; no overlap warning of the join and its members" || no "finish jg: rc=$rc $(out)"
 
 # --- 9. a member that is a join itself is refused at merge; merged past feature merge, finish and verify refuse it, with a run open on the feature inside it
 feat na wa; $F start nk >/dev/null 2>&1; $F merge nk feature/na >/dev/null 2>&1; $F start nj >/dev/null 2>&1; nj0=$(tip feature/nj)

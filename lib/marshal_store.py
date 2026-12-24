@@ -1326,11 +1326,21 @@ def feature_files(ctx, name):
     return set((git(ctx, "diff", '--name-only', "develop...feature/" + name) or "").split("\n")) - {""}
 
 
+def join_members(ctx, name):
+    """The names of the features merged into feature/NAME as members of a join, read as lib/feature.sh join_members reads them: each merge on its first-parent
+    line since develop whose subject is the one feature merge writes ("Merge branch 'feature/M' into feature/NAME")."""
+    out = git(ctx, "log", "--first-parent", "--merges", "--format=%s", "develop..feature/" + name) or ""
+    pre, post = "Merge branch 'feature/", "' into feature/" + name
+    return {s[len(pre):-len(post)] for s in out.split("\n") if s.startswith(pre) and s.endswith(post) and len(s) > len(pre) + len(post)}
+
+
 def overlaps(ctx, name, files_cache):
-    """{other feature: [files both change]} among the open features."""
+    """{other feature: [files both change]} among the open features. A join and its member change the same files by design, which is no overlap
+    (feature list skips the pair too)."""
     if name not in files_cache:
         files_cache[name] = feature_files(ctx, name)
     res = {}
+    mine = None
     for o in open_features(ctx):
         if o == name:
             continue
@@ -1338,6 +1348,10 @@ def overlaps(ctx, name, files_cache):
             files_cache[o] = feature_files(ctx, o)
         both = sorted(files_cache[name] & files_cache[o])
         if both:
+            if mine is None:
+                mine = join_members(ctx, name)
+            if o in mine or name in join_members(ctx, o):
+                continue
             res[o] = both
     return res
 

@@ -122,7 +122,7 @@ full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow
 # An estimate, not a measurement on the reference machine: 95 s on a development host beside one other step; re-recorded at the next whole run.
 full | par | 300 | 90 | bash tests/test_verify_ready.sh | lib/feature.sh lib/gitflow.sh lib/history.py lib/lead_usage.py lib/refusals.json
 # A join of two features (lib/feature.sh join_*): merge, verify, finish and its completion of about ten features of a scratch project; measured 84s alone on a host other than the reference machine: budget ceil(84 * 1.10) = 93s.
-full | par | 300 | 93 | bash tests/test_join.sh | lib/feature.sh lib/gitflow.sh lib/refusals.json tests/fixtures/join-plain.golden tests/test_join.sh
+full | par | 300 | 93 | bash tests/test_join.sh | lib/feature.sh lib/gitflow.sh lib/marshal_store.py lib/refusals.json tests/fixtures/join-plain.golden tests/test_join.sh
 fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 fast | par | 300 | 4 | bash tests/test_verify_env.sh
