@@ -1028,6 +1028,24 @@ history_end() {
 # suite_failing_names LOG -> the failing-test lines of a suite log (`FAIL name`, `FAIL: name` and `--- FAIL: name`), each once, in the order they appear: what the failure
 # report below prints and what the history of the run (history_end) stores
 suite_failing_names() { grep -E '^(FAIL( |:)|--- FAIL: )' "$1" | awk '!s[$0]++' || true; }
+# gate_order_advice LOG GATE -> one advice line when the failed gate GATE ran after a gate of its own tier that took at least 2 s more and at least
+# twice as long (the `== gate` lines of run_gates in LOG): the declared order put a slower gate first. The seconds are whole seconds of $SECONDS, so a
+# gate of milliseconds may read 1 s; the margin keeps such a reading from giving advice. Advice only: it changes no result and refuses nothing.
+gate_order_advice() {
+  local line
+  line=$(awk -v g="$2" '
+    # the start of a gate, `== gate NAME (TIER): ...`: its tier
+    /^== gate .* \((feature|release)\): / { n = substr($0, 9); sub(/ \((feature|release)\): .*$/, "", n); t = substr($0, 9 + length(n) + 2); sub(/\).*$/, "", t)
+      if (!(n in tier)) tier[n] = t; next }
+    # the end of a gate that ran, `== gate NAME: pass|fail (Ns)`
+    /^== gate .*: (pass|fail) \([0-9]+s\)$/ { n = substr($0, 9); sub(/: (pass|fail) \([0-9]+s\)$/, "", n); s = $NF; gsub(/[^0-9]/, "", s)
+      if (n == g && $0 ~ /: fail \([0-9]+s\)$/) {
+        for (k = 1; k <= m; k++) if (tier[ran[k]] == tier[g] && secs[k] + 0 >= s + 2 && secs[k] + 0 >= 2 * s && (slow == "" || secs[k] + 0 > slows + 0)) { slow = ran[k]; slows = secs[k] }
+        if (slow != "") printf "advice: gate %s (%ss) failed after gate %s (%ss) of tier %s, which took longer: declare the gates cheapest first, since a run stops at the first failed gate\n", g, s, slow, slows, tier[g]
+        exit }
+      ran[++m] = n; secs[m] = s }' "$1")
+  [ -z "$line" ] || printf '%s\n' "$line"
+}
 # suite_failure_report -> after a failed run_suite_logged, the last lines of the verb's output: the failing steps (`FAILED: step` lines of
 # tests/run.sh) and failing tests (`FAIL name`, `FAIL: name` and `--- FAIL: name` lines) its report holds, where its own logs of the failed
 # steps are (`logs of the failed steps: DIR`), and the log of the whole run. Any gate may print these lines (the help of feature verify names
@@ -1040,6 +1058,7 @@ suite_failure_report() {
     dir=$(sed -n 's/^logs of the failed steps: //p' "$f" | tail -1)
     gate=$(sed -n 's/^== gate \(.*\): fail ([0-9]*s)$/\1/p' "$f" | head -1)
     [ -z "$gate" ] || echo "failing gate: $gate"
+    [ -z "$gate" ] || gate_order_advice "$f" "$gate"
     if [ -n "$steps" ]; then echo "failing steps:"; printf '%s\n' "$steps" | head -20 | sed 's/^/  /'; fi
     if [ -n "$names" ]; then echo "failing tests:"; printf '%s\n' "$names" | head -20 | sed 's/^/  /'; fi
     if [ -z "$steps$names" ]; then echo "no failing test name in the output; its last lines:"; tail -5 "$f" | sed 's/^/  /'; fi

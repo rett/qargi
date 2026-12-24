@@ -180,6 +180,7 @@
 17 python3 tests/test_marshal_sign_unit.py
 10 python3 tests/test_campaign_doc.py
 23 python3 tests/test_suite_queue.py
+36 bash tests/test_suite_check.sh
 2 python3 tests/test_suite_remote.py
 87 bash tests/test_suite_serve.sh
 312 bash tests/test_suite_on.sh

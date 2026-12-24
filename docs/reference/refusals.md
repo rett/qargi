@@ -81,7 +81,7 @@ compares them with that page.
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
 | [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
 | [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
-| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established |
 | [`remote-verify-unreachable`](#remote-verify-unreachable) | feature | 1 | live | feature verify --on DEST goes on only with an answer of qargi suite serve on the other host |
 | [`remote-verify-refused`](#remote-verify-refused) | feature | 1 | live | feature verify --on DEST takes no result from a host that refused the request |
 | [`remote-verify-host-unknown`](#remote-verify-host-unknown) | feature | 1 | live | A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result |
@@ -309,6 +309,7 @@ compares them with that page.
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
+| [`suite-check-refused`](#suite-check-refused) | suite-queue | 1 | live | qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets |
 | [`suite-serve-refused`](#suite-serve-refused) | suite-serve | 1 | live | A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
 | [`verify-env-change-unapproved`](#verify-env-change-unapproved) | verify-environment | 1 | live | A change of verify.environment that loosens it takes the owner's approval, and the suite runs only under the declaration qargi last accepted |
@@ -635,12 +636,12 @@ compares them with that page.
 
 ### verify-tree-unknown
 
-- Rule: feature verify and release verify run the suite and record a result only on a checkout whose tree they established.
-- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it).
+- Rule: feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it); a check of suite run --at is evidence for the tree of its commit and is held to it the same way.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
-- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`
-- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was
+- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite, or the command of a check of suite run --at, was not run and nothing was recorded`
+- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again (a check: suite run with the same --at); an earlier record of the branch is left as it was
 
 ### remote-verify-unreachable
 
@@ -2811,6 +2812,15 @@ compares them with that page.
 - Fields: `verb` (verb), `holder` (name), `waited` (count).
 - Message: `the suite queue is busy: {holder} holds the slot, and the wait of {waited} s reached --queue-wait`
 - Next, for a lead: qargi suite status shows the holder and the waiters; run {verb} again when the holder has ended, or without --queue-wait to wait for the slot; nothing was run, recorded or counted as an attempt
+
+### suite-check-refused
+
+- Rule: qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets.
+- Why: a check is evidence about one exact commit, run as feature verify runs its suite: a check of no commit, of a repository qargi has no answers for, or under a verify.environment the launcher cannot apply would be evidence about nothing; a check takes no waiver, because a waiver is the owner's, for one official run.
+- Exit 1, live.
+- Fields: `cause` (enum:no-project,rev-unknown,environment,launcher).
+- Message: `suite run --at was refused ({cause}); the command did not run to a result and no line was written to the history`
+- Next, for a lead: the line after this one says what is wrong: run the check in the repository of a stored project or set QARGI_PROJECT, name a commit of that repository, or correct verify.environment (docs/reference/verify-environment.md), which refuses feature verify at that head the same way
 
 ## Class suite-serve
 

@@ -1130,6 +1130,107 @@ class Expected(unittest.TestCase):
         self.assertEqual(H.expected(old, "make", None), (200, True))
 
 
+class Evidence(Base):
+    """The entries of qargi suite run (lib/history_write.py check and hand): evidence, counted apart, never a run of a verify."""
+
+    def write(self, kind, result="pass", status="0", project="demo", name="agent/x", command="make check", started="2026-12-02T10:00:00Z", seconds=30, log=True, names=None):
+        args = [kind, "--project", project, "--name", name, "--command=" + command, "--result", result, "--status", status, "--started", started,
+                "--seconds", str(seconds), "--queue-wait-s", "4", "--load-start", "0.25"]
+        if kind == "check":
+            args += ["--head", HEAD, "--tree", TREE, "--env-id=e1"]
+            if log:
+                args += ["--log", self.make_log("FAIL one\nok two\n")]
+            if names is not None:
+                n = os.path.join(self.tmp, "names")
+                with open(n, "w") as f:
+                    f.write("".join(x + "\n" for x in names))
+                args += ["--names", n]
+        self.assertEqual(W.write_main(args), 0)
+        return H.read(project, warn=False)[0][-1]
+
+    def test_a_check_entry_names_the_commit_the_tree_the_command_and_its_log(self):
+        e = self.write("check", result="fail", status="1", names=["FAIL one"])
+        self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), H.dumps(e))), [])
+        self.assertEqual((e["entry_kind"], e["name"], e["head"], e["tree"], e["command"], e["environment_id"], e["result"], e["status"], e["queue_wait_s"], e["load_start"]),
+                         ("check", "agent/x", HEAD, TREE, "make check", "e1", "fail", 1, 4, "0.25"))
+        self.assertEqual((e["failing_tests"], e["failing_total"]), (["FAIL one"], 1))
+        self.assertEqual(slurp(e["log"]), "FAIL one\nok two\n")
+        self.assertEqual(e["log"], os.path.join(self.state, "suite-logs", "runs", e["id"] + ".log"))
+        for k in ("verb", "branch", "gates", "attempt", "host"):
+            self.assertNotIn(k, e, "a check is no run of a verify")
+
+    def test_a_hand_entry_has_no_commit_and_no_log(self):
+        e = self.write("hand", result="interrupted", status="")
+        self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), H.dumps(e))), [])
+        self.assertEqual((e["entry_kind"], e["command"], e["result"], e["status"]), ("hand", "make check", "interrupted", None))
+        for k in ("head", "tree", "log", "environment_id", "verb", "attempt"):
+            self.assertNotIn(k, e)
+
+    def test_a_status_that_is_no_exit_status_writes_nothing(self):
+        for bad in ("256", "-1", "x", "1.0"):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                W.write_main(["hand", "--project", "demo", "--name", "n", "--command=c", "--result", "pass", "--status", bad, "--started", "2026-12-02T10:00:00Z", "--seconds", "1"])
+        self.assertFalse(os.path.exists(self.path()))
+
+    def test_a_check_is_no_attempt_of_a_verify(self):
+        self.write("check")
+        self.write("check", result="fail", status="2")
+        self.assertEqual(self.write_suite(command="make check", env_id="e1")["attempt"], 1)
+
+    def test_the_logs_of_checks_are_capped_with_the_suite_logs_and_never_protected(self):
+        first = self.write("check")
+        for _ in range(H.KEEP_LOGS):
+            self.write_suite(result="fail")
+        self.assertFalse(os.path.exists(first["log"]), "the log of the oldest check stays over the cap")
+
+    def test_the_list_shows_them_and_filters_by_their_kind(self):
+        self.write_suite()
+        c = self.write("check")
+        h = self.write("hand", name="bash run.sh")
+        rc, out, err = self.run_cli("history", "--project", "demo")
+        self.assertEqual((rc, err), (0, ""))
+        rows = [l.split() for l in out.splitlines()[1:]]
+        self.assertEqual([(r[1], r[2]) for r in rows], [("hand", "bash"), ("check", "agent/x"), ("suite", "x")])
+        self.assertEqual(rows[1][3:6], [HEAD[:8], TREE[:8], "pass"])
+        for kind, want in (("check", c["id"]), ("hand", h["id"])):
+            rc, out, _ = self.run_cli("history", "--project", "demo", "--kind", kind, "--json")
+            doc = json.loads(out)
+            self.assertEqual([e["id"] for e in doc["entries"]], [want], kind)
+            self.assertEqual(errors(K.validate(K.registry_path("qargi-history"), out)), [])
+        rc, out, _ = self.run_cli("history", "show", c["id"], "--project", "demo")
+        self.assertIn("status: 0\n", out)
+
+    def test_stats_counts_them_apart_and_the_figures_of_the_suite_entries_are_unchanged(self):
+        Stats.put(self, MAIN)                                                  # the helpers of Stats, on this test's state
+        before = Stats.stats(self)
+        before_text = Stats.text(self)
+        self.assertEqual(before["evidence"], {"check": H.by_result([]), "hand": H.by_result([]), "unplaced": 0})
+        self.write("check", seconds=60)
+        self.write("check", result="fail", status="1", seconds=120)
+        self.write("hand", seconds=3600, started="2026-12-03T10:00:00Z")
+        late = self.write("hand", result="interrupted", status="", seconds=600)
+        H.append("demo", {k: v for k, v in dict(late, id="9" * 16).items() if k != "started"})    # an entry whose start cannot be read
+        after = Stats.stats(self)
+        self.assertEqual({k: v for k, v in after.items() if k != "evidence"}, {k: v for k, v in before.items() if k != "evidence"})
+        ev = after["evidence"]
+        self.assertEqual((ev["check"]["total"], ev["check"]["pass"]["runs"], ev["check"]["fail"]["runs"]), ({"runs": 2, "seconds": 180, "median_seconds": 60}, 1, 1))
+        self.assertEqual((ev["hand"]["total"]["runs"], ev["hand"]["total"]["seconds"], ev["hand"]["interrupted"]["runs"], ev["unplaced"]), (3, 4800, 2, 0))
+        text = Stats.text(self)
+        self.assertTrue(text.startswith(before_text), "the lines of the suite figures are those before")
+        self.assertEqual(text[len(before_text):], "\nruns of qargi suite run (evidence, no verdict: not in the figures above):\n"
+                         "  check (--at REV): 2, 0.1 hours; pass 1, fail 1, interrupted 0\n  hand (without --at): 3, 1.3 hours; pass 1, fail 0, interrupted 2\n")
+        since = Stats.stats(self, "--since", "2026-12-03")["evidence"]                      # the hand run of 12-03 only; the one with no start cannot be placed
+        self.assertEqual((since["check"]["total"]["runs"], since["hand"]["total"]["runs"], since["unplaced"]), (0, 1, 1))
+        self.assertIn("  1 left out: their start cannot be placed against --since\n", Stats.text(self, "--since", "2026-12-03"))
+
+    def test_a_history_of_checks_only_has_no_suite_entries_and_says_what_it_has(self):
+        self.write("check")
+        rc, out, err = self.run_cli("history", "stats", "--project", "demo")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out, "no suite entries of demo\nruns of qargi suite run (evidence, no verdict: not in the figures above):\n"
+                         "  check (--at REV): 1, 0.0 hours; pass 1, fail 0, interrupted 0\n  hand (without --at): 0, 0.0 hours; pass 0, fail 0, interrupted 0\n")
+
+
 class Kinds(unittest.TestCase):
     def test_the_two_kinds_are_registered_drafts_of_schema_1(self):
         for k, verb in (("qargi-history-entry", "history show ID --json"), ("qargi-history", "history --json"), ("qargi-history-stats", "history stats --json")):

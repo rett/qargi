@@ -161,6 +161,8 @@ GATES_NOTE = ("Declared gates: the project answer gates is an ordered list of {n
               "A feature gate may name a release gate in covered_by when that gate's command runs the same check: release verify then lists the gate as covered by it and does not run it "
               "(its result is 'covered by NAME' when NAME passed, 'not run' when NAME failed or was not reached); feature verify still runs it. The name must be a release gate. "
               "Declare the gates cheapest first: a run stops at the first failed gate, so a cheap gate that fails first spares the cost of the slower ones after it. "
+              "When a failed gate ran after a gate of its tier that took at least 2 s more and at least twice as long (the seconds are whole seconds), the failure report says so in one line (advice: gate NAME (Ns) failed after gate SLOWER (Ms) of tier TIER, "
+              "which took longer: declare the gates cheapest first, since a run stops at the first failed gate); it changes no verdict and refuses nothing. "
               "The order is part of the identity of the gates (the command a record keeps), so a new order makes the earlier runs stale: a verify of the old order no longer counts, and the suite runs again.")
 OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, when another suite may be running: a whole-suite run of the project in progress, a local run "
                    "of the repository with a file changed in the last QARGI_ACTIVE_MINUTES minutes (default 10), or a tests/run.sh process in the repository (Linux); a run of this user that holds or waits in the queue of the whole-suite runs is named by the queue (below), not warned about.")
@@ -863,9 +865,9 @@ COMMANDS = {
         },
     },
     "history": {
-        "summary": "The history of the whole-suite runs and of the review reports of a project: evidence, newest first, and the figures of its runs",
+        "summary": "The history of the whole-suite runs, the suite run checks and the review reports of a project: evidence, newest first, and the figures of its runs",
         "desc": ("Every run of qargi feature verify and qargi release verify leaves one entry in the history of its project when it ends, pass or fail (and as interrupted when the verb is "
-                 "stopped before it had a verdict), and every qargi review check of a report-only run of the lead's registry leaves one for the report. The file is STATE/history/PROJECT.jsonl: "
+                 "stopped before it had a verdict), every qargi suite run in a project leaves one of the kind check (with --at REV: the commit, its tree, the command, the result, the exit status and the log) or hand (without it: the command, the result and the exit status), and every qargi review check of a report-only run of the lead's registry leaves one for the report. Entries of kind check and hand are evidence; no verb accepts them as a verdict: they write no record of a branch, are no attempt of a verify, and feature finish, release start and release finish refuse a head that has only such lines as they refuse one with no run. The file is STATE/history/PROJECT.jsonl: "
                  "one JSON object a line, appended and never rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
                  "is still the record of the branch. A suite entry names the verb, the feature or version, the branch, the head and the tree of the head, the command and the id of verify.environment it ran under, "
                  "each gate with its result and seconds, the result, the times, the failing tests (the lines the failure report prints, at most 200), the load average at the start and the end, the attempt "
@@ -878,13 +880,13 @@ COMMANDS = {
                  "and name follows on another head: a pass that cannot have been the last one; the history does not know whether a pass was merged, so the last pass is not called used), the reruns of a key (head, tree, command "
                  "and environment id) that already had a fail and how many of them passed, the same by tree, the heads with more than one interruption, the passes, median, 90th percentile and last three seconds of each command "
                  "identity and environment id, and, for a run with declared gates, the passes, fails and median seconds of each gate and the fails of a gate that ran after a slower gate had ended in the same run. Each id counts "
-                 "once, only suite entries count, and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
+                 "once, only suite entries count (the check and hand entries are counted apart: their runs, hours and median seconds by result, evidence in --json, and a last block in text), and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
                  "figure and counted as without, never guessed. It reads the same file as the list, with the same skipped lines, project and member guard."),
         "scripts": ["history.py"],
         "usage": [("ACTION", ("show", "stats"), True), ("ID", "none", True)],
         "opts": [PROJECT_OPT,
-                 opt("--kind", "only entries of this kind: suite or review (a list, not show or stats)", "KIND", ("suite", "review")),
-                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite entry or the base of a review entry (a list, not show or stats)", "SHA"),
+                 opt("--kind", "only entries of this kind: suite, review, check or hand (a list, not show or stats)", "KIND", ("suite", "review", "check", "hand")),
+                 opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite or check entry or the base of a review entry (a list, not show or stats)", "SHA"),
                  opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
                  opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
                  opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],
@@ -902,14 +904,26 @@ COMMANDS = {
                  "suite serve makes a whole-suite run for another host (docs/reference/suite-serve.md)."),
         "scripts": ["suite.sh"],
         "verbs": {
-            "run": verb("Run a command as a whole-suite run: take a slot of the queue, run it, give the slot back", [("--", ("--",)), ("COMMAND", "none"), ("ARGS", "none", True)],
-                        [opt("--expect", "how long COMMAND is expected to take, a whole number of minutes from 1 to 1440, before the --: what suite status and a waiting run work their times out from (without it the length is unknown); it bounds nothing", "MINUTES")],
+            "run": verb("Run a command as a whole-suite run: take a slot of the queue, run it, give the slot back; with --at, on the tree of a commit as feature verify runs its suite", [("--", ("--",)), ("COMMAND", "none"), ("ARGS", "none", True)],
+                        [opt("--expect", "how long COMMAND is expected to take, a whole number of minutes from 1 to 1440, before the --: what suite status and a waiting run work their times out from (without it the length is unknown); it bounds nothing", "MINUTES"),
+                         opt("--at", "run COMMAND on the tree of the commit REV names (a branch, a tag or a commit of the repository of the project in effect), by the path of feature verify, and leave a line of kind check: evidence, no verdict", "REV")],
                         desc=("For a suite run by hand, or by a supervisor to verify a run: the command follows -- (what follows is the command's own, a --json or a --help of it included). The run waits its turn in the queue "
                               "(a line on standard error names the holder and its place, as for the verify verbs; no bound on the wait), holds the slot while COMMAND runs, with its standard input, output and error as they are, "
                               "lets it go when COMMAND ends and exits with the status of COMMAND (127 or 126 when it cannot be run). COMMAND runs without the descriptor of the slot, so nothing it starts keeps the slot. "
-                              "It records nothing in the history of the whole-suite runs (qargi history): the history is for feature verify and release verify, which say what was verified. "
-                              "The queue shows it as the verb suite run, named by the command and, when it is a word and no option, its first argument. --expect is its one option and stands before the --; it does not take the global --json (a usage error, exit 2)."),
-                        examples=["qargi suite run -- bash tests/run.sh -j 4", "qargi suite run --expect 25 -- bash tests/run.sh -j 4", "qargi suite run -- make test"]),
+                              "In a stored project (the one in effect) it leaves one line of kind hand in the history of the project (qargi history) when COMMAND ends: the command, pass for an exit status of 0 or fail for any other (interrupted when the run is stopped while COMMAND runs), the exit status, the times and the wait; outside a project nothing is written. "
+                              "The line is evidence, so that a rehearsal of the whole suite is counted by qargi history stats, and no verdict: no record of a branch is written and no verb reads it. "
+                              "The queue shows it as the verb suite run, named by the command and, when it is a word and no option, its first argument. --expect and --at stand before the --, each once; it does not take the global --json (a usage error, exit 2). "
+                              "With --at REV the run is a check of a commit of the project in effect (QARGI_PROJECT, else the one whose repository holds the current directory): COMMAND runs on the tree of REV by the path of feature verify, with nothing added, "
+                              "in a detached temporary worktree of the commit without git's replace objects, through the verify.environment launcher when it is on (as one command, the way the test command runs; never the declared gates), with the skip report (SUITE_SKIPS), "
+                              "its output shown and kept in a log (STATE/suite-logs/PROJECT.check-COMMIT.log, and as the log of its history entry), and the slot held until the log is read. "
+                              "A part of verify.environment that the launcher's attempt refuses ends it before anything runs: a check takes no waiver. "
+                              "It leaves one line of kind check in the history (the commit, its tree, the command, the result, the exit status, the failing tests and the log) and writes no record of a branch, "
+                              "so it is evidence and never a verdict: feature finish, release start and release finish refuse a head that only checks have run exactly as one with no run. It exits with the status of COMMAND, "
+                              "1 when REV names no commit, outside a stored project or when the launcher refuses (the refusal suite-check-refused, with the cause no-project, rev-unknown, environment or launcher and a line that says what is wrong) "
+                              "or when the tree of its checkout cannot be established (verify-tree-unknown, as for a verify: nothing is run and no line is written), and prints the failure report of a verify after a failing command. "
+                              "It builds no clone and shares no code with suite serve, which runs a whole suite for another host in a clone of its own; the two share the functions of feature verify."),
+                        examples=["qargi suite run -- bash tests/run.sh -j 4", "qargi suite run --expect 25 -- bash tests/run.sh -j 4", "qargi suite run -- make test",
+                                  "qargi suite run --at agent/fix-x -- bash tests/run.sh -j 2 --tier fast"]),
             "status": verb("List the holder of the slot and the runs that wait, in the order they will be served", [], [opt("--json", "print one document of the draft kind qargi-suite-queue (qargi help json qargi-suite-queue): state, holder and waiting; checked against its registry file before it is printed (exit 70 when it fails)")],
                            desc=("One line each: position (holder first, then 1, 2, ...), project, verb, name, the commit it runs on, how long it has held the slot or waited, the pid of the shell that holds or waits, and when the holder is expected to end (ends about HH:MM, local time, with the minutes it is past that) or the waiter to start (starts about HH:MM): the end of the holder and the expected lengths of the waiters before it, added up. "
                                  "~ marks a time that builds on a guess (fewer than three passes of the command in the history, or a holder past its end), and ? a time that is not known, as is every one after it: no pass in the history, a suite run without --expect, or a record of an older version. "

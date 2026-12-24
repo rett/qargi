@@ -3,7 +3,7 @@
 Running two whole suites at once can cause timeouts. For the same user on the same host, participating runs share one **slot** across projects when they use the same effective state directory and its `suite-queue/lock` file. The queue serves runs first in, first out. Runs outside this queue may overlap, including suites started directly or under a different lock.
 
 - `qargi feature verify` and `qargi release verify` take the slot just before the suite starts. After the suite ends, they read the available outputs (log, gate list and launcher reports), then release the slot before finishing the command. A project without declared gates need not produce a gate list. On both commands, `--queue-wait SECONDS` bounds the wait for the slot (`suite-queue-busy` at the limit).
-- `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs.
+- `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs. With `--at REV` it is a [check of a commit](#a-check-of-a-commit): the command runs on the tree of REV as `feature verify` runs its suite.
 - `qargi suite serve` takes the slot for a run that [another host asks for](suite-serve.md), as `feature verify` does; it is listed with the verb `suite serve` and the name of the feature.
 
 `qargi suite status [--json]` shows who holds the slot, who waits, and when each is expected to end or start (see [Expected ends and starts](#expected-ends-and-starts)). Checks a member runs in its clone stay outside the queue (see [Lead side only](#lead-side-only)).
@@ -75,7 +75,28 @@ They are shown here:
 
 ## `qargi suite run [--expect MINUTES] -- COMMAND [ARGS...]`
 
-Takes a slot (waiting its turn, with no bound), runs COMMAND with its standard input, output and error as they are, lets the slot go and exits with the status of COMMAND (127 or 126 when it cannot be run). What follows `--` is the command's own, a `--json` or a `--help` of it included. The one option of `suite run` stands before the `--`: `--expect MINUTES`, a whole number from 1 to 1440, says how long COMMAND is expected to take ([above](#expected-ends-and-starts)); it stops nothing when the time is over. It records **nothing in the history**: that is for `feature verify` and `release verify`, which say what was verified, and a command that qargi does not know is not evidence of anything. The queue shows it as the verb `suite run`, named by the command and, when it is a word and not an option, its first argument (`bash run.sh`), never the rest of the line.
+Takes a slot (waiting its turn, with no bound), runs COMMAND with its standard input, output and error as they are, lets the slot go and exits with the status of COMMAND (127 or 126 when it cannot be run). What follows `--` is the command's own, a `--json` or a `--help` of it included. The one option of `suite run` stands before the `--`: `--expect MINUTES`, a whole number from 1 to 1440, says how long COMMAND is expected to take ([above](#expected-ends-and-starts)); it stops nothing when the time is over. In a stored project (the one in effect: `QARGI_PROJECT`, else the one whose repository holds the current directory) it leaves **one line of kind `hand`** in the [history](history.md) of the project when COMMAND ends: what the queue showed, the command (each word quoted as the shell reads it), `pass` for an exit status of 0 or `fail` for any other, the exit status, the times, the wait in the queue and the load; `interrupted` when the run is stopped while COMMAND runs. A run that never had the slot leaves none, and outside a project nothing is written. The line is evidence, so that a rehearsal of the whole suite is seen in `qargi history stats`; it is **no verdict**: no record of a branch is written, no verb reads the line, and `feature finish`, `release start` and `release finish` refuse a head with only such lines as they refuse one with no run. A line that cannot be written is a warning, and the status is COMMAND's. The queue shows it as the verb `suite run`, named by the command and, when it is a word and not an option, its first argument (`bash run.sh`), never the rest of the line.
+
+## A check of a commit
+
+```
+qargi suite run [--expect MINUTES] --at REV -- COMMAND [ARGS...]
+```
+
+COMMAND runs on the tree of the commit REV names (a branch, a tag or a commit of the repository of the project in effect: `QARGI_PROJECT`, else the one whose repository holds the current directory), **by the path of `feature verify`, with nothing added**:
+
+- a detached temporary worktree of the commit, made and removed as a verify makes and removes its own, without git's replace objects (also for COMMAND, which gets `GIT_NO_REPLACE_OBJECTS=1`); the main checkout and what is uncommitted there play no part;
+- the `verify.environment` launcher when the project declares it, with the same attempt before the run; COMMAND is one command, as the test command is run (`bash -c` of its words, each quoted as the shell reads it), never the declared gates;
+- the skip report (`SUITE_SKIPS`) and the log, shown as it comes and kept as `suite-logs/PROJECT.check-COMMIT.log` and as the log of its history entry;
+- the slot of the queue, taken after the worktree is made and held until the log is read. The queue lists it as `suite run`, named `COMMAND at REV`, with its commit.
+
+It prints `running a check of REV at COMMIT (tree TREE) in a temporary worktree: COMMAND`, the output of COMMAND, and as its last line `check: pass at COMMIT (REV), exit status 0: evidence, no verdict (no record of a branch was written; feature verify and release verify make the runs that count)`, with `fail` and the failure report of a verify (the failing tests, the log) when COMMAND ends with another status. It exits with the status of COMMAND.
+
+It leaves **one line of kind `check`** in the [history](history.md) and **no record of a branch**. A check is evidence and never a verdict: `feature finish`, `release start` and `release finish` refuse a head that only checks have run exactly as one with no run, and the record of a branch is the same, byte for byte, before and after. It is the way to run the gates and the DONE check of a task at take-in, and the failed checks of a run after a fix, under the conditions of the official run without running the whole suite.
+
+Refused, with nothing run and no line written (exit 1, the refusal [`suite-check-refused`](refusals.md#suite-check-refused) with its cause and a `more:` line that says what is wrong): a REV that names no commit (`rev-unknown`), a check outside a stored project (`no-project`), and a part of `verify.environment` that the launcher's attempt refuses (`environment`, the codes of the parts in the `more:` line). **A check takes no waiver**: the waiver of a part is the owner's, for one run of a verify. A run that the launcher refuses (`launcher`) or that leaves no report (a failure, not a refusal) has no result and leaves no line, as for a verify, and so does a checkout whose tree cannot be established (the refusal [`verify-tree-unknown`](refusals.md#verify-tree-unknown), as for a verify). A check that is stopped while COMMAND runs leaves a line with the result `interrupted`.
+
+It shares the functions of `feature verify` (`lib/gitflow.sh`) and no code of [`suite serve`](suite-serve.md), which builds a clone of its own for a run another host asks for.
 
 ## `qargi suite status [--json]`
 

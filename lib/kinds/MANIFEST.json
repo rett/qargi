@@ -85,21 +85,21 @@
    "kind": "qargi-history",
    "status": "draft",
    "schema": 1,
-   "sha256": "29ba97f44dd7952fae1f6c6f3c81510fed99ed56266a566580af332b61004364",
+   "sha256": "1f1e55179e53f106869214df5bd91bc42325e505d180bfd29469984fce8f4b94",
    "frozen": {}
   },
   {
    "kind": "qargi-history-entry",
    "status": "draft",
    "schema": 1,
-   "sha256": "ed043594eda648aaaafecdba1800e952adeb82ea0e624d20a687c5af23a91394",
+   "sha256": "a151427b623fdd93905017f4fa20e7975faca7364f0b5ef68d1486a5ca7a8949",
    "frozen": {}
   },
   {
    "kind": "qargi-history-stats",
    "status": "draft",
    "schema": 1,
-   "sha256": "e438c50c4b70b80382a9ddbef7eb7d15545186546455a70a0eb2e30d542ed35f",
+   "sha256": "ca42836d166a7c1b6e3a4d0117da45ec654576d872b0ea78849f599a8bec34e8",
    "frozen": {}
   },
   {
@@ -223,7 +223,7 @@
    "kind": "qargi-suite-queue",
    "status": "draft",
    "schema": 1,
-   "sha256": "a81162c967473093f94b4a9e7fabbdb1468413f07e1f0802ecd249b902586741",
+   "sha256": "d38a78aa17ec1359d51425d0c10424f69b0959d9bf1fa74fe4f21f36e18a8486",
    "frozen": {}
   }
  ]
