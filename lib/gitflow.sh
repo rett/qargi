@@ -1631,8 +1631,20 @@ trailer_scan() {
 }
 # trailer_stored COMMIT FILE -> writes the message of COMMIT into FILE as the commit object stores it (one git cat-file; the headers are not in it, nothing is decoded)
 trailer_stored() { trailer_git cat-file commit "$1" > "$2.object" 2>/dev/null && sed '1,/^$/d' "$2.object" > "$2" 2>/dev/null; }
+# trailer_hit_split HIT -> what scrub_trailer_hit printed (LINE:TEXT<TAB>WHY), taken apart: TH_LINE (empty when it names no line), TH_TEXT as it is shown
+# (scrub_first_lines) and TH_WHY. The split is at the last TAB: the text is the commit's and can hold TABs, the reason is qargi's and holds none. sed makes it, in time that
+# grows with the length of the line (a pattern of the shell takes the square of it), and only the first 64 KiB of the text go on from there.
+TH_LINE='' TH_TEXT='' TH_WHY=''
+trailer_hit_split() {
+  local text
+  TH_LINE='' TH_TEXT=''
+  TH_WHY=$(printf '%s\n' "$1" | LC_ALL=C sed 's/^.*\t//')
+  text=$(printf '%s\n' "$1" | LC_ALL=C sed 's/\t[^\t]*$//' | LC_ALL=C cut -b1-65536)
+  [[ $text =~ ^([0-9]+): ]] || return 0
+  TH_LINE=${BASH_REMATCH[1]} TH_TEXT=$(scrub_first_lines "${text#*:}")
+}
 _trailer_scan() { # TIP DIR
-  local tip=$1 d=$2 hit hrc revs c n=0 why at enc=1   # enc: a commit of the range may name an encoding (known to be none only once the range is read)
+  local tip=$1 d=$2 hit hrc revs c n=0 at enc=1   # enc: a commit of the range may name an encoding (known to be none only once the range is read)
   local -a rl=()
   if trailer_git -c log.showSignature=false log --no-color --encoding=UTF-8 '--format=%x1e%H %e%n%B' "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- > "$d/range" 2>/dev/null; then
     # a commit that names an encoding: the bytes it stores are read too, by a second git log appended to the same file
@@ -1664,11 +1676,11 @@ _trailer_scan() { # TIP DIR
     [ -n "$hit" ] || continue
     n=$((n + 1))
     [ "$n" -le 20 ] || continue
-    why=${hit#*$'\t'}; hit=${hit%%$'\t'*}
+    trailer_hit_split "$hit"
     TRAILER_SHAS+=${TRAILER_SHAS:+,}${c:0:12}
-    if [[ $hit =~ ^([0-9]+): ]]; then at="line ${BASH_REMATCH[1]}: \"$(scrub_first_lines "${hit#*:}")\""
+    if [ -n "$TH_LINE" ]; then at="line $TH_LINE: \"$TH_TEXT\""
     else at="a line of its message that cannot be shown here (it holds bytes that are no text in this locale)"; fi
-    TRAILER_HITS+="${TRAILER_HITS:+; }${c:0:12} $at ($why)"
+    TRAILER_HITS+="${TRAILER_HITS:+; }${c:0:12} $at ($TH_WHY)"
   done
   [ "$n" -le 20 ] || TRAILER_HITS+="; and $((n - 20)) more"
   TRAILER_N=$n
@@ -1695,7 +1707,7 @@ trailer_gate() {
 # line says which commit and line, then MORE. A message that cannot be read ends the verb (exit 1). With the rule off it returns at once and runs no git.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
 trailer_merge_gate() {
-  local c=$3 d hit hrc=0 why at
+  local c=$3 d hit hrc=0 at
   [ -n "$TRAILER_LOADED" ] || trailer_load
   [ -n "$TRAILER_ON" ] || return 0
   d=$(mktemp -d "${TMPDIR:-/tmp}/qargi-trailers.XXXXXX") || fail "$1: no temporary directory could be made under ${TMPDIR:-/tmp} for the check of the attribution lines of the merge ${c:0:12}: nothing was moved or pushed"
@@ -1705,10 +1717,10 @@ trailer_merge_gate() {
   rm -rf -- "$d"
   [ "$hrc" = 0 ] || fail "$1: the message of the merge ${c:0:12} could not be read for its attribution lines: nothing was moved or pushed"
   [ -n "$hit" ] || return 0
-  why=${hit#*$'\t'}; hit=${hit%%$'\t'*}
-  if [[ $hit =~ ^([0-9]+): ]]; then at="line ${BASH_REMATCH[1]} of its message: \"$(scrub_first_lines "${hit#*:}")\""
+  trailer_hit_split "$hit"
+  if [ -n "$TH_LINE" ]; then at="line $TH_LINE of its message: \"$TH_TEXT\""
   else at="a line of its message cannot be shown here (it holds bytes that are no text in this locale)"; fi
-  REFUSE_MORE="${c:0:12} is ${5:-the merge this finish made}; $at ($why). $4"
+  REFUSE_MORE="${c:0:12} is ${5:-the merge this finish made}; $at ($TH_WHY). $4"
   refuse finish-trailer-rejected verb="$1" branch="$2" count=1 commits="${c:0:12}"
 }
 # trailer_plan_line BRANCH TIP -> with the rule on, the plan line of a finish that the gate passed: the rule, its keys, how many commits of BRANCH at TIP no long-lived

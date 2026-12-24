@@ -246,6 +246,22 @@ git -C "$sh" branch develop "$tip~1"; out=$(R=$sh fn 'trailer_gate "feature fini
 [ $rc = 1 ] && refused finish-trailer-rejected "feature finish" "$out" && grep -q ': 1 commit(s) of feature/two carry ' <<<"$out" \
   && ok "and a shallow clone that holds the whole range is read as any other" || no "shallow, whole range: rc=$rc $out"
 
+# 10. the matcher's answer is taken apart at its last TAB, in time that does not grow with the square of the line
+msg tabs 'task\n\nCo-Authored-By:\tExample\t\033]0;title\007\033[31mAgent <agent@example.com>\n'
+git -C "$R" branch -f agree/tabs develop; c=$(mkc agree/tabs "$T/m/tabs")
+{ printf 'task\n\nCo-Authored-By: '; head -c 200000 /dev/zero | tr '\0' a; printf '\tend\n'; } > "$T/m/long"
+git -C "$R" branch -f agree/long develop; cl=$(mkc agree/long "$T/m/long")
+want=$'Co-Authored-By:\tExample\t]0;title[31mAgent <agent@example.com>'
+for g in 'trailer_gate "feature finish" agree/t "$1" CLEAR' 'trailer_merge_gate "feature finish" agree/t "$1" CLEAR'; do
+  name=${g%% *}
+  out=$(fn "$g" "$c" 2>&1); rc=$?
+  [ $rc = 1 ] && grep -qF "\"$want\" (review.trailer_policy is reject). CLEAR" <<<"$out" && ! LC_ALL=C grep -q $'[\001-\010\013-\037\177]' <<<"$out" \
+    && ok "$name: a refused line that holds TABs is shown whole, without its control characters, and with the reason" || no "$name tabs: rc=$rc $(cat -v <<<"$out")"
+  t0=$SECONDS; out=$(fn "$g" "$cl" 2>&1); rc=$?; dt=$((SECONDS - t0))
+  [ $rc = 1 ] && [ "$dt" -lt 10 ] && refused finish-trailer-rejected "feature finish" "$out" && grep -q 'line 3.*: "Co-Authored-By: a*" (review.trailer_policy is reject)\. CLEAR$' <<<"$out" && [ "${#out}" -lt 4000 ] \
+    && ok "$name: a refused line of 200 kB is refused within 10 s, cut to 300 characters, with the reason" || no "$name long: rc=$rc in $dt s, ${#out} characters"
+done
+
 # 11. a merge resolved by hand and taken with --resolved: refused while its worktree is there, taken after an amend; with the rule off taken as before
 conflict() { # NAME: feature NAME and develop change clash.txt each, and qargi feature sync NAME stops on the conflict (exit 3); prints the worktree kept
   local w
