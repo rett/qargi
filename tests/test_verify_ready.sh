@@ -155,10 +155,11 @@ rm -f "$IR"
 # the checks come before the slot of the queue: a head finish would refuse is refused as such while another run holds the slot, and does not wait for it
 "$DA" suite run -- sh -c "touch $T/slot; until [ -e $T/go ]; do sleep 0.05; done" >/dev/null 2>&1 & hp=$!
 wait_until '[ -e "$T/slot" ]' 30 || no "the slot was not taken"
-rm -f "$T/ran"; t0=$SECONDS
+rm -f "$T/ran"
 run $F verify rh --queue-wait 0
-{ [ "$rc" = 1 ] && contract | grep -q '"code":"verify-not-finishable"' && ! grep -q 'suite-queue-busy' "$T/e" && ! saw 'suite queue:' && [ $((SECONDS - t0)) -lt 20 ] && [ ! -e "$T/ran" ]; } \
-  && ok "with the slot held by another run and --queue-wait 0 the head is refused as verify-not-finishable, not suite-queue-busy, and nothing waits" || no "before the slot: rc=$rc $(out)"
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"verify-not-finishable"' && ! grep -q 'suite-queue-busy' "$T/e" && ! saw 'suite queue: ' && [ ! -e "$T/ran" ] \
+    && [ "$("$DA" suite status --json | jq -r '.waiting | length')" = 0 ]; } \
+  && ok "with the slot held by another run and --queue-wait 0 the head is refused as verify-not-finishable, not suite-queue-busy, and nothing waits in the queue" || no "before the slot: rc=$rc $(out)"
 touch "$T/go"; wait "$hp"; rm -f "$T/go" "$T/slot"
 $F sync rh >/dev/null 2>&1
 
