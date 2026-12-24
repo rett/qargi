@@ -16,8 +16,8 @@ commit), in scratch repositories made by the real git.
   tag state      tag_state(): signed (the principal of the line, or the one given; an sk key's application unchecked without one),
                  unsigned (annotated, lightweight), no key in use (no signers file, a refused one, a key listed twice, no key for git), does
                  not verify (another key, a key not listed for git, an expired line, another target or name, a signature of another object,
-                 a signature block that is no SSH signature), not checked (usage, odd tag names, git, the key tool, a failure); replace
-                 objects do not substitute; one read of the object
+                 a signature block that is no SSH signature; the object is judged before the signers file), not checked (usage, odd tag
+                 names, git, the key tool, a failure); replace objects do not substitute; one read of the object
   commands       lib/release_sign.py tag-state and signing-state: one JSON line, exit 0 for every state and 1 for a wrong call, the owner
                  answers or the line's principal, the home and the system signers file
   before/after   verify_object() with its object read factored out (_load_object()) gives the receipt, or the refusal code and text, that the
@@ -687,14 +687,19 @@ class TagState(Base):
         self.expect("unsigned", "annotated", self.tag(self.r, self.c, sign=False), signers=None, signers_refusal=missing)
         self.expect("unsigned", "lightweight", self.c, signers=None, signers_refusal=missing)
 
-    def test_no_key_in_use(self):
+    def missing(self):
+        """The refusal read_signers() gives on a host with no owner signers file (signers-missing)."""
         empty = os.path.join(self.tmp, "empty")
-        os.makedirs(os.path.join(empty, "qargi-home"))
+        os.makedirs(os.path.join(empty, "qargi-home"), exist_ok=True)
         try:
             O.read_signers(automated=(), root=empty, home=os.path.join(empty, "qargi-home"), root_uid=os.geteuid())
-            self.fail("an owner signers file was found")
         except O.OwnerSigError as e:
-            missing = e
+            self.assertEqual(e.code, "signers-missing")
+            return e
+        self.fail("an owner signers file was found")
+
+    def test_no_key_in_use(self):
+        missing = self.missing()
         r = self.expect("no-key", "signers-missing", self.genuine, signers=None, signers_refusal=missing)
         self.assertEqual((r["signers_path"], r["unprotected"]), (None, None))
         twice = self.refusal(self.lines + [self.lines[0].replace(PRINCIPAL, "again@test.invalid")], "twice")     # a key listed twice
@@ -752,6 +757,18 @@ class TagState(Base):
         r = self.state(self.write(self.r, "tag", garbled))
         self.assertEqual(r["state"], "not-verified")
         self.assertTrue(r["code"].startswith("sig-"), r)
+
+    def test_the_object_is_judged_before_the_signers_file(self):
+        # a signature block on a host with no owner signers file: an object that is not the tag asked for, or a block that is no SSH signature,
+        # does not verify (its exact code), never "no key in use"
+        none = dict(signers=None, signers_refusal=self.missing())
+        self.expect("no-key", "signers-missing", self.genuine, **none)                      # the genuine tag itself: no key in use
+        self.expect("not-verified", "object-target", self.genuine, target=self.commit(self.r), **none)
+        self.expect("not-verified", "object-tag-name", self.genuine, tag_name="2.0", **none)
+        pgp = self.tag_bytes(self.c, sign=False) + b"-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n"
+        self.expect("not-verified", "object-sig", self.write(self.r, "tag", pgp), **none)
+        garbled = self.tag_bytes(self.c, sign=False) + b"-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n"
+        self.expect("not-verified", "sig-malformed", self.write(self.r, "tag", garbled), **none)    # the parser's code
 
     def test_replace_objects_do_not_substitute(self):
         forged = self.tag(self.r, self.c, message=b"a forged release\n", sign=False)
@@ -887,6 +904,8 @@ class Commands(Base):
         doc = self.tag_state(self.genuine, root=empty)
         self.assertEqual((doc["state"], doc["code"], doc["signers_path"]), ("no-key", "signers-missing", None))
         self.assertEqual(self.tag_state(self.tag(self.r, self.c, sign=False), root=empty)["state"], "unsigned")
+        doc = self.tag_state(self.genuine, target=self.commit(self.r), root=empty)         # the object is judged before the signers file
+        self.assertEqual((doc["state"], doc["code"]), ("not-verified", "object-target"))
         twice = os.path.join(self.tmp, "twice")
         try:
             H.signers(twice, self.lines + [self.lines[0].replace(PRINCIPAL, "again@test.invalid")])
