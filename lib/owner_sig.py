@@ -68,7 +68,9 @@ own parsers, which refuse sk types.
                       sig-flags
         no-key        "no key in use": a signature is there and nothing can check it on this host; CODE signers-missing, signers-unsafe,
                       signers-grammar or signers-not-distinct (the signers file is refused: SIGNERS_REFUSAL), no-git-key (no line lists
-                      namespace git; with PRINCIPAL, no line lists git for it), or sig-principal. Never unsigned and never signed.
+                      namespace git; with PRINCIPAL, no line lists git for it). Never unsigned and never signed. verify()'s
+                      sig-principal (no line names the principal) is not reached: a given PRINCIPAL has passed the no-git-key check,
+                      and without one the principal is a line's own; it would read does not verify.
                       no-git-key counts every line that names namespace git (for PRINCIPAL), whatever its state: where the only such lines
                       have expired or have a key type git does not admit, an existing tag reads does not verify with the exact code
                       (sig-expired, sig-type, sig-key), which says more. lib/release_sign.py signing-state, for a tag still to be made,
@@ -1367,7 +1369,6 @@ TAG_STATES = {"signed": "signed", "unsigned": "unsigned", "no-key": "no key in u
 NO_GIT_KEY = "no-git-key"          # tag_state()'s code: the signers file lists no key for git (for the principal given)
 _NOT_CHECKED = ("usage", "object-read", "object-trust", "git-missing", "git-unsafe", "keygen-missing", "keygen-unsafe")
 _SIGNERS_REFUSED = ("signers-missing", "signers-unsafe", "signers-grammar", "signers-not-distinct")
-_NO_KEY = _SIGNERS_REFUSED + ("sig-principal",)
 
 
 def _state(out, state, code, why):
@@ -1396,7 +1397,7 @@ def tag_state(git_dir, oid, tag_name, target, *, signers, signers_refusal=None, 
         why = str(e)[len(e.code) + 2:]
         if e.code in _NOT_CHECKED:
             return _state(out, "not-checked", e.code, why)
-        if e.code in _NO_KEY:
+        if e.code in _SIGNERS_REFUSED:
             return _state(out, "no-key", e.code, why)
         return _state(out, "not-verified", e.code, why)
     except Exception as e:                                     # the helper itself failed: never one of the four states

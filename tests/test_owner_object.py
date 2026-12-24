@@ -713,6 +713,19 @@ class TagState(Base):
             self.expect("no-key", code, self.genuine, signers=None, signers_refusal=O.OwnerSigError(code, "refused"))
         self.expect("not-checked", "usage", self.genuine, signers=None, signers_refusal=O.OwnerSigError("usage", "a root that is not normal"))
 
+    def test_sig_principal_is_not_no_key(self):
+        # verify()'s sig-principal is not reached (a given principal passed the no-git-key check; otherwise it is a line's own); if it were, it
+        # would not read "no key in use"
+        self.expect("no-key", "no-git-key", self.genuine, principal="someone@test.invalid", application=APP)
+        saved = O._object_receipt
+        self.addCleanup(setattr, O, "_object_receipt", saved)
+        def refuse(*a, **kw):
+            raise O.OwnerSigError("sig-principal", "the signers file lists no key for %s" % kw["principal"])
+        O._object_receipt = refuse
+        for kw in ({}, {"principal": PRINCIPAL, "application": APP}):
+            with self.subTest(kw=kw):
+                self.expect("not-verified", "sig-principal", self.genuine, **kw)
+
     def test_a_key_not_listed_for_git_and_an_expired_key(self):
         only_sk = H.signers(os.path.join(self.tmp, "sk"), self.lines[1:])
         r = self.expect("not-verified", "sig-key", self.genuine, signers=only_sk)

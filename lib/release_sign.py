@@ -93,7 +93,7 @@ this file or any argument of it. The open request of the list is $STATE/release/
                                                  a wrong call (an option missing or unknown). STATE: signed (the tag object verifies by its id in the
                                                  namespace git by a key the owner signers file lists now), unsigned (CODE lightweight or annotated: no
                                                  signature block), no-key ("no key in use": CODE signers-missing, signers-unsafe, signers-grammar,
-                                                 signers-not-distinct, no-git-key or sig-principal), not-verified ("does not verify": CODE the refusal of
+                                                 signers-not-distinct or no-git-key), not-verified ("does not verify": CODE the refusal of
                                                  verify_object(), such as sig-key, sig-expired, object-target, object-sig) or not-checked (CODE usage,
                                                  object-read, object-trust, git-missing, git-unsafe, keygen-missing, keygen-unsafe, or error: the helper
                                                  itself failed). With AF the principal and application are owner.principal and owner.application
