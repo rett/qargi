@@ -986,6 +986,27 @@ class ApplyAndSignals(Integration):
                          {k: facts[k] for k in ("launched", "seconds", "usage")})
         self.assertEqual((doc["attempts"][-1]["outcome"], doc["observed"], doc["disposition"]), ("ok", {"model": None, "effort": None}, "discarded"))
 
+    def test_a_real_prepare_gives_the_receipt_the_repository_profile(self):
+        """qargi local prepare with a task block and a profile of the project's repository (CONF/profiles/repo.md, named after repo.path): the
+        registry row keeps repo_profile ({file, sha256}), and the receipt of local clean copies it."""
+        text = "# Profile of the fixture\n\nGates: `true`.\n"
+        (self.conf / "profiles").mkdir()
+        (self.conf / "profiles/repo.md").write_text(text)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        (self.root / "task.txt").write_text("Change nothing.\n")
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example", "--scratch", self.root,
+                       "--task-file", self.root / "task.txt", "--done", "true")
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        self.store = A.Store(self.run)
+        self.record = Path(self.store.path) / "state.json"
+        self.assertIn("REPO_PROFILE=%s (sha256 %s), in the task block" % (self.conf / "profiles/repo.md", digest[:12]), out.splitlines())
+        self.assertIn("\nPROFILE:\n" + text, (self.run / "task.md").read_text())
+        self.assertEqual(self.registry_row()["repo_profile"], {"file": "repo.md", "sha256": digest})
+        identity = self.state_json()["prepared"]["identity"]
+        self.cmd("local", "clean", self.run, "--discard")
+        doc = json.loads((self.state / "attempts" / ".receipts" / ("%s.%s.json" % (self.run.name, identity))).read_text())
+        self.assertEqual(doc["repo_profile"], {"file": "repo.md", "sha256": digest, "why": None})
+
     def test_report_publication_status_and_conflict(self):
         for command in (("review", "save"), ("local", "report")):
             for status, other in (("BLOCKED", "DONE"), ("DONE", "BLOCKED")):

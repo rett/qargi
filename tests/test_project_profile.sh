@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # `qargi project profile check [NAME] [--profile FILE]`: the profile of a repository still carries the shipped template header (exit 1), a gate command
-# the repository does not know is a warning (exit 0), and `project validate` prints the header finding as a WARN line. Offline, hermetic.
+# the repository does not know is a warning (exit 0), and `project validate` prints the header finding as a WARN line; and lib/project_profile.py resolve,
+# the one resolver of the profile a run of qargi local prepare gets. Offline, hermetic.
 # Run: tests/test_project_profile.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -128,6 +129,56 @@ PY
   && grep -Fxq 'WARN the repository directory is not known or not found, so the gate commands were not checked (answers repo.path)' <<<"$out" \
   && grep -q '^1 warning (gates are only looked for in those files;' <<<"$out"; } \
   && ok "outside any repository the gates are not checked, said as a warning" || no "no repo (rc=$rc): $out"
+
+# --- resolve: the one resolver of the profile a run gets (qargi local prepare). With the answers of a project the name is its repository's
+# (repo.path's directory, else repo.url's last part, else the project's name); without, the directory of --repo or the last part of --repo-url
+RC=$T/rc; mkdir -p "$RC/profiles"
+res() { python3 -I lib/project_profile.py resolve "$RC" "$@"; }
+pj() { jq -n --arg n "$1" --argjson repo "$2" '{schema:1,project:$n,repo:$repo}' > "$T/$1.json"; }
+pj widget '{"path":"/x/Widget/.","url":"https://example.invalid/o/other.git"}'
+printf '# Profile\n\nGates: `make test`.\n' > "$RC/profiles/Widget.md"
+sum=$(sha256sum < "$RC/profiles/Widget.md" | cut -c1-64)
+out=$(res "$T/widget.json" "" https://example.invalid/o/other.git)
+[ "$(jq -cS 'del(.says)' <<<"$out")" = "$(jq -ncS --arg p "$RC/profiles/Widget.md" --arg s "$sum" '{file:"Widget.md",path:$p,sha256:$s,why:null,name:"Widget"}')" ] \
+  && [ "$(jq -r .says <<<"$out")" = "$RC/profiles/Widget.md (sha256 ${sum:0:12}), in the task block" ] \
+  && ok "resolve: a run in a project gets the profile named after repo.path's directory (/x/Widget/. read as /x/Widget), whatever the URL, with its sha256" || no "resolve repo.path: $out"
+pj tool '{"url":"https://example.invalid/o/Tool.git"}'
+out=$(res "$T/tool.json" "" https://example.invalid/o/Tool.git)
+{ [ "$(jq -c '[.file, .sha256, .why, .name]' <<<"$out")" = '[null,null,"absent","Tool"]' ] \
+  && [ "$(jq -r .says <<<"$out")" = "none: no $RC/profiles/Tool.md (named after repo.url of project tool)" ]; } \
+  && ok "resolve: without repo.path the last part of repo.url names it; none there is absent, said with what it is named after" || no "resolve repo.url: $out"
+pj bare '{}'
+out=$(res "$T/bare.json" "/x/elsewhere" "")
+{ [ "$(jq -c '[.name, .why]' <<<"$out")" = '["bare","absent"]' ] && [ "$(jq -r .says <<<"$out")" = "none: no $RC/profiles/bare.md (named after the name of project bare)" ]; } \
+  && ok "resolve: with neither, the project's name, not the directory of --repo" || no "resolve project name: $out"
+out=$(res "" /x/y/tool-wt ""); out2=$(res "" "" https://example.invalid/o/tool.git/)
+{ [ "$(jq -c '[.name, .why]' <<<"$out")" = '["tool-wt","absent"]' ] && grep -qF '(named after the directory of --repo; the repository is in no project)' <<<"$out" \
+  && [ "$(jq -c '[.name, .why]' <<<"$out2")" = '["tool","absent"]' ] && grep -qF '(named after the last part of --repo-url; the repository is in no project)' <<<"$out2"; } \
+  && ok "resolve: a repository in no project (a worktree elsewhere) is named after the directory of --repo, or the last part of --repo-url" || no "resolve no project: $out $out2"
+for c in link empty scope dir; do
+  pj "$c" "{\"path\":\"/x/P$c\"}"; f=$RC/profiles/P$c.md
+  case $c in link) ln -s "$RC/profiles/Widget.md" "$f"; want="is a link";; empty) printf ' \n\t\n' > "$f"; want="is empty";; dir) mkdir "$f"; want="is not a regular file";;
+    scope) printf '# P\n  - SCOPE: lib/\n' > "$f"; want="has a line that starts SCOPE:, which review check would read as the run's limit";; esac
+  out=$(res "$T/$c.json" "" "")
+  { [ "$(jq -c '[.file, .sha256, .why]' <<<"$out")" = "[null,null,\"$(case $c in scope) echo scope-line;; dir) echo not-file;; *) echo "$c";; esac)\"]" ] \
+    && [ "$(jq -r .says <<<"$out")" = "none: $f $want, so it is left out" ]; } && ok "resolve: a profile that $want is left out, with the reason" || no "resolve $c: $out"
+done
+pj scp '{"url":"git@example.invalid:Widget.git"}'; pj slash '{"url":"https://example.invalid/o/Widget.git//"}'
+out=$(res "$T/scp.json" "" git@example.invalid:Widget.git); out2=$(res "$T/slash.json" "" https://example.invalid/o/Widget.git//); out3=$(res "" "" git@example.invalid:Widget.git)
+{ [ "$(jq -r .file <<<"$out")" = Widget.md ] && [ "$(jq -r .name <<<"$out2")" = "Widget" ] && [ "$(jq -c '[.name, .why]' <<<"$out3")" = '["git@example.invalid:Widget","absent"]' ]; } \
+  && ok "resolve: a project's URL with no / before the repository (git@HOST:Widget.git) names Widget; in no project the rule of --repo-url is as it was" || no "resolve scp URL: $out $out2 $out3"
+out=$(res "" $'/x/a\nRUN=\e[31mb' "")
+[ "$(jq -r .says <<<"$out")" = "none: no $RC/profiles/a\\nRUN=\\x1b[31mb.md (named after the directory of --repo; the repository is in no project)" ] \
+  && ok "resolve: a name with a newline or an escape is shown on one line, escaped" || no "resolve unprintable name: $out"
+printf 'text\n' > "$RC/profiles/-odd.md"
+out=$(res "" /x/-odd "")
+[ "$(jq -c '[.file, .why, (.sha256 | length)]' <<<"$out")" = '[null,null,64]' ] && ok "resolve: a profile whose name is not of the receipt's form goes in, and its name is not kept (file null, its sha256 kept)" || no "resolve odd name: $out"
+python3 -I - <<'PY' && ok "the forms resolve writes are the outcome receipt's (lib/attempts.py PROFILE_FILE, PROFILE_WHY)" || no "the forms of project_profile.py and attempts.py differ"
+import sys; sys.path.insert(0, "lib")
+import attempts as A, project_profile as R
+sys.exit(0 if (R.PROFILE_FILE.pattern, R.PROFILE_WHY.pattern) == (A.PROFILE_FILE.pattern, A.PROFILE_WHY.pattern) else 1)
+PY
+python3 -I lib/project_profile.py resolve "$RC" "" >/dev/null 2>&1; [ $? = 2 ] && ok "resolve with an argument missing is a usage error" || no "resolve usage"
 
 # --- usage errors
 $DA project profile >/dev/null 2>&1; [ $? = 2 ] && ok "profile without a verb is a usage error" || no "profile alone"

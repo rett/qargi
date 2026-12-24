@@ -129,8 +129,9 @@ never guessed:
                 file null with a sha256 is a profile whose name is not kept,
                 while no profile at all has sha256 null and a why); a row
                 value with another key, a file that is not text, or a sha256
-                or why out of its form gives null as a whole. The part that
-                writes the row writes these forms: file
+                or why out of its form gives null as a whole. Prepare
+                writes the row's value (lib/project_profile.py resolve) in
+                these forms: file
                 [A-Za-z0-9][A-Za-z0-9._-]{0,63}.md or null, sha256 64 hex
                 digits, why a reason word [a-z][a-z0-9-]{0,39}
   medium        {name, content}: the row's medium and medium_content, which
