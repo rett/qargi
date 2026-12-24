@@ -61,8 +61,8 @@ concurrency:
 # Its fast tier plus steps covering changed files can exceed one shard.
 # CI balances the five suite shards by measured durations in tests/durations.txt. The commands in the heaviest
 # shard by budget add up to 3423 s, so 1.5 x 3423 s + 600 s = 5734.5 s = 95.575 min, rounded up to 100 min for suite.
-# Running all steps in sequence at the slow threshold would take about six hours before setup
-# (now 15386 s x 1.5 = 385 min to the nearest minute).
+# Running all steps in sequence at the slow threshold would take nearly seven hours before setup
+# (now 16033 s x 1.5 = 401 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
 # 1571 s, so 1.5 x 1571 s + 600 s = 2956.5 s = 49.275 min, rounded up to 50 min. Smoke keeps its 60 min limit.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
