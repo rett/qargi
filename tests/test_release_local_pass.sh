@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Where a release verb needs the whole-suite pass of this host, a record with the member `remote` (a run on another host, qargi feature verify --on; here one
 # placed by hand) does not count: release start (the pass of develop), release finish without origin and release finish --ignore-checks refuse it, say that
-# the run was made on another host, name qargi release verify VERSION and change nothing; the record of a run of this host passes as before. The same rule
+# the run was made on another host, name qargi release verify VERSION and change nothing; release status says the same in a note, of develop and of the release
+# branch; the record of a run of this host passes as before. The same rule
 # with release.tag_sign is in tests/test_release_tag_sign.sh, and feature finish on such a record in tests/test_suite_on.sh. gh is a stub that fails.
 # Run: tests/test_release_local_pass.sh
 set -u
@@ -34,6 +35,9 @@ apply() { local p t; p=$($REL "$@" 2>&1); printf '%s\n' "$p"; t=$(tok <<<"$p"); 
 # --- release start: the pass of develop
 $REL verify 0.2.0 >/dev/null 2>&1 || no "(setup) verify develop"
 elsewhere develop; was=$(refs)
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q '^no release/0.2.0 yet\. .*full suite: pass at this head' <<<"$out" && grep -q '^  note: the passing run of the whole suite at ' <<<"$out" && said "$out" "$(git -C "$R" rev-parse develop)" \
+  && [ "$(refs)" = "$was" ] && ok "release status says that a pass of develop made on another host serves feature finish only, never a release" || no "status on a remote record of develop: rc=$rc $out"
 out=$(apply start 0.2.0 --date 2026-03-04); rc=$?
 [ $rc = 1 ] && said "$out" "$(git -C "$R" rev-parse develop)" && grep -q "qargi release verify 0.2.0), then start$" <<<"$out" && [ "$(refs)" = "$was" ] \
   && ok "release start refuses a pass of develop made on another host, names release verify and changes nothing" || no "start on a remote record: rc=$rc $out"
@@ -45,6 +49,12 @@ out=$(apply start 0.2.0 --date 2026-03-04); rc=$?
 $REL verify 0.2.0 >/dev/null 2>&1 || no "(setup) verify release/0.2.0"
 h=$(git -C "$R" rev-parse release/0.2.0)
 elsewhere release/0.2.0; was=$(refs)
+out=$($REL status 0.2.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q '^full suite: pass at this head' <<<"$out" && grep -q '^  note: the passing run of the whole suite at ' <<<"$out" && said "$out" "$h" \
+  && ok "and so does release status on the release branch" || no "status on a remote record of the release branch: rc=$rc $out"
+here release/0.2.0; out=$($REL status 0.2.0 2>&1)
+! grep -q 'made on another host' <<<"$out" && ok "a pass of this host has no such note" || no "status on a local record: $out"
+elsewhere release/0.2.0
 out=$(apply finish 0.2.0); rc=$?
 [ $rc = 1 ] && grep -q "^plan token: " <<<"$out" && grep -Fq "the repository has no origin, so no CI, and " <<<"$out" && said "$out" "$h" \
   && [ "$(refs)" = "$was" ] && ok "finish without origin refuses at the apply a pass made on another host and changes nothing" || no "finish no origin on a remote record: rc=$rc $out"

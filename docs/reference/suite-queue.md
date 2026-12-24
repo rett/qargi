@@ -85,7 +85,7 @@ qargi suite quiet --load 0.5 --wait 300 [--free-mib 4096] set it
 qargi suite quiet --off                                   remove it
 ```
 
-- `--load L` is the bound of the 1-minute load divided by the CPUs of the host (a number above 0 and at most 64, with at most two decimals). `--wait SECONDS` (0 to 86400) is how long a run waits for the load to fall to it. `--free-mib N` is the least free space, in MiB, of the scratch filesystem of the run: the directory `TMPDIR` names when it is a directory, else `/tmp`.
+- `--load L` is the bound of the 1-minute load divided by the CPUs of the host (a number above 0 and at most 64, with at most two decimals). `--wait SECONDS` (0 to 86400) is how long a run waits for the load to fall to it. On a host that runs whole suites back to back, give it at least 120: the 1-minute load is an average that the kernel decays over about a minute, so it stays high for that long after the previous run or check ended, and a shorter wait refuses the next run for the load the queue's own last run left. `--free-mib N` is the least free space, in MiB, of the scratch filesystem of the run: the directory `TMPDIR` names when it is a directory, else `/tmp`.
 - It is kept in `suite-queue/quiet.json` (mode 600), beside the queue, and never in a repository or in the answers of a project. A lead-state bundle does not carry it, as it does not carry the queue: each host sets its own.
 
 **What a run does with it.** `feature verify`, `release verify` and `suite serve` read it once they have the slot, before the suite starts:
@@ -95,9 +95,19 @@ qargi suite quiet --off                                   remove it
 
    ```
    qargi: suite host: the 1-minute load is 0.82 per CPU, above the 0.5 of qargi suite quiet: this run waits for it to fall, until 14:37:05 at the latest
+     loading this host (advice): feature verify login of app (pid 4242), the member run fix-parser
    ```
 
-   It goes on as soon as the load is at or below the bound. When the wait runs out it is refused (with `--wait 0`, at once and without the line).
+   The end of the wait has its date before the time (`2026-12-24 00:12:05`) when it falls on another day. The second line is advice on what loads the host, and
+   decides nothing: the other whole-suite runs of the verify verbs and the member runs (`qargi local run`) that this user's qargi knows to be running, from the
+   marks of the runs in progress (`busy/` of the state; a `feature verify --on` that waits for another host is not one) and the registry of local runs whose
+   runner is alive; when there is none, `no other whole-suite or member run of qargi; the commands that use the most CPU now: NAME, NAME, NAME`, the three
+   commands that used the most CPU over half a second, by their names only, never their arguments. When neither is known the line is left out. Under the
+   stand-in of the load of the tests (`QARGI_TEST_LOAD`) the commands are the words of the file `QARGI_TEST_TOP`, and without it none.
+
+   It goes on as soon as the load is at or below the bound. When the wait runs out it is refused (with `--wait 0`, at once and without the lines). An interrupt
+   during the wait (`SIGINT` or `SIGTERM`, the exit status 130 or 143 of the check) ends the verb with that status, as an interrupt of a run ends it elsewhere:
+   the slot is given back and nothing is run, recorded or spent.
 
 The refusal is [`suite-host-busy`](refusals.md#suite-host-busy) (exit 1), with a `more:` line that says what was found and the bound. It is made as `suite-queue-busy` is: the slot is given back first, and nothing is run, recorded or counted as an attempt, with no history entry, no record of the branch, no log and no waiver of `verify.environment` spent. A file that `qargi suite quiet` did not write (a link, other JSON, a value out of range) stops the run with an error and nothing run, so a host that set a bound is never run as one without it.
 

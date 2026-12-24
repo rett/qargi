@@ -16,7 +16,8 @@
 #                                                  local only, takes --plan T --approved W. A detached branch never meets develop, master,
 #                                                  release, hotfix or feature branches: every merge between them is refused.
 #                                                  BRANCH may be another feature (feature/A): NAME is then a join of two at most, which one run, one finish
-#                                                  and one approval cover (join_*: the caller leads each member; join-too-many, join-member-moved).
+#                                                  and one approval cover (join_*: no other lead holds a member, the marshal check, as for the feature itself;
+#                                                  join-too-many, join-member-moved).
 #                                                  start, merge and sync push the feature branch when the answer branches.push_features says so (push_feature),
 #                                                  after the secret scan of what the push sends passes (push-secret-scan: from origin's tip of the branch, else of
 #                                                  develop, to the head; a refusal comes after the verb's own work, and nothing is pushed).
@@ -219,18 +220,34 @@ open_run_gate() {
 }
 # finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
 # finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
-# (finish-graft-file), a replace ref of the head (finish-head-replaced), the history of a detached branch (detached-history), develop inside the head, read with replace
-# objects off (develop-not-contained), a draft the feature adds against develop (draft-not-mergeable), duplicate changelog item numbers (changelog-numbers) and origin's
-# develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as finish asks it again). What needs the run
-# (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch checked out somewhere) is left
-# to finish. While a finish of the feature that was cut off waits to be completed, only the checks its completion makes (the graft file, the replace ref) are made. Every check that fails is named, with what clears it. They refuse the verify as verify-not-finishable (exit 1: nothing run, queued or recorded, no slot,
-# no lock, no waiver spent), or with --checkpoint print the same lines as a note and the run goes on. finish makes all of its checks again, unchanged.
+# (finish-graft-file), for a join the checks of its members (join_ready_lines), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
+# listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), develop inside the head, read with replace objects off
+# (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as
+# finish asks it again), the history of a detached branch (detached-history) and a replace ref of the head (finish-head-replaced, which finish reads once the merge is
+# built). What needs the run (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch
+# checked out somewhere) is left to finish. An intent record of a finish of the feature is asked as finish asks it (intent_probe, which reads and changes nothing): a
+# finish that was cut off and waits to be completed (origin, or the refs here, hold what it made) is completed by the next finish, which makes only the graft file and
+# the replace ref of these checks, so only those are made; a record of a finish that stopped before anything reached origin or moved here is stale (finish removes it
+# and makes all of its checks), and so is one the probe cannot judge (finish stops at it): all the checks are made. Every check that fails is named, with what clears
+# it. They refuse the verify as verify-not-finishable (exit 1: nothing run, queued or recorded, no slot, no lock, no waiver spent), or with --checkpoint print the same
+# lines as a note and the run goes on. finish makes all of its checks again, unchanged.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 finishable_gate() {
-  local h=$1 out='' rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut=''
+  local h=$1 out='' rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut='' ip
   local -a codes=()
-  # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref
-  if intent_has "feature-$NAME_ARG"; then cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2; fi
+  # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref.
+  # The record is asked as finish asks it, in a subshell (intent_probe moves nothing): old is a stale record, which finish removes before it makes all of its checks
+  if intent_has "feature-$NAME_ARG"; then
+    rc=0; ip=$( (intent_probe "feature-$NAME_ARG" >/dev/null; printf '\n%s' "$IP") 2>&1) || rc=$?   # the answer is the last line: what the probe says on stderr stands before it
+    if [ "$rc" != 0 ]; then
+      echo "qargi: note: a finish of $NAME_ARG left a record that could not be judged ($(printf '%s' "${ip#qargi: }" | head -1 | cut -c1-200)): feature finish stops at it; all of these checks are made" >&2
+    elif [ "${ip##*$'\n'}" = old ]; then
+      echo "qargi: note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks, and so are all of these" >&2
+    else
+      cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2
+    fi
+    rc=0
+  fi
   # the open runs: the reader finish's open_run_gate reads, one snapshot
   [ -n "$cut" ] || out=$(pymod lead_usage open-runs --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --feature "$NAME_ARG" </dev/null 2>&1) || rc=$?
   if [ "$rc" != 0 ] || [ -n "$out" ]; then
@@ -245,42 +262,52 @@ finishable_gate() {
     if [ -n "$bad" ]; then lines=$'\n'"  feature-runs-open: the open runs of the feature could not be listed ($bad), and finish refuses until they can be; clear it: repair the registry of local runs that qargi local list reads"
     else lines=$'\n'"  feature-runs-open: $n run(s) of the feature are open; clear it: take in or drop each run as its line says:$lines"; fi
   fi
-  [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal
   gf=$(g rev-parse --git-path info/grafts 2>/dev/null) && [ -n "$gf" ] || fail "where the graft file of $REPO is could not be read (git rev-parse --git-path info/grafts): nothing was run or recorded"
   case $gf in /*) ;; *) gf=$REPO/$gf;; esac
   if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
-  if g rev-parse -q --verify "${GIT_REPLACE_REF_BASE:-refs/replace/}$h" >/dev/null 2>&1; then
-    codes+=(finish-head-replaced); lines+=$'\n'"  finish-head-replaced: the head ${h:0:12} has a replace ref; clear it: find who made it and why, then git replace -d $h"
-  fi
-  [ -z "$cut" ] || { finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}; return 0; }
-  if ! msg=$( (detached_mix "$BR" develop) 2>&1 ); then
-    codes+=(detached-history); lines+=$'\n'"  detached-history: ${msg#qargi: }; no command clears it on this head: the feature is rebuilt without that history"
-  fi
-  if ! branch_exists develop; then
-    codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
-  elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
-    behind=$(g rev-list --count "$h..develop" 2>/dev/null) || behind='?'
-    ov=$(comm -12 <(g diff --name-only --no-renames "develop...$h" | sort) <(g diff --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
-    codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: develop has $behind commit(s) that $BR lacks${ov:+ (both changed: ${ov% })}; clear it: qargi feature sync $NAME_ARG"
-  fi
-  if branch_exists develop; then
-    base=$(g merge-base develop "$h" 2>/dev/null) || base=$(empty_tree)
-    if draft_paths "$base" "$h" && [ "$DRAFT_N" != 0 ]; then
-      codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: $BR adds or changes $DRAFT_N path(s) under .qargi-drafts/ since it parted from develop ($DRAFT_FILES); clear it: a commit that removes them (a draft enters the library through qargi skill|tool import --from-run)"
+  [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal, after the graft file as there
+  if [ -z "$cut" ]; then
+    # the drafts: draft_gate's reading, where finish stops at a fork point or a diff it cannot read, a check that fails here
+    if branch_exists develop; then
+      rc=0; base=$(g merge-base develop "$h" 2>/dev/null) || rc=$?
+      if [ "$rc" = 1 ] && [ -z "$base" ]; then base=$(empty_tree); rc=0; fi
+      if [ "$rc" != 0 ] || [ -z "$base" ]; then
+        codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: where $BR parted from develop could not be read (git merge-base exited $rc), so it is not known whether it carries a draft (.qargi-drafts/), and finish refuses until it can be; clear it: repair the repository (git fsck)"
+      elif ! draft_paths "$base" "$h"; then
+        codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: what $BR changes since it parted from develop could not be listed (git diff), so it is not known whether it carries a draft (.qargi-drafts/), and finish refuses until it can be; clear it: repair the repository (git fsck)"
+      elif [ "$DRAFT_N" != 0 ]; then
+        codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: $BR adds or changes $DRAFT_N path(s) under .qargi-drafts/ since it parted from develop ($DRAFT_FILES); clear it: a commit that removes them (a draft enters the library through qargi skill|tool import --from-run)"
+      fi
+      rc=0
+    fi
+    # the duplicate numbers as the checker lists them ("N: lines A, B"), without its own advice, which is the one for a checkout after a run
+    if ! msg=$(changelog_check "$h"); then
+      msg=$(printf '%s\n' "$msg" | sed -n 's/^ *\([0-9][0-9]*: lines .*\)$/\1/p' | head -3 | paste -sd';' - | sed 's/;/; /g')
+      codes+=(changelog-numbers); lines+=$'\n'"  changelog-numbers: the changelog has duplicate item numbers${msg:+ ($msg)}; clear it: qargi changelog renumber in the feature, and commit"
+    fi
+    if ! branch_exists develop; then
+      codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
+    elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
+      behind=$(g rev-list --count "$h..develop" 2>/dev/null) || behind='?'
+      ov=$(comm -12 <(g diff --name-only --no-renames "develop...$h" | sort) <(g diff --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
+      codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: develop has $behind commit(s) that $BR lacks${ov:+ (both changed: ${ov% })}; clear it: qargi feature sync $NAME_ARG"
+    fi
+    if branch_exists develop && g remote get-url origin >/dev/null 2>&1; then
+      remote_tip develop
+      case $RSTATE in
+        found)
+          if ! g cat-file -e "$RTIP^{commit}" 2>/dev/null || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$RTIP" "$(sha_of develop)"; then
+            codes+=(finish-develop-behind-origin); lines+=$'\n'"  finish-develop-behind-origin: develop here does not hold origin/develop (${RTIP:0:12}); clear it: git fetch origin, bring develop to what origin/develop holds, then qargi feature sync $NAME_ARG"
+          fi;;
+        unchecked) note="origin could not be asked where develop is ($RWHY): feature finish asks it again";;
+      esac
+    fi
+    if ! msg=$( (detached_mix "$BR" develop) 2>&1 ); then
+      codes+=(detached-history); lines+=$'\n'"  detached-history: ${msg#qargi: }; no command clears it on this head: the feature is rebuilt without that history"
     fi
   fi
-  if ! msg=$(changelog_check "$h"); then
-    codes+=(changelog-numbers); lines+=$'\n'"  changelog-numbers: the changelog has duplicate item numbers ($(printf '%s' "$msg" | head -3 | tr '\n' ' ' | sed 's/ *$//')); clear it: qargi changelog renumber in the feature, and commit"
-  fi
-  if branch_exists develop && g remote get-url origin >/dev/null 2>&1; then
-    remote_tip develop
-    case $RSTATE in
-      found)
-        if ! g cat-file -e "$RTIP^{commit}" 2>/dev/null || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$RTIP" "$(sha_of develop)"; then
-          codes+=(finish-develop-behind-origin); lines+=$'\n'"  finish-develop-behind-origin: develop here does not hold origin/develop (${RTIP:0:12}); clear it: git fetch origin, bring develop to what origin/develop holds, then qargi feature sync $NAME_ARG"
-        fi;;
-      unchecked) note="origin could not be asked where develop is ($RWHY): feature finish asks it again";;
-    esac
+  if g rev-parse -q --verify "${GIT_REPLACE_REF_BASE:-refs/replace/}$h" >/dev/null 2>&1; then
+    codes+=(finish-head-replaced); lines+=$'\n'"  finish-head-replaced: the head ${h:0:12} has a replace ref; clear it: find who made it and why, then git replace -d $h"
   fi
   [ -z "$note" ] || echo "qargi: note: $note" >&2
   finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}
@@ -292,7 +319,7 @@ join_ready_lines() {
   join_scan "$1"
   [ "${#JN[@]}" -gt 0 ] || return 0
   if [ "$JTOTAL" -gt 2 ]; then
-    codes+=(join-too-many); lines+=$'\n'"  join-too-many: $BR joins $JTOTAL features$([ -z "$JNEST" ] || echo " ($JNEST)"), two at most; clear it: finish the others on runs of their own, and rebuild the join with two"
+    codes+=(join-too-many); lines+=$'\n'"  join-too-many: $BR joins $JTOTAL features$([ -z "$JNEST" ] || echo " ($JNEST)")$(join_own_words), two at most; clear it: finish the others on runs of their own, and rebuild the join with two"
   fi
   e=$(join_other_what)
   if [ -n "$e" ]; then
@@ -334,18 +361,26 @@ finishable_end() {
   refuse verify-not-finishable verb="feature verify" branch="$BR" checks="$checks"
 }
 # review_note HEAD -> one line: the newest review entry of the history whose base is this feature (qargi review check of a report-only run based on feature/NAME
-# writes one), with its verdict, the commit it was based on, the slug of the run and how many commits the head is past it; or that there is none. A note, never a
-# refusal: a review entry is evidence and no sign-off (any report-only run based on the feature leaves one), and the history never fails a verb.
+# writes one), with its verdict, the commit it was based on, the slug of the run and how many commits the head is past it; or that there is none; or, when the history
+# cannot be read, that it could not (never "no review entry"). The entries are chosen by their base before the limit (history.py --base, then --limit 1), so the newest
+# is found however many entries came after it. A note, never a refusal: a review entry is evidence and no sign-off (any report-only run based on the feature leaves one),
+# and the history never fails a verb.
 review_note() {
-  local e v sha slug far
-  e=$(python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind review --limit 1000 --json </dev/null 2>/dev/null \
-      | jq -c --arg b "$BR" 'first(.entries[] | select(.base == $b)) // empty' 2>/dev/null) || e=''
-  if [ -z "$e" ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
+  local e v sha slug far doc rc=0 why
+  local -a q=(python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind review --base "$BR" --limit 1 --json)
+  doc=$("${q[@]}" </dev/null 2>/dev/null) || rc=$?
+  if [ "$rc" = 0 ]; then e=$(jq -ce '.entries | if type == "array" then (.[0] // {}) else error("no entries") end' <<<"$doc" 2>/dev/null) || rc=$?; fi
+  if [ "$rc" != 0 ]; then
+    why=$("${q[@]}" </dev/null 2>&1 >/dev/null | grep -v '^qargi: warning: ' | head -1 | tr -d '[:cntrl:]' | cut -c1-200); why=${why#qargi: }
+    echo "review: the history could not be read (${why:-its document is not a list of entries}), so whether a review entry is based on $BR is not known"; return 0
+  fi
+  if [ "$e" = '{}' ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
   v=$(jq -r '.verdict' <<<"$e"); sha=$(jq -r '.base_sha // ""' <<<"$e"); slug=$(jq -r '.slug // "unknown"' <<<"$e" | tr -d '[:cntrl:]' | cut -c1-80)
-  if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)"
-  elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head"
-  elif g merge-base --is-ancestor "$sha" "$1" 2>/dev/null; then far=$(g rev-list --count "$sha..$1"); echo "review: $v at ${sha:0:12} by $slug, $far commit(s) behind"
-  else echo "review: $v at ${sha:0:12} by $slug, a commit that is not in the history of $BR at ${1:0:12}"
+  local note=' (a note: no sign-off, refuses nothing)'   # any report-only run based on the feature leaves such an entry
+  if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)$note"
+  elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head$note"
+  elif g merge-base --is-ancestor "$sha" "$1" 2>/dev/null; then far=$(g rev-list --count "$sha..$1"); echo "review: $v at ${sha:0:12} by $slug, $far commit(s) behind$note"
+  else echo "review: $v at ${sha:0:12} by $slug, a commit that is not in the history of $BR at ${1:0:12}$note"
   fi
 }
 # develop_inside_lines -> for each open feature whose whole-suite record is a pass at its head (verified, the current command and verify.environment), whether develop is
@@ -380,27 +415,45 @@ join_members() {
 }
 # join_merge_subject INTO MEMBER -> the merge of a member into the join (MERGED, from merge_step) as join_members reads it: a merge whose subject is not the one
 # feature merge writes (a conflict resolved and committed by hand with a subject of its own, or one a hook edited) is made again with that subject, the same tree,
-# parents, author and committer, its own message kept below the subject, so finish sees the member (its marshal, its runs, its head, the landing). A merge the
-# rewrite does not make a member of is refused (die), nothing moved. Nothing for a merge that has the subject.
+# parents, author and committer, its own message kept below the subject, so finish sees the member (its marshal, its runs, its head, the landing). A merge that
+# git cannot read or write, or that join_members does not then name as the member, is a failure (fail: the rewrite gives every merge the subject and the parents
+# join_members reads, so no lead meets it in normal use), nothing moved. Nothing for a merge that has the subject.
 join_merge_subject() {
   local want="Merge branch '$EXTRA' into $BR" id
   if [ "$(GIT_NO_REPLACE_OBJECTS=1 g log -1 --format=%s "$MERGED")" != "$want" ]; then
-    id=$(GIT_NO_REPLACE_OBJECTS=1 g log -1 --date=raw --format='%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd' "$MERGED" | tr '\0' '\n') || die "could not read the merge of $EXTRA: nothing was moved"
+    id=$(GIT_NO_REPLACE_OBJECTS=1 g log -1 --date=raw --format='%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd' "$MERGED" | tr '\0' '\n') || fail "could not read the merge of $EXTRA: nothing was moved"
     local -a a; mapfile -t a <<<"$id"
     MERGED=$({ printf '%s\n\n' "$want"; GIT_NO_REPLACE_OBJECTS=1 g log -1 --format=%B "$MERGED"; } | GIT_AUTHOR_NAME=${a[0]} GIT_AUTHOR_EMAIL=${a[1]} GIT_AUTHOR_DATE=${a[2]} \
       GIT_COMMITTER_NAME=${a[3]} GIT_COMMITTER_EMAIL=${a[4]} GIT_COMMITTER_DATE=${a[5]} GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$MERGED^{tree}" -p "$1" -p "$2" -F -) \
-      || die "could not give the merge of $EXTRA the subject $want: nothing was moved"
+      || fail "could not give the merge of $EXTRA the subject $want: nothing was moved"
     echo "note: the merge of $EXTRA has the subject \"$want\" (its tree and parents are the ones resolved, its own message is kept below), so the join names the member" >&2
   fi
-  join_members "$MERGED" "$BR" | grep -qxF "$jm $2" || die "the merge of $EXTRA into $BR does not name it as a member of the join (its subject must be $want): nothing was moved"
+  join_members "$MERGED" "$BR" | grep -qxF "$jm $2" || fail "the merge of $EXTRA into $BR does not name it as a member of the join (its subject must be $want): nothing was moved"
+}
+# join_own HEAD -> the first commit of the join's own work, the work $BR at HEAD held before its first member merge (all of it when no member is merged yet): a
+# commit on its first-parent line since develop, oldest first, that is no merge, or a merge with a parent after its first that develop does not hold (a task merge, or a merge of several branches at once, whatever its subject; a sync with
+# develop is no work of its own). Empty when there is none. Such a join counts as one feature itself, so it may take one member only; a task merge or a commit
+# after the first member merge is free: it is the fix of a failed run of the join.
+join_own() {
+  local c ps subj p2 p3 n p
+  while IFS=$'\t' read -r c ps subj; do
+    read -r _ p2 p3 <<<"$ps"
+    case $subj in "Merge branch 'feature/"*"' into $BR")
+      n=${subj#"Merge branch 'feature/"}; n=${n%"' into $BR"}
+      if [ -n "$p2" ] && [ -z "$p3" ] && [[ $n =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && [ "${#n}" -le 40 ] && [ "feature/$n" != "$BR" ]; then return 0; fi;;
+    esac
+    [ -n "$p2" ] || { echo "$c"; return 0; }
+    for p in $p2 $p3; do GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$p" develop 2>/dev/null || { echo "$c"; return 0; }; done
+  done < <(GIT_NO_REPLACE_OBJECTS=1 g log --first-parent --reverse --format='%H%x09%P%x09%s' "develop..$1" 2>/dev/null)
 }
 # join_scan HEAD -> the members of $BR at HEAD: JN (names), JH (the heads as merged), JC (the heads now, empty for a branch that is gone), JTOTAL (the features
-# the join holds: its members and theirs), JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is
-# not inside HEAD, "NAME HEAD" each), JSTRAY (join_strays of HEAD, for a join only)
-JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=() JSTRAY=()
+# the join holds: its members and theirs, and the join itself when it has work of its own before its first member merge), JOWN (join_own of HEAD, for a join only),
+# JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is not inside HEAD, "NAME HEAD" each), JSTRAY
+# (join_strays of HEAD, for a join only)
+JN=() JH=() JC=() JTOTAL=0 JOWN='' JNEST='' JMOVED=() JSTRAY=()
 join_scan() {
   local n mh cur sub i
-  JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=() JSTRAY=()
+  JN=() JH=() JC=() JTOTAL=0 JOWN='' JNEST='' JMOVED=() JSTRAY=()
   while read -r n mh; do
     [ -n "$n" ] || continue
     cur=$(sha_of "feature/$n")
@@ -408,6 +461,7 @@ join_scan() {
     sub=$(join_members "$mh" "feature/$n" | awk '{print "feature/" $1}' | tr '\n' ' ')
     if [ -n "$sub" ]; then JNEST+="${JNEST:+, }feature/$n (of ${sub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$sub"))); fi
   done < <(join_members "$1" "$BR")
+  if [ "${#JN[@]}" -gt 0 ]; then JOWN=$(join_own "$1"); [ -z "$JOWN" ] || JTOTAL=$((JTOTAL + 1)); fi
   for i in "${!JN[@]}"; do
     [ -z "${JC[i]}" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "${JC[i]}" "$1" 2>/dev/null || JMOVED+=("${JN[i]} ${JC[i]}")
   done
@@ -442,11 +496,13 @@ join_line() {
   elif GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$cur" "$h" 2>/dev/null; then echo "feature/$n at ${cur:0:7}, inside the join"
   else echo "feature/$n at ${cur:0:7}, merged at ${mh:0:7}: it moved since, and the join does not hold its head"; fi
 }
+# join_own_words -> ", and it holds work of its own ...", the clause that says the join counts itself (JOWN), or nothing
+join_own_words() { [ -z "$JOWN" ] || echo ", and it holds work of its own before its first member merge (from ${JOWN:0:12}), which counts as one feature"; }
 # join_too_many VERB -> refuses (join-too-many, exit 1) when the scan found more than two features in the join
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 join_too_many() {
   [ "$JTOTAL" -gt 2 ] || return 0
-  REFUSE_MORE="$BR joins $(printf 'feature/%s ' "${JN[@]}" | sed 's/ $//')${JNEST:+, and these are joins themselves: $JNEST}; nothing was changed"
+  REFUSE_MORE="$BR joins $(printf 'feature/%s ' "${JN[@]}" | sed 's/ $//')${JNEST:+, and these are joins themselves: $JNEST}$(join_own_words); nothing was changed"
   refuse join-too-many verb="$1" branch="$BR" count="$JTOTAL"
 }
 # join_other VERB -> refuses (join-other-feature, exit 1) when the join holds the work of a feature that is not a member, or a member is a join itself
@@ -457,8 +513,9 @@ join_other() {
   REFUSE_MORE="$BR holds ${w#*$'\t'}; nothing was changed"
   refuse join-other-feature verb="$1" branch="$BR" feature="${w%%$'\t'*}"
 }
-# join_finish_gate HEAD -> for a join (join_scan of HEAD), before the plan of finish: the caller leads each member (the marshal, as for the join itself; in a dry run
-# the question that writes nothing), the join holds two features at most (join-too-many), no run of a member is open (feature-runs-open, as for the join's own
+# join_finish_gate HEAD -> for a join (join_scan of HEAD), before the plan of finish and after the graft gate (no ancestry is read through a graft): no other lead
+# holds a member (the marshal check, as for the join itself: a member nobody leads passes, and its lease is released when it lands; in a dry run the question that
+# writes nothing), the join holds two features at most (join-too-many), no run of a member is open (feature-runs-open, as for the join's own
 # runs), and the head of each member is inside the join (join-member-moved): the run of the join did not see a member's later commits. Nothing for a plain feature.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 join_finish_gate() {
@@ -1046,10 +1103,13 @@ case $verb in
     jm=''
     case $EXTRA in
       feature/*)
-        # a feature merged into this one makes it a join, which one run, one finish and one approval cover: the caller must lead the member too, and a join holds two features at most
+        # a feature merged into this one makes it a join, which one run, one finish and one approval cover: no other lead may hold the member (the marshal check, as for the
+        # join itself; a member nobody leads passes), and a join holds two features at most
         jm=${EXTRA#feature/}
         marshal_gate "$jm"
         join_scan "$h"
+        # the first member: the join's work of its own so far (join_own) counts as one feature, as join_scan counts it once a member is in
+        if [ "${#JN[@]}" = 0 ]; then JOWN=$(join_own "$h"); [ -z "$JOWN" ] || JTOTAL=$((JTOTAL + 1)); fi
         printf ' %s ' "${JN[@]}" | grep -qF " $jm " || { JN+=("$jm"); JTOTAL=$((JTOTAL + 1)); }
         jsub=$(join_members "$t" "$EXTRA" | awk '{print "feature/" $1}' | tr '\n' ' ')
         if [ -n "$jsub" ]; then JNEST+="${JNEST:+, }$EXTRA (of ${jsub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$jsub"))); fi
@@ -1125,7 +1185,7 @@ case $verb in
     if [ "${#JN[@]}" -gt 0 ]; then
       echo "join of ${#JN[@]} feature(s): one whole-suite run and one finish cover them; finish lands a member when develop holds its head"
       for i in "${!JN[@]}"; do echo "  member: $(join_line "$i" "$h")"; done
-      [ "$JTOTAL" -le 2 ] || echo "  finish refuses it: the join holds $JTOTAL features, two at most (join-too-many)"
+      [ "$JTOTAL" -le 2 ] || echo "  finish refuses it: the join holds $JTOTAL features$(join_own_words), two at most (join-too-many)"
       e=$(join_other_what); [ -z "$e" ] || echo "  finish refuses it: it holds ${e#*$'\t'} (join-other-feature)"
       [ "${#JMOVED[@]}" = 0 ] || echo "  finish refuses it while a member's head is outside the join (join-member-moved): merge that member again"
     fi
@@ -1189,8 +1249,8 @@ case $verb in
     fi
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     open_run_gate "$NAME_ARG"
-    join_finish_gate "$h"   # a join: the caller leads each member, it holds two features at most, each member's runs are closed and its head is inside the join
-    graft_gate   # before the first ancestry check: a graft file changes the parents git reads, replace objects off or on
+    graft_gate   # before the first ancestry check, the join's included: a graft file changes the parents git reads, replace objects off or on
+    join_finish_gate "$h"   # a join: no other lead holds a member, it holds two features at most, each member's runs are closed and its head is inside the join
     # behind develop, with files both sides changed since they parted: a sync is due, and the files are named. A feature behind develop
     # with no such file is not refused here: the check on develop below says the same without the list.
     if branch_exists develop && ! g merge-base --is-ancestor develop "$BR"; then

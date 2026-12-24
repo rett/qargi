@@ -63,12 +63,17 @@ directory only their user can write, but every field read from them is cut to pl
                                                         feature verify, release verify or suite serve that holds the slot: with no file, exit 0 at once, reading nothing else
                                                         and printing nothing. With it, exit 4 at once when the scratch filesystem of the run (TMPDIR when it is a directory,
                                                         else /tmp) has less free space than the setting names; else, while the 1-minute load per CPU is above the bound, one
-                                                        line on standard error says what it waits for and until when, and the load is read again every POLL seconds, for at
+                                                        line on standard error says what it waits for and until when (the time, with its date when that is another day than
+                                                        today), and a second line says, as advice, what loads the host (host_load_line: the other whole-suite runs and member
+                                                        runs this user's qargi knows to be running, else the three commands that use the most CPU, by name only), and the
+                                                        load is read again every POLL seconds, for at
                                                         most the wait of the setting: exit 0 once it is at or below the bound, 4 when it is still above at the end. RESULT gets
                                                         `status=ok|load|free`, `waited=SECONDS` and, for load and free, `found=TEXT` (what was found and the bound, in words).
                                                         Exit 3 when OWNER is gone, 1 for a setting that cannot be read. Tests only: QARGI_TEST_LOAD=PATH (the first word of
                                                         the file is the 1-minute load per CPU, read in place of /proc/loadavg and the count of CPUs, at every poll) and
-                                                        QARGI_TEST_FREE_MIB=N (the free MiB of the scratch filesystem) stand in for the host; nothing else reads them
+                                                        QARGI_TEST_FREE_MIB=N (the free MiB of the scratch filesystem) stand in for the host; under QARGI_TEST_LOAD the
+                                                        commands of the advice line are the words of the file QARGI_TEST_TOP, and without that file the line names none
+                                                        (it is left out when no run is known either); nothing else reads them
   suite_queue.py quiet-show --state DIR                 the setting in words (off when there is none)
   suite_queue.py quiet-set --state DIR --load L --wait S [--free-mib N]
                                                         write the setting (load per CPU: a number above 0 and at most 64 with at most two decimals; wait: whole seconds,
@@ -697,7 +702,110 @@ def free_mib(where):
     return st.f_bavail * st.f_frsize // (1024 * 1024)
 
 
-def quiet_check(state, owner, poll=QUIET_POLL, err=None, clock=time.monotonic, wall=time.time, sleep=time.sleep):
+BUSY_KINDS = {"verify": "feature verify", "release-verify": "release verify"}   # the pid files of lib/gitflow.sh busy_begin that are a suite of this host (verify-on waits for another)
+TOP_SAMPLE = 0.5   # seconds between the two readings of /proc that tell which commands use the CPU now
+
+
+def known_runs(state, owner):
+    """The whole-suite runs and member runs this user's qargi knows to be running, besides the run of OWNER, as words: the live pid files of the verify verbs
+    (STATE/busy/PROJECT.KIND.NAME.pid, lib/gitflow.sh busy_begin; a run that waits for another host is left out) and the runs of the registry of local runs that
+    are not cleaned and whose runner is alive and not waiting (lib/local_list.py state_of). What cannot be read is left out: this is advice."""
+    out = []
+    d = os.path.join(state, "busy")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        names = []
+    for n in names:
+        parts = n[:-4].split(".", 2) if n.endswith(".pid") else []
+        if len(parts) != 3 or parts[1] not in BUSY_KINDS:
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                pid = int(f.read(64).split()[0])
+        except (OSError, ValueError, IndexError):
+            continue
+        if pid <= 1 or pid == owner or who(pid) is None:
+            continue
+        out.append("%s %s of %s (pid %d)" % (BUSY_KINDS[parts[1]], text(parts[2], 60), text(parts[0], 40), pid))
+    try:
+        import lead_usage as LU
+        import local_list as LL
+        rows = LU.registry(state)
+    except Exception:                                   # advice: a registry that cannot be read names no run
+        rows = []
+    seen = set()
+    for r in rows:
+        run = r.get("run")
+        if not isinstance(run, str) or run in seen or r.get("cleaned") or r.get("closed"):
+            continue
+        seen.add(run)
+        try:
+            running = os.path.isdir(run) and LL.state_of(run)[0] == "running"
+        except Exception:
+            running = False
+        if running:
+            out.append("the member run %s" % text(r.get("slug") or os.path.basename(run), 60))
+    return out
+
+
+def top_commands(n=3, sample=TOP_SAMPLE, sleep=time.sleep):
+    """The names (never the arguments: /proc/PID/comm) of the N commands that used the most CPU over SAMPLE seconds, the ticks of a name added up; under the stand-in
+    of the load (QARGI_TEST_LOAD) the words of the file QARGI_TEST_TOP, or none."""
+    if os.environ.get("QARGI_TEST_LOAD"):
+        stand = os.environ.get("QARGI_TEST_TOP")
+        if not stand:
+            return []
+        try:
+            with open(stand, encoding="utf-8", errors="replace") as f:
+                return [text(w, 40) for w in f.read(4096).split()][:n]
+        except OSError:
+            return []
+
+    def ticks():
+        got = {}
+        try:
+            pids = [p for p in os.listdir("/proc") if p.isdigit()]
+        except OSError:
+            return got
+        for p in pids:
+            try:
+                with open("/proc/%s/stat" % p, "rb") as f:
+                    s = f.read(4096).decode("utf-8", "replace")
+                rest = s[s.rindex(")") + 2:].split()
+                got[p] = (s[s.index("(") + 1:s.rindex(")")], int(rest[11]) + int(rest[12]))
+            except (OSError, ValueError, IndexError):
+                continue
+        return got
+    a = ticks()
+    sleep(sample)
+    b = ticks()
+    use = {}
+    for p, (name, t) in b.items():
+        if p in a and a[p][0] == name and t > a[p][1]:
+            use[name] = use.get(name, 0) + t - a[p][1]
+    return [text(k, 40) for k, _ in sorted(use.items(), key=lambda kv: (-kv[1], kv[0]))[:n]]
+
+
+def host_load_line(state, owner, top=top_commands):
+    """The line after the line of the wait: advice on what loads this host, never a check. The runs this user's qargi knows to be running (known_runs), else the
+    commands that use the most CPU (top), else nothing (an empty text: no line)."""
+    runs = known_runs(state, owner)
+    if runs:
+        return "  loading this host (advice): " + ", ".join(runs[:5]) + ("" if len(runs) <= 5 else ", +%d more" % (len(runs) - 5))
+    names = top()
+    if names:
+        return "  loading this host (advice): no other whole-suite or member run of qargi; the commands that use the most CPU now: " + ", ".join(names)
+    return ""
+
+
+def wait_end_text(end, now):
+    """The time a wait ends (epoch END) as the line of the wait says it: HH:MM:SS, with the date before it when it is another day than NOW (local time)."""
+    e, n = time.localtime(end), time.localtime(now)
+    return time.strftime("%H:%M:%S" if e[:3] == n[:3] else "%Y-%m-%d %H:%M:%S", e)
+
+
+def quiet_check(state, owner, poll=QUIET_POLL, err=None, clock=time.monotonic, wall=time.time, sleep=time.sleep, top=top_commands):
     """(status, waited, found): ok when this host is quiet enough by its setting (or has none), free when the scratch filesystem has less room than
     it names, load when the load per CPU stayed above the bound for the whole wait, gone when the owner ended. Prints one line while it waits."""
     err = err or sys.stderr
@@ -714,9 +822,12 @@ def quiet_check(state, owner, poll=QUIET_POLL, err=None, clock=time.monotonic, w
         return "ok", 0, ""
     t0 = clock()
     if q["wait"] > 0:
-        until = time.strftime("%H:%M:%S", time.localtime(wall() + q["wait"]))
+        w = wall()
         print("qargi: suite host: the 1-minute load is %.2f per CPU, above the %s of qargi suite quiet: this run waits for it to fall, until %s at the latest" % (
-            load, q["load_text"], until), file=err, flush=True)
+            load, q["load_text"], wait_end_text(w + q["wait"], w)), file=err, flush=True)
+        advice = host_load_line(state, owner, top)
+        if advice:
+            print(advice, file=err, flush=True)
     while True:
         left = q["wait"] - (clock() - t0)
         if left <= 0:

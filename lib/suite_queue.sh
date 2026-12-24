@@ -61,7 +61,9 @@ squeue_acquire() {
 }
 # squeue_quiet VERB -> with the slot held: the quiet start of this host (qargi suite quiet; suite_queue.py quiet). With no setting it returns at once and
 # prints nothing. With one, it waits while the load per CPU is above the bound (one line on standard error) and, when the wait runs out or the scratch
-# filesystem has less room than the setting names, gives the slot back and refuses as suite-host-busy (exit 1): nothing run, recorded or spent.
+# filesystem has less room than the setting names, gives the slot back and refuses as suite-host-busy (exit 1): nothing run, recorded or spent. A check that a
+# signal ended (exit 130 for SIGINT, 143 for SIGTERM: an interrupt of the wait) ends the verb with that status, as the INT and TERM traps of the verbs do
+# (trap 'exit 130' INT): the slot is given back and nothing is run, recorded or spent.
 squeue_quiet() {
   local verb=$1 res=$SQ_DIR/quiet.$$ rc=0 status='' waited=0 found='' k v
   rm -f "$res"
@@ -83,6 +85,7 @@ squeue_quiet() {
             REFUSE_MORE="$found; nothing was run, recorded or counted as an attempt, and no waiver was spent"
             [ "$status" = load ] || status=free-space
             refuse suite-host-busy verb="$verb" cause="$status" waited="$waited";;
+    130:*|143:*) squeue_release; exit "$rc";;
     *) squeue_release; fail "the quiet start of this host could not be checked (status $rc); nothing was run";;
   esac
 }

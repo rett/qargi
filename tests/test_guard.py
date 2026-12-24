@@ -3321,6 +3321,10 @@ class Marshal(HookCase):
                     result = self.bash(c)
                     self.assertEqual(result.returncode, 2, (c, result.stderr))
                     self.assertIn("is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs)", result.stderr)
+                for c in ("qargi suite quiet", "qargi suite quiet --load 0.5 --wait 600", "qargi suite quiet --off"):
+                    result = self.bash(c)
+                    self.assertEqual(result.returncode, 2, (c, result.stderr))
+                    self.assertIn("qargi suite quiet is the lead's under the current CLI policy (it sets, or shows, the quiet start of the lead's host", result.stderr)
                 # Reading about it is not running it.
                 for c in ("echo qargi suite status", "cat lib/suite.sh", "grep -n 'suite' lib/commands.py", "qargi help suite", "cat docs/reference/suite-queue.md"):
                     self.assertEqual(self.bash(c).returncode, 0, c)
@@ -7729,12 +7733,13 @@ class HistoryScripts(HookCase):
 
 
 class SuiteScripts(HookCase):
-    """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs, and lib/suite_serve.sh and lib/suite_remote.py
+    """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs and sets the quiet start of the lead's host, and lib/suite_serve.sh and lib/suite_remote.py
     run and sign a suite for another host; run directly they are the verb, which a member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
     WHY = "is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs)"
+    QUIET = "is the lead's under the current CLI policy (it sets, or shows, the quiet start of the lead's host, which holds the lead's whole-suite runs back while the host is busy)"
 
     def test_refuses_the_tools_own_scripts(self):
         lib = self.LIB
@@ -7744,6 +7749,8 @@ class SuiteScripts(HookCase):
                   "python3 -I %s/suite_remote.py document --dir /tmp/x --key /tmp/k"):
             self.refused(c % lib, self.WHY)
         self.refused("python3 suite_queue.py status --state /tmp/x", self.WHY, cwd=lib)
+        for c in ("python3 -I %s/suite_queue.py quiet-set --state /tmp/x --load 0.5 --wait 60", "python3 -I %s/suite_queue.py quiet-off --state /tmp/x", "bash %s/suite.sh quiet --off"):
+            self.refused(c % lib, self.QUIET)
         self.refused("bash lib/suite.sh status", self.WHY, cwd=os.path.dirname(lib))
 
     def test_a_suite_sh_that_is_not_the_tools_is_not_refused(self):

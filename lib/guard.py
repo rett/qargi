@@ -184,8 +184,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
   - a write under the finish-intent/ and apply/ directories of the state, where the finishing verbs of a feature and a release keep the record a re-run
     completes from after a death, and `qargi review apply` keeps the record of the apply it is making: found and decided like scrub_ok/, reading stays allowed;
   - a write under the history/, suite-logs/, suite-queue/ and suite-remote/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
-    runs and the review reports and the logs of the runs that history cites, where the queue of the whole-suite runs keeps its lock, its holder and its waiters, and where
-    `qargi suite serve` keeps the runs it makes for other hosts and their signed results:
+    runs and the review reports and the logs of the runs that history cites, where the queue of the whole-suite runs keeps its lock, its holder and its waiters and
+    `qargi suite quiet` the quiet start of the lead's host (quiet.json), and where `qargi suite serve` keeps the runs it makes for other hosts and their signed results:
     found and decided like scrub_ok/, reading stays allowed;
   - a write under the handoff/ and busy/ directories of the state, where `marshal handoff --write` records when the note was written and
     feature verify and release verify record the whole-suite run in progress: `qargi lead compact-check` reads them. Found and decided
@@ -8693,8 +8693,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi history is a read-only query reserved for the lead under the current CLI policy (the history of the whole-suite runs and the review reports is the lead's evidence); "
                          "report in your task output what you need from it")
     if area == "suite":
-        # qargi suite run takes the slot of the queue of the whole-suite runs of the lead's user and runs a command in it, status reads the queue, and serve runs the suite for another
-        # host and signs with the lead's key; lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and lib/suite_remote.py are the scripts behind them. A member's own checks run in its clone and never wait in the lead's queue.
+        # qargi suite run takes the slot of the queue of the whole-suite runs of the lead's user and runs a command in it, status reads the queue, quiet sets (or shows) the quiet
+        # start of the lead's host, the bound that holds the lead's whole-suite runs back while the host is busy, and serve runs the suite for another host and signs with the lead's
+        # key; lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and lib/suite_remote.py are the scripts behind them. A member's own checks run in its clone and never wait in the lead's queue.
+        if verb.startswith("quiet"):
+            return OwnReason("qargi suite %s is the lead's under the current CLI policy (it sets, or shows, the quiet start of the lead's host, which holds the lead's whole-suite runs "
+                             "back while the host is busy); run the checks that cover your change yourself, and report in your task output what you need of the host" % verb)
         return OwnReason("qargi suite %s is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs); "
                          "run the checks that cover your change yourself, and report in your task output what you need from the queue" % (verb or "(no verb)"))
     if area == "upstream" and verb not in UPSTREAM_OPEN:

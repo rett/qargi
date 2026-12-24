@@ -2,7 +2,7 @@
 """The history of the whole-suite runs, of the checks and hand runs of the suite queue and of the review reports of one project: one append-only file of JSON lines, kept as evidence.
 
   $QARGI_STATE/history/PROJECT.jsonl    one JSON object per line (kind qargi-history-entry, lib/kinds/qargi-history-entry.json)
-  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS of each project (and the latest pass of each branch)
+  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS runs and the newest KEEP_LOGS checks of each project (and the latest pass of each branch)
 
 The file is evidence and no gate: no verb decides anything from it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
 evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
@@ -53,7 +53,7 @@ ENTRY_KIND = "qargi-history-entry"
 LIST_KIND = "qargi-history"
 STATS_KIND = "qargi-history-stats"
 SCHEMA = 1
-KEEP_LOGS = 20                        # the newest logs kept for each project
+KEEP_LOGS = 20                        # the newest logs kept for each project, of its runs and apart of its checks
 MAX_FAILING = 200                     # failing test names kept in an entry
 MAX_NAME = 300                        # characters of one stored name
 MAX_LIMIT = 1000
@@ -257,13 +257,16 @@ def append(project, entry, state=None, prepare=None):
     return entry
 
 
-def select(entries, kind=None, head=None):
-    """The entries of the entry_kind and of the head: a hex prefix of an entry's head, or of a review entry's base_sha."""
+def select(entries, kind=None, head=None, base=None):
+    """The entries of the entry_kind, of the head (a hex prefix of an entry's head, or of a review entry's base_sha) and of the base (a review entry's base
+    branch, the whole name)."""
     out = []
     for e in entries:
         if kind is not None and e.get("entry_kind") != kind:
             continue
         if head is not None and not any(isinstance(e.get(k), str) and e[k].startswith(head) for k in ("head", "base_sha")):
+            continue
+        if base is not None and e.get("base") != base:
             continue
         out.append(e)
     return out
@@ -303,11 +306,15 @@ def keep_log(entry_id, source, state=None):
 
 
 def keep_logs(project, state=None, keep=KEEP_LOGS):
-    """Removes the logs of the project that the cap leaves out: of its suite and check entries that have a log, the newest `keep` stay, and so does the
-    log of the latest pass of each branch (the evidence a branch's last good run stands on; a check has no branch). Returns the ids whose log was removed. Best
-    effort: a log that cannot be removed stays."""
+    """Removes the logs of the project that the cap leaves out: of its suite entries that have a log the newest `keep` stay, and so do the newest `keep`
+    of its check entries, a cap of their own, so that checks never push out the log of a failed run; the log of the latest pass of each branch stays too (the
+    evidence a branch's last good run stands on; a check has no branch). Returns the ids whose log was removed. Best effort: a log that cannot be removed
+    stays."""
     entries, _ = read(project, state, warn=False)
-    logged = [e for e in entries if e.get("entry_kind") in ("suite", "check") and isinstance(e.get("log"), str) and ID_RE.match(e.get("id", ""))]
+    logged = []
+    for kind in ("suite", "check"):
+        mine = [e for e in entries if e.get("entry_kind") == kind and isinstance(e.get("log"), str) and ID_RE.match(e.get("id", ""))]
+        logged += mine[:max(0, len(mine) - keep)]
     protected, seen = set(), set()
     for e in reversed([e for e in entries if e.get("entry_kind") == "suite"]):
         b = e.get("branch")
@@ -315,7 +322,7 @@ def keep_logs(project, state=None, keep=KEEP_LOGS):
             seen.add(b)
             protected.add(e.get("id"))
     removed = []
-    for e in logged[:max(0, len(logged) - keep)]:
+    for e in logged:
         if e["id"] in protected:
             continue
         try:
@@ -850,16 +857,17 @@ def read_main(argv):
     p.add_argument("--project")
     p.add_argument("--kind", choices=ENTRY_KINDS)
     p.add_argument("--head")
+    p.add_argument("--base")
     p.add_argument("--limit", type=int)
     p.add_argument("--since")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     if (a.action == "show") != (a.id is not None):
         p.error("usage: qargi history show ID [--project P] [--json] | qargi history stats [--project P] [--since DATE] [--json]")
-    if a.action == "show" and (a.kind or a.head or a.limit is not None):
-        p.error("--kind, --head and --limit belong to the list, not to show")
-    if a.action == "stats" and (a.kind is not None or a.head is not None or a.limit is not None):
-        p.error("--kind, --head and --limit belong to the list, not to stats")
+    if a.action == "show" and (a.kind or a.head or a.base is not None or a.limit is not None):
+        p.error("--kind, --head, --base and --limit belong to the list, not to show")
+    if a.action == "stats" and (a.kind is not None or a.head is not None or a.base is not None or a.limit is not None):
+        p.error("--kind, --head, --base and --limit belong to the list, not to stats")
     if a.since is not None and a.action != "stats":
         p.error("--since belongs to stats")
     since = None
@@ -869,6 +877,8 @@ def read_main(argv):
             p.error("--since is a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ")
     if a.head is not None and not HEX_RE.match(a.head):
         p.error("--head is a hex prefix of a commit sha, 4 to 64 digits")
+    if a.base is not None and not (0 < len(a.base) <= MAX_NAME and a.base.isprintable()):
+        p.error("--base is the name of a branch, 1 to %d printable characters" % MAX_NAME)
     if a.limit is not None and not 1 <= a.limit <= MAX_LIMIT:
         p.error("--limit is a number from 1 to %d" % MAX_LIMIT)
     project = project_in_effect(a.project)
@@ -887,7 +897,7 @@ def read_main(argv):
                 print("qargi: %s" % ("no history entry of %s has the id %s" % (project, a.id) if not found else "%d history entries of %s start with %s: give more of the id" % (len(found), project, a.id)), file=sys.stderr)
                 return 1
             return emit(document(ENTRY_KIND, found[0]) if a.json else show_text(found[0]))
-        chosen = select(entries, a.kind, a.head)
+        chosen = select(entries, a.kind, a.head, a.base)
         chosen.reverse()                                   # newest first
         limit = a.limit or DEFAULT_LIMIT
         shown = chosen[:limit]

@@ -212,6 +212,8 @@ n=$(runs); jq '.again = true' "$T/req0" > "$T/req"; send
 # hold_slot: another run has the slot of the queue until T/go is there
 hold_slot() { "$DA" suite run -- sh -c "touch $CTL/slot; until [ -e $T/go ]; do sleep 0.05; done" >/dev/null 2>&1 & wait_until '[ -e "$CTL/slot" ]' 30; }
 let_slot() { touch "$T/go"; wait; rm "$T/go"; }
+# suites: the entries of the whole-suite runs in the history here; the run by hand that holds the slot leaves a line of kind hand when it ends, which is none
+suites() { if [ -f "$SB/history/app.jsonl" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$SB/history/app.jsonl"; else echo 0; fi; }
 reset; hold_slot; i=0   # the slot is taken all the time, so a run that ends has not waited for it
 while IFS='|' read -r what file text f; do
   reset; [ -z "$file" ] || printf '%s\n' "$text" > "$CTL/$file"
@@ -226,20 +228,20 @@ command|||.doctor.command = "make doctor"
 D
 [ "$i" = 3 ] || no "the table of the doctor cases was not read"
 let_slot
-reset; hold_slot; n=$(wc -l < "$SB/history/app.jsonl"); full; send "$T/bundle"
+reset; hold_slot; n=$(suites); full; send "$T/bundle"
 queued() { ask "$H"; jq -e '.state == "queued" and .queue.place == 1 and (.queue.behind | contains("suite run"))' "$T/o" >/dev/null; }
 wait_until queued 30 && ok "a run waits its turn in the queue, and ask says its place and behind what" || no "queued: $(out)"
 { [ -d "$(d_of "$H")/lock" ] && [ ! -e "$(d_of "$H")/checkout" ] && [ -z "$(wts)" ]; } && ok "while it waits it has no checkout and names none" || no "a checkout while it waits: $(wts) $(cat "$(d_of "$H")/checkout")"
 echo "ok: updated" > "$CTL/tool"; let_slot; until_state "$H" gone
-{ jq -e '.reason | .code == "doctor-differs" and .what == "lines" and .asked == null and .found == "ok: updated" and (.text | contains("updated"))' "$T/o" >/dev/null && [ "$(runs)" = 0 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && [ "$(wc -l < "$SB/history/app.jsonl")" = "$n" ]; } \
+{ jq -e '.reason | .code == "doctor-differs" and .what == "lines" and .asked == null and .found == "ok: updated" and (.text | contains("updated"))' "$T/o" >/dev/null && [ "$(runs)" = 0 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && [ "$(suites)" = "$n" ]; } \
   && ok "a tool that changed while the run waited ends it before the suite" || no "second doctor: $(out)"
 reset; hold_slot; full '.queue_wait = 0'; send "$T/bundle"; until_state "$H" gone
 { [ "$(a .reason.code)" = suite-queue-busy ] && [ "$(runs)" = 0 ]; } && ok "queue_wait bounds the wait, and the reason is the code of the refusal" || no "queue_wait: $(out)"
 let_slot
 # the quiet start of this host applies to a run it makes for another (the stand-in QARGI_TEST_LOAD for its load): refused before the suite, the reason is the code
-reset; n=$(wc -l < "$SB/history/app.jsonl"); echo 0.90 > "$T/load"; "$DA" suite quiet --load 0.5 --wait 0 >/dev/null
+reset; n=$(suites); echo 0.90 > "$T/load"; "$DA" suite quiet --load 0.5 --wait 0 >/dev/null
 full; QARGI_TEST_LOAD=$T/load send "$T/bundle"; until_state "$H" gone
-{ [ "$(a .reason.code)" = suite-host-busy ] && [ "$(runs)" = 0 ] && [ "$(wc -l < "$SB/history/app.jsonl")" = "$n" ]; } \
+{ [ "$(a .reason.code)" = suite-host-busy ] && [ "$(runs)" = 0 ] && [ "$(suites)" = "$n" ]; } \
   && ok "the quiet start of the host that runs refuses a served run before its suite, and the reason is the code" || no "quiet: $(out)"
 "$DA" suite quiet --off >/dev/null
 # a commit whose suite passes only with a file that its doctor leaves (an ignored one, which git status does not show): in a clean checkout the suite fails, so it fails here

@@ -102,13 +102,15 @@ NOWRITE_OPT = opt("--no-write", "write nothing and fetch nothing: no record mark
 RESOLVED_OPT = opt("--resolved", "use the merge you resolved and committed in the conflict worktree")
 EXPECT_TREE_OPT = opt("--expect-tree", "the tree the merge must have, in full (40 or 64 hex digits; git rev-parse COMMIT^{tree}): a merge of another tree is refused, exit 1, and nothing moves; the plan token covers it", "TREE")
 JOIN_MERGE_NOTE = ("BRANCH may be another feature (feature/A): NAME is then a join, which one whole-suite run, one finish and one approval cover for two reviewed features. "
-                   "The caller must lead the member too (the marshal, as for NAME), and a join holds two features at most: a third, or a join whose own members would make more than two, "
-                   "is refused (exit 1, code join-too-many) and nothing moves. A member that is a join itself, and the work of another open feature that would reach the join other than as a member "
+                   "No other lead may hold the member (the marshal check, as for NAME itself: a member nobody leads passes, and its lease is released when the join lands it), and a join holds two features at most: a third, or a join whose own members would make more than two, "
+                   "is refused (exit 1, code join-too-many) and nothing moves; NAME counts as one feature itself when it holds work of its own from before its first member merge (a task merge or a commit on its first-parent line since develop; a sync with develop is none), "
+                   "so it then takes one member only, and a task merged after the first member is free (the fix of a failed run of the join). A member that is a join itself, and the work of another open feature that would reach the join other than as a member "
                    "(a task branch based on it, merged into a join), are refused (exit 1, code join-other-feature). The members are read from the history of the join: each merge on its first-parent line since develop "
                    "whose subject is the one this verb writes (Merge branch 'feature/A' into feature/NAME), its second parent the member's head as merged. "
                    "A conflict of a member resolved and committed by hand with another subject (--resolved) is given that subject, with the same tree, parents, author and committer "
-                   "and its own message kept below, before the join moves, so the member is read; a note says so.")
-JOIN_FINISH_NOTE = ("For a join (feature merge NAME feature/A) the finish asks the marshal for each member as for NAME, refuses more than two features (exit 1, code join-too-many), "
+                   "and its own message kept below, before the join moves, so the member is read; a note says so (a signature on that commit is lost: the commit is a new one).")
+JOIN_FINISH_NOTE = ("For a join (feature merge NAME feature/A) the finish asks the marshal for each member as for NAME, after the graft file (finish-graft-file) so that no ancestry is read through a graft: "
+                    "it refuses a member another lead holds (a member nobody leads passes), more than two features (exit 1, code join-too-many), "
                     "a member that is a join itself or the work of an open feature (one whose head is not inside develop) that is not a member, whatever merge brought it in (exit 1, code join-other-feature), "
                     "an open run of a member (exit 1, code feature-runs-open, the member named) and a member whose head is not inside the join because it moved after it was merged "
                     "(exit 1, code join-member-moved: merge it again, sync, verify, then finish), and its plan lists each member with its head, which the token covers, so the one approval "
@@ -521,12 +523,14 @@ COMMANDS = {
                             opt("--again", "with --on: run the commit there again, also when a pass is recorded here or a result is stored there"),
                             opt("--checkpoint", "a deliberate checkpoint: run also when feature finish would refuse the head today; the checks that fail are printed as a note"),
                             FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
-                           desc=("First, before it takes the slot of the queue and before anything is sent with --on, it makes the checks of feature finish that need no run: no open run of the feature, "
-                                 "develop inside the head (read with replace objects off), no graft file, no replace ref of the head, no history of a detached branch, no draft under .qargi-drafts/, "
-                                 "no duplicate changelog item numbers, and origin's develop inside develop (asked live with git ls-remote; an origin that cannot be asked is a note); while a finish of the feature that was cut off waits to be completed, only the graft file and the replace ref, the checks its completion makes. A check that fails "
+                           desc=("First, before it takes the slot of the queue and before anything is sent with --on, it makes the checks of feature finish that need no run, in finish's order: no open run of the feature, "
+                                 "no graft file, no draft under .qargi-drafts/ (a diff that cannot be listed fails the check, as it stops finish), no duplicate changelog item numbers, develop inside the head (read with replace objects off), "
+                                 "origin's develop inside develop (asked live with git ls-remote; an origin that cannot be asked is a note), no history of a detached branch, and no replace ref of the head. "
+                                 "While a finish of the feature that was cut off waits to be completed, only the graft file and the replace ref, the checks its completion makes; the record of a finish that stopped "
+                                 "before anything reached origin or moved here is stale (finish removes it and makes all of its checks), and all the checks are made. A check that fails "
                                  "refuses the run (exit 1, code verify-not-finishable), naming each failed check and what clears it: nothing is run, queued or recorded, no lock is taken and no waiver is spent. "
                                  "With --checkpoint the same lines are a note and the run goes on; its pass is an ordinary pass, and feature finish makes all of its checks again. "
-                                 "Then it prints the newest review entry of the history whose base is the feature, a note ('review: accept at COMMIT by SLUG, N commit(s) behind', or that there is none). "
+                                 "Then it prints the newest review entry of the history whose base is the feature, a note ('review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)', or that there is none). "
                                  "The record holds the tree of the checkout the suite ran on, read with replace objects off, which feature finish holds the merge to. A checkout whose tree "
                                  "is not established (a checkout hook changed tracked files, git status failed in it, or its tree could not be read) is refused before the suite runs "
                                  "(exit 1, code verify-tree-unknown): nothing is run or recorded, an earlier record of the branch stays as it was, and a waiver given for the run is spent. "
@@ -552,7 +556,7 @@ COMMANDS = {
                                  "(local close --applied-by-am) or applied and merged is not open. A feature that adds or changes a path under .qargi-drafts/ since it parted from develop "
                                  "is refused too (exit 1, code draft-not-mergeable), before the plan, and so is a merge into develop whose tree adds one (a kept resolution of it included), "
                                  "before anything is recorded, pushed or moved. "
-                                 "The plan also prints the newest review entry of the history whose base is the feature ('review: accept at COMMIT by SLUG, N commit(s) behind', or that there is none), a note that changes no check and no token. "
+                                 "The plan also prints the newest review entry of the history whose base is the feature ('review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)', or that there is none), a note that changes no check and no token. "
                                  "The plan prints a proof line, 'proof line: [qargi-proof] v1 tree ...', which finish writes into the body of its merge into develop (the message is exactly five lines, whatever merge.log says), "
                                  "or 'proof line: none (the reason)' when the verify record is not one qargi stands behind (it names no tree, another tree than the head's, or another command or verify.environment); "
                                  "the plan token covers the line. CI runs only the fast tier for that push when .github/proof.py accepts a line that says run command and names a command listed in .github/proof-commands.txt, "
@@ -672,7 +676,7 @@ COMMANDS = {
                              opt("--line", "the signers line to trust (add): the one key init prints; with --suite the same key with namespaces=\"qargi-suite-run/1\"", "LINE"), opt("--plan", "the plan token printed by the first run", "TOKEN"), APPROVED],
                             desc=("Edits $STATE/marshal/PROJECT.signers, which never goes into the repository or the refs. It is this machine's trust configuration, so it works under a switch written before 0.3.11 too (step 3 of the owner's procedure adds signers before enable). add and remove are audited as marshal:signers and refused in a member run; list is open to members. "
                                   "With --suite the file is $STATE/marshal/PROJECT.suite-signers and its lines carry the namespace qargi-suite-run/1: the keys whose results of whole-suite runs on another host the owner accepts "
-                                  "(no verb reads such a result yet). A line of the other namespace is refused, and the plan token names the file, so a plan for one file never applies to the other. "
+                                  "(feature verify --on reads such a result). A line of the other namespace is refused, and the plan token names the file, so a plan for one file never applies to the other. "
                                   "remove of a signer that is not listed is refused (exit 1): no plan, no audit line. A line written by hand that list cannot read (a tab before the comment, white space before the signer, several namespaces or none) may still be trusted by OpenSSH: list and remove name it on standard error with its number, and remove then does not say that the signer is no longer trusted.")),
             "resign": verb("Sign an unsigned open record (writes one more revision on top of it)", [("NAME", "none")], [PROJECT_OPT, opt("--plan", "the plan token printed by the first run", "TOKEN"), APPROVED],
                            desc=("Used when moving from advisory to strict. The plan shows the head, its lead and goal and its token covers exactly that head; it is refused for a lead other than the accepted one. "
@@ -895,7 +899,7 @@ COMMANDS = {
                  "one JSON object a line, appended and never rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
                  "is still the record of the branch. A suite entry names the verb, the feature or version, the branch, the head and the tree of the head, the command and the id of verify.environment it ran under, "
                  "each gate with its result and seconds, the result, the times, the failing tests (the lines the failure report prints, at most 200), the load average at the start and the end, the attempt "
-                 "(1 plus the earlier runs of the same head, tree and command) and the path of its log, kept under STATE/suite-logs/runs/ID.log (the newest 20 of a project, and the latest pass of each branch). "
+                 "(1 plus the earlier runs of the same head, tree and command) and the path of its log, kept under STATE/suite-logs/runs/ID.log (the newest 20 runs of a project, the logs of checks apart, and the latest pass of each branch). "
                  "A review entry names the run, the verdict word, the sha256 of the report (never its text), the base, and the role, class, profile, runtime, model and vendor (the family the runtime's descriptor gives) "
                  "as the lead's registry records them, unknown for a profile, runtime or model it does not record. Lead only under the current member guard, as qargi backlog graph is. The page docs/reference/history.md describes the file; "
                  "qargi help json qargi-history-entry and qargi-history show the fields. "
@@ -911,10 +915,11 @@ COMMANDS = {
         "opts": [PROJECT_OPT,
                  opt("--kind", "only entries of this kind: suite, review, check or hand (a list, not show or stats)", "KIND", ("suite", "review", "check", "hand")),
                  opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite or check entry or the base of a review entry (a list, not show or stats)", "SHA"),
+                 opt("--base", "only the review entries whose base is this branch, the whole name (feature/NAME; a list, not show or stats); the limit applies after it", "BRANCH"),
                  opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
                  opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
                  opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],
-        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
+        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history --kind review --base feature/login --limit 1", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
     },
     "suite": {
         "summary": "The queue of the whole-suite runs of this user: take the slot, see who holds it",
@@ -961,8 +966,10 @@ COMMANDS = {
                            opt("--off", "remove the setting: a run starts as soon as it has the slot, as without one")],
                           desc=("The setting is this host's and this user's, kept beside the queue (STATE/suite-queue/quiet.json, mode 600), never in a repository or in the answers of a project, and unset by default. "
                                 "With no option it is printed; --load and --wait set it, --off removes it. With it set, a feature verify, release verify or suite serve that has the slot of the queue reads the free space and the load before its suite starts: "
-                                "below the free space it is refused at once; while the 1-minute load divided by the CPUs is above the bound it prints one line on standard error that says so and until when it waits, reads the load again every second, "
+                                "below the free space it is refused at once; while the 1-minute load divided by the CPUs is above the bound it prints one line on standard error that says so and until when it waits (with the date when that is another day), then a line of advice on what loads the host "
+                                "(the other whole-suite runs and member runs this user's qargi knows to be running, else the three commands that use the most CPU, by name only; it decides nothing), reads the load again every second, "
                                 "and goes on as soon as it is at or below the bound. When the wait runs out it gives the slot back and is refused as suite-host-busy (exit 1): nothing was run, recorded or counted as an attempt, no history line, no waiver of verify.environment spent. "
+                                "An interrupt of the wait (SIGINT, SIGTERM) ends the verb with 130 or 143, the slot given back and nothing recorded. "
                                 "Unset, the verbs find no file and go on: their output, records and history are what they are without it. The setting decides only when a run may start: what a pass is, and what feature finish and release start accept, are the same with it, without it and under any value, "
                                 "so setting or removing it takes no plan. feature verify --on asks another host, whose own setting applies to the run made there. qargi suite run, a run by hand, is not held back by it. "
                                 "Lead only under the current member guard, as the rest of qargi suite is. docs/reference/suite-queue.md#quiet-start describes it."),
@@ -1182,7 +1189,7 @@ COMMANDS = {
                           examples=["qargi release start 0.2.4 --dry-run", "qargi release start 0.2.4 --dry-run --plan TOKEN"]),
             "status": verb("Show the branch, its commits and whether the whole suite passed at its head", [("VERSION", "none")], [PROJECT_OPT, HOTFIX_OPT],
                          desc=("The full-suite verdict names the command that produced it, when it ran, how long it took and the mode the command names (-j N, shard I/K), from the suite record (a record made before the duration was kept shows the command and the time only). When release.test_command is set and is not that command, "
-                               "a line of its own says so: the pass is then not the release gate (release verify runs release.test_command). With declared gates a 'gates:' line lists each with its result at the last run. " + REMOTE_NOTE + " " + TAG_NOTE + " "
+                               "a line of its own says so: the pass is then not the release gate (release verify runs release.test_command). When the pass at the head was made on another host (feature verify --on), a note says, in the words the release verbs refuse it with, that such a run serves feature finish only, never a release (of develop when there is no release branch). With declared gates a 'gates:' line lists each with its result at the last run. " + REMOTE_NOTE + " " + TAG_NOTE + " "
                                "With release.tag_sign a 'tag_sign:' line says where the owner-signed finish is: 'prepared' (awaiting the owner's signature), 'signed, not pushed', 'push attempted' (the outcome is not known here) "
                                "or 'pushed' with the local steps of finish left, each with the command to run next; while the tag is not released the checks of the GitHub release, the signature and the after-steps are left out. "
                                "Once the finish is done it says whether the tag verifies by its id as the owner's signed tag, or warns that it is not; for a tag whose key was retired (or whose key line expired) and whose owner receipt records the same tag object it reads 'verified at T by KEY, currently unlisted' instead of the warning (assets, sign, site and publish refuse the tag in both cases). Only when the optional answer release.sign is set (the default is not) and the tag has no GitHub release, it also says 'awaiting signature' "

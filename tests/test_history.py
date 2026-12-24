@@ -447,6 +447,9 @@ class Verb(Base):
         self.assertEqual(ids("--head", "1a2b"), [self.b["id"], self.a["id"]])
         self.assertEqual(ids("--head", "7a0b"), [self.c["id"]])                 # the base of a review entry counts as its head
         self.assertEqual(ids("--head", "1a2b", "--kind", "review"), [])
+        self.assertEqual(ids("--base", "develop"), [self.c["id"]])                # the base branch of a review entry, the whole name
+        self.assertEqual(ids("--base", "dev"), [])
+        self.assertEqual(ids("--base", "develop", "--limit", "1"), [self.c["id"]])   # the filter comes before the limit, though a newer entry follows
         rc, out, _ = self.run_cli("history", "--project", "demo", "--limit", "1")
         self.assertEqual((rc, out.count("\n")), (0, 3))
         self.assertIn("(3 more; --limit N shows more)", out)
@@ -555,7 +558,7 @@ class Verb(Base):
 
     def test_a_wrong_call_is_exit_2(self):
         for args in (["--limit", "0"], ["--limit", "1001"], ["--limit", "x"], ["--kind", "other"], ["--head", "zz"], ["--head", "abc"], ["show"], ["show", "xyz"], ["show", "abcd", "--kind", "suite"],
-                     ["bogus"], ["abcd", "show"]):
+                     ["bogus"], ["abcd", "show"], ["--base", ""], ["--base", "a\nb"], ["--base", "x" * 301], ["show", "abcd", "--base", "develop"]):
             rc, out, err = self.run_cli("history", "--project", "demo", *args)
             self.assertEqual((rc, out), (2, ""), args)
             self.assertTrue(err.strip(), args)
@@ -972,7 +975,7 @@ class Stats(Base):
 
     def test_options_that_belong_to_the_list_are_refused_as_show_refuses_them(self):
         self.put(MAIN)
-        for args in (["--head", "abcd"], ["--limit", "5"], ["--kind", "suite"], ["--kind", "review"], ["abcd"], ["--since", "yesterday"], ["--since", "2026-13-01"], ["--since", "2026-02-30"],
+        for args in (["--head", "abcd"], ["--base", "develop"], ["--limit", "5"], ["--kind", "suite"], ["--kind", "review"], ["abcd"], ["--since", "yesterday"], ["--since", "2026-13-01"], ["--since", "2026-02-30"],
                      ["--since", "2026-12-01T10:00:00"], ["--since", "2026-12-01T25:00:00Z"], ["--since", "2026-12-1"], ["--since", ""], ["--since"]):
             rc, out, err = self.run_cli("history", "stats", "--project", "demo", *args)
             self.assertEqual((rc, out), (2, ""), args)
@@ -1038,7 +1041,7 @@ class Stats(Base):
             self.assertIn("stats", out)
             self.assertIn("--since", out)
             self.assertIn("nearest-rank", out)
-            self.assertIn("cannot have been the last one", out)
+            self.assertIn("cannot have been the last one", " ".join(out.split()))   # the help is wrapped: a phrase may span a line break
         rc, out, _ = self.run_cli("help", "json", "qargi-history-stats")
         self.assertEqual(rc, 0)
         self.assertIn("Printed by: qargi history stats --json on stdout.", out)
@@ -1177,11 +1180,18 @@ class Evidence(Base):
         self.write("check", result="fail", status="2")
         self.assertEqual(self.write_suite(command="make check", env_id="e1")["attempt"], 1)
 
-    def test_the_logs_of_checks_are_capped_with_the_suite_logs_and_never_protected(self):
+    def test_the_logs_of_checks_have_a_cap_of_their_own_and_are_never_protected(self):
         first = self.write("check")
+        old = self.write_suite(result="fail")
         for _ in range(H.KEEP_LOGS):
             self.write_suite(result="fail")
-        self.assertFalse(os.path.exists(first["log"]), "the log of the oldest check stays over the cap")
+        self.assertTrue(os.path.exists(first["log"]), "runs pushed out the log of a check")
+        self.assertFalse(os.path.exists(old["log"]), "the log of the oldest run stays over the cap of the runs")
+        failed = self.write_suite(result="fail")
+        for _ in range(H.KEEP_LOGS):
+            self.write("check")
+        self.assertTrue(os.path.exists(failed["log"]), "checks pushed out the log of a failed run")
+        self.assertFalse(os.path.exists(first["log"]), "the log of the oldest check stays over the cap of the checks")
 
     def test_the_list_shows_them_and_filters_by_their_kind(self):
         self.write_suite()
