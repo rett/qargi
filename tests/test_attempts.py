@@ -1957,7 +1957,7 @@ class PublicationRecovery(_ReportCase):
 
 class _OutcomeCase(_AttemptCase):
     FACTS = dict(seconds=1800,
-                 launched=dict(runtime="fake", model="fake-model-1", effort="high", usage_rule=True,
+                 launched=dict(runtime="fake", model="fake-model-1", effort="high", usage_rule=True, usage_model=True,
                                client=dict(version="tool-cli 1.2.3", pin="1.2.3")),
                  usage=dict(events=2, tokens={"input_tokens": 100, "output_tokens": 20}, model="model-a", cut=False))
 
@@ -1989,8 +1989,8 @@ class _OutcomeCase(_AttemptCase):
     def outcome_expected(self, record, **changed):
         expected = {
             "version": 2, "run": "qargi.Abc123", "slug": "example-change", "role": "build", "class": "write",
-            "project": "demo", "profile": "build", "runtime": "fake", "mode": "command", "asked_model": "fake-alias",
-            "prepared": "2025-12-31T23:00:00Z", "repo_profile": None,
+            "project": "demo", "profile": "build", "runtime": "fake", "mode": "command", "asked_model": "fake-alias", "asked_effort": None,
+            "prepared": "2025-12-31T23:00:00Z", "repo_profile": None, "medium": None,
             "base": {"branch": "feature/example", "commit": "a" * 40}, "final_commit": "b" * 40,
             "requested": {"model": "fake-model-1", "effort": "high"},
             "observed": {"model": "model-a", "effort": None},
@@ -2561,7 +2561,7 @@ class Attempts(_ReportCase):
             self.assertTrue(tomb.exists())
 
     # ---- attempt facts: the launch at begin, the runner's seconds and the reported usage at end (in process only) ----
-    LAUNCHED = dict(runtime="rt-a", model="model-a", effort="high", usage_rule=True, client=dict(version=None, pin="1.2.3"))
+    LAUNCHED = dict(runtime="rt-a", model="model-a", effort="high", usage_rule=True, usage_model=True, client=dict(version=None, pin="1.2.3"))
     USAGE = {"events": 2, "tokens": {"tokens_in": 2000, "tokens_out": 450}}
 
     def dispatched(self, launched=LAUNCHED, n=0):
@@ -2627,6 +2627,9 @@ class Attempts(_ReportCase):
                dict(self.LAUNCHED, model=""), dict(self.LAUNCHED, extra=1), {k: v for k, v in self.LAUNCHED.items() if k != "client"},
                dict(self.LAUNCHED, runtime="Rt"), dict(self.LAUNCHED, runtime="r" * 42), dict(self.LAUNCHED, effort="HIGH"),
                dict(self.LAUNCHED, usage_rule=1), dict(self.LAUNCHED, client=dict(version="tool-cli 1.2.3", pin=None)),
+               {k: v for k, v in self.LAUNCHED.items() if k != "usage_model"}, dict(self.LAUNCHED, usage_model=None),
+               dict(self.LAUNCHED, usage_model=1), dict(self.LAUNCHED, usage_model="yes"), dict(self.LAUNCHED, usage_rule=False),
+               dict(self.LAUNCHED, usage_rule=False, usage_model=False),
                dict(self.LAUNCHED, client=dict(version=None, pin="v1")), dict(self.LAUNCHED, client=dict(version=None)), [], "launched"]
         with self.locked():
             self.prepare()
@@ -2636,8 +2639,15 @@ class Attempts(_ReportCase):
                     self.store.begin(self.store.gate_pending(b"gate", epoch=20), b"gate", launched=launched)
                 self.assertEqual(self.record.read_bytes(), before)
             # what the runner hands begin is made by launched_fact, which turns every value out of its form into null: begin never refuses it
-            made = A.launched_fact("Rt" * 30, "m" * 81, "HIGH", 1, asks_version=True, pin="v1")
-            self.assertEqual(made, dict(runtime=None, model=None, effort=None, usage_rule=False, client=dict(version=None, pin=None)))
+            made = A.launched_fact("Rt" * 30, "m" * 81, "HIGH", 1, asks_version=True, pin="v1", usage_model=True)
+            self.assertEqual(made, dict(runtime=None, model=None, effort=None, usage_rule=False, usage_model=None, client=dict(version=None, pin=None)))
+            # usage_model: true for a usage rule with a model pointer, false for one without, null without a usage rule
+            for rule, pointer, want in ((True, True, True), (True, False, False), (True, "yes", False), (True, None, False),
+                                        (False, True, None), (None, True, None)):
+                with self.subTest(usage_rule=rule, usage_model=pointer):
+                    fact = A.launched_fact("rt-a", None, None, rule, usage_model=pointer)
+                    A.check_launched(fact)
+                    self.assertEqual((fact["usage_rule"], fact["usage_model"]), (rule is True, want))
             self.dispatched(made)
             self.assertEqual(self.ended(facts={})["launched"], made)
 
@@ -2661,7 +2671,8 @@ class Attempts(_ReportCase):
                            dict(usage=dict(ended["usage"], tokens={"t": 2 ** 53})),
                            dict(usage=dict(ended["usage"], events=A.MAX_EVENTS + 1)), dict(usage=dict(ended["usage"], model="m\x1b[2J")),
                            dict(usage=dict(ended["usage"], cut=None)), dict(usage={k: v for k, v in ended["usage"].items() if k != "cut"}),
-                           dict(launched=dict(self.LAUNCHED, usage_rule=False)), dict(outcome="lost")):
+                           dict(launched=dict(self.LAUNCHED, usage_rule=False, usage_model=None)), dict(launched=dict(self.LAUNCHED, usage_model=None)),
+                           dict(outcome="lost")):
                 with self.subTest(after_end=change), self.assertRaises(A.Refuse):
                     self.store._commit(dict(record, attempts=[dict(record["attempts"][-1], dispatch=dict(ended, **change))]))
             self.assertEqual(self.store.show()["attempts"][-1]["dispatch"], ended)
@@ -2804,7 +2815,7 @@ class Attempts(_ReportCase):
     def test_usage_needs_the_rule_and_a_recorded_member(self):
         with self.locked():
             self.prepare()
-            self.dispatched(dict(self.LAUNCHED, usage_rule=False, client=None))
+            self.dispatched(dict(self.LAUNCHED, usage_rule=False, usage_model=None, client=None))
             d = self.ended(facts=dict(seconds=4, usage=self.USAGE, client_version="tool-cli 1"))
             self.assertEqual((d["seconds"], "usage" in d, d["launched"]["client"]), (4, False, None))
             self.dispatched(n=1)
@@ -4071,8 +4082,8 @@ class Receipts(_OutcomeCase):
             self.finish_clean()
         self.assertEqual(json.loads(self.receipt().read_bytes()), {
             "version": 2, "run": "qargi.Abc123", "slug": None, "role": None, "class": None,
-            "project": None, "profile": None, "runtime": None, "mode": None, "asked_model": None, "prepared": None,
-            "repo_profile": None,
+            "project": None, "profile": None, "runtime": None, "mode": None, "asked_model": None, "asked_effort": None, "prepared": None,
+            "repo_profile": None, "medium": None,
             "base": {"branch": "feature/example", "commit": "a" * 40}, "final_commit": None,
             "requested": {"model": None, "effort": None}, "observed": {"model": None, "effort": None},
             "attempts": [{"n": 1, "outcome": None, "started": None, "ended": None, "seconds": None, "launched": None,
@@ -4237,7 +4248,7 @@ class Receipts(_OutcomeCase):
         tokens = {("t%d" % i).ljust(40, "_"): A.MAX_TOKENS for i in range(A.MAX_TOKEN_FIELDS)}
         def dispatch():
             return dict(F.dispatch("cancelled", stamp, stamp), seconds=A.MAX_SECONDS,
-                        launched=dict(runtime="r" * 41, model=quoted, effort="e" * 16, usage_rule=True,
+                        launched=dict(runtime="r" * 41, model=quoted, effort="e" * 16, usage_rule=True, usage_model=True,
                                       client=dict(version=quoted, pin="9" * 64)),
                         usage=dict(events=A.MAX_EVENTS, tokens=dict(tokens), model=quoted, cut=True))
         attempts = [dict(n=n, dispatch=dispatch(), verified=None) for n in range(1, A.MAX_ATTEMPTS + 1)]
@@ -4245,8 +4256,9 @@ class Receipts(_OutcomeCase):
         record = dict(prepared=dict(base=wide, base_sha="a" * 64, request=dict(model_id=wide, effort="medium")),
                       attempts=attempts)
         row = dict(slug="s" * 41, ability="r" * 64, project="p" * 24, profile="f" * 64, runtime="r" * 41,
-                   in_session_runtime="r" * 41, model="m" * 80, started=stamp,
-                   repo_profile=dict(file="F" * 64 + ".md", sha256="c" * 64, why="w" * 40), **{"class": "read-only"})
+                   in_session_runtime="r" * 41, model="m" * 80, effort="e" * 16, started=stamp,
+                   repo_profile=dict(file="F" * 64 + ".md", sha256="c" * 64, why="w" * 40), medium="m" * 41, medium_content="f" * 16,
+                   **{"class": "read-only"})
         return record, row
 
     def test_receipt_size_is_bounded_and_attempts_are_truncated_with_a_count(self):
@@ -4272,9 +4284,10 @@ class Receipts(_OutcomeCase):
         wide = record["prepared"]["base"]
         self.assertEqual((doc["slug"], doc["role"], doc["base"]["branch"], doc["requested"]["model"], doc["observed"]["model"]),
                          ("s" * 41, "r" * 64, wide, wide, '"' * 80))
-        self.assertEqual((doc["project"], doc["profile"], doc["runtime"], doc["mode"], doc["asked_model"], doc["prepared"],
-                          doc["repo_profile"]),
-                         ("p" * 24, "f" * 64, "r" * 41, "in-session", "m" * 80, "2026-01-01T00:00:00Z", row["repo_profile"]))
+        self.assertEqual((doc["project"], doc["profile"], doc["runtime"], doc["mode"], doc["asked_model"], doc["asked_effort"], doc["prepared"],
+                          doc["repo_profile"], doc["medium"]),
+                         ("p" * 24, "f" * 64, "r" * 41, "in-session", "m" * 80, "e" * 16, "2026-01-01T00:00:00Z", row["repo_profile"],
+                          {"name": "m" * 41, "content": "f" * 16}))
         # The byte limit itself refuses, with the run kept.
         with self.locked():
             kept = self.outcome_run()
@@ -4288,7 +4301,8 @@ class Receipts(_OutcomeCase):
                "\x1b[31mred", "\u202edemo", "\u00fcml", "../demo", "/abs", "a" * 100, "2026-01-01 00:00:00", "2026-01-01T00:00:00+01:00")
     HOSTILE_FOR = dict(project=("UPPER", "demo-x", "a" * 25, "2026-01-01T00:00:00Z"), profile=("UPPER", "a" * 65, "9build"),
                        runtime=("UPPER", "a" * 42, "tool_cli"), model=("m" * 81, "-model", "model a", "model\x00"),
-                       started=("2026-02-30T00:00:00Z", "2026-01-01T24:00:00Z", "UPPER"), repo_profile=("Widget.md",))
+                       started=("2026-02-30T00:00:00Z", "2026-01-01T24:00:00Z", "UPPER"), repo_profile=("Widget.md",),
+                       effort=("HIGH", "e" * 17, "very-high", "high "))
 
     def test_registry_values_are_copied_only_in_their_form(self):
         claims = dict(status=None, exit_code=None, skips=None, deviations=None)
@@ -4298,16 +4312,25 @@ class Receipts(_OutcomeCase):
             self.assertEqual(set(out), F.RECEIPT_KEYS)
             return out
         for key, receipt_key in (("project", "project"), ("profile", "profile"), ("runtime", "runtime"), ("model", "asked_model"),
-                                 ("started", "prepared"), ("repo_profile", "repo_profile")):
+                                 ("effort", "asked_effort"), ("started", "prepared"), ("repo_profile", "repo_profile")):
             for value in self.HOSTILE + self.HOSTILE_FOR[key]:
                 with self.subTest(key=key, value=value):
                     self.assertIsNone(doc(**{key: value})[receipt_key])
         good = dict(project="demo", profile="build-deep", runtime="tool-cli", model="org/model-a:2@v1.5", started="2026-01-01T00:00:00Z",
-                    command_request=1)
+                    command_request=1, effort="high", medium="story-book2", medium_content="0123456789abcdef")
         out = doc(**good)
-        self.assertEqual({k: out[k] for k in ("project", "profile", "runtime", "asked_model", "prepared", "mode")},
+        self.assertEqual({k: out[k] for k in ("project", "profile", "runtime", "asked_model", "asked_effort", "prepared", "mode", "medium")},
                          {"project": "demo", "profile": "build-deep", "runtime": "tool-cli", "asked_model": "org/model-a:2@v1.5",
-                          "prepared": "2026-01-01T00:00:00Z", "mode": "command"})
+                          "asked_effort": "high", "prepared": "2026-01-01T00:00:00Z", "mode": "command",
+                          "medium": {"name": "story-book2", "content": "0123456789abcdef"}})
+        # medium: {name, content} only when both row keys have their form, else null
+        for row in ({}, dict(medium="story-book"), dict(medium_content="0123456789abcdef"), dict(medium="Story", medium_content="0123456789abcdef"),
+                    dict(medium="-story", medium_content="0123456789abcdef"), dict(medium="s" * 42, medium_content="0123456789abcdef"),
+                    dict(medium="story-book", medium_content="0123456789ABCDEF"), dict(medium="story-book", medium_content="0" * 64),
+                    dict(medium="story-book", medium_content=""), dict(medium="story-book", medium_content=None),
+                    dict(medium=7, medium_content="0123456789abcdef")) + tuple(dict(medium=v, medium_content="0123456789abcdef") for v in self.HOSTILE):
+            with self.subTest(medium=row):
+                self.assertIsNone(doc(**row)["medium"])
         # mode: in-session when the row names an in-session runtime of the form, command for a runtime of the form with the command request
         # prepare made (command_request 1), else null: a runtime with neither key (a definition without command dispatch) has no mode
         for row, mode in ((dict(runtime="tool-cli", in_session_runtime="tool-cli"), "in-session"), (dict(in_session_runtime="tool-cli"), "in-session"),
@@ -4339,8 +4362,8 @@ class Receipts(_OutcomeCase):
     def test_clean_of_a_row_with_hostile_values_writes_a_valid_receipt_with_nulls(self):
         """A registry row whose copied keys hold anything at all still gives the receipt of every key: those values are null."""
         values = (None, 7, ["x"], {"file": "../x", "sha256": 1}, "\x1b]0;title\x07", "X" * 5000, "\u202e", "-")
-        keys = ("project", "profile", "runtime", "in_session_runtime", "model", "started", "repo_profile")
-        copied = ("project", "profile", "runtime", "mode", "asked_model", "prepared", "repo_profile")
+        keys = ("project", "profile", "runtime", "in_session_runtime", "model", "effort", "started", "repo_profile", "medium", "medium_content")
+        copied = ("project", "profile", "runtime", "mode", "asked_model", "asked_effort", "prepared", "repo_profile", "medium")
         registry = self.state / "local-runs.jsonl"
         for i in range(len(values)):
             row = dict(slug="example", ability="build", **{"class": "write"},

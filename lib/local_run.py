@@ -4084,7 +4084,8 @@ def run_owned_lane(plan, run, pending, sig, pre):
             plan["argv"] = [arg.replace(original, plan["prompt"]) for arg in plan["argv"]]
     store = A.Store(run)
     launched = A.launched_fact(plan["runtime"], plan["model"] if plan["model_in_argv"] else None, plan["effort"] if plan["effort_in_argv"] else None,
-                               bool(plan["usage"]), asks_version=bool(plan.get("version_argv")), pin=plan["client_pin"])
+                               bool(plan["usage"]), asks_version=bool(plan.get("version_argv")), pin=plan["client_pin"],
+                               usage_model=isinstance(plan["usage"], dict) and bool(plan["usage"].get("model")))
     record = store.begin(pending["pending"], pending["refs"].encode(),
                          report_scan_required=bool(pk) if plan["class"] == "read-only" else None, launched=launched)
     if pk:

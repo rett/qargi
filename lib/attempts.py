@@ -117,6 +117,10 @@ never guessed:
                 command_request 1, the request prepare made), else null
   asked_model   the row's model (the alias or id asked at prepare, for an
                 in-session run too), [A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}
+  asked_effort  the row's effort, the effort asked at prepare, [a-z]{1,16};
+                prepare does not write that key into the row yet (adding it
+                means admitting the key in lib/paths_doc.py too), so this
+                is null until a later part records it
   prepared      the row's started, the prepare time (a UTC timestamp)
   repo_profile  {file, sha256, why} from the row's repo_profile, where file
                 is required (a name or null) and sha256 and why are null when
@@ -129,6 +133,11 @@ never guessed:
                 writes the row writes these forms: file
                 [A-Za-z0-9][A-Za-z0-9._-]{0,63}.md or null, sha256 64 hex
                 digits, why a reason word [a-z][a-z0-9-]{0,39}
+  medium        {name, content}: the row's medium and medium_content, which
+                prepare writes for a task with an output medium (--medium):
+                the medium's name ([a-z0-9][a-z0-9-]{0,40}, lib/medium.py
+                SLUG) and its content hash (16 hex digits); null for a run
+                without a medium, and when either is absent or out of form
   base          {branch, commit}: the prepared base name and base commit
   final_commit  tip of a built or done private apply record, else null
   requested     {model, effort}: model_id and effort of prepared.request; a
@@ -337,9 +346,11 @@ def checkout_names(value):
 
 # ---- attempt facts: what the in-process runner of qargi local run records of an attempt's launch (begin) and of its member's end (end) ----
 # Optional keys of a dispatch, all written only by Store.begin and Store.end in the runner itself, never through the CLI:
-#   launched  {runtime, model, effort, usage_rule, client} (begin): the plan's runtime; the model and the qargi effort level when the
-#             definition's argv template for the class passes them ({model}, {effort_native} with a native value), else null; whether the
-#             runtime has a usage rule (dispatch.output.usage); client {version, pin} when the runner asks the client its version
+#   launched  {runtime, model, effort, usage_rule, usage_model, client} (begin): the plan's runtime; the model and the qargi effort level
+#             when the definition's argv template for the class passes them ({model}, {effort_native} with a native value), else null; whether
+#             the runtime has a usage rule (dispatch.output.usage); usage_model, with a usage rule, whether the rule names a model pointer
+#             (null without a usage rule), so that a usage model null tells a rule that reads none from a line that named none or one out of
+#             its form; client {version, pin} when the runner asks the client its version
 #             (dispatch.version_argv), else null: pin is dispatch.qualify.client_version or null, version the line the client printed,
 #             filled by end (null until then, and when it was not read)
 #   seconds   (end, with a recorded member) the runner's own whole seconds, lock waits left out, 0..MAX_SECONDS
@@ -369,20 +380,22 @@ def _form(value, pattern):
     return value if type(value) is str and pattern.fullmatch(value) else None
 
 
-def launched_fact(runtime, model, effort, usage_rule, asks_version=False, pin=None):
-    """The launch fact begin records, made from the runner's plan: a value out of its form is None, so begin never refuses the runner's own."""
+def launched_fact(runtime, model, effort, usage_rule, asks_version=False, pin=None, usage_model=False):
+    """The launch fact begin records, made from the runner's plan: a value out of its form is None, so begin never refuses the runner's own.
+    usage_model (whether the usage rule names a model pointer) is kept only beside a usage rule, else None."""
     return {"runtime": _form(runtime, FACT_RUNTIME), "model": stream_text(model), "effort": _form(effort, FACT_EFFORT),
-            "usage_rule": usage_rule is True,
+            "usage_rule": usage_rule is True, "usage_model": (usage_model is True) if usage_rule is True else None,
             "client": {"version": None, "pin": _form(pin, FACT_PIN)} if asks_version is True else None}
 
 
 def check_launched(value):
     """Refuse a launch fact that is not of the form launched_fact gives (the client's version is checked by stream_text)."""
-    shape(value, "runtime model effort usage_rule client")
+    shape(value, "runtime model effort usage_rule usage_model client")
     need(value["runtime"] is None or _form(value["runtime"], FACT_RUNTIME) is not None, "invalid launched runtime")
     need(value["model"] is None or stream_text(value["model"]) is not None, "invalid launched model")
     need(value["effort"] is None or _form(value["effort"], FACT_EFFORT) is not None, "invalid launched effort")
     need(type(value["usage_rule"]) is bool, "invalid launched usage rule")
+    need(type(value["usage_model"]) is bool if value["usage_rule"] else value["usage_model"] is None, "invalid launched usage model")
     client = value["client"]
     if client is not None:
         shape(client, "version pin")
@@ -2669,6 +2682,8 @@ RECEIPT_PROFILE = re.compile(r"[a-z][a-z0-9-]{0,63}")
 RECEIPT_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}")
 PROFILE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md")
 PROFILE_WHY = re.compile(r"[a-z][a-z0-9-]{0,39}")
+MEDIUM_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")       # lib/medium.py SLUG, the form of a medium's name
+MEDIUM_CONTENT = re.compile(r"[0-9a-f]{16}")              # the content hash prepare records (lib/packs_check.py content_hash)
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -2706,6 +2721,12 @@ def receipt_repo_profile(value):
             return None
         out[key] = item
     return out
+
+
+def receipt_medium(row):
+    """{name, content} of the row's medium and medium_content when both have their form, else None (a run without a medium too). Total."""
+    name, content = _form(row.get("medium"), MEDIUM_NAME), _form(row.get("medium_content"), MEDIUM_CONTENT)
+    return {"name": name, "content": content} if name is not None and content is not None else None
 
 
 def receipt_mode(row):
@@ -2751,8 +2772,10 @@ def outcome(run_id, record, row, applied, claims, disposition):
         "runtime": _form(row.get("runtime"), FACT_RUNTIME),
         "mode": receipt_mode(row),
         "asked_model": _form(row.get("model"), RECEIPT_MODEL),
+        "asked_effort": _form(row.get("effort"), FACT_EFFORT),
         "prepared": receipt_time(row.get("started")),
         "repo_profile": receipt_repo_profile(row.get("repo_profile")),
+        "medium": receipt_medium(row),
         "base": dict(branch=prepared["base"], commit=prepared["base_sha"]),
         "final_commit": applied["tip"] if status else None,
         "requested": dict(model=request["model_id"] if request else None,

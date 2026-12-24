@@ -519,7 +519,7 @@ grep -q "^MEMBERMARK=$RUN\$" "$tr" && ok "it carries the member mark QARGI_MEMBE
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes after the run" || no "verify after run"
 # the attempt facts of the lifecycle record: the launch as the argv template passes it, the runner's whole seconds, and no usage for a runtime without a
 # usage rule; dispatch.json is as it was (no fact of the lifecycle record is written there)
-{ [ "$(lcd .launched)" = '{"client":null,"effort":"high","model":"fake-m-1","runtime":"fakecmd","usage_rule":false}' ] && [ "$(lcd '| has("usage")')" = false ] \
+{ [ "$(lcd .launched)" = '{"client":null,"effort":"high","model":"fake-m-1","runtime":"fakecmd","usage_model":null,"usage_rule":false}' ] && [ "$(lcd '| has("usage")')" = false ] \
   && [ "$(lcd .seconds)" = "$(jq '.seconds | floor' "$RUN/dispatch.json")" ] && [ "$(jq 'has("launched") or has("facts") or has("forged")' "$RUN/dispatch.json")" = false ]; } \
   && ok "the lifecycle record holds the attempt's launch (runtime, model, effort, no usage rule), its whole seconds and no usage; dispatch.json gains nothing" \
   || no "attempt facts: $(lcd) $(jq -c .seconds "$RUN/dispatch.json")"
@@ -569,7 +569,7 @@ out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
     '{argv:["--version"],executable:$e,sha256:$h,version:"fakellm 7.1 (fixture)",source:"answer",prefix:[$s],chain:[],passed:[],notes:[]}')" ] \
   && ! grep -q 'second line' "$RUN/dispatch.json" && grep -q '^ARG\[run\]' "$OUT/transcript" && ! grep -q '^ARG\[--version\]' "$OUT/transcript"; } \
   && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
-[ "$(lcd .launched)" = '{"client":{"pin":null,"version":"fakellm 7.1 (fixture)"},"effort":null,"model":null,"runtime":"fakever","usage_rule":false}' ] \
+[ "$(lcd .launched)" = '{"client":{"pin":null,"version":"fakellm 7.1 (fixture)"},"effort":null,"model":null,"runtime":"fakever","usage_model":null,"usage_rule":false}' ] \
   && ok "and the launch fact of the lifecycle record names that version line, no pin, and no model or effort, which its argv does not pass" || no "launched client: $(lcd .launched)"
 cp -- "$T/bin/fakellm" "$T/fakellm.keep"
 printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
@@ -1090,9 +1090,9 @@ out=$($DA local run "$RUN" 2>&1); rc=$?; tr=$OUT/transcript
   && ok "a codex run records the sum of its two turn.completed usages in dispatch.json and prints it as USAGE=" || no "usage: $(jq -c .usage "$RUN/dispatch.json") $(grep '^USAGE' <<<"$out")"
 # the same sums in the attempt facts of the lifecycle record, with the launch: the model passed as -m, the effort level, the plan's runtime, and whole seconds
 { [ "$(lcd .usage)" = "$(jq -cS '{cut: false, events: .usage.events, model: null, tokens: .usage.tokens}' "$RUN/dispatch.json")" ] \
-  && [ "$(lcd .launched)" = '{"client":null,"effort":"high","model":"gpt-6.1-terra","runtime":"codex","usage_rule":true}' ] && [ "$(lcd .launched.model)" = "$(jq -c .model "$RUN/dispatch.json")" ] \
+  && [ "$(lcd .launched)" = '{"client":null,"effort":"high","model":"gpt-6.1-terra","runtime":"codex","usage_model":false,"usage_rule":true}' ] && [ "$(lcd .launched.model)" = "$(jq -c .model "$RUN/dispatch.json")" ] \
   && [ "$(lcd .seconds)" = "$(jq '.seconds | floor' "$RUN/dispatch.json")" ] && [ "$(jq 'has("launched") or has("facts") or has("forged")' "$RUN/dispatch.json")" = false ]; } \
-  && ok "the lifecycle record holds the same sums, the launch (codex, the -m model, effort high, a usage rule) and the whole seconds; dispatch.json gains nothing" \
+  && ok "the lifecycle record holds the same sums, the launch (codex, the -m model, effort high, a usage rule without a model pointer) and the whole seconds; dispatch.json gains nothing" \
   || no "attempt facts: $(lcd) $(jq -c '[.usage, .model, .seconds]' "$RUN/dispatch.json")"
 # a count no event reports is not recorded as 0: it is left out of tokens and named in unreported
 echo unreported > "$T/codex-mode"

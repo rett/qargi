@@ -22,7 +22,7 @@ import sys
 import tempfile
 import time
 
-RECEIPT_KEYS = frozenset("version run slug role class project profile runtime mode asked_model prepared repo_profile base final_commit "
+RECEIPT_KEYS = frozenset("version run slug role class project profile runtime mode asked_model asked_effort prepared repo_profile medium base final_commit "
                          "requested observed attempts attempt_count verification apply done skips deviations disposition".split())
 RECEIPT_ATTEMPT_KEYS = frozenset("n outcome started ended seconds launched usage".split())
 PERSON = {"lead": "lead-person@example.invalid", "actor": "actor-person", "feature": "person-feature"}
