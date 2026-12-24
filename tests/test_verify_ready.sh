@@ -211,15 +211,15 @@ run $F finish rf; t=$(tokof "$(cat "$T/o")")
 printf '{"verdict":"revise","report_sha256":"%s"}\n' "$(printf y | sha256sum | cut -d' ' -f1)" > "$facts"
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.cccccc --slug late-look --facts "$facts" --base feature/rf --base-sha "$(git -C "$R" rev-parse feature/rf)" >/dev/null
 run $F status rf
-saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
+saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
 run $F finish rf; t2=$(tokof "$(cat "$T/o")")
-saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
+saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
 # the entries are chosen by their base before any limit: a thousand newer review entries of another feature hide nothing
 jq -c 'select(.entry_kind == "review" and .base == "feature/ra")' "$HF" | head -1 > "$T/rv.json"
 awk -v n=1000 '{ for (i = 0; i < n; i++) { l = $0; sub(/"id":"[0-9a-f]*"/, sprintf("\"id\":\"%016x\"", 4096 + i), l); print l } }' "$T/rv.json" > "$T/rv.many"
 cat "$T/rv.many" >> "$HF"
 run $F status rf
-{ [ "$(jq -s '[.[] | select(.entry_kind == "review")] | length' "$HF")" -gt 1001 ] && saw '^review: revise at [0-9a-f]{12} by late-look, this head$'; } \
+{ [ "$(jq -s '[.[] | select(.entry_kind == "review")] | length' "$HF")" -gt 1001 ] && saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$'; } \
   && ok "the newest entry based on the feature is found behind a thousand newer entries of another feature" || no "behind the limit: $(out)"
 # a history that cannot be read is said to be so, never taken for one without a review entry
 mv "$HF" "$T/hf.kept"; ln -s "$T/hf.kept" "$HF"
