@@ -886,13 +886,18 @@ for candidate in "$run" "$linked_run"; do
   fi
 done
 
+# A line of another repository explains nothing, in either form of the key; a line of this one's checkout path (the older form, lib/journal_keys.py) does.
 run=$(fresh r-key)
 git -C "$A" branch agent/key develop
-jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
-tamper '.repo |= rtrimstr("/.git")'
-refused "$run" "a move journaled under the old checkout path"
 jl "$T/solo" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
 refused "$run" "the same move journaled in an unrelated repository"
+tamper '.repo |= rtrimstr("/.git")'
+refused "$run" "the same move journaled under the checkout path of an unrelated repository"
+jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+tamper '.repo |= rtrimstr("/.git")'
+out=$(verify "$run"); rc=$?
+[ "$rc" = 0 ] && grep -qF "agent/key created by qargi review apply" <<<"$out" \
+  && ok "a move journaled under the checkout path, the older form of the key, is accepted: the path is a work tree of this repository" || no "old checkout path: rc=$rc $out"
 
 ln -s "$T/origin.git" "$T/bare-link"
 jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''

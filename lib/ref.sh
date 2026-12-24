@@ -70,6 +70,7 @@ if [ "$verb" = note ]; then
   project_load
   jf=$DA_STATE/ref-journal.jsonl
   rp=$(git_common "$REPO") || fail "cannot resolve the common git directory of $REPO"
+  rs=$(journal_old_keys "$REPO") || rs='[]'   # an earlier note in a line of the older form of this repository is read as well
   journal_warn_bad "$jf"   # a line that is not JSON is skipped by the read below; this says so once
   uk=''; if g remote get-url origin >/dev/null 2>&1; then uk=$(url_key "$(g remote get-url origin)"); fi
   bad=0
@@ -94,8 +95,8 @@ if [ "$verb" = note ]; then
     # from absent, or from where the lead's last note of this ref left it; a deletion since that note (a verb's, or ref record --deleted) puts the start back at absent
     old=''
     if [ -f "$jf" ]; then
-      old=$(jq -nRr --arg r "$rp" --arg ref "refs/heads/$br" --arg side "$side" --arg u "$uk" \
-        '[ inputs | fromjson? | select(type == "object" and .repo == $r and .ref == $ref and (.new | type) == "string" and (.verb == "ref:note" or (.new | test("^0+$")))
+      old=$(jq -nRr --arg r "$rp" --argjson rs "$rs" --arg ref "refs/heads/$br" --arg side "$side" --arg u "$uk" \
+        "$JOURNAL_REPO_JQ"'[ inputs | fromjson? | select(type == "object" and repo_here($r; $rs) and .ref == $ref and (.new | type) == "string" and (.verb == "ref:note" or (.new | test("^0+$")))
              and (if $side == "remote" then .remote == "origin" and .url == $u else (has("remote") | not) end)) ] | last | select(. != null and (.new | test("^0+$") | not)) | .new' "$jf" 2>/dev/null) || old=''
     fi
     [ "$old" != "$cur" ] || { echo "$a is at ${cur:0:12} as your last note left it: nothing to note"; continue; }

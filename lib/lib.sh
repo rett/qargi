@@ -1103,6 +1103,19 @@ git_common() {
   [ -n "$1" ] && c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   readlink -f -- "$c"
 }
+# journal_old_keys DIR -> a JSON array (for jq --argjson rs) of the keys of the older form that belong to the repository of DIR: the resolved paths of its
+# work trees, each proven one of this repository now, which the writers wrote as repo before the journal was keyed by
+# git_common; [] when there is none, and when DIR's common directory cannot be resolved (1). lib/journal_keys.py decides; every reader of the journal
+# passes the array with the common directory to JOURNAL_REPO_JQ. A path that is gone or cannot be proven a work tree of this repository is not in it.
+journal_old_keys() {
+  local k
+  [ -n "${1:-}" ] && k=$(python3 -I "$QARGI_TOOL/lib/journal_keys.py" old "$1" 2>/dev/null) && [ -n "$k" ] || { echo '[]'; return 1; }
+  printf '%s\n' "$k"
+}
+# the jq function every reader of the ref journal tests a line with: repo_here($r; $rs) holds when the line's repo is $r, the common directory (git_common,
+# "" for none: then no line holds), or one of $rs, the keys of the older form (journal_old_keys)
+# shellcheck disable=SC2034  # read by the scripts that source this file (local.sh, gitflow.sh, ref.sh)
+JOURNAL_REPO_JQ='def repo_here($r; $rs): .repo as $x | $r != "" and ($x == $r or any($rs[]; . == $x));'
 # url_key URL -> the one spelling of a repository URL that the ref journal records and `local verify` compares: https://HOST/PATH with
 # no user or password, no trailing / and no .git (git@HOST:PATH and ssh://git@HOST/PATH give the same); a local path stays a path
 url_key() {

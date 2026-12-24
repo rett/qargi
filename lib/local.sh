@@ -292,19 +292,20 @@ jq_exact() { local r; r=$(jq -jn --arg t "$1" '$t' 2>/dev/null && echo x) || ret
 # when the branch's latest review:apply journal entry matches this run's
 # private tip and the rewrite has not already been recorded.
 rewrite_hint() {
-  local jt cur rp qb tree other
+  local jt cur rp rs qb tree other
   [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -f "$DA_STATE/ref-journal.jsonl" ] || return 0
   git check-ref-format "refs/heads/$2" 2>/dev/null || return 0
   case $2 in agent/?*) ;; *) return 0;; esac   # the one kind of branch qargi ref record --rewrite moves
   rp=$(git_common "$1") || return 0
   jq_exact "$rp" && jq_exact "$2" || return 0
-  jt=$(set -o pipefail; jq -Rr --arg r "$rp" --arg b "refs/heads/$2" 'fromjson? | select(type == "object" and .verb == "review:apply" and .repo == $r and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
+  rs=$(journal_old_keys "$1") || rs='[]'
+  jt=$(set -o pipefail; jq -Rr --arg r "$rp" --argjson rs "$rs" --arg b "refs/heads/$2" "$JOURNAL_REPO_JQ"' fromjson? | select(type == "object" and .verb == "review:apply" and repo_here($r; $rs) and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
     "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1) || return 0
   [[ $jt =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
   [ "$jt" = "${3:-}" ] || return 0
   cur=$(git -C "$1" rev-parse -q --verify "refs/heads/$2^{commit}" 2>/dev/null) || return 0
   [ "$cur" != "$jt" ] || return 0
-  jq -Re --arg r "$rp" --arg o "$jt" 'fromjson? | select(type == "object" and .verb == "ref:rewrite" and .repo == $r and .old == $o)' "$DA_STATE/ref-journal.jsonl" >/dev/null 2>&1 && return 0   # recorded already
+  jq -Re --arg r "$rp" --argjson rs "$rs" --arg o "$jt" "$JOURNAL_REPO_JQ"' fromjson? | select(type == "object" and .verb == "ref:rewrite" and repo_here($r; $rs) and .old == $o)' "$DA_STATE/ref-journal.jsonl" >/dev/null 2>&1 && return 0   # recorded already
   tree=$(git -C "$1" rev-parse -q --verify "$jt^{tree}" 2>/dev/null) &&
     other=$(git -C "$1" rev-parse -q --verify "$cur^{tree}" 2>/dev/null) && [ "$tree" = "$other" ] || return 0
   qb=$(printf '%q' "$2")   # the two commands are meant to be pasted: a name with a $ or a ; in it (git allows both) stays one word
@@ -324,10 +325,11 @@ journal_warn_bad() {
   echo "qargi: warning: $n line$([ "$n" = 1 ] || echo s) of the ref journal $1 $([ "$n" = 1 ] && echo is || echo are) not JSON (a write that was cut off, or an edit by hand) and $([ "$n" = 1 ] && echo is || echo are) skipped: a change that line explained is not found, and qargi local verify may refuse a run for it" >&2
 }
 
-# Cache only successful lookups. A bulk comparison can see many runs of one repository.
-declare -gA JOURNAL_KEYS=()
+# Cache only successful lookups. A bulk comparison can see many runs of one repository. CREPO_KEY is the common directory, CREPO_KEYS the keys of the
+# older form of the same repository (journal_old_keys), which the journal's readers read as well.
+declare -gA JOURNAL_KEYS=() JOURNAL_OLD_KEYS=()
 journal_repo() {
-  CREPO=$1 CREPO_KEY='' CURLK=''
+  CREPO=$1 CREPO_KEY='' CREPO_KEYS='[]' CURLK=''
   [ -n "$CREPO" ] || return 0
   if [ -z "${JOURNAL_KEYS[$CREPO]+x}" ]; then
     JOURNAL_KEYS[$CREPO]=$(git_common "$CREPO") || {
@@ -335,8 +337,9 @@ journal_repo() {
       echo "qargi: repository identity unavailable for the recorded checkout. Refs were not compared. Preserve the run and inspect the checkout and its Git common directory." >&2
       return 3
     }
+    JOURNAL_OLD_KEYS[$CREPO]=$(journal_old_keys "$CREPO") || JOURNAL_OLD_KEYS[$CREPO]='[]'
   fi
-  CREPO_KEY=${JOURNAL_KEYS[$CREPO]}
+  CREPO_KEY=${JOURNAL_KEYS[$CREPO]} CREPO_KEYS=${JOURNAL_OLD_KEYS[$CREPO]}
 }
 
 # journal_steps [SIDE NAME OLD NEW]... -> JSTEPS["SIDE NAME"] for each change given that the lead's ref journal ($DA_STATE/ref-journal.jsonl) explains: the
@@ -359,17 +362,20 @@ journal_repo() {
 # A line of the journal that is not JSON (a write that was cut off, an edit by hand) is skipped and the others are read: the one line explains nothing,
 # and compare (the caller) says once that there is one (journal_warn_bad).
 # A repository path, URL key (jq_exact) or ref name that jq does not give back byte for byte is explained by no line: the change is named, as one no verb made.
+# A line is of the repository when its repo is the common directory (CREPO_KEY) or a key of the older form of the same repository (CREPO_KEYS: repo_here,
+# JOURNAL_REPO_JQ in lib/lib.sh, decided by lib/journal_keys.py), so a chain of moves that starts in lines of the older form continues in lines of today's.
 # Trusted only as far as the state directory is (the guard keeps an agent from writing it; same-user code could).
 declare -gA JSTEPS=()
 journal_steps() {
-  local f=$DA_STATE/ref-journal.jsonl rp i j v alone=0
+  local f=$DA_STATE/ref-journal.jsonl rp rs i j v alone=0
   local git_why='a commit made on the branch with git; the verb took the branch with it'
   local -a all=("$@") q=() a=()
   JSTEPS=()
   [ $# -gt 0 ] || return 0
   [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 0
-  # A standalone call can supply just CREPO. An empty CREPO_KEY is already resolved.
-  rp=${CREPO_KEY-$(git_common "${CREPO:-}")} || rp=''
+  # A standalone call can supply just CREPO. An empty CREPO_KEY is already resolved; CREPO_KEYS goes with it (none: no key of the older form).
+  if [ -n "${CREPO_KEY+x}" ]; then rp=$CREPO_KEY rs=${CREPO_KEYS:-[]}
+  else rp=$(git_common "${CREPO:-}") || rp=''; rs='[]'; [ -z "$rp" ] || rs=$(journal_old_keys "$CREPO") || rs='[]'; fi
   [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 0
   jq_exact "$rp" && jq_exact "${CURLK:-}" || { [ "$?" = 1 ] && return 0; return 3; }
   for ((i = 0; i < ${#all[@]}; i += ${#q[@]})); do
@@ -378,9 +384,9 @@ journal_steps() {
     # none, each ended by a NUL; then the exit status of jq. The journal is an argument of jq, not its standard input: a read error of its standard input is no
     # failure to jq
     a=()
-    mapfile -d '' -t a < <(jq -nRj --arg r "$rp" --arg u "${CURLK:-}" --arg g "$git_why" --argjson s "$JSTART" '
-      def mine($side): if $side == "remote" then .remote == "origin" and (($r != "" and .repo == $r) or ($u != "" and .url == $u))
-                       else (has("remote") | not) and $r != "" and .repo == $r end;
+    mapfile -d '' -t a < <(jq -nRj --arg r "$rp" --argjson rs "$rs" --arg u "${CURLK:-}" --arg g "$git_why" --argjson s "$JSTART" "$JOURNAL_REPO_JQ"'
+      def mine($side): if $side == "remote" then .remote == "origin" and (repo_here($r; $rs) or ($u != "" and .url == $u))
+                       else (has("remote") | not) and repo_here($r; $rs) end;
       def steps($e; $o; $w):
         reduce range(0; ($e | length) + 1) as $i ({($o): -1};
           reduce range(0; $e | length) as $j (.; if has($e[$j].old) and (has($e[$j].new) | not) then .[$e[$j].new] = $j else . end))

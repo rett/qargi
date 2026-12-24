@@ -973,6 +973,8 @@ COMMANDS = {
         "summary": "Record in the lead's ref journal a branch move or a branch that no flow verb made",
         "desc": ("The ref journal ($QARGI_STATE/ref-journal.jsonl) is the lead's record of the branch and tag moves qargi's verbs make (feature, release, branch prune, "
                  "review apply, with their pushes); qargi local verify and local clean accept and name what it records. "
+                 "A line is read when its repo is the common Git directory of the repository, or, as older versions wrote it, the resolved path of a directory that is a work tree of the "
+                 "same repository now; a line of a path that is gone or belongs to another repository is not read. "
                  "A verb that deletes a branch (release finish, a hotfix too, feature finish, branch prune) first records the commits made with git on that branch that the journal has no line for, "
                  "in the repository and for the branch it deletes on origin: one line per commit, with the verb's own name and a why that says git made the step, "
                  "so a run prepared before those commits accepts the deletion, and verify names the verb. No such line is written for a branch that is kept, "
