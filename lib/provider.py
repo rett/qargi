@@ -4601,9 +4601,9 @@ def lead_session_of(name, root=None, library=None):
     (the schema's node and the rules of _lead_session_problems): a value that cannot be read is never taken for "no start hook". Nothing is
     stored or changed. Data only: no verb reads it yet."""
     doc = next(iter(_docs(_entry(name, root, library)).values()))
-    ls = doc.get("lead_session")
-    if ls is None:
+    if "lead_session" not in doc:
         return {}
+    ls = doc["lead_session"]
     raw = []
     sch = schema2()
     _check(ls, {"$ref": "#/$defs/lead_session"}, sch, "lead_session", raw)

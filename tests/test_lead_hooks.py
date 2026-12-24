@@ -262,6 +262,14 @@ class Reader(unittest.TestCase):
             P.lead_session_of("claude-code", root=self.root)
         self.assertIn("provider claude-code is invalid: lead_session.start_hook.env_file: 'HOME' is not one of resources.shell.file_env", str(c.exception))
 
+    def test_an_explicit_null_is_an_error_and_never_an_empty_answer(self):
+        d = code()
+        d["lead_session"] = None
+        self.put(d)
+        with self.assertRaises(P.ProviderError) as c:
+            P.lead_session_of("claude-code", root=self.root)
+        self.assertIn("lead_session: null is not of type object", str(c.exception))
+
     def test_a_shape_that_is_wrong_is_an_error_too(self):
         d = code()
         d["lead_session"]["context_cap_chars"] = "10000"
