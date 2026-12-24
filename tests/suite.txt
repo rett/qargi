@@ -73,7 +73,7 @@ full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/li
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
 full | par | 300 | 42 | python3 tests/test_membackend.py | lib/membackend.py
-full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py
+full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py lib/project_profile.py
 full | par | 300 | 19 | python3 tests/test_discover.py | lib/discover.py lib/procenv.py lib/release_layout.py
 full | par | 366 | 6 | bash tests/test_watch.sh | lib/watch.sh
 full | par | 300 | 35 | bash tests/test_session.sh | lib/session.sh
