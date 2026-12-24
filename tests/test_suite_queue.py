@@ -1262,5 +1262,75 @@ class LaneLabel(unittest.TestCase):
             self.assertNotIn(word, src)
 
 
+
+class QuietLines(Base):
+    """The lines of the quiet start while it waits (suite_queue.py quiet_check): the end of the wait with its date on another day, and the advice line on what loads
+    the host: the runs this user's qargi knows to be running, else the commands that use the most CPU, else none. The load is the stand-in QARGI_TEST_LOAD."""
+
+    def check(self, wall, env=None, top=None):
+        Q.quiet_set(self.state, "0.5", "60", None)
+        load = os.path.join(self.tmp, "load")
+        with open(load, "w") as f:
+            f.write("0.90\n")
+
+        def sleep(_):
+            with open(load, "w") as f:
+                f.write("0.10\n")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, dict({"QARGI_TEST_LOAD": load}, **(env or {}))):
+            if not (env or {}).get("QARGI_TEST_TOP"):
+                os.environ.pop("QARGI_TEST_TOP", None)
+            kw = {} if top is None else {"top": top}
+            got = Q.quiet_check(self.state, os.getpid(), poll=0.01, err=err, clock=lambda: 0.0, wall=lambda: wall, sleep=sleep, **kw)
+        self.assertEqual(got[0], "ok")
+        return err.getvalue().splitlines()
+
+    def at(self, *hms):
+        t = list(time.localtime())
+        t[3:6] = hms
+        return time.mktime(time.struct_time(t[:8] + [-1]))
+
+    def test_the_end_of_the_wait_has_its_date_only_on_another_day(self):
+        lines = self.check(self.at(12, 0, 0))
+        self.assertRegex(lines[0], r"until 12:01:00 at the latest$")
+        late = self.at(23, 59, 30)
+        lines = self.check(late)
+        self.assertIn("until %s at the latest" % time.strftime("%Y-%m-%d 00:00:30", time.localtime(late + 60)), lines[0])
+        self.assertEqual(Q.wait_end_text(late + 10, late), time.strftime("%H:%M:%S", time.localtime(late + 10)))
+
+    def test_the_advice_names_the_runs_this_users_qargi_knows(self):
+        busy = os.path.join(self.state, "busy")
+        os.makedirs(busy)
+        for name, pid in (("app.verify.login", os.getppid()), ("app.release-verify.0.2.0", os.getppid()), ("app.verify-on.far", os.getppid()),
+                          ("app.verify.self", os.getpid()), ("app.verify.dead", 2 ** 22 + 7)):
+            with open(os.path.join(busy, name + ".pid"), "w") as f:
+                f.write("%d\n" % pid)
+        lines = self.check(self.at(12, 0, 0), top=lambda: self.fail("the commands are not read when a run is known"))
+        self.assertEqual(lines[1], "  loading this host (advice): release verify 0.2.0 of app (pid %d), feature verify login of app (pid %d)" % (os.getppid(), os.getppid()))
+        self.assertEqual(len(lines), 2)
+
+    def test_without_a_run_it_names_the_commands_of_the_stand_in_or_none(self):
+        top = os.path.join(self.tmp, "top")
+        with open(top, "w") as f:
+            f.write("cc1 ld make python3\n")
+        lines = self.check(self.at(12, 0, 0), env={"QARGI_TEST_TOP": top})
+        self.assertEqual(lines[1], "  loading this host (advice): no other whole-suite or member run of qargi; the commands that use the most CPU now: cc1, ld, make")
+        self.assertEqual(len(self.check(self.at(12, 0, 0))), 1)        # the stand-in of the load and no stand-in of the commands: no line
+
+    def test_the_commands_are_names_from_proc_never_arguments(self):
+        if not os.path.isdir("/proc/self"):
+            self.skipTest("no /proc")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("QARGI_TEST_LOAD", None)
+            spin = subprocess.Popen([sys.executable, "-c", "import time\nend = time.time() + 5\nwhile time.time() < end: pass", "an-argument-that-is-never-shown"])
+            try:
+                names = Q.top_commands(sample=0.3)
+            finally:
+                spin.kill()
+                spin.wait()
+        self.assertLessEqual(len(names), 3)
+        self.assertTrue(all(" " not in n and "an-argument" not in n for n in names), names)
+
+
 if __name__ == "__main__":
     unittest.main()
