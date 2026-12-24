@@ -82,6 +82,7 @@ compares them with that page.
 | [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
 | [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
+| [`verify-not-finishable`](#verify-not-finishable) | feature | 1 | live | feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint) |
 | [`remote-verify-unreachable`](#remote-verify-unreachable) | feature | 1 | live | feature verify --on DEST goes on only with an answer of qargi suite serve on the other host |
 | [`remote-verify-refused`](#remote-verify-refused) | feature | 1 | live | feature verify --on DEST takes no result from a host that refused the request |
 | [`remote-verify-host-unknown`](#remote-verify-host-unknown) | feature | 1 | live | A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result |
@@ -640,6 +641,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
 - Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`
 - Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was
+
+### verify-not-finishable
+
+- Rule: feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint).
+- Why: a pass counts only for the exact commit it ran on, so a run on a head that finish would refuse for an open run, a develop it does not hold, a graft file, a replace ref, a draft or duplicate changelog numbers ends in a pass nobody can finish on: the fix is a new commit or a step outside the feature, and the hours of the run are lost; the checks are the ones finish makes before it reads the record, made earlier and nothing more.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `checks` (label-list).
+- Message: `{verb}: feature finish would refuse {branch} today ({checks})`
+- Next, for a lead: clear each check as its line under more says (the command is named there), then run {verb} again; with --checkpoint the run is a deliberate checkpoint instead: it runs, its pass is an ordinary pass, and feature finish makes these checks again
 
 ### remote-verify-unreachable
 

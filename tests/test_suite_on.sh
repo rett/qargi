@@ -113,7 +113,9 @@ $F start base >/dev/null 2>&1; commit feature/base base.txt; run $F verify base;
 REF=$(ls "$SA"/releases/app.skips-*.json 2>/dev/null)
 { [ "$rc" = 0 ] && [ "$(jq '.skips | length' "$REF")" = 4 ]; } && ok "(setup) a local pass that lands on develop leaves the list" || no "setup base rc=$rc: $(out)"
 rm -rf "$SA/history"; clean_ctl; H=$(rev feature/names)
-on; { refused remote-verify-no-reference not-in-history && saw 'feature sync names' && nothing && [ ! -e "$CTL/ssh-args" ]; } && ok "a list of a commit that the feature does not hold is no reference" || no "not in history rc=$rc: $(out)"
+# develop has moved past the feature: the checks of feature finish refuse first (verify-not-finishable), and a deliberate checkpoint reaches the reference
+on; { refused verify-not-finishable develop-not-contained && nothing && [ ! -e "$CTL/ssh-args" ]; } && ok "a feature that develop has moved past is refused before anything is asked" || no "not finishable rc=$rc: $(out)"
+on names --checkpoint; { refused remote-verify-no-reference not-in-history && saw 'feature sync names' && nothing && [ ! -e "$CTL/ssh-args" ]; } && ok "a list of a commit that the feature does not hold is no reference" || no "not in history rc=$rc: $(out)"
 run $F sync names; H=$(rev feature/names); clean_ctl
 git -C "$R" tag light "$H"; git -C "$R" tag -a -m 'version 1' v1 "$H"
 cp "$P" "$T/P"; set_in "$P" '.env.doctor_command = null'; on; cp "$T/P" "$P"

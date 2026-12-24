@@ -113,6 +113,14 @@ refusal changes nothing.
    feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
    this order: `feature finish` asks for the passing run and not for a sign-off.
+   Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
+   `feature finish` that need no run: no open run of the feature, develop inside the head (read with replace objects off), no graft
+   file, no replace ref of the head, no history of a detached branch, no draft, no duplicate changelog numbers, and origin's develop
+   inside develop (asked with `ls-remote`; an origin that cannot be asked is a note); while a finish that was cut off waits to be
+   completed, only the graft file and the replace ref, as its completion makes. A check that fails refuses the run
+   (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
+   taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
+   its pass is an ordinary pass, and `feature finish` makes all of its checks again.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run

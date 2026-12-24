@@ -220,7 +220,7 @@ out=$($REL verify 0.9.0 2>&1); rc=$?
   && ok "when the covering gate is not reached the covered gate counts as not run" || no "covering not reached rc=$rc: $out $(jq -c .gates "$rrec")"
 setgates "[$(cgate lint "$(g lint)" feature ci),$(gate unit "$(g unit)" feature),$(gate ci "$(g ci)" release)]"
 : > "$LOG"
-out=$($F verify gt 2>&1); rc=$?
+out=$($F verify gt --checkpoint 2>&1); rc=$?   # develop has moved past gt: a deliberate checkpoint, the gates are what is looked at here
 [ $rc = 0 ] && [ "$(tr '\n' ' ' < "$LOG")" = "lint unit " ] && ! grep -q 'covered by' <<<"$out" && ok "feature verify runs the covered gate: only release verify skips it" || no "feature verify rc=$rc log=$(cat "$LOG"): $out"
 
 # --- 9. the coordinator label (QARGI_ACTOR): coordinator class, a narrowing and nothing else

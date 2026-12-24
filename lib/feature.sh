@@ -19,8 +19,10 @@
 #                                                  after the secret scan of what the push sends passes (push-secret-scan: from origin's tip of the branch, else of
 #                                                  develop, to the head; a refusal comes after the verb's own work, and nothing is pushed).
 #   feature.sh status NAME [--project P]
-#   feature.sh verify NAME [--project P] [--waive-environment PARTS --plan T --approved W] [--queue-wait SECONDS]
-#                                                  the whole suite on the feature's head (the checkpoint before finishing). Before its suite starts it waits its
+#   feature.sh verify NAME [--project P] [--checkpoint] [--waive-environment PARTS --plan T --approved W] [--queue-wait SECONDS]
+#                                                  the whole suite on the feature's head (the checkpoint before finishing). First it makes the checks of finish that need
+#                                                  no suite (finishable_gate): one that fails refuses the run as verify-not-finishable with nothing made, queued or spent,
+#                                                  or with --checkpoint is printed as a note and the run goes on. Before its suite starts it waits its
 #                                                  turn in the queue of the whole-suite runs (lib/suite_queue.sh: one slot for each user, first in, first out; the wait
 #                                                  is not in the seconds of the suite and is recorded in the history as queue_wait_s); --queue-wait bounds it, and at the
 #                                                  bound the run is refused as suite-queue-busy with nothing run or recorded. With the answer
@@ -29,8 +31,8 @@
 #                                                  attempt), and PARTS (signals, fds, tty, cpu) waives the refused parts for this run only
 #                                                  (recorded, audited, shown again by status). Only a refusal yields a token, which is good for
 #                                                  one run at that head; nothing refused, nothing to waive; not in a member run
-#   feature.sh verify NAME --on DEST [--again] [--project P] [--queue-wait SECONDS]
-#                                                  the same run on another host, asked over ssh (lib/suite_on.sh): the exact head goes there as a git bundle, nothing is
+#   feature.sh verify NAME --on DEST [--again] [--checkpoint] [--project P] [--queue-wait SECONDS]
+#                                                  the same run on another host, asked over ssh (lib/suite_on.sh), after the same checks: the exact head goes there as a git bundle, nothing is
 #                                                  pushed, and a pass comes back signed by a key the owner accepted. It counts for feature finish and never for a release
 #   feature.sh finish NAME [--project P] [--keep] [--plan T --approved W] [--dry-run]
 #                                                  merge into develop with --no-ff and delete the branch; push develop if an
@@ -60,7 +62,7 @@
 verb=${1:-}; shift || true
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="feature $verb"
-NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN=''
+NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT=''
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
@@ -69,6 +71,7 @@ while [ $# -gt 0 ]; do
     --queue-wait) need_val "$1" $#; QUEUE_WAIT=$2; case $QUEUE_WAIT in ''|*[!0-9]*) usage_die "--queue-wait takes a whole number of seconds (0 refuses at once when the slot is not free)";; esac; shift 2;;
     --on) need_val "$1" $#; ON_DEST=$2; [[ $ON_DEST =~ ^[A-Za-z0-9_][][A-Za-z0-9_.@:%/-]{0,199}$ ]] || usage_die "--on takes a destination of ssh: a host of its configuration, USER@HOST or ssh://USER@HOST:PORT"; shift 2;;
     --again) AGAIN=1; shift;;
+    --checkpoint) CHECKPOINT=1; shift;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
     -*) usage_die "unknown option $1";;
     *) if [ -z "$NAME_ARG" ]; then NAME_ARG=$1; else EXTRA=$1; fi; shift;;
@@ -85,6 +88,7 @@ export RESOLVED
 [ -z "$WAIVE_SET" ] || [ "$verb" = verify ] || usage_die "--waive-environment belongs to feature verify"
 [ -z "$QUEUE_WAIT" ] || [ "$verb" = verify ] || usage_die "--queue-wait belongs to feature verify"
 [ -z "$ON_DEST" ] || [ "$verb" = verify ] || usage_die "--on belongs to feature verify"
+[ -z "$CHECKPOINT" ] || [ "$verb" = verify ] || usage_die "--checkpoint belongs to feature verify"
 [ -z "$AGAIN" ] || [ -n "$ON_DEST" ] || usage_die "--again belongs to feature verify --on DEST: a verify on this host always runs the suite"
 [ -z "$ON_DEST" ] || [ -z "$WAIVE_SET" ] || usage_die "--waive-environment does not go with --on: a part of verify.environment is waived for a run on this host only"
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
@@ -210,6 +214,89 @@ open_run_gate() {
   DRY_INDEP=1
   refuse feature-runs-open verb="feature finish" count="$n" runs="$(IFS=,; echo "${names[*]}")"
   DRY_INDEP=''
+}
+# finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
+# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
+# (finish-graft-file), a replace ref of the head (finish-head-replaced), the history of a detached branch (detached-history), develop inside the head, read with replace
+# objects off (develop-not-contained), a draft the feature adds against develop (draft-not-mergeable), duplicate changelog item numbers (changelog-numbers) and origin's
+# develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as finish asks it again). What needs the run
+# (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch checked out somewhere) is left
+# to finish. While a finish of the feature that was cut off waits to be completed, only the checks its completion makes (the graft file, the replace ref) are made. Every check that fails is named, with what clears it. They refuse the verify as verify-not-finishable (exit 1: nothing run, queued or recorded, no slot,
+# no lock, no waiver spent), or with --checkpoint print the same lines as a note and the run goes on. finish makes all of its checks again, unchanged.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+finishable_gate() {
+  local h=$1 out rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut=''
+  local -a codes=()
+  # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref
+  if intent_has "feature-$NAME_ARG"; then cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2; fi
+  # the open runs: the reader finish's open_run_gate reads, one snapshot
+  [ -n "$cut" ] || out=$(pymod lead_usage open-runs --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --feature "$NAME_ARG" </dev/null 2>&1) || rc=$?
+  if [ "$rc" != 0 ] || [ -n "$out" ]; then
+    n=0 bad=''
+    [ "$rc" = 1 ] && [ -n "$out" ] || bad="lead_usage.py exited $rc: $(printf '%s' "$out" | head -1 | cut -c1-200)"
+    while [ -z "$bad" ] && IFS=$'\t' read -r d sl ro st cmd extra; do
+      [ -n "$d" ] || continue
+      if [ -n "$sl" ] && [ -n "$ro" ] && [ -n "$st" ] && [ -n "$cmd" ] && [ -z "$extra" ]; then n=$((n + 1)); lines+=$'\n'"    $d ($ro $sl): $st; $cmd"; else bad="invalid reader output"; fi
+    done <<<"$out"
+    [ -n "$bad" ] || [ "$n" -gt 0 ] || bad="empty reader output"
+    codes+=(feature-runs-open)
+    if [ -n "$bad" ]; then lines=$'\n'"  feature-runs-open: the open runs of the feature could not be listed ($bad), and finish refuses until they can be; clear it: repair the registry of local runs that qargi local list reads"
+    else lines=$'\n'"  feature-runs-open: $n run(s) of the feature are open; clear it: take in or drop each run as its line says:$lines"; fi
+  fi
+  gf=$(g rev-parse --git-path info/grafts 2>/dev/null) && [ -n "$gf" ] || fail "where the graft file of $REPO is could not be read (git rev-parse --git-path info/grafts): nothing was run or recorded"
+  case $gf in /*) ;; *) gf=$REPO/$gf;; esac
+  if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
+  if g rev-parse -q --verify "${GIT_REPLACE_REF_BASE:-refs/replace/}$h" >/dev/null 2>&1; then
+    codes+=(finish-head-replaced); lines+=$'\n'"  finish-head-replaced: the head ${h:0:12} has a replace ref; clear it: find who made it and why, then git replace -d $h"
+  fi
+  [ -z "$cut" ] || { finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}; return 0; }
+  if ! msg=$( (detached_mix "$BR" develop) 2>&1 ); then
+    codes+=(detached-history); lines+=$'\n'"  detached-history: ${msg#qargi: }; no command clears it on this head: the feature is rebuilt without that history"
+  fi
+  if ! branch_exists develop; then
+    codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
+  elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
+    behind=$(g rev-list --count "$h..develop" 2>/dev/null) || behind='?'
+    ov=$(comm -12 <(g diff --name-only --no-renames "develop...$h" | sort) <(g diff --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
+    codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: develop has $behind commit(s) that $BR lacks${ov:+ (both changed: ${ov% })}; clear it: qargi feature sync $NAME_ARG"
+  fi
+  if branch_exists develop; then
+    base=$(g merge-base develop "$h" 2>/dev/null) || base=$(empty_tree)
+    if draft_paths "$base" "$h" && [ "$DRAFT_N" != 0 ]; then
+      codes+=(draft-not-mergeable); lines+=$'\n'"  draft-not-mergeable: $BR adds or changes $DRAFT_N path(s) under .qargi-drafts/ since it parted from develop ($DRAFT_FILES); clear it: a commit that removes them (a draft enters the library through qargi skill|tool import --from-run)"
+    fi
+  fi
+  if ! msg=$(changelog_check "$h"); then
+    codes+=(changelog-numbers); lines+=$'\n'"  changelog-numbers: the changelog has duplicate item numbers ($(printf '%s' "$msg" | head -3 | tr '\n' ' ' | sed 's/ *$//')); clear it: qargi changelog renumber in the feature, and commit"
+  fi
+  if branch_exists develop && g remote get-url origin >/dev/null 2>&1; then
+    remote_tip develop
+    case $RSTATE in
+      found)
+        if ! g cat-file -e "$RTIP^{commit}" 2>/dev/null || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$RTIP" "$(sha_of develop)"; then
+          codes+=(finish-develop-behind-origin); lines+=$'\n'"  finish-develop-behind-origin: develop here does not hold origin/develop (${RTIP:0:12}); clear it: git fetch origin, bring develop to what origin/develop holds, then qargi feature sync $NAME_ARG"
+        fi;;
+      unchecked) note="origin could not be asked where develop is ($RWHY): feature finish asks it again";;
+    esac
+  fi
+  [ -z "$note" ] || echo "qargi: note: $note" >&2
+  finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}
+}
+# finishable_end HEAD LINES CODE... -> nothing without a code; else the refusal verify-not-finishable with LINES under more, or with --checkpoint the same as a note
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+finishable_end() {
+  local h=$1 lines=$2 checks
+  shift 2
+  [ $# -gt 0 ] || return 0
+  checks=$(IFS=,; echo "$*")
+  lines="feature finish would refuse $BR at ${h:0:12} today:$lines"
+  if [ -n "$CHECKPOINT" ]; then
+    notice verify-not-finishable verb="feature verify" branch="$BR" checks="$checks"
+    printf '  more: %s\n  more: --checkpoint: the run goes on as a deliberate checkpoint; its pass is an ordinary pass, and finish makes these checks again\n' "$lines" >&2
+    return 0
+  fi
+  REFUSE_MORE="$lines"$'\n'"nothing was run, queued or recorded, and no waiver was spent; --checkpoint runs it anyway as a deliberate checkpoint"
+  refuse verify-not-finishable verb="feature verify" branch="$BR" checks="$checks"
 }
 # sync_numbers REF: with the answer release.changelog.numbered, a warning when the changelog at REF has duplicate item numbers (the sync is done either way;
 # feature finish refuses until they are renumbered)
@@ -758,6 +845,7 @@ case $verb in
     marshal_gate "$NAME_ARG"
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     if [ -n "$GATES" ]; then gates_need feature; else [ -n "$TESTCMD" ] || die "no test_command in the answers for $PROJ: qargi project set $PROJ test_command '...'"; fi
+    finishable_gate "$h"   # the checks of feature finish that need no suite, before anything is made, sent or queued (verify-not-finishable; a note with --checkpoint)
     if [ -n "$ON_DEST" ]; then verify_on; exit; fi   # the run is on another host (lib/suite_on.sh)
     suite_env_prepare "qargi feature verify $NAME_ARG" "$BR" "$h"   # the launcher's attempt and the waiver, before anything is made (verify.environment)
     busy_begin verify "$NAME_ARG"   # from here to the end of the verb, the wait for the slot included: a second verify of this name sees it (busy_same_refuse)

@@ -601,6 +601,16 @@
       "message": "{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded",
       "next": {"lead": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was", "host": "remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was"}
     },
+    "verify-not-finishable": {
+      "rule": "feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint)",
+      "why": "a pass counts only for the exact commit it ran on, so a run on a head that finish would refuse for an open run, a develop it does not hold, a graft file, a replace ref, a draft or duplicate changelog numbers ends in a pass nobody can finish on: the fix is a new commit or a step outside the feature, and the hours of the run are lost; the checks are the ones finish makes before it reads the record, made earlier and nothing more",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "checks": "label-list"},
+      "message": "{verb}: feature finish would refuse {branch} today ({checks})",
+      "next": {"lead": "clear each check as its line under more says (the command is named there), then run {verb} again; with --checkpoint the run is a deliberate checkpoint instead: it runs, its pass is an ordinary pass, and feature finish makes these checks again", "host": "clear each check as its line under more says (the command is named there), then run {verb} again; with --checkpoint the run is a deliberate checkpoint instead: it runs, its pass is an ordinary pass, and feature finish makes these checks again"}
+    },
     "suite-queue-busy": {
       "rule": "A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out",
       "why": "two whole-suite runs of one user never overlap on a host, so a run waits for the slot of the one before it; a bound (--queue-wait SECONDS) lets a script or a supervisor stop waiting instead of holding its own verb for hours, and the refusal names the run that holds the slot so the wait is explained",

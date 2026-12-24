@@ -22,6 +22,7 @@ The setup, once per project and host:
 
 What the verb does:
 
+0. Before anything else, and before anything is asked or sent, it makes the checks of `feature finish` that need no run, as `feature verify` on this host does: a head that finish would refuse today is refused as [`verify-not-finishable`](refusals.md#verify-not-finishable) and ssh is never called, unless `--checkpoint` is given ([git-flow](../flow/git-flow.md)).
 1. A pass recorded for the head is enough while it counts, wherever it was made; `--again` runs the commit all the same. A record that no longer says what was signed is written again from the result that is stored there.
 2. It runs the project's doctor command on a checkout of the head and asks the other host what it holds. An unknown key, another qargi, project, test command or `verify.environment` ends it before a commit is sent.
 3. It takes a result that is stored there when it ended after every run of the commit that is known here, waits for a run that goes on, and otherwise sends the commit (a git bundle of what that host lacks) and asks for a run. Nothing is pushed.

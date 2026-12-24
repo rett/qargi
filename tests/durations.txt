@@ -20,6 +20,7 @@
 743 python3 tests/test_member_skills.py
 264 bash tests/test_run_options.sh
 194 bash tests/test_fverify.sh
+95 bash tests/test_verify_ready.sh
 103 python3 tests/test_startup.py
 147 bash tests/test_generator.sh
 248 bash tests/test_review.sh project
