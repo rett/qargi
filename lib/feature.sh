@@ -15,6 +15,8 @@
 #                                                  long-lived branch (answers repo.detached): BRANCH must be an agent/* branch and the merge,
 #                                                  local only, takes --plan T --approved W. A detached branch never meets develop, master,
 #                                                  release, hotfix or feature branches: every merge between them is refused.
+#                                                  BRANCH may be another feature (feature/A): NAME is then a join of two at most, which one run, one finish
+#                                                  and one approval cover (join_*: the caller leads each member; join-too-many, join-member-moved).
 #                                                  start, merge and sync push the feature branch when the answer branches.push_features says so (push_feature),
 #                                                  after the secret scan of what the push sends passes (push-secret-scan: from origin's tip of the branch, else of
 #                                                  develop, to the head; a refusal comes after the verb's own work, and nothing is pushed).
@@ -178,13 +180,13 @@ run_verified_gate() {
   REFUSE_MORE="the refs of the repository were never checked for ${n} run(s) of $1; verify each, then merge:"$'\n'"${lines%$'\n'}"
   refuse feature-merge-unverified verb="$2" branch="$1" count="$n" runs="$(IFS=,; echo "${names[*]}")"
 }
-# open_run_gate NAME -> refuses with the count, names and advice for each open run of feature/NAME.
+# open_run_gate NAME [WHAT] -> refuses with the count, names and advice for each open run of feature/NAME; WHAT (default "feature NAME") is what the more lines call it.
 # lead_usage.py open-runs lists the same runs as compact-check. A failed inspection or a nested run keeps a run open
 # and rules out general cleanup advice. A failure of the reader itself stops the gate before rendering.
 # In a dry run this refusal is independent, so the checks that follow go on.
 # shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
 open_run_gate() {
-  local out rc=0 d sl ro st cmd extra n=0 lines='' rname preserve=''
+  local out rc=0 d sl ro st cmd extra n=0 lines='' rname preserve='' what=${2:-feature $1} after=${3:-finish it}
   local -a names=()
   # The strict command validates and enumerates one snapshot. This gate does not
   # coordinate new preparation through the eventual merge.
@@ -207,9 +209,9 @@ open_run_gate() {
   done <<<"$out"
   [ "$n" -gt 0 ] || die "could not list the open runs of feature/$1 (empty reader output); finish refused. Nothing was changed."
   if [ -n "$preserve" ]; then
-    REFUSE_MORE="feature $1 has $n open run(s):"$'\n'"${lines}Nothing was changed."
+    REFUSE_MORE="$what has $n open run(s):"$'\n'"${lines}Nothing was changed."
   else
-    REFUSE_MORE="feature $1 has $n open run(s); finish it when they are taken in or dropped:"$'\n'"${lines}A read-only run (a report, no patches) closes with qargi local clean RUN; a run of work with qargi local clean RUN after its work is applied and merged (--discard drops it on purpose), or qargi local close RUN --applied-by-am when you applied its patches by hand (git am). Nothing was changed."
+    REFUSE_MORE="$what has $n open run(s); $after when they are taken in or dropped:"$'\n'"${lines}A read-only run (a report, no patches) closes with qargi local clean RUN; a run of work with qargi local clean RUN after its work is applied and merged (--discard drops it on purpose), or qargi local close RUN --applied-by-am when you applied its patches by hand (git am). Nothing was changed."
   fi
   DRY_INDEP=1
   refuse feature-runs-open verb="feature finish" count="$n" runs="$(IFS=,; echo "${names[*]}")"
@@ -243,6 +245,7 @@ finishable_gate() {
     if [ -n "$bad" ]; then lines=$'\n'"  feature-runs-open: the open runs of the feature could not be listed ($bad), and finish refuses until they can be; clear it: repair the registry of local runs that qargi local list reads"
     else lines=$'\n'"  feature-runs-open: $n run(s) of the feature are open; clear it: take in or drop each run as its line says:$lines"; fi
   fi
+  [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal
   gf=$(g rev-parse --git-path info/grafts 2>/dev/null) && [ -n "$gf" ] || fail "where the graft file of $REPO is could not be read (git rev-parse --git-path info/grafts): nothing was run or recorded"
   case $gf in /*) ;; *) gf=$REPO/$gf;; esac
   if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
@@ -281,6 +284,34 @@ finishable_gate() {
   fi
   [ -z "$note" ] || echo "qargi: note: $note" >&2
   finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}
+}
+# join_ready_lines HEAD -> for a join, the checks of join_finish_gate that need no marshal, as lines of finishable_gate (it reads and adds to its codes and lines):
+# more than two features (join-too-many), an open run of a member (feature-runs-open, the code of the join's own), a member's head outside the join (join-member-moved)
+join_ready_lines() {
+  local m e out rc d sl ro st cmd extra n mlines bad
+  join_scan "$1"
+  [ "${#JN[@]}" -gt 0 ] || return 0
+  if [ "$JTOTAL" -gt 2 ]; then
+    codes+=(join-too-many); lines+=$'\n'"  join-too-many: $BR joins $JTOTAL features$([ -z "$JNEST" ] || echo " ($JNEST)"), two at most; clear it: finish the others on runs of their own, and rebuild the join with two"
+  fi
+  for m in "${JN[@]}"; do
+    rc=0; out=$(pymod lead_usage open-runs --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --feature "$m" </dev/null 2>&1) || rc=$?
+    [ "$rc" != 0 ] || [ -n "$out" ] || continue
+    n=0 bad='' mlines=''
+    [ "$rc" = 1 ] && [ -n "$out" ] || bad="lead_usage.py exited $rc: $(printf '%s' "$out" | head -1 | cut -c1-200)"
+    while [ -z "$bad" ] && IFS=$'\t' read -r d sl ro st cmd extra; do
+      [ -n "$d" ] || continue
+      if [ -n "$sl" ] && [ -n "$ro" ] && [ -n "$st" ] && [ -n "$cmd" ] && [ -z "$extra" ]; then n=$((n + 1)); mlines+=$'\n'"    $d ($ro $sl): $st; $cmd"; else bad="invalid reader output"; fi
+    done <<<"$out"
+    [ -n "$bad" ] || [ "$n" -gt 0 ] || bad="empty reader output"
+    printf ' %s ' "${codes[@]}" | grep -qF ' feature-runs-open ' || codes+=(feature-runs-open)
+    if [ -n "$bad" ]; then lines+=$'\n'"  feature-runs-open: the open runs of the member feature/$m could not be listed ($bad), and finish refuses until they can be; clear it: repair the registry of local runs that qargi local list reads"
+    else lines+=$'\n'"  feature-runs-open: $n run(s) of the member feature/$m are open; clear it: take in or drop each run as its line says:$mlines"; fi
+  done
+  for e in ${JMOVED[@]+"${JMOVED[@]}"}; do
+    printf ' %s ' "${codes[@]}" | grep -qF ' join-member-moved ' || codes+=(join-member-moved)
+    lines+=$'\n'"  join-member-moved: feature/${e%% *} is at $(cut -c1-12 <<<"${e#* }"), which the join does not hold (it moved after it was merged); clear it: qargi feature merge $NAME_ARG feature/${e%% *}"
+  done
 }
 # finishable_end HEAD LINES CODE... -> nothing without a code; else the refusal verify-not-finishable with LINES under more, or with --checkpoint the same as a note
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
@@ -325,6 +356,149 @@ develop_inside_lines() {
     if GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$d" "$hd"; then echo "  $b: develop is inside its verified head"
     else echo "  $b: develop has moved on by $(g rev-list --count "$hd..$d") commit(s) since its verified head: qargi feature sync ${b#feature/} and a new run are due"; fi
   done
+}
+# A join: a feature that two reviewed features were merged into (qargi feature merge JOIN feature/A, feature/B), so that one whole-suite run, one finish and one
+# approval cover both; never more than two. The members are read from the history of the join, not from a record: each merge on its first-parent line since it
+# parted from develop whose subject is the one feature merge writes, "Merge branch 'feature/NAME' into feature/JOIN", names a member, and its second parent is the
+# member's head as it was merged (the newest merge of a name counts). A plain feature that merged only task branches has no member, and nothing below changes for it.
+# join_members REF INTO -> one line "NAME HEAD" for each member of REF (a feature head, INTO its branch name), oldest merge first
+join_members() {
+  local ps subj n p2 p3 seen=' ' out=''
+  while IFS=$'\t' read -r ps subj; do
+    case $subj in "Merge branch 'feature/"*"' into $2") ;; *) continue;; esac
+    n=${subj#"Merge branch 'feature/"}; n=${n%"' into $2"}
+    [[ $n =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && [ "${#n}" -le 40 ] && [ "feature/$n" != "$2" ] || continue
+    read -r _ p2 p3 <<<"$ps"; [ -n "$p2" ] && [ -z "$p3" ] || continue
+    case $seen in *" $n "*) continue;; esac
+    seen+="$n "; out="$n $p2"$'\n'"$out"
+  done < <(GIT_NO_REPLACE_OBJECTS=1 g log --first-parent --merges --format='%P%x09%s' "develop..$1" 2>/dev/null)
+  printf '%s' "$out"
+}
+# join_scan HEAD -> the members of $BR at HEAD: JN (names), JH (the heads as merged), JC (the heads now, empty for a branch that is gone), JTOTAL (the features
+# the join holds: its members and theirs), JNEST (the members that are joins themselves, "feature/A (of feature/X ...)"), JMOVED (the members whose head now is
+# not inside HEAD, "NAME HEAD" each)
+JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=()
+join_scan() {
+  local n mh cur sub i
+  JN=() JH=() JC=() JTOTAL=0 JNEST='' JMOVED=()
+  while read -r n mh; do
+    [ -n "$n" ] || continue
+    cur=$(sha_of "feature/$n")
+    JN+=("$n"); JH+=("$mh"); JC+=("$cur"); JTOTAL=$((JTOTAL + 1))
+    sub=$(join_members "$mh" "feature/$n" | awk '{print "feature/" $1}' | tr '\n' ' ')
+    if [ -n "$sub" ]; then JNEST+="${JNEST:+, }feature/$n (of ${sub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$sub"))); fi
+  done < <(join_members "$1" "$BR")
+  for i in "${!JN[@]}"; do
+    [ -z "${JC[i]}" ] || GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "${JC[i]}" "$1" 2>/dev/null || JMOVED+=("${JN[i]} ${JC[i]}")
+  done
+}
+# join_line I HEAD -> how member I of the scan of HEAD stands, for status and the plan
+join_line() {
+  local n=${JN[$1]} mh=${JH[$1]} cur=${JC[$1]} h=$2
+  if [ -z "$cur" ]; then echo "feature/$n, merged at ${mh:0:7}: no branch now"
+  elif GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$cur" "$h" 2>/dev/null; then echo "feature/$n at ${cur:0:7}, inside the join"
+  else echo "feature/$n at ${cur:0:7}, merged at ${mh:0:7}: it moved since, and the join does not hold its head"; fi
+}
+# join_too_many VERB -> refuses (join-too-many, exit 1) when the scan found more than two features in the join
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+join_too_many() {
+  [ "$JTOTAL" -gt 2 ] || return 0
+  REFUSE_MORE="$BR joins $(printf 'feature/%s ' "${JN[@]}" | sed 's/ $//')${JNEST:+, and these are joins themselves: $JNEST}; nothing was changed"
+  refuse join-too-many verb="$1" branch="$BR" count="$JTOTAL"
+}
+# join_finish_gate HEAD -> for a join (join_scan of HEAD), before the plan of finish: the caller leads each member (the marshal, as for the join itself; in a dry run
+# the question that writes nothing), the join holds two features at most (join-too-many), no run of a member is open (feature-runs-open, as for the join's own
+# runs), and the head of each member is inside the join (join-member-moved): the run of the join did not see a member's later commits. Nothing for a plain feature.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+join_finish_gate() {
+  local n cur
+  join_scan "$1"
+  [ "${#JN[@]}" -gt 0 ] || return 0
+  for n in "${JN[@]}"; do
+    if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi
+  done
+  join_too_many "feature finish"
+  for n in "${JN[@]}"; do open_run_gate "$n" "feature $n, a member of the join $NAME_ARG," "finish the join"; done
+  [ "${#JMOVED[@]}" = 0 ] && return 0
+  n=${JMOVED[0]%% *} cur=${JMOVED[0]#* }
+  REFUSE_MORE="feature/$n is at ${cur:0:12}, which $BR at ${1:0:12} does not hold: it moved after it was merged into the join, and the run of the join did not see it. Merge it again (qargi feature merge $NAME_ARG feature/$n), sync, verify, then finish; nothing was changed"
+  refuse join-member-moved verb="feature finish" branch="$BR" member="feature/$n" head="${cur:0:12}"
+}
+# join_plan -> for the members of the scan, the lines the token of finish covers (JPLAN: "feature/NAME HEAD ORIGIN-TIP" each, - for none, with the labels
+# JLABELS), the members of the intent record (JMEMB, a JSON list of {name, head, rdel}), and the tip of each member's branch on origin that the finish deletes
+# with it (branches.delete_merged local+remote, asked live; JRDEL is set when there is one). All empty for a plain feature.
+JPLAN='' JLABELS='' JMEMB='' JRDEL='' JRD=() JRNOTE=()
+join_plan() {
+  local i n cur rd
+  JPLAN='' JLABELS='' JMEMB='' JRDEL='' JRD=() JRNOTE=()
+  [ "${#JN[@]}" -gt 0 ] || return 0
+  JMEMB='[]'
+  for i in "${!JN[@]}"; do
+    n=${JN[i]} cur=${JC[i]} rd='' JRNOTE[i]=''
+    if [ -n "$cur" ] && [ -z "$KEEP" ] && [ "$DELETE_MERGED" = local+remote ] && g remote get-url origin >/dev/null 2>&1; then
+      remote_tip "feature/$n"
+      case $RSTATE in
+        found) if g merge-base --is-ancestor "$RTIP" "$cur" 2>/dev/null; then rd=$RTIP JRDEL=1; else JRNOTE[i]="origin/feature/$n (${RTIP:0:7}) has commits the member lacks: it is not deleted there"; fi;;
+        unchecked) JRNOTE[i]="origin could not be asked ($RWHY): origin/feature/$n is not deleted";;
+      esac
+    fi
+    JRD[i]=$rd
+    JPLAN+="feature/$n ${cur:--} ${rd:--}"$'\n'; JLABELS+=" member:ref"
+    JMEMB=$(jq -c --arg n "$n" --arg h "$cur" --arg r "$rd" '. + [{name:$n, head:$h, rdel:$r}]' <<<"$JMEMB")
+  done
+}
+# join_plan_lines -> the members in the plan of finish, each with what the finish does to it
+join_plan_lines() {
+  local i n cur
+  echo "join of ${#JN[@]} feature(s): the one approval covers each member at the head named here"
+  for i in "${!JN[@]}"; do
+    n=${JN[i]} cur=${JC[i]}
+    if [ -z "$cur" ]; then echo "  member: feature/$n, merged at ${JH[i]:0:7}: no branch now (nothing is deleted, its lease is left as it is)"; continue; fi
+    echo "  member: feature/$n at ${cur:0:7}, inside the join: it lands with the join when develop holds its head ($([ -n "$KEEP" ] && echo "its branch is kept" || echo "feature/$n is deleted")${JRD[i]:+, origin/feature/$n (${JRD[i]:0:7}) is deleted}, its lease released); a member that moves before then is kept and named"
+    [ -z "${JRNOTE[i]}" ] || echo "    note: ${JRNOTE[i]}"
+    [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/feature/$n" "$cur" "    "
+    [ -z "${JRD[i]}" ] || journal_reach_plan remote "refs/heads/feature/$n" "${JRD[i]}" "    "
+  done
+}
+# join_land -> in the tail of finish (fresh or completed), once develop holds the merge: each member of the record (JMEMB) whose head now is inside develop
+# lands (its branch is deleted as finish deletes its own, unless --keep, its tip on origin too when the plan named it, and its lease is released); a member
+# that moved after the plan, or whose branch is checked out outside the worktree root, is kept and named, its lease with it
+join_land() {
+  local n mh rd cur w dv del
+  dv=$(sha_of develop)
+  while read -r n mh rd; do
+    [ -n "$n" ] || continue
+    [ "$rd" != - ] || rd=''
+    cur=$(sha_of "feature/$n")
+    if [ -z "$cur" ]; then echo "member feature/$n: no branch now, nothing deleted"; continue; fi
+    if ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$cur" "$dv"; then
+      echo "note: member feature/$n is at ${cur:0:7}, which develop does not hold (it moved after it was merged into the join): it is kept, and so is its lease; finish it on a run of its own" >&2
+      continue
+    fi
+    del=''
+    if [ -z "$KEEP" ]; then
+      w=$(held "feature/$n")
+      if [ -n "$w" ] && ! wt_in_root "$w"; then echo "note: member feature/$n is checked out in $w: it is not deleted" >&2
+      elif [ -n "$w" ] && [ -n "$(git -C "$w" status --porcelain 2>/dev/null)" ]; then echo "note: member feature/$n is checked out in $w, which has uncommitted changes: it is not deleted" >&2
+      else
+        wt_drop "feature/$n"; g update-ref -d "refs/heads/feature/$n" "$cur"
+        journal_reach local "refs/heads/feature/$n" "$cur" feature:finish; journal_ref "$REPO" "refs/heads/feature/$n" "$cur" "" feature:finish; del=1
+      fi
+    fi
+    marshal_finish "$PROJ" "$n" || echo "qargi: warning: the marshal record of $n was not marked finished (see above); it landed with the join" >&2
+    echo "landed member feature/$n (develop holds its head ${cur:0:7})${del:+; deleted feature/$n}; its lease is released"
+    [ -n "$del" ] && [ -n "$rd" ] && g remote get-url origin >/dev/null 2>&1 || continue
+    if [ "$PDEST" = - ]; then echo "note: the record of this finish does not name the push addresses of origin its plan covered: origin/feature/$n is not deleted" >&2
+    elif ! origin_dest_held "$PDEST" "$PFP" "the deletion of feature/$n"; then echo "note: origin/feature/$n is not deleted: a push to origin does not go where the plan of the finish showed" >&2
+    else
+      push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}
+      if g push -q --force-with-lease="refs/heads/feature/$n:$rd" origin ":refs/heads/feature/$n" 2>/dev/null; then
+        journal_reach remote "refs/heads/feature/$n" "$rd" feature:finish
+        if [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/feature/$n" "$rd" "" feature:finish "$PJ_URL" ''; else echo "qargi: warning: the deletion of origin/feature/$n is not journaled ($PJ_WHY)" >&2; fi
+        echo "deleted origin/feature/$n"
+      else echo "note: could not delete origin/feature/$n (it moved, or origin refused)" >&2; fi
+    fi
+  done < <(jq -r '.[] | [.name, (if .head == "" then "-" else .head end), (if .rdel == "" then "-" else .rdel end)] | join(" ")' <<<"$JMEMB")
 }
 # sync_numbers REF: with the answer release.changelog.numbered, a warning when the changelog at REF has duplicate item numbers (the sync is done either way;
 # feature finish refuses until they are renumbered)
@@ -621,6 +795,7 @@ feature_finish_tail() {
     elif branch_exists "$BR"; then echo "note: $BR is at $(sha_of "$BR") now, not at the merged ${h:0:7}: it is not deleted" >&2; fi
     intent_mark "$key" branch
   fi
+  if [ -n "$JMEMB" ] && ! intent_marked "$key" members; then join_land; intent_mark "$key" members; fi   # a join: each member whose head develop holds lands
   if ! intent_marked "$key" audit; then audit_log "feature:finish" "$PROJ $NAME_ARG"; intent_mark "$key" audit; fi
   hold_end
   marshal_finish "$PROJ" "$NAME_ARG" || echo "qargi: warning: the marshal record of $NAME_ARG was not marked finished (see above); the merge is done" >&2
@@ -700,19 +875,24 @@ feat_resume_dests() {
 # does it (feature_finish_tail). The values are the record's, not the command line's; the plan token covers the record, and for a record that names no push
 # addresses (RD_FRESH) the push addresses origin has now too (OD_LINE).
 feature_finish_resume() {
-  local key=feature-$NAME_ARG f tok
+  local key=feature-$NAME_ARG f tok n
   f=$(intent_file "$key")
   d0=$(jq -r '.refs[0].local_old' "$f"); rd0=$(jq -r '.refs[0].origin_old' "$f"); MERGED=$(jq -r '.refs[0].new' "$f")
   h=$(jq -r '.ctx.head' "$f"); KEEP=$(jq -r '.ctx.keep' "$f"); pushd=$(jq -r '.ctx.pushd' "$f"); pushwhy=$(jq -r '.ctx.pushwhy' "$f"); rdel=$(jq -r '.ctx.rdel' "$f"); k=$(jq -r '.ctx.k' "$f")
   # the push addresses the plan of the finish covered and their fingerprint, for the deletion still to come (a record without the fingerprint names none that binds)
   PDEST=$(jq -r 'if (.ctx.dest | type) == "string" and (.ctx.dest_fp | type) == "string" then .ctx.dest else "-" end' "$f"); PFP=$(jq -r '.ctx.dest_fp // ""' "$f")
   RESUMING=1
+  # a join: the members of the record, each asked of the marshal as at the finish
+  JMEMB=$(jq -c '.ctx.members // empty' "$f")
+  for n in $(jq -r '.[]?.name' <<<"${JMEMB:-[]}"); do if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi; done
   tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
          | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
   echo "finish feature $NAME_ARG of $PROJ was cut off$([ -n "$pushd" ] && echo ": origin holds the merge into develop (asked just now)" || echo " (develop was not to be pushed)"); finishing it:"
   echo "  merge into: develop; $([ -n "$pushd" ] && echo "push: yes, to origin/develop (origin holds the merge already)" || echo "push: no, develop stays local ($pushwhy)")"
   echo "  develop ${d0:0:7} -> ${MERGED:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")${rdel:+; origin/$BR is deleted (${rdel:0:7})}"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
+  [ -z "$JMEMB" ] || jq -r --arg keep "$KEEP" '.[] | if .head == "" then "  member: feature/\(.name): no branch at the finish, nothing is deleted"
+    else "  member: feature/\(.name) at \(.head[0:7]): it lands when develop holds its head now (\(if $keep != "" then "its branch is kept" else "its branch is deleted" end)\(if .rdel != "" then ", origin/feature/\(.name) too" else "" end), its lease released); one that moved is kept and named" end' <<<"$JMEMB"
   [ -z "$EXPECT_TREE" ] || echo "  expect tree: $EXPECT_TREE (develop does not move to a merge of another tree)"
   [ -z "$RD_FRESH" ] || echo "  push addresses: $OD_SHOW (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them${rdel:+, and origin/$BR is not deleted})"
   [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"
@@ -805,6 +985,18 @@ case $verb in
     [ -n "$EXTRA" ] || usage_die "usage: qargi feature merge $NAME_ARG BRANCH"
     t=$(g rev-parse -q --verify "refs/heads/$EXTRA" || true); [ -n "$t" ] || die "no local branch $EXTRA (apply the verified series to a branch first: /qargi-verify)"
     g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $BR"
+    jm=''
+    case $EXTRA in
+      feature/*)
+        # a feature merged into this one makes it a join, which one run, one finish and one approval cover: the caller must lead the member too, and a join holds two features at most
+        jm=${EXTRA#feature/}
+        marshal_gate "$jm"
+        join_scan "$h"
+        printf ' %s ' "${JN[@]}" | grep -qF " $jm " || { JN+=("$jm"); JTOTAL=$((JTOTAL + 1)); }
+        jsub=$(join_members "$t" "$EXTRA" | awk '{print "feature/" $1}' | tr '\n' ' ')
+        if [ -n "$jsub" ]; then JNEST+="${JNEST:+, }$EXTRA (of ${jsub% })"; JTOTAL=$((JTOTAL + $(wc -w <<<"$jsub"))); fi
+        join_too_many "feature merge";;
+    esac
     draft_gate "$t" "$h" "feature merge" "$EXTRA"
     run_verified_gate "$EXTRA" "feature merge"
     detached_mix "$EXTRA" "$BR"
@@ -817,6 +1009,7 @@ case $verb in
     journal_ref "$REPO" "refs/heads/$BR" "$h" "$MERGED" feature:merge
     merge_forget "feature-$NAME_ARG-merge-${EXTRA//\//_}"
     echo "merged $EXTRA into $BR ($(g rev-parse --short "$BR")); the earlier full-suite result no longer applies to the new head"
+    [ -z "$jm" ] || echo "$BR is a join of $(printf 'feature/%s, ' "${JN[@]}" | sed 's/, $//'): one whole-suite run and one finish cover them; feature finish $NAME_ARG lands $EXTRA when develop holds its head (its branch deleted, its lease released)"
     push_feature "$BR" "feature merge"
     lead_advice --feature "$NAME_ARG";;
   sync)
@@ -840,15 +1033,19 @@ case $verb in
     [ -n "$branches" ] || { echo "no open features (qargi feature start NAME)"; wt_outside_report; exit 0; }
     # the lead of each feature, from the marshal's brief lines "NAME  lead=ID  ..."; unavailable -> no suffix
     leads=$("$(dirname "$0")/marshal.sh" status --all --brief --project "$PROJ" 2>/dev/null) || leads=''
+    jpairs=' '   # "JOIN:MEMBER" pairs: a join and its member change the same files by design, which is no overlap
     for b in $branches; do
       n=${b#feature/}; pj=$DA_STATE/features/$PROJ-$n.json
       ld=$(printf '%s\n' "$leads" | awk -v n="$n" '$1 == n && $2 ~ /^lead=/ {print substr($2, 6); exit}')
-      echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $(python3 -I "$QARGI_TOOL/lib/feature_purpose.py" "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}"
+      jl=$(join_members "$b" "$b" | awk '{print "feature/" $1}' | paste -sd, - | sed 's/,/, /g')   # the members of a join, read from its history
+      for jx in ${jl//,/ }; do jpairs+="$b:$jx "; done
+      echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $(python3 -I "$QARGI_TOOL/lib/feature_purpose.py" "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}${jl:+ [join of $jl]}"
       g diff --name-only "develop...$b" > "$DA_STATE/.files.$$.$n" 2>/dev/null || true
     done
     any=''
     for a in $branches; do for b in $branches; do
       [ "$a" \< "$b" ] || continue
+      case $jpairs in *" $a:$b "*|*" $b:$a "*) continue;; esac
       ov=$(comm -12 <(sort "$DA_STATE/.files.$$.${a#feature/}") <(sort "$DA_STATE/.files.$$.${b#feature/}") | head -10)
       if [ -n "$ov" ]; then any=1; echo "overlap $a / $b: $(echo "$ov" | tr '\n' ' ')(expect a conflict whichever lands second; keep related work in one feature)"; fi
     done; done
@@ -860,6 +1057,13 @@ case $verb in
     marshal_touch "$PROJ" "$NAME_ARG"   # the lead's own command keeps its lease (a read of the feature, never a refusal)
     echo "feature $NAME_ARG of $PROJ on $BR at $(g rev-parse --short "$BR"), $(g rev-list --count "develop..$BR") commit(s) ahead of develop, $(g rev-list --count "$BR..develop") behind"
     g log --format='  %h %s' "develop..$BR" | head -20
+    join_scan "$h"
+    if [ "${#JN[@]}" -gt 0 ]; then
+      echo "join of ${#JN[@]} feature(s): one whole-suite run and one finish cover them; finish lands a member when develop holds its head"
+      for i in "${!JN[@]}"; do echo "  member: $(join_line "$i" "$h")"; done
+      [ "$JTOTAL" -le 2 ] || echo "  finish refuses it: the join holds $JTOTAL features, two at most (join-too-many)"
+      [ "${#JMOVED[@]}" = 0 ] || echo "  finish refuses it while a member's head is outside the join (join-member-moved): merge that member again"
+    fi
     v=$(verified "$BR"); ran=${v%% *}
     if [ -z "$v" ]; then echo "full suite: not run on this branch"; echo "  next: qargi feature verify $NAME_ARG"
     elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head$(remote_note "$BR")"; gates_line "$BR"; skips_line "$BR"
@@ -920,6 +1124,7 @@ case $verb in
     fi
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     open_run_gate "$NAME_ARG"
+    join_finish_gate "$h"   # a join: the caller leads each member, it holds two features at most, each member's runs are closed and its head is inside the join
     graft_gate   # before the first ancestry check: a graft file changes the parents git reads, replace objects off or on
     # behind develop, with files both sides changed since they parted: a sync is due, and the files are named. A feature behind develop
     # with no such file is not refused here: the check on develop below says the same without the list.
@@ -974,16 +1179,19 @@ case $verb in
     psha=$(printf '%s' "$PROOF_LINE" | sha256sum | cut -c1-40)
     # the push addresses of origin, only for a finish that pushes develop or deletes the branch on origin: the token covers them, and they are read again right before
     # the push and the deletion. A finish that changes nothing on origin does not read them: its plan and token are what they were before they were bound
+    # a join: each member's name, its head and its tip on origin that the finish deletes (JPLAN, one line each, under the token), and the record's members (JMEMB)
+    join_plan
     pdest='' pfp='' plabel=''
-    if [ -n "$pushd" ] || [ -n "$rdel" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    if [ -n "$pushd" ] || [ -n "$rdel" ] || [ -n "$JRDEL" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${JLABELS}${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
     [ -z "$plabel" ] || echo "push addresses: $OD_SHOW (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)"
     [ -z "$rnote" ] || echo "  note: $rnote"
     if [ -n "$PROOF_LINE" ]; then echo "proof line: $PROOF_LINE"; else echo "proof line: none ($PROOF_WHY)"; fi
+    [ -z "$JPLAN" ] || join_plan_lines
     [ -z "$EXPECT_TREE" ] || echo "expect tree: $EXPECT_TREE (a merge into develop of another tree is refused and nothing moves)"
     # the commits the lead made with git on the branch, which the deletion takes into the journal (journal_reach): how many, and from where to where
     [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/$BR" "$h"
@@ -995,7 +1203,7 @@ case $verb in
     review_note "$h"   # a note too: the newest review entry based on the feature, and how far the head is past it
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${JPLAN:+ member}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"
@@ -1063,9 +1271,9 @@ case $verb in
     fi
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
-      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" \
+      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],
-        ctx:{head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp}, done:[]}')"
+        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp} + (if $members == [] then {} else {members:$members} end)), done:[]}')"
     if [ -n "$pushd" ]; then
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the journal line names, read with the push addresses right before the push

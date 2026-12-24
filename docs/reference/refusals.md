@@ -72,6 +72,8 @@ compares them with that page.
 | [`draft-policy`](#draft-policy) | draft | 1 | live | Every policy of a tool draft is always_ask |
 | [`draft-not-mergeable`](#draft-not-mergeable) | draft | 1 | live | A branch that adds a path under .qargi-drafts/ is not merged |
 | [`feature-runs-open`](#feature-runs-open) | feature | 1 | live | A feature is finished when none of its runs is open |
+| [`join-too-many`](#join-too-many) | feature | 1 | live | A join feature holds two features at most |
+| [`join-member-moved`](#join-member-moved) | feature | 1 | live | A join is finished only while the head of each member feature is inside it |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
@@ -552,6 +554,24 @@ compares them with that page.
 - Fields: `verb` (verb), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of this feature are still open: {runs}`
 - Next, for a lead: follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records
+
+### join-too-many
+
+- Rule: A join feature holds two features at most.
+- Why: two reviewed features may share one whole-suite run, one finish and one approval, and never more than two: with more, one failure in any of them throws away the run of all, and one approval covers more heads than the owner can weigh at once.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count).
+- Message: `{verb}: {branch} would join {count} features, and a join takes two at most; nothing was changed`
+- Next, for a lead: finish the other features on runs of their own; to take a feature out of a join, rebuild the join branch without its merge
+
+### join-member-moved
+
+- Rule: A join is finished only while the head of each member feature is inside it.
+- Why: the run of the join saw each member as it was merged; a commit made on a member afterwards was never run, reviewed or approved with the join, and the finish would land the member without it.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `member` (ref), `head` (sha).
+- Message: `{verb}: the member {member} of {branch} is at {head}, which the join does not hold; nothing was changed`
+- Next, for a lead: merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish
 
 ### feature-merge-unverified
 

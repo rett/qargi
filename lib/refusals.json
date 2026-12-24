@@ -501,6 +501,26 @@
       "message": "{count} run(s) of this feature are still open: {runs}",
       "next": {"lead": "follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records", "host": "follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records"}
     },
+    "join-too-many": {
+      "rule": "A join feature holds two features at most",
+      "why": "two reviewed features may share one whole-suite run, one finish and one approval, and never more than two: with more, one failure in any of them throws away the run of all, and one approval covers more heads than the owner can weigh at once",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "count": "count"},
+      "message": "{verb}: {branch} would join {count} features, and a join takes two at most; nothing was changed",
+      "next": {"lead": "finish the other features on runs of their own; to take a feature out of a join, rebuild the join branch without its merge", "host": "finish the other features on runs of their own; to take a feature out of a join, rebuild the join branch without its merge"}
+    },
+    "join-member-moved": {
+      "rule": "A join is finished only while the head of each member feature is inside it",
+      "why": "the run of the join saw each member as it was merged; a commit made on a member afterwards was never run, reviewed or approved with the join, and the finish would land the member without it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "member": "ref", "head": "sha"},
+      "message": "{verb}: the member {member} of {branch} is at {head}, which the join does not hold; nothing was changed",
+      "next": {"lead": "merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish", "host": "merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish"}
+    },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",
       "why": "verify is what compares the refs of the repository with the ones the run was prepared on, so a run that never passed it may have moved a branch nobody looked at, and the merge would take its work in unchecked",
