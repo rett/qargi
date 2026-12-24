@@ -582,7 +582,7 @@ out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
   && ! grep -q 'qargi: note: the client' "$T/err"; } \
   && ok "a client that prints the pin: CLIENT= names the line and the pin after TRANSCRIPT=, and no note" || no "client same: $out $(cat "$T/err")"
 dout=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qxF "CLIENT_QUALIFIED=7.1 (the version is read when the run starts, in the member's sandbox)" <<<"$dout" && ! grep -q '^CLIENT=' <<<"$dout"; } \
+{ [ "$rc" = 0 ] && grep -qxF "CLIENT_QUALIFIED=7.1 (the version is read when the run starts, where the member starts: in its sandbox when it has one)" <<<"$dout" && ! grep -q '^CLIENT=' <<<"$dout"; } \
   && ok "the dry run prints CLIENT_QUALIFIED= with the pin and asks nothing" || no "dry client: rc=$rc $(grep -n CLIENT <<<"$dout")"
 cp -- "$T/bin/fakellm" "$T/fakellm.keep"
 printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm 7.10 (fixture, built with 7.1)"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"

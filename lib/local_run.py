@@ -2100,7 +2100,7 @@ def dry(plan, run):
     print("PROMPT_FILE=" + plan["prompt_file"])
     print("TRANSCRIPT=" + os.path.join(run, "out", "transcript"))
     if client_pin(plan):                                 # nothing is run for it: the version is read when the run starts
-        print("CLIENT_QUALIFIED=%s (the version is read when the run starts, in the member's sandbox)" % client_pin(plan))
+        print("CLIENT_QUALIFIED=%s (the version is read when the run starts, where the member starts: in its sandbox when it has one)" % client_pin(plan))
     if plan["final"]:
         print("FINAL_MESSAGE=%s (its directory is made new when the run starts; the file is published as %s)" % (plan["final"]["path"], os.path.join(run, "out", REPORT)))
     for n in plan["notes"]:
