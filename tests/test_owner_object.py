@@ -22,7 +22,8 @@ commit), in scratch repositories made by the real git.
                  answers or the line's principal, the home and the system signers file; signing-state's lines listed for git and those
                  accepted now (no-key-accepted beside tag-state's sig-expired), and no count when it fails
   before/after   verify_object() with its object read factored out (_load_object()) gives the receipt, or the refusal code and text, that the
-                 code before it gave, for a set of objects and calls
+                 code before it gave, for a set of objects and calls that reaches every refusal of the object path (object-shape and
+                 object-id among them)
 Offline; needs the real git and ssh-keygen (bootstrap tools); no agent, no ~/.ssh, no device. Run: python3 tests/test_owner_object.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import datetime, json, os, shutil, stat, subprocess, sys, tempfile, unittest
@@ -555,6 +556,7 @@ class BeforeAfter(Base):
         signed_commit = self.write(repo, "commit", self.commit_bytes(repo))
         sk_commit = self.write(repo, "commit", self.commit_bytes(repo, signer=self.signer("ske")))
         bare_commit = self.write(repo, "commit", self.commit_bytes(repo, sign=False))
+        shaped = self.tag(repo, c, header=b"type commit\nobject %s\ntag 1.0\ntagger %s" % (c.encode(), TAGGER))
         absent = "0" * 40
         others = H.signers(os.path.join(self.tmp, "trust2"), self.lines[1:])
         inside = H.signers(os.path.join(repo, "trust"), self.lines)
@@ -569,17 +571,26 @@ class BeforeAfter(Base):
                  (by_git, "tag", dict(tag, signers=inside)), (by_git, "tag", dict(tag, git=os.path.join(repo, "git"))),
                  (by_git, "tag", dict(tag, keygen=os.path.join(repo, "ssh-keygen"))), (by_git, "tag", dict(tag, signers=None)),
                  (by_git, "tag", dict(tag, git="git")), (signed_commit, "commit", com), (sk_commit, "commit", com), (bare_commit, "commit", com),
-                 (signed_commit, "commit", dict(com, tag_name="1.0")), (signed_commit, "tag", tag)]
+                 (signed_commit, "commit", dict(com, tag_name="1.0")), (signed_commit, "tag", tag), (shaped, "tag", tag)]
+        cases = [(oid, kind, kw, git_dir) for oid, kind, kw in cases for git_dir in (gd, "relative/.git")]
+        # bytes that are not the object's id: 40 digits in a sha256 repository, and a loose object swapped for another one's bytes
+        sha256 = self.repo("sha256", name="r256")
+        swap = self.repo(name="swap")
+        genuine, forged = self.tag(swap, c), self.tag(swap, c, message=b"a forged release\n", sign=False)
+        objects = os.path.join(swap, ".git", "objects")
+        os.chmod(os.path.join(objects, forged[:2], forged[2:]), 0o644)
+        shutil.copyfile(os.path.join(objects, genuine[:2], genuine[2:]), os.path.join(objects, forged[:2], forged[2:]))
+        cases += [(by_git, "tag", tag, os.path.join(sha256, ".git")), (forged, "tag", tag, os.path.join(swap, ".git"))]
         seen = set()
-        for i, (oid, kind, kw) in enumerate(cases):
-            for git_dir in (gd, "relative/.git"):
-                with self.subTest(case=i, git_dir=git_dir):
-                    before = self.outcome(self.before, git_dir, oid, kind, kw)
-                    self.assertEqual(self.outcome(O.verify_object, git_dir, oid, kind, kw), before)
-                    seen.add(before[1] if before[0] == "refused" else "receipt")
-        # the set reaches a receipt and every refusal of the object path
-        self.assertLessEqual({"receipt", "usage", "object-read", "object-type", "object-target", "object-tag-name", "object-sig", "object-trust",
-                              "sig-invalid", "sig-namespace", "sig-flags", "sig-principal", "sig-key", "sig-application"}, seen)
+        for i, (oid, kind, kw, git_dir) in enumerate(cases):
+            with self.subTest(case=i, git_dir=git_dir):
+                before = self.outcome(self.before, git_dir, oid, kind, kw)
+                self.assertEqual(self.outcome(O.verify_object, git_dir, oid, kind, kw), before)
+                seen.add(before[1] if before[0] == "refused" else "receipt")
+        # the set reaches a receipt and every refusal of the object path (object-grafts below)
+        self.assertLessEqual({"receipt", "usage", "object-read", "object-type", "object-shape", "object-target", "object-tag-name", "object-sig",
+                              "object-id", "object-trust", "sig-invalid", "sig-namespace", "sig-flags", "sig-principal", "sig-key",
+                              "sig-application"}, seen)
         os.makedirs(os.path.join(gd, "info"), exist_ok=True)
         with open(os.path.join(gd, "info", "grafts"), "w") as f:
             f.write(c + "\n")
