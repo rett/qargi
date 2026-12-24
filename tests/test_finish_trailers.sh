@@ -230,6 +230,22 @@ iconv -f UTF-8 -t IBM037 "$T/m/co" > "$T/m/ebcdic"; c=$(enc agree/ebcdic IBM037 
 c=$(enc agree/latin1 ISO-8859-1 "$T/m/clean"); rm -f "$T/gitcalls"; s=$(PATH=$T/gw:$PATH scan "$c")
 [[ $s == "rc=0 pass=one n=0"* ]] && [ "$(calls)" = 2 ] && ok "a clean range with a commit that names an encoding passes with a second git log, not a read of each commit" || no "latin1: $s; $(calls) calls"
 
+# 9. a graft file, a shallow file and a clone that is shallow hide no commit of the range
+tip=$(git -C "$R" rev-parse feature/two)
+for f in info/grafts shallow; do
+  mkdir -p "$R/.git/info"; echo "$tip" > "$R/.git/$f"; cut=$(git -C "$R" rev-list --count "$tip" --not develop 2>/dev/null)
+  s=$(scan "$tip"); n=$(fn 'TRAILER_LOADED=""; trailer_plan_line feature/two "$1"' "$tip" 2>&1); rm -f "$R/.git/$f"
+  [ "$cut" = 1 ] && [[ $s == "rc=1 pass=each n=2 shas=${c1:0:12},${c2:0:12}"* ]] && grep -q ' none in the 4 commit(s) of feature/two ' <<<"$n" \
+    && ok ".git/$f that cuts the tip off from its parents hides no commit from the check or the count" || no ".git/$f: git counts $cut; $s; $n"
+done
+sh=$T/shallow; git clone -q --depth 2 --branch feature/two "file://$R" "$sh" 2>/dev/null
+out=$(R=$sh fn 'trailer_gate "feature finish" feature/two "$1" CLEAR' "$tip" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'could not be checked (the commits of [0-9a-f]* that no long-lived branch holds could not be listed: the repository is a shallow clone that lacks some of them; git fetch --unshallow brings them): nothing was run' <<<"$out" \
+  && ok "a shallow clone that lacks commits of the range fails the check and says so, never a pass" || no "shallow: rc=$rc $out"
+git -C "$sh" branch develop "$tip~1"; out=$(R=$sh fn 'trailer_gate "feature finish" feature/two "$1" CLEAR' "$tip" 2>&1); rc=$?
+[ $rc = 1 ] && refused finish-trailer-rejected "feature finish" "$out" && grep -q ': 1 commit(s) of feature/two carry ' <<<"$out" \
+  && ok "and a shallow clone that holds the whole range is read as any other" || no "shallow, whole range: rc=$rc $out"
+
 # 11. a merge resolved by hand and taken with --resolved: refused while its worktree is there, taken after an amend; with the rule off taken as before
 conflict() { # NAME: feature NAME and develop change clash.txt each, and qargi feature sync NAME stops on the conflict (exit 3); prints the worktree kept
   local w
