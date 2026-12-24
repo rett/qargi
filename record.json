@@ -1,0 +1,22 @@
+{
+ "purpose": "facts of each attempt of a local run (launch, seconds, usage) in the private lifecycle record and outcome receipt version 2: the base of the effort report",
+ "started": "2026-12-24T09:44:40Z",
+ "goal": "facts of each attempt of a local run (launch, seconds, usage) in the private lifecycle record and outcome receipt version 2: the base of the effort report",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-24T09:44:40Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-24T09:44:40Z",
+ "finished_at": null,
+ "updated_by": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-24T09:44:40Z",
+ "feature": "attempt-facts",
+ "project": "qargi"
+}
