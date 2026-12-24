@@ -1041,7 +1041,7 @@ class Stats(Base):
             self.assertIn("stats", out)
             self.assertIn("--since", out)
             self.assertIn("nearest-rank", out)
-            self.assertIn("cannot have been the last one", out)
+            self.assertIn("cannot have been the last one", " ".join(out.split()))   # the help is wrapped: a phrase may span a line break
         rc, out, _ = self.run_cli("help", "json", "qargi-history-stats")
         self.assertEqual(rc, 0)
         self.assertIn("Printed by: qargi history stats --json on stdout.", out)
