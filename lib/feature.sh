@@ -431,18 +431,19 @@ join_merge_subject() {
   join_members "$MERGED" "$BR" | grep -qxF "$jm $2" || fail "the merge of $EXTRA into $BR does not name it as a member of the join (its subject must be $want): nothing was moved"
 }
 # join_own HEAD -> the first commit of the join's own work, the work $BR at HEAD held before its first member merge (all of it when no member is merged yet): a
-# commit on its first-parent line since develop, oldest first, that is no merge, or a merge whose second parent develop does not hold (a task merge; a sync with
+# commit on its first-parent line since develop, oldest first, that is no merge, or a merge with a parent after its first that develop does not hold (a task merge, or a merge of several branches at once, whatever its subject; a sync with
 # develop is no work of its own). Empty when there is none. Such a join counts as one feature itself, so it may take one member only; a task merge or a commit
 # after the first member merge is free: it is the fix of a failed run of the join.
 join_own() {
-  local c ps subj p2 n
+  local c ps subj p2 p3 n p
   while IFS=$'\t' read -r c ps subj; do
-    read -r _ p2 _ <<<"$ps"
+    read -r _ p2 p3 <<<"$ps"
     case $subj in "Merge branch 'feature/"*"' into $BR")
       n=${subj#"Merge branch 'feature/"}; n=${n%"' into $BR"}
-      if [ -n "$p2" ] && [[ $n =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && [ "${#n}" -le 40 ] && [ "feature/$n" != "$BR" ]; then return 0; fi;;
+      if [ -n "$p2" ] && [ -z "$p3" ] && [[ $n =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && [ "${#n}" -le 40 ] && [ "feature/$n" != "$BR" ]; then return 0; fi;;
     esac
-    if [ -z "$p2" ] || ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$p2" develop 2>/dev/null; then echo "$c"; return 0; fi
+    [ -n "$p2" ] || { echo "$c"; return 0; }
+    for p in $p2 $p3; do GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$p" develop 2>/dev/null || { echo "$c"; return 0; }; done
   done < <(GIT_NO_REPLACE_OBJECTS=1 g log --first-parent --reverse --format='%H%x09%P%x09%s' "develop..$1" 2>/dev/null)
 }
 # join_scan HEAD -> the members of $BR at HEAD: JN (names), JH (the heads as merged), JC (the heads now, empty for a branch that is gone), JTOTAL (the features

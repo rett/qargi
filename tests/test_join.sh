@@ -312,5 +312,13 @@ run $F merge ps feature/pb
 [ "$rc" = 0 ] || no "merge pb: rc=$rc $(out)"
 run $F merge ps feature/pc
 { [ "$rc" = 0 ] && saw '^feature/ps is a join of feature/pb, feature/pc: '; } && ok "a sync with develop before the first member is no work of its own: the join takes two" || no "sync then two: rc=$rc $(out)"
+# a merge of several branches at once, made by hand under the subject of a member merge, is no member (join_members) and is work of the join's own
+feat xa xw1; feat xb xw2; $F start xj >/dev/null 2>&1; task xo1; task xo2
+c=$(git -C "$R" commit-tree -p feature/xj -p agent/xo1 -p agent/xo2 -m "Merge branch 'feature/zz' into feature/xj" "agent/xo1^{tree}"); git -C "$R" update-ref refs/heads/feature/xj "$c"
+run $F merge xj feature/xa
+[ "$rc" = 0 ] || no "octopus, first member: rc=$rc $(out)"
+run $F merge xj feature/xb
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"join-too-many","exit":1,"verb":"feature merge"' && saw "first member merge \(from ${c:0:12}\)"; } \
+  && ok "a merge of several branches under a member's subject counts as the join's own work: a second member is refused" || no "octopus, second member: rc=$rc $(out)"
 
 exit $fail
