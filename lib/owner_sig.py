@@ -68,7 +68,12 @@ own parsers, which refuse sk types.
                       sig-flags
         no-key        "no key in use": a signature is there and nothing can check it on this host; CODE signers-missing, signers-unsafe,
                       signers-grammar or signers-not-distinct (the signers file is refused: SIGNERS_REFUSAL), no-git-key (no line lists
-                      namespace git; with PRINCIPAL, no line lists git for it), or sig-principal. Never unsigned and never signed
+                      namespace git; with PRINCIPAL, no line lists git for it), or sig-principal. Never unsigned and never signed.
+                      no-git-key counts every line that names namespace git (for PRINCIPAL), whatever its state: where the only such lines
+                      have expired or have a key type git does not admit, an existing tag reads does not verify with the exact code
+                      (sig-expired, sig-type, sig-key), which says more. lib/release_sign.py signing-state, for a tag still to be made,
+                      counts both (LISTED, those lines; KEYS, those accepted now) and says no-key-accepted there ('N listed, none
+                      accepted now'); its no-git-key, LISTED 0, is the same as this one
         signed        "signed": the tag object OID verifies by its id, in namespace git, by a key the signers file lists now; RECEIPT is
                       verify_object()'s, which names the principal and the line
       Whose key: with PRINCIPAL and APPLICATION (a project's owner.principal and owner.application) verify() checks both, as verify-tag does

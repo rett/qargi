@@ -19,7 +19,8 @@ commit), in scratch repositories made by the real git.
                  a signature block that is no SSH signature; the object is judged before the signers file), not checked (usage, odd tag
                  names, git, the key tool, a failure); replace objects do not substitute; one read of the object
   commands       lib/release_sign.py tag-state and signing-state: one JSON line, exit 0 for every state and 1 for a wrong call, the owner
-                 answers or the line's principal, the home and the system signers file
+                 answers or the line's principal, the home and the system signers file; signing-state's lines listed for git and those
+                 accepted now (no-key-accepted beside tag-state's sig-expired), and no count when it fails
   before/after   verify_object() with its object read factored out (_load_object()) gives the receipt, or the refusal code and text, that the
                  code before it gave, for a set of objects and calls
 Offline; needs the real git and ssh-keygen (bootstrap tools); no agent, no ~/.ssh, no device. Run: python3 tests/test_owner_object.py"""
@@ -946,36 +947,72 @@ class Commands(Base):
     def signing_state(self, af, **kw):
         rc, doc, err = self.run_main(["signing-state", "--af", af, "--repo", self.r], **kw)
         self.assertEqual(rc, 0, err)
-        self.assertEqual(set(doc), {"tag_sign", "principal", "signers_path", "unprotected", "keys", "code", "why"})
+        self.assertEqual(set(doc), {"tag_sign", "principal", "signers_path", "unprotected", "listed", "keys", "code", "why"})
         return doc
+
+    def counts(self, doc):
+        return doc["listed"], doc["keys"], doc["code"]
 
     def test_signing_state(self):
         owner = {"principal": PRINCIPAL, "application": APP}
         doc = self.signing_state(self.answers(owner=owner, release={"tag_sign": True}))
-        self.assertEqual((doc["tag_sign"], doc["principal"], doc["keys"], doc["code"], doc["unprotected"]), (True, PRINCIPAL, 3, None, True))
-        self.assertIn("lists 3 keys for git for %s" % PRINCIPAL, doc["why"])
+        self.assertEqual((doc["tag_sign"], doc["principal"], doc["unprotected"]) + self.counts(doc), (True, PRINCIPAL, True, 3, 3, None))
+        self.assertIn("lists 3 keys for git for %s accepted now" % PRINCIPAL, doc["why"])
+        self.assertNotIn("listed", doc["why"])
         doc = self.signing_state(self.answers(owner={"principal": PRINCIPAL, "application": "ssh:other"}, release={"tag_sign": True}))
-        self.assertEqual(doc["keys"], 1)                                            # only the software key: the sk keys are of another application
+        self.assertEqual(self.counts(doc), (3, 1, None))                            # only the software key: the sk keys are of another application
+        self.assertIn("lists 1 key for git for %s accepted now, of 3 listed" % PRINCIPAL, doc["why"])
         doc = self.signing_state(self.answers(owner={"principal": "someone@test.invalid", "application": APP}, release={"tag_sign": True}))
-        self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
+        self.assertEqual(self.counts(doc), (0, 0, "no-git-key"))
         doc = self.signing_state(self.answers(release={"tag_sign": "true"}))
-        self.assertEqual((doc["tag_sign"], doc["principal"], doc["keys"]), (False, None, 3))
+        self.assertEqual((doc["tag_sign"], doc["principal"]) + self.counts(doc), (False, None, 3, 3, None))
         self.assertIn("for any principal", doc["why"])
         empty = os.path.join(self.tmp, "empty")
         os.makedirs(os.path.join(empty, "qargi-home"))
         os.chmod(empty, 0o755)
         doc = self.signing_state(self.answers(owner=owner, release={"tag_sign": True}), root=empty)
-        self.assertEqual((doc["tag_sign"], doc["keys"], doc["code"], doc["signers_path"]), (True, 0, "signers-missing", None))
-        later = [ln.replace('namespaces="git,qargi-release-file/1"', 'namespaces="git",valid-before="20200101"') for ln in self.lines]
-        H.signers(os.path.join(self.tmp, "expired"), later)
-        doc = self.signing_state(self.answers(owner=owner), root=os.path.join(self.tmp, "expired"))
-        self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
+        self.assertEqual((doc["tag_sign"], doc["signers_path"]) + self.counts(doc), (True, None, 0, 0, "signers-missing"))
         files_only = [ln.replace('namespaces="git,qargi-release-file/1"', 'namespaces="qargi-release-file/1"') for ln in self.lines]
         H.signers(os.path.join(self.tmp, "files-only"), files_only)                  # keys for release files only: none for git
         for af in (self.answers(owner=owner), self.answers()):
             with self.subTest(af=af):
                 doc = self.signing_state(af, root=os.path.join(self.tmp, "files-only"))
-                self.assertEqual((doc["keys"], doc["code"]), (0, "no-git-key"))
+                self.assertEqual(self.counts(doc), (0, 0, "no-git-key"))
+
+    def test_lines_for_git_that_are_not_accepted_now(self):
+        # listed for git, none accepted now: no-key-accepted, where tag-state reads an existing tag on such lines as does not verify
+        owner = {"principal": PRINCIPAL, "application": APP}
+        later = [ln.replace('namespaces="git,qargi-release-file/1"', 'namespaces="git",valid-before="20200101"') for ln in self.lines]
+        expired = os.path.join(self.tmp, "expired")
+        H.signers(expired, later)
+        for af in (self.answers(owner=owner), self.answers()):
+            with self.subTest(af=af):
+                doc = self.signing_state(af, root=expired)
+                self.assertEqual(self.counts(doc), (3, 0, "no-key-accepted"))
+                self.assertIn("lists 3 keys for git", doc["why"])
+                self.assertIn("none accepted now (line 1: valid-before 20200101 has passed; line 2: ", doc["why"])
+                state = self.tag_state(self.genuine, af=af, root=expired)
+                self.assertEqual((state["state"], state["code"]), ("not-verified", "sig-expired"))
+        doc = self.signing_state(self.answers(owner={"principal": PRINCIPAL, "application": "ssh:other"}), root=self.sk_only())
+        self.assertEqual(self.counts(doc), (2, 0, "no-key-accepted"))                # sk keys of another application
+        self.assertIn("is not owner.application (ssh:other)", doc["why"])
+        doc = self.signing_state(self.answers(owner={"principal": "someone@test.invalid", "application": APP}), root=expired)
+        self.assertEqual(self.counts(doc), (0, 0, "no-git-key"))                     # tag-state's no-git-key too
+        state = self.tag_state(self.genuine, af=self.answers(owner={"principal": "someone@test.invalid", "application": APP}), root=expired)
+        self.assertEqual((state["state"], state["code"]), ("no-key", "no-git-key"))
+
+    def sk_only(self):
+        root = os.path.join(self.tmp, "sk-only")
+        H.signers(root, self.lines[1:])
+        return root
+
+    def test_a_failure_of_signing_state_gives_no_count(self):
+        saved = O.signers_status
+        self.addCleanup(setattr, O, "signers_status", saved)
+        O.signers_status = lambda *a, **kw: 1 / 0
+        doc = self.signing_state(self.answers(owner={"principal": PRINCIPAL, "application": APP}))
+        self.assertEqual((doc["signers_path"], doc["unprotected"]) + self.counts(doc), (None, None, None, None, "error"))
+        self.assertIn("ZeroDivisionError", doc["why"])
 
 
 if __name__ == "__main__":

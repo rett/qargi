@@ -103,12 +103,18 @@ this file or any argument of it. The open request of the list is $STATE/release/
   release_sign.py signing-state --af AF --repo R
                                                  whether a release tag of AF will be signed by the owner and whether an owner key is in use on this host,
                                                  for the lines that show it (it refuses nothing): one JSON line {tag_sign, principal, signers_path,
-                                                 unprotected, keys, code, why}. TAG_SIGN is release.tag_sign is true; PRINCIPAL owner.principal, or null
-                                                 without owner.principal and owner.application; KEYS the lines of the owner signers file accepted for git
-                                                 now (lib/owner_sig.py signers_status(): for PRINCIPAL and owner.application, or for any principal
-                                                 without them); CODE null when KEYS is at least 1, no-git-key when it is 0, the refusal of the signers file
-                                                 (signers-missing, signers-unsafe, signers-grammar, signers-not-distinct; KEYS 0) or error. Exit 0, 1 for
-                                                 a wrong call or an answers file that cannot be read
+                                                 unprotected, listed, keys, code, why}. TAG_SIGN is release.tag_sign is true; PRINCIPAL owner.principal, or
+                                                 null without owner.principal and owner.application; LISTED the lines of the owner signers file that name
+                                                 the namespace git for PRINCIPAL (for any principal without it), whatever their state; KEYS those of them
+                                                 accepted for git now (lib/owner_sig.py signers_status(): not expired, a key type git admits, and with
+                                                 PRINCIPAL an sk key of owner.application). CODE null when KEYS is at least 1; no-key-accepted when LISTED
+                                                 is above 0 and KEYS is 0 (a line says 'N listed, none accepted now'); no-git-key when LISTED is 0; the
+                                                 refusal of the signers file (signers-missing, signers-unsafe, signers-grammar, signers-not-distinct;
+                                                 LISTED and KEYS 0); or error, with LISTED and KEYS null (and SIGNERS_PATH and UNPROTECTED null). Where the
+                                                 only lines for git are not accepted now, tag-state still reads an existing tag on them and says why it
+                                                 does not verify (sig-expired, sig-key and the others), and its no-git-key means LISTED 0: the two
+                                                 agree on no-git-key and differ only where these lines say no-key-accepted. Exit 0, 1 for a wrong call or
+                                                 an answers file that cannot be read
   release_sign.py tag-request --af AF --repo R --git-dir D --record F --dir DIR --tagger IDENT --lines FILE --push-to ADDR [--renew]
                                                  the request for the owner's signature of the tag of the prepared finish whose record is F (release sign-tag
                                                  --request): in the new directory DIR (mode 0700) the payload PROJECT-VERSION.tag, exactly the tag object
@@ -895,9 +901,12 @@ def cmd_tag_state(argv, trust=None):
     return 0
 
 
+NO_KEY_ACCEPTED = "no-key-accepted"   # signing-state's code: the owner signers file lists keys for git (LISTED above 0), none accepted now (KEYS 0)
+
+
 def cmd_signing_state(argv, trust=None):
-    """signing-state: release.tag_sign of --af, owner.principal and the owner keys the owner signers file lists for git now, one JSON line; exit 0, 1
-    for a wrong call or an answers file that cannot be read. The signers file is read at its fixed place (TRUST: tests only)."""
+    """signing-state: release.tag_sign of --af, owner.principal, the lines of the owner signers file that list git for it and those of them accepted now,
+    one JSON line; exit 0, 1 for a wrong call or an answers file that cannot be read. The signers file is read at its fixed place (TRUST: tests only)."""
     a = _call(argv, "signing-state", ("--af", "--repo"), ("--af", "--repo"))
     try:
         with open(a["--af"], encoding="utf-8") as f:
@@ -906,7 +915,8 @@ def cmd_signing_state(argv, trust=None):
         raise ValueError("the answers file %s cannot be read" % a["--af"]) from None
     import owner_sig as O
     rel = answers.get("release") if isinstance(answers, dict) and isinstance(answers.get("release"), dict) else {}
-    doc = {"tag_sign": rel.get("tag_sign") is True, "principal": None, "signers_path": None, "unprotected": None, "keys": 0, "code": None, "why": ""}
+    doc = {"tag_sign": rel.get("tag_sign") is True, "principal": None, "signers_path": None, "unprotected": None, "listed": 0, "keys": 0,
+           "code": None, "why": ""}
     try:
         try:
             principal, app = owner_of(a["--af"], tag_sign=False)
@@ -920,15 +930,21 @@ def cmd_signing_state(argv, trust=None):
         else:
             own = {"principal": principal, "application": app, "grant_application": None} if principal else None
             status = O.signers_status(signers, answers=own)
-            keys = sum(1 for ln in status["lines"] if ln["accepted"]["git"]["accepted"])
+            listed = [ln for ln in status["lines"] if O.NS_GIT in ln["namespaces"] and (principal is None or ln["principal"] == principal)]
+            keys = sum(1 for ln in listed if ln["accepted"]["git"]["accepted"])
             whose = ("for %s" % principal) if principal else "for any principal (no owner.principal and owner.application)"
-            doc.update(signers_path=signers.path, unprotected=signers.unprotected, keys=keys)
+            doc.update(signers_path=signers.path, unprotected=signers.unprotected, listed=len(listed), keys=keys)
             if keys:
-                doc["why"] = "the owner signers file %s lists %d key%s for git %s" % (signers.path, keys, "" if keys == 1 else "s", whose)
+                doc["why"] = "the owner signers file %s lists %d key%s for git %s accepted now%s" % (
+                    signers.path, keys, "" if keys == 1 else "s", whose, "" if keys == len(listed) else ", of %d listed" % len(listed))
+            elif listed:
+                doc.update(code=NO_KEY_ACCEPTED, why="the owner signers file %s lists %d key%s for git %s, none accepted now (%s)" % (
+                    signers.path, len(listed), "" if len(listed) == 1 else "s", whose,
+                    "; ".join("line %d: %s" % (ln["line"], ln["accepted"]["git"]["why"]) for ln in listed[:3]) + ("; ..." if len(listed) > 3 else "")))
             else:
                 doc.update(code=O.NO_GIT_KEY, why="the owner signers file %s lists no key for git %s" % (signers.path, whose))
     except Exception as e:                                     # this code failed: say so, never a count
-        doc.update(signers_path=None, unprotected=None, keys=None, code="error", why="%s: %s" % (type(e).__name__, _printable(e)))
+        doc.update(signers_path=None, unprotected=None, listed=None, keys=None, code="error", why="%s: %s" % (type(e).__name__, _printable(e)))
     print(json.dumps(doc, sort_keys=True))
     return 0
 
