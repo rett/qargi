@@ -237,6 +237,7 @@
 5 bash tests/test_keep_inventory.sh
 0 python3 tests/test_render_verbs.py
 8 bash tests/test_changelog_section.sh
+7 python3 tests/test_release_notes.py
 0 python3 tests/role_seed_sim.py review
 46 python3 tests/test_json_registry.py --self-test
 1 python3 tests/role_seed_sim.py test
