@@ -6,7 +6,8 @@
 # readable) is refused: both are exit 2 (there is no default); the verb changes nothing. A definition lists the topics that are about the
 # lead's own session (lead_notes); with a lead runtime named (--lead-runtime NAME, else QARGI_LEAD_RUNTIME; the option wins) those come from
 # that runtime and the others from the project's, a name that is no usable local runtime or a note about the lead that it lacks is
-# unsupported (exit 3, never answered by the project's runtime), and with neither the output is what it was. Hermetic and offline: a copy
+# unsupported (exit 3, never answered by the project's runtime), and with neither the output is what it was. The message topic is not one of
+# those: it says how a message reaches a session of its runtime, so the project's runtime (or --runtime NAME) answers it. Hermetic and offline: a copy
 # of the tool holds the fake runtimes (tests/fakeprov.sh), so the shipped definitions are never changed. Run: tests/test_provider_notes.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -97,6 +98,8 @@ run alpha --project garbledp
 run --project garbledp
 [ $rc = 2 ] && ok "listing the topics of such a runtime is exit 2 too" || no "garbled list: rc=$rc out=$out err=$err"
 
+# the text of a note of a shipped definition, as the file has it
+jqn() { jq -r --arg t "$2" '.notes[$t]' "$SRC/lib/providers/$1.json"; }
 # the shipped runtime of Claude Code has the topics the skills point at, and the text of a topic is what the verb prints
 mkproj onclaude '{"local":"claude-code","cloud":"claude-platform"}'
 run --project onclaude
@@ -104,11 +107,18 @@ run --project onclaude
 exploration
 identity
 member-out
+message
 session-model
 skills-dir
 spawn" ]; } && ok "the shipped claude-code lists its topics" || no "claude-code topics: rc=$rc out=$out err=$err"
 run spawn --project onclaude
 { [ $rc = 0 ] && grep -q 'subagent_type' <<<"$out"; } && ok "claude-code says how a lead spawns a member" || no "claude-code spawn: rc=$rc out=$out err=$err"
+# one meaning of the message topic for every runtime: how a message reaches a running session of that runtime. claude-code knows no shell route to one
+run message --project onclaude
+{ [ $rc = 0 ] && [ "$out" = "$(jqn claude-code message)" ] && [ -z "$err" ] && grep -q 'knows no command that puts a message into a running Claude Code session from a shell' <<<"$out" \
+    && grep -q 'where the client offers one (not verified by qargi)' <<<"$out" && grep -q 'give the text to the owner to pass on' <<<"$out" && grep -q 'never an approval of a plan, a permission or a question' <<<"$out" \
+    && ! grep -q 'codex queue' <<<"$out"; } \
+  && ok "claude-code says that qargi knows no shell route to a running session, that a client tool may exist (not verified), that otherwise the owner passes it on, and that a message is no approval" || no "claude-code message: rc=$rc out=$out err=$err"
 topics=$(grep -rhoE 'qargi provider notes [a-z][a-z0-9-]*' skills packs contract roles agents 2>/dev/null | awk '{print $4}' | sort -u)
 missing=
 for t in $topics; do run "$t" --project onclaude; [ $rc = 0 ] || missing="$missing $t"; done
@@ -197,7 +207,7 @@ for level, m in P.validate2(d, sys.argv[2]):
         print("fail: " + m)' "$TOOL/lib" "$1" 2>&1
 }
 [ "$(marks claude-code)" = "lead: commands exploration identity session-model skills-dir" ] \
-  && ok "the shipped claude-code marks the notes about the lead's session; spawn and member-out are about its members" || no "claude-code marks: $(marks claude-code)"
+  && ok "the shipped claude-code marks the notes about the lead's session; spawn and member-out are about its members and message about its sessions, whoever writes to one" || no "claude-code marks: $(marks claude-code)"
 [ "$(marks codex)" = "lead: commands exploration identity session-model skills-dir" ] \
   && ok "the shipped codex marks the notes about the lead's session; spawn is about its members and message about its sessions, whoever writes to one" || no "codex marks: $(marks codex)"
 [ "$(marks claude-platform)" = "lead: " ] && ok "the shipped claude-platform marks none: its two notes are about the hosted members" || no "claude-platform marks: $(marks claude-platform)"
@@ -445,19 +455,22 @@ got=$(note nosuch withnotes output-dir)
 rm -f "$TOOL/lib/providers/lead-out.json"; rm -rf "$TOOL/lib/providers/lead-out"
 
 # the shipped runtimes, crossed: a lead on one with members on the other
-jqn() { jq -r --arg t "$2" '.notes[$t]' "$SRC/lib/providers/$1.json"; }
 bad=
 for t in commands exploration identity session-model skills-dir; do
   run "$t" --project onclaude --lead-runtime codex; [ "$rc|$out|$err" = "0|$(jqn codex "$t")|" ] || bad="$bad $t"
 done
 run --project onclaude --lead-runtime codex
-[ "$rc|$(tr '\n' ' ' <<<"$out")|$err" = "0|commands exploration identity session-model skills-dir |" ] || bad="$bad list"
-[ -z "$bad" ] && ok "a codex lead of a project on claude-code: its own notes are codex's, and the list is those" || no "codex lead, claude-code members:$bad"
-# codex's message note says how a message reaches a session on codex: it is about the sessions of that runtime, not about its lead, so
-# it is no answer in a project whose sessions run on claude-code, which has no such note
+[ "$rc|$(tr '\n' ' ' <<<"$out")|$err" = "0|commands exploration identity message session-model skills-dir |" ] || bad="$bad list"
+[ -z "$bad" ] && ok "a codex lead of a project on claude-code: its own notes are codex's, and the list is those and the message topic of the project's runtime (spawn and member-out are left out)" || no "codex lead, claude-code members:$bad"
+# a message note says how a message reaches a session of that runtime: it is about the sessions of that runtime, not about its lead, so a codex
+# lead of a project whose sessions run on claude-code reads claude-code's text (the project's runtime) and never codex's own
 run message --project onclaude --lead-runtime codex
-{ [ $rc = 1 ] && [ -z "$out" ] && grep -q "has no notes topic 'message'" <<<"$err" && ! grep -q 'codex queue' <<<"$err"; } \
-  && ok "codex's message is not a note about the lead: in a project on claude-code, which has none, the topic is unknown (exit 1) and not printed" || no "message, codex lead of claude-code: rc=$rc out=$out err=$err"
+{ [ $rc = 0 ] && [ "$out" = "$(jqn claude-code message)" ] && [ -z "$err" ] && ! grep -q 'codex queue' <<<"$out"; } \
+  && ok "codex's message is not a note about the lead: in a project on claude-code the project's runtime answers, and not with codex's text" || no "message, codex lead of claude-code: rc=$rc out=$out err=$err"
+run message --project onclaude --lead-runtime claude-code
+{ [ $rc = 0 ] && [ "$out" = "$(jqn claude-code message)" ]; } && ok "and a claude-code lead of that project reads the same text" || no "message, claude-code lead of claude-code: rc=$rc out=$out err=$err"
+out=$(QARGI_LEAD_RUNTIME=codex "$DA" provider notes message --project onclaude 2>&1)
+[ "$out" = "$(jqn claude-code message)" ] && ok "the variable names the lead runtime the same way: the project's runtime still answers message" || no "message, variable: $out"
 # claude-code starts a member inside a claude-code session, which a codex lead is not in: its spawn and member-out would name a tool
 # that lead does not have, so they are unsupported and the lead is told it cannot start the project's members
 for t in spawn member-out; do
@@ -481,6 +494,9 @@ done
 run --project oncodex --lead-runtime claude-code
 [ "$(tr '\n' ' ' <<<"$out")" = "commands exploration identity message session-model skills-dir spawn " ] || bad="$bad list"
 [ -z "$bad" ] && ok "a claude-code lead of a project on codex: its own notes are claude-code's; spawn (qargi local run) and message (how to write to a session there) are codex's" || no "claude-code lead, codex members:$bad"
+run message --project oncodex --lead-runtime claude-code
+{ [ $rc = 0 ] && [ "$out" = "$(jqn codex message)" ] && ! grep -q 'knows no command' <<<"$out"; } \
+  && ok "a claude-code lead of a project on codex reads codex's message text (how to reach a session there), not its own" || no "message, claude-code lead of codex: rc=$rc out=$out err=$err"
 run member-out --project oncodex --lead-runtime claude-code
 { [ $rc = 1 ] && [ -z "$out" ]; } && ok "claude-code's note about its own members is not codex's members': exit 1" || no "member-out, codex members: rc=$rc out=$out err=$err"
 
@@ -587,6 +603,15 @@ run spawn --project withx --runtime cx1
 { [ $rc = 0 ] && [ "$out" = "spawn of cx1" ] && [ -z "$err" ]; } && ok "notes-runtime-spawn: a member of cx1 is started as cx1's note says (not the session's tool)" || no "runtime spawn: rc=$rc out=$out err=$err"
 run message --project withx --runtime cx1
 { [ $rc = 0 ] && [ "$out" = "message of cx1" ]; } && ok "a note about the members' sessions is cx1's" || no "runtime message: rc=$rc out=$out err=$err"
+# a mixed install: the project's runtime answers message unless another runtime is named, and a lead runtime does not change that
+run message --project withx
+{ [ $rc = 0 ] && [ "$out" = "$(jqn claude-code message)" ]; } && ok "a mixed install: message is the project's runtime's (claude-code), not an extra's" || no "withx message: rc=$rc out=$out err=$err"
+run message --project withx --lead-runtime cx1
+{ [ $rc = 0 ] && [ "$out" = "$(jqn claude-code message)" ]; } && ok "and a lead on an extra runtime does not answer it" || no "withx message, lead cx1: rc=$rc out=$out err=$err"
+run message --project withx --runtime claude-code
+{ [ $rc = 0 ] && [ "$out" = "$(jqn claude-code message)" ]; } && ok "and the project's own runtime named answers it" || no "withx message, own: rc=$rc out=$out err=$err"
+run message --project cmdx --lead-runtime claude-code
+{ [ $rc = 0 ] && [ "$out" = "message of cx1" ]; } && ok "a claude-code lead of a project on a command runtime reads that runtime's message, not claude-code's" || no "cmdx message, lead claude-code: rc=$rc out=$out err=$err"
 run identity --project withx --runtime cx1
 want=$("$DA" provider notes identity --project plainx 2>&1)
 { [ $rc = 0 ] && [ "$out" = "$want" ] && ! grep -q 'of cx1' <<<"$out"; } && ok "notes-runtime-lead-topics: identity is the lead's, from the project's own runtime, not cx1's" || no "runtime identity: rc=$rc out=$out err=$err"
