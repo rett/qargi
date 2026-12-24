@@ -35,4 +35,4 @@ The verdict is advice only: it neither passes a failed check nor fails a passing
   - `verify-not-finishable`: fix what the gate names, or verify with `--checkpoint` for a deliberate early run.
   - `suite-host-busy`: wait, or change the bound with `qargi suite quiet`.
   - `remote-verify-unreachable`, `remote-verify-refused`, `remote-verify-host-unknown`, `remote-verify-differs`, `remote-verify-no-reference`: follow the setup of docs/reference/suite-serve.md.
-- `qargi history stats` counts the whole runs of the project, their hours, the reruns and the passes that were never used.
+- `qargi history stats` counts the whole runs of the project, their hours, the reruns and the superseded passes (a pass that a later pass of the same feature followed on another head).
