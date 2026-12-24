@@ -52,6 +52,7 @@ declare -A SCRIPTS=(
   [ref.sh]="ref record"
   [review.sh]="review apply x|review widen x"
   [session.sh]="start x|send x|track x|status|stop x|close x"
+  [suite.sh]="suite quiet"
   [supervise.sh]="supervise nudge x|supervise tick"
   [team.sh]="team brief demo t"
   [tierwrite.sh]="memory init repo|memory move /a.md"
