@@ -43,7 +43,31 @@ absent changes nothing, and turning it off, removing it or removing the object t
 leaf, of its parent object and a whole file are compared the same way.
 
   gated_answers.py owner-policy FILE              the effective owner answers of the answers FILE as one line of JSON (the basis of a plan token)
-  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line"""
+  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line
+
+The push answers say what is pushed to origin without the owner being asked each time. They are not stored here either: a change that widens
+one takes a plan token and the owner's words, a narrowing is plain, and a member run changes none of them. The one list of them, PUSH_ANSWERS,
+with the default an absent answer means and the order of its values from the narrowest to the widest:
+  lead.push.local           false, true                       the session leading may push agent branches and open pull requests
+  lead.push.cloud           none, branches                    the cloud lead may push agent branches and open pull requests
+  lead.push.branch_pattern  agent/* (default)                 the branches a lead may push; two patterns cannot be compared, so a change
+                                                              away from agent/* (the widest one project validate allows) is a narrowing
+                                                              and every other change a widening
+  lead.push.merge           never, ask (default)              the merges a lead may ask the person for
+  lead.push.release         never, ask (default)              the releases a lead may ask the person for
+  branches.push_features    never (default), when-shared, always   whether feature start, merge and sync push the feature branch
+  branches.push_develop     false, true (default)             whether feature finish pushes develop
+lead.push.credential_file and lead.push.vault_id (where the cloud token is kept) grant nothing and are not among them. What is compared is the
+effective value (push_policy): an absent answer counts as its default, and so does an answer under a holder that is not an object (lead,
+lead.push or branches given as a string, say), which no reader takes as a grant; the holder is kept under its own name, so the policy line of
+such a file never equals that of a valid one. A value outside its order (lead.push.local 1, say) cannot be compared, and a change from or to
+one counts as a widening.
+
+  gated_answers.py push-policy FILE              the effective push answers of the answers FILE as one line of JSON
+  gated_answers.py push-changed NEWFILE [STORED]  the seven push answers, NEWFILE against STORED (absent or empty: none stored), in the order
+                                                 above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, the values as JSON and KIND widened,
+                                                 narrowed or unchanged
+A file that cannot be read exits 2."""
 import json
 import os
 import re
@@ -101,6 +125,72 @@ def owner_changed(new, old):
     """The owner answers whose effective value differs between the answers NEW and OLD (OLD None: nothing stored), in a fixed order."""
     a, b = owner_policy(new), owner_policy(old or {})
     return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
+
+
+# the push answers: path -> (default, order from the narrowest to the widest); None: the rule of push_kind for the branch pattern
+PUSH_ANSWERS = {"lead.push.local": (False, (False, True)),
+                "lead.push.cloud": ("none", ("none", "branches")),
+                "lead.push.branch_pattern": ("agent/*", None),
+                "lead.push.merge": ("ask", ("never", "ask")),
+                "lead.push.release": ("ask", ("never", "ask")),
+                "branches.push_features": ("never", ("never", "when-shared", "always")),
+                "branches.push_develop": (True, (False, True))}
+PUSH_HOLDERS = ("lead", "lead.push", "branches")
+WIDEST_PATTERN = "agent/*"
+PATTERN_RE = re.compile(r"agent/[A-Za-z0-9._*-]*")     # what project validate takes for lead.push.branch_pattern
+
+
+def _json(value):
+    """The canonical JSON of VALUE, one line: what two values are compared by, so that true and 1 or 1 and 1.0 never count as equal."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def push_policy(doc):
+    """The effective push answers of the answers DOC: {path: value}, an absent answer as its default. A holder that is not an object (lead,
+    lead.push or branches) grants nothing, so the answers under it count as their defaults, and it is kept as it is under its own name, so
+    the policy never equals that of a valid file."""
+    out = {}
+    doc = doc if isinstance(doc, dict) else {}
+    for holder in PUSH_HOLDERS:
+        parent, _, key = holder.rpartition(".")
+        held, node = _get(doc, parent) if parent else (True, doc)
+        if held and isinstance(node, dict) and key in node and not isinstance(node[key], dict):
+            out[holder] = node[key]
+    for path, (default, _) in PUSH_ANSWERS.items():
+        held, value = _get(doc, path)
+        out[path] = value if held else default
+    return out
+
+
+def _rank(value, order):
+    """The place of VALUE in ORDER, compared by type and value; None when it is not there."""
+    for n, v in enumerate(order):
+        if _json(v) == _json(value):
+            return n
+    return None
+
+
+def push_kind(path, old, new):
+    """widened, narrowed or unchanged: what the change of the push answer PATH from OLD to NEW does. A value outside the order of PATH
+    counts as a widening (fail closed); for the branch pattern a change away from agent/* to a pattern validate takes is a narrowing, and
+    every other change a widening."""
+    if _json(old) == _json(new):
+        return "unchanged"
+    order = PUSH_ANSWERS[path][1]
+    if order is None:
+        narrower = _json(old) == _json(WIDEST_PATTERN) and isinstance(new, str) and PATTERN_RE.fullmatch(new)
+        return "narrowed" if narrower else "widened"
+    a, b = _rank(old, order), _rank(new, order)
+    if a is None or b is None or b > a:
+        return "widened"
+    return "narrowed"
+
+
+def push_changed(new, old):
+    """The seven push answers of the answers NEW against OLD (OLD None: nothing stored), in the order of PUSH_ANSWERS: a list of
+    (path, old value, new value, kind), kind widened, narrowed or unchanged."""
+    a, b = push_policy(new), push_policy(old or {})
+    return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
 
 
 def sandbox_acceptances(doc):
@@ -401,9 +491,29 @@ def owner_main(argv):
     return 2
 
 
+def push_main(argv):
+    """The verbs push-policy and push-changed (the module's header)."""
+    try:
+        if argv[0] == "push-policy" and len(argv) == 2:
+            print(_json(push_policy(_read_answers(argv[1], False))))
+            return 0
+        if argv[0] == "push-changed" and len(argv) in (2, 3):
+            rows = push_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+            for path, old, new, kind in rows:
+                print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+            return 0
+    except ValueError as e:
+        print("qargi: the push answers cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    print("usage: gated_answers.py push-policy FILE | push-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+    return 2
+
+
 def main(argv):
     if argv and argv[0] in ("owner-policy", "owner-changed"):
         return owner_main(argv)
+    if argv and argv[0] in ("push-policy", "push-changed"):
+        return push_main(argv)
     conf = None
     if "--conf" in argv:
         k = argv.index("--conf")

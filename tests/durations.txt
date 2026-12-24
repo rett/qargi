@@ -41,6 +41,7 @@
 152 bash tests/test_packs.sh
 71 shellcheck -x -S warning tests/test_[a-l]*.sh
 78 python3 tests/test_owner_answers.py
+2 python3 tests/test_push_answers.py
 73 python3 tests/test_check_record_verifier.py
 227 bash tests/test_release_preflight.sh
 164 bash tests/test_open_providers.sh
