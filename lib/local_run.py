@@ -4210,6 +4210,28 @@ def client_note(plan, client):
             "launch fact records both (the outcome receipt keeps them after qargi local clean)" % (plan["runtime"], line, pin))
 
 
+def model_line(plan, rec, started):
+    """The MODEL_REPORTED= line of the run's end: the model the transcript names (the last text at the usage rule's model pointer, kept as qargi
+    keeps text from a member's stream, A.stream_text: printable ASCII of 1 to 80 characters), else none with the reason, beside the model the run
+    asked for. Shown only: no judgment is made, and an alias is not called a difference from an id."""
+    asked = "; requested %s" % (plan["model"] or "none")
+    rule = plan["usage"]
+    if not isinstance(rule, dict) or not rule.get("model"):
+        return "MODEL_REPORTED=none (dispatch.output.usage names no model pointer%s)" % asked
+    if not started:
+        return "MODEL_REPORTED=none (the member was not started%s)" % asked
+    usage = rec.get("usage")
+    if usage is None:
+        return "MODEL_REPORTED=none (the transcript could not be read as a file of the run%s)" % asked
+    model = usage.get("model")
+    if model is None:
+        return "MODEL_REPORTED=none (no usage line of the transcript names a model%s)" % asked
+    kept = A.stream_text(model)
+    if kept is None:
+        return "MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters%s)" % asked
+    return "MODEL_REPORTED=%s (the transcript names it%s)" % (kept, asked)
+
+
 def client_line(plan, client):
     """The CLIENT= line of the run's end, for a runtime with a pin only (else None): the version line as the launch fact keeps it (A.stream_text)
     and the pin, with the comparison of provider.version_matches."""
@@ -4793,6 +4815,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     cl = client_line(plan, rec.get("client"))
     if cl:
         print(cl)
+    print(model_line(plan, rec, proc is not None))
     if work:
         print(worktree_line(work, run))
     if gitdir and gitdir["changed"]:

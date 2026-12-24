@@ -61,6 +61,9 @@ case ${FAKE_MODE-} in
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
           chmod 755 .git/hooks/pre-commit;;
+  usage) echo '{"type":"turn","usage":{"in":3},"model":"fake-m-0"}'; echo '{"type":"turn","usage":{"in":4},"model":"fake-m-1-2026"}';;   # the usage lines a fakeuse run counts
+  usagectl) echo '{"type":"turn","usage":{"in":3},"model":"fake\u001b[31m-m"}';;
+  usagenone) echo '{"type":"turn","usage":{"in":3}}';;
 esac
 exit 0
 SH
@@ -566,6 +569,31 @@ $DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put
 RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
 grep -q '^CLIENT' <<<"$out" && no "a runtime without a pin printed a CLIENT line: $out" || ok "a runtime without a pin (no dispatch.version_argv) prints no CLIENT= line"
+[ "$(grep -A1 '^TRANSCRIPT=' <<<"$out" | tail -1)" = 'MODEL_REPORTED=none (dispatch.output.usage names no model pointer; requested fake-m-1)' ] \
+  && ok "a runtime with no usage rule prints MODEL_REPORTED=none with the reason and the model asked for, after TRANSCRIPT=" || no "MODEL_REPORTED without a usage rule: $out"
+# a runtime whose usage rule names a model pointer (dispatch.output.usage.model): MODEL_REPORTED= names the last model the usage lines name, beside the model asked
+# for; text that is not printable ASCII of 1 to 80 characters is not shown, and no line naming a model is said
+mk fakeuse "$(jq '.provider = "fakeuse" | .dispatch.output = {format: "jsonl", usage: {select: {"/type": "turn"}, tokens: "/usage", fields: ["in"], model: "/model"}}' "$LIB/fakecmd/definition.json")"
+verify_controls fakeuse; accept_writes fakeuse
+RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakeuse; prep "$T/r" wuse; task
+again=()
+for m in usage usagectl usagenone; do
+  out=$(FAKE_MODE=$m $DA local run "$RUN" ${again[@]+"${again[@]}"} 2>"$T/err"); rc=$?; again=(--again)
+  case $m in usage) want='MODEL_REPORTED=fake-m-1-2026 (the transcript names it; requested fake-m-1)';;
+    usagectl) want='MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested fake-m-1)';;
+    usagenone) want='MODEL_REPORTED=none (no usage line of the transcript names a model; requested fake-m-1)';; esac
+  { [ "$rc" = 0 ] && grep -qxF "$want" <<<"$out" && ! grep -q $'\e' <<<"$out"; } && ok "usage rule with a model pointer, $m: $want" || no "MODEL_REPORTED $m: rc=$rc $out $(cat "$T/err")"
+done
+python3 - <<'PY' && ok "MODEL_REPORTED=none says when the member was not started, when the transcript could not be read, and that no model was asked for" || no "model_line without a transcript"
+import sys; sys.path.insert(0, "lib")
+import local_run as L
+rule = {"usage": {"model": "/model"}, "model": "m-1"}
+got = [L.model_line(rule, {}, False), L.model_line(rule, {"usage": None}, True), L.model_line(dict(rule, model=""), {"usage": {"model": "x" * 81}}, True)]
+sys.exit(got != ["MODEL_REPORTED=none (the member was not started; requested m-1)",
+                 "MODEL_REPORTED=none (the transcript could not be read as a file of the run; requested m-1)",
+                 "MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested none)"])
+PY
+setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
 RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
@@ -1116,6 +1144,8 @@ out=$($DA local run "$RUN" 2>&1); rc=$?; tr=$OUT/transcript
 { [ "$(jq -cS .usage "$RUN/dispatch.json")" = '{"events":2,"tokens":{"cache_write_input_tokens":7,"cached_input_tokens":300,"input_tokens":2000,"output_tokens":450,"reasoning_output_tokens":50}}' ] \
   && grep -q '^USAGE=input_tokens=2000 cached_input_tokens=300 cache_write_input_tokens=7 output_tokens=450 reasoning_output_tokens=50 (2 events)$' <<<"$out"; } \
   && ok "a codex run records the sum of its two turn.completed usages in dispatch.json and prints it as USAGE=" || no "usage: $(jq -c .usage "$RUN/dispatch.json") $(grep '^USAGE' <<<"$out")"
+grep -qxF "MODEL_REPORTED=none (dispatch.output.usage names no model pointer; requested $(jq -r .model "$RUN/dispatch.json"))" <<<"$out" \
+  && ok "the shipped codex, whose usage rule names no model pointer, prints MODEL_REPORTED=none with the model asked for" || no "codex MODEL_REPORTED: $(grep '^MODEL' <<<"$out")"
 # the same sums in the attempt facts of the lifecycle record, with the launch: the model passed as -m, the effort level, the plan's runtime, and whole seconds
 { [ "$(lcd .usage)" = "$(jq -cS '{cut: false, events: .usage.events, model: null, tokens: .usage.tokens}' "$RUN/dispatch.json")" ] \
   && [ "$(lcd '.launched | del(.model)')" = '{"client":null,"effort":"high","runtime":"codex","usage_model":false,"usage_rule":true}' ] \
