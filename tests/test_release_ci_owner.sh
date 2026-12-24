@@ -26,7 +26,9 @@
 #   workflows      permissions (none at the top, read for the verifying jobs, write only for publish), pinned checkouts without
 #                  credentials, no expression in any script text, OWNER_SIGNERS (and OWNER_BOOTSTRAP) through a step's
 #                  env only, the same jobs on every event,
-#                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh)
+#                  publish takes the pinned ids and compares the tag at the repository before and after the release (a stub gh);
+#                  its notes are fitted to a release page by lib/release_notes.py of the workflow's own revision, also for a tag whose
+#                  tree lacks that file (a section over 125000 characters is published shortened)
 # Offline: the real git, ssh-keygen and python3 (PyYAML for the workflow parts: skipped outside CI without it, a failure in CI).
 # No agent, no ~/.ssh, no device. Run: bash tests/test_release_ci_owner.sh
 set -u
@@ -408,8 +410,14 @@ check([s.get("name") for s in v["steps"]].index("The tag is on master") > [s.get
       and vs["The tag is on master"]["env"] == {"COMMIT": "${{ steps.owner.outputs.commit }}"}, "release.yml: the master check takes the pinned commit")
 check(p["needs"] == "verify" and p["env"] == {"TAG_OBJECT": "${{ needs.verify.outputs.tag-object }}", "COMMIT": "${{ needs.verify.outputs.commit }}"},
       "release.yml: publish waits for verify and takes its pinned ids")
-check(len(p["steps"]) == 3 and p["steps"][0]["with"]["ref"] == "${{ needs.verify.outputs.commit }}" and p["steps"][0]["with"]["fetch-depth"] == 1,
-      "release.yml: publish is three steps and checks out the pinned commit")
+check(len(p["steps"]) == 4 and p["steps"][0]["with"]["ref"] == "${{ needs.verify.outputs.commit }}" and p["steps"][0]["with"]["fetch-depth"] == 1
+      and "path" not in p["steps"][0]["with"], "release.yml: publish is four steps and checks out the pinned commit")
+ps = {s.get("name"): s for s in p["steps"]}
+wr = ps.get("The workflow's own revision", {})
+check(p["steps"][1] is wr and wr.get("with", {}).get("ref") == "${{ github.workflow_sha }}" and wr["with"].get("path") == ".release-workflow"
+      and wr["with"].get("fetch-depth") == 1 and ".release-workflow/lib/release_notes.py fit dist/section.md dist/notes.md" in ps["Notes and files"]["run"]
+      and "git archive" in ps["Notes and files"]["run"] and '"$COMMIT"' in ps["Notes and files"]["run"].split("git archive")[1].splitlines()[0],
+      "release.yml: the notes are fitted by lib/release_notes.py of the workflow's own revision, checked out apart; the archive is of the pinned commit")
 tok = [(j, s.get("name")) for d in (rel, own) for j, jd in d["jobs"].items() for s in jd["steps"] if "github.token" in str(s.get("env", {})) or "secrets." in str(s.get("env", {}))]
 check(tok == [("publish", "Publish")] and "github.token" not in str(p.get("env")), "release.yml: only the Publish step holds the token")
 bh = [s for d in own["jobs"].values() for s in d["steps"] if "OWNER_BOOTSTRAP" in s.get("env", {})]
@@ -470,15 +478,18 @@ run_step "$W/subject" TAG=0.1.4 COMMIT="$CS"
 
 # release.yml, publish: the files from the pinned commit, the release only while the tag at the repository is the pinned object
 git clone -q "$R" "$T/pub" && git -C "$T/pub" checkout -q --detach "$C1"
+# the workflow's own revision, checked out apart (.release-workflow): this checkout; the tag's tree has no lib/release_notes.py
+ln -s "$ROOT" "$T/pub/.release-workflow"
+GHENV=(GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=acme/qargi)
 step release.yml publish "Notes and files"
-run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="$TO" COMMIT="$C1"
+run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="$TO" COMMIT="$C1" "${GHENV[@]}"
 git -C "$R" archive --format=tar.gz --prefix=qargi-0.1.0/ -o "$T/want.tar.gz" refs/tags/0.1.0
 [ $rc = 0 ] && [ "$(cat "$T/pub/dist/notes.md")" = "### Added
 - the first thing" ] && cmp -s "$T/want.tar.gz" "$T/pub/dist/qargi-0.1.0.tar.gz" && (cd "$T/pub/dist" && sha256sum -c --quiet qargi-0.1.0.tar.gz.sha256) \
   && ok "release.yml: the notes and the archive of the pinned commit are the tag's" || no "notes and files: rc=$rc $(o)"
-run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="$TO" COMMIT="$C2"
+run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="$TO" COMMIT="$C2" "${GHENV[@]}"
 [ $rc = 1 ] && grep -q "the checkout is not the verified commit $C2" "$T/o" && ok "release.yml: a checkout other than the pinned commit stops publish" || no "other checkout: rc=$rc $(o)"
-run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="" COMMIT="$C1"
+run_step "$T/pub" TAG=0.1.0 TAG_OBJECT="" COMMIT="$C1" "${GHENV[@]}"
 [ $rc = 1 ] && grep -q "pinned no tag object" "$T/o" && ok "release.yml: publish without the pinned ids stops" || no "no pins: rc=$rc $(o)"
 # a gh stub: `api` prints $T/gh.tag (then $T/gh.moved, once a release was made, when it exists); `release view` finds $T/gh.release
 mkdir -p "$T/ghbin"
@@ -486,10 +497,10 @@ cat > "$T/ghbin/gh" <<G
 #!/usr/bin/env bash
 echo "\$*" >> "$T/gh.log"
 case "\$1 \$2" in
-  "api repos/acme/qargi/git/ref/tags/0.1.0") [ -f "$T/gh.fail" ] && exit 1
+  "api repos/acme/qargi/git/ref/tags/\$TAG") [ -f "$T/gh.fail" ] && exit 1
       if [ -f "$T/gh.made" ] && [ -f "$T/gh.moved" ]; then cat "$T/gh.moved"; else cat "$T/gh.tag"; fi ;;
   "release view") [ -f "$T/gh.release" ] ;;
-  "release create") touch "$T/gh.made" ;;
+  "release create") touch "$T/gh.made"; while [ \$# -gt 0 ]; do [ "\$1" != --notes-file ] || cp "\$2" "$T/gh.notes"; shift; done ;;
   *) exit 1 ;;
 esac
 G
@@ -510,6 +521,41 @@ rm -f "$T/gh.moved"; touch "$T/gh.release"; pubrun
 rm -f "$T/gh.release"; touch "$T/gh.fail"; pubrun
 [ $rc = 1 ] && grep -q "cannot read tag 0.1.0" "$T/o" && ! grep -q "release create" "$T/gh.log" && ok "release.yml: a tag that cannot be read is not published" || no "unreadable: rc=$rc $(o)"
 rm -f "$T/gh.fail"
+# a section over the 125000 characters of a release page, of a tag whose tree has no lib/release_notes.py (as 0.3.24 has none): the notes
+# and the release are made, the notes shortened by the workflow's own revision, with the link to the section at the tag on this repository
+RL=$T/long; git init -q -b master "$RL"; mkdir -p "$RL/lib"; cp "$ROOT/lib/changelog_section.sh" "$RL/lib/"
+python3 - "$RL/CHANGELOG.md" <<'PYL'
+import sys
+s = ["# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-02-01\n\n### Changed\n- **Action for every project:** do the step.\n"]
+s += ["- changed entry %d %s\n" % (i, "\u00e9" * 500) for i in range(300)]
+s.append("\n## [0.1.0] - 2026-01-01\n- older\n")
+open(sys.argv[1], "w", encoding="utf-8").write("".join(s))
+PYL
+git -C "$RL" add -A && git -C "$RL" commit -q -m long && git -C "$RL" tag -a -m "qargi 0.2.0" 0.2.0 && TL=$(git -C "$RL" rev-parse refs/tags/0.2.0) && CL=$(git -C "$RL" rev-parse HEAD)
+git clone -q "$RL" "$T/publ" && git -C "$T/publ" checkout -q --detach "$CL" && ln -s "$ROOT" "$T/publ/.release-workflow"
+bash "$ROOT/lib/changelog_section.sh" 0.2.0 "$RL/CHANGELOG.md" > "$T/long.sec"
+python3 -I "$ROOT/lib/release_notes.py" fit "$T/long.sec" "$T/long.want" --version 0.2.0 --repo-url https://github.com/acme/qargi >/dev/null
+step release.yml publish "Notes and files"
+run_step "$T/publ" TAG=0.2.0 TAG_OBJECT="$TL" COMMIT="$CL" "${GHENV[@]}"
+! git -C "$T/publ" cat-file -e HEAD:lib/release_notes.py 2>/dev/null && [ $rc = 0 ] && cmp -s "$T/publ/dist/notes.md" "$T/long.want" \
+  && [ "$(python3 -I "$ROOT/lib/release_notes.py" size "$T/long.sec" | cut -d' ' -f1)" -gt 125000 ] \
+  && [ "$(python3 -I "$ROOT/lib/release_notes.py" size "$T/publ/dist/notes.md" | cut -d' ' -f1)" -le 125000 ] \
+  && grep -qF "[CHANGELOG.md at 0.2.0](https://github.com/acme/qargi/blob/0.2.0/CHANGELOG.md)" "$T/publ/dist/notes.md" \
+  && grep -q "^### Action needed$" "$T/publ/dist/notes.md" && tar -tzf "$T/publ/dist/qargi-0.2.0.tar.gz" | grep -q "^qargi-0.2.0/CHANGELOG.md$" \
+  && ! tar -tzf "$T/publ/dist/qargi-0.2.0.tar.gz" | grep -q "release-workflow\|section.md" \
+  && ok "release.yml: a section over the limit of a tag without lib/release_notes.py is shortened by the workflow's own revision, the archive is the tag's" \
+  || no "long notes: rc=$rc $(o)"
+mv "$T/publ/.release-workflow" "$T/publ/.rw"
+run_step "$T/publ" TAG=0.2.0 TAG_OBJECT="$TL" COMMIT="$CL" "${GHENV[@]}"
+[ $rc != 0 ] && ok "release.yml: without the workflow's own revision the notes step fails rather than send the section whole" || no "no workflow revision: rc=$rc $(o)"
+mv "$T/publ/.rw" "$T/publ/.release-workflow"
+run_step "$T/publ" TAG=0.2.0 TAG_OBJECT="$TL" COMMIT="$CL" "${GHENV[@]}"
+step release.yml publish "Publish"
+echo "tag $TL" > "$T/gh.tag"; rm -f "$T/gh.log" "$T/gh.made" "$T/gh.notes"
+run_step "$T/publ" PATH="$T/ghbin:$PATH" TAG=0.2.0 TAG_OBJECT="$TL" GITHUB_REPOSITORY=acme/qargi GH_TOKEN=x
+[ $rc = 0 ] && grep -q "^release create 0.2.0 --verify-tag --title qargi 0.2.0 --notes-file dist/notes.md dist/qargi-0.2.0.tar.gz dist/qargi-0.2.0.tar.gz.sha256$" "$T/gh.log" \
+  && [ "$(grep -c '^api ' "$T/gh.log")" = 2 ] && cmp -s "$T/gh.notes" "$T/long.want" \
+  && ok "release.yml: the release of that tag is made with the shortened notes, the tag checked before and after" || no "long publish: rc=$rc $(o) $(cat "$T/gh.log")"
 
 # owner-trust.yml: the step runs the trusted revision's script, and fails when that revision has none and there is something to verify
 W2=$T/ws2; mkdir -p "$W2"; ln -s "$ROOT" "$W2/trusted"; git clone -q "$B" "$W2/subject"
