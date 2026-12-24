@@ -621,6 +621,16 @@
       "message": "{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved",
       "next": {"lead": "with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan", "host": "with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan"}
     },
+    "finish-trailer-rejected": {
+      "rule": "With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish",
+      "why": "the project refuses such lines in the work members return, and the lead's own commits and merges reach develop and master through the same finish; once a commit is on a long-lived branch its message cannot be changed without rewriting pushed history, so the branch is stopped while only a short-lived branch holds it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "count": "count", "commits": "sha-list"},
+      "message": "{verb}: {count} commit(s) of {branch} carry an attribution line the project refuses (review.trailer_policy reject): {commits}; nothing was run, merged, moved or pushed",
+      "next": {"lead": "reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands", "host": "reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands"}
+    },
     "push-secret-scan": {
       "rule": "a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes",
       "why": "a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push",

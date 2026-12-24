@@ -842,6 +842,8 @@ run_clean() { # DIR COMMAND...: runs a command in DIR without the project's clou
   local dir=$1; shift
   (cd "$dir" && env -u ANTHROPIC_PROFILE -u QARGI_CLOUD_WORKSPACE -u QARGI_CLOUD_PROJECT "$@") 7>&-
 }
+# The one matcher of attribution lines: qargi review check (scrub_in, lib/review.sh) reads a member's series with it and the finishing verbs (trailer_scan, lib/gitflow.sh)
+# the commits no long-lived branch holds, under review.trailer_policy reject; both set SCRUB_EXTRA, the keys of review.reject_trailers, before the call.
 # scrub_trailer_hit FILE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message in FILE that the trailer policy rejects (the built-in two: a
 # co-author and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them),
 # the line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.

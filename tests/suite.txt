@@ -482,3 +482,8 @@ fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py li
 full | par | 500 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
 # release push, release fix --push and the push of a feature branch under branches.push_features refuse unless the secret scan of what the push sends passes (push-secret-scan): a planted key, the range from origin's tip or the base branch, the whole history with its root commit, a PATH without gitleaks; measured 17s alone.
 full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
+# The attribution lines a finish refuses under review.trailer_policy reject (lib/gitflow.sh trailer_load, trailer_scan, trailer_gate, trailer_merge_gate,
+# trailer_plan_line; finish-trailer-rejected): the one read of a range against review check's read of each commit, one git process on a clean range and
+# none with the rule off, what cannot be read failing closed, the long-lived branches and a fork's upstream line left out, a merge taken with --resolved:
+# 14s on the test host at load 3 (not the reference machine); budget ceil(14 * 1.10) = 16s.
+full | par | 300 | 16 | bash tests/test_finish_trailers.sh | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json

@@ -83,6 +83,7 @@ compares them with that page.
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
 | [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
+| [`finish-trailer-rejected`](#finish-trailer-rejected) | feature | 1 | live | With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish |
 | [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established |
 | [`verify-not-finishable`](#verify-not-finishable) | feature | 1 | live | feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint) |
@@ -657,6 +658,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
 - Message: `{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved`
 - Next, for a lead: with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan
+
+### finish-trailer-rejected
+
+- Rule: With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish.
+- Why: the project refuses such lines in the work members return, and the lead's own commits and merges reach develop and master through the same finish; once a commit is on a long-lived branch its message cannot be changed without rewriting pushed history, so the branch is stopped while only a short-lived branch holds it.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `commits` (sha-list).
+- Message: `{verb}: {count} commit(s) of {branch} carry an attribution line the project refuses (review.trailer_policy reject): {commits}; nothing was run, merged, moved or pushed`
+- Next, for a lead: reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands
 
 ### push-secret-scan
 
