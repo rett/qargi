@@ -298,6 +298,34 @@ finishable_end() {
   REFUSE_MORE="$lines"$'\n'"nothing was run, queued or recorded, and no waiver was spent; --checkpoint runs it anyway as a deliberate checkpoint"
   refuse verify-not-finishable verb="feature verify" branch="$BR" checks="$checks"
 }
+# review_note HEAD -> one line: the newest review entry of the history whose base is this feature (qargi review check of a report-only run based on feature/NAME
+# writes one), with its verdict, the commit it was based on, the slug of the run and how many commits the head is past it; or that there is none. A note, never a
+# refusal: a review entry is evidence and no sign-off (any report-only run based on the feature leaves one), and the history never fails a verb.
+review_note() {
+  local e v sha slug far
+  e=$(python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind review --limit 1000 --json </dev/null 2>/dev/null \
+      | jq -c --arg b "$BR" 'first(.entries[] | select(.base == $b)) // empty' 2>/dev/null) || e=''
+  if [ -z "$e" ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
+  v=$(jq -r '.verdict' <<<"$e"); sha=$(jq -r '.base_sha // ""' <<<"$e"); slug=$(jq -r '.slug // "unknown"' <<<"$e" | tr -d '[:cntrl:]' | cut -c1-80)
+  if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)"
+  elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head"
+  elif g merge-base --is-ancestor "$sha" "$1" 2>/dev/null; then far=$(g rev-list --count "$sha..$1"); echo "review: $v at ${sha:0:12} by $slug, $far commit(s) behind"
+  else echo "review: $v at ${sha:0:12} by $slug, a commit that is not in the history of $BR at ${1:0:12}"
+  fi
+}
+# develop_inside_lines -> for each open feature whose whole-suite record is a pass at its head (verified, the current command and verify.environment), whether develop is
+# still inside that head: a note, the moment develop moved on (a finish, a fetch) the pass can no longer be finished on. Nothing when no feature holds such a pass.
+develop_inside_lines() {
+  local b hd v d first=1
+  d=$(sha_of develop); [ -n "$d" ] || return 0
+  for b in $(g for-each-ref --format='%(refname:short)' 'refs/heads/feature/*'); do
+    hd=$(sha_of "$b"); v=$(verified "$b")
+    [ "$v" = "$hd pass" ] || continue
+    [ -z "$first" ] || { echo "develop (${d:0:12}) against the features that hold a pass at their head:"; first=''; }
+    if GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$d" "$hd"; then echo "  $b: develop is inside its verified head"
+    else echo "  $b: develop has moved on by $(g rev-list --count "$hd..$d") commit(s) since its verified head: qargi feature sync ${b#feature/} and a new run are due"; fi
+  done
+}
 # sync_numbers REF: with the answer release.changelog.numbered, a warning when the changelog at REF has duplicate item numbers (the sync is done either way;
 # feature finish refuses until they are renumbered)
 sync_numbers() {
@@ -837,6 +865,7 @@ case $verb in
     elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head$(remote_note "$BR")"; gates_line "$BR"; skips_line "$BR"
     else echo "full suite: ${v##* } at an older head ($(g rev-parse --short "$ran" 2>/dev/null || echo "$ran"))"; stale_why "$BR" "$ran"; echo "  next: qargi feature verify $NAME_ARG"; fi
     suite_history_line "$h"
+    review_note "$h"; develop_inside_lines   # notes, never a refusal
     suite_env_status "$BR" "qargi feature verify $NAME_ARG"
     remote_report "$BR"; remote_report develop
     wt_outside_report
@@ -846,6 +875,7 @@ case $verb in
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
     if [ -n "$GATES" ]; then gates_need feature; else [ -n "$TESTCMD" ] || die "no test_command in the answers for $PROJ: qargi project set $PROJ test_command '...'"; fi
     finishable_gate "$h"   # the checks of feature finish that need no suite, before anything is made, sent or queued (verify-not-finishable; a note with --checkpoint)
+    review_note "$h"
     if [ -n "$ON_DEST" ]; then verify_on; exit; fi   # the run is on another host (lib/suite_on.sh)
     suite_env_prepare "qargi feature verify $NAME_ARG" "$BR" "$h"   # the launcher's attempt and the waiver, before anything is made (verify.environment)
     busy_begin verify "$NAME_ARG"   # from here to the end of the verb, the wait for the slot included: a second verify of this name sees it (busy_same_refuse)
@@ -962,6 +992,7 @@ case $verb in
     suite_env_waived_line "$BR"
     remote_lines "$BR"
     skips_line "$BR"; suite_history_line "$h"   # shown, never a refusal: the newest whole pass of the head is what counts
+    review_note "$h"   # a note too: the newest review entry based on the feature, and how far the head is past it
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks

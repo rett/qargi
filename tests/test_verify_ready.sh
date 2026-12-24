@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The ready lines of the feature checkpoint (lib/feature.sh finishable_gate): before `feature verify` makes anything, queues or sends anything it makes the checks
-# of `feature finish` that need no run, and refuses as verify-not-finishable a head that finish would refuse today, unless --checkpoint; a refusal leaves no record,
-# history line, queue file, lock or spent waiver. Scratch homes only.
+# The ready lines of the feature checkpoint (lib/feature.sh finishable_gate, review_note, develop_inside_lines): before `feature verify` makes anything, queues or sends
+# anything it makes the checks of `feature finish` that need no run, and refuses as verify-not-finishable a head that finish would refuse today, unless --checkpoint;
+# a refusal leaves no record, history line, queue file, lock or spent waiver. The newest review entry based on the feature is a note in verify, status and the plan
+# of finish, and status says for each feature that holds a pass whether develop is still inside it. Scratch homes only.
 # Run: tests/test_verify_ready.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -143,6 +144,36 @@ run env PATH="$T/sshbin:$PATH" $DA feature verify re --on build-b
 run env PATH="$T/sshbin:$PATH" $DA feature verify re --on build-b --checkpoint
 { saw '^qargi: note \[verify-not-finishable\]' && ! contract | grep -q 'verify-not-finishable'; } && ok "with --on --checkpoint the note is printed and the run on the other host goes on to its own checks" || no "--on checkpoint: rc=$rc $(out)"
 $F sync re >/dev/null 2>&1
+
+# --- 5. notes: the newest review entry based on the feature, in verify, status and the plan of finish; develop inside each verified feature, in status
+feat rf g1
+run $F verify rf
+saw '^review: no review entry based on feature/rf in the history$' && ok "verify says when no review entry is based on the feature" || no "no review: $(out)"
+facts=$T/facts.json; printf '{"verdict":"accept","report_sha256":"%s"}\n' "$(printf x | sha256sum | cut -d' ' -f1)" > "$facts"
+hrf=$(git -C "$R" rev-parse feature/rf)
+python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.aaaaaa --slug other-feature --facts "$facts" --base feature/ra --base-sha "$(git -C "$R" rev-parse feature/ra)" >/dev/null
+python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.bbbbbb --slug sign-off-rf --facts "$facts" --base feature/rf --base-sha "$hrf" >/dev/null
+run $F status rf
+saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
+task g2; $F merge rf agent/g2 >/dev/null 2>&1; task g3; $F merge rf agent/g3 >/dev/null 2>&1
+run $F verify rf
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
+run $F finish rf; t=$(tokof "$(cat "$T/o")")
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
+printf '{"verdict":"revise","report_sha256":"%s"}\n' "$(printf y | sha256sum | cut -d' ' -f1)" > "$facts"
+python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.cccccc --slug late-look --facts "$facts" --base feature/rf --base-sha "$(git -C "$R" rev-parse feature/rf)" >/dev/null
+run $F status rf
+saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
+run $F finish rf; t2=$(tokof "$(cat "$T/o")")
+saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
+# develop inside each feature that holds a pass at its head
+run $F status rf
+{ saw '^develop \([0-9a-f]{12}\) against the features that hold a pass at their head:$' && saw '^  feature/rf: develop is inside its verified head$' && ! saw '^  feature/re:'; } \
+  && ok "status says develop is inside each feature that holds a pass at its head, and leaves out a feature without one" || no "inside: $(out)"
+devcommit d4
+run $F status rf
+saw '^  feature/rf: develop has moved on by 1 commit\(s\) since its verified head: qargi feature sync rf and a new run are due$' && saw '^  feature/ra: develop has moved on by ' \
+  && ok "once develop moves, each verified feature is told that a sync and a new run are due" || no "moved on: $(out)"
 
 [ "$fail" = 0 ] && echo "all verify-ready tests passed"
 exit "$fail"

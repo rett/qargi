@@ -121,8 +121,12 @@ refusal changes nothing.
    (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
    taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
    its pass is an ordinary pass, and `feature finish` makes all of its checks again.
+   `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
+   (`review: accept at COMMIT by SLUG, N commit(s) behind`, or that there is none). It is a note: a review entry is evidence, not
+   a sign-off.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
-   current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
+   current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
+   whether develop is still inside that head (when it is not, a sync and a new run are due). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run
    the suite again on the same head: qargi does not refuse it and asks for no new commit. A changed head needs its affected checks
    and a review of the new head. `feature finish` needs a passing run at the current head, and so does a release that needs a run of
