@@ -21,12 +21,18 @@ The verdict is advice only: it neither passes a failed check nor fails a passing
 ## Before the run
 
 - `feature/NAME` is still the head signed off, and develop has not moved past it: `feature finish` refuses a feature behind develop. Otherwise sync, check and sign off again.
-- Give the run a quiet host: the queue keeps only whole-suite runs apart, so start or keep no member there that builds or tests in bulk.
-- Two features that are both reviewed and waiting may share one run: merge each into a join feature, sync, verify, finish. Never hold a ready feature back, and never finish a member on the join's run.
+- Give the run a quiet host: the queue keeps only whole-suite runs apart, so start or keep no member there that builds or tests in bulk. `qargi suite quiet` shows whether this host waits for a quiet host before a run starts (docs/reference/suite-queue.md, "Quiet start").
+- Two features that are both reviewed and waiting may share one run: `qargi feature start JOIN`, `qargi feature merge JOIN feature/A` and `feature/B`, sync, verify, finish (docs/flow/git-flow.md, "A join of two features"). A feature that holds work of its own takes one member only. Never hold a ready feature back, and never finish a member on the join's run.
 - The run may be made on another host: `qargi feature verify NAME --on DEST` (docs/reference/suite-serve.md). Its pass serves `feature finish` only; `qargi release verify VERSION` runs here before a release.
+- `qargi feature status NAME` does not show a run on another host that is in flight or was left behind: before a whole run, ask the other host (`ssh DEST qargi suite status`) whether a run of this head is in flight there.
 
 ## After the run
 
 - **Pass**: `qargi feature finish NAME` at once. A merge into develop in between costs you a sync, a sign-off and a run.
 - **Fail**: the verify names the failing tests and the log. Look at the failure first; you may run the same head again. A fix (a task, taken in like any other) is a changed head: it needs its affected checks and a review of the new head, then verify again. The finish needs a passing run at the current head.
-- **Refused before the suite started** (`suite-queue-busy`, a `verify.environment` part): nothing ran; clear the cause, verify the same head.
+- **Refused before the suite started**: nothing ran; clear the cause, verify the same head.
+  - `suite-queue-busy`, a `verify.environment` part: clear what the refusal names.
+  - `verify-not-finishable`: fix what the gate names, or verify with `--checkpoint` for a deliberate early run.
+  - `suite-host-busy`: wait, or change the bound with `qargi suite quiet`.
+  - `remote-verify-unreachable`, `remote-verify-refused`, `remote-verify-host-unknown`, `remote-verify-differs`, `remote-verify-no-reference`: follow the setup of docs/reference/suite-serve.md.
+- `qargi history stats` counts the whole runs of the project, their hours, the reruns and the passes that were never used.
