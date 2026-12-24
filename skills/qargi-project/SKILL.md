@@ -49,4 +49,4 @@ Lead context window (`lead.context_window`, default `null`: from the session's m
 
 Verify environment (`verify.environment`, default off): set it only when asked, since loosening it takes the user's words (docs/reference/verify-environment.md).
 
-Push grant for the lead (`lead.push`, default none): `local` (this session may push `agent/*` and open pull requests), `cloud: branches` (a cloud or console lead may, with a token file and a vault, set up by `qargi credential setup lead-push PROJECT`), `branch_pattern` (`agent/...`), `merge` and `release` (`ask` or `never`; never automatic). Only the lead ever pushes.
+Lead push grant (`lead.push`, default none): `local` (this session pushes `agent/*` and opens pull requests), `cloud: branches` (a cloud or console lead: `qargi lead grant PROJECT`), `branch_pattern`, `merge`, `release` (`ask` or `never`). Never in the answers file: once stored, show the owner the plan of `qargi project set NAME lead.push.local true`, applied with their own words.

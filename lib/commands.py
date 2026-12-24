@@ -146,7 +146,7 @@ VERIFY_ENV_ANSWER = ("verify.environment (an object, or null for off) is the env
                      "the same command with --plan TOKEN --approved WORDS (the owner's words) applies it and writes the audit line project:verify-environment-loosened. "
                      "A member's guard refuses it, and a member run refuses it with exit 2: the token is printed to whoever asks, so the owner's words are the only approval.")
 VERIFY_ENV_UNSET = ("Removing verify.environment (or verify) turns the environment off, which loosens it: it refuses with verify-env-change-unapproved and a plan token unless --plan TOKEN --approved WORDS is given "
-                    "(the owner's words), and then writes the audit line project:verify-environment-loosened; the two options apply to verify and the keys below it, and to the owner answers below.")
+                    "(the owner's words), and then writes the audit line project:verify-environment-loosened; the two options apply to verify and the keys below it, and to the owner and push answers below.")
 OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what the owner's keys sign: owner.principal (the literal principal of the owner's lines in the owner signers file, "
                       "whose place is fixed: /etc/qargi/owner_signers, else owner_signers in the qargi home; owner.signers is not an answer), owner.application and owner.grant_application "
                       "(ssh: and printable characters, at most 64 bytes: the application of the owner's release credential, touch and PIN, and of the grant credential, touch only; "
@@ -157,6 +157,21 @@ OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what 
                       "holds it (owner, grants, release), also a first value and turning release.tag_sign off, is refused with a plan token (owner-answer-unapproved, exit 1, nothing "
                       "changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2); one that changes nothing of what they mean (an absent "
                       "answer counts as its default, so release.tag_sign false where it is absent) is plain.")
+PUSH_ANSWERS_NOTE = ("The push answers say what is pushed to origin without the owner being asked each time: lead.push.local, lead.push.cloud, lead.push.branch_pattern, "
+                     "lead.push.merge, lead.push.release, branches.push_features and branches.push_develop. One gets wider only with the owner's words: a set or unset that "
+                     "widens one, at the leaf or as a whole lead, lead.push or branches object (judged key by key; an absent answer counts as its default), prints a plan of "
+                     "all seven (PATH: OLD -> NEW (widened), (narrowed) or VALUE (unchanged)) and its token as the last line of standard output, and is refused "
+                     "(push-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the seven rows "
+                     "shown, so another value or a stored answer changed meanwhile needs a new plan. An applied widening prints 'push answers of NAME: widened with the "
+                     "owner's words (...)' and writes a second audit line, project:push-grant, with the words and the push answers it stored (qargi lead status reads it, "
+                     "as a record, never as an approval). A change that widens nothing (lead.push.local false, lead.push.cloud none, merge or release never, "
+                     "branches.push_features towards never, branches.push_develop false, a branch_pattern narrower than agent/*, credential_file or vault_id alone) is "
+                     "plain and says what narrowed; unset of branches.push_develop while false is stored widens it. A member run is refused any change of them, in "
+                     "either direction (member-lead-verb, exit 2). A new project gets its first grant this way, after it is stored.")
+PUSH_FILE_NOTE = ("The push answers (see project set) must be in the file as they are stored or narrower (none stored: their defaults): a file that widens one is "
+                  "refused (push-answer-unapproved, exit 1, nothing stored), a narrower one is stored with the line note: the answers narrow the push answers of NAME (...), "
+                  "and in a member run a file that changes one either way is refused (member-lead-verb, exit 2). A first grant is never in the file: widen it after "
+                  "with qargi project set NAME PATH VALUE, which takes a plan token and the owner's words.")
 ENV_NOTE = ("With the project answer verify.environment set, the suite, or each declared gate, starts through the launcher lib/suite_env.py, from a known state like a hosted runner's: "
             "default signal dispositions and an empty mask, only the descriptors the declaration allows, a session of its own with no terminal (the output goes to the log), "
             "a transient cgroup below qargi-verify.slice with the cpu controller on, and an environment built from an allowlist; each is read back. The verb makes the launcher's attempt before it makes the worktree. "
@@ -219,7 +234,7 @@ COMMANDS = {
                                "a file that changes either is refused (render-answer-unapproved, exit 1, nothing stored); change them with qargi project set NAME render.owner|render.broker VALUE, which takes a plan token and the owner's words. "
                                "The owner answers (owner.*, release.tag_sign, grants.*; see project set) must mean in the file what they mean as stored (an absent answer counts as its default; none stored: "
                                "every one at its default): a file that changes one is refused (owner-answer-unapproved, exit 1, nothing stored); change them with qargi project set|unset, which takes a plan token and the owner's words. "
-                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
+                               + PUSH_FILE_NOTE + " The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
                         [opt("--methodology", "the methodology (default gitflow; plain for a project whose output is documents)", "NAME", "methodology"), opt("--dir", "where to create it (default ./NAME; must be absent or empty)", "DIR", "dir"),
@@ -232,7 +247,8 @@ COMMANDS = {
                         desc=("Prints the plan (directory, branches, files, deployment options with instructions) and a token; with --plan and --approved it creates the "
                               "directory, runs git init, writes the generic files in a first commit and creates the long-lived branches. With --url (the answers are stored) a --provider or --provider-local runtime that does not confine reads (a command runtime whose definition has no dispatch.reads that confines them) adds the warning line members on NAME can read ... reads are not confined to the plan; it asks for no phrase. Nothing is pushed and no remote "
                               "is created: say where it goes with git. The files mention no tool of yours. They include an AGENTS.md with a Development environment section and a Makefile "
-                              "with stub bootstrap and doctor targets (the doctor fails until you fill it in); see qargi help environment. With --methodology plain the repository has the one branch main and holds README.md, CONTRIBUTING.md, AGENTS.md, artifacts/ and BACKLOG.md: no develop, no VERSION, no changelog, no CI and no Makefile (the answers stored with --url name BACKLOG.md as the backlog file). --json prints the plan and its token as one object; the token approves the same plan."),
+                              "with stub bootstrap and doctor targets (the doctor fails until you fill it in); see qargi help environment. With --methodology plain the repository has the one branch main and holds README.md, CONTRIBUTING.md, AGENTS.md, artifacts/ and BACKLOG.md: no develop, no VERSION, no changelog, no CI and no Makefile (the answers stored with --url name BACKLOG.md as the backlog file). --json prints the plan and its token as one object; the token approves the same plan. "
+                              "The answers stored with --url hold no push answer wider than the defaults (see project init): the first grant is a qargi project set with the owner's words, after they are stored."),
                         examples=["qargi project new acme --param test_command='make test'", "qargi project new acme --dir ~/src/acme --url https://github.com/me/acme", "qargi project new notes --methodology plain --url https://github.com/me/notes"]),
             "attach": verb("Attach to an existing repository: read it, show the answers and the gaps, store on approval", [("[DIR]", "dir")],
                            [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
@@ -255,7 +271,8 @@ COMMANDS = {
                                  "{gap, reason, date}, the gap written as it is printed here: file: CONTRIBUTING.md) are printed apart from the open gaps, and one whose gap is gone says "
                                  "'accepted, no longer applies'. It never guesses a provider: models.provider (and the roles' models) are stored only with "
                                  "--provider NAME, and without it the output says so; with --force --provider fills in a provider that is not set and never replaces one. "
-                                 "A runtime that does not confine reads, named with --provider or --provider-local, adds the line warning: members on NAME can read the real ~/.codex ... reads are not confined; it asks for no phrase.")),
+                                 "A runtime that does not confine reads, named with --provider or --provider-local, adds the line warning: members on NAME can read the real ~/.codex ... reads are not confined; it asks for no phrase. "
+                                 "The push answers it would store are checked as for project init: as stored or narrower, and with --force the stored grant is kept, which passes.")),
             "adopt": verb("Adopt an attached repository: create the missing long-lived branches and the missing methodology files on a branch to review", [("NAME", "project")],
                           [opt("--methodology", "the methodology (default: the project's, else gitflow)", "NAME", "methodology"),
                            opt("--show", "also print everything the plan token covers: the refs it starts from, the branches, and the full content of each file to write (changes nothing; not with --plan)"), PLAN, APPROVED],
@@ -306,7 +323,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " " + PUSH_ANSWERS_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them), to the push answers (lead, lead.push or a key below it, branches, branches.push_features and branches.push_develop) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -2647,7 +2664,13 @@ COMMANDS = {
                           [opt("--from-file", "read the token from a file instead of stdin", "FILE", "file"),
                            opt("--allow-more-repos", "accept a token that can also write to other repositories"), ASKED, PLAN, APPROVED],
                           desc=("Checks the token itself against GitHub (fine-grained, this repository only, no Administration), stores it mode 600, "
-                                "creates a vault with a bearer credential, attaches it to the lead's deployment and records the grant.")),
+                                "creates a vault with a bearer credential, attaches it to the lead's deployment and records the grant. The grant (lead.push.cloud branches, "
+                                "with the defaults it fills in) widens the push answers (qargi help project set): after its own line the plan shows all seven as the grant "
+                                "leaves them, and its token covers them; the apply plans them again before the token is checked, so a push answer changed since the plan is "
+                                "plan-stale with no token file written and no vault asked, and the grant is recorded through the gate of qargi project set with the words "
+                                "of --approved, the owner's own (audit line project:push-grant). A rotation widens nothing and passes plain. If the answers change while "
+                                "the token is being stored, the grant is not recorded, and the message names the token file and the vault that were kept. A member run "
+                                "is refused (member-lead-verb, exit 2) before the token is read or a host is asked.")),
         },
     },
     "discover": {
@@ -2957,8 +2980,8 @@ COMMANDS = {
                                 "written, merged, already there, kept or withheld: every signer line, the marshal switch and the accepted marks are withheld unless this seat holds the same file "
                                 "(each with the owner verb that makes it here), each link to add is named, the approval of a pack record, the seal of a provider pack and an acceptance are "
                                 "withheld unless this seat holds the same (the rules of qargi import), a file the bundle would add to a pack this seat holds approved or sealed is left out, "
-                                "the origins are marked restored, the owner answers and the gated answers keep this seat's "
-                                "values, each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
+                                "the origins are marked restored, the owner answers, the gated answers and the push answers branches.push_features and "
+                                "branches.push_develop keep this seat's values (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
                                 "the seat marker is never taken, a project id that differs from this seat's or that another project holds is refused (project-id-change, project-id-taken). "
                                 "A marshal record is named with its lead and status; one whose lead is this seat's comes in without lead or lease, and one that is no record, a history line "
                                 "that is no entry, a note no memory tier of this seat holds and a file outside the layout of the ledger are left out and named. "
@@ -2983,7 +3006,10 @@ COMMANDS = {
                                     "qargi lead state import /tmp/acme-lead --plan 0123456789ab --approved \"import it\""]),
             "grant": verb("Guided: create or rotate the grant in three confirmed steps", [("PROJECT", "project:teams")],
                           [opt("--from-file", "read the token from a file instead of asking", "FILE", "file")],
-                          desc="Explains how to create the fine-grained token, checks it, then: token and vault; the GitHub tool; the Push rules. Skips what is in place.",
+                          desc=("Explains how to create the fine-grained token, checks it, then: token and vault; the GitHub tool; the Push rules. Skips what is in place. "
+                                "Each step shows its plan and asks Apply this? [y/N]. The first records the grant, a widening of the push answers: after its yes it asks "
+                                "Your words for this grant (they are recorded as the approval): and records the line you type as the approval (an empty line skips the step "
+                                "and changes nothing); the other steps record the yes at the terminal. A member run is refused (member-lead-verb, exit 2) before anything is asked."),
                           examples=["qargi lead grant acme"]),
             "status": verb("Show what is in place and what is missing", [("PROJECT", "project:teams")],
                            desc=("It lists who may push: the members; this session (lead.push.local); flow, what feature start, merge and sync and feature finish push "
@@ -2993,7 +3019,8 @@ COMMANDS = {
                                  "writes the log, or imports an archive, can add one. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push "
                                  "rules, deployment and members. Only those cloud lines ask the cloud: a project with no cloud grant needs no login.")),
             "revoke": verb("Take the grant away", [("PROJECT", "project:teams")],
-                           desc="Removes the tool and the Push rules, detaches and archives the credential, deletes the token file. Revoke the token on GitHub yourself."),
+                           desc=("Removes the tool and the Push rules, detaches and archives the credential, deletes the token file. Revoke the token on GitHub yourself. "
+                                 "It narrows the push answers, so its project set takes no plan token; a member run is refused (member-lead-verb, exit 2).")),
         },
     },
     "hook": {
@@ -3744,7 +3771,10 @@ TOPICS = {
         "Push policy reserves pushing to the lead. Without a scoped grant, ask before each push. Plan-gated flow commands retain their own approval requirements.",
         "The stored lead.push.local grant permits scoped agent/* branch pushes and pull requests without asking each time. Enforcement depends on the selected runtime and its tool permissions; inspect that adapter before relying on it.",
         "The cloud lead grant, lead.push.cloud = branches, supplies a GitHub tool with a fixed allowlist. It asks before merging when lead.push.merge is ask, and omits that tool when it is never. Set it up with qargi lead grant. Long-lived branch finishing and release/publication commands retain their command-specific approval gates.",
-        "The scoped cloud GitHub tool excludes release creation. Release publication remains a lead operation under the release gates."]),
+        "The scoped cloud GitHub tool excludes release creation. Release publication remains a lead operation under the release gates.",
+        "A push answer (lead.push.local, cloud, branch_pattern, merge and release; branches.push_features and push_develop) gets wider only with a plan token and the owner's words "
+        "(qargi help project set): a narrowing is plain, a member changes none of them, an answers file of project init, new or attach never widens them, and qargi import and "
+        "lead state import keep this seat's. A new project gets its grant after it is stored. qargi lead status shows them, and what the audit log holds of the grant stored: a record to read, never an approval."]),
     "environment": ("Declaring a development environment", [
         "There is no file format of this tool for it. A project says how to set up a checkout in what it already has: a section of AGENTS.md (or README.md) headed "
         "Development environment, Environment or Setup; version pins in go.mod, .tool-versions, mise.toml, .python-version, .nvmrc or package.json; "
