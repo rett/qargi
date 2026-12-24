@@ -83,7 +83,7 @@ At most the newest ten are listed (`the newest 10 of 14`). A run of another host
 qargi history stats [--project P] [--since DATE] [--json]
 ```
 
-`stats` says what the whole-suite runs cost and how many of them were of use, in figures worked out from the suite entries of the history and from nothing else. It is as read-only as the list: it reads the same file, with the same skipped lines (counted in `skipped` and warned about on standard error), the same project (`--project`, else the one in effect) and the same member guard, and it writes nothing at all: no record, cache, ref, lock file or directory. The figures are evidence like the entries: no verb decides from them, and they say nothing about what was merged.
+`stats` says what the whole-suite runs cost and how many of them were of use, in figures worked out from the suite entries of the history; it also counts the check and hand entries of `qargi suite run`, apart from those figures, as evidence and never as verdicts (below). It is as read-only as the list: it reads the same file, with the same skipped lines (counted in `skipped` and warned about on standard error), the same project (`--project`, else the one in effect) and the same member guard, and it writes nothing at all: no record, cache, ref, lock file or directory. The figures are evidence like the entries: no verb decides from them, and they say nothing about what was merged.
 
 What is counted:
 
