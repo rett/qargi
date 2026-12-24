@@ -124,6 +124,13 @@ cmp_env "verify.environment on"
 grep -qx 'VERIFY_X=1' "$T/env.check" && ! grep -q '^LEAK=' "$T/env.check" && saw '^verify.environment: on \(id [0-9a-f]{12}\): the command starts through the launcher$' \
   && [ "$(last .environment_id)" = "$(python3 -I "$SE" id '{"cpu_quota":null,"env_pass":["LANG"],"env_set":{"VERIFY_X":"1"}}')" ] \
   && ok "with verify.environment on the check starts through the launcher and its line has the environment id" || no "launcher: $(out); $(tail -1 "$H")"
+# the names a waiver of feature verify sets, exported by the caller: a check ignores them, so nothing is waived and the launcher's route is its own
+hf=$(git -C "$R" rev-parse feature/f)
+run env ENV_WAIVE=signals,fds,tty ENV_CPU_CODE=not-a-code SE_CLAIM_ARGS=signals $DA suite run --at feature/f -- true
+rep=$T/s/suite-logs/app.check-${hf:0:12}.env/suite.json
+[ "$rc" = 0 ] && [ "$(jq -c '[.waived, .codes, ([.parts[]] | map(select(. == "waived-failed")))]' "$rep" 2>/dev/null)" = '[[],[],[]]' ] && [ ! -e "$T/s/verify-env-waivers" ] \
+  && [ "$(last '[.entry_kind, .result] | join(" ")')" = "check pass" ] && ! saw 'waived' \
+  && ok "ENV_WAIVE and ENV_CPU_CODE in the caller's environment waive nothing and change no route of the launcher" || no "exported waiver: rc=$rc: $(out); $(cat "$rep" 2>/dev/null)"
 cp "$FREC" "$T/rec.before"
 # the launcher's attempt refuses a part: a check takes no waiver, nothing runs and no line is written
 mkdir -p "$T/fakebin"; cp "$ROOT/tests/fixtures/fake-systemd-run" "$T/fakebin/systemd-run"; chmod +x "$T/fakebin/systemd-run"

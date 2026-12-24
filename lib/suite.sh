@@ -53,6 +53,9 @@ check_run() {
   project_load
   GATES='' TESTCMD=$(printf '%q ' "$@"); TESTCMD=${TESTCMD% }   # the one command of the run, as run_suite starts it (bash -c); never the declared gates
   suite_env_load refuse
+  # a check takes no waiver: the variables a waiver of feature verify sets (suite_env_prepare, which a check does not call) are cleared here, so that what the caller's
+  # environment holds under these names never waives a part of verify.environment or sends the command to another route of the launcher
+  ENV_WAIVE='' ENV_CPU_CODE='' SE_AGAIN='' SE_BR='' SE_HEAD='' SE_KEY='' SE_GEN=0 SE_CLAIM_ARGS=()
   h=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$rev^{commit}" 2>/dev/null) || h=''
   [ -n "$h" ] || { REFUSE_MORE="suite run --at: '$(refusal_text "$rev")' names no commit in the repository of $PROJ ($REPO); nothing was run"; refuse suite-check-refused cause=rev-unknown; }
   tree=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$h^{tree}")
