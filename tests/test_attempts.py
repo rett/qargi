@@ -2656,7 +2656,9 @@ class Attempts(_ReportCase):
             for change in (dict(seconds=A.MAX_SECONDS + 1), dict(seconds=-1), dict(seconds=1.5), dict(seconds=True),
                            dict(usage={"unknown": "other"}), dict(usage={"unknown": "changed", "events": 1}),
                            dict(usage=dict(ended["usage"], tokens={"f%d" % i: 1 for i in range(9)})),
-                           dict(usage=dict(ended["usage"], tokens={"Tokens": 1})), dict(usage=dict(ended["usage"], tokens={"t": 2 ** 53})),
+                           dict(usage=dict(ended["usage"], tokens={"9tokens": 1})), dict(usage=dict(ended["usage"], tokens={"to kens": 1})),
+                           dict(usage=dict(ended["usage"], tokens={"t" * 41: 1})), dict(usage=dict(ended["usage"], tokens={"t\u00f6k": 1})),
+                           dict(usage=dict(ended["usage"], tokens={"t": 2 ** 53})),
                            dict(usage=dict(ended["usage"], events=A.MAX_EVENTS + 1)), dict(usage=dict(ended["usage"], model="m\x1b[2J")),
                            dict(usage=dict(ended["usage"], cut=None)), dict(usage={k: v for k, v in ended["usage"].items() if k != "cut"}),
                            dict(launched=dict(self.LAUNCHED, usage_rule=False)), dict(outcome="lost")):
@@ -2697,6 +2699,14 @@ class Attempts(_ReportCase):
         self.assertEqual(A.usage_fact({"events": 1, "tokens": {"t": 2 ** 53}}, False), {"unknown": "out-of-range"})
         self.assertEqual(A.usage_fact({"events": 1, "tokens": {"f%d" % i: i for i in range(9)}}, False),
                          {"events": 1, "tokens": {"f%d" % i: i for i in range(8)}, "model": None, "cut": True})
+        # a definition's field names in camelCase or dotted keep their sums; a name out of the form (not ASCII, a space, a leading digit or
+        # punctuation, over 40 characters) is dropped and marks the usage cut
+        named = {"inputTokens": 5, "outputTokens": 7, "cache.read": 1, "cache-write.Tokens_2": 3, "T" * 40: 9}
+        self.assertEqual(A.usage_fact({"events": 3, "tokens": dict(named)}, False), {"events": 3, "tokens": named, "model": None, "cut": False})
+        for name in ("9tokens", ".read", "_in", "to kens", "t\u00f6k", "t" * 41, "in/out", ""):
+            with self.subTest(name=name):
+                self.assertEqual(A.usage_fact({"events": 1, "tokens": {name: 1, "inputTokens": 2}}, False),
+                                 {"events": 1, "tokens": {"inputTokens": 2}, "model": None, "cut": True})
         for value, want in ((12.7, 12), (-3, 0), (10 ** 30, A.MAX_SECONDS), (float("inf"), None), (float("nan"), None), (True, None), ("9", None), (None, None)):
             self.assertEqual(A.seconds_fact(value), want, value)
         for text, want in (("tool-cli 1.2.3", "tool-cli 1.2.3"), ("t" * 81, None), ("tool\x1b[31m", None), ("tööl 1", None), ("", None), (b"tool 1", None)):
@@ -2736,6 +2746,11 @@ class Attempts(_ReportCase):
         path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1.5,"tokens_out":2},"model":"m\\u001b[2Jmodel"}\n')
         self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False), {"events": 1, "tokens": {"tokens_out": 2}, "model": None, "cut": False})
         self.assertEqual(A.usage_fact(R.read_usage(str(self.root / "absent"), rule), False), {"unknown": "unreadable"})
+        # a rule whose fields are camelCase and dotted: the sums dispatch.json and USAGE= show are the sums the attempt keeps
+        named = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["inputTokens", "cache.read"]}
+        path.write_bytes(b'{"type":"turn.completed","usage":{"inputTokens":3,"cache.read":1}}\n' * 2)
+        self.assertEqual(A.usage_fact(R.read_usage(str(path), named), False),
+                         {"events": 2, "tokens": {"inputTokens": 6, "cache.read": 2}, "model": None, "cut": False})
         with self.locked():
             self.prepare()
             for n, u in enumerate((read, million, dict(million, events=A.MAX_EVENTS + 1), huge)):

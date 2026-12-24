@@ -348,7 +348,7 @@ MAX_TOKEN_FIELDS = 8
 STREAM_TEXT = re.compile(r"[\x20-\x7e]{1,80}")
 FACT_RUNTIME = re.compile(r"[a-z][a-z0-9-]{0,40}")
 FACT_EFFORT = re.compile(r"[a-z]{1,16}")
-FACT_FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+FACT_FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,39}")   # a token field name of a usage rule (the definition's, which the schema leaves free): ASCII, bounded
 FACT_PIN = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")      # the form of dispatch.qualify.client_version (lib/provider.py QUALIFIED_VERSION)
 USAGE_UNKNOWN = ("unreadable", "changed", "out-of-range")
 
