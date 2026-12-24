@@ -13,11 +13,16 @@ commit), in scratch repositories made by the real git.
                  object, a git that answers other bytes) are refused by the recomputed id; a grafts file refuses; the caller's GIT_*
                  variables are not read; only full ids name an object; a moved ref changes nothing; signers file, key tool and git outside
                  the subject repository; git from the fixed system list
+  tag state      tag_state(): signed (the principal of the line, or the one given; an sk key's application unchecked without one),
+                 unsigned (annotated, lightweight), no key in use (no signers file, a refused one, a key listed twice, no key for git), does
+                 not verify (another key, a key not listed for git, an expired line, another target or name, a signature of another object,
+                 a signature block that is no SSH signature), not checked (usage, odd tag names, git, the key tool, a failure); replace
+                 objects do not substitute; one read of the object
   before/after   verify_object() with its object read factored out (_load_object()) gives the receipt, or the refusal code and text, that the
                  code before it gave, for a set of objects and calls
 Offline; needs the real git and ssh-keygen (bootstrap tools); no agent, no ~/.ssh, no device. Run: python3 tests/test_owner_object.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import datetime, os, shutil, stat, subprocess, sys, tempfile, unittest
+import datetime, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "lib"))
@@ -576,6 +581,235 @@ class BeforeAfter(Base):
             f.write(c + "\n")
         self.assertEqual(self.outcome(O.verify_object, gd, by_git, "tag", tag), self.outcome(self.before, gd, by_git, "tag", tag))
         self.assertEqual(self.outcome(O.verify_object, gd, by_git, "tag", tag)[1], "object-grafts")
+
+
+# ---- the state of a release tag's signature: tag_state() ---------------------------------------------------------------
+
+KEYS = {"state", "code", "why", "oid", "object_type", "receipt", "signers_path", "unprotected", "application_checked", "principal_from"}
+
+
+class TagState(Base):
+    """tag_state(): signed only when the tag object verifies by its id in namespace git by a key the signers file lists now; unsigned for a lightweight
+    tag and an annotated tag with no signature block; no key in use when the signers file is missing or refused or lists no key for git; does not verify
+    with the code; not checked when the helper cannot answer. No crafted object, signers file or argument reads as signed."""
+
+    def setUp(self):
+        super().setUp()
+        self.r = self.repo()
+        self.gd = os.path.join(self.r, ".git")
+        self.c = self.head(self.r)
+        self.signing(self.r, "tag", "-s", "-m", "release 1.0", "1.0", self.c)
+        self.genuine = self.git(self.r, "rev-parse", "refs/tags/1.0")
+
+    def state(self, oid, tag_name="1.0", target=None, **kw):
+        kw.setdefault("signers", self.signers)
+        git_dir = kw.pop("git_dir", self.gd)
+        r = O.tag_state(git_dir, oid, tag_name, self.c if target is None else target, **kw)
+        self.assertEqual(set(r), KEYS)
+        self.assertIn(r["state"], O.TAG_STATES)
+        self.assertEqual(json.loads(json.dumps(r)), r)
+        if r["state"] == "signed":                               # signed is verify_object()'s receipt of this very object, and nothing else
+            self.assertEqual((r["code"], r["receipt"]["object_id"], r["receipt"]["namespace"], r["receipt"]["tag_name"]), (None, oid, "git", tag_name))
+            again = self.verify(self.r, oid, target=self.c if target is None else target, tag_name=tag_name, signers=kw["signers"],
+                                principal=r["receipt"]["principal"], application=r["receipt"]["application"])
+            self.assertEqual(again["key_fingerprint"], r["receipt"]["key_fingerprint"])
+        else:
+            self.assertIsNone(r["receipt"])
+            self.assertIsNone(r["application_checked"])
+            self.assertTrue(r["code"] and r["why"], r)
+        return r
+
+    def expect(self, state, code, oid, **kw):
+        r = self.state(oid, **kw)
+        self.assertEqual((r["state"], r["code"]), (state, code), r["why"])
+        return r
+
+    def refusal(self, lines, name):
+        try:
+            H.signers(os.path.join(self.tmp, name), lines)
+        except O.OwnerSigError as e:
+            return e
+        self.fail("the signers file was read")
+
+    def other_key(self, name="other"):
+        keys = os.path.join(self.tmp, "keys-" + name)
+        os.makedirs(keys)
+        return H.software_key(keys, passphrase="", name=name)
+
+    def sign_with(self, key, payload, ns="git"):
+        p = subprocess.run([KEYGEN, "-Y", "sign", "-f", key, "-n", ns], input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           env=dict(H.KEYGEN_ENV, HOME=self.home), check=True)
+        return p.stdout
+
+    def test_signed_with_the_principal_of_the_line(self):
+        r = self.expect("signed", None, self.genuine)
+        self.assertEqual((r["oid"], r["object_type"], r["principal_from"], r["application_checked"]), (self.genuine, "tag", "line", None))
+        self.assertEqual((r["receipt"]["principal"], r["receipt"]["line"], r["receipt"]["key_type"]), (PRINCIPAL, 1, O.ED))
+        self.assertEqual((r["signers_path"], r["unprotected"]), (self.signers.path, True))
+        self.assertIn("listed for git as %s (line 1 of %s; not protected" % (PRINCIPAL, self.signers.path), r["why"])
+        given = self.expect("signed", None, self.genuine, principal=PRINCIPAL, application=APP)
+        self.assertEqual((given["principal_from"], given["application_checked"]), ("given", None))
+
+    def test_an_sk_key_without_a_principal_has_its_application_unchecked(self):
+        for kind in ("ske", "skp"):
+            with self.subTest(kind=kind):
+                t = self.tag(self.r, self.c, signer=self.signer(kind))
+                r = self.expect("signed", None, t)
+                self.assertEqual((r["principal_from"], r["application_checked"], r["receipt"]["application"]), ("line", False, APP))
+                self.assertIn("application %s, not compared" % APP, r["why"])
+                r = self.expect("signed", None, t, principal=PRINCIPAL, application=APP)
+                self.assertEqual((r["principal_from"], r["application_checked"]), ("given", True))
+                self.assertNotIn("not compared", r["why"])
+                self.expect("not-verified", "sig-application", t, principal=PRINCIPAL, application="ssh:qargi-grant")
+                self.expect("not-verified", "sig-flags", self.tag(self.r, self.c, signer=self.signer(kind, 0x01)))
+
+    def test_whose_key(self):
+        key, pub = self.other_key()
+        lines = self.lines + ['other@test.invalid namespaces="git" %s' % pub]
+        signers = H.signers(os.path.join(self.tmp, "trust-other"), lines)
+        t = self.tag(self.r, self.c, signer=lambda payload: self.sign_with(key, payload))
+        r = self.expect("signed", None, t, signers=signers)                       # the installed tool: any principal the file lists for git
+        self.assertEqual((r["receipt"]["principal"], r["receipt"]["line"]), ("other@test.invalid", 4))
+        self.expect("not-verified", "sig-key", t, signers=signers, principal=PRINCIPAL, application=APP)   # a project: its owner.principal
+        self.expect("no-key", "no-git-key", self.genuine, signers=signers, principal="someone@test.invalid", application=APP)
+        self.expect("no-key", "no-git-key", t, signers=signers, principal="someone@test.invalid", application=APP)
+
+    def test_unsigned(self):
+        r = self.expect("unsigned", "annotated", self.tag(self.r, self.c, sign=False))
+        self.assertEqual(r["object_type"], "tag")
+        self.git(self.r, "tag", "light", self.c)
+        r = self.expect("unsigned", "lightweight", self.git(self.r, "rev-parse", "refs/tags/light"), tag_name="light")
+        self.assertEqual((r["object_type"], r["oid"]), ("commit", self.c))
+        missing = self.refusal([], "none")                                      # an unsigned tag is unsigned on a host without keys too
+        self.expect("unsigned", "annotated", self.tag(self.r, self.c, sign=False), signers=None, signers_refusal=missing)
+        self.expect("unsigned", "lightweight", self.c, signers=None, signers_refusal=missing)
+
+    def test_no_key_in_use(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(os.path.join(empty, "qargi-home"))
+        try:
+            O.read_signers(automated=(), root=empty, home=os.path.join(empty, "qargi-home"), root_uid=os.geteuid())
+            self.fail("an owner signers file was found")
+        except O.OwnerSigError as e:
+            missing = e
+        r = self.expect("no-key", "signers-missing", self.genuine, signers=None, signers_refusal=missing)
+        self.assertEqual((r["signers_path"], r["unprotected"]), (None, None))
+        twice = self.refusal(self.lines + [self.lines[0].replace(PRINCIPAL, "again@test.invalid")], "twice")     # a key listed twice
+        self.assertEqual(twice.code, "signers-grammar")
+        self.expect("no-key", "signers-grammar", self.genuine, signers=None, signers_refusal=twice)
+        not_git = [ln.replace('namespaces="git,', 'namespaces="') for ln in self.lines]
+        r = self.expect("no-key", "no-git-key", self.genuine, signers=H.signers(os.path.join(self.tmp, "nogit"), not_git))
+        self.assertIn("lists no key for git", r["why"])
+        for code in ("signers-unsafe", "signers-not-distinct"):
+            self.expect("no-key", code, self.genuine, signers=None, signers_refusal=O.OwnerSigError(code, "refused"))
+        self.expect("not-checked", "usage", self.genuine, signers=None, signers_refusal=O.OwnerSigError("usage", "a root that is not normal"))
+
+    def test_a_key_not_listed_for_git_and_an_expired_key(self):
+        only_sk = H.signers(os.path.join(self.tmp, "sk"), self.lines[1:])
+        r = self.expect("not-verified", "sig-key", self.genuine, signers=only_sk)
+        self.assertIn("not listed for git", r["why"])
+        self.expect("not-verified", "sig-key", self.genuine, signers=only_sk, principal=PRINCIPAL, application=APP)
+        file_only = [self.lines[0].replace('namespaces="git,', 'namespaces="')] + self.lines[1:]
+        self.expect("not-verified", "sig-key", self.genuine, signers=H.signers(os.path.join(self.tmp, "fileonly"), file_only))
+        self.expect("not-verified", "sig-namespace", self.genuine, signers=H.signers(os.path.join(self.tmp, "fileonly2"), file_only),
+                    principal=PRINCIPAL, application=APP)
+        expired = [self.lines[0].replace('namespaces="git,qargi-release-file/1"', 'namespaces="git",valid-before="20200101"')] + self.lines[1:]
+        for kw in ({}, {"principal": PRINCIPAL, "application": APP}):
+            with self.subTest(kw=kw):
+                self.expect("not-verified", "sig-expired", self.genuine, signers=H.signers(os.path.join(self.tmp, "exp%d" % len(kw)), expired), **kw)
+        self.expect("not-verified", "sig-namespace", self.tag(self.r, self.c, signer=self.signer(ns=O.NS_FILE)))
+
+    def test_the_object_is_the_tag_asked_for(self):
+        other = self.commit(self.r)
+        self.expect("not-verified", "object-target", self.genuine, target=other)
+        self.expect("not-verified", "object-target", self.c, target=other)                 # a commit that is not the target
+        self.expect("not-verified", "object-tag-name", self.genuine, tag_name="1.0.1")
+        self.expect("not-verified", "object-target", self.tag(self.r, other), target=self.c)
+        unsigned_elsewhere = self.tag(self.r, other, sign=False)
+        self.expect("not-verified", "object-target", unsigned_elsewhere)                   # unsigned, but not a tag of the target either
+        self.expect("not-verified", "object-type", self.write(self.r, "blob", b"data\n"))
+        tree = self.git(self.r, "rev-parse", "HEAD^{tree}")
+        self.expect("not-verified", "object-type", tree)
+        of_tag = self.write(self.r, "tag", self.tag_bytes(self.genuine, header=b"object %s\ntype tag\ntag 1.0\ntagger %s" % (self.genuine.encode(), TAGGER)))
+        self.expect("not-verified", "object-target", of_tag, target=self.genuine)
+
+    def test_a_signature_block_of_another_object(self):
+        t = self.tag_bytes(self.c, name="2.0", message=b"release 2.0\n")
+        borrowed = self.tag_bytes(self.c, sign=False) + t[t.index(b"-----BEGIN"):]          # a good signature, over another tag object
+        self.expect("not-verified", "sig-invalid", self.write(self.r, "tag", borrowed))
+        self.expect("not-verified", "sig-invalid", self.write(self.r, "tag", borrowed), principal=PRINCIPAL, application=APP)
+        genuine = self.git(self.r, "cat-file", "tag", self.genuine).encode() + b"\n"
+        sig = genuine[genuine.index(b"-----BEGIN"):]
+        self.expect("not-verified", "sig-invalid", self.write(self.r, "tag", self.tag_bytes(self.c, message=b"another\n", sign=False) + sig))
+        pgp = self.tag_bytes(self.c, sign=False) + b"-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n"
+        self.expect("not-verified", "object-sig", self.write(self.r, "tag", pgp))           # a signature block that is no SSH signature
+        self.expect("not-verified", "object-sig", self.write(self.r, "tag", self.tag_bytes(self.c, message=b"see\n-----BEGIN SSH SIGNATURE-----\n")))
+        self.expect("not-verified", "object-sig", self.write(self.r, "tag", genuine + sig[:-1]))
+        garbled = self.tag_bytes(self.c, sign=False) + b"-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n"
+        r = self.state(self.write(self.r, "tag", garbled))
+        self.assertEqual(r["state"], "not-verified")
+        self.assertTrue(r["code"].startswith("sig-"), r)
+
+    def test_replace_objects_do_not_substitute(self):
+        forged = self.tag(self.r, self.c, message=b"a forged release\n", sign=False)
+        self.git(self.r, "replace", forged, self.genuine)
+        self.git(self.r, "config", "core.useReplaceRefs", "true")
+        self.git(self.r, "update-ref", "refs/replace/" + self.c, self.genuine)              # a commit replaced by a signed tag object
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.pop("GIT_NO_REPLACE_OBJECTS", None)
+        os.environ.update(GIT_DIR=self.gd, GIT_REPLACE_REF_BASE="refs/replace/", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.useReplaceRefs",
+                          GIT_CONFIG_VALUE_0="true")
+        self.assertIn(b"release 1.0", self.git(self.r, "cat-file", "tag", forged).encode())    # plain git reads the replacement
+        self.expect("unsigned", "annotated", forged)
+        self.expect("unsigned", "lightweight", self.c)
+        self.git(self.r, "replace", "-d", forged)
+        self.git(self.r, "replace", self.genuine, forged)
+        self.expect("signed", None, self.genuine)
+
+    def test_odd_tag_names(self):
+        for name in (".1", "_1", "-1", "a..b", "1.0\n", "1.0 ", "1.0\x00", "\x1b[31m1.0", "", "x" * 300, "1.0/../x", None, 1):
+            with self.subTest(name=name):
+                r = self.expect("not-checked", "usage", self.genuine, tag_name=name)
+                self.assertIsNone(r["object_type"])                                    # refused before any read
+        odd = b"1.0\x1b[31m"
+        t = self.write(self.r, "tag", self.tag_bytes(self.c, header=b"object %s\ntype commit\ntag %s\ntagger %s" % (self.c.encode(), odd, TAGGER)))
+        r = self.expect("not-verified", "object-tag-name", t)
+        self.assertNotIn("\x1b", r["why"])
+        self.expect("not-checked", "usage", self.c, tag_name="_light")                       # the rule holds for a lightweight tag too
+
+    def test_not_checked(self):
+        for oid in ("HEAD", "refs/tags/1.0", self.genuine[:12], self.genuine.upper(), None):
+            with self.subTest(oid=oid):
+                self.assertIsNone(self.expect("not-checked", "usage", oid)["oid"])
+        self.expect("not-checked", "usage", self.genuine, target=self.c[:12])
+        self.expect("not-checked", "usage", self.genuine, git_dir="relative/.git")
+        self.expect("not-checked", "usage", self.genuine, signers=None)
+        self.expect("not-checked", "usage", self.genuine, signers_refusal=O.OwnerSigError("signers-missing", "none"))
+        self.expect("not-checked", "usage", self.genuine, application=APP)
+        self.expect("not-checked", "usage", self.genuine, principal="*")
+        self.expect("not-checked", "usage", self.genuine, signers="a file")
+        self.expect("not-checked", "object-read", "0" * 40)
+        self.expect("not-checked", "object-read", self.genuine, git_dir=os.path.join(self.tmp, "nowhere", ".git"))
+        self.expect("not-checked", "object-trust", self.genuine, signers=H.signers(os.path.join(self.r, "trust"), self.lines))
+        self.expect("not-checked", "object-trust", self.genuine, keygen=os.path.join(self.r, "ssh-keygen"))
+        self.expect("not-checked", "keygen-missing", self.genuine, keygen=os.path.join(self.tmp, "no-keygen"))
+        sha256 = self.repo("sha256", name="r256")
+        t256 = self.tag(sha256, self.head(sha256))
+        self.expect("not-checked", "usage", t256, git_dir=os.path.join(sha256, ".git"))                       # a 40-digit target in sha256
+        saved = O._read_object
+        self.addCleanup(setattr, O, "_read_object", saved)
+        O._read_object = lambda *a: 1 / 0
+        r = self.expect("not-checked", "error", self.genuine)
+        self.assertIn("ZeroDivisionError", r["why"])
+
+    def test_one_read_of_the_object(self):
+        calls = []
+        saved = O._read_object
+        self.addCleanup(setattr, O, "_read_object", saved)
+        O._read_object = lambda *a: calls.append(a[2]) or saved(*a)
+        self.assertEqual(O.tag_state(self.gd, self.genuine, "1.0", self.c, signers=self.signers)["state"], "signed")
+        self.assertEqual(calls, [self.genuine])
 
 
 if __name__ == "__main__":
