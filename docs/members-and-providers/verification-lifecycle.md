@@ -169,7 +169,7 @@ The receipt is one JSON object with exactly these keys. A fact that is not recor
 | `project` | the project of the run (`[a-z][a-z0-9]{0,23}`) | the lead's registry row |
 | `profile` | the profile the run was prepared with (`[a-z][a-z0-9-]{0,63}`) | the lead's registry row |
 | `runtime` | the runtime the run was prepared for (`[a-z][a-z0-9-]{0,40}`) | the lead's registry row |
-| `mode` | `in-session` when the row names an in-session runtime, `command` when it names a runtime and no in-session one | the lead's registry row |
+| `mode` | `in-session` when the row names an in-session runtime; `command` when it names no in-session runtime, a runtime, and the command request that prepare made (`command_request`); otherwise `null`, as for a runtime whose definition has no command dispatch | the lead's registry row |
 | `asked_model` | the model asked at prepare, an alias for an in-session run (`[A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}`) | the lead's registry row (`model`) |
 | `prepared` | the time of prepare (`YYYY-MM-DDTHH:MM:SSZ`), so a run without a dispatch still has its wall time up to its verification | the lead's registry row (`started`) |
 | `repo_profile` | `{file, sha256, why}`: the file name of the repository profile the run got (`NAME.md`, at most 64 characters before `.md`, or `null` for none), the sha256 of its bytes, and a reason word for none (`[a-z][a-z0-9-]{0,39}`); a key the row does not have is `null`, and a value of another form is `null` as a whole. No release records it in the row yet, so it is `null` for now | the lead's registry row (`repo_profile`) |

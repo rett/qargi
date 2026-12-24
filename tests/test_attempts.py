@@ -4243,14 +4243,19 @@ class Receipts(_OutcomeCase):
             for value in self.HOSTILE + self.HOSTILE_FOR[key]:
                 with self.subTest(key=key, value=value):
                     self.assertIsNone(doc(**{key: value})[receipt_key])
-        good = dict(project="demo", profile="build-deep", runtime="tool-cli", model="org/model-a:2@v1.5", started="2026-01-01T00:00:00Z")
+        good = dict(project="demo", profile="build-deep", runtime="tool-cli", model="org/model-a:2@v1.5", started="2026-01-01T00:00:00Z",
+                    command_request=1)
         out = doc(**good)
         self.assertEqual({k: out[k] for k in ("project", "profile", "runtime", "asked_model", "prepared", "mode")},
                          {"project": "demo", "profile": "build-deep", "runtime": "tool-cli", "asked_model": "org/model-a:2@v1.5",
                           "prepared": "2026-01-01T00:00:00Z", "mode": "command"})
-        # mode: in-session when the row names an in-session runtime of the form, command for a runtime alone, else null
+        # mode: in-session when the row names an in-session runtime of the form, command for a runtime of the form with the command request
+        # prepare made (command_request 1), else null: a runtime with neither key (a definition without command dispatch) has no mode
         for row, mode in ((dict(runtime="tool-cli", in_session_runtime="tool-cli"), "in-session"), (dict(in_session_runtime="tool-cli"), "in-session"),
-                          (dict(runtime="tool-cli"), "command"), ({}, None), (dict(runtime="Tool"), None),
+                          (dict(runtime="tool-cli", command_request=1), "command"), (dict(runtime="tool-cli"), None), ({}, None),
+                          (dict(command_request=1), None), (dict(runtime="Tool", command_request=1), None),
+                          (dict(runtime="tool-cli", command_request=True), None), (dict(runtime="tool-cli", command_request=1.0), None),
+                          (dict(runtime="tool-cli", command_request="1"), None), (dict(runtime="tool-cli", command_request=2), None),
                           (dict(runtime="tool-cli", in_session_runtime=7), None), (dict(runtime="tool-cli", in_session_runtime=None), None)):
             with self.subTest(row=row):
                 self.assertEqual(doc(**row)["mode"], mode)

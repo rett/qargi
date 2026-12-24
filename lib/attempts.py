@@ -113,7 +113,8 @@ never guessed:
   profile       the row's profile, [a-z][a-z0-9-]{0,63}
   runtime       the row's runtime (the one prepared), [a-z][a-z0-9-]{0,40}
   mode          in-session (the row has an in_session_runtime of that form),
-                command (a runtime and no in_session_runtime)
+                command (no in_session_runtime, a runtime of that form and
+                command_request 1, the request prepare made), else null
   asked_model   the row's model (the alias or id asked at prepare, for an
                 in-session run too), [A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}
   prepared      the row's started, the prepare time (a UTC timestamp)
@@ -2698,10 +2699,13 @@ def receipt_repo_profile(value):
 
 
 def receipt_mode(row):
-    """in-session when the row names an in-session runtime of the form, command when it names a runtime and no in-session one, else None."""
+    """in-session when the row names an in-session runtime of the form; command when it names no in-session runtime, a runtime of the form and
+    the command request prepare made (command_request 1); else None: a runtime whose definition has no command dispatch is registered with
+    neither key, and its mode is not recorded."""
     if "in_session_runtime" in row:
         return "in-session" if _form(row["in_session_runtime"], FACT_RUNTIME) else None
-    return "command" if _form(row.get("runtime"), FACT_RUNTIME) else None
+    request = row.get("command_request")
+    return "command" if type(request) is int and request == 1 and _form(row.get("runtime"), FACT_RUNTIME) else None
 
 
 def outcome(run_id, record, row, applied, claims, disposition):
