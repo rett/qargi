@@ -139,11 +139,15 @@ out=$(RS -j 2 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
   && ok "a failed step of phase 1 ends the run after phase 1 with exit 1: no step of a later phase starts" || no "phase 1 stop rc=$rc: $out"
 grep -qx -- '-- phase 1 failed, so the run stops: not run phase 2 (1 step), phase 3 (2 steps); --keep-going runs every phase' <<<"$out" && grep -qx 'not run, after phase 1 failed: phase 2 (1 step), phase 3 (2 steps)' <<<"$out" \
   && ok "it names the phases it did not start and their steps, at the stop and in the summary" || no "phase 1 stop lines: $out"
-grep -qx 'phases: 1 2 parallel steps budgeted at 30 s or less; 2 1 other step that cover the 1 file of --changed-files; 3 2 other steps, the serial ones last' <<<"$out" && grep -qx -- '-- phase 1 of 3: 2 parallel steps budgeted at 30 s or less' <<<"$out" \
+grep -qx 'phases: 1 2 parallel steps budgeted at 30 s or less; 2 1 other step that covers the 1 file of --changed-files; 3 2 other steps, the serial ones last' <<<"$out" && grep -qx -- '-- phase 1 of 3: 2 parallel steps budgeted at 30 s or less' <<<"$out" \
   && ok "the run says what each phase holds (a budget of 30 s is phase 1), and when a phase starts" || no "phases line: $out"
 out=$(SUITE_SKIPS=$T/ph.skips RS -j 2 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
 [ "$rc" = 1 ] && [ "$(cat "$T/ph.skips")" = "$(printf 'sh tests/test_a2.sh\tnot run: phase 2 was not started (phase 1 failed)\nsh tests/test_a3.sh\tnot run: phase 3 was not started (phase 1 failed)\nsh tests/test_a6.sh\tnot run: phase 3 was not started (phase 1 failed)\nend')" ] \
   && ok "the skip report has a line for each step of a phase not started, then end" || no "phase skips rc=$rc: $(cat "$T/ph.skips") // $out"
+cp "$T/ph.skips" "$T/ph1.skips"; rm -f "$T/ph.skips"
+out=$(SUITE_SKIPS=$T/ph.skips RS -j 2 --manifest "$PH" --changed-files "$T/bchanged" --repeat 2); rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c '^== sh tests/test_bad.sh' <<<"$out")" = 2 ] && cmp -s "$T/ph.skips" "$T/ph1.skips" \
+  && ok "with --repeat 2 the skip report of a stopped run has one line for each step not started, as without it" || no "repeat skips rc=$rc: $(cat "$T/ph.skips") // $out"
 out=$(RS -j 1 --manifest "$PH" --changed-files "$T/bchanged" --keep-going); rc=$?
 [ "$rc" = 1 ] && [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_bad.sh sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a3.sh sh tests/test_a6.sh " ] && ! grep -q 'not run' <<<"$out" \
   && ok "--keep-going runs every phase after the failed one, in phase order (-j 1: the manifest's order within a phase), and exits 1" || no "keep going rc=$rc: $(steps "$out" | tr '\n' ' ') $out"
@@ -154,8 +158,13 @@ out=$(RG -j 1 --manifest "$GR"); rc=$?
 [ "$rc" = 0 ] && [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a3.sh sh tests/test_a2.sh sh tests/test_a6.sh " ] && grep -q '; 2 none: no develop or origin/develop to compare the tree with, so the steps that cover the change run in phase 3; 3 3 other steps, the serial ones last$' <<<"$out" \
   && ! grep -q '^-- phase 2' <<<"$out" && ok "with no develop to compare with (no git repository) phase 2 is empty, says so, and its steps run in phase 3" || no "no ref rc=$rc: $out"
 grep -v test_a6 "$GR" > "$T/inv.txt"; out=$(RG -j 1 --manifest "$T/inv.txt"); rc=$?
-[ "$rc" = 1 ] && grep -q '^FAILED: inventory$' <<<"$out" && [ "$(steps "$out" | grep -v '^inventory' | tr '\n' ' ')" = "sh tests/test_a1.sh " ] && grep -qx -- '-- phase 1 failed, so the run stops: not run phase 3 (2 steps); --keep-going runs every phase' <<<"$out" \
+[ "$rc" = 1 ] && grep -q '^FAILED: inventory$' <<<"$out" && [ "$(steps "$out" | grep -v '^inventory' | tr '\n' ' ')" = "sh tests/test_a1.sh " ] && grep -qx -- '-- phase 1 failed (the failed inventory counts in it, the first phase that has steps), so the run stops: not run phase 3 (2 steps); --keep-going runs every phase' <<<"$out" \
   && ok "a failed inventory counts as a failure of phase 1: phase 1 runs, the run stops after it" || no "inventory stop rc=$rc: $out"
+# phase 1 empty: the failed inventory counts in phase 2, the first phase that has steps; phase 2 runs every step, and phase 3 does not start
+grep -v 'test_a[16]' "$GR" > "$T/inv2.txt"; out=$(RG -j 1 --manifest "$T/inv2.txt" --changed-files "$T/bchanged"); rc=$?
+[ "$rc" = 1 ] && grep -q '^FAILED: inventory$' <<<"$out" && [ "$(steps "$out" | grep -v '^inventory' | tr '\n' ' ')" = "sh tests/test_a2.sh " ] && ! grep -q '^-- phase 1' <<<"$out" \
+  && grep -qx -- '-- phase 2 failed (the failed inventory counts in it, the first phase that has steps), so the run stops: not run phase 3 (1 step); --keep-going runs every phase' <<<"$out" \
+  && ok "with phase 1 empty a failed inventory counts in phase 2: phase 2 runs, the stop line says why, phase 3 does not start" || no "inventory stop, phase 1 empty rc=$rc: $out"
 # a green run runs exactly the steps of its plan, in every selection: the whole run, the fast tier, each shard, with the stop on
 for sel in "" "--tier fast" "--shard 1/3" "--shard 2/3" "--shard 3/3" "--tier fast --changed-files $T/bchanged"; do
   # shellcheck disable=SC2086
@@ -167,10 +176,10 @@ G2=$T/g2; mkdir -p "$G2/tests" "$G2/lib"; cp tests/run.sh "$G2/tests/"; cp "$PG"
 git -C "$G2" init -q -b main && git -C "$G2" add -A && git -C "$G2" -c user.name=t -c user.email=t@example.invalid commit -q -m base && git -C "$G2" branch develop
 echo x > "$G2/lib/b.sh"
 g2() { (cd "$G2" && bash tests/run.sh -j 1 2>&1); }
-out=$(g2); [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a3.sh sh tests/test_a6.sh " ] && grep -q '; 2 1 other step that cover the 1 file changed since develop (merge base [0-9a-f]\{12\}); ' <<<"$out" \
+out=$(g2); [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a3.sh sh tests/test_a6.sh " ] && grep -q '; 2 1 other step that covers the 1 file changed since develop (merge base [0-9a-f]\{12\}); ' <<<"$out" \
   && ok "phase 2 runs a step that covers a file new since develop, before phase 3" || no "g2 develop: $out"
 git -C "$G2" add -A && git -C "$G2" -c user.name=t -c user.email=t@example.invalid commit -q -m b && git -C "$G2" update-ref refs/remotes/origin/develop develop && git -C "$G2" branch -D -q develop
-out=$(g2); [ "$(steps "$out" | sed -n 2p)" = "sh tests/test_a2.sh" ] && grep -q 'cover the 1 file changed since origin/develop (merge base' <<<"$out" && ok "without develop it compares with origin/develop, a committed change too" || no "g2 origin: $out"
+out=$(g2); [ "$(steps "$out" | sed -n 2p)" = "sh tests/test_a2.sh" ] && grep -q '1 other step that covers the 1 file changed since origin/develop (merge base' <<<"$out" && ok "without develop it compares with origin/develop, a committed change too" || no "g2 origin: $out"
 git -C "$G2" update-ref refs/remotes/origin/develop HEAD
 out=$(g2); [ "$(steps "$out" | sed -n 2p)" = "sh tests/test_a3.sh" ] && grep -q '; 2 0 other steps that cover the 0 files changed since origin/develop' <<<"$out" && ok "a tree equal to develop has an empty phase 2" || no "g2 none: $out"
 

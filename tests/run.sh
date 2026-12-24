@@ -38,9 +38,10 @@
 # those of --changed-from or --changed-files when one is given, else the files of the tested tree that differ from its merge base with develop
 # (refs/heads/develop, else refs/remotes/origin/develop; `git diff --name-only BASE` and the files git does not track nor ignore). With
 # neither ref (or no git repository) phase 2 is empty, as it is when nothing changed, and its steps run in phase 3. Phase 3 is the rest, the
-# serial steps last. The phases only order the steps: which steps a run selects is the same with them. A phase that has a failed step (or a
-# failed inventory, counted in phase 1) ends with the steps it started, and the run stops there: it exits 1 and names the phases it did not
-# start and their steps. --keep-going runs on.
+# serial steps last. The phases only order the steps: which steps a run selects is the same with them. A phase that has a failed step still
+# runs every one of its steps, and the run stops at the end of that phase: the later phases are not started. It exits 1 and names those phases
+# and their steps. A failed inventory counts as a failure of the first phase that has steps (phase 2 when phase 1 is empty), and the stop line
+# says so. --keep-going runs on.
 # Output: one block per step, printed when it ends (so in completion order, never interleaved), then a summary. The log of a
 # failed step is kept in a directory the block names. `FAILED: <command>` marks a failed step and the last line is
 # `total: Ns (passed|FAILED)`; the exit status is 1 on any failure, and on a selection of no step (`no step selected`: an --only that
@@ -48,7 +49,7 @@
 # The skip report: with SUITE_SKIPS naming a file (`qargi` gives each suite command an empty one), the run appends one line per case that did not run,
 # `STEP COMMAND<TAB>TEXT`, and a last line `end` after the last step. TEXT is `TEST ID<TAB>REASON` for a skip of unittest (tests/hermetic.py) and, for every
 # line of the step's log that holds the word skip in any letter case, that line. A step of a phase the run did not start (a failed phase stopped it) is one
-# line, `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
+# line (one for each step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
 # never changes the result, and no step sees the file: each has one of its own.
 set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests, and HOME is a fresh directory
@@ -293,7 +294,7 @@ nsteps() { if [ "$1" = 1 ]; then echo "1 ${2:+$2 }step"; else echo "$1 ${2:+$2 }
 phase_text() {   # phase_text P: what phase P runs
   case $1 in
     1) echo "$(nsteps "${ph_steps[1]}" parallel) budgeted at ${CHEAP} s or less";;
-    2) if [ -n "$phase_from" ]; then echo "$(nsteps "${ph_steps[2]}" other) that cover $phase_from"
+    2) if [ -n "$phase_from" ]; then echo "$(nsteps "${ph_steps[2]}" other) that cover$([ "${ph_steps[2]}" != 1 ] || echo s) $phase_from"
        else echo "none: no develop or origin/develop to compare the tree with, so the steps that cover the change run in phase 3"; fi;;
     3) echo "$(nsteps "${ph_steps[3]}" other), the serial ones last";;
   esac
@@ -416,7 +417,7 @@ run_one() {
   echo $r > "$WORK/out/$k.rc"
 }
 
-rc=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
+rc=0; inv_failed=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
 keep_log() {   # keep_log K: copies the log of a failed step where it stays after the run, and prints where
   cp "$WORK/out/$1.log" "$KEEP/$1-$(tr -c 'A-Za-z0-9._' '_' <<<"${s_cmd[${it_step[$1]}]}" | cut -c1-80).log"
   ls -d "$KEEP/$1-"*
@@ -481,7 +482,7 @@ t0=$SECONDS
 if [ ${#bad[@]} -gt 0 ]; then
   echo "== inventory ($manifest, tests/test_*)"
   printf '%s\n' "${bad[@]}"
-  echo "FAILED: inventory"; rc=1; failed+=("inventory")
+  echo "FAILED: inventory"; rc=1; failed+=("inventory"); inv_failed=1
 fi
 if [ ${#sel[@]} -eq 0 ]; then   # a run that checked nothing is no pass (--plan, which only prints, is exempt)
   echo "tests/run.sh: no step selected (tier $tier, only ${only:-none}, shard ${shard:-none}): nothing was checked"
@@ -498,9 +499,10 @@ reap() {   # prints the finished steps not printed yet
   running=("${running[@]+"${running[@]}"}")
 }
 [ ${#sel[@]} -eq 0 ] || echo "phases: 1 $(phase_text 1); 2 $(phase_text 2); 3 $(phase_text 3)"
-stopped=0; notrun=()
+stopped=0; notrun=(); first=0   # first: the first phase that has steps, which a failed inventory counts in
 for p in 1 2 3; do
   [ "${ph_from[p]}" -lt "${ph_to[p]}" ] || continue
+  [ "$first" != 0 ] || first=$p
   if [ "$stopped" != 0 ]; then notrun+=("phase $p ($(nsteps "${ph_steps[p]}"))"); continue; fi
   echo "-- phase $p of 3: $(phase_text "$p")"
   for ((k = ph_from[p]; k < ph_ser[p]; k++)); do
@@ -514,9 +516,11 @@ for p in 1 2 3; do
   [ "$rc" = 0 ] || [ "$keep_going" = 1 ] || stopped=$p
 done
 if [ ${#notrun[@]} -gt 0 ]; then
-  echo "-- phase $stopped failed, so the run stops: not run $(printf '%s, ' "${notrun[@]}" | sed 's/, $//'); --keep-going runs every phase"
+  why=; [ "$inv_failed" = 0 ] || [ "$stopped" != "$first" ] || why=" (the failed inventory counts in it, the first phase that has steps)"
+  echo "-- phase $stopped failed$why, so the run stops: not run $(printf '%s, ' "${notrun[@]}" | sed 's/, $//'); --keep-going runs every phase"
   if [ -n "$SKIPS" ]; then   # a step that was not started is a line of the report
     for ((k = ph_to[stopped]; k < ${#it_step[@]}; k++)); do
+      [ "${it_rep[k]}" = 1 ] || continue   # one line for each step: with --repeat N a step has N items
       for p in 1 2 3; do [ "$k" -ge "${ph_from[p]}" ] && [ "$k" -lt "${ph_to[p]}" ] && break; done
       printf '%s\tnot run: phase %s was not started (phase %s failed)\n' "${s_cmd[${it_step[k]}]}" "$p" "$stopped"
     done >> "$SKIPS" || skips_cut=1
