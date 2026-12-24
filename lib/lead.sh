@@ -2,7 +2,7 @@
 # The lead session: its context, and the cloud lead's push grant as one guided flow. Only the lead ever pushes; members never do.
 #
 #   lead.sh grant  PROJECT [--from-file F]   create or rotate the grant: token, vault, GitHub tool, prompt
-#   lead.sh status PROJECT                   what is in place and what is missing (read-only)
+#   lead.sh status PROJECT                   what is in place and what is missing (read-only; the cloud is asked only for a cloud grant)
 #   lead.sh revoke PROJECT                   take the grant away again
 #   lead.sh usage [--project P] [--session ID | --transcript FILE] [--json]
 #                                            how much of this session's context is in use (read-only, lib/lead_usage.py)
@@ -151,16 +151,67 @@ lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH HAS_MEMBERS VAULT DEPVA
   DEPVAULTS=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$INST")" </dev/null 2>/dev/null | jq -r '(.vault_ids // []) | join(" ")')
 }
 
+# flow_line: what the flow pushes by itself, read as lib/gitflow.sh reads it (branches.push_features: a value other than when-shared or always
+# pushes nothing; branches.push_develop: only false keeps feature finish from pushing develop)
+flow_line() {
+  jq -r '(.branches.push_features? // "never") as $f | (if .branches.push_develop? == false then "false" else "true" end) as $d
+    | "feature branches: "
+      + (if $f == "always" then "pushed by start, merge and sync"
+         elif $f == "when-shared" then "pushed by start, merge and sync when origin already has the branch"
+         else "not pushed by start, merge and sync" end)
+      + " (branches.push_features \($f | tostring))"
+      + "; develop: " + (if $d == "true" then "pushed by feature finish, under its plan and your words" else "not pushed by feature finish (branches.push_develop false)" end)' "$PCFG"
+}
+# words_line: for push answers wider than the defaults (a row of push-changed against nothing stored is widened: lead.push.local true,
+# lead.push.cloud branches, branches.push_features other than never), what the newest project:push-grant line of this project in the audit
+# log says of them: its words when its policy (the first 12 hex of the sha256 of the push-policy line it stored) is the one stored now, that
+# the grant changed since when it is another, or that none is recorded. Each form says the log is a record to read and not an approval: the
+# lead writes it, and an imported archive can bring lines. Nothing here approves or refuses anything. The path is named with the project set or
+# unset line written just before it by the same command, when that line is there; a character a line never shows is printed as ?
+words_line() {
+  local rows pol sha f=$DA_STATE/audit.log text src=/dev/null
+  local caveat="The log is a record to read, not an approval: whoever writes it, or imports an archive, can add a line"
+  rows=$(python3 -I "$here/gated_answers.py" push-changed "$PCFG") && pol=$(python3 -I "$here/gated_answers.py" push-policy "$PCFG") \
+    || { ok "words" "the push answers of $PROJECT could not be read, so no line of the audit log is compared with them. $caveat"; return 0; }
+  awk -F'\t' '$4 == "widened" { w = 1 } END { exit !w }' <<<"$rows" || return 0
+  sha=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
+  [ ! -e "$f" ] || src=$f
+  text=$(jq -nrR --arg p "$PROJECT" --arg sha "$sha" --arg caveat "$caveat" '
+    def shown: tostring | gsub("[\\x{0}-\\x{1f}\\x{7f}-\\x{9f}\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2066}-\\x{2069}\\x{feff}]"; "?");
+    def two: split(" ")[0:2];
+    reduce (inputs | (fromjson? // null) | select(type == "object" and (.detail | type) == "string" and (.detail | startswith($p + " ")))) as $l
+      ({prev: null, last: null};
+       if $l.verb == "project:push-grant" then
+         .last = ($l + {via: (if .prev != null and (.prev.detail | two) == ($l.detail | two) then (.prev.verb | ltrimstr("project:")) else null end)})
+       elif $l.verb == "project:set" or $l.verb == "project:unset" then .prev = $l
+       else . end)
+    | .last
+    | if . == null then
+        "no project:push-grant line of the audit log matches this grant: it was stored before the push answers took a plan and the owner\u0027s words, or written outside qargi project set. " + $caveat
+      elif ((.detail | capture("\\(policy (?<s>[0-9a-f]{12}):") | .s) // "") == $sha then
+        "the newest project:push-grant line of the audit log for this grant (" + (.ts // "" | shown) + ", "
+          + (if .via then "project " + .via + " " else "" end) + (.detail | two | .[1] // "" | shown)
+          + ") records: " + (.approved // "" | shown | tojson) + ". " + $caveat
+      else
+        "the stored grant is not the one of the newest project:push-grant line of the audit log (" + (.ts // "" | shown)
+          + "): it was changed since, outside qargi project set or by a narrowing. " + $caveat
+      end' 2>/dev/null < "$src") || { ok "words" "the audit log $f could not be read, so no line of it is compared with this grant. $caveat"; return 0; }
+  ok "words" "$text"
+}
+
 status() {
-  ant_ok
   local lp tf vid mode
   lp=$(jq -c '.lead.push // {}' "$PCFG")
   echo "Lead of $PROJECT: who may push"
   echo "  members     instructed to return patches without pushing; protection depends on their runtime"
   ok "this session" "$(jq -r 'if .local then "may push agent branches and open pull requests; merges and releases need your explicit word" else "no grant: asks before every push" end' <<<"$lp")"
+  ok "flow" "$(flow_line)"
+  words_line
   if [ "$(jq -r '.cloud // "none"' <<<"$lp")" != branches ]; then
     ok "cloud lead" "no grant: it never pushes   (create one: qargi lead grant $PROJECT)"; return 0
   fi
+  # the cloud lines ask the cloud: only now is a login needed, so a project with no cloud grant reads the lines above without one
+  ant_ok
   ok "cloud lead" "may push $(jq -r '.branch_pattern // "agent/*"' <<<"$lp") and open pull requests; merge: $(jq -r '.merge // "ask"' <<<"$lp"); releases: not through this tool"
   tf=$(jq -r '.credential_file // ""' <<<"$lp"); vid=$(jq -r '.vault_id // ""' <<<"$lp")
   if [ -f "$tf" ]; then mode=$(stat -c %a "$tf"); [ "$mode" = 600 ] && ok "token file" "$tf (mode 600)" || ok "token file" "$tf has mode $mode: chmod 600 it"; else ok "token file" "MISSING ($tf)"; fi

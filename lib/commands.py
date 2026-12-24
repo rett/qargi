@@ -2985,7 +2985,13 @@ COMMANDS = {
                           [opt("--from-file", "read the token from a file instead of asking", "FILE", "file")],
                           desc="Explains how to create the fine-grained token, checks it, then: token and vault; the GitHub tool; the Push rules. Skips what is in place.",
                           examples=["qargi lead grant acme"]),
-            "status": verb("Show what is in place and what is missing", [("PROJECT", "project:teams")]),
+            "status": verb("Show what is in place and what is missing", [("PROJECT", "project:teams")],
+                           desc=("It lists who may push: the members; this session (lead.push.local); flow, what feature start, merge and sync and feature finish push "
+                                 "by themselves (branches.push_features, branches.push_develop); words, only for push answers wider than the defaults, what the newest "
+                                 "project:push-grant line of the audit log says of them: the words it recorded when it stored the grant that is stored now, that the "
+                                 "stored grant is not the one it recorded, or that no such line is recorded. That line is a record to read, never an approval: whoever "
+                                 "writes the log, or imports an archive, can add one. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push "
+                                 "rules, deployment and members. Only those cloud lines ask the cloud: a project with no cloud grant needs no login.")),
             "revoke": verb("Take the grant away", [("PROJECT", "project:teams")],
                            desc="Removes the tool and the Push rules, detaches and archives the credential, deletes the token file. Revoke the token on GitHub yourself."),
         },

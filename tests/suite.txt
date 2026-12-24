@@ -332,7 +332,7 @@ full | par | 2000 | 185 | bash tests/test_runs_close.sh | lib/local.sh lib/local
 fast | par | 300 | 19 | bash tests/test_upstream.sh | lib/upstream.sh
 fast | par | 300 | 21 | bash tests/test_team.sh | lib/team.sh
 fast | par | 300 | 5 | bash tests/test_leadcred.sh
-fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh
+fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh lib/gated_answers.py
 full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead*.py lib/merged.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/feature.sh
 # The bundle of the lead's state (qargi lead state export|import, qargi lead move-check: lib/lead_state.py): 78 checks measured 19.4s in a member run
 # on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s. The second fix round's
