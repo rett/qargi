@@ -20,8 +20,8 @@ For each run:
 ## 2. Apply and check
 
 - Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) in a temporary base worktree. Cloud: `git am --3way --keep-cr` the patches in name order on a scratch base checkout.
-- Rebuild the profile's generated files, run its gates yourself (trust only their verdict lines), then the DONE of `RUN_DIR/task.md` verbatim. Check each commit builds.
-- No whole-suite run here: `feature verify` is the one, after the advisor sign-off (`qargi-flow`). It and `release verify` queue (`qargi suite status`, `--queue-wait SECONDS`); by hand: `qargi suite run -- CMD`.
+- Rebuild the profile's generated files. Rerun the gates and DONE with `qargi suite run --at agent/SLUG -- COMMAND`: it waits its turn, runs as the official run does and leaves a history line. Trust only verdict lines; DONE is `RUN_DIR/task.md`'s, verbatim. Check each commit builds.
+- No whole-suite run here: `feature verify` is the one (`qargi-flow`).
 - Anything the profile marks for a second-model review gets one first.
 
 ## 3. Report, then merge
