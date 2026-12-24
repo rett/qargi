@@ -907,7 +907,7 @@ COMMANDS = {
                  "The expected length of a run is the median of its last three passes in the history (qargi history) or what suite run --expect says; it is advice for planning work around a run, and no order, bound or lock depends on it. "
                  "Moving a run forward in the queue is not offered. Lead only under the current member guard, as qargi backlog graph is: a member's own checks run in its clone and never wait here. "
                  "docs/reference/suite-queue.md describes the queue; qargi help json qargi-suite-queue shows the fields of the document of status. "
-                 "suite serve makes a whole-suite run for another host (docs/reference/suite-serve.md)."),
+                 "suite serve makes a whole-suite run for another host (docs/reference/suite-serve.md); suite quiet sets the quiet start of this host, a bound of the load and the free space that a run waits for before its suite starts."),
         "scripts": ["suite.sh"],
         "verbs": {
             "run": verb("Run a command as a whole-suite run: take a slot of the queue, run it, give the slot back", [("--", ("--",)), ("COMMAND", "none"), ("ARGS", "none", True)],
@@ -924,6 +924,19 @@ COMMANDS = {
                                  "It only reads: no lock is kept, nothing is removed and no process is signalled; whether the lock is held is read from /proc/locks and, where that cannot decide (a device it cannot compare with stat's, as on btrfs), by a non-blocking flock on a descriptor of its own that is let go at once, so the record of a holder that was killed names nobody. "
                                  "Exit 0 after the text or a complete document, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file."),
                            examples=["qargi suite status", "qargi suite status --json"]),
+            "quiet": verb("Show, set or remove the quiet start of this host: a whole-suite run waits for a quiet host before its suite starts", [],
+                          [opt("--load", "the bound of the 1-minute load per CPU, a number above 0 and at most 64 with at most two decimals (0.5 is half the CPUs busy); with --wait", "L"),
+                           opt("--wait", "how long a run that has the slot waits for the load to fall to the bound, whole seconds from 0 to 86400 (0 refuses at once); with --load", "SECONDS"),
+                           opt("--free-mib", "also refuse at once when the scratch filesystem of the run (TMPDIR when it names a directory, else /tmp) has less than N MiB free; with --load and --wait", "N"),
+                           opt("--off", "remove the setting: a run starts as soon as it has the slot, as without one")],
+                          desc=("The setting is this host's and this user's, kept beside the queue (STATE/suite-queue/quiet.json, mode 600), never in a repository or in the answers of a project, and unset by default. "
+                                "With no option it is printed; --load and --wait set it, --off removes it. With it set, a feature verify, release verify or suite serve that has the slot of the queue reads the free space and the load before its suite starts: "
+                                "below the free space it is refused at once; while the 1-minute load divided by the CPUs is above the bound it prints one line on standard error that says so and until when it waits, reads the load again every second, "
+                                "and goes on as soon as it is at or below the bound. When the wait runs out it gives the slot back and is refused as suite-host-busy (exit 1): nothing was run, recorded or counted as an attempt, no history line, no waiver of verify.environment spent. "
+                                "Unset, the verbs find no file and go on: their output, records and history are what they are without it. The setting decides only when a run may start: what a pass is, and what feature finish and release start accept, are the same with it, without it and under any value, "
+                                "so setting or removing it takes no plan. feature verify --on asks another host, whose own setting applies to the run made there. qargi suite run, a run by hand, is not held back by it. "
+                                "Lead only under the current member guard, as the rest of qargi suite is. docs/reference/suite-queue.md#quiet-start describes it."),
+                          examples=["qargi suite quiet", "qargi suite quiet --load 0.5 --wait 300", "qargi suite quiet --load 0.5 --wait 300 --free-mib 4096", "qargi suite quiet --off"]),
             "serve": verb("Answer one request of another host, on standard input, for a whole-suite run of an exact commit here", [], [],
                           desc=("What qargi feature verify NAME --on HOST starts over ssh on the host that is to run the suite: it reads one request (the line qargi-suite 1 LEN, LEN bytes of JSON and the bytes of a git bundle when the request names one) and prints one JSON object. "
                                 "A request of the kind ask only reads: it answers the signing key, the version and code digest of this qargi, the test command and the environment id of the project, the commits this host has, and what there is of a run of the commit (none, queued, running, done with the signed result, or gone with the reason). "

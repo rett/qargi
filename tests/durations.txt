@@ -291,3 +291,4 @@
 60 bash tests/test_skip_report.sh
 16 bash tests/test_marshal_suite_signers.sh
 7 bash tests/test_runner_skips.sh
+100 bash tests/test_suite_quiet.sh

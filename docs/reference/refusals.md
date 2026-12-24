@@ -309,6 +309,7 @@ compares them with that page.
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
+| [`suite-host-busy`](#suite-host-busy) | suite-queue | 1 | live | With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named |
 | [`suite-serve-refused`](#suite-serve-refused) | suite-serve | 1 | live | A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
 | [`verify-env-change-unapproved`](#verify-env-change-unapproved) | verify-environment | 1 | live | A change of verify.environment that loosens it takes the owner's approval, and the suite runs only under the declaration qargi last accepted |
@@ -2811,6 +2812,15 @@ compares them with that page.
 - Fields: `verb` (verb), `holder` (name), `waited` (count).
 - Message: `the suite queue is busy: {holder} holds the slot, and the wait of {waited} s reached --queue-wait`
 - Next, for a lead: qargi suite status shows the holder and the waiters; run {verb} again when the holder has ended, or without --queue-wait to wait for the slot; nothing was run, recorded or counted as an attempt
+
+### suite-host-busy
+
+- Rule: With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named.
+- Why: a whole run on a host that other work keeps busy, or whose scratch filesystem is nearly full, fails for the host and not for the change, and costs the hours of a run that proves nothing; the bound is the host's and decides only when a run may start, never what a pass is.
+- Exit 1, live.
+- Fields: `verb` (verb), `cause` (enum:load,free-space), `waited` (count).
+- Message: `{verb} did not start its suite: this host is busy ({cause}) by the quiet start of qargi suite quiet, and the slot was given back`
+- Next, for a lead: the more line says what was found and the bound; run {verb} again once the work beside it has ended or the scratch filesystem has room, or change the setting of this host (qargi suite quiet shows it, qargi suite quiet --off removes it); nothing was run, recorded or counted as an attempt, and no waiver was spent
 
 ## Class suite-serve
 

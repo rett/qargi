@@ -236,6 +236,12 @@ echo "ok: updated" > "$CTL/tool"; let_slot; until_state "$H" gone
 reset; hold_slot; full '.queue_wait = 0'; send "$T/bundle"; until_state "$H" gone
 { [ "$(a .reason.code)" = suite-queue-busy ] && [ "$(runs)" = 0 ]; } && ok "queue_wait bounds the wait, and the reason is the code of the refusal" || no "queue_wait: $(out)"
 let_slot
+# the quiet start of this host applies to a run it makes for another (the stand-in QARGI_TEST_LOAD for its load): refused before the suite, the reason is the code
+reset; n=$(wc -l < "$SB/history/app.jsonl"); echo 0.90 > "$T/load"; "$DA" suite quiet --load 0.5 --wait 0 >/dev/null
+full; QARGI_TEST_LOAD=$T/load send "$T/bundle"; until_state "$H" gone
+{ [ "$(a .reason.code)" = suite-host-busy ] && [ "$(runs)" = 0 ] && [ "$(wc -l < "$SB/history/app.jsonl")" = "$n" ]; } \
+  && ok "the quiet start of the host that runs refuses a served run before its suite, and the reason is the code" || no "quiet: $(out)"
+"$DA" suite quiet --off >/dev/null
 # a commit whose suite passes only with a file that its doctor leaves (an ignored one, which git status does not show): in a clean checkout the suite fails, so it fails here
 git -C "$A" checkout -q -b feature/leaves "$D0"; echo built > "$A/.gitignore"
 printf '[ ! -e built/helper ] || echo "fail: the checkout is not clean"\nmkdir -p built; echo x > built/helper; echo "ok: tool 1.0"; echo doctor >> %s\n' "$CTL/doctors" > "$A/doctor.sh"

@@ -4186,7 +4186,7 @@ print one document of the kind qargi\-history (qargi help json qargi\-history): 
 .B qargi suite
 The queue of the whole\-suite runs of this user: take the slot, see who holds it.
 .PP
-Two whole\-suite runs of one user never overlap on a host: qargi feature verify and qargi release verify take the one slot of a queue before their suite starts and give it back when it ends and the verb has read the log, and the waiting is first in, first out. The slot is a kernel lock (flock) on a file of STATE/suite\-queue/ (mode 700) that the shell of the run holds only while the suite runs and the verb reads its log, so a verb that is killed leaves nothing stale (its suite, if it still runs, keeps the slot until it ends). Beside the lock there is a record of the holder (the pid and its start token, the project, the verb, the name, the commit, when it started) and one file for each run that waits, all mode 600; a file of a process that is gone is ignored. A run that waits prints one line on standard error naming the holder, its place and its expected start, again only when the holder or the place changes. The expected length of a run is the median of its last three passes in the history (qargi history) or what suite run \-\-expect says; it is advice for planning work around a run, and no order, bound or lock depends on it. Moving a run forward in the queue is not offered. Lead only under the current member guard, as qargi backlog graph is: a member's own checks run in its clone and never wait here. docs/reference/suite\-queue.md describes the queue; qargi help json qargi\-suite\-queue shows the fields of the document of status. suite serve makes a whole\-suite run for another host (docs/reference/suite\-serve.md).
+Two whole\-suite runs of one user never overlap on a host: qargi feature verify and qargi release verify take the one slot of a queue before their suite starts and give it back when it ends and the verb has read the log, and the waiting is first in, first out. The slot is a kernel lock (flock) on a file of STATE/suite\-queue/ (mode 700) that the shell of the run holds only while the suite runs and the verb reads its log, so a verb that is killed leaves nothing stale (its suite, if it still runs, keeps the slot until it ends). Beside the lock there is a record of the holder (the pid and its start token, the project, the verb, the name, the commit, when it started) and one file for each run that waits, all mode 600; a file of a process that is gone is ignored. A run that waits prints one line on standard error naming the holder, its place and its expected start, again only when the holder or the place changes. The expected length of a run is the median of its last three passes in the history (qargi history) or what suite run \-\-expect says; it is advice for planning work around a run, and no order, bound or lock depends on it. Moving a run forward in the queue is not offered. Lead only under the current member guard, as qargi backlog graph is: a member's own checks run in its clone and never wait here. docs/reference/suite\-queue.md describes the queue; qargi help json qargi\-suite\-queue shows the fields of the document of status. suite serve makes a whole\-suite run for another host (docs/reference/suite\-serve.md); suite quiet sets the quiet start of this host, a bound of the load and the free space that a run waits for before its suite starts.
 .RS
 .TP
 .BI "run " "\-\- COMMAND [ARGS]"
@@ -4209,6 +4209,33 @@ One line each: position (holder first, then 1, 2, ...), project, verb, name, the
 .TP
 .B \-\-json
 print one document of the draft kind qargi\-suite\-queue (qargi help json qargi\-suite\-queue): state, holder and waiting; checked against its registry file before it is printed (exit 70 when it fails).
+.RE
+.RE
+.RS
+.TP
+.B quiet
+Show, set or remove the quiet start of this host: a whole\-suite run waits for a quiet host before its suite starts.
+.br
+The setting is this host's and this user's, kept beside the queue (STATE/suite\-queue/quiet.json, mode 600), never in a repository or in the answers of a project, and unset by default. With no option it is printed; \-\-load and \-\-wait set it, \-\-off removes it. With it set, a feature verify, release verify or suite serve that has the slot of the queue reads the free space and the load before its suite starts: below the free space it is refused at once; while the 1\-minute load divided by the CPUs is above the bound it prints one line on standard error that says so and until when it waits, reads the load again every second, and goes on as soon as it is at or below the bound. When the wait runs out it gives the slot back and is refused as suite\-host\-busy (exit 1): nothing was run, recorded or counted as an attempt, no history line, no waiver of verify.environment spent. Unset, the verbs find no file and go on: their output, records and history are what they are without it. The setting decides only when a run may start: what a pass is, and what feature finish and release start accept, are the same with it, without it and under any value, so setting or removing it takes no plan. feature verify \-\-on asks another host, whose own setting applies to the run made there. qargi suite run, a run by hand, is not held back by it. Lead only under the current member guard, as the rest of qargi suite is. docs/reference/suite\-queue.md#quiet\-start describes it.
+.RS
+.TP
+.BI "\-\-load " "L"
+the bound of the 1\-minute load per CPU, a number above 0 and at most 64 with at most two decimals (0.5 is half the CPUs busy); with \-\-wait.
+.RE
+.RS
+.TP
+.BI "\-\-wait " "SECONDS"
+how long a run that has the slot waits for the load to fall to the bound, whole seconds from 0 to 86400 (0 refuses at once); with \-\-load.
+.RE
+.RS
+.TP
+.BI "\-\-free\-mib " "N"
+also refuse at once when the scratch filesystem of the run (TMPDIR when it names a directory, else /tmp) has less than N MiB free; with \-\-load and \-\-wait.
+.RE
+.RS
+.TP
+.B \-\-off
+remove the setting: a run starts as soon as it has the slot, as without one.
 .RE
 .RE
 .RS
