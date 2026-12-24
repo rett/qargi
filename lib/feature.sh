@@ -466,7 +466,7 @@ join_plan_lines() {
 join_land() {
   local n mh rd cur w dv del
   dv=$(sha_of develop)
-  while read -r n mh rd; do
+  while read -r n mh rd <&3; do
     [ -n "$n" ] || continue
     [ "$rd" != - ] || rd=''
     cur=$(sha_of "feature/$n")
@@ -498,7 +498,7 @@ join_land() {
         echo "deleted origin/feature/$n"
       else echo "note: could not delete origin/feature/$n (it moved, or origin refused)" >&2; fi
     fi
-  done < <(jq -r '.[] | [.name, (if .head == "" then "-" else .head end), (if .rdel == "" then "-" else .rdel end)] | join(" ")' <<<"$JMEMB")
+  done 3< <(jq -r '.[] | [.name, (if .head == "" then "-" else .head end), (if .rdel == "" then "-" else .rdel end)] | join(" ")' <<<"$JMEMB")   # fd 3: no step of the loop reads its lines
 }
 # sync_numbers REF: with the answer release.changelog.numbered, a warning when the changelog at REF has duplicate item numbers (the sync is done either way;
 # feature finish refuses until they are renumbered)
