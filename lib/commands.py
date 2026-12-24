@@ -913,10 +913,11 @@ COMMANDS = {
         "opts": [PROJECT_OPT,
                  opt("--kind", "only entries of this kind: suite, review, check or hand (a list, not show or stats)", "KIND", ("suite", "review", "check", "hand")),
                  opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite or check entry or the base of a review entry (a list, not show or stats)", "SHA"),
+                 opt("--base", "only the review entries whose base is this branch, the whole name (feature/NAME; a list, not show or stats); the limit applies after it", "BRANCH"),
                  opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
                  opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
                  opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],
-        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
+        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history --kind review --base feature/login --limit 1", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
     },
     "suite": {
         "summary": "The queue of the whole-suite runs of this user: take the slot, see who holds it",

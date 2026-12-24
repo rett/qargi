@@ -360,13 +360,20 @@ finishable_end() {
   refuse verify-not-finishable verb="feature verify" branch="$BR" checks="$checks"
 }
 # review_note HEAD -> one line: the newest review entry of the history whose base is this feature (qargi review check of a report-only run based on feature/NAME
-# writes one), with its verdict, the commit it was based on, the slug of the run and how many commits the head is past it; or that there is none. A note, never a
-# refusal: a review entry is evidence and no sign-off (any report-only run based on the feature leaves one), and the history never fails a verb.
+# writes one), with its verdict, the commit it was based on, the slug of the run and how many commits the head is past it; or that there is none; or, when the history
+# cannot be read, that it could not (never "no review entry"). The entries are chosen by their base before the limit (history.py --base, then --limit 1), so the newest
+# is found however many entries came after it. A note, never a refusal: a review entry is evidence and no sign-off (any report-only run based on the feature leaves one),
+# and the history never fails a verb.
 review_note() {
-  local e v sha slug far
-  e=$(python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind review --limit 1000 --json </dev/null 2>/dev/null \
-      | jq -c --arg b "$BR" 'first(.entries[] | select(.base == $b)) // empty' 2>/dev/null) || e=''
-  if [ -z "$e" ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
+  local e v sha slug far doc rc=0 why
+  local -a q=(python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind review --base "$BR" --limit 1 --json)
+  doc=$("${q[@]}" </dev/null 2>/dev/null) || rc=$?
+  if [ "$rc" = 0 ]; then e=$(jq -ce '.entries | if type == "array" then (.[0] // {}) else error("no entries") end' <<<"$doc" 2>/dev/null) || rc=$?; fi
+  if [ "$rc" != 0 ]; then
+    why=$("${q[@]}" </dev/null 2>&1 >/dev/null | grep -v '^qargi: warning: ' | head -1 | tr -d '[:cntrl:]' | cut -c1-200); why=${why#qargi: }
+    echo "review: the history could not be read (${why:-its document is not a list of entries}), so whether a review entry is based on $BR is not known"; return 0
+  fi
+  if [ "$e" = '{}' ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
   v=$(jq -r '.verdict' <<<"$e"); sha=$(jq -r '.base_sha // ""' <<<"$e"); slug=$(jq -r '.slug // "unknown"' <<<"$e" | tr -d '[:cntrl:]' | cut -c1-80)
   if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)"
   elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head"

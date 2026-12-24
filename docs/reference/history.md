@@ -50,12 +50,12 @@ A **review entry** (`entry_kind` `review`) is added by `qargi review check` of a
 ## The verb
 
 ```
-qargi history [--project P] [--kind suite|review|check|hand] [--head SHA] [--limit N] [--json]
+qargi history [--project P] [--kind suite|review|check|hand] [--head SHA] [--base BRANCH] [--limit N] [--json]
 qargi history show ID [--project P] [--json]
 qargi history stats [--project P] [--since DATE] [--json]
 ```
 
-The list is newest first, at most `--limit` entries (default 20, at most 1000). `--head` is a prefix of 4 to 64 hex digits and matches the head of a suite or check entry and the base of a review entry. The text has one row for each entry:
+The list is newest first, at most `--limit` entries (default 20, at most 1000). `--head` is a prefix of 4 to 64 hex digits and matches the head of a suite or check entry and the base of a review entry. `--base` is the whole name of a branch (`feature/NAME`) and matches the base of a review entry; every filter is applied before the limit, so `--kind review --base feature/NAME --limit 1` is the newest review entry based on that feature however many entries follow it. The text has one row for each entry:
 
 ```
 TIME                  KIND    NAME         HEAD      TREE      RESULT  SECONDS  ATTEMPT  ID

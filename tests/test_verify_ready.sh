@@ -213,6 +213,21 @@ run $F status rf
 saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
 run $F finish rf; t2=$(tokof "$(cat "$T/o")")
 saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
+# the entries are chosen by their base before any limit: a thousand newer review entries of another feature hide nothing
+jq -c 'select(.entry_kind == "review" and .base == "feature/ra")' "$HF" | head -1 > "$T/rv.json"
+awk -v n=1000 '{ for (i = 0; i < n; i++) { l = $0; sub(/"id":"[0-9a-f]*"/, sprintf("\"id\":\"%016x\"", 4096 + i), l); print l } }' "$T/rv.json" > "$T/rv.many"
+cat "$T/rv.many" >> "$HF"
+run $F status rf
+{ [ "$(jq -s '[.[] | select(.entry_kind == "review")] | length' "$HF")" -gt 1001 ] && saw '^review: revise at [0-9a-f]{12} by late-look, this head$'; } \
+  && ok "the newest entry based on the feature is found behind a thousand newer entries of another feature" || no "behind the limit: $(out)"
+# a history that cannot be read is said to be so, never taken for one without a review entry
+mv "$HF" "$T/hf.kept"; ln -s "$T/hf.kept" "$HF"
+run $F status rf
+{ saw '^review: the history could not be read \(cannot read .*\), so whether a review entry is based on feature/rf is not known$' && ! saw 'no review entry'; } \
+  && ok "a history that cannot be read is named as such in the note" || no "unreadable history: $(out)"
+run $F verify rf --checkpoint
+saw '^review: the history could not be read ' && ok "verify says the same" || no "unreadable history, verify: rc=$rc $(out)"
+rm -f "$HF"; mv "$T/hf.kept" "$HF"
 # develop inside each feature that holds a pass at its head
 run $F status rf
 { saw '^develop \([0-9a-f]{12}\) against the features that hold a pass at their head:$' && saw '^  feature/rf: develop is inside its verified head$' && ! saw '^  feature/re:'; } \

@@ -257,13 +257,16 @@ def append(project, entry, state=None, prepare=None):
     return entry
 
 
-def select(entries, kind=None, head=None):
-    """The entries of the entry_kind and of the head: a hex prefix of an entry's head, or of a review entry's base_sha."""
+def select(entries, kind=None, head=None, base=None):
+    """The entries of the entry_kind, of the head (a hex prefix of an entry's head, or of a review entry's base_sha) and of the base (a review entry's base
+    branch, the whole name)."""
     out = []
     for e in entries:
         if kind is not None and e.get("entry_kind") != kind:
             continue
         if head is not None and not any(isinstance(e.get(k), str) and e[k].startswith(head) for k in ("head", "base_sha")):
+            continue
+        if base is not None and e.get("base") != base:
             continue
         out.append(e)
     return out
@@ -850,16 +853,17 @@ def read_main(argv):
     p.add_argument("--project")
     p.add_argument("--kind", choices=ENTRY_KINDS)
     p.add_argument("--head")
+    p.add_argument("--base")
     p.add_argument("--limit", type=int)
     p.add_argument("--since")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     if (a.action == "show") != (a.id is not None):
         p.error("usage: qargi history show ID [--project P] [--json] | qargi history stats [--project P] [--since DATE] [--json]")
-    if a.action == "show" and (a.kind or a.head or a.limit is not None):
-        p.error("--kind, --head and --limit belong to the list, not to show")
-    if a.action == "stats" and (a.kind is not None or a.head is not None or a.limit is not None):
-        p.error("--kind, --head and --limit belong to the list, not to stats")
+    if a.action == "show" and (a.kind or a.head or a.base is not None or a.limit is not None):
+        p.error("--kind, --head, --base and --limit belong to the list, not to show")
+    if a.action == "stats" and (a.kind is not None or a.head is not None or a.base is not None or a.limit is not None):
+        p.error("--kind, --head, --base and --limit belong to the list, not to stats")
     if a.since is not None and a.action != "stats":
         p.error("--since belongs to stats")
     since = None
@@ -869,6 +873,8 @@ def read_main(argv):
             p.error("--since is a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ")
     if a.head is not None and not HEX_RE.match(a.head):
         p.error("--head is a hex prefix of a commit sha, 4 to 64 digits")
+    if a.base is not None and not (0 < len(a.base) <= MAX_NAME and a.base.isprintable()):
+        p.error("--base is the name of a branch, 1 to %d printable characters" % MAX_NAME)
     if a.limit is not None and not 1 <= a.limit <= MAX_LIMIT:
         p.error("--limit is a number from 1 to %d" % MAX_LIMIT)
     project = project_in_effect(a.project)
@@ -887,7 +893,7 @@ def read_main(argv):
                 print("qargi: %s" % ("no history entry of %s has the id %s" % (project, a.id) if not found else "%d history entries of %s start with %s: give more of the id" % (len(found), project, a.id)), file=sys.stderr)
                 return 1
             return emit(document(ENTRY_KIND, found[0]) if a.json else show_text(found[0]))
-        chosen = select(entries, a.kind, a.head)
+        chosen = select(entries, a.kind, a.head, a.base)
         chosen.reverse()                                   # newest first
         limit = a.limit or DEFAULT_LIMIT
         shown = chosen[:limit]

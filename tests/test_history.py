@@ -447,6 +447,9 @@ class Verb(Base):
         self.assertEqual(ids("--head", "1a2b"), [self.b["id"], self.a["id"]])
         self.assertEqual(ids("--head", "7a0b"), [self.c["id"]])                 # the base of a review entry counts as its head
         self.assertEqual(ids("--head", "1a2b", "--kind", "review"), [])
+        self.assertEqual(ids("--base", "develop"), [self.c["id"]])                # the base branch of a review entry, the whole name
+        self.assertEqual(ids("--base", "dev"), [])
+        self.assertEqual(ids("--base", "develop", "--limit", "1"), [self.c["id"]])   # the filter comes before the limit, though a newer entry follows
         rc, out, _ = self.run_cli("history", "--project", "demo", "--limit", "1")
         self.assertEqual((rc, out.count("\n")), (0, 3))
         self.assertIn("(3 more; --limit N shows more)", out)
@@ -555,7 +558,7 @@ class Verb(Base):
 
     def test_a_wrong_call_is_exit_2(self):
         for args in (["--limit", "0"], ["--limit", "1001"], ["--limit", "x"], ["--kind", "other"], ["--head", "zz"], ["--head", "abc"], ["show"], ["show", "xyz"], ["show", "abcd", "--kind", "suite"],
-                     ["bogus"], ["abcd", "show"]):
+                     ["bogus"], ["abcd", "show"], ["--base", ""], ["--base", "a\nb"], ["--base", "x" * 301], ["show", "abcd", "--base", "develop"]):
             rc, out, err = self.run_cli("history", "--project", "demo", *args)
             self.assertEqual((rc, out), (2, ""), args)
             self.assertTrue(err.strip(), args)
@@ -972,7 +975,7 @@ class Stats(Base):
 
     def test_options_that_belong_to_the_list_are_refused_as_show_refuses_them(self):
         self.put(MAIN)
-        for args in (["--head", "abcd"], ["--limit", "5"], ["--kind", "suite"], ["--kind", "review"], ["abcd"], ["--since", "yesterday"], ["--since", "2026-13-01"], ["--since", "2026-02-30"],
+        for args in (["--head", "abcd"], ["--base", "develop"], ["--limit", "5"], ["--kind", "suite"], ["--kind", "review"], ["abcd"], ["--since", "yesterday"], ["--since", "2026-13-01"], ["--since", "2026-02-30"],
                      ["--since", "2026-12-01T10:00:00"], ["--since", "2026-12-01T25:00:00Z"], ["--since", "2026-12-1"], ["--since", ""], ["--since"]):
             rc, out, err = self.run_cli("history", "stats", "--project", "demo", *args)
             self.assertEqual((rc, out), (2, ""), args)
