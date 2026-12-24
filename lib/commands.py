@@ -919,7 +919,8 @@ COMMANDS = {
                               "A part of verify.environment that the launcher's attempt refuses ends it before anything runs: a check takes no waiver. "
                               "It leaves one line of kind check in the history (the commit, its tree, the command, the result, the exit status, the failing tests and the log) and writes no record of a branch, "
                               "so it is evidence and never a verdict: feature finish, release start and release finish refuse a head that only checks have run exactly as one with no run. It exits with the status of COMMAND, "
-                              "1 when REV names no commit, outside a stored project or when the launcher refuses (the refusal suite-check-refused, with the cause no-project, rev-unknown, environment or launcher and a line that says what is wrong), and prints the failure report of a verify after a failing command. "
+                              "1 when REV names no commit, outside a stored project or when the launcher refuses (the refusal suite-check-refused, with the cause no-project, rev-unknown, environment or launcher and a line that says what is wrong) "
+                              "or when the tree of its checkout cannot be established (verify-tree-unknown, as for a verify: nothing is run and no line is written), and prints the failure report of a verify after a failing command. "
                               "It builds no clone and shares no code with suite serve, which runs a whole suite for another host in a clone of its own; the two share the functions of feature verify."),
                         examples=["qargi suite run -- bash tests/run.sh -j 4", "qargi suite run --expect 25 -- bash tests/run.sh -j 4", "qargi suite run -- make test",
                                   "qargi suite run --at agent/fix-x -- bash tests/run.sh -j 2 --tier fast"]),
