@@ -2567,6 +2567,10 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
             jq -nc --rawfile refs "$CHECK_DIR/refs.after" --arg source "$source_head" '{refs:$refs,source_head:$source}' | lc save-product "$RUN" >/dev/null || refuse verify-generation-unsaved run="$(refusal_text "$RUN")"
             medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
             echo "saved a copy of the run's output in $DA_STATE/runs/${RUN##*/} (current verified generation; repeated observation reuses it)"
+            # the noticed_not_acted_on notes of the saved copy (never of RUN/out, which the member can still write) go to the noticed store: data, never an
+            # approval. One line; whatever it says, and if it fails, the verify goes on as it would without it (a verify again records what is missing)
+            python3 -I "$(dirname "$0")/noticed.py" ingest-run "$DA_STATE/runs/${RUN##*/}" "$(reg_get "$RUN" slug)" </dev/null \
+              || echo "noticed: could not record the manifest's notes (the verify is not changed by it; qargi local verify $RUN again records them)" >&2 || :
             if [ "$RCLASS" = read-only ]; then
               saved_review_steps "${RUN##*/}" "$DA_STATE/runs/${RUN##*/}"
               echo "after scratch loss, $REVIEW_STEPS"
