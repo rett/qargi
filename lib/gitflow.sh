@@ -1569,7 +1569,7 @@ secret_scan_check() {
 # ones a step brings onto a long-lived branch for the first time: TIP --not each local branch of repo.long_lived (default master and develop) and, in a fork (the
 # answers name an upstream), upstream.into, whose line is a third party's that upstream sync only fast-forwards. A commit a long-lived branch holds is never read,
 # however it got there, so no rewrite of a pushed branch is ever asked.
-TRAILER_LOADED='' TRAILER_ON='' TRAILER_LINE='' TRAILER_KEYS='' TRAILER_UP='' TRAILER_N=0 TRAILER_SHAS='' TRAILER_HITS='' TRAILER_WHY='' TRAILER_PASS=''
+TRAILER_LOADED='' TRAILER_ON='' TRAILER_LINE='' TRAILER_KEYS='' TRAILER_UP='' TRAILER_N=0 TRAILER_SHAS='' TRAILER_HITS='' TRAILER_WHY='' TRAILER_FIX='' TRAILER_PASS=''
 TRAILER_NOT=()
 # trailer_load -> the rule, read from the stored answers ($af) by one jq as the verb runs: TRAILER_ON (1 under reject, else empty); SCRUB_EXTRA, which the matcher
 # reads (the keys of review.reject_trailers as scrub_declared reads them, lib/review.sh: a value that is no list is ["?"], which the matcher takes for a hit that says
@@ -1607,7 +1607,8 @@ trailer_load() {
 }
 # trailer_scan TIP -> 0 when no commit of the range (TIP --not TRAILER_NOT, read with git's replace objects off) has a line the rule refuses; 1 when one has: TRAILER_N
 # is the number of such commits, TRAILER_SHAS the first twenty as 12 hex digits, comma separated, and TRAILER_HITS the text of the more line (each as
-# 'SHA line N: "TEXT" (WHY)', joined with '; '); 2 when the range or a message cannot be read (TRAILER_WHY says which): a failed check, never a pass. TIP is a commit id.
+# 'SHA line N: "TEXT" (WHY)', joined with '; '); 2 when the range or a message cannot be read (TRAILER_WHY says which, TRAILER_FIX what
+# clears that cause): a failed check, never a pass. TIP is a commit id.
 # First one git log of the whole range, and its commits as they are stored (below), into files of a directory of its own under TMPDIR (mode 700, removed before the function
 # returns: a dry run makes nothing in the state), and one call of the matcher. The patterns are anchored at the start of a line and a record's first line (0x1e and the commit id) matches none, so
 # no hit there means no commit has one (TRAILER_PASS=one). A hit, a read that failed or any output that is no hit line (grep can take a message with bytes that are no
@@ -1625,8 +1626,10 @@ trailer_git() { GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_SHALLOW_FI
 trailer_scan() {
   local d rc=0
   TRAILER_N=0 TRAILER_SHAS='' TRAILER_HITS='' TRAILER_WHY='' TRAILER_PASS=''
-  [[ $1 =~ ^[0-9a-f]{7,64}$ ]] || { TRAILER_WHY="'$1' is no commit id"; return 2; }
-  d=$(mktemp -d "${TMPDIR:-/tmp}/qargi-trailers.XXXXXX") || { TRAILER_WHY="no temporary directory could be made under ${TMPDIR:-/tmp}"; return 2; }
+  TRAILER_FIX='repair the repository (git fsck; git fetch --unshallow for a shallow clone)'   # of the causes that are git's; every other one sets its own
+  [[ $1 =~ ^[0-9a-f]{7,64}$ ]] || { TRAILER_WHY="'$1' is no commit id"; TRAILER_FIX='run the verb again with the branch at a commit'; return 2; }
+  d=$(mktemp -d "${TMPDIR:-/tmp}/qargi-trailers.XXXXXX") \
+    || { TRAILER_WHY="no temporary directory could be made under ${TMPDIR:-/tmp}"; TRAILER_FIX="make room under ${TMPDIR:-/tmp}, or set TMPDIR to a directory that can be written"; return 2; }
   _trailer_scan "$1" "$d" || rc=$?
   rm -rf -- "$d"
   return "$rc"
@@ -1652,7 +1655,7 @@ trailer_hit_split() {
     | LC_ALL=C sed -e ':a' -e 's/\xc2[\x80-\x9f]\|\xd8\x9c\|\xe2\x80[\x8e\x8f\xaa-\xae]\|\xe2\x81[\xa6-\xa9]//g' -e 'ta')
 }
 _trailer_scan() { # TIP DIR
-  local tip=$1 d=$2 hit hrc revs c n=0 at enc=1 nul=1   # enc: a commit of the range may name an encoding; nul: one may hold a NUL byte (known to be none only once the range is read)
+  local tip=$1 d=$2 hit hrc revs c n=0 at gitbad enc=1 nul=1   # enc: a commit of the range may name an encoding; nul: one may hold a NUL byte (known to be none only once the range is read)
   local -a rl=()
   if trailer_git -c log.showSignature=false log --no-color --encoding=UTF-8 '--format=%x1e%H %e%n%B' "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- > "$d/range" 2>/dev/null; then
     # a commit that names an encoding: the bytes it stores are read too, appended to the same file
@@ -1678,20 +1681,21 @@ _trailer_scan() { # TIP DIR
       hrc=2; ! trailer_stored "$c" "$d/message" || { hrc=0; trailer_nul "$d/message.object" || hrc=$?; }
       case $hrc in
         1) ;;
-        0) TRAILER_WHY="the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it"; return 2;;
+        0) TRAILER_WHY="the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it"
+           TRAILER_FIX="reword ${c:0:12} on this branch, as a commit with a refused line is reworded: git then writes it anew without that byte"; return 2;;
         *) TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2;;
       esac
     fi
     trailer_git -c log.showSignature=false log -1 --no-color --encoding=UTF-8 --format=%B "$c" -- > "$d/message" 2>/dev/null \
       || { TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2; }
-    hrc=0; hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
+    gitbad='' hrc=0; hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
     if [ "$hrc" = 0 ] && [ -z "$hit" ] && [ -n "$enc" ]; then
-      if trailer_stored "$c" "$d/message"; then hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?; else hrc=1; fi
+      if trailer_stored "$c" "$d/message"; then hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?; else hrc=1 gitbad=1; fi
     fi
     case $hrc in
       0) ;;
-      2) TRAILER_WHY="review.reject_trailers could not be read"; return 2;;
-      *) TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2;;
+      2) TRAILER_WHY="review.reject_trailers could not be read"; TRAILER_FIX="see that jq runs and that review.reject_trailers of $PROJ is a list of trailer keys (qargi project validate $PROJ)"; return 2;;
+      *) TRAILER_WHY="the message of ${c:0:12} could not be read"; [ -n "$gitbad" ] || TRAILER_FIX="see that files under ${TMPDIR:-/tmp} can be written and read"; return 2;;
     esac
     [ -n "$hit" ] || continue
     n=$((n + 1))

@@ -293,7 +293,7 @@ finishable_gate() {
       case $rc in
         0) ;;
         1) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: $TRAILER_N commit(s) of $BR that no long-lived branch holds carry an attribution line the project refuses ($TRAILER_HITS); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge), then verify the new head$(trailer_join_clear)";;
-        *) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: the attribution lines of the commits of $BR that no long-lived branch holds could not be checked ($TRAILER_WHY), and finish refuses until they can be; clear it: repair the repository (git fsck; git fetch --unshallow for a shallow clone)";;
+        *) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: the attribution lines of the commits of $BR that no long-lived branch holds could not be checked ($TRAILER_WHY), and finish refuses until they can be; clear it: $TRAILER_FIX";;
       esac
       rc=0
     fi

@@ -368,6 +368,28 @@ for o in "" "--dry-run" "--plan 0123456789ab --approved go"; do
     && ok "feature finish ${o:-(plan)} refuses the head although its suite passed: both commits named, develop unmoved" || no "finish $o: rc=$rc $(out)"
 done
 
+# a check that cannot be made: verify says what clears the cause it met; the repair of the repository is named for a cause that is git's alone
+shim() { # TOOL PATTERN: a TOOL first on PATH that fails when its arguments match PATTERN, and else is the real one
+  mkdir -p "$T/shim"; printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 5;; esac\nexec %q "$@"\n' "$2" "$(type -P "$1")" > "$T/shim/$1"; chmod +x "$T/shim/$1"; }
+cannot() { # NAME WHY FIX: feature verify two2 with the shims refuses before the suite and says WHY and FIX
+  PATH=$T/shim:$PATH run $F verify two2; rm -rf "$T/shim"
+  [ $rc = 1 ] && code verify-not-finishable "feature verify" && [ ! -e "$T/ran" ] && { [ "$1" = git ] || ! sawf 'git fsck'; } \
+    && out | grep -qE "^  finish-trailer-rejected: the attribution lines of the commits of feature/two2 that no long-lived branch holds could not be checked \($2\), and finish refuses until they can be; clear it: $3\$" \
+    && ok "a check that cannot be made ($1): verify refuses and names what clears that cause" || no "cannot $1: rc=$rc $(out)"
+}
+rm -f "$T/ran"
+shim mktemp '*/qargi-trailers.*'; cannot "no temporary directory" "no temporary directory could be made under .*" "make room under .*, or set TMPDIR to a directory that can be written"
+shim jq '*".[]? | tostring"*'; cannot "the keys unread" "review.reject_trailers could not be read" "see that jq runs and that review.reject_trailers of app is a list of trailer keys \(qargi project validate app\)"
+shim grep '*co-authored-by*'; cannot "the message unread" "the message of ${a1:0:12} could not be read" "see that files under .* can be written and read"
+shim git '*" rev-list --reverse "*'; cannot git "the commits of ${h:0:12} that no long-lived branch holds could not be listed" "repair the repository \(git fsck; git fetch --unshallow for a shallow clone\)"
+start nu; p=$(tip feature/nu)
+c=$( { printf 'tree %s\nparent %s\nauthor t <t@example.net> 1700000000 +0000\ncommitter t <t@example.net> 1700000000 +0000\n\n' "$(git -C "$R" rev-parse "$p^{tree}")" "$p"; printf 'task\000\n\n%s\n' "$CO"; } | git -C "$R" hash-object -t commit -w --stdin --literally)
+git -C "$R" update-ref refs/heads/feature/nu "$c"; run $F verify nu
+[ $rc = 1 ] && [ ! -e "$T/ran" ] && ! sawf 'git fsck' && sawf "could not be checked (the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it), and finish refuses until they can be; clear it: reword ${c:0:12} on this branch, as a commit with a refused line is reworded: git then writes it anew without that byte" \
+  && ok "a commit with a NUL byte: verify refuses before the suite and says to reword it" || no "verify nul: rc=$rc $(out)"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/nu; git -C "$w" commit -q --amend --allow-empty -m "task, reworded"; git -C "$R" worktree remove --force "$w"
+run $F verify nu; [ $rc = 0 ] && ok "and after the reword it passes" || no "nul reworded: rc=$rc $(out)"
+
 # 12b. the way the refusal names clears it; the plan line; a rule switched off or changed after the plan makes the plan stale
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/two2
 GIT_SEQUENCE_EDITOR='sed -i s/^pick/reword/' GIT_EDITOR='sed -i -E "/^(Co-Authored|Signed-off)/d"' git -C "$w" rebase -q -i --rebase-merges develop >/dev/null 2>&1; git -C "$R" worktree remove --force "$w"
