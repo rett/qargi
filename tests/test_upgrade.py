@@ -78,8 +78,60 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
         self.assertEqual(self.marked(), "--user\n")                   # install.sh --user ran: it relinks every recorded runtime itself
-        for cmd in ("qargi agent refresh forge --project alpha", "qargi agent refresh forge --project beta", "qargi agent refresh scribe --project beta"):
-            self.assertIn(cmd, r.stdout)          # a name two projects hold is refreshed once for each
+        self.assertNotIn("qargi agent refresh", r.stdout)             # no list of every member
+        self.assertIn(self.NOT_CHECKED % 127, r.stderr)               # this checkout has no bin/qargi, so its check cannot run
+
+    # ---- the end of an apply: every stored project, checked by the version now installed
+
+    HEADING = "stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):"
+    NOT_CHECKED = "qargi: note: the stored projects were not checked (qargi doctor --stored: exit %d); run qargi doctor PROJECT for each"
+
+    def with_qargi(self, body, version="0.2.0"):
+        """The next commit of the origin ships a bin/qargi that notes its arguments and runs the shell text BODY."""
+        os.makedirs(os.path.join(self.origin, "bin"), exist_ok=True)
+        path = os.path.join(self.origin, "bin", "qargi")
+        with open(path, "w") as f:
+            f.write('#!/bin/bash\necho "$*" >> "%s"\n%s\n' % (os.path.join(self.t, "doctor.log"), body))
+        os.chmod(path, 0o755)
+        self.commit(version, "ships qargi " + version)
+
+    def test_the_plan_says_that_the_stored_projects_are_checked(self):
+        self.commit("0.2.0", "next")
+        lines = self.q("--branch", "develop").stdout.splitlines()
+        self.assertEqual(lines[-2], "after the apply, the version installed checks every stored project (qargi doctor --stored, offline); that check changes nothing")
+        self.assertTrue(lines[-1].startswith("plan token: "), lines)
+
+    def test_the_end_runs_the_check_of_the_new_checkout_once_with_the_lock_released(self):
+        lock = os.path.join(self.state, "upgrade.lock")
+        self.with_qargi('flock -n %s true && echo "ok  answers: alpha: valid"; echo "warn  members: beta: forge STALE"; echo "    fix: qargi agent refresh forge --project beta"; exit 1' % shlex.quote(lock))
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)                   # a finding is no failure of the upgrade
+        lines = r.stdout.splitlines()
+        i = lines.index(self.HEADING)
+        self.assertTrue(lines[i - 1].startswith("upgraded "), lines)
+        self.assertEqual(lines[i + 1:], ["ok  answers: alpha: valid", "warn  members: beta: forge STALE", "    fix: qargi agent refresh forge --project beta"])
+        self.assertNotIn("were not checked", r.stderr)
+        with open(os.path.join(self.t, "doctor.log")) as f:
+            self.assertEqual(f.read(), "doctor --stored\n")
+
+    def test_a_check_that_cannot_run_is_a_note_and_the_upgrade_has_succeeded(self):
+        for n, (body, code) in enumerate((("echo 'qargi doctor: unknown option --stored' >&2; exit 2", 2), ("echo half; exit 3", 3), ("echo Traceback >&2; exit 1", 1))):
+            self.with_qargi(body, "0.%d.0" % (n + 2))
+            r = self.apply_upgrade()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("upgraded ", r.stdout)
+            self.assertNotIn(self.HEADING, r.stdout)
+            self.assertEqual([ln for ln in r.stderr.splitlines() if "stored projects" in ln], [self.NOT_CHECKED % code])
+
+    def test_the_real_check_at_the_end_names_the_project_and_the_command(self):
+        os.makedirs(os.path.join(self.conf, "projects"))
+        with open(os.path.join(self.conf, "projects", "beta.json"), "w") as f:
+            json.dump({"schema": 1, "project": "beta", "budget_cents": "many"}, f)
+        self.with_qargi('exec %s "$@"' % shlex.quote(BIN))
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.HEADING + "\nwarn  answers: beta: not valid (", r.stdout)
+        self.assertIn("    fix: qargi project validate beta; change an answer with", r.stdout)
 
     def old_home(self, body):
         """A hermetic home (QARGI_HOME, nothing else named) whose config holds the installed-tool record and an agents.json of the given text."""
@@ -216,7 +268,7 @@ class T(unittest.TestCase):
         lines = r.stdout.splitlines()
         i = lines.index("runtimes recorded for the install (install.sh --user of the new checkout refreshes each):")
         self.assertEqual(lines[i + 1:i + 3], ["  claude-code in " + claude, "  codex in " + codex])
-        self.assertTrue(lines[i + 3].startswith("plan token"), lines)
+        self.assertTrue(lines[i + 4].startswith("plan token"), lines)
 
     def test_the_token_covers_the_runtimes(self):
         """A runtime recorded between the plan and the apply makes the plan stale: refused as plan-stale, naming what moved, and nothing is moved."""

@@ -94,6 +94,7 @@ directory is removed, nothing is changed on the host (the overlay probe's tempor
 qargi doctor --stored [--json] [--strict]: the rows answers, members and instances of every stored project and nothing of the host, sorted by project:
 one `qargi agent list` and one `qargi instances list` for all of them and one `qargi project validate` for each, at most 4 at once, offline. With --json each
 check has a `project` key and the document `"stored": true`. It is the lead's: in a member's run it is refused (member-lead-verb, exit 2) before anything is read.
+The end of `qargi upgrade` prints it, run by the version just installed.
 
 qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the checks above. It checks, inside the environment it runs in, that nothing
 of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),

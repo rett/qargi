@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # qargi upgrade: move the installed tool (the root-owned checkout install.sh recorded, for example /opt/qargi) to a newer
-# branch or tag of its origin, relink it, and say which members need `qargi agent refresh` and which skills of your library differ from the shipped ones.
+# branch or tag of its origin, relink it, and end with the check of every stored project by the version now installed
+# (qargi doctor --stored) and with the skills of your library that differ from the shipped ones.
 #
 #   upgrade.sh [--branch B | --tag T]                         plan: fetch, show what would change and print a plan token
 #   upgrade.sh [--branch B | --tag T] --plan TOKEN --approved "<your go-ahead>"    apply exactly that plan
@@ -12,10 +13,11 @@
 # anything is fetched or moved and says to run install.sh --user first. Members and agents cannot use it (the guard refuses the verb). Nothing is pushed anywhere.
 #
 # The plan token is the hash of the basis below, and every printed line of the plan is made from it (the version, the commits and the files from the two
-# commit ids), except the lines that start with note:, which are reminders and stay outside; of the signature line it holds the answer with its code, not the
+# commit ids), except the lines that start with note:, which are reminders and stay outside, and the constant line on the check that follows an apply; of the signature line it holds the answer with its code, not the
 # wording of the reason. The signature of a tag is shown and never enforced: any answer about it, `not checked` included, leaves the plan applicable.
 # The apply holds STATE/upgrade.lock from the check of the token to the end of install.sh, looks again that the checkout is where the plan found it, and
-# moves it to the commit id of the plan, never to a name.
+# moves it to the commit id of the plan, never to a name. What comes after the line `upgraded` only reads and only reports: it is no part of the plan or
+# its token, and nothing in it makes a finished upgrade fail.
 . "$(dirname "$0")/lib.sh"
 # shellcheck disable=SC2034  # verb is read by _refusal (lib/lib.sh): a refusal names the verb it refuses
 verb=upgrade
@@ -147,6 +149,7 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
   else
     echo "runtimes: none recorded in $liveconf/install.d, so the apply refuses; install one first: $root/install.sh --user"
   fi
+  echo "after the apply, the version installed checks every stored project (qargi doctor --stored, offline); that check changes nothing"
   echo "plan token: $token   (apply with: --plan $token --approved \"...\"; qargi plan show $token lists what it covers)"
   exit 0
 fi
@@ -174,8 +177,15 @@ fi
 if [ -n "$SUDO" ]; then $SUDO python3 -I -m compileall -q "$root/lib" >/dev/null 2>&1 || echo "qargi: note: the bytecode of $root/lib was not compiled, so qargi __guard starts slower (run: $SUDO python3 -I -m compileall -q $root/lib)" >&2; fi
 "$root/install.sh" --user || die "the checkout moved but install.sh --user failed; run $root/install.sh --user yourself"
 echo "upgraded $root to $label $(g rev-parse --short HEAD) (approved: $APPROVED)"
-n=$(jq -r '(.projects // {}) | to_entries[] | .key as $p | .value | keys[] | "qargi agent refresh " + . + " --project " + $p' "$MEMBERS_FILE" 2>/dev/null || true)
-[ -z "$n" ] || printf 'members to refresh if the member definition changed:\n%s\n' "$(sed 's/^/  /' <<<"$n")"
+exec 8>&-   # the end of the locked part
+# every stored project, as the checkout now in place judges it: its own qargi is run, as you. It answers 0, or 1 on a failure; any
+# other status, or no output, is a check that did not run (a version without --stored, for one)
+rc=0; st=$("$root/bin/qargi" doctor --stored 2>/dev/null) || rc=$?
+if [ "$rc" -le 1 ] && [ -n "$st" ]; then
+  printf 'stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):\n%s\n' "$st"
+else
+  echo "qargi: note: the stored projects were not checked (qargi doctor --stored: exit $rc); run qargi doctor PROJECT for each" >&2
+fi
 # the skills of your library that the checkout now in place ships (packs/) and whose copy differs from the shipped one: one line each, with the command
 # that takes the shipped text. Read only: the library is changed by the seed verb, with a plan and your approval (lib/packs_check.py, stale)
 st=$(python3 -I "$lib/packs_check.py" stale "$root/packs" "$DA_CONF/packs" 2>/dev/null || true)

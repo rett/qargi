@@ -1519,7 +1519,7 @@ COMMANDS = {
                  "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}. "
                  "With --stored it checks every stored project and nothing of the host: the rows answers, members and instances of each, sorted by project, from one qargi agent list, one qargi instances list and one "
                  "qargi project validate for each project (at most 4 at once), offline. With --json each check then has a project key and the document has \"stored\": true. It takes no project and no --managed, and in a member's run it is refused "
-                 "(member-lead-verb, exit 2) before anything is read. "
+                 "(member-lead-verb, exit 2) before anything is read. The end of qargi upgrade prints it. "
                  "With --managed it makes none of these checks and checks instead, inside the environment it runs in, that nothing of the forbidden list of a managed lead is reachable "
                  "(the section forbidden of qargi paths --json, the conditions of the lead seat's R101): one line per id, ok or fail, a failure naming the check of R101 it makes "
                  "(authority-store: a stat of the authority store where the authority side resolves it fails; credentials-directory: a stat of CONF/credentials fails; owner-keys: no file of ~/.ssh "
@@ -1936,8 +1936,9 @@ COMMANDS = {
                  "it covers the answer with its code, and for a signed tag the key and the content of the owner signers file. An apply whose plan differs is refused (plan-stale) and names "
                  "what moved. With --plan TOKEN --approved \"...\" it takes a lock (a second apply waits for the first), checks that the installed checkout has not moved and "
                  "moves it to exactly the commit the plan named: a branch on the current branch goes forward only (fast-forward), another branch is checked out at that commit, a tag is "
-                 "checked out detached. install.sh --user then runs as you, and the members to refresh are listed; an apply with no runtime recorded for the install is refused before anything is fetched. "
-                 "The git commands that write into the checkout run through sudo (QARGI_SUDO names another command). After the members to refresh, the end of the upgrade lists, one line each, "
+                 "checked out detached. install.sh --user then runs as you; an apply with no runtime recorded for the install is refused before anything is fetched. "
+                 "The git commands that write into the checkout run through sudo (QARGI_SUDO names another command). Then the version now installed checks every stored project (qargi doctor --stored, offline) and prints its rows, "
+                 "each warning with the command that clears it; when that check cannot run, a note says so and the upgrade has still succeeded. It is not part of the plan or its token. Last come, one line each, "
                  "the skills of your library that qargi ships and whose copy differs from the shipped one, with the command that takes the shipped text (it only reports; "
                  "see qargi help skill check). A member or agent cannot use it."),
         "scripts": ["upgrade.sh"],
