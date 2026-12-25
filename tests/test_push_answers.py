@@ -360,7 +360,7 @@ class Verbs(unittest.TestCase):
     def audit(self):
         try:
             with open(os.path.join(self.t, "s", "audit.log")) as f:
-                return [json.loads(line) for line in f.read().splitlines()]
+                return [json.loads(line) for line in f.read().split("\n") if line]      # not splitlines: a value may hold U+2028
         except FileNotFoundError:
             return []
 
