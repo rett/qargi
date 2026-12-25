@@ -110,7 +110,7 @@ refusal changes nothing.
    - Every `qargi local clean RUN` (also by `--applied` and `--stale`) also removes the saved scrub record of the run that
      `qargi review check` keeps in the state, so a run that was checked and never applied leaves none behind.
 3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
-   sign-off of exactly that head (a review run; its verdict is advice), `qargi feature verify NAME` (the one whole-suite run per
+   sign-off of exactly that head (`qargi feature review NAME`, [below](#the-sign-off-of-a-feature)), `qargi feature verify NAME` (the one whole-suite run per
    feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
    this order: `feature finish` asks for the passing run and not for a sign-off.
@@ -124,8 +124,8 @@ refusal changes nothing.
    (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
    taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
    its pass is an ordinary pass, and `feature finish` makes all of its checks again.
-   `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
-   (`review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)`, or that there is none). It is a note: a review entry is evidence, not
+   `verify`, `status` and the plan of `finish` also print whether the head has a sign-off, and the newest review entry of the history whose base is the feature
+   (`review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)`, or that there is none). It is a note: a review entry without the mark is evidence, not
    a sign-off.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
@@ -623,6 +623,45 @@ worktree and a run with `--resolved` uses it only when it is a merge of exactly 
 (any other file is removed and the merge made anew). A finish that fails otherwise (the second merge fails without a conflict, or its
 changelog check refuses) removes the file it wrote; one an earlier run wrote stays.
 
+## The sign-off of a feature
+
+`qargi feature review NAME` gets the independent review of a finished feature at exactly its head. It is one command for what a lead did by hand:
+
+1. It writes the brief from git and the records: the head and its tree, the diff stat, the state of the whole suite and the gates, and by name
+   every changed file that defines or runs checks (CI definitions, test files, and files that the test command, a gate or a CI definition names).
+2. It prepares a report-only run at that head on the profile `advisor`, and starts it when the project's runtime is one that `qargi local run` starts.
+   With a runtime that works in the lead's own session it prints the path of the task block and exits 4; the same command, typed again when the
+   member is done, takes the report in.
+3. It compares the refs (`qargi local verify`), checks the report (`qargi review check`), writes the review entry of the
+   [history](../reference/history.md), keeps the report as `STATE/history/signoff/PROJECT-NAME.RUN.report.md` and closes the run.
+
+An `accept` gets the mark `signoff` in its entry, which binds the head and the tree. The exit status is 0 only when the head has a sign-off.
+`feature status`, `feature verify` and the plan of `feature finish` show it. **Nothing is accepted or refused because of it.**
+
+**CI definitions.** When the feature changes a file that says what the hosting service runs (`lib/check-files.json` holds the patterns), the report has
+a section `# Check definitions` with one heading `## accept PATH` for each such file, both names of a moved one included. Under each stand one line
+that the diff adds or removes in that file, copied after `> `, and the reviewer's own words. qargi compares the section with git. A file left out, a
+line that is not in the diff, the same words for two files or a `## revise PATH` makes an accept no sign-off. The brief lists the names
+and no line of the diff, so a report that only repeats the brief fails. That is as far as a program can tell: it shows that the reviewer opened each
+change, not that it understood it.
+
+**What leaves no mark.** A `revise`; a runtime that did not start; a reviewer that died; a report that cannot be read; a head that moved meanwhile. The
+refusal (`signoff-not-taken`) says why, and the same command goes on from there: it drops a run without a report, and it closes a run of an older head,
+whose report stays in the history as an ordinary entry of its own commit. A report that is there and cannot be used is replaced with `--again`.
+
+**A second review.** A head with a review that says `revise` is not reviewed again by accident (`signoff-revised`). `--again` asks another reviewer, and
+every `revise` at the head stays in the lines beside the accept, whoever ran it.
+
+**Who can write the mark.** Only `feature review`, for the run it recorded itself. `qargi review check` by hand writes an ordinary entry, a member run is
+refused, and an import of a lead-state bundle takes the mark off. For a runtime that `local run` starts, the report counts only as that run left it. For a
+member of the lead's own session qargi cannot tell who wrote the report. The history is a file of the lead's own user and the mark is no signature: a
+process with the lead's rights can forge it.
+
+**Joins.** A clean join needs no sign-off of its own when each member has one at the head that was merged. It is clean when every commit on its
+first-parent line since develop is a merge of a member or of develop, and git makes the same merge without help (`git show --remerge-diff` is empty). A
+conflict resolved by hand, a changed merge or a commit of its own gives the join work nobody signed off: it needs a review at its own head, and the
+`sign-off:` line names that commit.
+
 ## A join of two features
 
 Two features that are both reviewed and waiting may share one whole-suite run, one finish and one approval, never more than two.
@@ -664,6 +703,8 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   completed, to a head develop holds or not, is kept with its lease and named on standard error.
 - Never hold a ready feature back for a join, and never finish a member on the join's run. A failed run of a join is followed as any
   failed run: a fix is a new commit on the join (or a member merged again) with its affected checks and a review, then verify.
+- A clean join of members that each have a sign-off needs none of its own; any other join does
+  ([The sign-off of a feature](#the-sign-off-of-a-feature)).
 
 ## A dry run before asking the owner
 

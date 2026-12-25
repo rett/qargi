@@ -75,6 +75,9 @@ compares them with that page.
 | [`join-too-many`](#join-too-many) | feature | 1 | live | A join feature holds two features at most |
 | [`join-member-moved`](#join-member-moved) | feature | 1 | live | A join is finished only while the head of each member feature is inside it |
 | [`join-other-feature`](#join-other-feature) | feature | 1 | live | A join holds the work of its members and of no other feature, and no member is a join itself |
+| [`signoff-behind-develop`](#signoff-behind-develop) | feature | 1 | live | A feature is reviewed when it holds develop |
+| [`signoff-revised`](#signoff-revised) | feature | 1 | live | A head with a review that says revise is not reviewed again by accident |
+| [`signoff-not-taken`](#signoff-not-taken) | feature | 1 | live | A sign-off is written only for a whole review of exactly this head |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
@@ -587,6 +590,33 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `feature` (ref).
 - Message: `{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed`
 - Next, for a lead: merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work
+
+### signoff-behind-develop
+
+- Rule: A feature is reviewed when it holds develop.
+- Why: finish refuses a feature behind develop, and the sync makes another head: the review would be spent on a head that cannot be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: {branch} does not hold develop; no review was started`
+- Next, for a lead: qargi feature sync NAME, run the covering checks of the merged head, then review it
+
+### signoff-revised
+
+- Rule: A head with a review that says revise is not reviewed again by accident.
+- Why: asking again until a reviewer accepts would hide what the first one found.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise; no other was started`
+- Next, for a lead: fix what it found and review the new head; when it was wrong, --again asks another reviewer of the same head, and the revise stays in view beside its verdict
+
+### signoff-not-taken
+
+- Rule: A sign-off is written only for a whole review of exactly this head.
+- Why: a review that did not run to its end, was of another commit, or left a changed CI definition out has not judged what would be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha), `why` (enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry).
+- Message: `{verb}: {branch} at {head} has no sign-off ({why})`
+- Next, for a lead: clear what the more lines name, then run the same command again; --again drops the open review and asks a new reviewer
 
 ### feature-merge-unverified
 

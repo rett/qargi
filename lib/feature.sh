@@ -22,6 +22,9 @@
 #                                                  after the secret scan of what the push sends passes (push-secret-scan: from origin's tip of the branch, else of
 #                                                  develop, to the head; a refusal comes after the verb's own work, and nothing is pushed).
 #   feature.sh status NAME [--project P]
+#   feature.sh review NAME [--again] [--scratch DIR] [--project P]
+#                                                  the independent sign-off of the feature's head (lib/feature_review.sh): the brief, a report-only run on the advisor profile, the
+#                                                  check of its report, the history entry with the mark `signoff` and the close of the run, in one command
 #   feature.sh verify NAME [--project P] [--checkpoint] [--waive-environment PARTS --plan T --approved W] [--queue-wait SECONDS]
 #                                                  the whole suite on the feature's head (the checkpoint before finishing). First it makes the checks of finish that need
 #                                                  no suite (finishable_gate): one that fails refuses the run as verify-not-finishable with nothing made, queued or spent,
@@ -65,7 +68,7 @@
 verb=${1:-}; shift || true
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="feature $verb"
-NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT=''
+NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT='' SCRATCH=''
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
@@ -74,6 +77,7 @@ while [ $# -gt 0 ]; do
     --queue-wait) need_val "$1" $#; QUEUE_WAIT=$2; case $QUEUE_WAIT in ''|*[!0-9]*) usage_die "--queue-wait takes a whole number of seconds (0 refuses at once when the slot is not free)";; esac; shift 2;;
     --on) need_val "$1" $#; ON_DEST=$2; [[ $ON_DEST =~ ^[A-Za-z0-9_][][A-Za-z0-9_.@:%/-]{0,199}$ ]] || usage_die "--on takes a destination of ssh: a host of its configuration, USER@HOST or ssh://USER@HOST:PORT"; shift 2;;
     --again) AGAIN=1; shift;;
+    --scratch) need_val "$1" $#; SCRATCH=$2; shift 2;;
     --checkpoint) CHECKPOINT=1; shift;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
     -*) usage_die "unknown option $1";;
@@ -82,7 +86,7 @@ while [ $# -gt 0 ]; do
 done
 export PLAN_ARG   # need_plan reads it
 if [ "$verb" = list ] || [ "$verb" = park ]; then NAME_ARG=-; fi
-[ -n "$NAME_ARG" ] || usage_die "usage: qargi feature start|list|park|sync|merge|status|verify|finish NAME [BRANCH] [--project P]"
+[ -n "$NAME_ARG" ] || usage_die "usage: qargi feature start|list|park|sync|merge|status|review|verify|finish NAME [BRANCH] [--project P]"
 { [ "$verb" = list ] || [ "$verb" = park ]; } || printf '%s' "$NAME_ARG" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#NAME_ARG}" -le 40 ] || die "'$NAME_ARG' is not a feature name: kebab-case, lower-case letters, digits and single '-' (at most 40)"
 case $NAME_ARG in master|develop) die "'$NAME_ARG' is a long-lived branch";; esac
 case $verb in status|verify) actor_check feature "feature $verb" "$NAME_ARG" || exit $?;; esac   # a coordinator label: the feature this verb acts on is its own, checked where the name is resolved
@@ -92,12 +96,14 @@ export RESOLVED
 [ -z "$QUEUE_WAIT" ] || [ "$verb" = verify ] || usage_die "--queue-wait belongs to feature verify"
 [ -z "$ON_DEST" ] || [ "$verb" = verify ] || usage_die "--on belongs to feature verify"
 [ -z "$CHECKPOINT" ] || [ "$verb" = verify ] || usage_die "--checkpoint belongs to feature verify"
-[ -z "$AGAIN" ] || [ -n "$ON_DEST" ] || usage_die "--again belongs to feature verify --on DEST: a verify on this host always runs the suite"
+[ -z "$AGAIN" ] || [ -n "$ON_DEST" ] || [ "$verb" = review ] || usage_die "--again belongs to feature verify --on DEST and to feature review: a verify on this host always runs the suite"
+[ -z "$SCRATCH" ] || [ "$verb" = review ] || usage_die "--scratch belongs to feature review"
 [ -z "$ON_DEST" ] || [ -z "$WAIVE_SET" ] || usage_die "--waive-environment does not go with --on: a part of verify.environment is waived for a run on this host only"
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
 [ -z "$EXPECT_TREE" ] || [ "$verb" = merge ] || [ "$verb" = finish ] || usage_die "--expect-tree belongs to feature merge and feature finish"
-case $verb in start|sync|merge|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, verify and finish";; esac
+case $verb in start|sync|merge|review|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, review, verify and finish";; esac
 . "$(dirname "$0")/gitflow.sh"
+. "$(dirname "$0")/feature_review.sh"
 [ -z "$ON_DEST" ] || { . "$(dirname "$0")/suite_on.sh"; on_not_member; }
 # shellcheck disable=SC2034  # MERGE_EXPECT_TREE is read by merge_step (gitflow.sh)
 MERGE_EXPECT_TREE=$EXPECT_TREE   # it refuses a merge whose tree is not this one before it returns, so no ref moves
@@ -110,6 +116,7 @@ feat_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary
   local rc=$?
   [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"; [ -z "${MERGE_MSG_FILE:-}" ] || rm -f "$MERGE_MSG_FILE"; [ -z "${BODY_FILE:-}" ] || rm -f "$BODY_FILE"
   [ -z "$ON_DEST" ] || on_clean
+  signoff_clean
   on_exit
   dry_finish "$rc"
 }
@@ -117,7 +124,7 @@ trap feat_exit EXIT
 # shellcheck disable=SC2154  # PROJ and TESTCMD come from project_load
 project_load "feature $verb"
 # the declared gates (the answer gates; lib/gates.py) replace test_command in the verbs that read or make the whole-suite record: the feature tier
-case $verb in status|verify|finish) gates_load feature;; esac
+case $verb in status|review|verify|finish) gates_load feature;; esac
 # verify.environment (lib/suite_env.py): the declaration, and the id that `verified` selects the suite record by; status only reports a finding
 case $verb in status) suite_env_load report;; verify|finish) suite_env_load refuse;; esac
 # NAME is a feature, or (feature merge only) a detached long-lived branch of the answers (repo.detached): the target of a merge, no feature
@@ -388,8 +395,9 @@ finishable_end() {
 # writes one), with its verdict, the commit it was based on, the slug of the run and how many commits the head is past it; or that there is none; or, when the history
 # cannot be read, that it could not (never "no review entry"). The entries are chosen by their base before the limit (history.py --base, then --limit 1), so the newest
 # is found however many entries came after it. A note, never a refusal: a review entry is evidence and no sign-off (any report-only run based on the feature leaves one),
-# and the history never fails a verb.
+# and the history never fails a verb. The lines on the sign-off of the head come first (signoff_note, lib/feature_review.sh); an entry that is one is named so here.
 review_note() {
+  signoff_note "$1"
   local e v sha slug far doc rc=0 why
   local -a q=(python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind review --base "$BR" --limit 1 --json)
   doc=$("${q[@]}" </dev/null 2>/dev/null) || rc=$?
@@ -401,6 +409,7 @@ review_note() {
   if [ "$e" = '{}' ]; then echo "review: no review entry based on $BR in the history"; return 0; fi
   v=$(jq -r '.verdict' <<<"$e"); sha=$(jq -r '.base_sha // ""' <<<"$e"); slug=$(jq -r '.slug // "unknown"' <<<"$e" | tr -d '[:cntrl:]' | cut -c1-80)
   local note=' (a note: no sign-off, refuses nothing)'   # any report-only run based on the feature leaves such an entry
+  [ "$(jq -r '.signoff | type' <<<"$e")" != object ] || note=' (the sign-off of that commit)'
   if [ -z "$sha" ]; then echo "review: $v by $slug (the entry names no commit)$note"
   elif [ "$sha" = "$1" ]; then echo "review: $v at ${sha:0:12} by $slug, this head$note"
   elif g merge-base --is-ancestor "$sha" "$1" 2>/dev/null; then far=$(g rev-list --count "$sha..$1"); echo "review: $v at ${sha:0:12} by $slug, $far commit(s) behind$note"
@@ -1223,6 +1232,7 @@ case $verb in
     remote_report "$BR"; remote_report develop
     wt_outside_report
     if mout=$("$(dirname "$0")/marshal.sh" status "$NAME_ARG" --project "$PROJ" 2>/dev/null); then printf '%s\n' "$mout"; fi;;
+  review) feature_review;;
   verify)
     marshal_gate "$NAME_ARG"
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
@@ -1440,5 +1450,5 @@ case $verb in
       fi
     fi
     feature_finish_tail;;
-  *) usage_die "usage: qargi feature start|list|park|sync|merge|status|verify|finish NAME [BRANCH] [--project P]";;
+  *) usage_die "usage: qargi feature start|list|park|sync|merge|status|review|verify|finish NAME [BRANCH] [--project P]";;
 esac

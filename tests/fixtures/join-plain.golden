@@ -4,6 +4,7 @@ feature plain of app on feature/plain at SHA, 2 commit(s) ahead of develop, 0 be
   SHA add p1.txt
 full suite: not run on this branch
   next: qargi feature verify plain
+sign-off: none at this head: qargi feature review plain
 review: no review entry based on feature/plain in the history
   origin feature/plain: not on origin (local SHA)
   origin develop: remote SHA, local SHA (same)
@@ -20,6 +21,7 @@ feature/plain: 2 ahead, 0 behind develop; no purpose recorded [lead lead-one]
 no file is changed by more than one open feature
 rc=0
 ### feature verify plain
+sign-off: none at this head: qargi feature review plain
 review: no review entry based on feature/plain in the history
 running the whole suite on feature/plain at SHA: true
 expected length: unknown (no pass of app in the history that can be read)
@@ -33,6 +35,7 @@ push addresses: 'TMP/origin.git' (the approval covers these; a push to origin is
 proof line: [qargi-proof] v1 tree SHA head SHA result pass at AT seconds N qargi VERSION run command suite SHA env none
   origin develop: remote SHA, local SHA (same)
   origin feature/plain: not on origin (local SHA)
+sign-off: none at this head: qargi feature review plain
 review: no review entry based on feature/plain in the history
   brings 2 commit(s) into develop:
     SHA Merge branch 'agent/p1' into feature/plain
@@ -176,6 +179,7 @@ push addresses: 'TMP/origin.git' (the approval covers these; a push to origin is
 proof line: [qargi-proof] v1 tree SHA head SHA result pass at AT seconds N qargi VERSION run command suite SHA env none
   origin develop: remote SHA, local SHA (same)
   origin feature/plain: not on origin (local SHA)
+sign-off: none at this head: qargi feature review plain
 review: no review entry based on feature/plain in the history
   brings 2 commit(s) into develop:
     SHA Merge branch 'agent/p1' into feature/plain

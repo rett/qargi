@@ -541,6 +541,36 @@
       "message": "{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed",
       "next": {"lead": "merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work", "host": "merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work"}
     },
+    "signoff-behind-develop": {
+      "rule": "A feature is reviewed when it holds develop",
+      "why": "finish refuses a feature behind develop, and the sync makes another head: the review would be spent on a head that cannot be merged",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref"},
+      "message": "{verb}: {branch} does not hold develop; no review was started",
+      "next": {"lead": "qargi feature sync NAME, run the covering checks of the merged head, then review it", "host": "qargi feature sync NAME, run the covering checks of the merged head, then review it"}
+    },
+    "signoff-revised": {
+      "rule": "A head with a review that says revise is not reviewed again by accident",
+      "why": "asking again until a reviewer accepts would hide what the first one found",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: a review of {branch} at {head} says revise; no other was started",
+      "next": {"lead": "fix what it found and review the new head; when it was wrong, --again asks another reviewer of the same head, and the revise stays in view beside its verdict", "host": "fix what it found and review the new head; when it was wrong, --again asks another reviewer of the same head, and the revise stays in view beside its verdict"}
+    },
+    "signoff-not-taken": {
+      "rule": "A sign-off is written only for a whole review of exactly this head",
+      "why": "a review that did not run to its end, was of another commit, or left a changed CI definition out has not judged what would be merged",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha", "why": "enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry"},
+      "message": "{verb}: {branch} at {head} has no sign-off ({why})",
+      "next": {"lead": "clear what the more lines name, then run the same command again; --again drops the open review and asks a new reviewer", "host": "clear what the more lines name, then run the same command again; --again drops the open review and asks a new reviewer"}
+    },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",
       "why": "verify is what compares the refs of the repository with the ones the run was prepared on, so a run that never passed it may have moved a branch nobody looked at, and the merge would take its work in unchecked",

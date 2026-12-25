@@ -1,4 +1,5 @@
 ### feature verify f
+sign-off: none at this head: qargi feature review f
 review: no review entry based on feature/f in the history
 running the whole suite on feature/f at SHA: echo suite-ran; touch TMP/ran
 expected length: unknown (no pass of app in the history that can be read)
@@ -8,6 +9,7 @@ rc=0
 ### feature status f
 feature f of app on feature/f at SHA, 0 commit(s) ahead of develop, 0 behind
 full suite: pass at this head
+sign-off: none at this head: qargi feature review f
 review: no review entry based on feature/f in the history
 develop (SHA) against the features that hold a pass at their head:
   feature/f: develop is inside its verified head
@@ -45,6 +47,7 @@ rc=0
   "tree": "SHA"
 }
 ### feature verify f
+sign-off: none at this head: qargi feature review f
 review: no review entry based on feature/f in the history
 running the whole suite on feature/f at SHA: echo before-fail; exit 3
 expected length: ~1 min (approximate: the last passes of app under any command)
@@ -58,6 +61,7 @@ rc=1
 feature f of app on feature/f at SHA, 0 commit(s) ahead of develop, 0 behind
 full suite: fail at this head
   runs of this head, oldest first: pass (another command or environment; ran AT; took Ns), pass (another command or environment; ran AT; took Ns), fail (ran AT; took Ns)
+sign-off: none at this head: qargi feature review f
 review: no review entry based on feature/f in the history
 feature f of app
   status: active

@@ -122,6 +122,9 @@ full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_p
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
 # Not a measurement on the reference machine: 79 s alone on a second host of 8 CPUs at a load under 2; re-recorded at the next whole run. Budget ceil(79 * 1.10) = 87 s.
 full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/gitflow.sh lib/history.py lib/lead_usage.py lib/refusals.json
+# The sign-off of a feature (qargi feature review): about nineteen reviews by a stand-in runtime, each a whole local run (prepare, run, verify, check, clean). Not a
+# measurement on the reference machine: 427 s on a second host that carried other work; re-recorded at the next whole run.
+full | par | 1300 | 470 | bash tests/test_feature_review.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/test_feature_review.sh
 # A join of two features (lib/feature.sh join_*): merge, verify, finish and its completion of about fifteen features of a scratch project. Not a measurement on the
 # reference machine: 173 s alone on a second host of 8 CPUs at a load under 2, with the case of a graft file beside a join; re-recorded at the next whole run.
 # Budget ceil(173 * 1.10) = 191 s; timeout about three times what it took on a development host that carried other load.
