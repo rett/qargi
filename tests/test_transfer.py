@@ -321,7 +321,7 @@ class Import(Env):
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn(line % '["refs/other/abc*"]', r.stdout)
-        self.assertIn("an import approves none", r.stdout)
+        self.assertIn("an import approves none, and one that changes the answer removes the approved copy", r.stdout)
         self.assertEqual(jd(dst)["runs"], doc["runs"])
         self.assertFalse(os.path.exists(os.path.join(state, "approved")))
         r = self.qargi(["import", a, "--only", "config", "--mode", "overwrite", "--dry-run"], env=t)   # the same answer: nothing to name

@@ -84,6 +84,29 @@ def bound(doc):
     return {"conf": os.path.realpath(paths.conf()), "id": pid, "repo": common}, ""
 
 
+def tied(doc):
+    """What an approval stands on in the answers DOC, as one text: runs.owned_refs, the project id and repo.path."""
+    def of(*keys):
+        v = doc
+        for k in keys:
+            v = v.get(k) if isinstance(v, dict) else None
+        return v
+    return json.dumps([of("runs", "owned_refs") or None, of("id"), of("repo", "path")], sort_keys=True)
+
+
+def withdraw(name, old, new, state=None):
+    """For a writer of the answers that is not the lead's project set (qargi import, lead state import), before it stores them: OLD and NEW are the answers of project
+    NAME before and after, None for none. When it adds or deletes the answers, or changes what an approval stands on (tied), the copy is removed, so that no
+    later import of the answers approved once brings the approval back. The line to print when there was a copy, else "". Damaged or OSError: the copy may still be there, so
+    the answers must not be stored."""
+    if old is not None and new is not None and tied(old) == tied(new):
+        return ""
+    if not approved_store.update(store(state), name, None, WHAT):
+        return ""
+    return ("the approved copy of runs.owned_refs of %s is removed: a plain local clean of a finished run uses the answer only after qargi project set %s runs.owned_refs"
+            % (name, name))
+
+
 def names(value):
     """True for a list of strings."""
     return isinstance(value, list) and all(isinstance(x, str) for x in value)

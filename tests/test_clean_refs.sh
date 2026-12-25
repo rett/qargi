@@ -142,15 +142,25 @@ cp "$T/copy.json" "$CP"; echo '{' > "$F"; refused "$R" "" "answers that cannot b
 rm -f "$F"; refused "$R" "$KEEP" "no answers file"
 cp "$T/approved-answers.json" "$F"
 
-# import: the plan names the change, and nothing is approved by it
+# import: the plan names the change, nothing is approved by it, and the copy goes, so that importing the answers once approved does not bring the approval back
+$DA export --only config --no-encrypt --out "$T/old.tar.gz" >/dev/null 2>&1 || no "(setup) export of the approved answers"
 jq '.runs.owned_refs = ["refs/tool/che*"]' "$T/approved-answers.json" > "$F"
 $DA export --only config --no-encrypt --out "$T/a.tar.gz" >/dev/null 2>&1 || no "(setup) export"
 cp "$T/approved-answers.json" "$F"; printf 'y\n' > "$T/in"; : > "$T/tty"
-out=$(QARGI_TTY_IN=$T/in QARGI_TTY_OUT=$T/tty $DA import "$T/a.tar.gz" --only config --project app --mode overwrite 2>&1 </dev/null); rc=$?
-[ $rc = 0 ] && grep -qF 'runs.owned_refs of project app: ["refs/tool/check-*"] -> ["refs/tool/che*"]' <<<"$out" && [ "$(jq -c .runs.owned_refs "$F")" = '["refs/tool/che*"]' ] && cmp -s "$CP" "$T/copy.json" \
-  && ok "the plan of an import names the change of runs.owned_refs, and the import records no approval" || no "import: rc=$rc $out"
-refused "$R" "${NOTE}it differs from the copy the lead approved" "an answer that an import brought"
-cp "$T/approved-answers.json" "$F"
+imp() { QARGI_TTY_IN=$T/in QARGI_TTY_OUT=$T/tty $DA import "$1" --only config --project app --mode overwrite 2>&1 </dev/null; }
+GONE='the approved copy of runs.owned_refs of app is removed'
+echo '{"projects": 3}' > "$CP"; out=$(imp "$T/a.tar.gz"); rc=$?
+[ $rc != 0 ] && grep -q "could not be removed.*nothing was imported" <<<"$out" && cmp -s "$F" "$T/approved-answers.json" && ok "an import that cannot remove the approved copy stores nothing" || no "import, damaged copy: rc=$rc $out"
+cp "$T/copy.json" "$CP"; out=$(imp "$T/old.tar.gz"); rc=$?
+[ $rc = 0 ] && cmp -s "$CP" "$T/copy.json" && ! grep -q "$GONE" <<<"$out" && ok "an import that changes nothing of it leaves the copy" || no "import, same answer: rc=$rc $out"
+out=$(imp "$T/a.tar.gz"); rc=$?
+[ $rc = 0 ] && grep -qF 'runs.owned_refs of project app: ["refs/tool/check-*"] -> ["refs/tool/che*"]' <<<"$out" && [ "$(jq -c .runs.owned_refs "$F")" = '["refs/tool/che*"]' ] && grep -q "$GONE" <<<"$out" && [ -z "$(jq -r '.projects.app // empty' "$CP")" ] \
+  && ok "the plan of an import names the change of runs.owned_refs, and the import removes the approved copy" || no "import: rc=$rc $out"
+refused "$R" "${NOTE}the lead has not approved it" "an answer that an import brought"
+out=$(imp "$T/old.tar.gz"); rc=$?
+[ $rc = 0 ] && [ "$(jq -c .runs.owned_refs "$F")" = "$PAT" ] || no "(setup) the second import: rc=$rc $out"
+refused "$R" "${NOTE}the lead has not approved it" "the answer approved once, brought back by a second import"
+cp "$T/approved-answers.json" "$F"; cp "$T/copy.json" "$CP"
 
 # unset, init --force, attach --force and remove take the approval away, and the answers written back by hand do not bring it back
 gone_after() { # WHAT

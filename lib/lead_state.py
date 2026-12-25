@@ -2389,6 +2389,16 @@ class Import:
         finally:
             os.close(fd)
 
+    def withdraw_owned_refs(self, it, say):
+        """Before the answers are stored: the approved copy of runs.owned_refs goes when they change what it stands on (lib/owned_approval.py withdraw)."""
+        O = load_lib("owned_approval")
+        try:
+            line = O.withdraw(self.project, answers_of(self.a.conf, self.project), json.loads(it.want), self.roots.state)
+        except (O.approved_store.Damaged, OSError) as e:
+            raise Fail("the approved copy of runs.owned_refs of %s could not be removed (%s): its answers were not stored" % (self.project, e))
+        if line:
+            say("  " + line)
+
     def step_files(self, name, items, rec, say):
         n = {}
         for it in items:
@@ -2403,6 +2413,8 @@ class Import:
             if it.f["class"] != "repo":
                 self.content(it.f)                         # the bytes are verified again right before they are written
             if act in ("write", "merge") and not (name == "checks" and it.f["rel"].endswith(".jsonl")):
+                if name == "answers":
+                    self.withdraw_owned_refs(it, say)
                 self.write_item(it)
             elif act in ("write", "extend"):
                 self.extend_history(it)

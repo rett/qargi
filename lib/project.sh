@@ -1005,7 +1005,7 @@ verify_env_gate() {
 # runs.owned_refs decides which changed refs a plain local clean of a finished run accepts, so clean reads today's answer only while it equals the copy of what the
 # lead gave to project set, kept in the state (lib/owned_approval.py, STATE/approved/owned-refs.json). Only owned_record writes it, from the value on the lead's
 # command line, never from the answers file, which a member without the member sandbox can write at any moment. Every other route that stores or removes the
-# answers (init, new, attach, unset, remove) takes the copy away first (owned_drop): what then fails leaves no copy, and clean refuses.
+# answers (init, new, attach, unset, remove) takes the copy away first (owned_drop; the two imports by owned_approval.py withdraw): what then fails leaves no copy, and clean refuses.
 OWNED_PY=$(dirname "$(readlink -f "$0")")/owned_approval.py
 owned_py() { python3 -I "$OWNED_PY" "$@"; }
 owned_path() { case $1 in runs|runs.owned_refs|runs.owned_refs.*) return 0;; esac; return 1; }   # PATH: a set or unset of it changes runs.owned_refs

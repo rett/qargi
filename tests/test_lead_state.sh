@@ -941,6 +941,19 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && m1_plan "$T/plan" && ! grep -q 'review.trailer_policy' "$T/plan" \
   && ok "crafted (M1), used seat: every guarded answer it adds shown with its value, this seat's own not shown" \
   || no "M1 used: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30)"
+# the approved copy of runs.owned_refs (state/approved): an import that stores the answer takes it away first, and stores no answers when it cannot
+approved_seat() { # NAME: a used seat without the answer, whose state still holds the approval of what the bundle brings
+  fresh_seat "$1"; mkdir -p "$S_/c/projects" "$S_/s/approved"
+  jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}}' > "$S_/c/projects/app.json"
+  jq -n --arg id "$PID" '{version:1, projects:{app:{id:$id, patterns:["refs/heads/*"]}, zed:{patterns:[]}}}' > "$S_/s/approved/owned-refs.json"
+}
+copy_bundle; m1_answers; approved_seat ap
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c .runs.owned_refs "$S_/c/projects/app.json")" = '["refs/heads/*"]' ] && [ "$(jq -c '.projects | keys' "$S_/s/approved/owned-refs.json")" = '["zed"]' ] \
+  && grep -q "the approved copy of runs.owned_refs of app is removed" "$T/o" && ok "import: the approved copy of runs.owned_refs goes when the import adds the answer, and is named" || no "approved copy: rc=$rc $(out)"
+approved_seat ap2; echo '{' > "$S_/s/approved/owned-refs.json"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(jq -c .runs "$S_/c/projects/app.json")" = null ] && grep -q "its answers were not stored" "$T/e" && ok "import: an approved copy that cannot be removed keeps the answers as they are" || no "approved copy, damaged: rc=$rc $(out)"
 # L3: a note of another project's memory, or of a dot directory, is refused
 fresh_seat l3; copy_bundle
 add_entry memory/projects/other/note.md memory memory/projects/other/note.md 'not app'
