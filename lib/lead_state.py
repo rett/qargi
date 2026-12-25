@@ -47,7 +47,7 @@ import lock and the lock of the project's answers of lib/answers_lock.py, the pa
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
 acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
 taken only relative, or absolute below QARGI_HOME/memory or the repository, never with `..` (path_answer_ok); the gated
-and owner answers and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
+and owner answers, the push answers (branches.push_features and branches.push_develop; lead.push never travels), the attribution rule when it is on here and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
@@ -115,6 +115,7 @@ NOT_CARRIED = (
     ("state", "marshal/{P}.remote", "the stamp of this machine's last fetch of the marshal's refs: the new seat fetches again (qargi marshal enable empties its cache)"),
     ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
     ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
+    ("state", "suite-remote", "the whole-suite runs this machine made for other hosts and their signed results (qargi suite serve): each host has taken what it asked for"),
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),
     ("state", "scrub_ok", "the scrub marks of runs taken in on this machine"),
@@ -1664,7 +1665,7 @@ class Import:
         self.effective = gated
         for _, keys in hits:
             for k in keys:
-                lines.append("  held: %s (%s): this seat's value stays, the bundle's is not taken" % (k, held_why(k, T)))
+                lines.append("  held: %s (%s): this seat's value stays, the bundle's is not taken" % (k, held_why(k, T, T.trailer_rule_on(key))))
         for what, why in dropped:
             if what.startswith("the answer marshal.seat"):
                 lines.append("  held: marshal.seat (the seat marker: only the broker writes it; the bundle's is not taken)")
@@ -1779,7 +1780,7 @@ class Import:
         P = self.project
         if f["rel"].endswith(".signers"):
             lines = []
-            for ln in data.decode(errors="replace").splitlines():
+            for ln in data.decode(errors="replace").split("\n"):
                 if ln.strip() and not ln.lstrip().startswith("#"):
                     lines.append("  signer withheld: %s (trust it here: qargi marshal signers add --project %s --line %s)" % (clean(ln)[:300], shlex.quote(P), shlex.quote(clean(ln))))
             return Item(f, t, want, "withheld", why="the trusted signers are the owner's (qargi marshal signers add)"), lines
@@ -2716,9 +2717,13 @@ def answer_changes(stored, merged):
     return lines
 
 
-def held_why(key, T):
+def held_why(key, T, rule_on=False):
     if key in T.OWNER_HELD:
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
+    if key in T.PUSH_HELD:
+        return "a push answer: only qargi project set changes it, a widening with a plan token and the owner's words"
+    if key in T.TRAILER_HELD and rule_on:
+        return "the attribution rule is on here: only qargi project set changes it, a weakening with a plan token and the owner's words"
     if key in T.PROVIDER_KEYS:
         return "only qargi provider enable|disable|accept store it, with a plan token and an approval"
     if key in T.OWN_VERB_KEYS:

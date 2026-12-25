@@ -391,6 +391,114 @@ push_draft_gate() {
   else draft_diff_gate "release push" "$BR" "$BR" "$(empty_tree)" "$1"; fi
   REFUSE_MORE=''
 }
+# rel_trailer_load -> the attribution rule (trailer_load, lib/gitflow.sh). The release verbs merge into master and develop whatever repo.long_lived names, so a commit that
+# one of the two holds is never read here: history that is published is not to be rewritten for a release.
+rel_trailer_load() {
+  local b
+  [ -n "$TRAILER_LOADED" ] || trailer_load
+  [ -n "$TRAILER_ON" ] || return 0
+  for b in '[m]aster' '[d]evelop'; do
+    case " ${TRAILER_NOT[*]-} " in *" --glob=refs/heads/$b "*) ;; *) TRAILER_NOT+=("--glob=refs/heads/$b");; esac
+  done
+}
+# rel_trailer_clear BRANCH VERSION-ARGS HEAD FROM TIP -> how a commit of the release or hotfix branch BRANCH at HEAD is reworded, for the more line (VERSION-ARGS:
+# what follows qargi release fix; FROM: the branch it starts from; TIP: the commit origin has BRANCH at, empty when origin has no such branch or there is none).
+# While origin has no such branch: from master, which the branch descends from in the usual case, else (master shares no history with it yet, say) from where it left
+# FROM, so that no commit of develop is written anew; and on a detached HEAD, since ref record --rewrite moves the branch itself, from the commit it is at. ref record
+# refuses a branch that origin has, so there only the commits above TIP can be reworded, with git on the branch: the push stays a plain one.
+rel_trailer_clear() {
+  local br=$1 from=master
+  if [ -n "$5" ]; then
+    printf '%s' "Reword them on $br in the worktree of qargi release fix $2, only commits origin does not have (it has $br at ${5:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${5:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word"
+    return 0
+  fi
+  if ! g merge-base --is-ancestor master "$3" 2>/dev/null; then from=$(g merge-base "$4" "$3" 2>/dev/null) || from=''; from=${from:0:12}; fi
+  printf '%s' "Reword them on $br in the worktree of qargi release fix $2, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges ${from:-master} with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree, and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then qargi ref record --rewrite $br OLD NEW --why TEXT moves $br from OLD to NEW"
+  if g remote get-url origin >/dev/null 2>&1; then
+    printf '%s' " while origin has no such branch, and git switch $br takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
+  else
+    printf '%s' ", and git switch $br takes it up again. Then run qargi release verify $2 again: without an origin release finish needs a passing run at the new head. A cut that stood at a commit written anew no longer covers the branch: release finish then takes its own plan and the owner's words"
+  fi
+}
+# rel_trailer_gate VERB HEAD -> under review.trailer_policy reject refuses (finish-trailer-rejected, exit 1) when a commit of the release or hotfix branch at HEAD that no
+# long-lived branch holds has a line the rule refuses (trailer_gate). A hotfix is read the same way with a release open: a commit it took from that release branch is on
+# no long-lived branch yet and would reach master with it. The more line says how such a commit is reworded (rel_trailer_clear).
+rel_trailer_gate() {
+  local clear at
+  rel_trailer_load
+  [ -n "$TRAILER_ON" ] || return 0
+  at=$(remote_was "$BR")
+  clear=$(rel_trailer_clear "$BR" "$VER${HOTFIX:+ --hotfix}" "$2" "$BASE" "$at")
+  [ -z "$at" ] || clear+=". That is where origin had it at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned"
+  trailer_gate "$1" "$BR" "$2" "$clear"
+}
+# rel_second_trailers TIP -> under the rule, for a hotfix whose finish goes into the open release branch ($second) and pushes: refuses (finish-trailer-rejected, exit 1)
+# when a commit of that branch at TIP that no long-lived branch and not origin's copy of it holds has a refused line. The push of the finish would be the first to publish
+# that commit, and a branch origin has is not reworded any more. A line origin has already does not stop the hotfix. What origin has is asked live, where the push goes
+# (push_tip), never read from a remote-tracking ref, and only when there is a line at all; an answer that cannot be had fails. When the address git fetches from has such a
+# commit and a push address lacks it, the way out is to bring that address level by hand. A finish that does not push (no origin, or
+# a cut without a push step) publishes nothing, the commit can be reworded after it as before, and the finish of the release itself reads it: nothing is read here.
+rel_second_trailers() {
+  local at='' rc=0 v=${second#"$RELPREFIX"} why clear seen
+  rel_trailer_load
+  [ -n "$TRAILER_ON" ] && [ "$second" != develop ] && [ -n "$pdest" ] || return 0
+  if [ -n "$CUT" ] && ! jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then return 0; fi
+  trailer_scan "$1" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  v=${v%"${REL_PAT#*\{version\}}"}
+  why="this finish pushes $second too, the check of the attribution lines of its commits does not pass, and which of them origin has already"
+  push_tip "$second"
+  case $RSTATE in
+    found) GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null \
+        || fail "release finish: $why cannot be told: origin has $second at ${RTIP:0:12}, which is not in this repository. Nothing was merged, moved or pushed; run git fetch origin, reconcile $second with origin/$second, then run the finish again"
+      at=$RTIP; TRAILER_NOT+=("$at");;
+    absent) ;;
+    *) fail "release finish: $why could not be asked (${RWHY:-no answer}). Nothing was merged, moved or pushed; run the finish again when origin answers";;
+  esac
+  clear="$(rel_trailer_clear "$second" "$v" "$1" develop "$at")"
+  if origin_push_differs; then   # the address git fetches from can have a commit that a push address lacks: ref record refuses the branch, and a reworded one would not go there
+    rc=0; trailer_scan "$1" || rc=$?; seen="$rc $TRAILER_N $TRAILER_WHY"
+    remote_tip "$second"
+    if [ "$rc" != 0 ] && [ "$RSTATE" = found ] && GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null; then
+      TRAILER_NOT+=("$RTIP"); rc=0; trailer_scan "$1" || rc=$?; unset 'TRAILER_NOT[-1]'
+      [ "$seen" = "$rc $TRAILER_N $TRAILER_WHY" ] \
+        || clear="The addresses of origin do not agree on $second: the one git fetches from has it at ${RTIP:0:12}, with such a commit in it, and an address this finish pushes to lacks that commit. It cannot be reworded any more (qargi ref record refuses a branch that origin has). Bring the other address level by hand first (git push ADDRESS $RTIP:refs/heads/$second); qargi does not make that push"
+    fi
+  fi
+  trailer_gate "release finish" "$second" "$1" "They are commits of the open release branch, not of $BR: this finish merges the hotfix into $second and pushes it, and a commit that origin has is not reworded any more. $clear. Then run qargi release finish $VER --hotfix again"
+  [ -z "$at" ] || unset 'TRAILER_NOT[-1]'
+}
+# rel_trailer_plan HEAD -> with the rule on, the line of the plan (trailer_plan_line), and under a release cut that the cut does not cover the rule: a step under the cut
+# is not held to its own token, which has the rule in it. Prints nothing with the rule off.
+rel_trailer_plan() {
+  [ -n "$TRAILER_ON" ] || return 0
+  trailer_plan_line "$BR" "$1"
+  [ -z "$CUT" ] || echo "  the token of the cut $PLAN_ARG does not cover this rule: the step reads the rule as the answers hold it now"
+}
+# rel_merge_trailers MERGED INTO TARGET KEY -> under the rule, a merge of release finish as built (MERGED, into the commit INTO of the branch TARGET; KEY is merge_step's),
+# before any ref moves: its own message, where a hook or a template can add a line (trailer_merge_gate), then every commit it brings onto TARGET (trailer_gate over the
+# merge): a merge made by hand is held to its first two parents only, so what stands behind another one would arrive unread. The commits TARGET holds already are not new
+# to it: for a hotfix that goes into the open release branch that branch is no long-lived one, so its tip is left out here (rel_second_trailers read what the push of it
+# would publish, and its own finish reads all of it).
+# The files that keep the merge for the next run (the .done file of a resolution, the .master file) are named with the commands that remove them. Nothing merged
+# (MERGED is INTO): nothing is read. The refusal removes nothing but this run's own .master file (FC_DROP, rel_exit).
+rel_merge_trailers() {
+  local m=$1 into=$2 target=$3 res=$DA_STATE/conflicts/$PROJ-$4.done parked=$DA_STATE/conflicts/$PROJ-$k2 kept='' cmds='' made
+  rel_trailer_load
+  [ -n "$TRAILER_ON" ] && [ "$m" != "$into" ] || return 0
+  if [ -f "$res" ]; then kept=$res cmds="rm $res"; fi
+  if [ "$target" = master ]; then
+    if [ -f "$mfile" ]; then kept+=${kept:+ and }$mfile cmds+=${cmds:+; }"rm $mfile"; fi
+    # a second merge that waits for its resolution was begun on this master merge, so it goes with it
+    [ -z "$kept" ] || [ ! -d "$parked" ] || cmds+="; git -C $REPO worktree remove --force $parked"
+    made="master and $BR"
+  else made="$target and the merge into master"; fi
+  [ -z "$kept" ] || kept=". The merge is kept in $kept and would be used again: $cmds, then run the finish again without --resolved"
+  trailer_merge_gate "release finish" "$BR" "$m" "qargi did not write that line: a commit-msg or prepare-commit-msg hook, a commit template or the runtime's attribution text added it. Remove it there (git config core.hooksPath, .git/hooks, commit.template), then run qargi release finish $VER${HOTFIX:+ --hotfix} again$kept" "the merge this finish made into $target"
+  TRAILER_NOT+=("$into")
+  trailer_gate "release finish" "$BR" "$m" "They came in with the merge into $target as built (${m:0:12}): the commits of $BR at the head the plan covers have no such line. The merge has to be made anew, from $made alone$kept"
+  unset 'TRAILER_NOT[-1]'
+}
 # join_blocker BRANCH -> prints why the join would be refused for a checked-out BRANCH (nothing when it will not): need_free_wt lets only a clean worktree
 # under qargi's worktree root hold it
 join_blocker() {
@@ -402,9 +510,10 @@ join_blocker() {
 }
 open_release() { g for-each-ref --format='%(refname:short)' "refs/heads/${RELPREFIX}*"; }   # the open release branches
 # suite_verdict BRANCH -> SV_TEXT, the last whole-suite run recorded for the branch ("pass at this head (command: C; ran AT)"; empty when none was
-# recorded), and SV_NOTE, set when release.test_command is set and is not the command of that run: the run is then not the release gate.
+# recorded), and SV_NOTE, set when release.test_command is set and is not the command of that run: the run is then not the release gate; and, a line of its own, when
+# the pass at the head of the branch was made on another host (remote_pass_note): in the words the release verbs refuse it with, a note that changes nothing they accept.
 suite_verdict() {
-  local f cur res at cmd took mode
+  local f cur res at cmd took mode rp
   SV_TEXT='' SV_NOTE=''
   f=$(rec "$1"); [ -f "$f" ] || return 0
   cur=$(jq -r '.sha // empty' "$f" 2>/dev/null) || return 0; [ -n "$cur" ] || return 0
@@ -418,6 +527,8 @@ suite_verdict() {
   elif [ -n "$TESTCMD" ] && [ "$TESTCMD" != "$cmd" ]; then
     SV_NOTE="  note: the test command is now \"$TESTCMD\", not the command of that run: a release does not start from it (qargi release verify $VER runs the current one)"
   fi
+  rp=$(remote_pass_note "$1" "$(sha_of "$1")")
+  [ -z "$rp" ] || SV_NOTE+="${SV_NOTE:+$'\n'}  note: $rp"
 }
 
 # The signing of a release (lib/release_sign.py holds the answers' checks and the record). The record of VER is a file under STATE/release/.
@@ -1683,6 +1794,18 @@ workflows_gone() {
   was=$(workflow_files "$(sha_of master)") && now=$(workflow_files "$h") || return 1
   [ -z "$was" ] || grep -vxF -e "$now" <<<"$was" || true
 }
+# remote_pass_note BRANCH SHA -> empty, unless the record that `verified` counts for BRANCH is a pass at SHA made on another host (it has the member `remote`:
+# qargi feature verify --on, or one placed by hand): then the clause a release verb refuses with. Such a run serves feature finish alone (remote_record_ok), never a release
+remote_pass_note() {
+  local f p
+  [ "$(verified "$1")" = "$2 pass" ] || return 0
+  f=$(rec "$1"); [ "$(jq -r 'has("remote")' "$f" 2>/dev/null)" = true ] || return 0
+  p=$(jq -r '.remote.principal | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}$"))' "$f" 2>/dev/null) || p=''
+  echo "the passing run of the whole suite at ${2:0:12} was made on another host (${p:-unnamed}, by qargi feature verify --on), and such a run serves feature finish only, never a release: run the whole suite on this host (qargi release verify $VER${HOTFIX:+ --hotfix})"
+}
+# local_pass BRANCH -> what `verified` says of BRANCH, only when it is the record of a run of this host: where a release verb needs the pass of this host, a record of a run
+# on another host gives nothing (remote_pass_note says so)
+local_pass() { local v; v=$(verified "$1"); [ -n "$(remote_pass_note "$1" "${v%% *}")" ] || printf '%s\n' "$v"; }
 # checks_coverable -> 0 when words and a local pass can stand in for the checks. Either there was nothing to read: no gh, not signed in, a failed lookup or decoder, no
 # adapter for the forge, no CI definition. Or every reported check passed and the head has no workflow, so nothing can prove them (outside). Every other state (an
 # unknown one too) was read and is no pass, or is a missing pull request, which a push opens
@@ -1690,10 +1813,10 @@ checks_coverable() { case $PRC_STATE in unreadable|nogh|noauth|unsupported|noci|
 # checks_decide PHASE (plan, apply, resume or final; pr_checks has just read the checks) -> the one decision whether finish goes on with the checks as they are. It
 # returns when they passed, or when words can cover their state (checks_coverable) and all of this holds: --ignore-checks has the owner's words, the words were given for this very state (CHECKS_FOR,
 # set at the plan and kept in the record of a prepared finish) and the plan in force showed it (CHECKS_SEEN), and the whole suite has a recorded pass at the released head
-# (verified), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
+# (local_pass: of this host), whose tree the merge into master has. Everything else refuses. IGNORED is set when the checks were passed over after the plan. A release that drops workflow
 # files of master goes on under the same rule, since a project may give its CI up, but a line of its own names each file, and so does the reason of a state that words cover.
 checks_decide() {
-  local phase=$1 now what kept again gone line way fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
+  local phase=$1 now what kept again gone line way rn fix="qargi release fix $VER${HOTFIX:+ --hotfix}" suite="qargi release verify $VER${HOTFIX:+ --hotfix}"
   gone=$(workflows_gone) || fail "cannot compare the workflow files of master and of the released head ${h:0:12}: nothing was pushed"
   if [ -n "$gone" ]; then
     while IFS= read -r line; do echo "warning: master has the workflow $line, and the released head ${h:0:12} does not"; done <<<"$gone"
@@ -1746,8 +1869,10 @@ checks_decide() {
   fi
   if [ "$now" != "$CHECKS_FOR" ] || [ "$now" != "$CHECKS_SEEN" ]; then
     REFUSE_MORE="$what. The words of --ignore-checks were given while the checks were in another state ($([ "$now" != "$CHECKS_FOR" ] && echo "${CHECKS_FOR:-not recorded}" || echo "$CHECKS_SEEN")) and do not cover this one ($now). $([ "$phase" = resume ] && echo "$way" || echo "Look at the checks, then $again")"
-  elif [ "$(verified "$BR")" != "$h pass" ]; then
-    REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite at exactly the head that is released, ${h:0:12}, and none is recorded: run $suite, then $again"
+  elif [ "$(local_pass "$BR")" != "$h pass" ]; then
+    rn=$(remote_pass_note "$BR" "$h")
+    if [ -n "$rn" ]; then REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite on this host at exactly the head that is released, and $rn, then $again"
+    else REFUSE_MORE="$what. --ignore-checks also needs a passing run of the whole suite at exactly the head that is released, ${h:0:12}, and none is recorded: run $suite, then $again"; fi
   elif [ -n "$nm" ] && [ "$(g rev-parse -q --verify "$nm^{tree}")" != "$(g rev-parse -q --verify "$h^{tree}" || echo none)" ]; then
     REFUSE_MORE="$what. The passing run of the whole suite was of ${h:0:12}, and the merge into master has another tree (master holds changes that $BR lacks), so what would be released was not tested. Merge master into $BR ($fix), push, run $suite, then $again"
   else
@@ -2693,7 +2818,8 @@ ts_checks() {
     echo "pull request scope: $PR_SCOPE"
     checks_decide resume
   else
-    [ "$(verified "$BR")" = "$h pass" ] || fail "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}); nothing was moved"
+    local rn; rn=$(remote_pass_note "$BR" "$h"); rn=${rn:+, and $rn}
+    [ "$(local_pass "$BR")" = "$h pass" ] || fail "the repository has no origin, so no CI${rn:-: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})}; nothing was moved"
   fi
 }
 # ts_resume -> finish of a release whose record is in state signed, push-attempted or completed (see above)
@@ -3193,8 +3319,8 @@ case $verb in
     branch_exists "$BASE" || die "no $BASE branch to start from"
     g rev-parse -q --verify "refs/tags/$VER" >/dev/null && die "the tag $VER exists already"
     if [ "$KIND" = release ]; then
-      v=$(verified "$BASE")
-      [ "$v" = "$(sha_of develop) pass" ] || die "the whole suite has no passing run at the head of develop (qargi release verify $VER); run it at the checkpoint, then start"
+      v=$(local_pass "$BASE"); rn=$(remote_pass_note "$BASE" "$(sha_of develop)")
+      [ "$v" = "$(sha_of develop) pass" ] || die "${rn:-the whole suite has no passing run at the head of develop (qargi release verify $VER); run it at the checkpoint}, then start"
     fi
     date_given=$DATE; [ -n "$DATE" ] || DATE=$(date +%F)
     printf '%s' "$DATE" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || usage_die "--date YYYY-MM-DD"
@@ -3311,6 +3437,7 @@ case $verb in
     if [ -n "$GATES" ]; then gates_need "feature or release"; else [ -n "$TESTCMD" ] || die "no test_command (or release.test_command) in the answers for $PROJ: qargi project set $PROJ test_command '...'"; fi
     on=$BR; branch_exists "$BR" || on=$BASE
     h=$(sha_of "$on"); [ -n "$h" ] || die "no branch $on"
+    [ "$on" != "$BR" ] || rel_trailer_gate "release verify" "$h"   # under review.trailer_policy reject: no run is spent on a head that push and finish would refuse
     suite_env_prepare "qargi release verify $VER${HOTFIX:+ --hotfix}" "$on" "$h"   # the launcher's attempt and the waiver, before anything is made (verify.environment)
     busy_begin release-verify "$VER"   # from here to the end of the verb, the wait for the slot included: a second verify of this version sees it (busy_same_refuse)
     worktree "$h"
@@ -3318,9 +3445,10 @@ case $verb in
     ci_scan "$WT"
     [ -z "$STRICT" ] || [ "$CI_UNMATCHED" = 0 ] || die "--strict: $CI_UNMATCHED CI job(s) match no declared gate name ($([ -n "${GATES:-}" ] && echo 'named above' || echo 'no gate is declared')); nothing was run. Declare a gate of the job's name or id, or run it without --strict"
     other_runs_warning
-    squeue_acquire "release verify" "$VER" "$h" "$QUEUE_WAIT"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
+    squeue_acquire "release verify" "$VER" "$h" "$QUEUE_WAIT" --command="$TESTCMD" --env-id="${SUITE_ENV_ID:-}"   # the slot of the queue, until the suite has ended and its log is read; at the --queue-wait bound the run is refused here, and nothing is spent
     suite_env_claim_now   # the waiver is used here, once nothing can refuse the run any more (a --strict or a --queue-wait refusal above spends nothing)
     echo "running the whole suite on $on at $(g rev-parse --short "$on"): $TESTCMD"
+    squeue_expect_line
     [ -z "$SUITE_ENV" ] || echo "verify.environment: on (id $SUITE_ENV_ID): the suite starts through the launcher$([ -z "$ENV_WAIVE" ] || echo ", waiving $ENV_WAIVE")"
     gates_note
     t0=$SECONDS   # after the wait: the seconds of the record are the suite's
@@ -3361,9 +3489,11 @@ case $verb in
     ref_lock_check "refs/heads/$BR" "qargi release push $VER${HOTFIX:+ --hotfix}"   # a lock file a killed hold left: named before anything is planned
     join='' msha=''; if branch_exists master && no_merge_base master "$BR"; then join=1; msha=$(sha_of master); fi   # the plan joins the history of master first (the master it shows)
     push_draft_gate "$h"   # the head the plan pins carries no draft (.qargi-drafts/): refused before any plan, related histories or not
+    rel_trailer_gate "release push" "$h"   # nor, under review.trailer_policy reject, a refused attribution line in a commit no long-lived branch holds
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin: the token covers them (their fingerprint too), and they are read again right before the push
     echo "push: yes, to origin/$BR (no other branch is pushed; a plain push, never forced)"
     echo "push addresses: $SD_SHOW (the approval covers these; the push is refused if a push to origin goes elsewhere when it is made)"
+    rel_trailer_plan "$h"   # with the attribution rule on, that no commit has a refused line; nothing with it off
     if [ -n "$join" ]; then
       echo "master (at $(g rev-parse --short master)) and $BR have no merge base: they share no history, so finish could not merge them (git refuses unrelated histories; master may be one snapshot commit)"
       echo "join the history of master: merge master into the release branch keeping the release tree (-s ours --allow-unrelated-histories), as a new commit on $BR before the push; the tree of $BR must be the same before and after (checked: the branch does not move otherwise), and master must still be at ${msha:0:7}; the lead's hooks and signing do not run on it"
@@ -3388,9 +3518,10 @@ case $verb in
         echo "push $BR (at $(g rev-parse --short "$BR")) to origin and open a pull request into master, so CI runs on the commit that will be released";;
     esac
     [ -z "$PR_NUM" ] || echo "the pull request #$PR_NUM of $BR is open already: the push updates it (at $RTIP)"
-    tok=$( { printf '%s\n' "$PROJ" "$BR" "$h" "$SD_LINE" "$planned_pr"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name pull-request:name join:label master:sha" --verb "release push" --target "$PROJ:$VER")
+    # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
+    tok=$( { printf '%s\n' "$PROJ" "$BR" "$h" "$SD_LINE" "$planned_pr"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name pull-request:name${TRAILER_ON:+ trailer-policy:name} join:label master:sha" --verb "release push" --target "$PROJ:$VER")
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest pull-request${join:+ join master}"
+    [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest pull-request${TRAILER_ON:+ trailer-policy}${join:+ join master}"
     step_gate push "$tok"
     # the destination the approval covered, carried to the check right before the push: under the cut the one its record keeps (cut_push_why compared it at the
     # gate), else the one this plan's token covers; never another reading of origin
@@ -3411,6 +3542,7 @@ case $verb in
       refuse plan-stale moved=push-dest
     fi
     push_draft_gate "$h"   # again on the head that is pushed (the join commit when there is one), right before the push
+    rel_trailer_gate "release push" "$h"
     # the secret scan of exactly what the push sends (gitflow.sh, push_secret_scan): from the tip origin has for the branch, asked live, else from origin's master
     # (the base of the pull request), else the whole history of the head; a scan that does not pass refuses (push-secret-scan) and nothing is pushed
     push_secret_scan "release push" "nothing was pushed: $BR here is at ${h:0:12}$([ -z "$join" ] || echo " (the join commit)"); take the secret out of $BR, then run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is" "$BR" "$h" master
@@ -3520,9 +3652,12 @@ case $verb in
       die "$second and $BR share no history (no merge base): git would refuse to merge them (unrelated histories). Usually the first release is not finished yet, and its push joins the history of master (qargi release push VERSION): finish that release first, or join them by hand. Nothing was changed"
     fi
     draft_gate "$h" master "release finish" "$BR"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
+    rel_trailer_gate "release finish" "$h"   # nor, under review.trailer_policy reject, one with a refused attribution line in a commit no long-lived branch holds
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push
     [ -z "$TS_ON" ] || ts_addr   # the push of an owner-signed release is atomic at one receiving repository: one push address (push-dest-multiple)
+    rel_second_trailers "$(sha_of "$second")"   # nor does the push publish such a line of the open release branch that a hotfix goes into
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
+    rel_trailer_plan "$h"   # with the attribution rule on, that no commit has a refused line; nothing with it off
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
     [ -z "$pdest" ] || echo "push addresses: $SD_SHOW (the approval covers these; the push, and the deletion of origin/$BR, are refused if a push to origin goes elsewhere when they are made)"
@@ -3548,7 +3683,8 @@ case $verb in
            checks_decide plan;;
       esac
     fi
-    tok=$(printf '%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" "tag_sign=$([ -n "$TS_ON" ] && echo true || echo false)" "$PR_SCOPE" "${CHECKS_SEEN:-local}" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name checks:name" --verb "release finish" --target "$PROJ:$VER")
+    # with the attribution rule on, the rule and its keys are one more line of the token, as in the plan of push
+    tok=$(printf '%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" "tag_sign=$([ -n "$TS_ON" ] && echo true || echo false)" "$PR_SCOPE" ${TRAILER_ON:+"$TRAILER_LINE"} "${CHECKS_SEEN:-local}" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name${TRAILER_ON:+ trailer-policy:name} checks:name" --verb "release finish" --target "$PROJ:$VER")
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release finish $VER${HOTFIX:+ --hotfix}${KEEP:+ --keep}${IGNORE_SET:+ --ignore-checks \"$IGNORE_CHECKS\"} --plan $tok --approved \"...\")"; exit 0; fi
     [ -n "$gated" ] || step_gate finish "$tok"
     # the destination the approval covered, and with it whether finish pushes: under the cut the one its record keeps for a cut that pushes (none for a cut without
@@ -3570,7 +3706,8 @@ case $verb in
       [ "$PRC_STATE" != invalid ] && [ "$PR_SCOPE" = "$planned_scope" ] || pr_scope_refuse apply "the pull request identity changed after the plan: nothing was merged or pushed"
       checks_decide apply
     else
-      [ "$(verified "$BR")" = "$h pass" ] || die "the repository has no origin, so no CI: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})"
+      rn=$(remote_pass_note "$BR" "$h"); rn=${rn:+, and $rn}
+      [ "$(local_pass "$BR")" = "$h pass" ] || die "the repository has no origin, so no CI${rn:-: the whole suite must have a passing run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix})}"
       echo "note: no origin remote, so no CI ran on $BR; the local whole-suite run stands in" >&2
     fi
     need_free master "$second"; need_free_wt "$BR"   # a clean worktree that qargi made for the fix may hold BR: it is removed below
@@ -3579,6 +3716,7 @@ case $verb in
     if has_answer finish_check; then worktree "$h"; run_answer finish_check "$WT" "nothing was merged, tagged or pushed"; cleanup; fi
     if [ -n "${STALE_REC:-}" ]; then intent_drop "$KIND-$VER"; echo "note: an earlier finish of $VER stopped before anything reached origin or moved here; its tag and record are removed and this one starts again" >&2; fi
     m0=$(sha_of master); s0=$(sha_of "$second")
+    rel_second_trailers "$s0"   # again at the commit that is merged into: the release branch can have moved while finish_check ran
     rm0=$(remote_was master); rs0=$(remote_was "$second"); rb0=$(remote_was "$BR")   # what origin has (fetched above): where the journal lines of the pushes start
     k1="$KIND-$VER-into-master"; k2="$KIND-$VER-into-${second//\//_}"
     # the second merge takes the master merge commit (the one that is tagged), not the branch: master then carries no merge commit that $second lacks.
@@ -3597,6 +3735,7 @@ case $verb in
     FC_DROP=''   # no bookkeeping file of this run yet: a refusal of the master merge removes nothing
     finish_changelog master "$nm" "$h" refuse
     merge_draft_gate "$m0" "$nm" "release finish" "$BR" "$k1"   # the merge as built carries no draft into master, a resolution by hand included
+    rel_merge_trailers "$nm" "$m0" master "$k1"   # nor a refused attribution line: made now or kept from an earlier run, before the .master file is written (again)
     [ -f "$mfile" ] || FC_DROP=$mfile
     mkdir -p "$DA_STATE/conflicts"; printf '%s %s %s\n' "$m0" "$h" "$nm" > "$mfile"
     merge_step "$s0" "$nm" "$k2" "Merge tag '$VER' into $second" "tag $VER (the master merge commit ${nm:0:7})"
@@ -3607,6 +3746,7 @@ case $verb in
     if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT
     else finish_changelog "$second" "$MERGED" "$nm" refuse; fi
     merge_draft_gate "$s0" "$ns" "release finish" "$BR" "$k2"   # nor into the second target (the refusal removes this run's FC_DROP, as rel_exit does)
+    rel_merge_trailers "$ns" "$s0" "$second" "$k2"
     # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it

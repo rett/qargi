@@ -1506,7 +1506,7 @@ done
 { printf 'subject\n\nbody\n\n'; for i in $(seq 2000); do printf 'filler line %04d of a long message body\n' "$i"; done; printf '\nSigned-off-by: A <a@example.net>\n'; } > "$T/longmsg2"
 longkeys=$(jq -nc --arg k "$(printf 'K%.0s' {1..4000})" '[range(20) | $k + tostring] + ["Signed-off-by"]')
 for lm in "longmsg1@review.trailer_policy is reject" "longmsg2@review.reject_trailers names Signed-off-by"; do
-  out=$(SCRUB_EXTRA=$longkeys bash -c 'trap "" XFSZ; ulimit -f 1; eval "$(sed -n "/^scrub_trailer_hit() {/,/^}/p" "$0")"; scrub_trailer_hit "$1"; echo "rc=$?"' "${DA%/bin/qargi}/lib/review.sh" "$T/${lm%%@*}" 2>&1)
+  out=$(SCRUB_EXTRA=$longkeys bash -c 'trap "" XFSZ; ulimit -f 1; eval "$(sed -n "/^scrub_trailer_hit() {/,/^}/p" "$0")"; scrub_trailer_hit "$1"; echo "rc=$?"' "${DA%/bin/qargi}/lib/lib.sh" "$T/${lm%%@*}" 2>&1)
   { [ "$(stat -c %s "$T/${lm%%@*}")" -gt 65536 ] && grep -q "^2006:.*"$'\t'"${lm#*@}\$" <<<"$out" && grep -qx 'rc=0' <<<"$out"; } \
     && ok "the trailer policy finds '${lm#*@}' after a message longer than a pipe, with 80 KiB of keys, under the file size limit" || no "long message ${lm%%@*}: $out"
 done

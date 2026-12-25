@@ -104,7 +104,7 @@ class Usage(Base):
         self.assertIn("40,002 of 200,000", self.run_cli("lead", "usage")[1])
 
     def test_a_malformed_line_is_skipped(self):
-        self.transcript("s1", [turn(2, 40000, 0), "{not json", "[1,2]", "null", ""])
+        self.transcript("s1", [turn(2, 40000, 0), "{not json", "[1,2]", "null", "", "[" * 100000 + "]" * 100000])      # the last one is nested deeper than the parser goes
         self.assertIn("40,002 of 200,000", self.run_cli("lead", "usage")[1])
 
     def test_a_long_transcript_is_read_from_its_end(self):

@@ -33,7 +33,7 @@ printf '%s\n' "$*" >> "$FAKE/ant.log"
 has() { local k=$1; shift; for a in "$@"; do [ "$a" = "$k" ] && return 0; done; return 1; }
 arg() { local k=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$k" ] && { echo "$2"; return; }; shift; done; }
 case $1 in
-  auth) exit 0;;
+  auth) [ ! -f "$FAKE/noauth" ];;
   beta:agents)
     case $2 in
       retrieve) if [ "$(arg --agent-id "$@")" = agent_D ]; then jq -nc --argjson v "$(cat "$FAKE/dver" 2>/dev/null || echo 1)" '{id:"agent_D",version:$v}'; exit 0; fi
@@ -58,15 +58,46 @@ jq -n '{schema:1,project:"alpha",repo:{url:"https://github.com/example/x",path:"
   lead:{model:"claude-opus-5-5",effort:"high",push:{local:true}},
   teams:{t:{members:["build","write"]}},memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/alpha.json"
 jq -n '{"alpha-lead":{location:"cloud",deployment_id:"depl_L",environment_id:"env_1",agent:{id:"agent_L",version:1,version_pinned:1}}}' > "$T/c/instances.json"
-printf '%s' "$TOK" > "$T/tokfile"; echo y > "$T/yes"; : > "$T/out"
+# the terminal: each prompt reads the first line, y; the first step of grant reads the line after the y in the same opening, the owner's words
+WORDS="yes, the cloud lead may push agent branches"
+printf '%s' "$TOK" > "$T/tokfile"; printf 'y\n%s\n' "$WORDS" > "$T/yes"; : > "$T/out"
 export QARGI_TTY_IN=$T/yes QARGI_TTY_OUT=$T/out
 
 # status before anything
 out=$($DA lead status alpha 2>&1)
-echo "$out" | grep -q "this session.*may push agent branches" && echo "$out" | grep -q "cloud lead.*no grant" && ok "status before a grant shows this session's grant and no cloud grant" || no "status: $out"
+echo "$out" | grep -qF "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" && echo "$out" | grep -q "cloud lead.*no grant" && ok "status before a grant shows this session's grant and no cloud grant" || no "status: $out"
+# with no cloud grant the status asks no cloud: it reads without a login. The flow line says what the flow pushes by itself; the words line, for a
+# grant wider than the defaults, says what the audit log holds of it, and that the log is a record to read and not an approval
+CAVEAT="The log is a record to read, not an approval: whoever writes it, or imports an archive, can add a line"
+touch "$FAKE/noauth"; : > "$FAKE/ant.log"
+out=$($DA lead status alpha 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "cloud lead.*no grant" <<<"$out" && ! grep -q "not logged in" <<<"$out" && [ ! -s "$FAKE/ant.log" ] \
+  && ok "status of a project with no cloud grant needs no cloud login and asks no cloud" || no "status without a login: rc=$rc $out"
+grep -qxF "  flow      feature branches: not pushed by start, merge and sync (branches.push_features never); develop: pushed by feature finish, under its plan and your words" <<<"$out" \
+  && ok "status has the flow line: feature branches and develop, as the flow reads them" || no "flow line: $out"
+grep -qxF "  words     no project:push-grant line of the audit log matches this grant: it was stored before the push answers took a plan and the owner's words, or written outside qargi project set. $CAVEAT" <<<"$out" \
+  && ok "a grant stored with no project:push-grant line is named as such, with the caveat" || no "words none: $out"
+rm -f "$FAKE/noauth"
+jq -n '{schema:1,project:"delta",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},lead:{model:"claude-opus-5-5",push:{}},branches:{push_features:"never",push_develop:false}}' > "$T/c/projects/delta.json"
+out=$($DA lead status delta 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -q "^  words " <<<"$out" && grep -qF "develop: not pushed by feature finish (branches.push_develop false)" <<<"$out" \
+  && ok "push answers no wider than the defaults have no words line" || no "default grant: rc=$rc $out"
+jq '.branches.push_features = "when-shared"' "$T/c/projects/delta.json" > "$T/c/projects/delta2.json"; mv "$T/c/projects/delta2.json" "$T/c/projects/delta.json"
+out=$($DA lead status delta 2>&1)
+grep -qF "  flow      feature branches: pushed by start, merge and sync when origin already has the branch (branches.push_features when-shared)" <<<"$out" && grep -q "^  words     no project:push-grant line" <<<"$out" \
+  && ok "branches.push_features when-shared is in the flow line and is a grant wider than the defaults" || no "when-shared: $out"
 
 # the flow needs a terminal
 QARGI_TTY_IN=/nonexistent $DA lead grant alpha --from-file "$T/tokfile" >/dev/null 2>&1 && no "grant ran without a terminal" || ok "grant refuses to run without a terminal"
+
+# a member run is refused first: before the terminal test and before the cloud is asked, and nothing changes
+cp "$T/c/projects/alpha.json" "$T/alpha.before"
+for v in grant revoke; do
+  : > "$FAKE/ant.log"
+  out=$(QARGI_MEMBER_RUN=1 QARGI_TTY_IN=/nonexistent $DA lead $v alpha --from-file "$T/tokfile" 2>&1); rc=$?
+  [ $rc = 2 ] && grep -q "member-lead-verb" <<<"$out" && grep -qF "qargi: lead $v is not available in a member run: it changes the cloud lead's push grant; nothing was changed" <<<"$out" \
+    && [ ! -s "$FAKE/ant.log" ] && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" && ok "lead $v in a member run is refused (member-lead-verb, exit 2) before the terminal or the cloud is asked" || no "member $v: rc=$rc $out"
+done
 
 # a step reads its plan token from the call's --json output: the plan is shown without the token line, the answer no applies nothing,
 # and a plan that fails stops the flow with the call's own message
@@ -74,6 +105,11 @@ echo n > "$T/no0"
 out=$(QARGI_TTY_IN=$T/no0 $DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -q "== 1/3" && echo "$out" | grep -q "skipped: 1/3" && ! echo "$out" | grep -q "plan token:" && ok "a step shows its plan without the token line, and no applies nothing" || no "step no: rc=$rc $out"
 jq -e '.lead.push.cloud != "branches"' "$T/c/projects/alpha.json" >/dev/null && [ ! -f "$FAKE/agent_tool" ] && ok "answering no to the first step records no grant" || no "step no changed something"
+# a yes with no words: the first step is skipped and nothing changes (no token file, no vault, no grant)
+printf 'y\n\n' > "$T/nowords"; : > "$T/out"
+out=$(QARGI_TTY_IN=$T/nowords $DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "skipped: 1/3" <<<"$out" && grep -qF "Your words for this grant (they are recorded as the approval):" "$T/out" && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" \
+  && [ ! -e "$T/c/credentials/alpha-lead-push" ] && ! grep -q "beta:vaults" "$FAKE/ant.log" && ok "a yes with an empty line of words skips the first step and changes nothing" || no "no words: rc=$rc $out"
 echo ghp_classic > "$T/classic"
 out=$($DA lead grant alpha --from-file "$T/classic" 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -q "not a fine-grained token" && echo "$out" | grep -q "could not plan: 1/3" && ok "a plan that fails stops the flow with the call's own message" || no "step plan failure: rc=$rc $out"
@@ -87,7 +123,17 @@ jq -e '.lead.push.cloud == "branches" and .lead.push.vault_id == "vlt_NEW" and .
 grep -q "$TOK" "$FAKE/ant.log" && no "the token appeared in an ant argument" || ok "the token is in no ant argument"
 [ -f "$FAKE/agent_tool" ] && [ -f "$FAKE/agent_push" ] && ok "the lead got the GitHub tool and its Push rules" || no "agent state"
 grep -q '"approved":"interactive: confirmed at the terminal' "$T/s/audit.log" && ok "the audit log records approval at the terminal" || no "audit: $(tail -3 "$T/s/audit.log")"
+# the grant's approval is the owner's typed words, never the sentence qargi writes: the lines of the grant hold them, the later steps the confirmation
+jq -e --arg w "$WORDS" 'select(.verb == "project:push-grant") | .approved == $w and (.detail | contains("lead.push.cloud \"none\" -> \"branches\""))' "$T/s/audit.log" >/dev/null \
+  && [ "$(jq -c --arg w "$WORDS" 'select((.verb == "credential-setup" or .verb == "project:push-grant" or (.verb == "project:set" and (.detail | startswith("alpha lead.push ")))) and .approved != $w)' "$T/s/audit.log" | grep -c .)" = 0 ] \
+  && [ "$(jq -c 'select(.verb == "credential-setup" or .verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)" = 2 ] \
+  && ok "the grant passes the words typed at the terminal: its audit lines hold them, not the 'interactive:' text" || no "words audit: $(cat "$T/s/audit.log")"
 echo "$out" | grep -q "GitHub tool.*attached" && echo "$out" | grep -q "Push rules.*in its prompt" && echo "$out" | grep -q "deployment.*vault is attached" && ok "the closing status shows everything in place" || no "closing status: $(echo "$out" | tail -12)"
+grep -qF "may push agent/* and open pull requests (an instruction: its token can write to every branch that origin does not protect); merge: ask; releases: not through this tool" <<<"$out" \
+  && ok "the closing status says the branch pattern is an instruction and what the token can write to" || no "cloud lead line: $out"
+grep -qF "  words     the newest project:push-grant line of the audit log for this grant (" <<<"$out" \
+  && grep -qF ", project set lead.push) records: \"$WORDS\". $CAVEAT" <<<"$out" \
+  && ok "after the grant the words line prints the words its project:push-grant line recorded, with the caveat" || no "words after grant: $(grep words <<<"$out")"
 
 # a second grant finds everything in place and changes nothing more
 n1=$(grep -c "beta:agents update" "$FAKE/ant.log"); out=$($DA lead grant alpha --from-file "$T/tokfile" 2>&1); n2=$(grep -c "beta:agents update" "$FAKE/ant.log")
@@ -108,11 +154,44 @@ jq -e '.type == "coordinator" and .agents == [{"type":"agent","id":"agent_D","ve
 
 # revoke
 echo n > "$T/no"; QARGI_TTY_IN=$T/no $DA lead revoke alpha >/dev/null 2>&1; jq -e '.lead.push.cloud == "branches"' "$T/c/projects/alpha.json" >/dev/null && ok "answering no to revoke changes nothing" || no "revoke no"
+g0=$(jq -c 'select(.verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)
 out=$($DA lead revoke alpha 2>&1)
 jq -e '.lead.push.cloud == "none" and (.lead.push | has("vault_id") | not) and .lead.push.local == true' "$T/c/projects/alpha.json" >/dev/null && ok "revoke sets the cloud grant to none and keeps the local one" || no "revoke answers: $out"
+[ "$(jq -c 'select(.verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)" = "$g0" ] && [ "$(tail -1 <<<"$(jq -c 'select(.verb == "project:set")' "$T/s/audit.log")" | jq -r .approved)" = "" ] \
+  && ok "revoke narrows the push answers: a plain project set, no plan token and no words" || no "revoke plain: $(tail -4 "$T/s/audit.log")"
 [ ! -e "$T/c/credentials/alpha-lead-push" ] && [ ! -f "$FAKE/cred" ] && ok "revoke deletes the token file and archives the credential" || no "revoke cleanup"
 grep -q -- "--vault-id \[\]" "$FAKE/dep-update" && ok "revoke detaches the vault from the deployment" || no "detach: $(tail -2 "$FAKE/dep-update")"
 echo "$out" | grep -q "revoke the token on GitHub" && ok "revoke reminds you to revoke the token on GitHub itself" || no "reminder"
+out=$($DA lead status alpha 2>&1)
+grep -qxF "  words     the stored grant is not the one of the newest project:push-grant line of the audit log ($(jq -r 'select(.verb == "project:push-grant") | .ts' "$T/s/audit.log" | tail -1)): it was changed since, outside qargi project set or by a narrowing. $CAVEAT" <<<"$out" \
+  && ok "after revoke narrowed the grant, the words line says the stored grant is not the one recorded" || no "words after revoke: $out"
+
+# the words line reads a scratch audit log: only the newest project:push-grant line of this project counts (not one of a project whose name it
+# starts with, not a line that is no JSON), its policy against the stored one; a line added by hand with the right policy is printed with the same
+# caveat and approves nothing (the status changes nothing and exits 0); a character a line never shows is printed as ?
+S2=$T/s2; mkdir -p "$S2"
+jq -n '{schema:1,project:"gamma",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},branches:{push_features:"always",push_develop:false}}' > "$T/c/projects/gamma.json"
+pol=$(python3 -I lib/gated_answers.py push-policy "$T/c/projects/gamma.json"); psha=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
+{ echo 'not a line of JSON'
+  jq -nc '{ts:"2026-12-24T10:00:00Z", verb:"project:unset", detail:"gamma branches.push_features (was: \"never\")", approved:"go"}'
+  jq -nc --arg s "$psha" '{ts:"2026-12-24T10:00:00Z", verb:"project:push-grant", detail:("gamma branches.push_features (policy " + $s + ": x)"), approved:"yes\u202e, \"push\" them"}'
+  jq -nc '{ts:"2026-12-24T11:00:00Z", verb:"project:push-grant", detail:"gammaray branches (policy 000000000000: x)", approved:"other"}'
+} > "$S2/audit.log"
+cp "$T/c/projects/gamma.json" "$T/gamma.before"
+out=$(QARGI_STATE=$S2 $DA lead status gamma 2>&1); rc=$?
+[ $rc = 0 ] && grep -qxF "  words     the newest project:push-grant line of the audit log for this grant (2026-12-24T10:00:00Z, project unset branches.push_features) records: \"yes?, \\\"push\\\" them\". $CAVEAT" <<<"$out" \
+  && grep -qF "feature branches: pushed by start, merge and sync (branches.push_features always)" <<<"$out" && cmp -s "$T/gamma.before" "$T/c/projects/gamma.json" \
+  && ok "the words line takes the newest line of this project only, names the verb before it, quotes the words and prints a hidden character as ?" || no "scratch words: rc=$rc $out"
+jq -nc '{ts:"2026-12-24T12:00:00Z", verb:"project:push-grant", detail:"gamma branches (policy 0123456789ab: x)", approved:"later"}' >> "$S2/audit.log"
+out=$(QARGI_STATE=$S2 $DA lead status gamma 2>&1)
+grep -qxF "  words     the stored grant is not the one of the newest project:push-grant line of the audit log (2026-12-24T12:00:00Z): it was changed since, outside qargi project set or by a narrowing. $CAVEAT" <<<"$out" \
+  && ok "a newer line with another policy hides an older matching one: the grant is not the one recorded last" || no "scratch differs: $out"
+chmod 000 "$S2/audit.log"
+out=$(QARGI_STATE=$S2 $DA lead status gamma 2>&1); rc=$?
+if [ -r "$S2/audit.log" ]; then ok "(an unreadable audit log is not tried: this user reads a file of mode 000)"
+else [ $rc = 0 ] && grep -qxF "  words     the audit log $S2/audit.log could not be read, so no line of it is compared with this grant. $CAVEAT" <<<"$out" && ! grep -q "Permission denied" <<<"$out" \
+  && ok "an audit log that cannot be read is named as such, never as a matching or missing line" || no "unreadable log: rc=$rc $out"; fi
+chmod 600 "$S2/audit.log"
 
 # --- the lead's context: qargi lead usage | compact-check, the stage lines, the markers the verbs keep (fixture transcripts under the fresh HOME)
 RB=$T/beta; S=$QARGI_STATE; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net

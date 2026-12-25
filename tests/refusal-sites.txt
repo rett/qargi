@@ -4,7 +4,7 @@
 17 lib/canon.sh
 2 lib/changelog.sh
 6 lib/collect.sh
-17 lib/cred.sh
+16 lib/cred.sh
 44 lib/feature.sh
 62 lib/gitflow.sh
 7 lib/lead.sh

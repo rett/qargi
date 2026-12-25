@@ -1,0 +1,245 @@
+### feature status plain
+feature plain of app on feature/plain at SHA, 2 commit(s) ahead of develop, 0 behind
+  SHA Merge branch 'agent/p1' into feature/plain
+  SHA add p1.txt
+full suite: not run on this branch
+  next: qargi feature verify plain
+review: no review entry based on feature/plain in the history
+  origin feature/plain: not on origin (local SHA)
+  origin develop: remote SHA, local SHA (same)
+feature plain of app
+  lead: lead-one (this instance) LIVE, renewed N min ago (ttl 15 min), since AT
+  status: active
+tasks: none
+agent branches of feature/plain (prepared against it) not merged into it: none
+worktrees on feature/plain or agent/*: none
+files also changed by another open feature: none
+rc=0
+### feature list
+feature/plain: 2 ahead, 0 behind develop; no purpose recorded [lead lead-one]
+no file is changed by more than one open feature
+rc=0
+### feature verify plain
+review: no review entry based on feature/plain in the history
+running the whole suite on feature/plain at SHA: true
+expected length: unknown (no pass of app in the history that can be read)
+full suite: pass at SHA
+rc=0
+### feature finish plain
+push: yes, to origin/develop
+merge into: develop
+finish feature plain of app: merge feature/plain into develop with --no-ff, delete the branch, push develop
+push addresses: 'TMP/origin.git' (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)
+proof line: [qargi-proof] v1 tree SHA head SHA result pass at AT seconds N qargi VERSION run command suite SHA env none
+  origin develop: remote SHA, local SHA (same)
+  origin feature/plain: not on origin (local SHA)
+review: no review entry based on feature/plain in the history
+  brings 2 commit(s) into develop:
+    SHA Merge branch 'agent/p1' into feature/plain
+    SHA add p1.txt
+  files changed: 1 file changed, 1 insertion(+)
+    p1.txt
+plan token: SHA   (apply with: qargi feature finish plain --plan SHA --approved "...")
+rc=0
+### plan record
+{
+  "basis": [
+    {
+      "label": "project",
+      "lines": [
+        "app"
+      ]
+    },
+    {
+      "label": "branch",
+      "lines": [
+        "feature/plain"
+      ]
+    },
+    {
+      "label": "head",
+      "lines": [
+        "SHA"
+      ]
+    },
+    {
+      "label": "develop",
+      "lines": [
+        "SHA"
+      ]
+    },
+    {
+      "label": "keep",
+      "lines": [
+        ""
+      ]
+    },
+    {
+      "label": "delete-merged",
+      "lines": [
+        "local"
+      ]
+    },
+    {
+      "label": "origin-branch",
+      "lines": [
+        ""
+      ]
+    },
+    {
+      "label": "push",
+      "lines": [
+        "1"
+      ]
+    },
+    {
+      "label": "proof",
+      "lines": [
+        "SHA"
+      ]
+    },
+    {
+      "label": "push-dest",
+      "lines": [
+        "[\"TMP/origin.git\"] sha256:SHA"
+      ]
+    }
+  ],
+  "context": "lead",
+  "input_newline": true,
+  "input_sha256": "SHA",
+  "lines": [
+    {
+      "kind": "name",
+      "label": "project",
+      "value": "app"
+    },
+    {
+      "kind": "ref",
+      "label": "branch",
+      "value": "feature/plain"
+    },
+    {
+      "kind": "sha",
+      "label": "head",
+      "value": "SHA"
+    },
+    {
+      "kind": "sha",
+      "label": "develop",
+      "value": "SHA"
+    },
+    {
+      "kind": "label",
+      "label": "keep",
+      "value": ""
+    },
+    {
+      "kind": "label",
+      "label": "delete-merged",
+      "value": "local"
+    },
+    {
+      "kind": "sha",
+      "label": "origin-branch",
+      "value": ""
+    },
+    {
+      "kind": "label",
+      "label": "push",
+      "value": "1"
+    },
+    {
+      "kind": "sha",
+      "label": "proof",
+      "value": "SHA"
+    },
+    {
+      "kind": "name",
+      "label": "push-dest",
+      "value": "[\"TMP/origin.git\"] sha256:SHA"
+    }
+  ],
+  "schema": "qargi.plan/0",
+  "target": {
+    "object": "plain",
+    "project": "app"
+  },
+  "token": "SHA",
+  "verb": "feature finish"
+}
+### feature finish plain --plan SHA --approved go ahead
+push: yes, to origin/develop
+merge into: develop
+finish feature plain of app: merge feature/plain into develop with --no-ff, delete the branch, push develop
+push addresses: 'TMP/origin.git' (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)
+proof line: [qargi-proof] v1 tree SHA head SHA result pass at AT seconds N qargi VERSION run command suite SHA env none
+  origin develop: remote SHA, local SHA (same)
+  origin feature/plain: not on origin (local SHA)
+review: no review entry based on feature/plain in the history
+  brings 2 commit(s) into develop:
+    SHA Merge branch 'agent/p1' into feature/plain
+    SHA add p1.txt
+  files changed: 1 file changed, 1 insertion(+)
+    p1.txt
+qargi: secret scan of the commits for develop (SHA..SHA): secret-scan pass 3 commits, 0 allowed
+merged feature/plain into develop (SHA); deleted feature/plain; the whole-suite run carries over to develop
+parking branch scratch: not advanced (the main checkout is on parked)
+pushed develop
+rc=0
+### records
+{
+  "command": "true",
+  "mode": "",
+  "result": "pass",
+  "run": "command",
+  "sha": "SHA",
+  "tree": "SHA"
+}
+{
+  "command": "true",
+  "mode": "",
+  "result": "pass",
+  "run": "command",
+  "sha": "SHA",
+  "tree": "SHA"
+}
+### history
+{"attempt":1,"branch":"feature/plain","command":"true","entry_kind":"suite","environment_id":null,"failing_tests":[],"failing_total":0,"gates":[],"head":"SHA","kind":"qargi-history-entry","name":"plain","project":"app","queue_wait_s":0,"result":"pass","schema":1,"time":"AT","tree":"SHA","verb":"feature verify"}
+### marshal
+{
+  "lead": null,
+  "status": "finished"
+}
+### audit
+{"verb":"feature:finish","detail":"app plain","approved":"go ahead"}
+### journal
+{"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:start"}
+{"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:merge"}
+{"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/develop","remote":"origin","repo":"TMP/app/.git","url":"TMP/origin","verb":"feature:finish"}
+{"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/develop","repo":"TMP/app/.git","verb":"feature:finish"}
+{"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:finish"}
+### state
+./audit.log
+./audit.log.lock
+./busy
+./features
+./features/app-plain.json
+./features/app-plain.json.lock
+./finish-intent
+./finish-intent/.pidlock
+./history
+./history/app.jsonl
+./plans
+./ref-journal.jsonl
+./ref-journal.jsonl.lock
+./releases
+./releases/app-develop.json
+./releases/app-feature_plain.json
+./sessions.json
+./suite-logs
+./suite-logs/app.feature-plain.log
+./suite-logs/app.feature-plain.skips
+./suite-logs/runs
+./suite-queue
+./suite-queue/lock

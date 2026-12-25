@@ -513,6 +513,54 @@ class Import(Env):
         self.assertEqual(got["ci"], {"not_gates": ["publish"]})
         self.assertEqual(got["backlog"], {"archive": "mine"})
 
+    def test_the_archive_cannot_weaken_the_attribution_rule(self):
+        # review.trailer_policy reject and the answers it is read with (lib/gated_answers.py TRAILER_ANSWERS): weakening the rule while it is on takes a plan token
+        # and the owner's words in project set, so an archive leaves them as stored; a machine whose rule is off takes the archive's
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        base = jd(src)
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        note = "the answers of the attribution rule (which commits a finish refuses for an attribution line), which is on here: only qargi project set and unset change it, a weakening with a plan token and the owner's words"
+
+        def imported(theirs, mine, name):
+            self.write(src, json.dumps(dict(base, **theirs)))
+            a = self.export(name)
+            if mine is None:
+                if os.path.exists(stored):
+                    os.unlink(stored)
+            else:
+                os.makedirs(os.path.dirname(stored), exist_ok=True)
+                self.write(stored, json.dumps(dict({"project": "alpha"}, **mine)))
+            r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return jd(stored), r.stderr
+        on = {"trailer_policy": "reject", "reject_trailers": ["Change-Id"]}
+        wide = {"review": {"trailer_policy": "none", "keep_author": True}, "repo": {"path": "/x/alpha", "long_lived": ["master", "develop", "next"]},
+                "upstream": {"remote": "up", "branch": "main"}}
+        got, err = imported(wide, {"review": on, "repo": {"long_lived": ["master", "develop"]}}, "a.tar.gz")
+        self.assertEqual(got["review"], dict(on, keep_author=True))
+        self.assertEqual(got["repo"], {"path": "/x/alpha", "long_lived": ["master", "develop"]})
+        self.assertNotIn("upstream", got)
+        self.assertIn("would change review.trailer_policy, review.reject_trailers, repo.long_lived, upstream, " + note, err)
+        # an archive that lacks them drops none, and one that names another list does not change it, longer or shorter
+        got, err = imported({}, {"review": on}, "b.tar.gz")
+        self.assertEqual(got["review"], on)
+        self.assertIn("would change review.trailer_policy, review.reject_trailers, " + note, err)
+        for n, keys in enumerate((["Signed-off-by"], ["Change-Id", "Signed-off-by"])):
+            got, err = imported({"review": {"trailer_policy": "reject", "reject_trailers": keys}}, {"review": on}, "c%d.tar.gz" % n)
+            self.assertEqual(got["review"], on)
+            self.assertIn("would change review.reject_trailers, " + note, err)
+        # what does not weaken the rule comes in: fewer long-lived branches, and an upstream line that is one of those the rule does not read already
+        got, err = imported({"review": on, "repo": {"long_lived": ["master"]}, "upstream": {"remote": "up", "branch": "main", "into": "develop"}}, {"review": on}, "d.tar.gz")
+        self.assertEqual((got["repo"]["long_lived"], got["upstream"]["into"]), (["master"], "develop"))
+        self.assertNotIn("attribution rule", err)
+        # the rule off here, or nothing stored: the archive's rule, branches and upstream are taken; its list is a lead's answer, held as before
+        for n, mine in enumerate((None, {"review": {"trailer_policy": "none"}})):
+            got, err = imported(dict(wide, review=on), mine, "e%d.tar.gz" % n)
+            self.assertEqual((got["review"], got["repo"], got["upstream"]), ({"trailer_policy": "reject"}, wide["repo"], wide["upstream"]))
+            self.assertNotIn("attribution rule", err)
+            self.assertIn("would add or change review.reject_trailers, which are the lead's own answers", err)
+
     def test_the_archive_cannot_plant_a_reads_acknowledgement(self):
         # models.reads_ack.local.RUNTIME is the owner's acknowledgement that a runtime's sandbox does not confine reads: only qargi provider accept --reads
         # and provider enable --runtime store it (lib/gated_answers.py, a plan token and words that carry the phrase); an archive is untrusted data
@@ -681,6 +729,49 @@ class Import(Env):
         got, err = imported(dict(base, release={"tag_sign": True}, **held), "f.tar.gz")
         self.assertNotIn("would add", err)
         self.assertEqual({k: got[k] for k in ("owner", "grants", "release")}, {k: own[k] for k in ("owner", "grants", "release")})
+
+    def test_the_archive_cannot_add_change_or_drop_the_push_answers(self):
+        # lead.push (local, cloud, branch_pattern, merge, release, and the credential file and vault of the cloud grant), branches.push_features and
+        # branches.push_develop say what is pushed to origin without the owner being asked: only project set and unset change them, a widening with a plan
+        # token and the owner's words (lib/gated_answers.py PUSH_ANSWERS). An archive neither brings a grant nor drops one: an absent push_develop is true
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        base = jd(src)
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        mine = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        grant = {"local": True, "cloud": "branches", "credential_file": "/x/alpha-lead-push", "vault_id": "vlt_1", "merge": "ask"}
+        note = "the push answers (what is pushed to origin without the owner being asked each time), which only qargi project set and unset change, a widening with a plan token and the owner's words"
+
+        def imported(theirs, own, name):
+            self.write(src, json.dumps(dict(base, **theirs)))
+            self.write(stored, json.dumps(dict(mine, **own)))
+            r = self.run_import(self.export(name), ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            got = jd(stored)
+            self.assertEqual(got["repo"], {"path": "/x/alpha"})       # the rest of the answers comes in
+            return got, r.stderr
+
+        wide = {"lead": {"model": "m1", "push": grant}, "branches": {"push_features": "always", "delete_merged": "local"}}
+        # a machine that stores none: no grant is taken, the other lead and branches answers come in
+        got, err = imported(wide, {}, "a.tar.gz")
+        self.assertEqual((got["lead"], got["branches"]), ({"model": "m1"}, {"delete_merged": "local"}))
+        self.assertIn("would add, change or remove lead.push, branches.push_features, " + note, err)
+        self.assertNotIn("the lead's own answers", err)
+        # a machine that stores push_develop false and a narrower grant: both stay, also where the archive holds them wider or lacks them
+        own = {"lead": {"push": {"local": False}}, "branches": {"push_develop": False}}
+        got, err = imported(wide, own, "b.tar.gz")
+        self.assertEqual((got["lead"], got["branches"]), ({"model": "m1", "push": {"local": False}}, {"delete_merged": "local", "push_develop": False}))
+        self.assertIn("would add, change or remove lead.push, branches.push_features, branches.push_develop, " + note, err)
+        got, err = imported({}, own, "c.tar.gz")                    # no lead and no branches object in the archive at all
+        self.assertEqual((got["lead"], got["branches"]), (own["lead"], own["branches"]))
+        self.assertIn("would add, change or remove lead.push, branches.push_develop, " + note, err)
+        # a machine that stores the grant: an archive without it removes nothing; the same push answers as stored need no note
+        got, err = imported({"lead": {"model": "m2"}}, {"lead": {"push": grant}}, "d.tar.gz")
+        self.assertEqual(got["lead"], {"model": "m2", "push": grant})
+        self.assertIn("would add, change or remove lead.push, " + note, err)
+        got, err = imported(wide, {"lead": {"push": grant}, "branches": {"push_features": "always"}}, "e.tar.gz")
+        self.assertEqual((got["lead"], got["branches"]), (wide["lead"], wide["branches"]))
+        self.assertNotIn("the push answers", err)
 
     def test_the_archive_cannot_set_the_render_answers(self):
         # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them

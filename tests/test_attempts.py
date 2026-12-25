@@ -192,7 +192,7 @@ class _ReportCase(_AttemptCase):
         """Exercise the shell publication and Python scan together without a runtime."""
         return self.shell("""
             source <(sed -n '/^save_rollback() {/,/^}/p; /^save_run() {/,/^}/p; /^saved_review_steps() {/,/^}/p;
-                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^gone() {/p; /^remove_tree() {/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
             reg_load
             RCLASS=read-only
         """ + hook + '\nsave_run "$1" "$2"', self.run, self.root / "snapshot")
@@ -359,6 +359,28 @@ class Publication(_ReportCase):
             receipt.unlink()
             (out / receipt.name).rename(receipt)
             self.nested_report(saved)
+
+    def test_a_removal_counts_only_when_every_path_is_gone(self):
+        """The answer of rm and that of the guard's child are not enough: either may read 0 for a removal that did not happen."""
+        cases = {
+            "removed": ("", 0),
+            "rm answers 0 and leaves it": ("rm() { :; }", 1),
+            "rm fails": ("rm() { return 1; }", 1),
+            "the end of the guard's child is lost": ("guard_removal() { return 0; }", 1),
+            "the guard refuses": ("guard_removal() { return 1; }", 1),
+            "a dangling link is left": ('rm() { command rm "$@"; ln -s nowhere "${!#}"; }', 1),
+        }
+        self.register()   # the registry whose lock the guard takes
+        for n, (name, (hook, code)) in enumerate(cases.items()):
+            with self.subTest(name):
+                run = self.root / f"removal case {n}"
+                (run / "tmp").mkdir(parents=True)
+                (run / "tmp/keep").write_text("evidence")
+                result = self.shell("""
+                    source <(sed -n '/^gone() {/p; /^remove_tree() {/p; /^guard_gone() {/p; /^legacy_remove_work() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                """ + hook + '\nguard_gone "" legacy_remove_work "$1" "$1/tmp"', run)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(os.path.lexists(run / "tmp"), code == 1)
 
     def test_legacy_save_refuses_hard_links_outside_output(self):
         out = self.external_report()
@@ -1798,7 +1820,7 @@ class PublicationRecovery(_ReportCase):
                 command mv "$@"
             }
             rm() {
-                if [ "${FUNCNAME[1]}" = saved_stray_rm ]; then probe remove; fi
+                if [ "${FUNCNAME[1]}" = remove_tree ]; then probe remove; fi
                 command rm "$@"
             }
         """
@@ -1956,18 +1978,24 @@ class PublicationRecovery(_ReportCase):
 
 
 class _OutcomeCase(_AttemptCase):
+    FACTS = dict(seconds=1800,
+                 launched=dict(runtime="fake", model="fake-model-1", effort="high", usage_rule=True, usage_model=True,
+                               client=dict(version="tool-cli 1.2.3", pin="1.2.3")),
+                 usage=dict(events=2, tokens={"input_tokens": 100, "output_tokens": 20}, model="model-a", cut=False))
+
     def outcome_run(self, secret="", **registry):
         """A run with a failed and a successful attempt, verified and applied."""
         record = self.prepare()
         record["prepared"]["request"] = F.request(R.PR.BINDINGS)
         record["attempts"][0]["dispatch"] = F.dispatch("failed", "2026-01-01T00:00:00Z", "2026-01-01T00:05:00Z")
         self.store._commit(record)
-        self.row = dict(command_request=1, project="demo", ability="build", profile="build",
-                        slug="example-change", **{"class": "write"})
+        self.row = dict(command_request=1, project="demo", ability="build", profile="build", runtime="fake", model="fake-alias",
+                        started="2025-12-31T23:00:00Z", slug="example-change", **{"class": "write"})
         self.row.update(registry)
         self.register(**self.row)
         record = self.store.begin(self.store.gate_pending(b"gate refs\n", epoch=20), b"gate refs\n")
-        record["attempts"][1]["dispatch"] = F.dispatch("ok", "2026-01-01T01:00:00Z", "2026-01-01T01:30:00Z")
+        # the second attempt has the facts the runner records; the first began before it recorded them
+        record["attempts"][1]["dispatch"] = dict(F.dispatch("ok", "2026-01-01T01:00:00Z", "2026-01-01T01:30:00Z"), **self.FACTS)
         self.store._commit(record)
         saved = self.saved(2)
         self.write(saved / "out" / "manifest.json", json.dumps(F.manifest(secret)).encode())
@@ -1982,12 +2010,16 @@ class _OutcomeCase(_AttemptCase):
 
     def outcome_expected(self, record, **changed):
         expected = {
-            "version": 1, "run": "qargi.Abc123", "slug": "example-change", "role": "build", "class": "write",
+            "version": 2, "run": "qargi.Abc123", "slug": "example-change", "role": "build", "class": "write",
+            "project": "demo", "profile": "build", "runtime": "fake", "mode": "command", "asked_model": "fake-alias", "asked_effort": None,
+            "prepared": "2025-12-31T23:00:00Z", "repo_profile": None, "medium": None,
             "base": {"branch": "feature/example", "commit": "a" * 40}, "final_commit": "b" * 40,
             "requested": {"model": "fake-model-1", "effort": "high"},
-            "observed": {"model": None, "effort": None},
-            "attempts": [{"n": 1, "outcome": "failed", "started": "2026-01-01T00:00:00Z", "ended": "2026-01-01T00:05:00Z"},
-                         {"n": 2, "outcome": "ok", "started": "2026-01-01T01:00:00Z", "ended": "2026-01-01T01:30:00Z"}],
+            "observed": {"model": "model-a", "effort": None},
+            "attempts": [{"n": 1, "outcome": "failed", "started": "2026-01-01T00:00:00Z", "ended": "2026-01-01T00:05:00Z",
+                          "seconds": None, "launched": None, "usage": None},
+                         dict({"n": 2, "outcome": "ok", "started": "2026-01-01T01:00:00Z", "ended": "2026-01-01T01:30:00Z"},
+                              **self.FACTS)],
             "attempt_count": 2,
             "verification": {"state": "verified", "at": record["attempts"][-1]["verified"]["at"]},
             "apply": "done", "done": {"status": "DONE", "exit_code": 0}, "skips": 1, "deviations": 2,
@@ -2549,6 +2581,328 @@ class Attempts(_ReportCase):
             with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
                 self.store.clean_finish()
             self.assertTrue(tomb.exists())
+
+    # ---- attempt facts: the launch at begin, the runner's seconds and the reported usage at end (in process only) ----
+    LAUNCHED = dict(runtime="rt-a", model="model-a", effort="high", usage_rule=True, usage_model=True, client=dict(version=None, pin="1.2.3"))
+    USAGE = {"events": 2, "tokens": {"tokens_in": 2000, "tokens_out": 450}}
+
+    def dispatched(self, launched=LAUNCHED, n=0):
+        """Begin an attempt with launched and record a member that has gone; the dispatch is left for end."""
+        refs = b"gate %d\n" % n
+        self.store.begin(self.store.gate_pending(refs, epoch=20 + n), refs, launched=launched)
+        child = dict(token="1", ppid=os.getpid(), pgid=12345)
+        probe = A.process
+        with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+            self.store.member(12345)
+
+    def ended(self, outcome="ok", scan=None, facts=None):
+        with mock.patch.object(A, "group_alive", return_value=False):
+            self.store.end(outcome, scan, facts)
+        return self.store.show()["attempts"][-1]["dispatch"]
+
+    def test_attempt_facts_round_trip_from_begin_to_end(self):
+        with self.locked():
+            self.prepare()
+            self.dispatched()
+            d = self.store.show()["attempts"][-1]["dispatch"]
+            self.assertEqual(d["launched"], self.LAUNCHED)
+            self.assertNotIn("seconds", d)
+            self.assertNotIn("usage", d)
+            d = self.ended(facts=dict(seconds=12.7, usage=dict(self.USAGE, model="model-a-2026"), forged=False, client_version="tool-cli 1.2.3"))
+            self.assertEqual(d["seconds"], 12)
+            self.assertEqual(d["usage"], {"events": 2, "tokens": {"tokens_in": 2000, "tokens_out": 450}, "model": "model-a-2026", "cut": False})
+            self.assertEqual(d["launched"], dict(self.LAUNCHED, client=dict(version="tool-cli 1.2.3", pin="1.2.3")))
+            self.assertEqual(json.loads(self.record.read_bytes())["attempts"][-1]["dispatch"], d)
+
+    def test_a_record_without_attempt_facts_and_a_crash_between_begin_and_end_stay_valid(self):
+        with self.locked():
+            self.prepare()
+            self.store.begin(self.store.gate_pending(b"gate", epoch=20), b"gate")
+            child = dict(token="1", ppid=os.getpid(), pgid=12345)
+            probe = A.process
+            with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+                self.store.member(12345)
+            d = self.ended(facts=dict(seconds=5, usage=self.USAGE))
+            self.assertEqual(set(d), {"started", "runner", "member", "ended", "outcome", "seconds"})   # no launch fact: usage is not taken
+            # a runner that dies after begin (before member, then after member, before end) leaves a record that validates; reconcile ends it lost
+            for member in (False, True):
+                record = self.store.begin(self.store.gate_pending(b"gate %d" % member, epoch=21 + member), b"gate %d" % member, launched=self.LAUNCHED)
+                if member:
+                    with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
+                        self.store.member(12345)
+                    with mock.patch.object(A, "process", return_value=None), mock.patch.object(A, "group_alive", return_value=False):
+                        self.store.reconcile()
+                    d = self.store.show()["attempts"][-1]["dispatch"]
+                    self.assertEqual((d["outcome"], d["launched"]), ("lost", self.LAUNCHED))
+                    self.assertFalse({"seconds", "usage"} & set(d))
+                else:
+                    self.assertEqual(self.store.show()["attempts"][-1]["dispatch"]["launched"], self.LAUNCHED)
+                    with mock.patch.object(A, "group_alive", return_value=False):
+                        self.store.end("not-started", None, dict(seconds=3, usage=self.USAGE, client_version="tool-cli 1"))
+                    d = self.store.show()["attempts"][-1]["dispatch"]
+                    self.assertEqual((d["outcome"], d["launched"]), ("not-started", self.LAUNCHED))   # facts on a not-started end are ignored
+                    self.assertFalse({"seconds", "usage"} & set(d))
+                self.assertEqual(record["current"], self.store.show()["current"])
+
+    def test_begin_refuses_a_launch_fact_out_of_its_form(self):
+        bad = [dict(self.LAUNCHED, model="m" * 81), dict(self.LAUNCHED, model="model\x07a"), dict(self.LAUNCHED, model="modèle"),
+               dict(self.LAUNCHED, model=""), dict(self.LAUNCHED, extra=1), {k: v for k, v in self.LAUNCHED.items() if k != "client"},
+               dict(self.LAUNCHED, runtime="Rt"), dict(self.LAUNCHED, runtime="r" * 42), dict(self.LAUNCHED, effort="HIGH"),
+               dict(self.LAUNCHED, usage_rule=1), dict(self.LAUNCHED, client=dict(version="tool-cli 1.2.3", pin=None)),
+               {k: v for k, v in self.LAUNCHED.items() if k != "usage_model"}, dict(self.LAUNCHED, usage_model=None),
+               dict(self.LAUNCHED, usage_model=1), dict(self.LAUNCHED, usage_model="yes"), dict(self.LAUNCHED, usage_rule=False),
+               dict(self.LAUNCHED, usage_rule=False, usage_model=False),
+               dict(self.LAUNCHED, client=dict(version=None, pin="v1")), dict(self.LAUNCHED, client=dict(version=None)), [], "launched"]
+        with self.locked():
+            self.prepare()
+            before = self.record.read_bytes()
+            for launched in bad:
+                with self.subTest(launched=launched), self.assertRaises(A.Refuse):
+                    self.store.begin(self.store.gate_pending(b"gate", epoch=20), b"gate", launched=launched)
+                self.assertEqual(self.record.read_bytes(), before)
+            # what the runner hands begin is made by launched_fact, which turns every value out of its form into null: begin never refuses it
+            made = A.launched_fact("Rt" * 30, "m" * 81, "HIGH", 1, asks_version=True, pin="v1", usage_model=True)
+            self.assertEqual(made, dict(runtime=None, model=None, effort=None, usage_rule=False, usage_model=None, client=dict(version=None, pin=None)))
+            # usage_model: true for a usage rule with a model pointer, false for one without, null without a usage rule
+            for rule, pointer, want in ((True, True, True), (True, False, False), (True, "yes", False), (True, None, False),
+                                        (False, True, None), (None, True, None)):
+                with self.subTest(usage_rule=rule, usage_model=pointer):
+                    fact = A.launched_fact("rt-a", None, None, rule, usage_model=pointer)
+                    A.check_launched(fact)
+                    self.assertEqual((fact["usage_rule"], fact["usage_model"]), (rule is True, want))
+            self.dispatched(made)
+            self.assertEqual(self.ended(facts={})["launched"], made)
+
+    def test_validator_admits_exactly_what_the_writer_produces(self):
+        with self.locked():
+            self.prepare()
+            self.dispatched()
+            begun = json.loads(self.record.read_bytes())
+            d = begun["attempts"][-1]["dispatch"]
+            for change in (dict(seconds=1), dict(usage={"unknown": "unreadable"}), dict(launched=dict(self.LAUNCHED, client=dict(version="v 1", pin=None))),
+                           dict(launched=None)):
+                with self.subTest(before_end=change), self.assertRaises(A.Refuse):
+                    self.store._commit(dict(begun, attempts=[dict(begun["attempts"][-1], dispatch=dict(d, **change))]))
+            ended = self.ended(facts=dict(seconds=7, usage=self.USAGE))
+            record = json.loads(self.record.read_bytes())
+            for change in (dict(seconds=A.MAX_SECONDS + 1), dict(seconds=-1), dict(seconds=1.5), dict(seconds=True),
+                           dict(usage={"unknown": "other"}), dict(usage={"unknown": "changed", "events": 1}),
+                           dict(usage=dict(ended["usage"], tokens={"f%d" % i: 1 for i in range(9)})),
+                           dict(usage=dict(ended["usage"], tokens={"9tokens": 1})), dict(usage=dict(ended["usage"], tokens={"to kens": 1})),
+                           dict(usage=dict(ended["usage"], tokens={"t" * 41: 1})), dict(usage=dict(ended["usage"], tokens={"t\u00f6k": 1})),
+                           dict(usage=dict(ended["usage"], tokens={"t": 2 ** 53})),
+                           dict(usage=dict(ended["usage"], events=A.MAX_EVENTS + 1)), dict(usage=dict(ended["usage"], model="m\x1b[2J")),
+                           dict(usage=dict(ended["usage"], cut=None)), dict(usage={k: v for k, v in ended["usage"].items() if k != "cut"}),
+                           dict(launched=dict(self.LAUNCHED, usage_rule=False, usage_model=None)), dict(launched=dict(self.LAUNCHED, usage_model=None)),
+                           dict(outcome="lost")):
+                with self.subTest(after_end=change), self.assertRaises(A.Refuse):
+                    self.store._commit(dict(record, attempts=[dict(record["attempts"][-1], dispatch=dict(ended, **change))]))
+            self.assertEqual(self.store.show()["attempts"][-1]["dispatch"], ended)
+
+    def hostile_usage(self):
+        """What a member's stream can make of the usage read_usage returns, and what no read_usage gives: the end facts must hold them all."""
+        rnd = __import__("random").Random(4)
+        hostile = [None, [], "usage", {}, {"events": 1}, {"tokens": {}}, {"events": True, "tokens": {}}, {"events": -1, "tokens": {}},
+                   {"events": 10 ** 10, "tokens": {}}, {"events": 2.0, "tokens": {}}, {"events": 1, "tokens": []},
+                   {"events": 1, "tokens": {"t": -5}}, {"events": 1, "tokens": {"t": 2 ** 53}}, {"events": 1, "tokens": {"t": 10 ** 400}},
+                   {"events": 1, "tokens": {"t": 1.5}}, {"events": 1, "tokens": {"t": True}}, {"events": 1, "tokens": {"t": float("nan")}},
+                   {"events": 1, "tokens": {"f%d" % i: i for i in range(9)}}, {"events": 1, "tokens": {"Bad Name": 1, 7: 1, "x" * 41: 1}},
+                   {"events": 1, "tokens": {"t": {"nested": 1}}}, {"events": 1, "tokens": {"t": 1}, "model": "modèle-ü"},
+                   {"events": 1, "tokens": {"t": 1}, "model": "m\x1b]0;title\x07"}, {"events": 1, "tokens": {"t": 1}, "model": "\u202eevil"},
+                   {"events": 1, "tokens": {"t": 1}, "model": "m" * 81}, {"events": 1, "tokens": {"t": 1}, "model": 5},
+                   {"events": 1, "tokens": {"t": 1}, "model": "\"q\\" * 26}, {"events": 1, "tokens": {"t": 1}, "note": "only the first bytes"},
+                   {"events": 10 ** 6, "tokens": {"t": (2 ** 53 - 1)}}]
+        for _ in range(300):
+            names = ["".join(rnd.choice("abcXYZ_09 é\x00") for _ in range(rnd.randint(0, 45))) for _ in range(rnd.randint(0, 12))]
+            values = [rnd.choice([rnd.randint(-10, 10), rnd.randint(0, 2 ** 60), rnd.random() * 1e6, True, None, "1", 2 ** 53 - 1]) for _ in names]
+            hostile.append({"events": rnd.choice([0, 1, 10 ** 6, 10 ** 9, 10 ** 9 + 1, -1]), "tokens": dict(zip(names, values)),
+                            "model": rnd.choice([None, "model-a", "".join(chr(rnd.randint(0, 0x2fff)) for _ in range(rnd.randint(0, 90)))])})
+        return hostile
+
+    def test_usage_fact_is_total_and_every_result_validates(self):
+        for u in self.hostile_usage():
+            for forged in (False, True, None, "yes"):
+                got = A.usage_fact(u, forged)
+                A.check_usage(got)
+                if forged is True:
+                    self.assertEqual(got, {"unknown": "changed"})
+                elif "model" in got:
+                    self.assertTrue(got["model"] is None or (got["model"].isascii() and got["model"].isprintable() and len(got["model"]) <= 80))
+        self.assertEqual(A.usage_fact(None, False), {"unknown": "unreadable"})
+        self.assertEqual(A.usage_fact({"events": 1, "tokens": {"t": 2 ** 53}}, False), {"unknown": "out-of-range"})
+        self.assertEqual(A.usage_fact({"events": 1, "tokens": {"f%d" % i: i for i in range(9)}}, False),
+                         {"events": 1, "tokens": {"f%d" % i: i for i in range(8)}, "model": None, "cut": True})
+        # a definition's field names in camelCase or dotted keep their sums; a name out of the form (not ASCII, a space, a leading digit or
+        # punctuation, over 40 characters) is dropped and marks the usage cut
+        named = {"inputTokens": 5, "outputTokens": 7, "cache.read": 1, "cache-write.Tokens_2": 3, "T" * 40: 9}
+        self.assertEqual(A.usage_fact({"events": 3, "tokens": dict(named)}, False), {"events": 3, "tokens": named, "model": None, "cut": False})
+        for name in ("9tokens", ".read", "_in", "to kens", "t\u00f6k", "t" * 41, "in/out", ""):
+            with self.subTest(name=name):
+                self.assertEqual(A.usage_fact({"events": 1, "tokens": {name: 1, "inputTokens": 2}}, False),
+                                 {"events": 1, "tokens": {"inputTokens": 2}, "model": None, "cut": True})
+        for value, want in ((12.7, 12), (-3, 0), (10 ** 30, A.MAX_SECONDS), (float("inf"), None), (float("nan"), None), (True, None), ("9", None), (None, None)):
+            self.assertEqual(A.seconds_fact(value), want, value)
+        for text, want in (("tool-cli 1.2.3", "tool-cli 1.2.3"), ("t" * 81, None), ("tool\x1b[31m", None), ("tööl 1", None), ("", None), (b"tool 1", None)):
+            self.assertEqual(A.stream_text(text), want, text)
+
+    def test_hostile_end_facts_never_make_end_refuse(self):
+        hostile = self.hostile_usage()
+        seconds = [float("nan"), float("inf"), -5, 10 ** 30, "12", True, None, 3.5]
+        versions = ["tool-cli 1.2.3", "t" * 81, "tööl", "v\x00", None, 7, b"v 1"]
+        with self.locked():
+            self.prepare()
+            for n, u in enumerate(hostile[:28] + hostile[28::40]):
+                self.dispatched(n=n)
+                facts = dict(seconds=seconds[n % len(seconds)], usage=u, forged=n % 7 == 3, client_version=versions[n % len(versions)])
+                d = self.ended("ok" if n % 3 else "failed", None, facts)
+                A.check_usage(d["usage"])
+                self.assertEqual(d["usage"], A.usage_fact(u, n % 7 == 3))
+                self.assertEqual(d.get("seconds"), A.seconds_fact(facts["seconds"]))
+                self.assertEqual(d["launched"]["client"]["version"], A.stream_text(facts["client_version"]))
+            for facts in (None, "facts", [1], dict(usage=self.USAGE, forged="x")):   # facts that are no dict, or a forged that is not true
+                self.dispatched(n=99)
+                self.assertEqual(self.ended(facts=facts).get("usage"), None if type(facts) is not dict else A.usage_fact(self.USAGE, False))
+
+    def test_a_transcript_of_many_usage_events_and_of_huge_counts(self):
+        # read_usage over 10^5 real lines (10^6 take about 15 s here); a million events and more go through usage_fact and end below
+        rule = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["tokens_in", "tokens_out"], "model": "/model"}
+        path = self.root / "transcript"
+        line = b'{"type":"turn.completed","usage":{"tokens_in":3,"tokens_out":1},"model":"model-a"}\n'
+        path.write_bytes(line * 10 ** 5)
+        read = R.read_usage(str(path), rule)
+        self.assertEqual(read["events"], 10 ** 5)
+        self.assertEqual(A.usage_fact(read, False), {"events": 10 ** 5, "tokens": {"tokens_in": 3 * 10 ** 5, "tokens_out": 10 ** 5}, "model": "model-a", "cut": False})
+        million = dict(read, events=10 ** 6, tokens={"tokens_in": 3 * 10 ** 6, "tokens_out": 10 ** 6})
+        path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":%d,"tokens_out":-4},"model":"m\\u001b[2Jmodel"}\n' % (10 ** 30))
+        huge = R.read_usage(str(path), rule)
+        self.assertEqual(A.usage_fact(huge, False), {"unknown": "out-of-range"})
+        path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1.5,"tokens_out":2},"model":"m\\u001b[2Jmodel"}\n')
+        self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False), {"events": 1, "tokens": {"tokens_out": 2}, "model": None, "cut": False})
+        self.assertEqual(A.usage_fact(R.read_usage(str(self.root / "absent"), rule), False), {"unknown": "unreadable"})
+        # a rule whose fields are camelCase and dotted: the sums dispatch.json and USAGE= show are the sums the attempt keeps
+        named = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["inputTokens", "cache.read"]}
+        path.write_bytes(b'{"type":"turn.completed","usage":{"inputTokens":3,"cache.read":1}}\n' * 2)
+        self.assertEqual(A.usage_fact(R.read_usage(str(path), named), False),
+                         {"events": 2, "tokens": {"inputTokens": 6, "cache.read": 2}, "model": None, "cut": False})
+        with self.locked():
+            self.prepare()
+            for n, u in enumerate((read, million, dict(million, events=A.MAX_EVENTS + 1), huge)):
+                self.dispatched(n=n)
+                self.assertEqual(self.ended(facts=dict(seconds=1, usage=u, forged=False))["usage"], A.usage_fact(u, False))
+
+    def test_a_hostile_transcript_is_read_within_its_bound_and_never_raises(self):
+        """A line nested deeper than the JSON parser goes, and a line without a newline that is longer than the scan's byte bound: read_usage
+        passes over the first and stops at the bound in the second, reading no line past it, and returns its form (no RecursionError)."""
+        rule = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["tokens_in"], "model": "/model"}
+        good = b'{"type":"turn.completed","usage":{"tokens_in":3},"model":"model-a"}\n'
+        path = self.root / "transcript"
+        for deep in (b"[" * 200000, b'{"a":' * 200000, b"[" * 200000 + b"]" * 200000):
+            with self.subTest(deep=deep[:8]):
+                path.write_bytes(deep + b"\n" + good + deep + b"\n" + good)
+                read = R.read_usage(str(path), rule)
+                self.assertEqual(read, {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a"})
+                self.assertEqual(A.usage_fact(read, False), {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a", "cut": False})
+        real, longest = os.fdopen, []
+        class Spy:
+            """The runner's file object, with the length of each line it hands read_usage."""
+            def __init__(self, f):
+                self.f = f
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                self.f.close()
+            def readline(self, *size):
+                raw = self.f.readline(*size)
+                longest.append(len(raw))
+                return raw
+            def __iter__(self):
+                for raw in self.f:
+                    longest.append(len(raw))
+                    yield raw
+        bound = 4096
+        path.write_bytes(good + b"x" * (64 * bound))                       # a last line of 64 bounds without a newline
+        with mock.patch.object(R, "USAGE_SCAN_MAX", bound), mock.patch.object(R.os, "fdopen", side_effect=lambda *a, **k: Spy(real(*a, **k))):
+            read = R.read_usage(str(path), rule)
+        self.assertEqual(read, {"events": 1, "tokens": {"tokens_in": 3}, "model": "model-a",
+                                "note": "only the first %d bytes of the transcript were read" % bound})
+        self.assertLessEqual(max(longest), bound + 1 - len(good))
+        self.assertEqual(A.usage_fact(read, False), {"events": 1, "tokens": {"tokens_in": 3}, "model": "model-a", "cut": True})
+        # at the bound exactly, the scan is whole and says nothing
+        path.write_bytes(good * 2)
+        with mock.patch.object(R, "USAGE_SCAN_MAX", 2 * len(good)):
+            self.assertEqual(R.read_usage(str(path), rule), {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a"})
+        with mock.patch.object(R, "USAGE_SCAN_MAX", 2 * len(good) - 1):
+            self.assertEqual(R.read_usage(str(path), rule)["events"], 1)
+
+    def test_usage_needs_the_rule_and_a_recorded_member(self):
+        with self.locked():
+            self.prepare()
+            self.dispatched(dict(self.LAUNCHED, usage_rule=False, usage_model=None, client=None))
+            d = self.ended(facts=dict(seconds=4, usage=self.USAGE, client_version="tool-cli 1"))
+            self.assertEqual((d["seconds"], "usage" in d, d["launched"]["client"]), (4, False, None))
+            self.dispatched(n=1)
+            d = self.ended(facts=dict(seconds=4))              # a rule, and no usage read (the runner ended before it read the transcript)
+            self.assertEqual(("usage" in d, d["launched"]["client"]["version"]), (False, None))
+
+    def worst_facts(self):
+        model = '"\\' * 40
+        usage = {"events": A.MAX_EVENTS, "tokens": {("f%d" % i) + "x" * 37: A.MAX_TOKENS for i in range(A.MAX_TOKEN_FIELDS)}, "model": model}
+        scan = dict(secret_scan="secret-scan pass %s commits, %s allowed" % ("9" * 46, "9" * 47), report_sha256="a" * 64, manifest_sha256="b" * 64)
+        self.assertEqual(len(scan["secret_scan"]), 128)
+        return scan, dict(seconds=A.MAX_SECONDS, usage=usage, forged=False, client_version='\\"' * 40)
+
+    def test_a_record_near_the_size_limit_still_ends_with_the_largest_facts(self):
+        with self.locked():
+            self.prepare()
+            self.register(**{"class": "read-only"})
+            launched = dict(self.LAUNCHED, client=dict(version=None, pin="1" * 64))
+            self.dispatched(launched)
+            size = len(self.record.read_bytes())
+            scan, facts = self.worst_facts()
+            with mock.patch.object(A, "MAX_RECORD", size + A.DISPATCH_HEADROOM):
+                d = self.ended("ok", scan, facts)
+            self.assertEqual((d["seconds"], d["usage"]["cut"], len(d["usage"]["tokens"])), (A.MAX_SECONDS, False, A.MAX_TOKEN_FIELDS))
+            self.assertEqual(d["launched"]["client"]["version"], facts["client_version"])
+            self.assertLessEqual(len(self.record.read_bytes()) - size, A.DISPATCH_HEADROOM)
+            # with less room than the facts need, end still ends the attempt: without them, never with a refusal
+            self.dispatched(launched, n=1)
+            size = len(self.record.read_bytes())
+            with mock.patch.object(A, "MAX_RECORD", size + 400):
+                d = self.ended("ok", scan, facts)
+            self.assertEqual((d["outcome"], "seconds" in d, "usage" in d, d["launched"]["client"]["version"]), ("ok", False, False, None))
+            self.assertEqual(d["report_scan"], scan)
+
+    def test_begin_keeps_the_larger_dispatch_headroom(self):
+        with self.locked():
+            self.prepare()
+            pending = self.store.gate_pending(b"gate", epoch=20)
+            before = self.record.read_bytes()
+            self.assertEqual(A.DISPATCH_HEADROOM, 2048)
+            with mock.patch.object(A, "MAX_RECORD", len(before) + 1500):
+                with self.assertRaisesRegex(A.Refuse, "headroom"):
+                    self.store.begin(pending, b"gate", launched=self.LAUNCHED)
+            self.assertEqual(self.record.read_bytes(), before)
+
+    def test_the_cli_cannot_set_the_attempt_facts(self):
+        with self.locked():
+            self.prepare()
+            pending = self.store.gate_pending(b"gate", epoch=20)
+            before = self.record.read_bytes()
+        cli = [sys.executable, "-I", str(ROOT / "lib/attempts.py")]
+        for cmd, args in (("begin", dict(pending=pending, refs="gate", launched=self.LAUNCHED)),
+                          ("begin", dict(pending=pending, refs="gate", report_scan_required=1)),
+                          ("begin", dict(refs="gate")),
+                          ("end", dict(outcome="ok", facts=dict(seconds=1))),
+                          ("end", dict(outcome="ok", seconds=1))):
+            with self.subTest(cmd=cmd, args=sorted(args)):
+                got = subprocess.run(cli + [cmd, str(self.run)], input=json.dumps(args), capture_output=True, text=True, timeout=30)
+                self.assertEqual(got.returncode, 1, got.stderr)
+                self.assertIn("begin takes {pending, refs, report_scan_required}" if cmd == "begin" else "invalid lifecycle fields", got.stderr)
+                self.assertEqual(self.record.read_bytes(), before)
+        got = subprocess.run(cli + ["begin", str(self.run)], input=json.dumps(dict(pending=pending, refs="gate", report_scan_required=False)),
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(got.returncode, 1)
+        self.assertNotIn("begin takes", got.stderr)        # the shape passes; the plan is not this process's (no lock, another owner)
 
 
 class StateRecovery(_AttemptCase):
@@ -3749,10 +4103,13 @@ class Receipts(_OutcomeCase):
             self.store.clean_begin()
             self.finish_clean()
         self.assertEqual(json.loads(self.receipt().read_bytes()), {
-            "version": 1, "run": "qargi.Abc123", "slug": None, "role": None, "class": None,
+            "version": 2, "run": "qargi.Abc123", "slug": None, "role": None, "class": None,
+            "project": None, "profile": None, "runtime": None, "mode": None, "asked_model": None, "asked_effort": None, "prepared": None,
+            "repo_profile": None, "medium": None,
             "base": {"branch": "feature/example", "commit": "a" * 40}, "final_commit": None,
             "requested": {"model": None, "effort": None}, "observed": {"model": None, "effort": None},
-            "attempts": [{"n": 1, "outcome": None, "started": None, "ended": None}], "attempt_count": 1,
+            "attempts": [{"n": 1, "outcome": None, "started": None, "ended": None, "seconds": None, "launched": None,
+                          "usage": None}], "attempt_count": 1,
             "verification": {"state": "unverified", "at": None}, "apply": "none",
             "done": {"status": None, "exit_code": None}, "skips": None, "deviations": None,
             "disposition": "cleaned"})
@@ -3902,27 +4259,61 @@ class Receipts(_OutcomeCase):
                              r'disposition "discarded, no receipt" is recorded there')
             self.finish_clean()
         self.assertEqual(json.loads(self.receipt().read_bytes()),
-                         {"version": 1, "run": "qargi.Abc123", "disposition": "discarded, no receipt"})
+                         {"version": 2, "run": "qargi.Abc123", "disposition": "discarded, no receipt"})
 
-    def test_receipt_size_is_bounded_and_attempts_are_truncated_with_a_count(self):
-        wide = "é" * 512                                                    # 1024 bytes, six bytes each once escaped
+    def worst_case(self):
+        """A record and a registry row with every bound a receipt copies at its maximum, each text in the characters JSON escapes the most:
+        256 attempts, each with the largest attempt facts the validator admits."""
+        # false is one byte longer than true, so usage_model and cut are false: the largest value of each
+        wide = "\u00e9" * 512                                                # 1024 bytes, six bytes each once escaped (\u00e9)
+        quoted = '"' * 80                                                     # printable ASCII of 80 characters, two bytes each once escaped
         stamp = "2026-01-01T00:00:00Z"
-        attempts = [dict(n=n, dispatch=F.dispatch("not-started", stamp, stamp), verified=None)
-                    for n in range(1, A.MAX_ATTEMPTS + 1)]
+        tokens = {("t%d" % i).ljust(40, "_"): A.MAX_TOKENS for i in range(A.MAX_TOKEN_FIELDS)}
+        def dispatch():
+            return dict(F.dispatch("cancelled", stamp, stamp), seconds=A.MAX_SECONDS,
+                        launched=dict(runtime="r" * 41, model=quoted, effort="e" * 16, usage_rule=True, usage_model=False,
+                                      client=dict(version=quoted, pin="9" * 64)),
+                        usage=dict(events=A.MAX_EVENTS, tokens=dict(tokens), model=quoted, cut=False))
+        attempts = [dict(n=n, dispatch=dispatch(), verified=None) for n in range(1, A.MAX_ATTEMPTS + 1)]
         attempts[-1]["verified"] = dict(at=stamp)
         record = dict(prepared=dict(base=wide, base_sha="a" * 64, request=dict(model_id=wide, effort="medium")),
                       attempts=attempts)
-        row = dict(slug="s" * 41, ability="r" * 64, **{"class": "read-only"})
+        row = dict(slug="s" * 41, ability="r" * 64, project="p" * 24, profile="f" * 64, runtime="r" * 41,
+                   in_session_runtime="r" * 41, model="m" * 80, effort="e" * 16, started=stamp,
+                   repo_profile=dict(file="F" * 64 + ".md", sha256="c" * 64, why="w" * 40), medium="m" * 41, medium_content="f" * 16,
+                   **{"class": "read-only"})
+        return record, row
+
+    def test_receipt_size_is_bounded_and_attempts_are_truncated_with_a_count(self):
+        """Every bound at its maximum fits MAX_RECEIPT, so an ordinary clean is never refused for the size of a receipt."""
+        record, row = self.worst_case()
+        for d in (a["dispatch"] for a in record["attempts"]):                 # the facts are those the validator admits
+            A.check_launched(d["launched"])
+            A.check_usage(d["usage"])
         doc = A.outcome("qargi.Abc123", record, row, dict(status="built", tip="b" * 64),
-                        dict(status="BLOCKED", exit_code=255, skips=10 ** 6, deviations=10 ** 6), "discarded")
+                        dict(status="BLOCKED", exit_code=255, skips=10 ** 7, deviations=10 ** 7), "discarded")
         self.assertEqual(set(doc), F.RECEIPT_KEYS)
-        self.assertLessEqual(len(A.encode(doc)), A.MAX_RECEIPT)
-        self.assertEqual(A.MAX_RECEIPT, 16384)
-        # Truncated, not refused: the most recent attempts stay, the count is of all.
-        self.assertEqual([a["n"] for a in doc["attempts"]], list(range(193, 257)))
+        size = len(A.encode(doc))
+        # the limit is the next multiple of 8 KiB above the worst case with at least 4 KiB to spare (73869 bytes, the number the docs give)
+        self.assertEqual(size, 73869)
+        self.assertLessEqual(size + 4096, A.MAX_RECEIPT)
+        self.assertEqual(A.MAX_RECEIPT, -(-(size + 4096) // 8192) * 8192)
+        self.assertEqual((A.MAX_RECEIPT, A.MAX_RECEIPT_ATTEMPTS, A.RECEIPT_VERSION), (80 * 1024, 48, 2))
+        self.assertGreater(size, 64 * 1024)                                     # the case is the worst one: it would not fit 64 KiB
+        # Truncated, not refused: the most recent attempts stay, each with every fact, and the count is of all.
+        self.assertEqual([a["n"] for a in doc["attempts"]], list(range(209, 257)))
         self.assertEqual(doc["attempt_count"], 256)
-        self.assertEqual((doc["slug"], doc["role"], doc["base"]["branch"], doc["requested"]["model"]),
-                         ("s" * 41, "r" * 64, wide, wide))
+        for a in doc["attempts"]:
+            self.assertEqual(set(a), F.RECEIPT_ATTEMPT_KEYS)
+            self.assertEqual((a["seconds"], a["launched"], a["usage"]),
+                             (A.MAX_SECONDS, record["attempts"][0]["dispatch"]["launched"], record["attempts"][0]["dispatch"]["usage"]))
+        wide = record["prepared"]["base"]
+        self.assertEqual((doc["slug"], doc["role"], doc["base"]["branch"], doc["requested"]["model"], doc["observed"]["model"]),
+                         ("s" * 41, "r" * 64, wide, wide, '"' * 80))
+        self.assertEqual((doc["project"], doc["profile"], doc["runtime"], doc["mode"], doc["asked_model"], doc["asked_effort"], doc["prepared"],
+                          doc["repo_profile"], doc["medium"]),
+                         ("p" * 24, "f" * 64, "r" * 41, "in-session", "m" * 80, "e" * 16, "2026-01-01T00:00:00Z", row["repo_profile"],
+                          {"name": "m" * 41, "content": "f" * 16}))
         # The byte limit itself refuses, with the run kept.
         with self.locked():
             kept = self.outcome_run()
@@ -3931,6 +4322,174 @@ class Receipts(_OutcomeCase):
                     self.store.clean_begin()
             self.intact(kept)
             self.assertFalse(self.receipt().exists())
+
+    HOSTILE = (None, 7, -1, 1.5, True, [], ["demo"], {}, {"file": "../x", "path": "/x"}, {"file": 7, "sha256": "1" * 64}, "", " ", "-", "X" * 1000, "demo\n", "de mo",
+               "\x1b[31mred", "\u202edemo", "\u00fcml", "../demo", "/abs", "a" * 100, "2026-01-01 00:00:00", "2026-01-01T00:00:00+01:00")
+    HOSTILE_FOR = dict(project=("UPPER", "demo-x", "a" * 25, "2026-01-01T00:00:00Z"), profile=("UPPER", "a" * 65, "9build"),
+                       runtime=("UPPER", "a" * 42, "tool_cli"), model=("m" * 81, "-model", "model a", "model\x00"),
+                       started=("2026-02-30T00:00:00Z", "2026-01-01T24:00:00Z", "UPPER"), repo_profile=("Widget.md",),
+                       effort=("HIGH", "e" * 17, "very-high", "high "))
+
+    def test_registry_values_are_copied_only_in_their_form(self):
+        claims = dict(status=None, exit_code=None, skips=None, deviations=None)
+        record = dict(prepared=dict(base="feature/example", base_sha="a" * 40), attempts=[dict(n=1, dispatch=None, verified=None)])
+        def doc(**row):
+            out = A.outcome("qargi.Abc123", record, row, None, claims, "cleaned")
+            self.assertEqual(set(out), F.RECEIPT_KEYS)
+            return out
+        for key, receipt_key in (("project", "project"), ("profile", "profile"), ("runtime", "runtime"), ("model", "asked_model"),
+                                 ("effort", "asked_effort"), ("started", "prepared"), ("repo_profile", "repo_profile")):
+            for value in self.HOSTILE + self.HOSTILE_FOR[key]:
+                with self.subTest(key=key, value=value):
+                    self.assertIsNone(doc(**{key: value})[receipt_key])
+        good = dict(project="demo", profile="build-deep", runtime="tool-cli", model="org/model-a:2@v1.5", started="2026-01-01T00:00:00Z",
+                    command_request=1, effort="high", medium="story-book2", medium_content="0123456789abcdef")
+        out = doc(**good)
+        self.assertEqual({k: out[k] for k in ("project", "profile", "runtime", "asked_model", "asked_effort", "prepared", "mode", "medium")},
+                         {"project": "demo", "profile": "build-deep", "runtime": "tool-cli", "asked_model": "org/model-a:2@v1.5",
+                          "asked_effort": "high", "prepared": "2026-01-01T00:00:00Z", "mode": "command",
+                          "medium": {"name": "story-book2", "content": "0123456789abcdef"}})
+        # medium: {name, content} only when both row keys have their form, else null
+        for row in ({}, dict(medium="story-book"), dict(medium_content="0123456789abcdef"), dict(medium="Story", medium_content="0123456789abcdef"),
+                    dict(medium="-story", medium_content="0123456789abcdef"), dict(medium="s" * 42, medium_content="0123456789abcdef"),
+                    dict(medium="story-book", medium_content="0123456789ABCDEF"), dict(medium="story-book", medium_content="0" * 64),
+                    dict(medium="story-book", medium_content=""), dict(medium="story-book", medium_content=None),
+                    dict(medium=7, medium_content="0123456789abcdef")) + tuple(dict(medium=v, medium_content="0123456789abcdef") for v in self.HOSTILE):
+            with self.subTest(medium=row):
+                self.assertIsNone(doc(**row)["medium"])
+        # mode: in-session when the row names an in-session runtime of the form, command for a runtime of the form with the command request
+        # prepare made (command_request 1), else null: a runtime with neither key (a definition without command dispatch) has no mode
+        for row, mode in ((dict(runtime="tool-cli", in_session_runtime="tool-cli"), "in-session"), (dict(in_session_runtime="tool-cli"), "in-session"),
+                          (dict(runtime="tool-cli", command_request=1), "command"), (dict(runtime="tool-cli"), None), ({}, None),
+                          (dict(command_request=1), None), (dict(runtime="Tool", command_request=1), None),
+                          (dict(runtime="tool-cli", command_request=True), None), (dict(runtime="tool-cli", command_request=1.0), None),
+                          (dict(runtime="tool-cli", command_request="1"), None), (dict(runtime="tool-cli", command_request=2), None),
+                          (dict(runtime="tool-cli", in_session_runtime=7), None), (dict(runtime="tool-cli", in_session_runtime=None), None)):
+            with self.subTest(row=row):
+                self.assertEqual(doc(**row)["mode"], mode)
+        # repo_profile: {file, sha256, why}, file required, sha256 and why null when the row has no such key; a file name out of its form is
+        # not kept while sha256 and why are; another key, a file that is not text, or a sha256 or why out of its form gives null as a whole
+        unnamed = dict(file=None, sha256="1" * 64, why=None)
+        for value, kept in ((dict(file="Widget.md", sha256="1" * 64), dict(file="Widget.md", sha256="1" * 64, why=None)),
+                            (dict(file=None, why="absent"), dict(file=None, sha256=None, why="absent")),
+                            (dict(file=None), dict(file=None, sha256=None, why=None)),
+                            (dict(file="Widget.md", sha256="1" * 63), None), (dict(file="Widget.md", sha256="A" * 64), None),
+                            (dict(file="Widget.md", sha256=None, why="W" * 41), None),
+                            (dict(file="W" * 64 + ".md"), dict(file="W" * 64 + ".md", sha256=None, why=None)), (dict(sha256="1" * 64), None),
+                            (dict(file=None, why="no ~/.qargi/config/profiles/Widget.md"), None), (dict(file=None, why="W" * 41), None),
+                            (dict(file="Widget.md", path="/elsewhere"), None), (dict(file=7), None), (dict(file=["Widget.md"], sha256="1" * 64), None),
+                            (["Widget.md"], None)) + tuple(
+                (dict(file=name, sha256="1" * 64), unnamed) for name in ("c++lib.md", "_site.md", ".hidden.md", "my lib.md", "lib\u00e9.md",
+                                                                          "../Widget.md", "Widget.txt", "/home/x/Widget.md", "W" * 65 + ".md", "")) + (
+                (dict(file="c++lib.md", why="unnamed"), dict(file=None, sha256=None, why="unnamed")),):
+            with self.subTest(repo_profile=value):
+                self.assertEqual(doc(repo_profile=value)["repo_profile"], kept)
+
+    def test_clean_of_a_row_with_hostile_values_writes_a_valid_receipt_with_nulls(self):
+        """A registry row whose copied keys hold anything at all still gives the receipt of every key: those values are null."""
+        values = (None, 7, ["x"], {"file": "../x", "sha256": 1}, "\x1b]0;title\x07", "X" * 5000, "\u202e", "-")
+        keys = ("project", "profile", "runtime", "in_session_runtime", "model", "effort", "started", "repo_profile", "medium", "medium_content")
+        copied = ("project", "profile", "runtime", "mode", "asked_model", "asked_effort", "prepared", "repo_profile", "medium")
+        registry = self.state / "local-runs.jsonl"
+        for i in range(len(values)):
+            row = dict(slug="example", ability="build", **{"class": "write"},
+                       **{k: values[(i + j) % len(values)] for j, k in enumerate(keys)})
+            with self.subTest(row=row):
+                store = A.Store(self.root / ("qargi.Hos%03d" % i))
+                Path(store.run).mkdir(mode=0o700)
+                with self.locked(store):
+                    identity = store.init(b"lead refs\n", epoch=10, base="feature/example", base_sha="a" * 40)["prepared"]["identity"]
+                    line = dict(row, run=store.run, lifecycle=1)
+                    self.write(registry, A.encode(line))
+                    store.clean_begin()
+                    store.clean_stage()
+                    store.clean_work()
+                    self.write(registry, A.encode(dict(line, cleaned="2026-01-02T00:00:00Z")))
+                    store.clean_finish()
+                data = self.receipt(store, identity).read_bytes()
+                doc = json.loads(data)
+                self.assertEqual(data, A.encode(doc))
+                self.assertEqual(set(doc), F.RECEIPT_KEYS)
+                self.assertEqual({k: doc[k] for k in copied}, dict.fromkeys(copied))
+                self.assertEqual((doc["slug"], doc["role"], doc["disposition"]), ("example", "build", "cleaned"))
+
+    def test_in_session_run_records_its_mode_and_the_model_asked_at_prepare(self):
+        with self.locked():
+            self.prepare()
+            self.row = dict(slug="example", ability="build", profile="build", project="demo", runtime="tool-cli",
+                            in_session_runtime="tool-cli", model="alias-x", started="2026-01-01T00:00:00Z", **{"class": "write"})
+            self.register(**self.row)
+            self.store.clean_begin()
+            self.finish_clean()
+        doc = json.loads(self.receipt().read_bytes())
+        self.assertEqual({k: doc[k] for k in ("project", "profile", "runtime", "mode", "asked_model", "prepared", "requested", "observed")},
+                         dict(project="demo", profile="build", runtime="tool-cli", mode="in-session", asked_model="alias-x",
+                              prepared="2026-01-01T00:00:00Z", requested=dict(model=None, effort=None), observed=dict(model=None, effort=None)))
+        self.assertEqual(doc["attempts"], [dict(n=1, outcome=None, started=None, ended=None, seconds=None, launched=None, usage=None)])
+
+    def test_observed_model_is_the_usage_model_of_the_current_attempt(self):
+        claims = dict(status=None, exit_code=None, skips=None, deviations=None)
+        launched = dict(self.FACTS["launched"])
+        def observed(*usages):
+            attempts = []
+            for n, usage in enumerate(usages, 1):
+                d = dict(F.dispatch("ok", "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z"), launched=launched)
+                if usage is not None:
+                    d["usage"] = usage
+                attempts.append(dict(n=n, dispatch=d, verified=None))
+            record = dict(prepared=dict(base="feature/example", base_sha="a" * 40), attempts=attempts)
+            return A.outcome("qargi.Abc123", record, {}, None, claims, "cleaned")["observed"]
+        counted = dict(events=1, tokens={}, model="model-a", cut=False)
+        self.assertEqual(observed(counted), dict(model="model-a", effort=None))
+        self.assertEqual(observed(counted, dict(counted, model="model-b")), dict(model="model-b", effort=None))
+        # the current attempt's usage alone: an earlier attempt's model is not taken for it
+        for current in (None, dict(counted, model=None), {"unknown": "changed"}, {"unknown": "unreadable"}):
+            with self.subTest(current=current):
+                self.assertEqual(observed(counted, current), dict(model=None, effort=None))
+        # a fact out of its form (never in a validated record) is not copied
+        doc = A.outcome("qargi.Abc123", dict(prepared=dict(base="feature/example", base_sha="a" * 40), attempts=[dict(
+            n=1, dispatch=dict(F.dispatch("ok", "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z"), seconds=-1,
+                               launched=dict(launched, model="\x1b[31m"), usage=dict(counted, model="m" * 81)), verified=None)]),
+            {}, None, claims, "cleaned")
+        self.assertEqual((doc["attempts"][0]["seconds"], doc["attempts"][0]["launched"], doc["attempts"][0]["usage"], doc["observed"]),
+                         (None, None, None, dict(model=None, effort=None)))
+
+    def test_receipt_holds_nothing_about_a_person(self):
+        with self.locked():
+            self.outcome_run(**F.PERSON)
+            self.store.clean_begin()
+            self.finish_clean()
+        text = self.receipt().read_text()
+        for value in F.PERSON.values():
+            self.assertNotIn(value, text)
+        doc = json.loads(text)
+        self.assertEqual(set(doc), F.RECEIPT_KEYS)
+        self.assertFalse(set(F.PERSON) & {key for kind, key in F.strings(doc) if kind == "key"})
+
+    def test_version_1_receipts_on_disk_are_not_touched(self):
+        """A clean writes its own receipt beside receipts of version 1 and neither reads nor rewrites them."""
+        with self.locked():
+            record = self.outcome_run()
+            self.receipts.mkdir(parents=True, mode=0o700)
+            old = {}
+            for name in ("qargi.Abc123.%s.json" % ("0" * 32), "qargi.Zzz999.%s.json" % ("1" * 32)):
+                data = A.encode(dict(version=1, run=name[:12], disposition="cleaned"))
+                self.write(self.receipts / name, data)
+                os.utime(self.receipts / name, ns=(10 ** 18, 10 ** 18))
+                st = (self.receipts / name).stat()
+                old[name] = (data, st.st_ino, st.st_mtime_ns, st.st_nlink, stat.S_IMODE(st.st_mode))
+            real_open = A.os.open
+            def no_old(path, *args, **kwargs):
+                self.assertNotIn(os.path.basename(str(path)), old)
+                return real_open(path, *args, **kwargs)
+            with mock.patch.object(A.os, "open", side_effect=no_old):
+                self.store.clean_begin()
+            self.finish_clean()
+        for name, before in old.items():
+            st = (self.receipts / name).stat()
+            self.assertEqual(((self.receipts / name).read_bytes(), st.st_ino, st.st_mtime_ns, st.st_nlink, stat.S_IMODE(st.st_mode)), before)
+        self.assertEqual(sorted(os.listdir(self.receipts)), sorted(list(old) + [self.receipt().name]))
+        self.assertEqual(json.loads(self.receipt().read_bytes()), self.outcome_expected(record))
 
     def test_receipt_apply_state_and_final_commit_follow_the_lead_records(self):
         record = dict(prepared=dict(base="feature/example", base_sha="a" * 40),
@@ -3964,9 +4523,17 @@ class Receipts(_OutcomeCase):
             self.assertNotIn(item, text)
         doc = json.loads(text)
         self.assertEqual(doc, self.outcome_expected(record))
+        # The usage of an attempt counts model tokens under the runtime's field names: whole numbers, never a credential.
+        counts = set()
+        for a in doc["attempts"]:
+            if a["usage"] is not None and "tokens" in a["usage"]:
+                self.assertTrue(all(type(n) is int for n in a["usage"]["tokens"].values()))
+                counts |= {"tokens"} | set(a["usage"]["tokens"])
+        self.assertTrue(counts)
         for kind, item in F.strings(doc):
             if kind == "key":
-                self.assertIsNone(F.SECRET_NAME.search(item), item)
+                if item not in counts:
+                    self.assertIsNone(F.SECRET_NAME.search(item), item)
             else:
                 self.assertFalse(F.looks_secret(item, planted), item)
 

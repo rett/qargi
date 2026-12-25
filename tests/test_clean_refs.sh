@@ -177,6 +177,7 @@ cp "$T/approved-answers.json" "$F"
 $DA export --only config --no-encrypt --out "$T/old.tar.gz" >/dev/null 2>&1 || no "(setup) export of the approved answers"
 jq '.runs.owned_refs = ["refs/tool/che*"]' "$T/approved-answers.json" > "$F"
 $DA export --only config --no-encrypt --out "$T/a.tar.gz" >/dev/null 2>&1 || no "(setup) export"
+jq '.branches.push_features = "always"' "$F" > "$F.p" && mv "$F.p" "$F"; $DA export --only config --no-encrypt --out "$T/p.tar.gz" >/dev/null 2>&1 || no "(setup) export with a push answer"
 cp "$T/approved-answers.json" "$F"; printf 'y\n' > "$T/in"; : > "$T/tty"
 imp() { QARGI_TTY_IN=$T/in QARGI_TTY_OUT=$T/tty $DA import "$1" --only config --project app --mode overwrite 2>&1 </dev/null; }
 GONE='the approved copy of runs.owned_refs of app is removed'
@@ -188,6 +189,11 @@ out=$(imp "$T/a.tar.gz"); rc=$?
 [ $rc = 0 ] && grep -qF 'runs.owned_refs of project app: ["refs/tool/check-*"] -> ["refs/tool/che*"]' <<<"$out" && [ "$(jq -c .runs.owned_refs "$F")" = '["refs/tool/che*"]' ] && grep -q "$GONE" <<<"$out" && [ -z "$(jq -r '.projects.app // empty' "$CP")" ] \
   && ok "the plan of an import names the change of runs.owned_refs, and the import removes the approved copy" || no "import: rc=$rc $out"
 refused "$R" "${NOTE}the lead has not approved it" "an answer that an import brought"
+# the push answers of the same archive are held (lib/transfer.py PUSH_HELD) while its runs.owned_refs is taken and loses its approval: each keeps its own rule
+cp "$T/approved-answers.json" "$F"; cp "$T/copy.json" "$CP"
+out=$(imp "$T/p.tar.gz"); rc=$?
+[ $rc = 0 ] && [ "$(jq -c '[.runs.owned_refs, .branches.push_features]' "$F")" = '[["refs/tool/che*"],null]' ] && grep -q "$GONE" <<<"$out" && grep -q "branches.push_features, the push answers" <<<"$out" \
+  && [ -z "$(jq -r '.projects.app // empty' "$CP")" ] && ok "an import that brings both holds the push answer and removes the approved copy" || no "import of both: rc=$rc $(jq -c '[.runs, .branches]' "$F") $out"
 out=$(imp "$T/old.tar.gz"); rc=$?
 [ $rc = 0 ] && [ "$(jq -c .runs.owned_refs "$F")" = "$PAT" ] || no "(setup) the second import: rc=$rc $out"
 refused "$R" "${NOTE}the lead has not approved it" "the answer approved once, brought back by a second import"

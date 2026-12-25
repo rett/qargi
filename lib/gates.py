@@ -52,7 +52,7 @@ def has_line_break(s):
     return any(c in LINE_BREAKS for c in s)
 
 
-def _ctl(s):
+def has_control(s):
     """True when the text holds a control character (C0, DEL or C1; every line break is one, or is in LINE_BREAKS)."""
     return any(ord(c) < 32 or 127 <= ord(c) < 160 for c in s) or has_line_break(s)
 
@@ -60,7 +60,7 @@ def _ctl(s):
 def command_ok(c):
     """A command line (one line, no control character) or a non-empty list of non-empty words (none with a line break)."""
     if isinstance(c, str):
-        return bool(c.strip()) and not _ctl(c)
+        return bool(c.strip()) and not has_control(c)
     return isinstance(c, list) and bool(c) and all(isinstance(x, str) and x and "\x00" not in x and not has_line_break(x) for x in c)
 
 
@@ -85,7 +85,7 @@ def problems(gates):
             if k not in KEYS:
                 out.append("%s.%s: unknown key (%s)" % (where, k, ", ".join(KEYS)))
         n = g.get("name")
-        if not (isinstance(n, str) and n.strip() and n == n.strip() and not _ctl(n)):
+        if not (isinstance(n, str) and n.strip() and n == n.strip() and not has_control(n)):
             out.append("%s.name: a non-empty label with no control character and no space at either end (the name of the CI job that runs the same check, for example \"test\")" % where)
         elif n in seen:
             out.append("%s.name: \"%s\" is used twice; the names of the gates are unique" % (where, n))
@@ -114,7 +114,7 @@ def job_list_problems(v, where, what):
         return ["%s: a non-empty list of %s" % (where, what)]
     out, seen = [], set()
     for j, x in enumerate(v):
-        if not (isinstance(x, str) and x.strip() and x == x.strip() and not _ctl(x)):
+        if not (isinstance(x, str) and x.strip() and x == x.strip() and not has_control(x)):
             out.append("%s[%d]: a non-empty job name or id with no control character and no space at either end" % (where, j))
         elif x in seen:
             out.append("%s[%d]: \"%s\" is listed twice" % (where, j, x))
