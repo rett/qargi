@@ -2829,7 +2829,7 @@ with allocation_locks(Path(root)):
         env = dict(os.environ)
         cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
         made = subprocess.run(self.allocation_cli() + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True,
-                              env=env, timeout=30)
+                              env=env, timeout=30, cwd="/")   # the script refuses a member's directory, and a member runs these tests in its clone
         self.assertEqual(made.returncode, 0, made.stderr)
         ev = json.loads(made.stdout)
         tmp = Path(ev['path'])
@@ -2838,12 +2838,12 @@ with allocation_locks(Path(root)):
         req = json.dumps(dict(refs='lead refs\n', epoch=10, base='main', base_sha='a' * 40, tmp=ev, request=None))
         with self.locked():
             init = subprocess.run(cli + ['init', str(self.run)], input=req, capture_output=True, text=True, env=env, timeout=30,
-                                  pass_fds=(7,))
+                                  pass_fds=(7,), cwd="/")
         self.assertEqual(init.returncode, 3, init.stderr)
         self.assertIn('was replaced by another directory since prepare made it', init.stderr)
         self.assertFalse(os.path.lexists(self.store.path))
         dropped = subprocess.run(cli + ['tmp-drop', str(self.run)], input=json.dumps(ev), capture_output=True, text=True,
-                                 env=env, timeout=30)
+                                 env=env, timeout=30, cwd="/")
         self.assertEqual((dropped.returncode, dropped.stdout.strip()), (0, 'false'))
         self.assertTrue(tmp.is_dir())
 
@@ -2856,14 +2856,14 @@ with allocation_locks(Path(root)):
                                   text=True, timeout=30, check=True).stdout
         self.assertNotEqual(jq('--argjson', 'n', '1797925849084839910', '$n').strip(), '1797925849084839910')   # it does round
         cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
-        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True, timeout=30)
+        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True, timeout=30, cwd="/")
         self.assertEqual(made.returncode, 0, made.stderr)
         self.write(self.run / 'refs.before', b'lead refs\n')
         req = jq('--rawfile', 'refs', str(self.run / 'refs.before'), '--argjson', 'epoch', '10', '--arg', 'base', 'main', '--arg', 'base_sha',
                  'a' * 40, '--argjson', 'tmp', made.stdout, '--argjson', 'request', 'null', '--argjson', 'sd', 'null', '--argjson', 'cks', 'null',
                  '{refs:$refs,epoch:$epoch,base:$base,base_sha:$base_sha,tmp:$tmp,request:$request,skills_digest:$sd,checkout_skills:$cks}')
         with self.locked():
-            init = subprocess.run(cli + ['init', str(self.run)], input=req, capture_output=True, text=True, timeout=30, pass_fds=(7,))
+            init = subprocess.run(cli + ['init', str(self.run)], input=req, capture_output=True, text=True, timeout=30, pass_fds=(7,), cwd="/")
             self.assertEqual(init.returncode, 0, init.stderr)
             self.register(tmpdir=str(self.run / 'tmp'))
             self.store.clean_check(discard=True)
@@ -3436,7 +3436,7 @@ class RegistryAndLocks(_AttemptCase):
                           's.begin(json.loads(sys.argv[3]), b"accepted")\ns.end("not-started")\n')
         code = ('lc_lock "$1" || exit 1; '
                 'pending=$(printf \'{"refs":"accepted","epoch":20,"owner_pid":%s}\' "$$" | '
-                'python3 -I "$QARGI_TOOL/lib/attempts.py" gate-pending "$1") || exit 1; '
+                '(cd / && exec python3 -I "$QARGI_TOOL/lib/attempts.py" gate-pending "$1")) || exit 1; '
                 'exec python3 -I "$2" "$QARGI_TOOL/lib" "$1" "$pending"')
         r = self.shell(code, self.run, runner)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -4673,7 +4673,7 @@ class CleanupOutputs(_OutcomeCase):
     def cli_clean(self, *args, data=None):
         """attempts.py ARGS under the lock this test holds, its standard input a pipe that is written DATA and closed, or left open."""
         proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "lib/attempts.py"), *args], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(7,))
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(7,), cwd="/")
         try:
             if data is not None:
                 proc.stdin.write(data)
