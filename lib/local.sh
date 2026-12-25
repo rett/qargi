@@ -136,21 +136,33 @@ snapshot_remote() {
   fi
 }
 
+# own_repo_env -> unsets, in the shell that calls it, the variables by which the caller's environment names a repository of its own, or other refs, history or objects
+# for one. git takes them before the directory it is given (git -C REPO with GIT_DIR set answers for GIT_DIR), and git itself exports GIT_DIR to an alias (!command)
+# and a hook that run in a linked work tree. With GIT_DIR naming an older copy of the repository, verify and clean compared the run's snapshot with the refs of the
+# copy, found nothing changed, and a plain clean removed the run. Every question verify and clean ask is about the repository the lead's registry records, so
+# both drop them when they start, and snapshot_raw and snapshot_url_raw for every caller (prepare too). The variables of git's configuration stay (GIT_CONFIG_*:
+# safe.directory and credentials may come that way).
+OWN_REPO_ENV=(GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_PREFIX GIT_CEILING_DIRECTORIES
+  GIT_REFERENCE_BACKEND GIT_REPLACE_REF_BASE GIT_GRAFT_FILE GIT_SHALLOW_FILE)
+own_repo_env() { unset "${OWN_REPO_ENV[@]}"; }
+
 snapshot_url_raw() { # url credential-file(optional) -> sorted refs of the remote
-  ( [ -z "${2:-}" ] || git_auth_env "$2" || exit 3
+  ( own_repo_env
+    [ -z "${2:-}" ] || git_auth_env "$2" || exit 3
     u=$1; [ -z "${2:-}" ] || u=${1/https:\/\//https://x-access-token@}
     snapshot_remote ls-remote --heads --tags "$u" )
 }
 
-snapshot_raw() { # repo -> sorted refs of the repository and of its remote
+snapshot_raw() ( # repo -> sorted refs of the repository and of its remote (a subshell: own_repo_env)
+  own_repo_env
   (set -o pipefail
-   git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_tool_refs | LC_ALL=C sort) || return 3
+   git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_tool_refs | LC_ALL=C sort) || exit 3
   if git -C "$1" remote get-url origin >/dev/null 2>&1; then
     snapshot_remote -C "$1" ls-remote --heads --tags origin
   else
-    [ "$?" = 2 ] || return 3  # no such remote
+    [ "$?" = 2 ] || exit 3  # no such remote
   fi
-}
+)
 
 # snap_cached KIND KEY COMMAND ARGS... -> the snapshot COMMAND ARGS prints, asked once for all the runs of a bulk verb (clean --applied, --stale): QARGI_SNAP_CACHE names a private
 # directory under the state that the bulk verb made and exports for the child clean and verify of each run; the first run to ask puts the answer there and the others read it, so
@@ -2420,6 +2432,7 @@ WRAP
     echo "CONTRACT=$RUN/contract"
     [ -z "$MEMPKT" ] || printf '\nTASK-BLOCK MEMORY\n%s\n' "$MEMPKT";;
   verify)
+    own_repo_env   # the caller's GIT_DIR and the like never stand for the run's repository
     MINE=''
     # --timings: one `timings:` line at the end (on_exit); the phases are recorded in the run's registry line whether it is given or not
     vargs=(); for _a in "$@"; do if [ "$_a" = --timings ]; then TIMINGS=1; else vargs+=("$_a"); fi; done
@@ -2623,6 +2636,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       exit 2
     fi;;
   clean)
+    own_repo_env   # as verify: the refs, the merge checks and the journal's keys are of the repository the registry records
     # after the series is collected and verified: remove the run (clone, bare copy, output, wrapper) and its temporary directory.
     #   clean RUN [--discard]            one run; --discard drops it on purpose, whatever verify says and whatever it holds
     #   clean --applied --scratch DIR    every run directly under DIR whose work is recorded applied (RUN/applied) and merged
