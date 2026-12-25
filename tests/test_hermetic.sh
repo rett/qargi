@@ -173,14 +173,16 @@ cat > "$T/lk.sh" <<'EOF'
 set -u
 . "$1/tests/hermetic.sh"
 L=$HERMETIC/lockfile
+# count N: the number of waiters, read again for up to 2 s until it is N: one reading of a long table can miss a line while other locks change
+count() { local n i; for ((i = 0; i < 40; i++)); do n=$(lock_waiters "$L"); [ "$n" != "$1" ] || break; sleep 0.05; done; echo "$n"; }
 hold_lock "$L" || exit 10
 echo "held=$(lock_waiters "$L")"
 flock -n "$L" true && echo "free-while-held" || echo "busy-while-held"
 tr '\0' ' ' < "/proc/$HOLD_PID/cmdline" | grep -q '^timeout 60 ' && echo "bounded"
 flock -x "$L" true & w1=$!
-wait_lock_waiters "$L" 1 $w1 && echo "one-waiter=$(lock_waiters "$L")" || echo "one-waiter-failed"
+wait_lock_waiters "$L" 1 $w1 && echo "one-waiter=$(count 1)" || echo "one-waiter-failed"
 flock -x "$L" true & w2=$!
-wait_lock_waiters "$L" 2 $w1 $w2 && echo "two-waiters=$(lock_waiters "$L")" || echo "two-waiters-failed"
+wait_lock_waiters "$L" 2 $w1 $w2 && echo "two-waiters=$(count 2)" || echo "two-waiters-failed"
 release_lock
 wait $w1 $w2
 echo "after=$(lock_waiters "$L")"
@@ -214,7 +216,7 @@ missing-rc=1'
   && ok "lock helpers (shell): lock_waiters counts the writers blocked on a held lock, wait_lock_waiters returns when they are there, at once when a watched writer ended and at its deadline, hold_lock holds (bounded to 60 s) and release_lock lets go" \
   || no "lock helpers (shell): rc=$rc $out"
 cat > "$T/lk.py" <<'EOF'
-import sys, os, fcntl, subprocess
+import sys, os, fcntl, subprocess, time
 sys.path.insert(0, sys.argv[1]); import hermetic
 L = os.path.join(hermetic.ROOT, "lockfile")
 fd = os.open(L, os.O_WRONLY | os.O_CREAT, 0o600)
@@ -222,7 +224,12 @@ fcntl.flock(fd, fcntl.LOCK_EX)
 out = ["held=%d" % hermetic.lock_waiters(L)]
 w = [subprocess.Popen(["flock", "-x", L, "true"]) for _ in range(2)]
 out.append("two=%s" % hermetic.wait_lock_waiters(L, 2, w))
-out.append("count=%d" % hermetic.lock_waiters(L))
+for _ in range(40):   # one reading of a long table can miss a line while other locks change
+    n = hermetic.lock_waiters(L)
+    if n == 2:
+        break
+    time.sleep(0.05)
+out.append("count=%d" % n)
 quick = subprocess.Popen(["true"]); quick.wait()
 out.append("ended=%s" % hermetic.wait_lock_waiters(L, 3, [quick], timeout=600))
 idle = subprocess.Popen(["sleep", "300"])
@@ -261,12 +268,23 @@ cat > "$T/locks.table" <<'EOF'
 7: -> FLOCK  ADVISORY  WRITE 400 08:02:800 0 EOF
 8: FLOCK  ADVISORY  WRITE 500 00:2b:900 0 EOF
 9: -> FLOCK  ADVISORY  WRITE 600 00:2c:901 0 EOF
+10: FLOCK  ADVISORY  WRITE 700 08:01:902 0 EOF
+10: -> FLOCK  ADVISORY  WRITE 701 08:01:902 0 EOF
+10: -> FLOCK  ADVISORY  WRITE 702 08:01:902 0 EOF
+11: FLOCK  ADVISORY  WRITE 700 08:01:902 0 EOF
+11: -> FLOCK  ADVISORY  WRITE 701 08:01:902 0 EOF
+11: -> FLOCK  ADVISORY  WRITE 702 08:01:902 0 EOF
+12: -> FLOCK  ADVISORY  WRITE 801 00:2c:903 0 EOF
+13: -> FLOCK  ADVISORY  WRITE 801 00:2c:903 0 EOF
+14: -> FLOCK  ADVISORY  WRITE -1 00:2b:904 0 EOF
+15: -> FLOCK  ADVISORY  WRITE -1 00:2b:904 0 EOF
 EOF
 # DEV:INO=WANT. 00:2b:500 has one waiter: the lines of 00:2c and of 08:01 with the same inode number are other files (the old rule counted all three).
 # 00:2c:500 is the one line of that device. 00:2b:600: stat says 00:2b and the table 00:2c (what btrfs does): no line has the device exactly, so the inode
 # alone decides, two waiters. 08:01:700: the anonymous line of the same inode number is not this file's. 08:01:800: another real device, not a match.
 # 00:2b:900: a holder and no waiter. 00:2b:901: no line has the device, the inode alone, one waiter. 00:2b:999: no line at all.
-cases="00:2b:500=1 00:2c:500=1 00:2b:600=2 08:01:700=1 08:01:800=0 00:2b:900=0 00:2b:901=1 00:2b:999=0"
+# 08:01:902 and 00:2b:903: the table shows the same processes twice, two waiters and one. 00:2b:904: two lines without a process are two waiters.
+cases="00:2b:500=1 00:2c:500=1 00:2b:600=2 08:01:700=1 08:01:800=0 00:2b:900=0 00:2b:901=1 00:2b:999=0 08:01:902=2 00:2b:903=1 00:2b:904=2"
 sh_got=''
 for c in $cases; do
   spec=${c%%=*}
