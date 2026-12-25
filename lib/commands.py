@@ -1467,7 +1467,7 @@ COMMANDS = {
     },
     "doctor": {
         "summary": "Check this host for what makes qargi fail quietly: logind, the guard, /dev/shm, the tools, the install records, the window table",
-        "desc": ("Read-only, and a member may run it. It prints one line per check, `ok|warn|fail|unknown  name: detail`, and after a warning or a failure the indented lines that say what you can do; "
+        "desc": ("Read-only, and a member may run it (not with --stored). It prints one line per check, `ok|warn|fail|unknown  name: detail`, and after a warning or a failure the indented lines that say what you can do; "
                  "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing, or git missing or older than 2.36), and the exit status is then 1 "
                  "whatever the options; otherwise it does not fail on a finding: the exit status is 0, or 1 with --strict when any check warns (2 for a usage error "
                  "or a project that is not stored). A check that cannot be made (no logind, a tool that is missing, no project) says unknown, never warn. The project is the one "
@@ -1475,8 +1475,11 @@ COMMANDS = {
                  "remove-ipc: the logind setting RemoveIPC (busctl; QARGI_BUSCTL names another program) with the user's linger (loginctl; QARGI_LOGINCTL); with RemoveIPC on and "
                  "no linger, logind removes the user's IPC objects, among them what lives in /dev/shm, when the last session ends, and the warning prints the drop-in "
                  "/etc/systemd/logind.conf.d/remove-ipc.conf (`[Login]`, `RemoveIPC=no`) with `sudo systemctl reload systemd-logind`, or `loginctl enable-linger USER`. "
-                 "guard: `qargi` is found on PATH and `qargi __guard` answers as the guard does (it allows a harmless call and refuses git push), and with a project, no member is "
-                 "missing, stale or edited (the states of qargi agent list). "
+                 "guard: `qargi` is found on PATH and `qargi __guard` answers as the guard does (it allows a harmless call and refuses git push). "
+                 "answers: the stored answers of the project pass qargi project validate; a warning lists up to 10 problems (never a failure). "
+                 "members: no member of the project is missing, stale or edited (the states of qargi agent list); a warning gives the qargi agent refresh line of each. "
+                 "instances: no cloud instance of the project has an older prompt than the one rendered now (prompt STALE in qargi instances list), read offline from the hash recorded at the last refresh: the cloud is never asked, "
+                 "and an instance with no recorded hash is unknown, as not checked. "
                  "shm: the free space under /dev/shm (QARGI_RUN_TMP moves it) and the orphaned qargi-run.* directories there, the listing of qargi local clean --orphans; it warns on "
                  "an orphan or on less than 10% free (QARGI_DOCTOR_MIN_FREE moves the limit, in percent). "
                  "window-source: where the context-window table of the project's local runtime comes from (its definition, or the answer lead.context_window, which overrides the "
@@ -1514,6 +1517,9 @@ COMMANDS = {
                  "project-env: the last qargi env check recorded for the project in state/env/PROJECT.json, as 'last env check VERDICT at TIME' (a warning when the verdict is not ENV OK; "
                  "unknown, 'never run', when none was recorded). It only reads that record and never runs the project's code: qargi env check is what runs the project's doctor and records the result. "
                  "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}. "
+                 "With --stored it checks every stored project and nothing of the host: the rows answers, members and instances of each, sorted by project, from one qargi agent list, one qargi instances list and one "
+                 "qargi project validate for each project (at most 4 at once), offline. With --json each check then has a project key and the document has \"stored\": true. It takes no project and no --managed, and in a member's run it is refused "
+                 "(member-lead-verb, exit 2) before anything is read. "
                  "With --managed it makes none of these checks and checks instead, inside the environment it runs in, that nothing of the forbidden list of a managed lead is reachable "
                  "(the section forbidden of qargi paths --json, the conditions of the lead seat's R101): one line per id, ok or fail, a failure naming the check of R101 it makes "
                  "(authority-store: a stat of the authority store where the authority side resolves it fails; credentials-directory: a stat of CONF/credentials fails; owner-keys: no file of ~/.ssh "
@@ -1545,8 +1551,9 @@ COMMANDS = {
         "scripts": ["doctor.py", "orphans.sh"],
         "usage": [("PROJECT", "project", True)],
         "opts": [PROJECT_OPT, opt("--strict", "exit 1 when any check warns too (without it only a failure exits 1)"), opt("--json", "print the checks as JSON"),
+                 opt("--stored", "check every stored project and nothing of the host: the answers, the members and the cloud instances' prompts, offline; for the lead (refused in a member run)"),
                  opt("--managed", "check the forbidden list of a managed lead (qargi paths) in this environment instead of the host checks; exit 1 when any of it is reachable")],
-        "examples": ["qargi doctor", "qargi doctor acme --strict", "QARGI_RUN_TMP=/dev/shm qargi doctor --json", "qargi doctor --managed --project acme"],
+        "examples": ["qargi doctor", "qargi doctor acme --strict", "qargi doctor --stored", "QARGI_RUN_TMP=/dev/shm qargi doctor --json", "qargi doctor --managed --project acme"],
     },
     "paths": {
         "summary": "Print what qargi reads, writes and runs for a project, and the network it contacts, for a sandbox profile",

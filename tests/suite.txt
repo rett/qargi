@@ -81,7 +81,7 @@ full | par | 300 | 58 | bash tests/test_session_profiles.sh | lib/session*.sh
 fast | par | 300 | 4 | python3 tests/test_report.py | lib/report.py
 fast | par | 300 | 4 | python3 tests/test_noticed.py | lib/noticed.py
 full | par | 300 | 29 | python3 tests/test_env.py | lib/env.py lib/env_check.py lib/procenv.py
-fast | par | 500 | 84 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh Makefile AGENTS.md lib/install_record.py lib/agent_copies.py lib/owner_sig.py tests/fixtures/owner-sig/*
+fast | par | 500 | 104 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh lib/agent.sh lib/registry.sh lib/project.sh lib/packs_origin.py Makefile AGENTS.md lib/install_record.py lib/agent_copies.py lib/owner_sig.py tests/fixtures/owner-sig/*
 full | par | 300 | 43 | python3 tests/test_env_apply.py | lib/env*.py lib/procenv.py
 fast | par | 300 | 3 | python3 tests/test_tools.py | lib/tools.py lib/procenv.py
 fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_check.py lib/env_apply.py lib/local_run.py lib/tools.py lib/discover.py lib/supervise.py
@@ -92,7 +92,7 @@ fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/p
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
 full | par | 900 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
 fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
-fast | par | 300 | 14 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
+fast | par | 300 | 18 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
 full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;

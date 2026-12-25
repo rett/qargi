@@ -8,7 +8,13 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
   remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
                  linger, logind removes the user's IPC objects, among them what lives in /dev/shm, when the last session ends.
   guard          the hook command a member runs, `qargi __guard`, is found on PATH and answers like the guard (a harmless call is
-                 allowed, `git push` is refused); with a project, the members whose rendered file is missing, stale or edited.
+                 allowed, `git push` is refused).
+  answers        the stored answers of the project pass `qargi project validate`; a warning lists up to 10 problems. Never a failure.
+  members        with a project, its members whose rendered file is missing, stale or edited (the states of `qargi agent list`), each with the
+                 command that renders it again.
+  instances      with a project, its cloud instances whose agent has an older prompt than the one rendered now (`prompt STALE` of
+                 `qargi instances list`: the hash recorded at the last refresh, compared offline). The cloud is never asked. An instance with no
+                 recorded hash is `unknown`, as not checked.
   shm            free space under the run temporary parent (/dev/shm, or QARGI_RUN_TMP) and the orphaned qargi-run.* directories
                  there (lib/orphans.sh, the listing `qargi local clean --orphans` prints).
   window-source  where the context-window table of the project's runtime comes from (its definition, or the answer
@@ -85,6 +91,10 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
 A check that cannot be made (no logind, no tool, no project) is `unknown`, never a warning. Only reads: no file is written, no
 directory is removed, nothing is changed on the host (the overlay probe's temporary directory, made and removed under TMPDIR, aside).
 
+qargi doctor --stored [--json] [--strict]: the rows answers, members and instances of every stored project and nothing of the host, sorted by project:
+one `qargi agent list` and one `qargi instances list` for all of them and one `qargi project validate` for each, at most 4 at once, offline. With --json each
+check has a `project` key and the document `"stored": true`. It is the lead's: in a member's run it is refused (member-lead-verb, exit 2) before anything is read.
+
 qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the checks above. It checks, inside the environment it runs in, that nothing
 of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
 each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
@@ -106,7 +116,11 @@ import paths as PA  # noqa: E402
 LOW_FREE_PCT = 10          # a /dev/shm with less free than this warns (QARGI_DOCTOR_MIN_FREE, in percent, moves it)
 ORPHAN_DAYS = 2            # the default of `qargi local clean --orphans`
 PROBE_SECS = 20            # a tool that does not answer in this time is unknown
-USAGE = "usage: qargi doctor [PROJECT | --project PROJECT] [--json] [--strict] [--managed]"
+LIST_SECS = 120            # the same for a verb of qargi that reads the stored projects (one agent list renders every member)
+STORED_JOBS = 4            # the most of those verbs that run at once
+PROBLEMS_SHOWN = 10        # the problems of a project's answers that are listed; the rest are counted
+PROJECT_NAME = re.compile(r"[a-z][a-z0-9]{0,23}")   # lib/lib.sh valid_project
+USAGE = "usage: qargi doctor [PROJECT | --project PROJECT] [--json] [--strict] [--managed] | qargi doctor --stored [--json] [--strict]"
 
 
 def clean(v, n=300):
@@ -115,23 +129,29 @@ def clean(v, n=300):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def plain(v, n=300):
+    """Text of a stored answer, a member or an instance made safe to print: printable ASCII only, anything else becomes ?, the length is cut."""
+    s = "".join(c if " " <= c <= "~" else "?" for c in str(v).strip())
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
 def check(name, status, detail, fix=()):
     return {"name": name, "status": status, "detail": detail, "fix": list(fix)}
 
 
-def run(argv, stdin=None, cwd=None, env=None):
+def run(argv, stdin=None, cwd=None, env=None, secs=PROBE_SECS):
     """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env.
     The output is decoded as UTF-8 with surrogateescape: a byte that is no UTF-8 (a value of git's configuration, say) is kept as a lone surrogate,
     never a traceback, and clean() shows it as ?."""
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=PROBE_SECS, cwd=cwd,
+        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=secs, cwd=cwd,
                            env=dict(os.environ, **env) if env else None, stdin=None if stdin is not None else subprocess.DEVNULL)
     except FileNotFoundError:
         return None, "", "%s not found" % argv[0]
     except PermissionError:
         return None, "", "%s cannot be run" % argv[0]
     except subprocess.TimeoutExpired:
-        return None, "", "%s did not answer within %d seconds" % (os.path.basename(argv[0]), PROBE_SECS)
+        return None, "", "%s did not answer within %d seconds" % (os.path.basename(argv[0]), secs)
     except OSError as e:
         return None, "", "%s: %s" % (argv[0], e.strerror or e.__class__.__name__)
     return r.returncode, r.stdout, r.stderr
@@ -202,24 +222,7 @@ def members_recorded():
     return os.path.isfile(os.path.join(PA.conf(), "agents.json"))
 
 
-def member_states(project):
-    """[(member, state)] of the project's members whose file is missing, stale or edited (qargi agent list: the one place that knows), or None when that cannot be read
-    (qargi agent list fails). A host with no members file has no member to be stale: [] (agent list is not run, since it would make the file)."""
-    if not members_recorded():
-        return []      # no member was ever added on this host; agent list would make the file, and doctor makes nothing
-    rc, out, _ = run([os.path.join(os.path.dirname(HERE), "bin", "qargi"), "agent", "list", "--project", project], env={"DA_NOSETUP": "1"})
-    if rc != 0:
-        return None
-    found = []
-    for line in out.splitlines():
-        m = re.search(r"\(((?:MISSING|STALE|DRIFT)(?:, (?:MISSING|STALE|DRIFT))*): qargi agent refresh ", line)
-        words = line.split()
-        if m and len(words) > 1:
-            found.append((clean(words[1], 80), m.group(1).replace(", ", "+")))
-    return found
-
-
-def check_guard(project):
+def check_guard():
     name = "guard"
     qargi = shutil.which("qargi")
     if not qargi:
@@ -238,17 +241,148 @@ def check_guard(project):
         return check(name, "warn", "%s __guard does not behave as the guard (%s)" % (qargi, "; ".join(seen)),
                      ["fix: reinstall the tool (install.sh --user), or put the bin directory of the checkout you mean first on PATH"])
     detail = "%s __guard allows a harmless call and refuses git push" % qargi
+    return check(name, "ok", detail)
+
+
+# ---------------------------------------------------------------------------------------------------------------- answers, members, instances
+
+def qargi_verb(*words):
+    """run() of a verb of this checkout's qargi that only reads: DA_NOSETUP, so it makes no directory and no file."""
+    return run([os.path.join(os.path.dirname(HERE), "bin", "qargi"), *words], env={"DA_NOSETUP": "1"}, secs=LIST_SECS)
+
+
+def why_not(rc, err):
+    """Why a verb gave no answer, for the line of a check that could not be made."""
+    last = plain(([line for line in err.splitlines() if line.strip()] or [""])[-1])       # notes and warnings come first, the reason last
+    return last if rc is None else "exit %d%s" % (rc, ": " + last if last else "")
+
+
+def no_project(name):
+    return check(name, "unknown", "not checked (no project)")
+
+
+def check_answers(project):
+    """The stored answers of the project, as qargi project validate judges them (the stored file is named, so a file of that name in the current directory is
+    never read instead). A problem is a warning, never a failure: fail is for what qargi requires of the host."""
+    name = "answers"
     if not project:
-        return check(name, "ok", detail + " (no project, so the members were not checked)")
+        return no_project(name)
+    rc, out, err = qargi_verb("project", "validate", os.path.join(PA.conf(), "projects", project + ".json"))
+    said = [plain(line) for line in out.splitlines() if line.strip()]
+    if rc == 0:
+        notes = sum(1 for line in said if line.startswith(("finding:", "WARN:")))
+        return check(name, "ok", "%s: valid%s" % (project, "; %d note%s (qargi project validate %s)" % (notes, "" if notes == 1 else "s", project) if notes else ""))
+    if rc != 1 or not said:
+        return check(name, "unknown", "%s: not checked, qargi project validate gave no answer (%s)" % (project, why_not(rc, err)))
+    more = len(said) - PROBLEMS_SHOWN
+    return check(name, "warn", "%s: not valid (%d problem%s)" % (project, len(said), "" if len(said) == 1 else "s"),
+                 ["problem: " + line for line in said[:PROBLEMS_SHOWN]] + (["problem: and %d more" % more] if more > 0 else [])
+                 + ["fix: qargi project validate %s; change an answer with qargi project set %s PATH VALUE" % (project, project)])
+
+
+def member_listing(project=None):
+    """What qargi agent list says, of one project or of all: (its output, None), or (None, why it could not be read). No members file: ("", None), and the verb is
+    not run, since no member was ever added on this host."""
     if not members_recorded():
-        return check(name, "ok", detail + "; no member is recorded on this host, so there is none to be stale")
-    states = member_states(project)
+        return "", None
+    rc, out, err = qargi_verb("agent", "list", *(["--project", project] if project else []))
+    return (out, None) if rc == 0 else (None, why_not(rc, err))
+
+
+def check_members(project, listing=None):
+    """The project's members whose file is missing, stale or edited (qargi agent list: the one place that knows). listing is a member_listing() of all projects."""
+    name = "members"
+    if not project:
+        return no_project(name)
+    if not members_recorded():
+        return check(name, "ok", "%s: no member is recorded on this host" % project)
+    out, why = listing or member_listing(project)
+    if out is None:
+        return check(name, "unknown", "%s: not checked, qargi agent list could not read the members (%s)" % (project, why))
+    rows = [] if out.startswith("no members") else [line for line in out.splitlines() if line.split()[:1] == [project] and len(line.split()) > 1]
+    if not rows:
+        return check(name, "ok", "%s: no member" % project)
+    found = []
+    for line in rows:
+        m = re.search(r"\(((?:MISSING|STALE|DRIFT)(?:, (?:MISSING|STALE|DRIFT))*): qargi agent refresh ", line)
+        if m:
+            found.append((plain(line.split()[1], 80), m.group(1).replace(", ", "+")))
+    if not found:
+        return check(name, "ok", "%s: %d current" % (project, len(rows)))
+    return check(name, "warn", "%s: %s" % (project, ", ".join("%s %s" % f for f in found)), ["fix: qargi agent refresh %s --project %s" % (m, project) for m, _ in found])
+
+
+def instance_listing():
+    """The cloud instances of this host with the state of their prompts, never asking the cloud: ({name: "stale", "unrecorded" or "current"}, None), or (None, why it
+    could not be read). The states are those of qargi instances list; the list has no mark for an instance with no recorded hash, so the registry is asked for that.
+    No registry, or an empty one: ({}, None), and the verb is not run."""
+    path = os.path.join(PA.conf(), "instances.json")
+    if not os.path.lexists(path):
+        return {}, None
+    try:
+        with open(path, encoding="utf-8") as f:
+            reg = json.load(f)
+        cloud = {n: r for n, r in reg.items() if r.get("location") == "cloud"}
+        recorded = {n for n, r in cloud.items() if (r.get("prompt") or {}).get("sha")}
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return None, "instances.json cannot be read"
+    if not cloud:
+        return {}, None
+    rc, out, err = qargi_verb("instances", "list")
+    table, end, _ = out.partition("-- active sessions --")
+    listed = {line.split()[0]: line for line in table.splitlines() if line.strip()}
+    if not end or not set(cloud) <= set(listed):       # the heading comes after the last instance: with it the list is whole
+        return None, why_not(rc, err) if rc != 0 else "its output is not whole"
+    return {n: "stale" if listed[n].rstrip().endswith("prompt STALE") else "current" if n in recorded else "unrecorded" for n in cloud}, None
+
+
+def check_instances(project, listing=None):
+    """The project's cloud instances (PROJECT-ROLE) whose agent has an older prompt than the one rendered now, offline."""
+    name = "instances"
+    if not project:
+        return no_project(name)
+    states, why = listing or instance_listing()
     if states is None:
-        return check(name, "unknown", detail + "; the members of project %s could not be read (qargi agent list)" % project)
-    if states:
-        return check(name, "warn", detail + ", but the members of project %s are not current: %s" % (project, ", ".join("%s %s" % s for s in states)),
-                     ["fix: qargi agent refresh %s --project %s" % (m, project) for m, _ in states])
-    return check(name, "ok", detail + "; the members of project %s are current" % project)
+        return check(name, "unknown", "%s: not checked, qargi instances list could not be read (%s)" % (project, why))
+    mine = {n: st for n, st in sorted(states.items()) if n.split("-", 1)[0] == project}
+    if not mine:
+        return check(name, "ok", "%s: no cloud instance" % project)
+    stale, blind = ([plain(n, 80) for n, st in mine.items() if st == want] for want in ("stale", "unrecorded"))
+    said = ["%s prompt STALE" % n for n in stale] + ["%s not checked (no prompt hash is recorded)" % n for n in blind]
+    if said:
+        return check(name, "warn" if stale else "unknown", "%s: %s" % (project, ", ".join(said)),
+                     ['fix: qargi instances refresh-prompt %s --asked "..." (plan, then --plan TOKEN --approved "...")' % n for n in stale])
+    return check(name, "ok", "%s: %d listed, no prompt marked STALE" % (project, len(mine)))
+
+
+def stored_checks():
+    """The three rows of every stored project, each with its project, sorted by project: one agent list, one instances list and one validate for each project,
+    at most STORED_JOBS of them at once."""
+    try:
+        names = sorted(n[:-5] for n in os.listdir(os.path.join(PA.conf(), "projects")) if n.endswith(".json") and PROJECT_NAME.fullmatch(n[:-5]))
+    except FileNotFoundError:
+        names = []
+    except OSError as e:
+        return [dict(check("answers", "unknown", "not checked, the stored projects cannot be listed: %s" % plain(e.strerror or e.__class__.__name__)), project=None)]
+    if not names:
+        return [dict(check("answers", "unknown", "no project is stored on this host"), project=None)]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(STORED_JOBS) as pool:
+        members, instances = pool.submit(member_listing), pool.submit(instance_listing)
+        answers = list(pool.map(check_answers, names))
+        members, instances = members.result(), instances.result()
+    return [dict(c, project=p) for p, a in zip(names, answers) for c in (a, check_members(p, members), check_instances(p, instances))]
+
+
+def stored(as_json, strict):
+    """qargi doctor --stored: refused in a member's run before anything is read."""
+    import packs_origin
+    import refusal
+    try:
+        packs_origin.require_lead()
+    except packs_origin.Refused as e:
+        return refusal.refuse("member-lead-verb", e.pairs, verb="doctor --stored")
+    return report(stored_checks(), as_json, strict, {"project": None, "stored": True})
 
 
 # ---------------------------------------------------------------------------------------------------------------- user-agents
@@ -1692,9 +1826,21 @@ def render(checks):
     return "\n".join(lines)
 
 
+def report(checks, as_json, strict, head):
+    """Print the checks and answer with the exit status: 1 on a failure, or with --strict on a warning. head is what the JSON document starts with."""
+    warns = sum(1 for c in checks if c["status"] == "warn")
+    fails = sum(1 for c in checks if c["status"] == "fail")
+    code = 1 if fails or (strict and warns) else 0
+    if as_json:
+        print(json.dumps({**head, "checks": checks, "warnings": warns, "failures": fails, "strict": strict, "exit": code}, indent=2))
+    else:
+        print(render(checks))
+    return code
+
+
 def main(argv, sysroot="/", root_uid=0):
     """The command line. sysroot and root_uid are for a test of --managed: where the system's paths (/dev, /run, /etc) lie and whose files count as root's."""
-    as_json = strict = as_managed = False
+    as_json = strict = as_managed = as_stored = False
     names = []
     argv = list(argv)
     while argv:
@@ -1710,6 +1856,8 @@ def main(argv, sysroot="/", root_uid=0):
             strict = True
         elif a == "--managed":
             as_managed = True
+        elif a == "--stored":
+            as_stored = True
         elif a.startswith("-"):
             print("qargi doctor: unknown option %s\n%s" % (a, USAGE), file=sys.stderr)
             return 2
@@ -1718,23 +1866,21 @@ def main(argv, sysroot="/", root_uid=0):
     if len(names) > 1:
         print(USAGE, file=sys.stderr)
         return 2
+    if as_stored:
+        if names or as_managed:
+            print("qargi doctor: --stored checks every stored project: it takes no project and no --managed\n%s" % USAGE, file=sys.stderr)
+            return 2
+        return stored(as_json, strict)
     project = project_of(names[0] if names else None)
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
     if as_managed:
         return managed(project, as_json, strict, sysroot, root_uid)
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(),
-              *check_sandbox(), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks = [check_remove_ipc(), check_guard(), check_answers(project), check_members(project), check_instances(project), check_user_agents(), check_shm(),
+              check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     checks += check_client_version(project)
-    warns = sum(1 for c in checks if c["status"] == "warn")
-    fails = sum(1 for c in checks if c["status"] == "fail")
-    code = 1 if fails or (strict and warns) else 0
-    if as_json:
-        print(json.dumps({"project": project or None, "checks": checks, "warnings": warns, "failures": fails, "strict": strict, "exit": code}, indent=2))
-    else:
-        print(render(checks))
-    return code
+    return report(checks, as_json, strict, {"project": project or None})
 
 
 if __name__ == "__main__":
