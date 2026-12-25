@@ -71,6 +71,13 @@ most 3200 characters; long lists are shortened with a count. The whole start tex
 the open features and the memory tiers get what is left. When the rules cannot be put together, one line tells the session to ask before every operation that
 changes something others use.
 
+## Another machine
+
+`qargi export` puts the rules of the person and of the exported projects into the `config` part. `qargi import` takes them key by key against what is stored
+there: what asks more or is about style comes in (mode `merge` keeps a choice that is stored there), a list gets the words it lacks, and what can ask less, and
+every note, is left out with the command that stores it at the owner's terminal. An archive proves nobody's consent. A rule the archive lacks stays in every mode,
+`replace` too. A lead's bundle (`qargi lead state export`) does not carry them. `qargi project remove` removes the rules of the project.
+
 ## The files
 
 `~/.qargi/config/preferences/person.json` and `~/.qargi/config/preferences/projects/NAME.json` (mode 600, directories 700):

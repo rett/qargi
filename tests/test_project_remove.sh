@@ -322,7 +322,14 @@ rm -f "$GS"; mkdir "$GS"; run "$DA" project remove gamma; rc=$?
 rmdir "$GS"; cp "$T/s/marshal/gamma.signers" "$GS"; run "$DA" project remove gamma; rc=$?
 { [ $rc = 0 ] && grep -qxF "  the signers accepted for whole-suite runs on another host, removed: $GS" "$T/o" && ! grep -F "stays:" "$T/o" | grep -qF suite-signers && grep -qF "stays: $T/s/marshal/gamma.signers" "$T/o" && [ -f "$GS" ]; } \
   && ok "the plan names the suite signers as removed and the marshal's allowed signers as staying" || no "plan with suite signers: rc=$rc $(out)"
+# the owner's rules for the project (qargi prefs) go with it too, and a rule stored after the plan makes the plan stale
+GR=$T/c/preferences/projects/gamma.json; tokg=$(tokof)
+run "$DA" prefs set --project gamma finish=ask; run "$DA" project remove gamma --plan "$tokg" --approved "retire gamma"; rc=$?
+{ [ $rc != 0 ] && grep -q plan-stale "$T/e" && [ -f "$GR" ]; } && ok "a rule stored after the plan makes the plan stale" || no "stale by the rules: rc=$rc $(out)"
+run "$DA" project remove gamma
+grep -qxF "  the owner's rules for the project, removed: $GR" "$T/o" && ok "the plan names the owner's rules as removed" || no "plan with rules: $(out)"
 run "$DA" project remove gamma --plan "$(tokof)" --approved "retire gamma"; rc=$?
+[ ! -e "$GR" ] && ok "the apply removes the owner's rules for the project" || no "rules left: rc=$rc $(out)"
 { [ $rc = 0 ] && [ ! -e "$GS" ] && [ -f "$T/s/marshal/gamma.signers" ]; } && ok "the apply removes the suite signers and leaves the marshal's" || no "suite signers left: rc=$rc $(ls "$T/s/marshal") $(out)"
 { [ $rc = 0 ] && [ ! -e "$T/c/projects/gamma.json" ] && grep -q "removed project gamma: its stored answers and 0 member(s)" "$T/o"; } && ok "a project with no member is removed (members: none in its plan)" || no "gamma apply: rc=$rc $(out)"
 jq -e 'select(.verb == "project:remove") | .approved == "retire gamma" and (.detail | startswith("gamma"))' "$T/s/audit.log" >/dev/null && ok "the audit line project:remove carries the owner's words" || no "audit: $(tail -2 "$T/s/audit.log")"

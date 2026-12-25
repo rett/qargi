@@ -2902,7 +2902,7 @@ COMMANDS = {
     },
     "export": {
         "summary": "Save a project's setup, definitions and memories to one file",
-        "desc": ("Writes one archive of the parts you select: config (project answers, instances, profiles, the skill and tool library), "
+        "desc": ("Writes one archive of the parts you select: config (project answers, the owner's rules for the person and the projects, instances, profiles, the skill and tool library), "
                  "definitions (the cloud agents, deployments and environment as they are now, secrets removed), memories (every note of the "
                  "memory and reference stores), state (session tracker, audit log) and credentials (token files; only in an encrypted "
                  "archive). It asks what to include and for an optional password; with one, the whole archive is encrypted by gpg (AES-256) and "
@@ -2943,7 +2943,8 @@ COMMANDS = {
                  "written under its lock, and its transaction (the lock, the intents and staged records of .txn/, a record's temporary file) is never restored: a note "
                  "names what is left out. Nor is a medium or generator pack (packs/media/, packs/generators/) restored, changed or removed, "
                  "whatever its record approves: a note names what is left out, and qargi packs seed brings in the ones qargi ships. Memory "
-                 "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
+                 "notes go to the stores named in the project's answers. The owner's rules (qargi prefs) come in key by key: what asks more or is about style is taken (merge keeps a choice stored here), what "
+                 "can ask less, and every note, is left out with the command for the owner's terminal, and no mode removes a rule stored here. An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox or models.reads_ack (they take a plan token and an approval: qargi provider enable, disable, accept, including qargi provider accept NAME --surface local --no-sandbox), nor "
                  "packs.member_skills (only qargi packs member-skills stores it, with a plan token and an approval; an archive may hold it off), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too), nor render (render.owner, the key "

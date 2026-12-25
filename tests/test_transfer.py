@@ -231,6 +231,62 @@ class Export(Env):
         return p
 
 
+class Rules(Env):
+    """The owner's rules (qargi prefs) travel in the config part, and come in by the way each change goes."""
+    ENTRY = staticmethod(lambda v: {"value": v, "since": "2026-01-02T03:04:05Z"})
+
+    def rules(self, conf, project=None, **kv):
+        self.write(os.path.join(conf, "preferences", "projects/%s.json" % project if project else "person.json"),
+                   json.dumps({"schema": 1, "values": {k: self.ENTRY(v) for k, v in kv.items()}}))
+
+    def values(self, conf, project=None):
+        p = os.path.join(conf, "preferences", "projects/%s.json" % project if project else "person.json")
+        return {k: e["value"] for k, e in jd(p)["values"].items()} if os.path.exists(p) else None
+
+    def take(self, env, *answers):
+        a = os.path.join(self.t, "r.tar.gz")
+        if not os.path.exists(a):
+            self.export("r.tar.gz")
+        r = self.qargi(["import", a], answers=["config", "alpha"] + list(answers), env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return r.stdout
+
+    def test_what_asks_more_and_style_come_in_and_what_asks_less_stays_out(self):
+        self.rules(self.conf, questions="chat", autonomy="ask", finish="auto", always_ask=["branch prune"], note=["it's mine"], away="2020-01-01T00:00:00Z")
+        self.rules(self.conf, "alpha", finish="ask", autonomy="act", ask_paths=["deploy/*"])
+        self.rules(self.conf, "beta", finish="ask")
+        env, conf, state, _ = self.fresh_target()
+        out = self.take(env, "2", "y")
+        self.assertEqual(self.values(conf), {"questions": "chat", "autonomy": "ask", "always_ask": ["branch prune"]})
+        self.assertEqual(self.values(conf, "alpha"), {"finish": "ask", "ask_paths": ["deploy/*"]})
+        self.assertIsNone(self.values(conf, "beta"))
+        for line in ("qargi prefs set --person finish=auto\n", "qargi prefs note --person --add 'it'\"'\"'s mine'\n", "qargi prefs set --project alpha autonomy=act\n"):
+            self.assertIn(line, out)
+        self.assertIn('"prefs:import"', rd(os.path.join(state, "audit.log")))
+        self.assertIn("Nothing to do", self.take(env, "2"))
+
+    def test_no_mode_loosens_or_removes_a_rule_stored_here(self):
+        self.rules(self.conf, autonomy="act", questions="chat", always_ask=["branch prune"])
+        env, conf, state, _ = self.fresh_target()
+        mine = dict(autonomy="ask", questions="choices", finish="ask", always_ask=["upstream sync"], note=["here"])
+        for mode, questions in (("1", "choices"), ("2", "chat"), ("3", "chat")):
+            self.rules(conf, **mine)
+            self.rules(conf, "alpha", finish="ask")
+            self.take(env, mode, "y")
+            self.assertEqual(self.values(conf), dict(mine, questions=questions, always_ask=["upstream sync", "branch prune"]), mode)
+            self.assertEqual(self.values(conf, "alpha"), {"finish": "ask"})
+        self.assertTrue([f for _, _, fs in os.walk(os.path.join(state, "backups")) for f in fs if f == "person.json"])
+
+    def test_what_is_not_understood_is_left_out_with_a_note(self):
+        self.rules(self.conf, later="x", finish="sometimes", always_ask=["no verb"], upgrade="ask")
+        self.write(os.path.join(self.conf, "preferences", "projects", "alpha.json"), "[]")
+        env, conf, _, _ = self.fresh_target()
+        out = self.take(env, "1", "y")
+        self.assertEqual((self.values(conf), self.values(conf, "alpha")), ({"upgrade": "ask"}, None))
+        for want in ("the key 'later' is not known here", "the value of finish is not known", "an entry of always_ask", "not of a form"):
+            self.assertIn(want, out)
+
+
 class OptionValue(Env):
     """An option that takes a value, given last with none, is a usage error (exit 2) of export and import, never a traceback."""
     def test_an_option_given_last_without_its_value_is_a_usage_error(self):

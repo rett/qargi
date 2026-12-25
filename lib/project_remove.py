@@ -3,7 +3,7 @@
 
   project_remove.py scan NAME     print one JSON object on standard output, exit 0; nothing is changed:
 
-      {"project": NAME, "answers": PATH, "answers_sha": SHA256-OF-THE-FILE,
+      {"project": NAME, "answers": PATH, "answers_sha": SHA256-OF-THE-FILE (and of the rules file, when there is one),
        "members": [{"name", "roles", "file", "file_raw", "file_exists", "in_repo", "copy", "copy_exists"}],   the members of NAME in agents.json, by name; in_repo: the member file is inside the repository's work tree;
                                                                     file is the member file as the plan shows it (cut and cleaned), file_raw the exact name agents.json holds, which the checks use
        "members_sha": SHA256 of the raw record of the project in agents.json (every member as stored), "" when it has none,
@@ -383,8 +383,16 @@ def scan(name):
         held.append({"code": "project-remove-unreadable", "values": {"what": ",".join(w.replace(",", ";") for w, _ in bad.items),
                                                                       "fix": ",".join(f.replace(",", ";") for _, f in bad.items)}})
     members, members_sha = members_of(conf, name, repo)
+    rules = os.path.join(conf, "preferences", "projects", name + ".json")      # the owner's rules for the project (lib/prefs.py): the token covers them too
+    try:
+        with open(rules, "rb") as f:
+            raw += b"\0" + f.read()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        sys.exit("qargi: the owner's rules for the project cannot be read (%s): %s" % (e.strerror, rules))
     return {"project": name, "answers": ap, "answers_sha": hashlib.sha256(raw).hexdigest(), "members": members, "members_sha": members_sha,
-            "approved": approved(state, name), "suite_signers": runs_signers, "stays": [text(p) for p in marshal_files(state, name)], "held": held}
+            "approved": approved(state, name), "suite_signers": runs_signers, "rules": rules if os.path.lexists(rules) else None, "stays": [text(p) for p in marshal_files(state, name)], "held": held}
 
 
 def main(argv):

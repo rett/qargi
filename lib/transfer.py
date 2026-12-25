@@ -14,6 +14,7 @@ import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subproc
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gated_answers as GA  # noqa: E402  the answers of the attribution rule and what weakens it
 import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
+import prefs  # noqa: E402  the owner's lasting rules: what of them an archive may bring
 import paths as P  # noqa: E402  where the data lives
 import procenv as PE  # noqa: E402  the locked append to the audit log
 import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
@@ -337,6 +338,10 @@ def gather_local(comp, projects, lock=False):
             raw = read(os.path.join(CONF, "projects", p + ".json"))
             if raw is not None:
                 out["config/projects/%s.json" % p] = (raw, p)
+        for p in [None] + list(projects) if lock else []:       # the owner's rules: only the export gathers them, the import has a way of its own (RULES_PATH)
+            raw = read(prefs.file_of(p))
+            if raw is not None:
+                out["config/preferences/projects/%s.json" % p if p else "config/preferences/person.json"] = (raw, p)
         inst = jload(os.path.join(CONF, "instances.json"), {})
         for name, v in sorted(inst.items()):
             if name.split("-")[0] in projects:
@@ -636,6 +641,9 @@ def comp_of(path):
     return next(c for c, v in COMPONENTS.items() if v[0] == folder)
 
 
+RULES_PATH = re.compile(r"config/preferences/(?:person|projects/([a-z][a-z0-9]{0,23}))\.json")   # the owner's rules (lib/prefs.py), which no mode writes as a file
+
+
 def valid_item(path):
     rest = path.split("/", 1)[1] if "/" in path else ""
     comp = comp_of(path)
@@ -645,6 +653,7 @@ def valid_item(path):
             return False
     if comp == "config":
         if parts[0] == "projects": return len(parts) == 2 and parts[1].endswith(".json") and bool(PROJECT.match(parts[1][:-5]))
+        if parts[0] == "preferences": return bool(RULES_PATH.fullmatch(path))
         if parts[0] == "instances": return len(parts) == 2 and parts[1].endswith(".json")
         return parts[0] in ("profiles", "packs") and len(parts) >= 2
     if comp == "definitions": return len(parts) == 2 and parts[1].split(".")[0] in ("agent", "deployment", "environment")
@@ -1259,6 +1268,7 @@ def cmd_import(args):
     bad = [k for k in archive if not valid_item(k)]
     if bad:
         die("the archive holds a name that is not valid for its folder (%r): refusing it" % bad[0][:80])
+    rules = {RULES_PATH.fullmatch(k).group(1): archive.pop(k)[0] for k in list(archive) if RULES_PATH.fullmatch(k)}   # project or None (the person) -> the file
     internal = sorted(k for k in archive if k.startswith("config/packs/") and pack_internal(k[len("config/packs/"):]))
     for k in internal:   # the pack library's transaction (its lock, intents and staged generations) is never restored: only published packs, marked restored
         del archive[k]
@@ -1375,11 +1385,23 @@ def cmd_import(args):
                 print("      %-6s %s" % (a, n))
             if len(names) > 10:
                 print("      ... and %d more %s" % (len(names) - 10, a))
+    rules = {p: d for p, d in rules.items() if "config" in comps and (p is None or p in projects)}
+    keep_rules, brought = modes.get("config") == "merge", False
+    for p, d in sorted(rules.items(), key=lambda x: x[0] or ""):
+        edits, commands, notes = prefs.incoming(p, d, keep_rules)
+        brought = brought or bool(edits)
+        for op, key, word in edits:
+            print("  rule for %s: %s%s%s" % (prefs.label(p), key, "+=" if op == "add" else "=", word))
+        for n in notes:
+            print("  note: " + n)
+        if commands:
+            print("  left out of the rules for %s, as it can make qargi ask less; to have it, run in a terminal of your own:" % prefs.label(p))
+            print("\n".join("      " + c for c in commands))
     todo = [x for x in plan if x[1] in ("add", "change", "delete", "append")]
     if dry:
         print("\n(dry run: nothing changed)")
         return 0
-    if not todo:
+    if not todo and not brought:
         print("\nNothing to do.")
         return 0
     if any(a == "delete" for _, a, _ in plan):
@@ -1418,6 +1440,10 @@ def cmd_import(args):
         applied, unaccepted = withhold_acceptances(applied)
         applied.update(ids)
         done, bdir = apply_plan(plan, applied, projects)
+        for p, d in rules.items():
+            old = prefs.take_in(p, d, keep_rules, approval)
+            if old is not None:
+                write_file(os.path.join(bdir, "config", "preferences", *(["projects", p + ".json"] if p else ["person.json"])), old)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:

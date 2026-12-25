@@ -444,6 +444,75 @@ def user():
         return "uid %d" % os.getuid()
 
 
+# ---- an archive -------------------------------------------------------------------------------------------------------
+
+def incoming(project, data, keep):
+    """What an archive's rules file would change here: (edits, [command that stores what is left out], [note]). An archive proves nobody's consent and its
+    questions can be answered by a program, so what asks less, and every note, is left out with the command for the owner's terminal. keep (mode merge): a
+    choice stored here stays. A key the archive lacks stays in every mode."""
+    scope, where = ("project", "--project " + project) if project else ("person", "--person")
+    name = "the rules of %s in the archive" % label(project)
+    try:
+        doc = json.loads(data.decode("utf-8")) if len(data) <= FILE_MAX else None
+    except (ValueError, RecursionError):
+        doc = None
+    if form_problem(doc):
+        return [], [], ["%s are not of a form this version knows: left out" % name]
+    here_doc, problem = load(file_of(project))
+    if here_doc is None:
+        return [], [], ["%s are left out: the file stored here %s" % (name, problem)]
+    edits, commands, notes = [], [], []
+    for key, entry in sorted(doc["values"].items()):
+        value, s, old = entry["value"], keys().get(key), here_doc["values"].get(key)
+        if s is None or scope not in s["scopes"]:
+            notes.append("%s: the key %s is not known here: left out" % (name, ascii(key)[:60]))
+        elif s["kind"] == "choice" or s["kind"] == "time":
+            if value not in s["values"] if s["kind"] == "choice" else not is_stamp(value):
+                notes.append("%s: the value of %s is not known here: left out" % (name, key))
+            elif s["kind"] == "time" and value <= procenv.now() or old and (keep or old["value"] == value):
+                continue
+            elif direction(key, old, entry) == "less":
+                commands.append("qargi prefs set %s %s=%s" % (where, key, value))
+            else:
+                edits.append(("set", key, value))
+        else:
+            have = (old or {}).get("value")
+            for word in value if isinstance(value, list) else [None]:
+                bad = (not printable(word, s["chars"])) if s["kind"] == "notes" else item_problem(key, word)
+                if bad:
+                    notes.append("%s: an entry of %s is not understood: left out" % (name, key))
+                elif word in (have if isinstance(have, list) else []):
+                    continue
+                elif s["kind"] == "notes":
+                    commands.append("qargi prefs note %s --add %s" % (where, shlex.quote(word)))
+                elif len(have or []) + sum(1 for e in edits if e[1] == key) >= s["max"]:
+                    notes.append("%s: %s is full: %s is left out" % (name, key, word))
+                else:
+                    edits.append(("add", key, word))
+    return edits, commands, notes
+
+
+def take_in(project, data, keep, approved):
+    """Store what incoming() lets in, worked out again under the lock; the bytes of the file it replaced (None without one)."""
+    with locked():
+        edits, _, _ = incoming(project, data, keep)
+        path = file_of(project)
+        doc, _ = load(path)
+        if not edits or doc is None:
+            return None
+        new, changes = apply_edits(doc, "project" if project else "person", edits)
+        if any(d not in ("more", "style") for _, _, _, d in changes):
+            raise Usage("an import stores no rule that asks less")
+        old = None
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                old = f.read()
+        if changes:
+            record(project, changes, approved, "prefs:import")
+            write(path, new)
+        return old
+
+
 # ---- what a session reads at its start --------------------------------------------------------------------------------
 
 BLOCK_MAX = 3200

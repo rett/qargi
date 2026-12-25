@@ -116,6 +116,7 @@ NOT_CARRIED = (
     ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
     ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
     ("state", "suite-remote", "the whole-suite runs this machine made for other hosts and their signed results (qargi suite serve): each host has taken what it asked for"),
+    ("state", "rules-delivered", "when a session here was last given the owner's rules (qargi prefs show)"),
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),
     ("state", "scrub_ok", "the scrub marks of runs taken in on this machine"),
@@ -125,6 +126,7 @@ NOT_CARRIED = (
     ("state", "definitions", "the cloud definitions read on this machine"),
     ("state", "sign-requests", "the open requests for the owner's signature made on the signing machine (qargi release sign-tag --request, release sign "
      "--request): the signature is taken in on this seat (--signature FILE), or the request is made again on the new seat"),
+    ("config", "preferences", "the owner's lasting rules: qargi export and import carry them, but for what asks less, which the owner stores at a terminal (qargi prefs)"),
     ("config", "roles", "the role definitions of this machine: the new seat's install provides them"),
     ("config", "methodologies", "the methodologies of this machine: the new seat's install provides them"),
     ("config", "profiles", "the profiles of this machine (qargi export carries them)"),
