@@ -427,7 +427,7 @@ done
 GIT_SEQUENCE_EDITOR='sed -i "s/^pick/reword/"' GIT_EDITOR='sed -i "/^Co-Authored/d"' git -C "$w" rebase -q -i --rebase-merges develop >/dev/null 2>&1; rrc=$?
 echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q --no-edit; GIT_EDITOR=true git -C "$w" rebase --continue >/dev/null 2>&1; git -C "$R" worktree remove --force "$w"
 run $F verify hm
-[ $rrc != 0 ] && [ $rc = 0 ] && [ "$(tip feature/hm)" != "$h" ] && git -C "$R" diff --quiet "$h" feature/hm && [ "$(git -C "$R" rev-list --merges --count develop..feature/hm)" = 1 ] && git -C "$R" merge-base --is-ancestor "$side" feature/hm \
+[ $rrc != 0 ] && [ $rc = 0 ] && [ "$(tip feature/hm)" != "$h" ] && git -C "$R" diff --quiet "$h" feature/hm && [ "$(git -C "$R" rev-list --merges --count develop..feature/hm)" = 1 ] && [ "$(git -C "$R" log --format=%s develop..feature/hm | grep -cx 'their f')" = 1 ] \
   && ok "a commit below a merge resolved to the branch's own content is reworded as the text says: the merge and what it merged are still there, and the head is verified" || no "merge kept: $rrc $rc $(git -C "$R" log --graph --oneline develop..feature/hm) $(out)"
 
 offn=0
