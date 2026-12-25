@@ -76,9 +76,13 @@ if [ -w "$root/.git" ]; then SUDO=''; fi
 g() { git --no-replace-objects -c safe.directory="$root" -C "$root" "$@"; }             # read as you
 gw() { if [ -n "$SUDO" ]; then $SUDO git --no-replace-objects -c safe.directory="$root" -C "$root" "$@"; else g "$@"; fi; }   # write (root-owned checkout)
 
+LISTED=30   # the most commits the plan lists
+# ascii -> standard input with every byte that is not printable ASCII or a line feed as ?
 # plain TEXT -> its first line in printable ASCII, at most 80 characters: a file of the target must not print a second line of the plan
+ascii() { LC_ALL=C tr -c ' -~\n' '?'; }
 plain() { local l=${1%%$'\n'*}; printf '%s' "$l" | LC_ALL=C tr -c ' -~' '?' | cut -c1-80; }
-where() { printf '%s %s' "${1:-detached}" "$(g rev-parse --short "$2")"; }   # BRANCH COMMIT -> the place of a checkout, as the plan prints it
+# where BRANCH COMMIT -> the place of a checkout, as the plan prints it. No branch is `detached HEAD at COMMIT`, which no branch name can read as (a name has no space)
+where() { printf '%s %s' "$(if [ -n "$1" ]; then printf '%s' "$1" | ascii; else echo "detached HEAD at"; fi)" "$(g rev-parse --short "$2")"; }
 
 # sig_state -> SIG_BASIS, what the token binds of the signature of the tag object TAG_REF (the id refs/tags/T holds, never a peeled one), and SIG_LINE, what the
 # plan prints of it (lib/release_sign.py tag-state). No project owns the installed tool, so the principal is the one of the line of the owner signers file that
@@ -149,7 +153,12 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
     echo "signature: $SIG_LINE"
     [ -z "$was_ref" ] || [ "$was_ref" = "$now_ref" ] || echo "note: the tag $TAG here was ${was_ref:0:12} before this fetch; origin's is ${now_ref:0:12}, and the fetch replaced it"
   fi
-  echo "commits:"; g log --oneline --no-decorate -30 "$cur_sha..$new_sha" 2>/dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  /'
+  # how many commits come and how many go: a move to an older tag or to another branch leaves commits of the installed one behind
+  ahead=$(g rev-list --count "$cur_sha..$new_sha" 2>/dev/null) || ahead='?'
+  behind=$(g rev-list --count "$new_sha..$cur_sha" 2>/dev/null) || behind='?'
+  listed=''; if [ "$ahead" != '?' ] && [ "$ahead" -gt "$LISTED" ]; then listed=" (the newest $LISTED are listed)"; fi
+  echo "commits: $ahead new$listed"; g log --oneline --no-decorate "-$LISTED" "$cur_sha..$new_sha" 2>/dev/null | ascii | sed 's/^/  /'
+  [ "$behind" = 0 ] || echo "commits left behind: $behind that the installed checkout has and the target does not"
   g diff --stat "$cur_sha" "$new_sha" | tail -1 | sed 's/^/files:/'
   if [ -n "$runtimes" ]; then
     echo "runtimes recorded for the install (install.sh --user of the new checkout refreshes each):"
@@ -157,6 +166,10 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
   else
     echo "runtimes: none recorded in $liveconf/install.d, so the apply refuses; install one first: $root/install.sh --user"
   fi
+  # tracked files edited by hand: a reminder, as every note is
+  if edits=$(g --no-optional-locks status --porcelain --untracked-files=no 2>/dev/null); then
+    [ -z "$edits" ] || echo "note: tracked files of the installed checkout differ from its commit: $(wc -l <<<"$edits") (git -c safe.directory=$root -C $root status names them); the plan does not cover local edits and the apply does not remove them, and git refuses the move when the target changes the same file"
+  else echo "note: whether tracked files of the installed checkout were edited is not checked (git status failed)"; fi
   echo "after the apply, the version installed checks every stored project (qargi doctor --stored, offline); that check changes nothing"
   echo "plan token: $token   (apply with: --plan $token --approved \"...\"; qargi plan show $token lists what it covers)"
   exit 0

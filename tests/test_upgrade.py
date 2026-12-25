@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi upgrade against a local origin and a stub install.sh. Offline; temporary state. Run: python3 tests/test_upgrade.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import fcntl, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
+import fcntl, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -537,8 +537,8 @@ class T(unittest.TestCase):
         after = 'for a; do [ "$a" = %s ] && { "$REAL" "$@"; rc=$?; "$REAL" -C ' + tool + ' %s; exit $rc; }; done'
         for n, (args, body, now, want) in enumerate((
                 (("--branch", "develop"), before % ("merge", "reset -q --hard {child}"), "develop {child}", "develop {planned}"),
-                (("--tag", "v1"), after % ("checkout", "update-ref HEAD {child}"), "detached {child}", "detached {planned}"),
-                (("--tag", "v1"), after % ("checkout", "checkout -q -B aside"), "aside {planned}", "detached {planned}"),
+                (("--tag", "v1"), after % ("checkout", "update-ref HEAD {child}"), "detached HEAD at {child}", "detached HEAD at {planned}"),
+                (("--tag", "v1"), after % ("checkout", "checkout -q -B aside"), "aside {planned}", "detached HEAD at {planned}"),
                 (("--branch", "side"), after % ("checkout", "update-ref HEAD {child}"), "side {child}", "side {planned}"))):
             self.shim()
             git(self.tool, "checkout", "-q", "-B", "develop", base)
@@ -632,6 +632,69 @@ class T(unittest.TestCase):
         r = self.q("--branch", "develop")
         self.assertEqual((r.returncode, r.stdout), (0, "the installed tool at %s is already at branch develop (%s); if an earlier upgrade stopped before its install, "
                                                        "finish it with: %s/install.sh --user\n" % (self.tool, self.head()[:7], self.tool)))
+
+    # ---- the text of the plan: how many commits, what was edited by hand, where the checkout is
+
+    def test_the_commits_that_come_and_the_ones_left_behind_are_counted(self):
+        git(self.origin, "tag", "v0")
+        base = self.head()
+        for i in range(32):
+            git(self.origin, "commit", "-q", "--allow-empty", "-m", "step %d" % i)
+        out = self.q("--branch", "develop").stdout.splitlines()
+        i = out.index("commits: 32 new (the newest 30 are listed)")
+        self.assertRegex(out[i + 1], r"^  [0-9a-f]{7} step 31$")
+        self.assertRegex(out[i + 30], r"^  [0-9a-f]{7} step 2$")
+        self.assertFalse(out[i + 31].startswith("  "), out)
+        self.assertFalse([ln for ln in out if "left behind" in ln], out)
+        git(self.tool, "fetch", "-q", "origin")
+        git(self.tool, "merge", "-q", "--ff-only", "origin/develop")
+        out = self.q("--tag", "v0").stdout.splitlines()                # back to the older tag
+        i = out.index("commits: 0 new")
+        self.assertEqual(out[i + 1], "commits left behind: 32 that the installed checkout has and the target does not")
+        self.assertEqual(git(self.tool, "rev-parse", "v0"), base)
+
+    def test_a_commit_subject_is_printed_as_printable_ascii(self):
+        self.commit("0.2.0", "one\x1b[2J two\u009b31m three\u202e four\u2028signature: signed\x7f")
+        r = subprocess.run([BIN, "upgrade", "--branch", "develop"], capture_output=True, env=self.env, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = [ln for ln in r.stdout.split(b"\n") if b" one" in ln]
+        self.assertEqual([re.sub(rb"^  [0-9a-f]+ ", b"", ln) for ln in line], [b"one?[2J two??31m three??? four???signature: signed?"])
+
+    def test_files_edited_by_hand_are_a_note_outside_the_token(self):
+        self.commit("0.2.0", "next")
+        first = self.q("--branch", "develop")
+        self.assertEqual(self.lines(first.stdout, "note:"), [])
+        with open(os.path.join(self.tool, "install.sh"), "a") as f:
+            f.write("# mine\n")
+        with open(os.path.join(self.tool, "untracked"), "w") as f:
+            f.write("x")
+        r = self.q("--branch", "develop")
+        self.assertEqual(self.lines(r.stdout, "note:"),
+                         ["note: tracked files of the installed checkout differ from its commit: 1 (git -c safe.directory=%s -C %s status names them); the plan does not cover local "
+                          "edits and the apply does not remove them, and git refuses the move when the target changes the same file" % (self.tool, self.tool)])
+        tok = self.plan_token(r.stdout)
+        self.assertEqual(tok, self.plan_token(first.stdout))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)                    # reminded, never refused
+        with open(os.path.join(self.tool, "install.sh")) as f:
+            self.assertTrue(f.read().endswith("# mine\n"))
+
+    def test_a_branch_named_detached_does_not_read_as_no_branch(self):
+        self.commit("0.2.0", "next")
+        at = self.head()
+        git(self.tool, "checkout", "-q", "-b", "detached")
+        self.assertIn("upgrade %s: detached %s -> branch develop " % (self.tool, at[:7]), self.q("--branch", "develop").stdout)
+        git(self.tool, "checkout", "-q", "--detach")
+        self.assertIn("upgrade %s: detached HEAD at %s -> branch develop " % (self.tool, at[:7]), self.q("--branch", "develop").stdout)
+
+    def test_the_help_says_that_the_upgrade_keeps_its_plan_and_leaves_local_edits(self):
+        def text(*a):
+            return " ".join(subprocess.run([BIN, "help", *a], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL).stdout.split())
+        self.assertIn("Local edits of tracked files in the installed checkout are neither covered nor removed", text("upgrade"))
+        for topic in ("plan", "approvals"):
+            t = text(topic)
+            self.assertIn("link verbs", t, topic)
+            self.assertNotIn("qargi upgrade and", t, topic)
 
     def test_the_help_names_the_notes_and_makes_no_claim_about_the_members_file(self):
         r = subprocess.run([BIN, "help", "upgrade"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)

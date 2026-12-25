@@ -1928,10 +1928,11 @@ COMMANDS = {
         "summary": "Move the installed tool to a newer branch or tag of its origin",
         "desc": ("Works on the root-owned checkout install.sh recorded (for example /opt/qargi). Without --approved it fetches the target and prints the plan: "
                  "the installed commit and the target commit, the mode (fast-forward or checkout), the version, for a tag its object and its signature, the "
-                 "commits and files that would change, and the runtimes recorded for the install, which install.sh --user of the new checkout refreshes. Then it "
+                 "commits (how many are new, the newest 30 of them, and how many the installed checkout has and the target does not) and the files that would change, and the runtimes recorded for the install, which install.sh --user of the new checkout refreshes. Then it "
                  "prints a plan token. The signature line says signed (the key, and the line of the owner signers file that lists it for git), unsigned, no key in "
                  "use (this host has no usable owner signers file, or it lists no key for git, so the tag is not checked), does not verify (with the reason) or not checked (with the "
                  "reason). A branch has none: the line is left out and nothing about its commits is checked. The signature is shown, never enforced: an unsigned tag can be applied. "
+                 "Local edits of tracked files in the installed checkout are neither covered nor removed: a note: line counts them. "
                  "Lines that start with note: are reminders and are not under the token. The token covers what every other line is made from (qargi plan show TOKEN lists it); of the signature "
                  "it covers the answer with its code, and for a signed tag the key and the content of the owner signers file. An apply whose plan differs is refused (plan-stale) and names "
                  "what moved. With --plan TOKEN --approved \"...\" it takes a lock (a second apply waits for the first, then reads everything anew), checks that the installed checkout has not moved and "
@@ -2138,7 +2139,7 @@ COMMANDS = {
     "plan": {
         "summary": "The stored record of a plan, as a verb kept it when it printed its token",
         "desc": ("A verb that prints a plan token keeps the plan it hashed in STATE/plans/TOKEN.json (mode 600, seven days; nothing in a dry run), so that a stale token can name what moved "
-                 "and a reader can show the plan again. The plans of the verbs docs/reference/plan-record.md lists keep it (plain lines or one line of words); the plans of a JSON document or a digest, some plans of plain lines (packs seed, provider enable and disable, local clean --orphans) and those of qargi upgrade and of the link verbs are not kept yet. The record never decides a token: a plan whose record cannot be kept still prints its token."),
+                 "and a reader can show the plan again. The plans of the verbs docs/reference/plan-record.md lists keep it (plain lines or one line of words); the plans of a JSON document or a digest, some plans of plain lines (packs seed, provider enable and disable, local clean --orphans) and those of the link verbs are not kept yet. The record never decides a token: a plan whose record cannot be kept still prints its token."),
         "scripts": ["plan.py"],
         "verbs": {
             "show": verb("Print the stored record of a plan token: the verb, what it acts on, the labelled lines that were hashed, when it was made and when its seven days end", [("TOKEN", "none")],
@@ -3690,7 +3691,7 @@ TOPICS = {
         "with a null token. A verb that describes a --json option of its own keeps it.",
         "A plan that a verb printed is kept so that it can be shown again: qargi plan show TOKEN (--json for the record) prints the verb, what it acts on and the labelled lines that were hashed, "
         "with the values in clear and a kind for each (ref, path, name, sha, label or count), from STATE/plans/TOKEN.json (mode 600, seven days, nothing in a dry run). It changes nothing and works in a dry run. "
-        "The plans of the verbs docs/reference/plan-record.md lists keep it (plain lines or one line of words; packs seed, provider enable and disable, local clean --orphans, qargi upgrade and the link verbs keep none yet); a token of a plan that keeps none is not known to it (plan-unknown), and a plan whose record could not be kept still prints its token. The record is a draft, schema qargi.plan/0, and "
+        "The plans of the verbs docs/reference/plan-record.md lists keep it (plain lines or one line of words; packs seed, provider enable and disable, local clean --orphans and the link verbs keep none yet); a token of a plan that keeps none is not known to it (plan-unknown), and a plan whose record could not be kept still prints its token. The record is a draft, schema qargi.plan/0, and "
         "the token stays the first 12 hex digits of its input_sha256: a record whose lines (or input_newline) were edited no longer hashes to its token and is not shown (plan-record-invalid), and one past its seven days is not shown either (plan-expired). The hash binds the lines only: the verb, the target, the context, the labels, the kinds and the times are not under it. They are checked for their form, and expires must be created plus seven days, but a hand edit that keeps them well formed (another verb, say) is shown as it stands: the file belongs to the owner, and the record is a reading aid, not a signature; "
         "applying a plan does not check its age.",
         "start and send require --asked \"your request\" naming the cloud instance. The gate records it in the state directory's "
