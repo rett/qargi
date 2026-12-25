@@ -606,7 +606,7 @@ SCRIPTS = SCRIPTS + ("owned_approval.py",)
 # functions by which those verbs call it (lc) and write the registry; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("attempts.py", "lib.sh"), OWN_ONLY + ("attempts.py", "lib.sh")
 # suite_env.py approved set and forget change the accepted declaration of verify.environment for qargi project; its other commands stay open
-SCRIPTS = SCRIPTS + ("suite_env.py",)
+SCRIPTS, OWN_ONLY = SCRIPTS + ("suite_env.py",), OWN_ONLY + ("suite_env.py",)
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")

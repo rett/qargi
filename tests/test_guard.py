@@ -3489,12 +3489,12 @@ class Marshal(HookCase):
                   "cd %s && echo end x | xargs python3 -m attempts" % lib, "cd %s && python3 -m install_record apply" % lib):
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, (c, res.stderr))
-        for name in ("attempts.py",):
+        for name in ("attempts.py", "suite_env.py"):
             with open(os.path.join(self.clone, name), "w") as f:
                 f.write("print(1)\n")
         for c in ("cd %s && python3 -m attempts show x" % lib, "cd %s && python3 -m suite_env approved get app" % lib, "cd %s && python3 -m json.tool x.json" % lib,
-                  "cd %s && python3 -m unittest attempts" % lib, "python3 -m attempts end x", "PYTHONPATH=src python3 -m attempts end x",
-                  "python3 -m"):
+                  "cd %s && python3 -m unittest attempts" % lib, "python3 -m attempts end x", "python3 -m suite_env approved set app", "PYTHONPATH=src python3 -m attempts end x",
+                  "python3 suite_env.py approved set app", "python3 -m"):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
