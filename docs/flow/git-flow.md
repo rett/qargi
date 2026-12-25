@@ -75,7 +75,9 @@ refusal changes nothing.
      and `refs/remotes` that today's `runs.owned_refs` names, for a finished run that `qargi local run` started and that passed verify,
      while the answer equals the approved copy `qargi project set` recorded in your state (`qargi help local clean` has the exact rule).
      An answer set before that copy existed, or changed by an import (which removes the copy), counts only once you set it again.
-     An edit of the answers file by hand only suspends the approval until the file says again what you approved: withdraw an approval
+     An edit of the answers file by hand counts for the runs prepared after it, as `local prepare` freezes what the file says; clean of
+     an older finished run needs the approved copy as well, because a member without the sandbox, or an import, can change the file too.
+     For clean such an edit only suspends the approval until the file says again what you approved: withdraw an approval
      with `qargi project unset PROJECT runs.owned_refs` or replace it with `project set`.
    - `feature finish` is refused while a run of the feature is open. The message names each open run and the exact command that
      closes it; a read-only run, an advisor or a review that returned a `report.md` and no patches, closes with a plain

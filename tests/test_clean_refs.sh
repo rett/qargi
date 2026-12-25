@@ -107,10 +107,26 @@ RA=$(tooled applied "$T/scr4"); RT=$(tooled stale "$T/scr5")
 jq -e '.attempts[-1].dispatch.ended != null' "$T/s/attempts/${R##*/}/state.json" >/dev/null && ok "(setup) the record of the run says that its member ended" || no "setup: the dispatch: $(find "$T/s/attempts/${R##*/}")"
 after
 refused "$R" "$KEEP" "no answer at all"
-$DA local clean "$R" 2>&1 | grep -qF "$NOTE" && no "a note about an answer that is not there" || ok "with no answer it says nothing of one"
+SET='qargi project set app runs.owned_refs JSON (qargi help local clean)'
+APPROVE="; if you know every ref the answer names as the refs of another tool, approve it: "
+OPEN='changed ref(s) outside refs/heads, refs/tags and refs/remotes are named by no pattern of runs.owned_refs. Find out first which tool writes them; refs that are that tool'"'"'s own can be named: '
+out=$($DA local clean "$R" 2>&1)
+grep -qF "$NOTE" <<<"$out" && no "a note about an answer that is not there" || ok "with no answer it says nothing of one"
+grep -qxF "qargi: note: 3 $OPEN$SET" <<<"$out" && ! grep -q "check-" <<<"$out" && ok "but that such refs can be named, once the person knows which tool writes them, and suggests no pattern" || no "note, no answer: $out"
+grep -qF "(qargi local verify $R lists the changes; it never reads today's runs.owned_refs, so it keeps reporting refs that clean accepts by it)" <<<"$out" && ok "and that local verify does not read the answer of today" || no "verify named: $out"
+refused "$RS" "3 $OPEN$SET. That would count for later runs, not for this one: local run never started a member for the run" "no answer, a run that naming the refs would not help"
+jq 'del(.id)' "$F" > "$F.m" && mv "$F.m" "$F"
+refused "$R" "3 ${OPEN}qargi project id app, then $SET" "no answer and no project id"
+member_write "$PAT"; refused "$R" "${NOTE}the lead has not approved it${APPROVE}qargi project id app, then $SET" "an answer never approved, in a project with no id"
+out=$(setans "$PAT"); grep -qxF "not approved for the clean of finished runs: the project has no id. Next: qargi project id app, then $SET" <<<"$out" && ok "project set says that a project with no id needs one first" || no "set with no id: $out"
+bans
+git -C "$B" update-ref refs/tool/check-new develop; before; git -C "$B" update-ref refs/notes/other "$OLD1"
+out=$($DA local clean "$R" 2>&1); rc=$?
+[ $rc != 0 ] && ! grep -q "note:" <<<"$out" && ok "a changed ref that no pattern may name brings no such note" || no "refs/notes: rc=$rc $out"
+git -C "$B" update-ref -d refs/notes/other; after
 
 member_write "$PAT"
-refused "$R" "${NOTE}the lead has not approved it" "a pattern written into the answers file"
+refused "$R" "${NOTE}the lead has not approved it$APPROVE$SET" "a pattern written into the answers file"
 bans
 jq --argjson p "$PAT" '.project = "aaa" | .id = "00000000000000000000000000000aaa" | .runs = {owned_refs: $p}' "$F" > "$T/c/projects/aaa.json"
 refused "$R" "$KEEP" "a decoy project file for the same repository"
@@ -158,9 +174,9 @@ $DA local clean "$RM" --discard >/dev/null 2>&1 || no "(setup) the run is discar
 
 # with the approved answer in place, each other change of the answers file, the copy, the project or the configuration
 member_write '["refs/tool/check-*","refs/other/abc*"]'
-refused "$R" "${NOTE}it differs from the copy the lead approved" "a pattern added to the file after the approval"
+refused "$R" "${NOTE}it differs from the copy the lead approved$APPROVE$SET" "a pattern added to the file after the approval"
 cp "$T/approved-answers.json" "$F"; jq '.id = "ffffffffffffffffffffffffffffffff"' "$F" > "$F.m" && mv "$F.m" "$F"
-refused "$R" "${NOTE}it was approved for another project, repository or configuration" "another project id"
+refused "$R" "${NOTE}it was approved for another project, repository or configuration$APPROVE$SET" "another project id"
 cp -r "$B" "$T/other"; jq --arg p "$T/other" '.repo.path = $p' "$T/approved-answers.json" > "$F"
 refused "$R" "${NOTE}it was approved for another project, repository or configuration" "repo.path pointed at another repository"
 out=$(setans "$PAT"); refused "$R" "${NOTE}the project's repo.path is not the repository of the run" "a project the lead approved for another repository"
@@ -233,6 +249,7 @@ listed() { # WHAT REF...: each of these new refs keeps the run, and the comparis
   grep -q "refs/tool/check-new" <<<"$(sed '/^accepted/,$d' <<<"$out")" && miss+=" (the approved ref is listed too)"
   [ -z "$miss" ] && ok "$what: each is listed as a change that is not accepted" || no "$what: not listed:$miss: $out"
   also "$what"
+  case " $* " in *" refs/tool/other "*) refused "$R" "note: 2 $OPEN$SET" "$what: the two that may be named are counted";; esac
   for r; do git -C "$B" update-ref -d "$r"; done
 }
 listed "new refs that the pattern does not cover" refs/tags/check-1 refs/remotes/origin/check-1 refs/replace/"$OLD2" refs/notes/check-1 refs/tool/other refs/Tool/check-1

@@ -13,8 +13,10 @@ against an import and a stray edit, not against a member that means harm.
                                         (then an earlier copy of NAME is removed). Exit 2 in a member's run, 3 when the store cannot be read.
   owned_approval.py forget NAME         removes the copy: exit 0 when there was one, 1 when there was none, 3 when the store cannot be read
   owned_approval.py has NAME            exit 0 when there is a copy, 1 when there is none, 3 when the store cannot be read
-  owned_approval.py live NAME REPO      {"patterns": [...], "why": TEXT}: the patterns that count today for a run of project NAME on the repository REPO (both from
+  owned_approval.py live NAME REPO      {"patterns": [...], "why": TEXT, "set": TEXT}: the patterns that count today for a run of project NAME on the repository REPO (both from
                                         the lead's registry). None and an empty why: the answers name none. None and a why: they name some, and why they do not count.
+                                        set: the commands that set and approve the answer, "" for a project with no stored answers.
+  owned_approval.py nameable            how many of the refs on standard input, one a line, a pattern of the answer of today could cover (none of NEVER)
   owned_approval.py match PATTERNS [--base BRANCH]...
                                         the names of refs on standard input, one a line: for each the first of PATTERNS (a JSON list) that covers it, or "-"
 
@@ -76,7 +78,7 @@ def bound(doc):
     """({"conf", "id", "repo"}, ""): what a copy is recorded for, of the answers DOC; (None, why) when they do not say it."""
     pid = doc.get("id")
     if not isinstance(pid, str) or not PROJECT_ID.fullmatch(pid):
-        return None, "the project has no id (qargi project id makes it)"
+        return None, "the project has no id"
     repo = doc.get("repo")
     path = repo.get("path") if isinstance(repo, dict) else None
     path = os.path.expanduser("~") + path[1:] if isinstance(path, str) and (path == "~" or path.startswith("~/")) else path
@@ -84,6 +86,13 @@ def bound(doc):
     if not common:
         return None, "its repo.path is not a repository"
     return {"conf": os.path.realpath(paths.conf()), "id": pid, "repo": common}, ""
+
+
+def set_text(name, doc):
+    """The commands that set and approve the answer of project NAME, whose stored answers are DOC: a project with no id gets one first, or nothing is approved."""
+    pid = doc.get("id")
+    first = "" if isinstance(pid, str) and PROJECT_ID.fullmatch(pid) else "qargi project id %s, then " % name
+    return "%sqargi project set %s runs.owned_refs JSON (qargi help local clean)" % (first, name)
 
 
 def tied(doc):
@@ -114,11 +123,11 @@ def names(value):
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
 
 
-def live(name, repo):
-    """(patterns, why) of `live` (the module text)."""
-    doc = stored(name) if NAME.fullmatch(name) else None
+def live(name, repo, doc):
+    """(patterns, why) of `live` (the module text), of the stored answers DOC of project NAME, None for none."""
     if doc is None:
         return [], ""
+    approve = "; if you know every ref the answer names as the refs of another tool, approve it: " + set_text(name, doc)
     now = owned_refs.from_answers(doc)[0]
     if not names(now) or not now:
         return [], ""
@@ -127,14 +136,14 @@ def live(name, repo):
     except approved_store.Damaged as e:
         return [], str(e)
     if entry is None:
-        return [], "the lead has not approved it"
+        return [], "the lead has not approved it" + approve
     here, why = bound(doc)
     if here is None:
-        return [], why
+        return [], why + approve
     if entry.get("patterns") != now:
-        return [], "it differs from the copy the lead approved"
+        return [], "it differs from the copy the lead approved" + approve
     if any(entry.get(k) != here[k] for k in here):
-        return [], "it was approved for another project, repository or configuration"
+        return [], "it was approved for another project, repository or configuration" + approve
     if journal_keys.git_common(repo, journal_keys.PATH_ENV) != here["repo"]:
         return [], "the project's repo.path is not the repository of the run"
     return usable(now), ""
@@ -154,7 +163,8 @@ def record(name, patterns):
     if here is None:
         approved_store.update(store(), name, None, WHAT)
         if why:
-            print("not approved for the clean of finished runs: %s; then set runs.owned_refs again" % why)
+            print("not approved for the clean of finished runs: %s. Next: %s"
+                  % (why, set_text(name, doc) if why == "the project has no id" else "set repo.path to it, then set runs.owned_refs again"))
         return 0
     approved_store.update(store(), name, dict(here, patterns=patterns, at=procenv.now(), by="set"), WHAT)
     ok = usable(patterns)
@@ -177,8 +187,12 @@ def main(argv):
         if verb == "has" and len(args) == 1:
             return 0 if approved_store.get(store(), args[0], WHAT) is not None else 1
         if verb == "live" and len(args) == 2:
-            patterns, why = live(*args)
-            print(json.dumps({"patterns": patterns, "why": why}))
+            doc = stored(args[0]) if NAME.fullmatch(args[0]) else None
+            patterns, why = live(*args, doc)
+            print(json.dumps({"patterns": patterns, "why": why, "set": "" if doc is None else set_text(args[0], doc)}))
+            return 0
+        if verb == "nameable" and not args:
+            print(sum(not never(os.fsdecode(n)) for n in sys.stdin.buffer.read().split(b"\n") if n))
             return 0
         if verb == "match" and args and len(args) % 2 == 1 and all(a == "--base" for a in args[1::2]):
             patterns = json.loads(args[0])
@@ -191,7 +205,7 @@ def main(argv):
     except (OSError, ValueError, RecursionError) as e:
         print("qargi: runs.owned_refs: %s" % e, file=sys.stderr)
         return DAMAGED
-    print("usage: owned_approval.py record|forget|has NAME | live NAME REPO | match PATTERNS [--base BRANCH]...", file=sys.stderr)
+    print("usage: owned_approval.py record|forget|has NAME | live NAME REPO | nameable | match PATTERNS [--base BRANCH]...", file=sys.stderr)
     return 64
 
 

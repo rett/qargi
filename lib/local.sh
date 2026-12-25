@@ -1376,14 +1376,14 @@ owned_bases() {
 
 # The answer runs.owned_refs of today, for a plain clean of a finished run (check_run sets LIVE_PJ, the run's project in the registry, and LIVE_NO, why this run may
 # not use it; compare asks). live_owned REPO NAME... -> LIVE_HIT[NAME], the pattern of today's answer that covers the changed local ref NAME (none of refs/heads,
-# refs/tags or refs/remotes), and LIVE_WHY, why an answer that names some does not count. lib/owned_approval.py holds the rule: the answer counts only while it equals
+# refs/tags or refs/remotes), LIVE_WHY, why an answer that names some does not count, and LIVE_SET, the commands that set the answer ("" with no stored answers). lib/owned_approval.py holds the rule: the answer counts only while it equals
 # the copy recorded in the state when the lead set it. It is read here and nowhere else, once for a clean, and only when such a ref changed.
-LIVE_PJ='' LIVE_NO='' LIVE_WHY=''; declare -A LIVE_HIT=()
+LIVE_PJ='' LIVE_NO='' LIVE_WHY='' LIVE_SET='' LIVE_OPEN=''; declare -A LIVE_HIT=()
 live_owned() {
   local repo=$1 doc pats bases hits i; local -a lbase=() hit=()
   shift
   [ $# -gt 0 ] || return 0
-  doc=$(python3 -I "$QARGI_TOOL/lib/owned_approval.py" live "$LIVE_PJ" "$repo") && LIVE_WHY=$(jq -er .why <<<"$doc") && pats=$(jq -ce .patterns <<<"$doc") || return 3
+  doc=$(python3 -I "$QARGI_TOOL/lib/owned_approval.py" live "$LIVE_PJ" "$repo") && LIVE_WHY=$(jq -er .why <<<"$doc") && LIVE_SET=$(jq -er .set <<<"$doc") && pats=$(jq -ce .patterns <<<"$doc") || return 3
   [ "$pats" != '[]' ] || return 0
   if [ -n "$LIVE_NO" ]; then LIVE_WHY=$LIVE_NO; return 0; fi
   bases=$(owned_bases) || return 3
@@ -1395,6 +1395,17 @@ live_owned() {
     case $i in -) ;; refs/*) LIVE_HIT[$1]=$i;; *) return 3;; esac
     shift
   done
+}
+
+# live_open NAME... : after live_owned, LIVE_OPEN, the note of a refused clean about the changed refs NAME that no pattern covers: what may be named, and that the person
+# learns first which tool writes them. Empty when the answer has a reason of its own (LIVE_WHY), the project no stored answers, or no pattern could ever cover one of them.
+live_open() {
+  local n
+  [ $# -gt 0 ] && [ -z "$LIVE_WHY" ] && [ -n "$LIVE_SET" ] || return 0
+  n=$(printf '%s\n' "$@" | python3 -I "$QARGI_TOOL/lib/owned_approval.py" nameable) && [[ $n =~ ^[0-9]+$ ]] || return 3
+  [ "$n" != 0 ] || return 0
+  LIVE_OPEN="$n changed ref(s) outside refs/heads, refs/tags and refs/remotes are named by no pattern of runs.owned_refs. Find out first which tool writes them; refs that are that tool's own can be named: $LIVE_SET"
+  [ -z "$LIVE_NO" ] || LIVE_OPEN+=". That would count for later runs, not for this one: $LIVE_NO"
 }
 
 # compare REPO REF AFTER [strict] [ACCEPTED] -> prints each offending change, returns 2 for differences, 3 on observation failure; each change it accepts is named in
@@ -1424,7 +1435,7 @@ compare() {
   local repo=$1 ref=$2 aft=$3 strict=${4:-} acc=${5:-/dev/null} bad=0 k kind name old new steps park='' dev tgt short a b c uo='' un='' hasr=''
   local zero=0000000000000000000000000000000000000000 why=" (not in the lead's ref journal)"
   local -A O=() N=() ACC=()
-  local -a asked=() names=() foreign=()
+  local -a asked=() names=() foreign=() open=()   # open: the changed refs of foreign that nothing accepts
   local -A LIVE_HIT=() LN=()   # what live_owned finds; pattern of today's answer -> "CREATED MOVED DELETED"
   local ownf='' pat='' obase=() oans='' plainm=''   # oans: the answers of the run (run_answers), read once; plainm: the one long-lived branch of a plain project
   local before after keys bases
@@ -1458,7 +1469,7 @@ compare() {
     case $k in "local refs/heads/"*|"local refs/tags/"*|"local refs/remotes/"*) ;; "local "*) foreign+=("$name");; esac
   done
   journal_steps ${asked[@]+"${asked[@]}"} || return 3
-  LIVE_WHY=''
+  LIVE_WHY='' LIVE_SET='' LIVE_OPEN=''
   [ -z "${LIVE_PJ:-}" ] || live_owned "$repo" ${foreign[@]+"${foreign[@]}"} || return 3
   for k in "${names[@]}"; do
     [ -n "$k" ] || continue
@@ -1537,11 +1548,12 @@ compare() {
         else echo "branch moved: $name $old -> $new$why"; fi;;
       local:refs/tags/*) echo "tag $a: $name ${old:-(none)} -> ${new:-(none)}$why";;
       local:refs/remotes/*) echo "remote-tracking ref $a: $name ${old:-(none)} -> ${new:-(none)} (it does not say what origin has)";;
-      local:*) echo "ref $a: $name ${old:-(none)} -> ${new:-(none)}";;
+      local:*) open+=("$name"); echo "ref $a: $name ${old:-(none)} -> ${new:-(none)}";;
       remote:*) echo "ref of origin $a: $name ${old:-(none)} -> ${new:-(none)}$why";;
     esac || return 3
     bad=1
   done
+  live_open ${open[@]+"${open[@]}"} || return 3
   if [ "${#LN[@]}" -gt 0 ]; then
     keys=$(set -o pipefail; printf '%s\n' "${!LN[@]}" | LC_ALL=C sort) && mapfile -t names <<<"$keys" || return 3
     short=''
@@ -2713,6 +2725,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         echo "(after a passing verify the lead's fast-forwards and new branches are accepted too; nothing else that the lead's ref journal does not name)" >&2
       fi || exit 3
       [ -z "$LIVE_WHY" ] || echo "note: the answer runs.owned_refs of today was not used: $LIVE_WHY" >&2 || exit 3
+      [ -z "$LIVE_OPEN" ] || echo "note: $LIVE_OPEN" >&2 || exit 3
       tm_lap save; [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] || tm_done verify_timings "$RUN"
       exit 2
     fi;;
@@ -3127,8 +3140,8 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         [ "$vrc" = 2 ] && grep -q '^REFS CHANGED or observation unavailable: ref comparison failed' <<<"$vout" \
           || refuse archive-refs-incomplete status="$vrc"
       fi
-      [ -n "$DISCARD" ] || sed -n 's/^note: the answer runs\.owned_refs of today /qargi: &/p' <<<"$vout" >&2 || exit 3
-      [ -n "$DISCARD" ] || die "the refs of the repository changed or could not be compared: keep $RUN as evidence and tell the user (qargi local verify $RUN)"
+      [ -n "$DISCARD" ] || sed -n -e 's/^note: the answer runs\.owned_refs of today /qargi: &/p' -e 's/^note: [0-9]* changed ref(s) outside /qargi: &/p' <<<"$vout" >&2 || exit 3
+      [ -n "$DISCARD" ] || die "the refs of the repository changed or could not be compared: keep $RUN as evidence and tell the user (qargi local verify $RUN lists the changes; it never reads today's runs.owned_refs, so it keeps reporting refs that clean accepts by it)"
       # The archive driver prints the child's stdout on successful removal.
       [ -z "${QARGI_SNAP_CACHE:-}" ] || printf '%s\n' "$vout" || exit 3
       echo "qargi: warning: the refs of the repository changed or could not be compared; dropped on purpose:" >&2 || exit 3
