@@ -8,10 +8,17 @@
 # Without --branch or --tag the checkout's current branch is used. A branch on the current branch moves only forward
 # (merge --ff-only); another branch is checked out at the fetched tip; a tag is checked out detached. The git commands that
 # write into the root-owned checkout run through sudo (QARGI_SUDO names another command, '' none); install.sh --user then
-# runs as you and relinks every runtime recorded for the install (<live config>/install.d). The plan lists those runtimes, one
-# line each; the plan token does not bind them. With no runtime recorded the apply refuses before anything is fetched or moved
-# and says to run install.sh --user first. Members and agents cannot use it (the guard refuses the verb). Nothing is pushed anywhere.
+# runs as you and refreshes every runtime recorded for the install (<live config>/install.d). With no runtime recorded the apply refuses before
+# anything is fetched or moved and says to run install.sh --user first. Members and agents cannot use it (the guard refuses the verb). Nothing is pushed anywhere.
+#
+# The plan token is the hash of the basis below, and every printed line of the plan is made from it (the version, the commits and the files from the two
+# commit ids), except the lines that start with note:, which are reminders and stay outside; of the signature line it holds the answer with its code, not the
+# wording of the reason. The signature of a tag is shown and never enforced: any answer about it, `not checked` included, leaves the plan applicable.
+# The apply holds STATE/upgrade.lock from the check of the token to the end of install.sh, looks again that the checkout is where the plan found it, and
+# moves it to the commit id of the plan, never to a name.
 . "$(dirname "$0")/lib.sh"
+# shellcheck disable=SC2034  # verb is read by _refusal (lib/lib.sh): a refusal names the verb it refuses
+verb=upgrade
 
 BRANCH='' TAG=''
 while [ $# -gt 0 ]; do
@@ -35,8 +42,8 @@ root=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths;
 [ -n "$root" ] && [ -d "$root/.git" ] || die "no installed tool is recorded (install.json): install it first, for example sudo git clone https://github.com/rett/qargi /opt/qargi && /opt/qargi/install.sh --user"
 [ -x "$root/install.sh" ] || die "$root has no install.sh"
 # The runtimes recorded for the install (<live config>/install.d, read and checked by lib/install_record.py): one NAME<TAB>SKILLS DIRECTORY line
-# each. install.sh --user refreshes every one of them; the plan shows them, the plan token does not bind them (the installer of the new checkout
-# decides what is relinked), and an apply with none recorded refuses before anything is fetched or moved.
+# each. install.sh --user refreshes every one of them; the plan shows them and its token covers that list (not what the installer of the new checkout does
+# with it), and an apply with none recorded refuses before anything is fetched or moved.
 liveconf=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.live_conf())' "$lib")
 runtimes=$(python3 -I -c '
 import sys
@@ -58,44 +65,110 @@ if [ -w "$root/.git" ]; then SUDO=''; fi
 g() { git -c safe.directory="$root" -C "$root" "$@"; }             # read as you
 gw() { if [ -n "$SUDO" ]; then $SUDO git -c safe.directory="$root" -C "$root" "$@"; else g "$@"; fi; }   # write (root-owned checkout)
 
+gn() { GIT_NO_REPLACE_OBJECTS=1 g "$@"; }                         # read an object as it is, whatever replace refs the checkout has
+# plain TEXT -> its first line in printable ASCII, at most 80 characters: a file of the target must not print a second line of the plan
+plain() { local l=${1%%$'\n'*}; printf '%s' "$l" | LC_ALL=C tr -c ' -~' '?' | cut -c1-80; }
+where() { printf '%s %s' "${1:-detached}" "$(g rev-parse --short "$2")"; }   # BRANCH COMMIT -> the place of a checkout, as the plan prints it
+
+# sig_state -> SIG_BASIS, what the token binds of the signature of the tag object TAG_REF (the id refs/tags/T holds, never a peeled one), and SIG_LINE, what the
+# plan prints of it (lib/release_sign.py tag-state). No project owns the installed tool, so the principal is the one of the line of the owner signers file that
+# lists the key. The basis names no person: the state and its code, and for a signed tag the key, its line and the signers file's hash. A helper that
+# fails, and every answer not-checked, is the basis `error` and the line `not checked`: never one of the four states
+sig_state() {
+  local doc
+  doc=$(python3 -I "$lib/release_sign.py" tag-state --repo "$root" --git-dir "$root/.git" --oid "$TAG_REF" --tag "$TAG" --target "$new_sha" 2>/dev/null </dev/null) || doc=''
+  doc=$(jq -r '(.receipt // {}) as $r
+    | (if .state == "signed" then
+         ["signed \($r.key_fingerprint) line \($r.line) signers \($r.signers_sha256[0:12])",
+          "signed by \($r.key_type) \($r.key_fingerprint), listed for git as \($r.principal) (line \($r.line) of \(.signers_path)"
+          + (if .unprotected == true then "; not protected: this user can rewrite it" else "" end) + ")"
+          + (if .application_checked == false then "; application \($r.application), not compared: no project names one for the installed tool" else "" end)
+          + "; shown only"]
+       elif .state == "unsigned" then ["unsigned \(.code)", "unsigned: \(.why)"]
+       elif .state == "no-key" then ["no-key \(.code)", "no key in use [\(.code)]: \(.why); the tag is not checked"]
+       elif .state == "not-verified" then ["not-verified \(.code)", "does not verify [\(.code)]: \(.why)"]
+       elif .state == "not-checked" then ["error", "not checked [\(.code)]: \(.why)"]
+       else empty end)
+    | map(gsub("[^ -~]"; "?")) | join("\u001f")' <<<"$doc" 2>/dev/null) || doc=''
+  IFS=$'\x1f' read -r SIG_BASIS SIG_LINE <<<"$doc"
+  [ -n "$SIG_BASIS" ] && [ -n "$SIG_LINE" ] || { SIG_BASIS=error; SIG_LINE="not checked: the signature helper gave no answer"; }
+  # an ssh-keygen that cannot verify security key signatures at all gives sig-invalid for a sound one: the line says whose answer that is
+  if [ "$SIG_BASIS" = "not-verified sig-invalid" ] && [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import owner_sig; print("no" if any(why for _, why in owner_sig.sk_probe()) else "yes")' "$lib" 2>/dev/null)" = no ]; then
+    SIG_LINE+="; the ssh-keygen of this host does not verify every type of security key signature (qargi doctor, owner-sk), so for a tag signed with a security key the key tool can be the cause, not the tag"
+  fi
+}
+
 cur_branch=$(g branch --show-current)
 cur_sha=$(g rev-parse HEAD)
-if [ -n "$TAG" ]; then ref="refs/tags/$TAG"; label="tag $TAG"; fetch_spec="+refs/tags/$TAG:refs/tags/$TAG"
+was_ref=''   # what the tag names here before the fetch, which replaces it
+if [ -n "$TAG" ]; then kind=tag target=$TAG ref="refs/tags/$TAG"; label="tag $TAG"; fetch_spec="+refs/tags/$TAG:refs/tags/$TAG"
+  was_ref=$(gn rev-parse -q --verify "$ref") || was_ref=''
 else BRANCH=${BRANCH:-$cur_branch}; [ -n "$BRANCH" ] || die "the installed tool is on a detached HEAD; give --branch or --tag"
-  ref="refs/remotes/origin/$BRANCH"; label="branch $BRANCH"; fetch_spec="+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; fi
+  kind=branch target=$BRANCH ref="refs/remotes/origin/$BRANCH"; label="branch $BRANCH"; fetch_spec="+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; fi
 
 gw fetch --quiet origin "$fetch_spec" || die "could not fetch $label from origin (git -C $root remote -v shows where it points; the sudo prompt needs a terminal)"
-new_sha=$(g rev-parse --verify --quiet "$ref^{commit}") || die "$label is not on origin"
-token=$(printf '%s\n%s\n%s\n' "$root" "$cur_sha" "$new_sha" | sha256sum | cut -c1-12)
+now_ref=$(gn rev-parse --verify --quiet "$ref") || die "$label is not on origin"
+new_sha=$(gn rev-parse --verify --quiet "$now_ref^{commit}" 2>/dev/null) || fail "$label of origin names no commit; the installed checkout is not changed"
 
 if [ "$cur_sha" = "$new_sha" ]; then echo "the installed tool at $root is already at $label ($(g rev-parse --short HEAD))"; exit 0; fi
 
 mode=checkout
 if [ -z "$TAG" ] && [ "$BRANCH" = "$cur_branch" ]; then
   g merge-base --is-ancestor "$cur_sha" "$new_sha" || die "$label is not a fast-forward of the installed tool ($(g rev-parse --short HEAD)); the installed checkout is not changed"
-  mode=ff
+  mode=fast-forward
 fi
 
+TAG_REF='' tag_object=none SIG_BASIS=none SIG_LINE=''   # a branch has no tag object and no signature of its own
+if [ -n "$TAG" ]; then
+  TAG_REF=$now_ref
+  [ "$(gn cat-file -t "$TAG_REF" 2>/dev/null)" != tag ] || tag_object=$TAG_REF
+  sig_state
+fi
+# the plan: line N of the hashed text is label N of --basis, and each line after the last label is one more runtime
+basis=("$root" "$cur_sha" "${cur_branch:+branch }${cur_branch:-detached}" "$kind" "$target" "$new_sha" "$tag_object" "$mode" "$SIG_BASIS")
+if [ -n "$runtimes" ]; then while IFS=$'\t' read -r rt dir; do basis+=("$rt in $dir"); done <<<"$runtimes"; fi
+token=$(printf '%s\n' "${basis[@]}" | plan_token --basis "root:path current:sha from:name kind:label target:ref commit:sha tag-object:name mode:label signature:name runtime:name" --verb upgrade --target "machine:$root")
+
 if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
-  echo "upgrade $root: ${cur_branch:-detached} $(g rev-parse --short "$cur_sha") -> $label $(g rev-parse --short "$new_sha") ($mode)"
-  echo "version: $(cat "$root/VERSION" 2>/dev/null || echo ?) -> $(g show "$new_sha:VERSION" 2>/dev/null || echo ?)"
-  echo "commits:"; g log --oneline --no-decorate -30 "$cur_sha..$new_sha" 2>/dev/null | sed 's/^/  /'
+  echo "upgrade $root: $(where "$cur_branch" "$cur_sha") -> $label $(g rev-parse --short "$new_sha") ($mode)"
+  from_v=$(g show "$cur_sha:VERSION" 2>/dev/null) || from_v='?'
+  to_v=$(g show "$new_sha:VERSION" 2>/dev/null) || to_v='?'
+  echo "version: $(plain "$from_v") -> $(plain "$to_v")"
+  if [ -n "$TAG" ]; then
+    if [ "$tag_object" = none ]; then echo "tag $TAG: no tag object (a lightweight tag on ${new_sha:0:12})"; else echo "tag $TAG: tag object ${tag_object:0:12}"; fi
+    echo "signature: $SIG_LINE"
+    [ -z "$was_ref" ] || [ "$was_ref" = "$now_ref" ] || echo "note: the tag $TAG here was ${was_ref:0:12} before this fetch; origin's is ${now_ref:0:12}, and the fetch replaced it"
+  fi
+  echo "commits:"; g log --oneline --no-decorate -30 "$cur_sha..$new_sha" 2>/dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  /'
   g diff --stat "$cur_sha" "$new_sha" | tail -1 | sed 's/^/files:/'
   if [ -n "$runtimes" ]; then
-    echo "runtimes (install.sh --user relinks each):"
+    echo "runtimes recorded for the install (install.sh --user of the new checkout refreshes each):"
     while IFS=$'\t' read -r rt dir; do echo "  $rt in $dir"; done <<<"$runtimes"
   else
     echo "runtimes: none recorded in $liveconf/install.d, so the apply refuses; install one first: $root/install.sh --user"
   fi
-  echo "plan token: $token   (apply with: --plan $token --approved \"...\")"
+  echo "plan token: $token   (apply with: --plan $token --approved \"...\"; qargi plan show $token lists what it covers)"
   exit 0
 fi
 
-[ "$PLAN_ARG" = "$token" ] || die "the plan changed or --plan is wrong: run the plan again, then apply exactly that with --plan $token"
+# one apply at a time: the lock is held from here to the end of install.sh. A second apply waits, and then finds that the checkout moved
+lock=$DA_STATE/upgrade.lock
+lock_open 8 "$lock" || fail "could not take the lock $lock: the flock command (util-linux) is not installed; the installed checkout is not changed"
+flock -n 8 || { echo "qargi: note: another qargi upgrade is applying (it holds $lock); waiting for it to end" >&2; flock 8 || fail "could not take the lock $lock; the installed checkout is not changed"; }
+lock_ok 8 "$lock"
+need_plan "$token"
+# the fetch above can wait at a password prompt: is the checkout still where the plan found it
+at_branch=$(g branch --show-current); at_sha=$(g rev-parse HEAD)
+[ "$at_sha" = "$cur_sha" ] && [ "$at_branch" = "$cur_branch" ] ||
+  fail "the installed checkout moved during the apply (now $(where "$at_branch" "$at_sha"), planned $(where "$cur_branch" "$cur_sha")); nothing was changed; plan again"
 audit_log upgrade "$label $(g rev-parse --short "$new_sha")"
-if [ "$mode" = ff ]; then gw merge --quiet --ff-only "$ref" || die "could not fast-forward $root"
-elif [ -n "$TAG" ]; then gw checkout --quiet --detach "$ref" || die "could not check out $label"
-else gw checkout --quiet -B "$BRANCH" "$ref" || die "could not check out $label"; fi
+# to the commit id of the plan, never to a name that can move; the lock's descriptor is closed for git, whose maintenance may go on in the background
+if [ "$mode" = fast-forward ]; then gw merge --quiet --ff-only "$new_sha" 8>&- || die "could not fast-forward $root"
+elif [ -n "$TAG" ]; then gw checkout --quiet --detach "$new_sha" 8>&- || die "could not check out $label"
+else
+  gw checkout --quiet -B "$BRANCH" "$new_sha" 8>&- || die "could not check out $label"
+  gw branch --quiet --set-upstream-to="origin/$BRANCH" "$BRANCH" >/dev/null 2>&1 8>&- || true   # a checkout of an id sets no upstream, as one of origin/BRANCH does
+fi
 # the bytecode of the root-owned checkout (the guard is imported from it on every tool call of a member: bin/qargi): compiled by the one who owns it,
 # as the git writes are; install.sh --user compiles the rest as you. Only compiles: nothing of the checkout is run. Not fatal: the tool runs without it, slower.
 if [ -n "$SUDO" ]; then $SUDO python3 -I -m compileall -q "$root/lib" >/dev/null 2>&1 || echo "qargi: note: the bytecode of $root/lib was not compiled, so qargi __guard starts slower (run: $SUDO python3 -I -m compileall -q $root/lib)" >&2; fi

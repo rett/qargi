@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi upgrade against a local origin and a stub install.sh. Offline; temporary state. Run: python3 tests/test_upgrade.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, subprocess, sys, tempfile, unittest
+import fcntl, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -10,6 +10,7 @@ INSTALL = '#!/bin/sh\necho "$@" >> "$QARGI_TEST_MARK"\n'
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import install_record as IR  # noqa: E402
 import packs_check as PC  # noqa: E402
+import owner_sig_harness as H  # noqa: E402
 
 
 def git(cwd, *a):
@@ -213,19 +214,268 @@ class T(unittest.TestCase):
         r = self.q("--branch", "develop")
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = r.stdout.splitlines()
-        i = lines.index("runtimes (install.sh --user relinks each):")
+        i = lines.index("runtimes recorded for the install (install.sh --user of the new checkout refreshes each):")
         self.assertEqual(lines[i + 1:i + 3], ["  claude-code in " + claude, "  codex in " + codex])
         self.assertTrue(lines[i + 3].startswith("plan token"), lines)
 
-    def test_the_token_does_not_bind_the_runtimes(self):
-        """The runtimes are shown, not bound: one recorded between the plan and the apply leaves the token as it was (install.sh decides)."""
+    def test_the_token_covers_the_runtimes(self):
+        """A runtime recorded between the plan and the apply makes the plan stale: refused as plan-stale, naming what moved, and nothing is moved."""
+        before = self.head()
         self.commit("0.2.0", "next")
         tok = self.plan_token(self.q("--branch", "develop").stdout)
         self.runtime(self.conf, "codex")
-        self.assertEqual(self.plan_token(self.q("--branch", "develop").stdout), tok)
         r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.stale(r, "runtime")
+        self.assertEqual(self.head(), before)
+        new = self.plan_token(self.q("--branch", "develop").stdout)
+        self.assertNotEqual(new, tok)
+        r = self.q("--branch", "develop", "--plan", new, "--approved", "go")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.marked(), "--user\n")
+
+    def stale(self, r, moved):
+        """R is an apply refused as plan-stale (exit 1) by the verb upgrade, with the labels MOVED (the first three and how many more); install.sh did not run, no words are recorded."""
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("refused [plan-stale]", r.stderr)
+        self.assertEqual(json.loads(r.stderr.splitlines()[0].split(" ", 1)[1])["verb"], "upgrade")
+        self.assertIn("is no longer the one shown (moved: %s)" % moved, r.stderr)
+        self.assertFalse(os.path.exists(self.mark))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+
+    # ---- the plan of a tag: its object, its signature, the note, and what the token covers
+
+    def lines(self, out, *starts):
+        return [ln for ln in out.splitlines() if ln.startswith(starts)]
+
+    def tagged(self, *args, version="0.2.0"):
+        """A new commit of the origin with the tag v1 made by `git ARGS v1`; the id refs/tags/v1 holds."""
+        self.commit(version, "release " + version)
+        git(self.origin, *args, "v1")
+        return git(self.origin, "rev-parse", "refs/tags/v1")
+
+    def shim(self, python="", git_=""):
+        """A python3 and a git first on PATH that run the shell text PYTHON and GIT_ before the real ones (REAL names the real program there)."""
+        d = os.path.join(self.t, "bin")
+        os.makedirs(d, exist_ok=True)
+        for name, body in (("python3", python), ("git", git_)):
+            path = os.path.join(d, name)
+            if not body:
+                if os.path.exists(path):
+                    os.remove(path)
+                continue
+            real = shutil.which(name)
+            with open(path, "w") as f:
+                f.write('#!/bin/bash\nREAL=%s\n%s\nexec "$REAL" "$@"\n' % (shlex.quote(real), body))
+            os.chmod(path, 0o755)
+        self.env["PATH"] = d + os.pathsep + os.environ["PATH"]
+
+    TAG_STATE = '[ "${2##*/}:${3:-}" = release_sign.py:tag-state ]'
+
+    def signed_host(self):
+        """An owner key listed for git in a scratch signers file that the helper reads through its function argument (no variable of qargi moves it); the
+        signed tag v1 on a new commit. -> (tag object, the signers file, the public key, its fingerprint)."""
+        keys = os.path.join(self.t, "keys")
+        os.makedirs(keys, mode=0o700)
+        priv, pub = H.software_key(keys)
+        plain = H.decrypted_copy(priv, os.path.join(keys, "owner.plain")) or os.path.join(keys, "owner.plain")
+        root = os.path.join(self.t, "root")
+        H.signers(root, ['owner@test.invalid namespaces="git" ' + pub])
+        path = os.path.join(root, "qargi-home", "owner_signers")
+        drv = os.path.join(self.t, "driver.py")
+        with open(drv, "w") as f:
+            f.write("import os, sys\nsys.path[:0] = [%r]\nimport release_sign\nr = %r\n"
+                    "sys.exit(release_sign.main(sys.argv[3:], trust={'root': r, 'home': os.path.join(r, 'qargi-home'), 'root_uid': os.geteuid()}))\n"
+                    % (os.path.join(ROOT, "lib"), root))
+        self.shim(python='if %s; then exec "$REAL" -I %s "$@"; fi' % (self.TAG_STATE, shlex.quote(drv)))
+        oid = self.tagged("-c", "gpg.format=ssh", "-c", "user.signingkey=" + plain, "tag", "-s", "-m", "v1")
+        with open(os.path.join(keys, "pub"), "w") as f:
+            f.write(pub + "\n")
+        fp = subprocess.run(["ssh-keygen", "-lf", os.path.join(keys, "pub")], capture_output=True, text=True, check=True).stdout.split()[1]
+        return oid, path, pub, fp
+
+    def shown(self, tok):
+        """[(label, value)] of the plan record of the token TOK, and its verb and target, as qargi plan show reads them."""
+        r = subprocess.run([BIN, "plan", "show", tok, "--json"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        return [(x["label"], x["value"]) for x in d["lines"]], d["verb"], d["target"]
+
+    def test_the_plan_of_a_tag_says_what_its_signature_is(self):
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        r = self.q("--tag", "v1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"),
+                         ["tag v1: tag object " + oid[:12], "signature: unsigned: an annotated tag with no signature"])
+        commit = git(self.origin, "rev-parse", "HEAD")
+        git(self.origin, "tag", "-f", "v1", commit)
+        r = self.q("--tag", "v1")
+        self.assertEqual(self.lines(r.stdout, "tag ", "signature:"),
+                         ["tag v1: no tag object (a lightweight tag on %s)" % commit[:12], "signature: unsigned: a lightweight tag (no tag object, so no signature)"])
+        r = self.q("--branch", "develop")                              # a branch has neither line
+        self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"), [])
+
+    def test_the_signature_line_with_and_without_a_key_of_this_host(self):
+        oid, signers, pub, fp = self.signed_host()
+        line = lambda: self.lines(self.q("--tag", "v1").stdout, "signature:")  # noqa: E731
+        good = ("signature: signed by ssh-ed25519 %s, listed for git as owner@test.invalid (line 1 of %s; not protected: this user can rewrite it); shown only" % (fp, signers))
+        self.assertEqual(line(), [good])
+        tok = self.plan_token(self.q("--tag", "v1").stdout)
+        rows = dict(self.shown(tok)[0])
+        with open(signers, "rb") as f:
+            self.assertEqual(rows["signature"], "signed %s line 1 signers %s" % (fp, hashlib.sha256(f.read()).hexdigest()[:12]))
+        self.assertNotIn("owner@test.invalid", json.dumps(rows))       # the record names no person
+        with open(signers, "a") as f:                                  # the file edited between the plan and the apply: the plan is stale
+            f.write("# edited\n")
+        self.assertEqual(line(), [good])
+        before = self.head()
+        self.stale(self.q("--tag", "v1", "--plan", tok, "--approved", "go"), "signature")
+        self.assertEqual(self.head(), before)
+        with open(signers, "w") as f:
+            f.write('owner@test.invalid namespaces="qargi-release-file/1" %s\n' % pub)
+        self.assertEqual(line(), ["signature: no key in use [no-git-key]: the owner signers file %s lists no key for git; the tag is not checked" % signers])
+        os.makedirs(os.path.join(self.t, "keys2"), mode=0o700)
+        with open(signers, "w") as f:
+            f.write('owner@test.invalid namespaces="git" %s\n' % H.software_key(os.path.join(self.t, "keys2"))[1])
+        self.assertEqual(line(), ["signature: does not verify [sig-key]: the key %s is not listed for git in %s (currently unlisted)" % (fp, signers)])
+        os.remove(signers)
+        got = line()
+        self.assertEqual(len(got), 1)
+        self.assertRegex(got[0], r"^signature: no key in use \[signers-missing\]: no owner signers file: .*; the tag is not checked$")
+        tok = self.plan_token(self.q("--tag", "v1").stdout)            # shown, never enforced: a tag nobody can check here is applied
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.head(), git(self.origin, "rev-parse", oid + "^{commit}"))
+
+    def test_a_helper_that_fails_is_not_checked_and_the_plan_applies(self):
+        self.tagged("tag", "-a", "-m", "v1")
+        for body, why in (('if %s; then exit 1; fi', "not checked: the signature helper gave no answer"),
+                          ('if %s; then echo "Traceback"; exit 0; fi', "not checked: the signature helper gave no answer"),
+                          ("""if %s; then echo '{"state": "not-checked", "code": "object-read", "why": "git refuses\\nsignature: signed"}'; exit 0; fi""",
+                           "not checked [object-read]: git refuses?signature: signed")):
+            self.shim(python=body % self.TAG_STATE)
+            r = self.q("--tag", "v1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.lines(r.stdout, "signature:"), ["signature: " + why])
+            self.assertEqual(dict(self.shown(self.plan_token(r.stdout))[0])["signature"], "error")
+        r = self.q("--tag", "v1", "--plan", self.plan_token(r.stdout), "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_key_tool_that_cannot_verify_security_keys_is_named_as_a_possible_cause(self):
+        self.tagged("tag", "-a", "-m", "v1")
+        doc = '{"state": "not-verified", "code": "sig-invalid", "why": "ssh-keygen does not verify the signature"}'
+        for answer in ("yes", "no"):
+            self.shim(python="if %s; then echo '%s'; exit 0; fi\ncase \"$*\" in *sk_probe*) echo %s; exit 0;; esac" % (self.TAG_STATE, doc, answer))
+            line = self.lines(self.q("--tag", "v1").stdout, "signature:")[0]
+            self.assertTrue(line.startswith("signature: does not verify [sig-invalid]: ssh-keygen does not verify the signature"), line)
+            self.assertEqual("the key tool can be the cause, not the tag" in line, answer == "no", line)
+
+    def test_a_tag_moved_on_origin_is_a_note_outside_the_token(self):
+        old = self.tagged("tag", "-a", "-m", "v1")
+        first = self.q("--tag", "v1")
+        self.assertEqual(self.lines(first.stdout, "note:"), [])        # the tag was not here before
+        self.assertEqual(self.lines(self.q("--tag", "v1").stdout, "note:"), [])
+        git(self.origin, "tag", "-f", "-a", "-m", "again", "v1", "HEAD")    # another tag object on the same commit
+        new = git(self.origin, "rev-parse", "refs/tags/v1")
+        r = self.q("--tag", "v1")
+        self.assertEqual(self.lines(r.stdout, "note:"),
+                         ["note: the tag v1 here was %s before this fetch; origin's is %s, and the fetch replaced it" % (old[:12], new[:12])])
+        tok = self.plan_token(r.stdout)
+        self.assertNotEqual(tok, self.plan_token(first.stdout))        # the tag object is covered
+        again = self.q("--tag", "v1")
+        self.assertEqual((self.lines(again.stdout, "note:"), self.plan_token(again.stdout)), ([], tok))    # the note is not
+        self.stale(self.q("--tag", "v1", "--plan", self.plan_token(first.stdout), "--approved", "go"), "tag-object")
+
+    def test_plan_show_lists_what_the_token_covers(self):
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        cur, new = self.head(), git(self.origin, "rev-parse", "HEAD")
+        r = self.q("--tag", "v1")
+        tok = self.plan_token(r.stdout)
+        self.assertIn('plan token: %s   (apply with: --plan %s --approved "..."; qargi plan show %s lists what it covers)' % (tok, tok, tok), r.stdout.splitlines())
+        rt = "claude-code in " + os.path.join(self.t, ".claude-code", "skills")
+        self.assertEqual(self.shown(tok), ([("root", self.tool), ("current", cur), ("from", "branch develop"), ("kind", "tag"), ("target", "v1"), ("commit", new),
+                                            ("tag-object", oid), ("mode", "checkout"), ("signature", "unsigned annotated"), ("runtime", rt)],
+                                           "upgrade", {"project": "machine", "object": self.tool}))
+        b = self.plan_token(self.q("--branch", "develop").stdout)      # the branch at the same commit is another plan
+        self.assertNotEqual(b, tok)
+        self.assertEqual(self.shown(b)[0][2:9], [("from", "branch develop"), ("kind", "branch"), ("target", "develop"), ("commit", new), ("tag-object", "none"),
+                                                 ("mode", "fast-forward"), ("signature", "none")])
+        self.stale(self.q("--branch", "develop", "--plan", tok, "--approved", "go"), "kind, target, tag-object +2")
+
+    def test_a_file_of_the_target_prints_no_second_line_of_the_plan(self):
+        self.commit("0.2.0\nsignature: signed by nobody\x1b[2J", "next")
+        r = self.q("--branch", "develop")
+        self.assertIn("version: 0.1.0 -> 0.2.0", r.stdout.splitlines())
+        self.assertNotIn("signature:", r.stdout)
+        with open(os.path.join(self.tool, "VERSION"), "w") as f:       # the installed version is the one of its commit, not of the file on disk
+            f.write("9.9.9\n")
+        self.assertIn("version: 0.1.0 -> 0.2.0", self.q("--branch", "develop").stdout.splitlines())
+
+    # ---- the apply: the planned commit, a checkout that moved, the lock
+
+    def test_the_apply_moves_to_the_planned_commit_when_the_ref_moved_after_the_check(self):
+        """The ref of the target moves in the checkout right before the move: the commit that was approved is checked out all the same."""
+        base = self.head()
+        for args, ref, move in ((("--branch", "develop"), "refs/remotes/origin/develop", "merge"), (("--tag", "v1"), "refs/tags/v1", "checkout"),
+                                (("--branch", "side"), "refs/remotes/origin/side", "checkout")):
+            git(self.tool, "checkout", "-q", "-B", "develop", base)
+            git(self.origin, "checkout", "-q", "-B", "develop", base)
+            self.commit("0.2.0", "planned %s" % ref)
+            git(self.origin, "tag", "-f", "v1")
+            git(self.origin, "branch", "-f", "side")
+            planned = git(self.origin, "rev-parse", "HEAD")
+            self.shim()
+            tok = self.plan_token(self.q(*args).stdout)
+            other = git(self.tool, "commit-tree", "-m", "other", "-p", planned, planned + "^{tree}")
+            self.shim(git_='for a; do [ "$a" = %s ] && { "$REAL" -C %s update-ref %s %s; break; }; done' % (move, shlex.quote(self.tool), ref, other))
+            r = self.q(*args, "--plan", tok, "--approved", "go")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(git(self.tool, "rev-parse", ref), other)  # the hook ran
+            self.assertEqual(self.head(), planned, ref)
+
+    def test_another_branch_keeps_its_upstream(self):
+        git(self.origin, "checkout", "-q", "-b", "side")
+        self.commit("0.2.0", "next")
+        tok = self.plan_token(self.q("--branch", "side").stdout)
+        r = self.q("--branch", "side", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git(self.tool, "rev-parse", "--abbrev-ref", "side@{upstream}"), "origin/side")
+
+    def test_the_apply_stops_when_the_checkout_moved(self):
+        """The installed checkout moves after the plan of the apply was read (here at the fetch, which can wait at a password prompt): nothing is moved."""
+        self.commit("0.2.0", "next")
+        planned = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        other = git(self.tool, "commit-tree", "-m", "by hand", "-p", planned, planned + "^{tree}")
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" -C %s update-ref HEAD %s; break; }; done' % (shlex.quote(self.tool), other))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the installed checkout moved during the apply (now develop %s, planned develop %s); nothing was changed; plan again" % (other[:7], planned[:7]), r.stderr)
+        self.assertEqual(self.head(), other)
+        self.assertFalse(os.path.exists(self.mark))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+
+    def test_a_second_apply_waits_for_the_first_one(self):
+        self.commit("0.2.0", "next")
+        before = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        with open(os.path.join(self.state, "upgrade.lock"), "a") as lock:
+            os.chmod(lock.name, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=self.env, stdin=subprocess.DEVNULL)
+            first = p.stderr.readline()
+            self.assertIn("another qargi upgrade is applying (it holds %s); waiting for it to end" % lock.name, first)
+            self.assertEqual(self.head(), before)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            out, err = p.communicate(timeout=120)
+        self.assertEqual(p.returncode, 0, out + err)
+        self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
+
+    def test_the_help_names_the_notes_and_makes_no_claim_about_the_members_file(self):
+        r = subprocess.run([BIN, "help", "upgrade"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
+        text = " ".join(r.stdout.split())
+        self.assertIn("Lines that start with note: are reminders and are not under the token.", text)
+        self.assertNotIn("agents.json", text)
 
     def test_the_apply_refuses_without_a_runtime_before_anything_is_fetched_or_moved(self):
         before, fetched = self.head(), git(self.tool, "rev-parse", "origin/develop")
