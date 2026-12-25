@@ -29,7 +29,6 @@ F="$DA feature"; REL="$DA release"; Q="$DA suite quiet"
 FREC=$T/s/releases/app-feature_f.json; DREC=$T/s/releases/app-develop.json; HF=$T/s/history/app.jsonl
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
-saw() { out | grep -qE -- "$1"; }
 # hcount: the entries of the whole-suite runs (of the verify verbs) in the history; a run by hand (qargi suite run) leaves a line of kind hand, which is none
 hcount() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 $F start f >/dev/null 2>&1
