@@ -25,7 +25,9 @@ ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
 # The proof of a path (is_top) asks what stands at that path, so nothing the caller's environment says about a repository goes into it: with GIT_DIR or
 # GIT_COMMON_DIR git answers for that repository wherever it is asked, and git itself exports GIT_DIR to an alias (!command) and a hook that run in a linked
 # work tree. The others of the list do not change the two answers today or only make git find no repository; none has a place in a question about a path.
-# The variables of git's configuration stay (safe.directory may come that way): git reads core.worktree and core.bare from the repository's own file only.
+# The variables of git's configuration stay (safe.directory may come that way): for the two questions of is_top git reads core.worktree and core.bare from the
+# repository's own file only. git worktree list runs in the caller's environment (ENV): with core.bare=true from there, asked from a linked work tree, it leaves
+# out the main one, and that one's older lines go unread.
 REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES")
 PATH_ENV = {k: v for k, v in ENV.items() if k not in REPO_ENV}
 
