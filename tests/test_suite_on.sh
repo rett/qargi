@@ -78,7 +78,7 @@ run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
 on() { run $F verify "${1:-names}" --on build-b "${@:2}"; }
 saw() { out | grep -qE -- "$1"; }
 rev() { git -C "$R" rev-parse -q --verify "$1" 2>/dev/null || echo none; }
-rec() { echo "$SA/releases/app-feature_${1:-names}.json"; }
+rec() { echo "$SA/releases/app-feature_names.json"; }
 count() { if [ -f "$CTL/$1" ]; then wc -l < "$CTL/$1"; else echo 0; fi; }
 sends() { cat "$CTL/ops" 2>/dev/null | grep -cx run; }   # how many runs were asked for
 set_in() { jq "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }   # FILE JQ
@@ -207,11 +207,11 @@ clean_a; clean_b; clean_ctl
 touch "$CTL/hold"; $F verify names --on build-b >"$T/o1" 2>&1 & bg1=$!
 wait_until '[ "$(count runs)" = 1 ]' 30; echo "none 4" > "$CTL/fail-ask"; wait_until 'grep -q "answers again" "$T/o1"' 30; rm -f "$CTL/hold"; wait "$bg1"; rc=$?
 { [ "$rc" = 0 ] && grep -q '^build-b did not answer (3 times)' "$T/o1" && grep -q "^build-b: running the whole suite on ${H:0:7} since" "$T/o1" && [ "$(sends)" = 1 ]; } && ok "a question that is not answered is asked again, and the result is taken" || no "poll rc=$rc: $(cat "$T/o1")"
-clean_a; clean_b; clean_ctl; echo "lost 1" > "$CTL/fail-run"; touch "$CTL/hold"; $F verify names --on build-b >"$T/o1" 2>&1 & bg1=$!
+clean_a; clean_b; clean_ctl; echo "lost 1" > "$CTL/fail-run"; touch "$CTL/hold"; : >"$T/o1"; $F verify names --on build-b >"$T/o1" 2>&1 & bg1=$!
 wait_until 'grep -q "running the whole suite" "$T/o1"' 30; rm -f "$CTL/hold"; wait "$bg1"; rc=$?
 { [ "$rc" = 0 ] && [ "$(sends)" = 1 ] && [ "$(count runs)" = 1 ]; } && ok "a start whose answer is lost is found by the next question" || no "lost rc=$rc: $(cat "$T/o1")"
 clean_a; clean_b; clean_ctl; echo "none 1" > "$CTL/fail-run"; on; { refused remote-verify-unreachable no-connection && saw 'is not known: the same command shows it' && [ ! -e "$(rec)" ] && tidy; } && ok "a start that never arrived is a refusal" || no "start rc=$rc: $(out)"
-clean_ctl; touch "$CTL/hold"
+clean_ctl; touch "$CTL/hold"; : >"$T/o1"
 # a job of this shell ignores SIGINT; the verb gets it as from a terminal, in a process group of its own
 python3 -I -c 'import os, signal, sys; os.setsid(); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' $F verify names --on build-b >"$T/o1" 2>&1 & bg1=$!
 wait_until 'grep -q "running the whole suite" "$T/o1"' 30; kill -INT -- "-$bg1"; wait "$bg1"; rc=$?
@@ -225,6 +225,7 @@ two() {
   clean_a; clean_b; clean_ctl
   if [ -n "${FAR:-}" ]; then echo 3 > "$CTL/rc"; run $F verify names; sed -i "s/\"ended\":\"[^\"]*\"/\"ended\":\"$(date -u -d '+1 hour' +%FT%TZ)\"/" "$SA/history/app.jsonl"; clean_ctl; fi
   touch "$CTL/hold"; [ -z "${2:-}" ] || echo "$2" > "$CTL/rc"
+  : >"$T/starter"; : >"$T/joined"
   own starter; s=$!; wait_until 'grep -q "running the whole suite" "$T/starter"' 30
   own joined; j=$!; wait_until 'grep -q "running the whole suite" "$T/joined"' 30
   if [ "$1" = starter ]; then a=$s b=$j; else a=$j b=$s; fi

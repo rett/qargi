@@ -129,7 +129,7 @@ full | par | 640 | 191 | bash tests/test_join.sh | lib/feature.sh lib/gitflow.sh
 fast | par | 300 | 2 | bash tests/test_changelog_section.sh | CHANGELOG.md lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 # lib/release_notes.py, the notes of a release fitted to the 125000 characters of a release page: measured 6s alone.
 fast | par | 300 | 7 | python3 tests/test_release_notes.py | lib/release_notes.py lib/changelog_section.sh
-fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
+fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/feature.sh lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 fast | par | 300 | 4 | bash tests/test_verify_env.sh
 full | par | 700 | 105 | bash tests/test_release_preflight.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 44 | bash tests/test_release_publish.sh | lib/release*.sh lib/release*.py lib/owner_sig.py tests/owner_sig_harness.py
@@ -354,7 +354,7 @@ fast | par | 300 | 1 | bash tests/test_skill_budget.sh | skills/* packs/skills/*
 fast | par | 300 | 1 | bash tests/test_prompts.sh | contract/* roles/*/ROLE.md agents/member.body.md packs/skills/* lib/providers/claude-code* skills/qargi-flow/SKILL.md skills/qargi-flow/checkpoint.md skills/qargi-verify/SKILL.md CONTRIBUTING.md
 fast | serial | 300 | 2 | bash tests/test_tool_copy.sh | install.sh tests/hermetic.sh tests/hermetic.py
 fast | par | 300 | 37 | bash tests/test_hermetic.sh | tests/hermetic.sh tests/hermetic.py tests/hermetic_lint.py CONTRIBUTING.md
-fast | par | 300 | 26 | bash tests/test_gitflow_detached.sh
+fast | par | 300 | 26 | bash tests/test_gitflow_detached.sh | lib/feature.sh lib/release.sh lib/gitflow.sh
 fast | par | 300 | 26 | bash tests/test_local_report.sh | lib/local.sh lib/commands.py lib/review.sh lib/review_check.py lib/history.py lib/history_write.py
 fast | par | 300 | 35 | bash tests/test_runner.sh | tests/run.sh tests/suite.txt
 fast | par | 300 | 10 | bash tests/test_runner_skips.sh | tests/run.sh tests/hermetic.sh tests/hermetic.py tests/test_help.py
