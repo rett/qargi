@@ -977,7 +977,12 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
   echo "qargi: warning: $detail; $live is dropped on purpose" >&2
 }
 
-remove_tree() { rm -rf --one-file-system -- "$1"; }
+# gone PATH...: 0 when no name of PATH is there any more. A removal is recorded, or the directory around it removed, on this answer and not on the status of rm
+# alone: another rm on PATH may answer 0 for what it left, and bash takes 0 for a child whose end it could not read.
+gone() { local p; for p; do [ ! -e "$p" ] && [ ! -L "$p" ] || return 1; done; }
+remove_tree() { rm -rf --one-file-system -- "$1" && gone "$1"; }
+# guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
+guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
 legacy_remove_work() {
   if [ -n "${2:-}" ]; then remove_tree "$2" || return 1; fi
@@ -1039,7 +1044,7 @@ apply_tmp_rm() {
   [ -d "$d" ] && [ ! -L "$d" ] || return 1
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   if [ -f "$rp/.git" ]; then gc=$(git -C "$rp" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || gc=''; fi
-  guard_removal '' remove_tree "$rp" || return 1
+  guard_gone '' remove_tree "$rp" || return 1
   if [ -n "$gc" ]; then git --git-dir="$gc" worktree prune >/dev/null 2>&1 || true; fi
   return 0
 }
@@ -1060,7 +1065,7 @@ apply_state_drop() {
   apply_checkout_guard "$1"
   rm -f -- "$DA_STATE/apply/$id.json" "$DA_STATE/apply/$id.json.lock"
   d=$DA_STATE/apply/$id.json.run   # the pid lock of an apply (a directory with the pid in it)
-  if [ -e "$d" ] || [ -L "$d" ]; then guard_removal '' remove_tree "$d" || return 1; fi
+  if [ -e "$d" ] || [ -L "$d" ]; then guard_gone '' remove_tree "$d" || return 1; fi
   for d in "$DA_STATE"/apply-in."$id".*; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     apply_tmp_rm "$d" || echo "qargi: warning: could not remove $d, a temporary directory of a killed review apply of $id" >&2
@@ -1215,7 +1220,7 @@ saved_stray_rm() {
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(runs_root) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   ! tree_has_mount "$rp" || return 1
   find -P "$rp" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
-  rm -rf --one-file-system -- "$rp"
+  remove_tree "$rp"
 }
 # pub_orphan_scan DAYS: the files a publication of file_rewrite (lib.sh) left in a saved copy of the state's runs/ when its verb was killed between its copy and its
 # rename: runs/RUN-ID/.NAME.pub.XXXXXXXXXX, NAME a record that review apply or local verify publishes there from the lead's state (refs.before, applied, verified).
@@ -1252,7 +1257,7 @@ pub_stray_rm() {
   case ${d##*/} in qargi.??????) ;; *) return 1;; esac
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(runs_root) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   [ "$(stat -c %Y -- "$rp/${f##*/}" 2>/dev/null)" = "$2" ] || return 2
-  rm -f -- "$rp/${f##*/}"
+  rm -f -- "$rp/${f##*/}" && gone "$rp/${f##*/}"
 }
 # gone_runs SCR -> the runs of the registry (reg_load first) directly under SCR (a real path; every run of the registry when empty) whose directory is
 # gone and that clean did not remove: a reboot emptied a tmpfs, or the directory was removed by hand
@@ -2689,7 +2694,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         rp=$(realpath -- "$e" 2>/dev/null) || rp=''
         named=''; for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do reg_val t "$d" tmpdir; if [ -n "$t" ] && [ "$(readlink -m -- "$t")" = "$e" ]; then named=$d; fi; done
         if [ -L "$e" ] || [ "$rp" != "$e" ] || [ "$(dirname -- "$rp")" != "$oroot" ] || [ -n "$named" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
-        if guard_removal '' remove_tree "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+        if guard_gone '' remove_tree "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${aorph[@]+"${aorph[@]}"}; do
         e=${ent% *}; reg_load
@@ -2706,7 +2711,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ] || [ "$(stat -c %Y -- "$e" 2>/dev/null)" != "${ent##* }" ]; then
           echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue
         fi
-        if guard_removal '' saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+        if guard_gone '' saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${porph[@]+"${porph[@]}"}; do
         e=${ent% *}; reg_load
@@ -2975,7 +2980,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         clean_lc clean-work "$RUN" >/dev/null || exit $?
       else
         # the saved copy keeps the modes of OUT (a read-only directory or file): made writable first, and a copy not all removed stops the clean before its record goes
-        [ -z "$sv" ] || guard_removal "$RUN" saved_stray_rm "$sv" || fail "could not remove the saved copy $sv of $RUN completely; its record is kept: fix the mount or permission and rerun clean"
+        [ -z "$sv" ] || guard_gone "$RUN" saved_stray_rm "$sv" || fail "could not remove the saved copy $sv of $RUN completely; its record is kept: fix the mount or permission and rerun clean"
       fi
       tm_lap removal
       scrub_ok_drop "$RUN"
@@ -3065,13 +3070,13 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     if [ "$LC_SCHEMA" = true ]; then clean_lc clean-work "$RUN" >/dev/null || exit $?
     else
       rt=$(legacy_run_tmp "$RUN") || fail "could not tell the temporary directory of $RUN: nothing was removed"
-      guard_removal "$RUN" legacy_remove_work "$RUN" ${rt:+"$rt"} || die "could not remove $RUN or its temporary directory completely; not recorded as cleaned: inspect the registry, mount and permissions before retrying"
+      guard_gone "$RUN" legacy_remove_work "$RUN" ${rt:+"$rt"} || die "could not remove $RUN or its temporary directory completely; not recorded as cleaned: inspect the registry, mount and permissions before retrying"
     fi
     tm_lap removal
     [ -z "$res" ] || echo "qargi: note: removed with the run what its run home held: $(paste -sd ';' - <<<"$res" | LC_ALL=C tr -d '\000-\037\177')" >&2
     if [ "$LC_SCHEMA" != true ]; then
       sv=$(saved_of "$RUN")
-      [ -z "$sv" ] || guard_removal "$RUN" saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"
+      [ -z "$sv" ] || guard_gone "$RUN" saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"
     fi
     scrub_ok_drop "$RUN"   # the record of a passed scrub that review check kept for a run never applied
     if [ "$LC_SCHEMA" != true ]; then apply_state_drop "$RUN"; fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/run.sh and tests/suite.txt: the manifest and its inventory check, --only, --tier, --shard, --changed-files/--changed-from, --plan, --shuffle, --repeat, -j (the
-# same verdict at -j 1 and -j 4), the timeout, a process left running, the budget warning and --enforce-budgets, the usage
+# same verdict at -j 1 and -j 4), the three phases (the stop after a failed phase, --keep-going, the ref phase 2 compares with, the same steps as the plan), the timeout, a process left running, the budget warning and --enforce-budgets, the usage
 # errors. The runner is run on a scratch copy with small steps of its own, and once on the real manifest to prove its inventory.
 # Run: tests/test_runner.sh
 set -u
@@ -39,7 +39,7 @@ base | sed 's/^serial | serial/full | serial/' > "$S/tests/suite.txt"
 R() { (cd "$S" && bash tests/run.sh "$@" 2>&1); }
 steps() { grep -E '^== ' <<<"$1" | grep -v '^== summary' | sed 's/^== //'; }
 
-out=$(R -j 1); rc=$?
+out=$(R -j 1 --keep-going); rc=$?
 [ "$rc" = 1 ] && grep -q '^FAILED: sh tests/test_bad.sh$' <<<"$out" && grep -q '^total: [0-9]*s (FAILED)$' <<<"$out" && ok "a failing step: FAILED line, total line FAILED, exit 1" || no "failing: rc=$rc $out"
 grep -q '^kept on stderr$' <<<"$out" && grep -q '^exit status 1, [1-9][0-9]* bytes of output$' <<<"$out" && ok "a failing step's block carries what it wrote to standard error, and its exit status" || no "stderr: $out"
 grep -q '^FAIL boom$' <<<"$out" && grep -q '^   ([0-9]*s)$' <<<"$out" && ok "its FAIL line and its seconds are in its block" || no "block: $out"
@@ -48,10 +48,10 @@ grep -q '^FAIL boom$' <<<"$out" && grep -q '^   ([0-9]*s)$' <<<"$out" && ok "its
 grep -qE '^== summary: 7 of 7 steps; -j 1 \(nproc [0-9?]+, load .*\), tier all, only none, shard none, shuffle seed none, repeat 1$' <<<"$out" && ok "the summary records the mode, the load and nproc" || no "summary: $out"
 grep -q '^slowest:$' <<<"$out" && grep -q '^failed steps (1):$' <<<"$out" && ok "the summary lists the failed steps and the slowest" || no "summary lists: $out"
 
-j1=$(steps "$(R -j 1)" | sort | tr '\n' ' '); fl1=$(R -j 1 | grep '^FAILED' | sort | tr '\n' ' ')
-j4=$(steps "$(R -j 4)" | sort | tr '\n' ' '); fl4=$(R -j 4 | grep '^FAILED' | sort | tr '\n' ' ')
+j1=$(steps "$(R -j 1 --keep-going)" | sort | tr '\n' ' '); fl1=$(R -j 1 --keep-going | grep '^FAILED' | sort | tr '\n' ' ')
+j4=$(steps "$(R -j 4 --keep-going)" | sort | tr '\n' ' '); fl4=$(R -j 4 --keep-going | grep '^FAILED' | sort | tr '\n' ' ')
 [ "$j1" = "$j4" ] && [ "$fl1" = "$fl4" ] && ok "-j 4 runs the same steps and fails the same ones as -j 1" || no "j1/j4: $j1 // $j4 // $fl1 // $fl4"
-o4=$(R -j 4); [ "$(steps "$o4" | tail -1)" = "sh tests/test_a6.sh" ] && ok "the serial step runs after the pool" || no "serial last: $(steps "$o4")"
+o4=$(R -j 4 --keep-going); [ "$(steps "$o4" | tail -1)" = "sh tests/test_a6.sh" ] && ok "the serial step runs after the pool" || no "serial last: $(steps "$o4")"
 
 out=$(R -j 2 --tier fast)
 [ "$(steps "$out" | sort | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a4.sh sh tests/test_bad.sh " ] && grep -q 'of 7 steps' <<<"$out" && ok "--tier fast runs the fast steps only" || no "tier: $(steps "$out")"
@@ -69,7 +69,7 @@ out=$(R -j 1 --only 'test_a1\.sh'); rc=$?
 [ "$rc" = 0 ] && ! grep -q 'no step selected' <<<"$out" && ok "a selection of one step passes" || no "one step: rc=$rc $out"
 
 # shards: together the selection, apart from each other, balanced by the budgets
-s1=$(steps "$(R -j 1 --shard 1/2)" | sort); s2=$(steps "$(R -j 1 --shard 2/2)" | sort); all=$(steps "$(R -j 1)" | sort)
+s1=$(steps "$(R -j 1 --keep-going --shard 1/2)" | sort); s2=$(steps "$(R -j 1 --keep-going --shard 2/2)" | sort); all=$(steps "$(R -j 1 --keep-going)" | sort)
 [ "$(printf '%s\n%s\n' "$s1" "$s2" | sort)" = "$all" ] && [ -z "$(comm -12 <(echo "$s1") <(echo "$s2"))" ] && ok "--shard 1/2 and 2/2 together run every step, none twice" || no "shards: [$s1] [$s2] [$all]"
 out=$(R -j 1 --shard 1/2)
 grep -q '^shard plan (planned seconds): 1/2=[0-9]*s([0-9]* steps) 2/2=[0-9]*s([0-9]* steps)$' <<<"$out" && ok "the plan of every shard is printed" || no "plan: $out"
@@ -77,7 +77,7 @@ p=$(sed -n 's/^shard plan.* 1\/2=\([0-9]*\)s.* 2\/2=\([0-9]*\)s.*/\1 \2/p' <<<"$
 d=$(( $1 > $2 ? $1 - $2 : $2 - $1 )); [ "$d" -le 9 ] && ok "and the two parts are balanced (planned $1 s and $2 s)" || no "balance: $p"
 printf '4 sh tests/test_a2.sh\n1 sh tests/test_a1.sh\n' > "$T/durs"
 out=$(R -j 1 --shard 1/2 --durations "$T/durs"); grep -q ' 1/2=[0-9]*s' <<<"$out" && ok "--durations is read (a step with no duration counts as its budget)" || no "durations: $out"
-out=$(R -j 1 --save-durations "$T/saved" >/dev/null; cat "$T/saved"); [ "$(wc -l <<<"$out")" = 7 ] && grep -q '^[0-9]* sh tests/test_a1.sh$' <<<"$out" && ok "--save-durations writes seconds and command" || no "save: $out"
+out=$(R -j 1 --keep-going --save-durations "$T/saved" >/dev/null; cat "$T/saved"); [ "$(wc -l <<<"$out")" = 7 ] && grep -q '^[0-9]* sh tests/test_a1.sh$' <<<"$out" && ok "--save-durations writes seconds and command" || no "save: $out"
 
 # --changed-files / --changed-from: the fast tier plus the steps whose covers globs match a changed file (or whose command names it);
 # a step with no covers is not added by its globs; --plan prints the selection and runs nothing
@@ -117,8 +117,74 @@ out=$(cd "$G" && bash tests/run.sh --tier fast --changed-from main --plan 2>&1);
 git -C "$G" checkout -q main
 out=$(R -j 1 --shard 1/2 --only 'test_a[12]\.sh'); grep -qE '^shard 1/2: planned [0-9]+s, the steps took [0-9]+s together$' <<<"$out" && ok "a shard's summary says what was planned and what the steps took" || no "shard line: $out"
 
+# the phases: 1 the parallel steps budgeted at 30 s or less, 2 the other parallel steps that cover the change, 3 the rest, the serial ones last.
+# A failed phase stops the run at its end; --keep-going runs on. PH: a1 and bad in phase 1, a2 covers lib/b.sh, a3 covers nothing, a6 is serial.
+# Two scratch copies, so that the inventory of each is whole: PS has the failing step, PG does not.
+PS=$T/ps; PG=$T/pg; mkdir -p "$PS/tests" "$PG/tests"; cp tests/run.sh "$PS/tests/"; cp tests/run.sh "$PG/tests/"
+cp "$S"/tests/test_a[1236].sh "$S/tests/test_bad.sh" "$PS/tests/"; cp "$S"/tests/test_a[1236].sh "$PG/tests/"
+PH=$T/ph.txt; GR=$T/green.txt; BADP2=$T/badp2.txt
+RS() { (cd "$PS" && bash tests/run.sh "$@" 2>&1); }
+RG() { (cd "$PG" && bash tests/run.sh "$@" 2>&1); }
+cat > "$PH" <<'XEOF'
+full | serial | 60 | 2 | sh tests/test_a6.sh
+full | par | 60 | 40 | sh tests/test_a3.sh
+full | par | 60 | 40 | sh tests/test_a2.sh | lib/b.sh
+fast | par | 60 | 5 | sh tests/test_bad.sh
+fast | par | 60 | 30 | sh tests/test_a1.sh
+XEOF
+grep -v test_bad "$PH" > "$GR"; sed 's/| 5 | sh tests\/test_bad.sh/| 40 | sh tests\/test_bad.sh | lib\/b.sh/' "$PH" > "$BADP2"
+printf 'lib/b.sh\n' > "$T/bchanged"
+out=$(RS -j 2 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
+[ "$rc" = 1 ] && [ "$(steps "$out" | sort | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_bad.sh " ] && grep -q '^FAILED: sh tests/test_bad.sh$' <<<"$out" && grep -q '^total: [0-9]*s (FAILED)$' <<<"$out" \
+  && ok "a failed step of phase 1 ends the run after phase 1 with exit 1: no step of a later phase starts" || no "phase 1 stop rc=$rc: $out"
+grep -qx -- '-- phase 1 failed, so the run stops: not run phase 2 (1 step), phase 3 (2 steps); --keep-going runs every phase' <<<"$out" && grep -qx 'not run, after phase 1 failed: phase 2 (1 step), phase 3 (2 steps)' <<<"$out" \
+  && ok "it names the phases it did not start and their steps, at the stop and in the summary" || no "phase 1 stop lines: $out"
+grep -qx 'phases: 1 2 parallel steps budgeted at 30 s or less; 2 1 other step that covers the 1 file of --changed-files; 3 2 other steps, the serial ones last' <<<"$out" && grep -qx -- '-- phase 1 of 3: 2 parallel steps budgeted at 30 s or less' <<<"$out" \
+  && ok "the run says what each phase holds (a budget of 30 s is phase 1), and when a phase starts" || no "phases line: $out"
+out=$(SUITE_SKIPS=$T/ph.skips RS -j 2 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$T/ph.skips")" = "$(printf 'sh tests/test_a2.sh\tnot run: phase 2 was not started (phase 1 failed)\nsh tests/test_a3.sh\tnot run: phase 3 was not started (phase 1 failed)\nsh tests/test_a6.sh\tnot run: phase 3 was not started (phase 1 failed)\nend')" ] \
+  && ok "the skip report has a line for each step of a phase not started, then end" || no "phase skips rc=$rc: $(cat "$T/ph.skips") // $out"
+cp "$T/ph.skips" "$T/ph1.skips"; rm -f "$T/ph.skips"
+out=$(SUITE_SKIPS=$T/ph.skips RS -j 2 --manifest "$PH" --changed-files "$T/bchanged" --repeat 2); rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c '^== sh tests/test_bad.sh' <<<"$out")" = 2 ] && cmp -s "$T/ph.skips" "$T/ph1.skips" \
+  && ok "with --repeat 2 the skip report of a stopped run has one line for each step not started, as without it" || no "repeat skips rc=$rc: $(cat "$T/ph.skips") // $out"
+out=$(RS -j 1 --manifest "$PH" --changed-files "$T/bchanged" --keep-going); rc=$?
+[ "$rc" = 1 ] && [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_bad.sh sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a3.sh sh tests/test_a6.sh " ] && ! grep -q 'not run' <<<"$out" \
+  && ok "--keep-going runs every phase after the failed one, in phase order (-j 1: the manifest's order within a phase), and exits 1" || no "keep going rc=$rc: $(steps "$out" | tr '\n' ' ') $out"
+out=$(RS -j 2 --manifest "$BADP2" --changed-files "$T/bchanged"); rc=$?
+[ "$rc" = 1 ] && [ "$(steps "$out" | head -1)" = "sh tests/test_a1.sh" ] && [ "$(steps "$out" | sort | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_bad.sh " ] && grep -qx -- '-- phase 2 failed, so the run stops: not run phase 3 (2 steps); --keep-going runs every phase' <<<"$out" \
+  && ok "a failed step of phase 2 ends the run when phase 2 has ended (its other steps run): phase 3 does not start" || no "phase 2 stop rc=$rc: $out"
+out=$(RG -j 1 --manifest "$GR"); rc=$?
+[ "$rc" = 0 ] && [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a3.sh sh tests/test_a2.sh sh tests/test_a6.sh " ] && grep -q '; 2 none: no develop or origin/develop to compare the tree with, so the steps that cover the change run in phase 3; 3 3 other steps, the serial ones last$' <<<"$out" \
+  && ! grep -q '^-- phase 2' <<<"$out" && ok "with no develop to compare with (no git repository) phase 2 is empty, says so, and its steps run in phase 3" || no "no ref rc=$rc: $out"
+grep -v test_a6 "$GR" > "$T/inv.txt"; out=$(RG -j 1 --manifest "$T/inv.txt"); rc=$?
+[ "$rc" = 1 ] && grep -q '^FAILED: inventory$' <<<"$out" && [ "$(steps "$out" | grep -v '^inventory' | tr '\n' ' ')" = "sh tests/test_a1.sh " ] && grep -qx -- '-- phase 1 failed (the failed inventory counts in it, the first phase that has steps), so the run stops: not run phase 3 (2 steps); --keep-going runs every phase' <<<"$out" \
+  && ok "a failed inventory counts as a failure of phase 1: phase 1 runs, the run stops after it" || no "inventory stop rc=$rc: $out"
+# phase 1 empty: the failed inventory counts in phase 2, the first phase that has steps; phase 2 runs every step, and phase 3 does not start
+grep -v 'test_a[16]' "$GR" > "$T/inv2.txt"; out=$(RG -j 1 --manifest "$T/inv2.txt" --changed-files "$T/bchanged"); rc=$?
+[ "$rc" = 1 ] && grep -q '^FAILED: inventory$' <<<"$out" && [ "$(steps "$out" | grep -v '^inventory' | tr '\n' ' ')" = "sh tests/test_a2.sh " ] && ! grep -q '^-- phase 1' <<<"$out" \
+  && grep -qx -- '-- phase 2 failed (the failed inventory counts in it, the first phase that has steps), so the run stops: not run phase 3 (1 step); --keep-going runs every phase' <<<"$out" \
+  && ok "with phase 1 empty a failed inventory counts in phase 2: phase 2 runs, the stop line says why, phase 3 does not start" || no "inventory stop, phase 1 empty rc=$rc: $out"
+# a green run runs exactly the steps of its plan, in every selection: the whole run, the fast tier, each shard, with the stop on
+for sel in "" "--tier fast" "--shard 1/3" "--shard 2/3" "--shard 3/3" "--tier fast --changed-files $T/bchanged"; do
+  # shellcheck disable=SC2086
+  want=$(RG --manifest "$GR" --plan $sel | grep -v '^shard plan' | sed 's/^[0-9]* //' | sort); got=$(steps "$(RG -j 2 --manifest "$GR" $sel)" | sort)
+  [ -n "$want" ] && [ "$want" = "$got" ] && ok "a green run (${sel:-the whole run}) runs exactly the steps --plan selects" || no "green set ${sel:-all}: [$want] [$got]"
+done
+# phase 2 in a repository: the files of the tree that differ from its merge base with develop (else origin/develop), untracked ones too
+G2=$T/g2; mkdir -p "$G2/tests" "$G2/lib"; cp tests/run.sh "$G2/tests/"; cp "$PG"/tests/test_a*.sh "$G2/tests/"; cp "$GR" "$G2/tests/suite.txt"
+git -C "$G2" init -q -b main && git -C "$G2" add -A && git -C "$G2" -c user.name=t -c user.email=t@example.invalid commit -q -m base && git -C "$G2" branch develop
+echo x > "$G2/lib/b.sh"
+g2() { (cd "$G2" && bash tests/run.sh -j 1 2>&1); }
+out=$(g2); [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a3.sh sh tests/test_a6.sh " ] && grep -q '; 2 1 other step that covers the 1 file changed since develop (merge base [0-9a-f]\{12\}); ' <<<"$out" \
+  && ok "phase 2 runs a step that covers a file new since develop, before phase 3" || no "g2 develop: $out"
+git -C "$G2" add -A && git -C "$G2" -c user.name=t -c user.email=t@example.invalid commit -q -m b && git -C "$G2" update-ref refs/remotes/origin/develop develop && git -C "$G2" branch -D -q develop
+out=$(g2); [ "$(steps "$out" | sed -n 2p)" = "sh tests/test_a2.sh" ] && grep -q '1 other step that covers the 1 file changed since origin/develop (merge base' <<<"$out" && ok "without develop it compares with origin/develop, a committed change too" || no "g2 origin: $out"
+git -C "$G2" update-ref refs/remotes/origin/develop HEAD
+out=$(g2); [ "$(steps "$out" | sed -n 2p)" = "sh tests/test_a3.sh" ] && grep -q '; 2 0 other steps that cover the 0 files changed since origin/develop' <<<"$out" && ok "a tree equal to develop has an empty phase 2" || no "g2 none: $out"
+
 # shuffle and repeat
-a=$(steps "$(R -j 1 --shuffle 5)" | tr '\n' ' '); b=$(steps "$(R -j 1 --shuffle 5)" | tr '\n' ' '); c=$(steps "$(R -j 1 --shuffle 6)" | tr '\n' ' ')
+a=$(steps "$(R -j 1 --keep-going --shuffle 5)" | tr '\n' ' '); b=$(steps "$(R -j 1 --keep-going --shuffle 5)" | tr '\n' ' '); c=$(steps "$(R -j 1 --keep-going --shuffle 6)" | tr '\n' ' ')
 [ "$a" = "$b" ] && [ "$a" != "$c" ] && ok "--shuffle SEED: the same seed, the same order; another seed, another" || no "shuffle: $a // $b // $c"
 [ "$(awk '{print $NF}' <<<"$a")" = "tests/test_a6.sh" ] && ok "the serial step is still last when shuffled" || no "shuffle serial: $a"
 grep -q 'shuffle seed 5,' <<<"$(R -j 1 --shuffle 5)" && ok "the seed is in the summary" || no "seed in summary"

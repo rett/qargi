@@ -62,7 +62,7 @@
 #                                         know is a warning (exit 0). project validate prints the header finding as a WARN line
 #   project.sh remove NAME [--plan T --approved W]
 #                                         retire a project: remove its stored answers and its members (what `agent remove` takes away for each) and forget its
-#                                         approved verify.environment declaration, behind a plan and a token; never a git operation that changes anything,
+#                                         approved verify.environment declaration and the signers accepted for its whole-suite runs, behind a plan and a token; never a git operation that changes anything,
 #                                         never a branch or the history, and the checkout only through the member files the plan lists (a runtime that keeps
 #                                         them in it: link none); the lines of .git/info/exclude stay. Refused (exit 2, nothing changed) for an unknown project, in a member
 #                                         run, and while the project has an open feature, an open run, a live marshal lease, an open release cut, a linked work
@@ -1661,11 +1661,12 @@ PY
       done <<<"$files"
     }
     remove_refuse_tracked "$scan"
-    # the token covers the answers (their hash), the approved declaration, the raw records of the members (their hash) and each member as the plan shows it: it does not depend on what could hold the removal, so a token stays good after a refusal
+    # the token covers the answers (their hash), the approved declaration, the raw records of the members (their hash), the suite signers (the hash of the file) and each member as the plan shows it: it does not depend on what could hold the removal, so a token stays good after a refusal
     remove_token() { # SCAN: the token of the plan the scan describes
       { printf '%s\n%s\n%s\n%s\n' "$n" "$(jq -r .answers_sha <<<"$1")" "$(jq -r 'if .approved == null then "none" elif .approved == "" then "off" else .approved end' <<<"$1")" "$(jq -r '.members_sha | if . == "" then "none" else . end' <<<"$1")"
+        jq -r '.suite_signers | if . == null then "none" else .sha end' <<<"$1"
         jq -r '.members[] | [.name, (.roles | join(",")), .file, .copy] | join("|")' <<<"$1"; } \
-        | plan_token --basis "project answers approved records member" --verb "project remove" --target "$n:answers"
+        | plan_token --basis "project answers approved records suite-signers member" --verb "project remove" --target "$n:answers"
     }
     tok=$(remove_token "$scan")
     echo "remove project $n"
@@ -1675,6 +1676,7 @@ PY
       jq -r '.members[] | "    \(.name) (\(.roles | join(","))): \(if .file == "" then "no file recorded" else .file + (if .file_exists then "" else " (not there)" end) end); copy \(if .copy == "" then "none" else .copy + (if .copy_exists then "" else " (not there)" end) end)"' <<<"$scan"
     fi
     jq -r 'if .approved == null then empty else "  the approved verify.environment declaration of the project" + (if .approved == "" then " (it declares none)" else " (id " + .approved + ")" end) + " is forgotten with it (verify-env.json)" end' <<<"$scan"
+    jq -r '.suite_signers | if . == null then empty else "  the signers accepted for whole-suite runs on another host, removed: \(.path)" end' <<<"$scan"
     jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository'"'"'s exclude file (a runtime that keeps its member files there)" end' <<<"$scan"
     echo "  not touched: the repository's branches, history and files except the member files above (no git operation changes anything); the marshal records, the audit log, the project's memory, the rendered packs and member render, the stored plans"
     jq -r '.stays[] | "  stays: \(.) (a file of the marshal of \($n); the removal leaves it)"' --arg n "$n" <<<"$scan"
@@ -1710,7 +1712,7 @@ PY
     has_members=$(jq -r --arg p "$n" '.projects | has($p)' "$MEMBERS_FILE") && { [ "$has_members" = true ] || [ "$has_members" = false ]; } \
       || fail "$MEMBERS_FILE could not be read; nothing of $n was removed"
     # the audit line is written before the first removal, so a removal that stops part way is in the log; the steps below stop with a second line that says where
-    audit_log "project:remove" "$n ($nmt member(s)) begun: the members are removed one by one, then the approved declaration, then the stored answers"
+    audit_log "project:remove" "$n ($nmt member(s)) begun: the members are removed one by one, then the approved declaration, then the suite signers, then the stored answers"
     members_without() { # FILE PROJECT (a file_rewrite FN): the lines of agents.json without the members of PROJECT; a jq that fails, or a write, fails it
       # jq's output is taken whole, its status checked, before the first line is written: no reader is left to wait for (bash can lose the status of a
       # process substitution that ends early, and its wait then fails with "not a child of this shell"), and a read in part is never written back
@@ -1745,6 +1747,7 @@ PY
     # exit 1 is "there was no entry", but a failed write (a traceback) exits 1 as well: when the scan found an entry (.approved is not null) only 0 is a removed one
     if [ "$(jq -r '.approved == null' <<<"$scan")" = true ]; then ok_rc="0 1"; else ok_rc=0; fi
     case " $ok_rc " in *" $frc "*) ;; *) remove_stopped "the approved declaration could not be forgotten (verify-env.json: the write failed or the entry was not there), so it was not";; esac
+    rm -f "$DA_STATE/marshal/$n.suite-signers" || remove_stopped "the suite signers $DA_STATE/marshal/$n.suite-signers could not be removed"
     rm -f "$PROJ_DIR/$n.json" || remove_stopped "the stored answers $PROJ_DIR/$n.json could not be removed"
     audit_log "project:remove" "$n ($nm member(s)) removed"
     echo "removed project $n: its stored answers and $nm member(s)"

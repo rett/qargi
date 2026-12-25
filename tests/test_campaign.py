@@ -4,7 +4,7 @@
 The store suite owns deep transaction fault injection. Here representative real
 faults verify native report transport and one-call CLI delegation.
 """
-import hermetic  # noqa: F401
+import hermetic
 import contextlib
 import copy
 import errno
@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,10 +51,23 @@ class Campaign(unittest.TestCase):
                         QARGI_STATE=str(self.state), PATH=str(runtime) + os.pathsep + os.environ["PATH"],
                         QARGI_PROJECT="unregistered", ANTHROPIC_PROFILE="unavailable")
         self.env.pop("QARGI_MEMBER_RUN", None)
-        self.prefix = [str(ROOT / "bin" / "qargi"), "campaign"]
 
-    def run_cli(self, *args, code=0, direct=False, cwd=None, env=None, native=True):
-        prefix = [sys.executable, "-I", str(ROOT / "lib" / "campaign.py")] if direct else self.prefix
+    def private_tool(self):
+        """A copy of the tool without bytecode: other test steps write the checkout's own while this one runs."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        tool = Path(temp.name) / "tool"
+        for name in hermetic.TOOL_DIRS:
+            source = ROOT / name
+            if source.is_dir():
+                shutil.copytree(source, tool / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                shutil.copy2(source, tool / name)
+        return tool
+
+    def run_cli(self, *args, code=0, direct=False, cwd=None, env=None, native=True, tool=ROOT):
+        prefix = ([sys.executable, "-I", str(tool / "lib" / "campaign.py")] if direct
+                  else [str(tool / "bin" / "qargi"), "campaign"])
         result = subprocess.run(prefix + list(args), cwd=cwd or self.root, env=env or self.env,
                                 capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
@@ -145,19 +159,19 @@ class Campaign(unittest.TestCase):
 
     def test_current_reads_are_immutable_and_native(self):
         created = self.create()
-        before = snapshot(self.root)
-        caches = snapshot(ROOT / "lib" / "__pycache__")
+        tool = self.private_tool()
+        before, copied = snapshot(self.root), snapshot(tool)
         for direct in (False, True):
-            shown = self.run_cli("show", CAMPAIGN, "--json", direct=direct)
+            shown = self.run_cli("show", CAMPAIGN, "--json", direct=direct, tool=tool)
             self.assertEqual(shown["document"], D.validate(self.value))
             self.assertEqual(shown["durability"], "not-assessed")
-            checked = self.run_cli("check", CAMPAIGN, "--json", direct=direct)
+            checked = self.run_cli("check", CAMPAIGN, "--json", direct=direct, tool=tool)
             self.assertEqual(checked["transition"], "checked-create")
-            page = self.run_cli("log", CAMPAIGN, "--limit=1", "--json", direct=direct)
+            page = self.run_cli("log", CAMPAIGN, "--limit=1", "--json", direct=direct, tool=tool)
             self.assertEqual(page["entries"], [created["revision"]])
             self.assertTrue(page["complete"])
         self.assertEqual(snapshot(self.root), before)
-        self.assertEqual(snapshot(ROOT / "lib" / "__pycache__"), caches)
+        self.assertEqual(snapshot(tool), copied)
 
     def test_malformed_oversized_and_schema_inputs_create_no_state(self):
         cases = [(b'{"version":1,"version":1}', "duplicate-json-key", "$"),
@@ -206,13 +220,14 @@ class Campaign(unittest.TestCase):
         blocker.write_text("not a directory")
         env = dict(self.env, QARGI_MEMBER_RUN="1", QARGI_CONF=str(blocker / "config"),
                    QARGI_STATE=str(blocker / "state"), QARGI_HOME=str(blocker / "home"))
-        before, caches = snapshot(self.root), snapshot(ROOT / "lib" / "__pycache__")
+        tool = self.private_tool()
+        before, copied = snapshot(self.root), snapshot(tool)
         for direct in (False, True):
-            report = self.run_cli("check", "--spec", str(self.spec), "--json", env=env, direct=direct)
+            report = self.run_cli("check", "--spec", str(self.spec), "--json", env=env, direct=direct, tool=tool)
             self.assertEqual(report["transition"], "not-checked")
             self.assertEqual(report["constants"]["coordination_scope"], "supplied-document")
         self.assertEqual(snapshot(self.root), before)
-        self.assertEqual(snapshot(ROOT / "lib" / "__pycache__"), caches)
+        self.assertEqual(snapshot(tool), copied)
 
     def test_pure_route_imports_no_backend_and_calls_no_path_helpers(self):
         source = r'''

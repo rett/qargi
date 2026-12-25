@@ -339,6 +339,7 @@ call qargi-run-plan "flow plan check FILE" lo normal "" "0,1" -- flow plan check
 call qargi-run-plan-check "flow plan check FILE --json" lo normal "" "0,1" -- flow plan check "$PLAN" --json
 call qargi-history "history --json" lo normal "" "0,1" -- history --json
 call qargi-history-entry "history show ID --json" lo normal "" "0,1" -- history show abcd1234 --project app --json
+call qargi-history-stats "history stats --json" lo normal "" "0,1" -- history stats --project app --json
 call qargi-local-list "local list --json" lo normal "qargi-setup" "0,1" -- local list --json
 call qargi-local-list "local list --lanes --json" lo normal "qargi-setup" "0,1" -- local list --lanes --json
 call qargi-suite-queue "suite status --json" lo normal "qargi-setup" "0,1" -- suite status --json

@@ -69,7 +69,7 @@ w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/theme
 git -C "$w" merge -q --allow-unrelated-histories --no-edit docs-site >/dev/null 2>&1 || git -C "$w" merge --abort >/dev/null 2>&1
 git -C "$R" worktree remove --force "$w"
 git -C "$R" merge-base --is-ancestor docs-site feature/theme && ok "(setup) the feature holds the detached history by a manual merge" || no "setup merge"
-$F verify theme >/dev/null 2>&1
+$F verify theme --checkpoint >/dev/null 2>&1
 out=$($F finish theme 2>&1) && no "finish planned a merge of detached history into develop" || { grep -q "would bring in history of docs-site" <<<"$out" && ok "feature finish refuses it before any plan" || no "finish message: $out"; }
 [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && ok "develop did not move" || no "develop moved"
 

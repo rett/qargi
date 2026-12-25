@@ -2418,6 +2418,19 @@ echo 'TASK: x' > "$T/other-task.md"
 out=$($DA local run "$RUN" --dry-run --task "$T/other-task.md" 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^TASK: x' <<<"$out" && ok "--task FILE names the task block" || no "--task: rc=$rc $out"
 out=$($DA local run "$T" --dry-run 2>&1); rc=$?; [ "$rc" != 0 ] && grep -q 'RUN dir made by prepare' <<<"$out" && ok "a directory prepare did not make is refused" || no "not a run: rc=$rc $out"
 out=$($DA local run "$RUN" --dry-run --project other 2>&1); rc=$?; [ "$rc" != 0 ] && ok "the project is not an option" || no "--project accepted: $out"
+# --- a whole-suite run holds this host when the member run starts: one note names its expected end, and the run neither waits for it nor is refused ---
+setprov fakecmd; prep "$T/r" beside1; task
+"$DA" suite run --expect 60 -- bash -c 'end=$((SECONDS + 300)); while [ ! -e "$0" ] && [ -d "${0%/*}" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.05; done' "$T/suite.go" & held=$!
+ends=''; end=$((SECONDS + 60))
+until [ -n "$ends" ] || [ "$SECONDS" -ge "$end" ]; do ends=$("$DA" suite status --json | jq -r '.holder.ends_at // ""'); [ -n "$ends" ] || sleep 0.05; done
+out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ -n "$ends" ] && [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && kill -0 "$held" 2>/dev/null && [ "$(grep -c 'whole-suite run holds this host' "$T/err")" = 1 ] \
+  && grep -qxF "qargi: note: a whole-suite run holds this host until about $(date -d "$ends" +%H:%M): checks of this member run beside it" "$T/err"; } \
+  && ok "a member run that starts while a whole-suite run holds the slot says so once, with its expected end, and runs beside it" || no "note of the whole-suite run: rc=$rc ends=$ends $out $(cat "$T/err")"
+touch "$T/suite.go"; wait "$held"
+prep "$T/r" beside2; task
+out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && ! grep -q 'whole-suite run' "$T/err"; } && ok "with the slot free there is no such note" || no "note with a free slot: rc=$rc $out $(cat "$T/err")"
 rm -f "$T/c/projects/rproj.json"
 out=$($DA local run "$RUN" --dry-run --task "$T/other-task.md" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'no stored project has the repository' <<<"$out" && ok "a run whose repository belongs to no stored project is refused" || no "no project: rc=$rc $out"
 

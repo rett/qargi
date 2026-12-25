@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The queue of the whole-suite runs (lib/suite_queue.py): first in, first out with three waiters, the waiter file of a dead pid skipped, a holder killed with
 SIGKILL freeing the slot, the bounded wait that refuses and names the holder, the one line of the wait that is printed again only when the holder or the position
-changes, the modes of the files, and `status` (text and --json against its registry file). Hermetic, no fixed sleep: every wait is a bounded poll for a file or a
+changes, the modes of the files, `status` (text and --json against its registry file), and the expected ends and starts (from a written history, --expect and a
+clock of the test's own). Hermetic, no fixed sleep: every wait is a bounded poll for a file or a
 line. Run: python3 tests/test_suite_queue.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import fcntl
@@ -665,6 +666,246 @@ class Status(Base):
         self.assertTrue(form[0]["when"].strip())
 
 
+NOW = 1796126400                                            # 2026-12-01T12:00:00Z, the clock of the tests of the expected times
+CMD = "make test"
+
+
+def row(pid, expected=None, approx=False, started=None):
+    """A holder or a waiter as read_holder() and waiters() give it, with what forecast() reads."""
+    return {"pid": pid, "start": "1", "expected": expected, "approx": approx, "started": started}
+
+
+class Forecast(unittest.TestCase):
+    """The sums, on rows written by hand: no process, no file."""
+
+    def test_the_starts_add_up_what_comes_before(self):
+        end, starts = Q.forecast(True, row(1, 600, started=NOW - 240), [row(2, 300), row(3, 60), row(4)], NOW)
+        self.assertEqual(end, NOW + 360)
+        self.assertEqual(starts, [(NOW + 360, False), (NOW + 660, False), (NOW + 720, False)])      # the last one's own length is not in its start
+
+    def test_an_approximate_length_marks_all_that_builds_on_it_and_not_what_comes_before(self):
+        self.assertEqual(Q.forecast(True, row(1, 600, started=NOW), [row(2, 300, True), row(3, 60), row(4, 60)], NOW)[1],
+                         [(NOW + 600, False), (NOW + 900, True), (NOW + 960, True)])
+        self.assertEqual(Q.forecast(True, row(1, 600, True, started=NOW), [row(2, 300), row(3, 60)], NOW)[1], [(NOW + 600, True), (NOW + 900, True)])
+
+    def test_after_an_unknown_length_the_rest_is_unknown(self):
+        self.assertEqual(Q.forecast(True, row(1, 600, started=NOW), [row(2, 300, True), row(3), row(4, 60), row(5, 60, True)], NOW)[1],
+                         [(NOW + 600, False), (NOW + 900, True), (None, False), (None, False)])
+        self.assertEqual(Q.forecast(True, row(1, started=NOW), [row(2, 300), row(3, 60)], NOW), (None, [(None, False), (None, False)]))
+        self.assertEqual(Q.forecast(True, row(1, 600), [row(2, 300)], NOW), (None, [(None, False)]), "a holder that does not say when it started")
+
+    def test_a_holder_past_its_end_keeps_it_and_the_starts_count_from_now(self):
+        end, starts = Q.forecast(True, row(1, 600, started=NOW - 780), [row(2, 300), row(3, 60)], NOW)
+        self.assertEqual((end, starts), (NOW - 180, [(NOW, True), (NOW + 300, True)]))
+
+    def test_a_free_slot_is_taken_now_and_a_holder_that_is_not_known_ends_nowhere(self):
+        self.assertEqual(Q.forecast(False, None, [row(2, 300), row(3, 60)], NOW), (None, [(NOW, False), (NOW + 300, False)]))
+        for held in (True, None):
+            self.assertEqual(Q.forecast(held, None, [row(2, 300), row(3, 60)], NOW), (None, [(None, False), (None, False)]))
+
+    def test_a_run_that_has_just_taken_the_slot_is_counted_once(self):
+        # its record is written and its waiter file is not removed yet
+        self.assertEqual(Q.forecast(True, row(1, 600, started=NOW), [row(1, 600), row(2, 60)], NOW)[1][1], (NOW + 600, False))
+
+    def test_a_time_that_cannot_be_written_is_unknown(self):
+        self.assertEqual(Q.forecast(True, row(1, 600, started=2 ** 40), [row(2, 300)], NOW), (None, [(None, False)]))
+
+    def test_the_words(self):
+        self.assertEqual([Q.length_text(s, n) for s, n in ((None, False), (0, False), (60, False), (61, False), (720, True))], ["unknown", "1 min", "1 min", "2 min", "~12 min"])
+        self.assertEqual([Q.clock_text(NOW + s, n, NOW) for s, n in ((0, False), (3600, True), (86399, False), (86400, True))],
+                         ["12:00", "~13:00", "11:59", "~2026-12-02 12:00"])
+
+    def test_the_time_of_day_is_local(self):
+        self.addCleanup(time.tzset)
+        with mock.patch.dict(os.environ, TZ="XXX-05:30"):
+            time.tzset()
+            self.assertEqual(Q.clock_text(NOW, False, NOW), "17:30")
+
+
+class Expected(Base):
+    """The expected lengths in the records, the status and the line of the wait. The holder and the waiters are processes that do nothing; their records are written
+    here with the times of NOW, and the slot is held by a descriptor of the test."""
+
+    def history(self, project, *runs, raw=b""):
+        """Passes in file order: (seconds, command, environment id)."""
+        d = os.path.join(self.state, "history")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, project + ".jsonl"), "wb") as f:
+            for i, (seconds, command, env) in enumerate(runs):
+                f.write(json.dumps({"kind": "qargi-history-entry", "entry_kind": "suite", "id": "%016x" % i, "result": "pass", "seconds": seconds, "command": command,
+                                    "environment_id": env}).encode() + b"\n")
+            f.write(raw)
+        return f.name
+
+    def process(self):
+        p = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(600)"])
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return Q.who(p.pid)
+
+    def hold(self, expect=(None, False), ago=0, **more):
+        self.d = Q.prepare(self.state)
+        fd = os.open(os.path.join(self.d, "lock"), os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.held = fd
+        Q._write(os.path.join(self.d, Q.RECORD), dict(Q.info("app", "feature verify", "one", "b" * 40, expect), schema=1, started=NOW - ago, **dict(self.process(), **more)))
+
+    def wait(self, name, expect=(None, False)):
+        me = self.process()
+        Q._write(Q.waiter_path(self.d, me), dict(Q.info("app", "feature verify", name, "", expect), schema=1, enqueued=(NOW - 60) * 10 ** 9 + len(os.listdir(self.d)), **me))
+
+    def seen(self, now=NOW):
+        """The document (checked against its registry file) and the last column of the text."""
+        doc = Q.status_data(self.state, now)
+        Q.document(doc)
+        lines = Q.status_text(doc, now).splitlines()
+        at = lines[1].index("EXPECTED")
+        return doc, [line[at:] for line in lines[2:]]
+
+    def test_the_length_comes_from_the_history_of_the_project_and_the_identity(self):
+        self.history("app", (600, CMD, None), (900, CMD, None), (300, CMD, None), (50, CMD, "e1"), (40, "other", None))
+        self.history("lib", (7, CMD, None))
+        self.assertEqual(Q.expected_of(self.state, "app", CMD, ""), (600, False))
+        self.assertEqual(Q.expected_of(self.state, "app", CMD, "e1"), (50, True))          # the last three of any identity: 300, 50, 40
+        self.assertEqual(Q.expected_of(self.state, "lib", CMD, ""), (7, True))             # another project: its own passes only
+        self.assertEqual(Q.expected_of(self.state, "none", CMD, ""), (None, False))
+        self.assertEqual(Q.expected_of(self.state, "", CMD, ""), (None, False))
+
+    def test_a_history_that_cannot_be_read_is_unknown_and_a_damaged_line_is_skipped(self):
+        path = self.history("app", (600, CMD, None), (900, CMD, None), (300, CMD, None), raw=b'{"kind": "qargi-hist')
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            self.assertEqual(Q.expected_of(self.state, "app", CMD, ""), (600, False))
+        self.assertEqual(err.getvalue(), "", "the warning of a skipped line is for qargi history")
+        self.history("long", *[(10 ** 9, CMD, None)] * 3)
+        self.assertEqual(Q.expected_of(self.state, "long", CMD, ""), (None, False), "no suite takes thirty years")
+        os.rename(path, path + ".real")
+        for make in (os.mkdir, os.mkfifo, lambda p: os.symlink(path + ".real", p)):
+            make(path)
+            self.assertEqual(Q.expected_of(self.state, "app", CMD, ""), (None, False))
+            os.rmdir(path) if os.path.isdir(path) and not os.path.islink(path) else os.unlink(path)
+        if os.getuid() != 0:
+            os.rename(path + ".real", path)
+            os.chmod(path, 0)
+            self.assertEqual(Q.expected_of(self.state, "app", CMD, ""), (None, False))
+
+    def test_a_run_takes_the_slot_with_its_length_in_its_record_whatever_the_history_is(self):
+        d = Q.prepare(self.state)
+        self.history("app", (600, CMD, None), (900, CMD, None), (300, CMD, None), (45, "other", None))
+        os.mkfifo(os.path.join(self.state, "history", "bad.jsonl"))
+        result = os.path.join(self.tmp, "result")
+        for args, fields, words in ((["--project", "app", "--command", CMD, "--env-id", ""], (600, False), "10 min"),
+                                    (["--project", "app", "--command", "new"], (300, True), "~5 min"),
+                                    (["--project", "bad", "--command", CMD], (None, None), "unknown"),
+                                    (["--project", "app", "--expect-minutes", "7"], (420, False), "7 min"),
+                                    (["--project", "app"], (None, None), "unknown")):
+            fd = os.open(os.path.join(d, "lock"), os.O_RDONLY)
+            try:
+                r = self.run_cli("acquire", "--state", self.state, "--fd", str(fd), "--owner", str(os.getpid()), "--verb", "feature verify", "--name", "x", "--result", result, *args,
+                                 pass_fds=[fd], timeout=60)
+            finally:
+                os.close(fd)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args)
+            with open(os.path.join(d, Q.RECORD)) as f:
+                rec = json.load(f)
+            self.assertEqual((rec.get("expected_s"), rec.get("expected_approx")), fields, args)
+            with open(result) as f:
+                self.assertIn("expected=" + words, f.read().splitlines(), args)
+
+    def test_status_shows_the_end_the_starts_the_marks_and_the_unknown(self):
+        self.hold((1200, False), ago=240)
+        for name, expect in (("a", (600, False)), ("b", (300, True)), ("c", (60, False)), ("d", (None, False)), ("e", (60, False))):
+            self.wait(name, expect)
+        doc, column = self.seen()
+        self.assertEqual([w["name"] for w in doc["waiting"]], ["a", "b", "c", "d", "e"])
+        # 12:00 is now; the holder began at 11:56 and takes 20 min; then 10, ~5, 1 and an unknown length
+        self.assertEqual(column, ["ends about 12:16", "starts about 12:16", "starts about 12:26", "starts about ~12:31", "starts about ~12:32", "?"])
+        self.assertEqual({k: doc["holder"][k] for k in ("expected_seconds", "expected_approximate", "ends_at", "overdue_seconds")},
+                         {"expected_seconds": 1200, "expected_approximate": False, "ends_at": "2026-12-01T12:16:00Z", "overdue_seconds": 0})
+        self.assertEqual([(w["expected_seconds"], w["expected_approximate"], w["starts_at"], w["starts_approximate"]) for w in doc["waiting"]],
+                         [(600, False, "2026-12-01T12:16:00Z", False), (300, True, "2026-12-01T12:26:00Z", False), (60, False, "2026-12-01T12:31:00Z", True),
+                          (None, False, "2026-12-01T12:32:00Z", True), (60, False, None, False)])
+        head = Q.status_text(doc, NOW).splitlines()[1].split()
+        self.assertEqual(head, ["POSITION", "PROJECT", "VERB", "NAME", "HEAD", "AGE", "PID", "EXPECTED"], "the columns there were stay as they were, in front")
+
+    def test_a_holder_past_its_expected_end_says_by_how_many_minutes(self):
+        self.hold((600, True), ago=600 + 150)
+        self.wait("a", (60, False))
+        self.wait("b")
+        doc, column = self.seen()
+        self.assertEqual(column, ["ends about ~11:57, 3 min past", "starts about ~12:00", "starts about ~12:01"])
+        self.assertEqual((doc["holder"]["ends_at"], doc["holder"]["overdue_seconds"]), ("2026-12-01T11:57:30Z", 150))
+        self.assertEqual(self.seen(NOW - 150)[1][0], "ends about ~11:57", "at its expected end it is not past it")
+
+    def test_a_record_of_an_older_version_and_an_odd_length_are_unknown(self):
+        for more in ({}, {"expected_s": "600"}, {"expected_s": -1}, {"expected_s": True}, {"expected_s": 10 ** 9}, {"expected_s": None, "expected_approx": True}):
+            self.hold(**more)
+            doc, column = self.seen()
+            self.assertEqual(column, ["?"], more)
+            self.assertEqual([doc["holder"][k] for k in ("expected_seconds", "expected_approximate", "ends_at", "overdue_seconds")], [None, False, None, None], more)
+            self.assertEqual(doc["holder"]["name"], "one", "a record without the field is a record all the same")
+            fcntl.flock(self.held, fcntl.LOCK_UN)
+        self.hold(expected_s=600)
+        self.assertEqual(self.seen()[1], ["ends about ~12:10"], "a length that does not say how it was found is a guess")
+
+    def line(self, wall=NOW):
+        """The lines a run that comes now prints, with a bound that is out at once: (status, lines)."""
+        fd = os.open(os.path.join(self.d, "lock"), os.O_RDONLY)
+        err = io.StringIO()
+        try:
+            status = Q.acquire(self.d, fd, os.getpid(), Q.info("app", "feature verify", "late", ""), bound=0, err=err, parents=[], wall=lambda: wall)[0]
+        finally:
+            os.close(fd)
+        return status, err.getvalue().splitlines()
+
+    def test_the_line_of_the_wait_names_the_expected_start(self):
+        self.hold((1200, False), ago=240)
+        self.assertEqual(self.line(), ("busy", ["qargi: suite queue: position 1, holder is app feature verify one (running 4m), starts about 12:16"]))
+        self.wait("a", (300, True))
+        self.assertEqual(self.line()[1], ["qargi: suite queue: position 2, holder is app feature verify one (running 4m), starts about ~12:21"])
+        self.wait("b")
+        self.assertEqual(self.line()[1], ["qargi: suite queue: position 3, holder is app feature verify one (running 4m)"], "an unknown start is not said")
+
+    def test_a_holder_past_its_end_keeps_the_slot_and_the_waiters_their_places(self):
+        self.hold((60, False), ago=86400)
+        self.wait("a", (1, False))
+        status, lines = self.line()
+        self.assertEqual(status, "busy")
+        self.assertIn("position 2, ", lines[0])
+        doc, _ = self.seen()
+        self.assertEqual((doc["state"], doc["holder"]["name"], [w["name"] for w in doc["waiting"]]), ("held", "one", ["a"]))
+
+    def test_a_short_run_does_not_pass_a_long_one(self):
+        self.hold((60, False))
+        self.wait("long", (86400, False))
+        self.wait("short", (1, False))
+        self.assertEqual([w["name"] for w in self.seen()[0]["waiting"]], ["long", "short"])
+
+    def test_the_note_of_a_member_run(self):
+        self.assertEqual(Q.beside_note(self.state, NOW), "", "no queue")
+        Q.prepare(self.state)
+        self.assertEqual(Q.beside_note(self.state, NOW), "", "a free slot")
+        self.hold((1200, True), ago=240)
+        self.assertEqual(Q.beside_note(self.state, NOW), "a whole-suite run holds this host until about ~12:16: checks of this member run beside it")
+        self.assertEqual(Q.beside_note(self.state, NOW + 1200), "a whole-suite run holds this host, 4 min past its expected end (about ~12:16): checks of this member run beside it")
+        os.unlink(os.path.join(self.d, Q.RECORD))
+        self.assertEqual(Q.beside_note(self.state, NOW), "a whole-suite run holds this host: checks of this member run beside it")
+        with mock.patch.object(Q, "status_data", side_effect=OSError("no")):
+            self.assertEqual(Q.beside_note(self.state, NOW), "", "it never stops a run")
+
+    def test_the_shell_side_passes_the_command_on_and_says_the_length(self):
+        """squeue_acquire and squeue_expect_line as feature verify and release verify call them (tests/test_fverify.sh has the verbs)."""
+        self.history("app", (600, CMD, None), (900, CMD, None), (300, CMD, None), (45, "other", "e1"))
+        script = ('set -u; fail() { echo "FAIL $*"; exit 1; }; . "$1/suite_queue.sh"; DA_STATE=$2 PROJ=$3; squeue_acquire "feature verify" x "" "" --command="$4" --env-id="$5"; '
+                  'squeue_expect_line; squeue_release')
+        for project, command, env, words in (("app", CMD, "", "10 min (the median"), ("app", CMD, "e1", "~5 min (approximate"), ("lib", CMD, "", "unknown (no pass of lib")):
+            r = subprocess.run(["bash", "-c", script, "bash", LIB, self.state, project, command, env], capture_output=True, text=True, timeout=60)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            self.assertTrue(r.stdout.startswith("expected length: " + words), r.stdout)
+            self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
+
+
 class Probe(Base):
     """Where /proc/locks cannot decide (a device it names cannot be compared with stat's, as on btrfs; /proc/locks unreadable), the lock file is probed with a
     non-blocking flock on a descriptor of its own: held when another process holds the lock, free otherwise, and the file is left unlocked by the probe. A missing
@@ -821,6 +1062,24 @@ class Verbs(Base):
             self.assertEqual(r.returncode, 0, (args, r.stderr))
             self.assertIn("qargi suite", r.stdout, args)
 
+    def test_expect_is_a_whole_number_of_minutes_from_1_to_1440(self):
+        for bad in ("0", "1441", "99999", "-1", "+5", "1.5", "5m", "", " 5", "05", "0x10"):
+            r = self.qargi("suite", "run", "--expect", bad, "--", "echo", "ran")
+            self.assertEqual((r.returncode, r.stdout), (2, ""), (bad, r.stderr))
+            self.assertIn("--expect takes a whole number from 1 to 1440", r.stderr, bad)
+        for args in (("--expect",), ("--expect", "--", "true"), ("--expect", "5"), ("--expect", "5", "true"), ("--expect", "5", "--"), ("--expect", "5", "--expect", "6", "--", "true")):
+            self.assertEqual(self.qargi("suite", "run", *args).returncode, 2, args)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "holder.json")))
+        for good in ("1", "1440"):
+            r = self.qargi("suite", "run", "--expect", good, "--", "cat", os.path.join(self.dir, "holder.json"))
+            self.assertEqual((r.returncode, r.stderr), (0, ""), good)
+            rec = json.loads(r.stdout)
+            self.assertEqual((rec["expected_s"], rec["expected_approx"]), (int(good) * 60, False))
+        r = self.qargi("suite", "run", "--", "cat", os.path.join(self.dir, "holder.json"))
+        self.assertNotIn("expected", r.stdout, "a job run by hand without --expect is unknown")
+        r = self.qargi("suite", "run", "--", "echo", "--expect", "5")
+        self.assertEqual((r.returncode, r.stdout), (0, "--expect 5\n"), "what follows -- is the command's own")
+
     def test_status_names_a_command_that_runs_and_the_one_that_waits(self):
         base, cmd = self.command("one")
         a = self.run_verb("suite", "run", "--", *cmd)
@@ -867,6 +1126,114 @@ class Verbs(Base):
         self.assertEqual(os.listdir(self.dir), ["lock"], "a run left a file in the queue")
 
 
+def words(command):
+    """The words of a command line as the shell reads it back (the command of a history line has each word quoted that way)."""
+    return subprocess.run(["bash", "-c", 'eval "set -- $1"; printf "%s\\0" "$@"', "-", command], capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
+
+
+class HandLines(Base):
+    """A plain qargi suite run in a stored project leaves one line of kind hand in its history: evidence of the run, never a verdict."""
+    qargi, run_verb, command = Verbs.qargi, Verbs.run_verb, Verbs.command
+
+    def setUp(self):
+        super().setUp()
+        self.conf = os.path.join(self.tmp, "conf")
+        os.makedirs(os.path.join(self.conf, "projects"))
+        with open(os.path.join(self.conf, "projects", "app.json"), "w") as f:
+            f.write("{}\n")
+
+    def env(self, project="app"):
+        return dict(os.environ, QARGI_STATE=self.state, QARGI_CONF=self.conf, QARGI_PROJECT=project)
+
+    def lines(self):
+        path = os.path.join(self.state, "history", "app.jsonl")
+        with open(path) as f:
+            return [json.loads(l) for l in f]
+
+    def test_each_run_leaves_a_hand_line_with_its_result_and_exit_status(self):
+        r = self.qargi("suite", "run", "--", "sh", "-c", "echo out; exit 7")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (7, "out\n", ""), "the run is the command's, a word added to none of its streams")
+        r = self.qargi("suite", "run", "--expect", "3", "--", "echo", "a b", "--json")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "a b --json\n", ""))
+        es = self.lines()
+        reg = K.registry_path("qargi-history-entry")
+        for e in es:
+            self.assertEqual(K.validate(reg, json.dumps(e)), [], e)
+        self.assertEqual([(e["entry_kind"], e["name"], words(e["command"]), e["result"], e["status"]) for e in es],
+                         [("hand", "sh", ["sh", "-c", "echo out; exit 7"], "fail", 7), ("hand", "echo a b", ["echo", "a b", "--json"], "pass", 0)])
+        for e in es:
+            for k in ("head", "tree", "log", "verb", "branch", "attempt"):
+                self.assertNotIn(k, e, "a hand run is no run of a verify")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "releases")), "a hand run wrote a record of a branch")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "suite-logs")), "a hand run keeps no log")
+
+    def test_a_run_stopped_while_its_command_runs_is_interrupted(self):
+        base, cmd = self.command("stopped")
+        a = self.run_verb("suite", "run", "--", *cmd)
+        until(lambda: os.path.exists(base + ".started"), "the command to start")
+        a.p.send_signal(signal.SIGTERM)
+        open(base + ".go", "w").close()
+        self.assertEqual(a.p.wait(timeout=30), 143)
+        self.assertEqual([(e["result"], e["status"]) for e in self.lines()], [("interrupted", None)])
+
+    def test_no_line_outside_a_stored_project_and_none_for_a_run_that_never_started(self):
+        for project in ("", "other"):
+            r = subprocess.run([BIN, "suite", "run", "--", "true"], capture_output=True, text=True, env=self.env(project), timeout=60)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), project)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "history")))
+        r = self.qargi("suite", "run", "--", "sh", "-c", '"$0" suite run -- true', BIN)     # the inner run is refused before its command starts
+        self.assertIn("would wait for itself for ever", r.stderr)
+        self.assertEqual([words(e["command"]) for e in self.lines()], [["sh", "-c", '"$0" suite run -- true', BIN]], "the outer run only")
+
+
+class VerifyVerbs(Base):
+    """feature verify and release verify in a scratch project: the expected length each prints when it has the slot, from the history its own runs write."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo, conf = os.path.join(self.tmp, "app"), os.path.join(self.tmp, "conf")
+        self.answers = os.path.join(conf, "projects", "app.json")
+        os.makedirs(os.path.dirname(self.answers))
+        who = {"GIT_%s_%s" % (a, b): v for a in ("AUTHOR", "COMMITTER") for b, v in (("NAME", "t"), ("EMAIL", "t@example.net"))}
+        self.environ = dict(os.environ, QARGI_STATE=self.state, QARGI_CONF=conf, QARGI_PROJECT="app", QARGI_LEAD="lead-one", **who)
+        os.makedirs(self.repo)
+        for name, body in (("VERSION", "0.1.0\n"), ("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n")):
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write(body)
+        for args in (("init", "-q", "-b", "master"), ("add", "-A"), ("commit", "-q", "-m", "one"), ("branch", "develop"), ("checkout", "-q", "-b", "parked")):
+            subprocess.run(["git"] + list(args), cwd=self.repo, env=self.environ, check=True, capture_output=True)
+        doc = json.loads(self.verb("project", "template", "app"))
+        doc["repo"].update(url="https://github.com/acme/app", path=self.repo)
+        doc["test_command"] = "true"
+        with open(self.answers, "w") as f:
+            json.dump(doc, f)
+        self.verb("feature", "start", "f")
+
+    def verb(self, *args):
+        r = subprocess.run([BIN] + list(args), cwd=self.tmp, env=self.environ, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, (args, r.stdout, r.stderr))
+        return r.stdout
+
+    def length(self, *args):
+        """The line after `running the whole suite on ...`."""
+        lines = self.verb(*args).splitlines()
+        i = next(i for i, l in enumerate(lines) if l.startswith("running the whole suite on "))
+        self.assertEqual(sum(l.startswith("expected length: ") for l in lines), 1, lines)
+        return lines[i + 1]
+
+    def test_the_two_verbs_say_the_expected_length(self):
+        self.assertEqual(self.length("feature", "verify", "f"), "expected length: unknown (no pass of app in the history that can be read)")
+        self.assertEqual(self.length("release", "verify", "0.2.0"), "expected length: ~1 min (approximate: the last passes of app under any command)")
+        path = os.path.join(self.state, "history", "app.jsonl")          # the entries the two runs wrote have the identity the next run looks for: with other seconds, and one more
+        with open(path) as f:
+            entries = [json.loads(line) for line in f]
+        self.assertEqual(len(entries), 2)
+        with open(path, "w") as f:
+            for i, (entry, seconds) in enumerate(((entries[0], 600), (entries[1], 900), (entries[1], 300))):
+                f.write(json.dumps(dict(entry, id="%016x" % i, seconds=seconds)) + "\n")
+        self.assertEqual(self.length("feature", "verify", "f"), "expected length: 10 min (the median of the last three passes of this command)")
+
+
 class LaneLabel(unittest.TestCase):
     """The label of the lead in a lane record: the coordinator label, else the lead identity, else `anonymous`. It names no OS user and no host and reads no instance file."""
     def test_a_lane_recorded_with_neither_label_set_has_the_lead_anonymous(self):
@@ -893,6 +1260,76 @@ class LaneLabel(unittest.TestCase):
             src = f.read()
         for word in ("getuser", "gethostname", "getpwuid", "pw_name"):
             self.assertNotIn(word, src)
+
+
+
+class QuietLines(Base):
+    """The lines of the quiet start while it waits (suite_queue.py quiet_check): the end of the wait with its date on another day, and the advice line on what loads
+    the host: the runs this user's qargi knows to be running, else the commands that use the most CPU, else none. The load is the stand-in QARGI_TEST_LOAD."""
+
+    def check(self, wall, env=None, top=None):
+        Q.quiet_set(self.state, "0.5", "60", None)
+        load = os.path.join(self.tmp, "load")
+        with open(load, "w") as f:
+            f.write("0.90\n")
+
+        def sleep(_):
+            with open(load, "w") as f:
+                f.write("0.10\n")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, dict({"QARGI_TEST_LOAD": load}, **(env or {}))):
+            if not (env or {}).get("QARGI_TEST_TOP"):
+                os.environ.pop("QARGI_TEST_TOP", None)
+            kw = {} if top is None else {"top": top}
+            got = Q.quiet_check(self.state, os.getpid(), poll=0.01, err=err, clock=lambda: 0.0, wall=lambda: wall, sleep=sleep, **kw)
+        self.assertEqual(got[0], "ok")
+        return err.getvalue().splitlines()
+
+    def at(self, *hms):
+        t = list(time.localtime())
+        t[3:6] = hms
+        return time.mktime(time.struct_time(t[:8] + [-1]))
+
+    def test_the_end_of_the_wait_has_its_date_only_on_another_day(self):
+        lines = self.check(self.at(12, 0, 0))
+        self.assertRegex(lines[0], r"until 12:01:00 at the latest$")
+        late = self.at(23, 59, 30)
+        lines = self.check(late)
+        self.assertIn("until %s at the latest" % time.strftime("%Y-%m-%d 00:00:30", time.localtime(late + 60)), lines[0])
+        self.assertEqual(Q.wait_end_text(late + 10, late), time.strftime("%H:%M:%S", time.localtime(late + 10)))
+
+    def test_the_advice_names_the_runs_this_users_qargi_knows(self):
+        busy = os.path.join(self.state, "busy")
+        os.makedirs(busy)
+        for name, pid in (("app.verify.login", os.getppid()), ("app.release-verify.0.2.0", os.getppid()), ("app.verify-on.far", os.getppid()),
+                          ("app.verify.self", os.getpid()), ("app.verify.dead", 2 ** 22 + 7)):
+            with open(os.path.join(busy, name + ".pid"), "w") as f:
+                f.write("%d\n" % pid)
+        lines = self.check(self.at(12, 0, 0), top=lambda: self.fail("the commands are not read when a run is known"))
+        self.assertEqual(lines[1], "  loading this host (advice): release verify 0.2.0 of app (pid %d), feature verify login of app (pid %d)" % (os.getppid(), os.getppid()))
+        self.assertEqual(len(lines), 2)
+
+    def test_without_a_run_it_names_the_commands_of_the_stand_in_or_none(self):
+        top = os.path.join(self.tmp, "top")
+        with open(top, "w") as f:
+            f.write("cc1 ld make python3\n")
+        lines = self.check(self.at(12, 0, 0), env={"QARGI_TEST_TOP": top})
+        self.assertEqual(lines[1], "  loading this host (advice): no other whole-suite or member run of qargi; the commands that use the most CPU now: cc1, ld, make")
+        self.assertEqual(len(self.check(self.at(12, 0, 0))), 1)        # the stand-in of the load and no stand-in of the commands: no line
+
+    def test_the_commands_are_names_from_proc_never_arguments(self):
+        if not os.path.isdir("/proc/self"):
+            self.skipTest("no /proc")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("QARGI_TEST_LOAD", None)
+            spin = subprocess.Popen([sys.executable, "-c", "import time\nend = time.time() + 5\nwhile time.time() < end: pass", "an-argument-that-is-never-shown"])
+            try:
+                names = Q.top_commands(sample=0.3)
+            finally:
+                spin.kill()
+                spin.wait()
+        self.assertLessEqual(len(names), 3)
+        self.assertTrue(all(" " not in n and "an-argument" not in n for n in names), names)
 
 
 if __name__ == "__main__":
