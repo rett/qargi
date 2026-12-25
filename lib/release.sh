@@ -409,11 +409,11 @@ rel_trailer_load() {
 rel_trailer_clear() {
   local br=$1 from=master
   if [ -n "$5" ]; then
-    printf '%s' "Reword them on $br in the worktree of qargi release fix $2, only commits origin does not have (it has $br at ${5:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${5:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content"
+    printf '%s' "Reword them on $br in the worktree of qargi release fix $2, only commits origin does not have (it has $br at ${5:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${5:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word"
     return 0
   fi
   if ! g merge-base --is-ancestor master "$3" 2>/dev/null; then from=$(g merge-base "$4" "$3" 2>/dev/null) || from=''; from=${from:0:12}; fi
-  printf '%s' "Reword them on $br in the worktree of qargi release fix $2, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges ${from:-master} with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree. Then qargi ref record --rewrite $br OLD NEW --why TEXT moves $br from OLD to NEW"
+  printf '%s' "Reword them on $br in the worktree of qargi release fix $2, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges ${from:-master} with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree, and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then qargi ref record --rewrite $br OLD NEW --why TEXT moves $br from OLD to NEW"
   if g remote get-url origin >/dev/null 2>&1; then
     printf '%s' " while origin has no such branch, and git switch $br takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
   else
@@ -435,10 +435,11 @@ rel_trailer_gate() {
 # rel_second_trailers TIP -> under the rule, for a hotfix whose finish goes into the open release branch ($second) and pushes: refuses (finish-trailer-rejected, exit 1)
 # when a commit of that branch at TIP that no long-lived branch and not origin's copy of it holds has a refused line. The push of the finish would be the first to publish
 # that commit, and a branch origin has is not reworded any more. A line origin has already does not stop the hotfix. What origin has is asked live, where the push goes
-# (push_tip), never read from a remote-tracking ref, and only when there is a line at all; an answer that cannot be had fails. A finish that does not push (no origin, or
+# (push_tip), never read from a remote-tracking ref, and only when there is a line at all; an answer that cannot be had fails. When the address git fetches from has such a
+# commit and a push address lacks it, the way out is to bring that address level by hand. A finish that does not push (no origin, or
 # a cut without a push step) publishes nothing, the commit can be reworded after it as before, and the finish of the release itself reads it: nothing is read here.
 rel_second_trailers() {
-  local at='' rc=0 v=${second#"$RELPREFIX"} why
+  local at='' rc=0 v=${second#"$RELPREFIX"} why clear seen
   rel_trailer_load
   [ -n "$TRAILER_ON" ] && [ "$second" != develop ] && [ -n "$pdest" ] || return 0
   if [ -n "$CUT" ] && ! jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then return 0; fi
@@ -454,7 +455,17 @@ rel_second_trailers() {
     absent) ;;
     *) fail "release finish: $why could not be asked (${RWHY:-no answer}). Nothing was merged, moved or pushed; run the finish again when origin answers";;
   esac
-  trailer_gate "release finish" "$second" "$1" "They are commits of the open release branch, not of $BR: this finish merges the hotfix into $second and pushes it, and a commit that origin has is not reworded any more. $(rel_trailer_clear "$second" "$v" "$1" develop "$at"). Then run qargi release finish $VER --hotfix again"
+  clear="$(rel_trailer_clear "$second" "$v" "$1" develop "$at")"
+  if origin_push_differs; then   # the address git fetches from can have a commit that a push address lacks: ref record refuses the branch, and a reworded one would not go there
+    rc=0; trailer_scan "$1" || rc=$?; seen="$rc $TRAILER_N $TRAILER_WHY"
+    remote_tip "$second"
+    if [ "$rc" != 0 ] && [ "$RSTATE" = found ] && GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null; then
+      TRAILER_NOT+=("$RTIP"); rc=0; trailer_scan "$1" || rc=$?; unset 'TRAILER_NOT[-1]'
+      [ "$seen" = "$rc $TRAILER_N $TRAILER_WHY" ] \
+        || clear="The addresses of origin do not agree on $second: the one git fetches from has it at ${RTIP:0:12}, with such a commit in it, and an address this finish pushes to lacks that commit. It cannot be reworded any more (qargi ref record refuses a branch that origin has). Bring the other address level by hand first (git push ADDRESS $RTIP:refs/heads/$second); qargi does not make that push"
+    fi
+  fi
+  trailer_gate "release finish" "$second" "$1" "They are commits of the open release branch, not of $BR: this finish merges the hotfix into $second and pushes it, and a commit that origin has is not reworded any more. $clear. Then run qargi release finish $VER --hotfix again"
   [ -z "$at" ] || unset 'TRAILER_NOT[-1]'
 }
 # rel_trailer_plan HEAD -> with the rule on, the line of the plan (trailer_plan_line), and under a release cut that the cut does not cover the rule: a step under the cut

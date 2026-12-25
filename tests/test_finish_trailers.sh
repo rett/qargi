@@ -537,7 +537,7 @@ rhook() { printf '#!/bin/sh\ngrep -q "^%s" "$1" || exit 0\necho >> "$1"; echo "%
 rhook "Bumped version"; run $L start 0.2.0 --plan "$CT"; rm -f "$R/.git/hooks/commit-msg"; b1=$(tip release/0.2.0)   # the version commit gets a line from a hook
 [ $rc = 0 ] && [ -n "$b1" ] || no "(setup) start under the cut: rc=$rc $(out)"
 addc release/0.2.0 "$T/m/clean" >/dev/null; b2=$(addc release/0.2.0 "$T/m/key"); h=$(tip release/0.2.0); rm -f "$T/ran"; S0=$(state)
-MORE="${b1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${b2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by). Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges master with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree. Then qargi ref record --rewrite release/0.2.0 OLD NEW --why TEXT moves release/0.2.0 from OLD to NEW while origin has no such branch, and git switch release/0.2.0 takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
+MORE="${b1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${b2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by). Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges master with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree, and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then qargi ref record --rewrite release/0.2.0 OLD NEW --why TEXT moves release/0.2.0 from OLD to NEW while origin has no such branch, and git switch release/0.2.0 takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
 for o in "verify 0.2.0" "push 0.2.0" "push 0.2.0 --dry-run" "push 0.2.0 --plan $CT" "push 0.2.0 --plan 0123456789ab --approved go" "fix 0.2.0 --push"; do
   # shellcheck disable=SC2086  # the options are words
   run $L $o; v="release ${o%% *}"; [ "$v" != "release fix" ] || v="release push"
@@ -579,13 +579,25 @@ fans "$RULE | .release = {preflight: [\"git\", \"-C\", \"$R\", \"update-ref\", \
 git -C "$R" update-ref refs/heads/develop "$dco"
 fans "$RULE"; run $L push 0.2.0 --plan "$t1" --approved go; git -C "$R" worktree remove "$w"; [ $rc = 0 ] && [ "$(ot heads/release/0.2.0)" = "$h2" ] && ok "with the rule as planned the reworded branch is pushed under its own plan" || no "push: rc=$rc $(out)"
 
+# the text followed for a commit below a merge that was resolved by hand to the branch's own content: the merge and the commit it brought in stay in the history
+git -C "$R" branch release/0.8.0 develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop
+echo theirs > "$w/f"; git -C "$w" add f; git -C "$w" commit -q -m "their f"; side=$(git -C "$w" rev-parse HEAD); git -C "$w" switch -q release/0.8.0
+echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q -F "$T/m/co"; git -C "$w" merge -q "$side" >/dev/null 2>&1; echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q -m "Merge their f"; h8=$(tip release/0.8.0)
+run $L verify 0.8.0; [ $rc = 1 ] && sawf "and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word" || no "0.8.0: rc=$rc $(out)"
+git -C "$w" switch -q --detach; GIT_SEQUENCE_EDITOR='sed -i "s/^pick/reword/"' GIT_EDITOR='sed -i "/^Co-Authored/d"' git -C "$w" rebase -q -i --rebase-merges develop >/dev/null 2>&1; rrc=$?
+echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q --no-edit; GIT_EDITOR=true git -C "$w" rebase --continue >/dev/null 2>&1; n8=$(git -C "$w" rev-parse HEAD)
+run "$DA" ref record --rewrite release/0.8.0 "$h8" "$n8" --why "attribution lines"; erc=$rc; run $L verify 0.8.0
+[ $rrc != 0 ] && [ $erc = 0 ] && [ $rc = 0 ] && [ "$(tip release/0.8.0)" = "$n8" ] && [ "$(git -C "$R" rev-list --merges --count develop..release/0.8.0)" = 1 ] && [ "$(git -C "$R" log --format=%s develop..release/0.8.0 | grep -cx 'their f')" = 1 ] \
+  && ok "a commit below a merge resolved to the branch's own content is reworded as the text says: the merge and what it merged are still there" || no "merge kept: $rrc $erc $rc $(git -C "$R" log --graph --oneline develop..release/0.8.0) $(out)"
+git -C "$R" worktree remove --force "$w"; git -C "$R" branch -q -D release/0.8.0
+
 # 13c. finish: the head (a key added after the push), the plan line and the token
 S0=$(state); fans "$KEY1"; b3=$(addc release/0.2.0 "$T/m/key"); git -C "$R" push -q origin release/0.2.0; fans "$RULE"
 for o in "" "--plan 0123456789ab --approved go"; do
   # shellcheck disable=SC2086
   run $L finish 0.2.0 $o
   [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${b3:0:12}\"" && ! saw '^plan token: ' && unmoved && ! ls "$C"/*0.2.0* >/dev/null 2>&1 \
-    && sawf "Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, only commits origin does not have (it has release/0.2.0 at ${b3:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${b3:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content. That is where origin had it at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned" \
+    && sawf "Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, only commits origin does not have (it has release/0.2.0 at ${b3:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${b3:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. That is where origin had it at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned" \
     && ok "release finish ${o:-(plan)} refuses a line of a key added after the push: nothing merged, tagged or moved, and what is left for a pushed branch" || no "finish $o: rc=$rc $(out)"
 done
 fans "$KEY1"; rplan finish 0.2.0; t1=$TOK
@@ -648,10 +660,17 @@ git -C "$R" config remote.origin.url "$T/gone.git"; run $L finish 0.2.1 --hotfix
 save; git -C "$R" remote remove origin; run $L finish 0.2.1 --hotfix; [ $rc = 0 ] && saw '^plan token: ' && saw '^push: no, ' && ok "a finish that pushes nothing publishes nothing: its plan is offered" || no "no origin: rc=$rc $(out)"; back
 # origin has the branch, but not the commit: reworded above what origin has, as the text says, and the hotfix is free
 git -C "$R" push -q origin "$bp:refs/heads/release/0.3.0"; run $L finish 0.2.1 --hotfix
-two "a refused commit above what origin has of the release branch is refused too, with the way to reword it there" "only commits origin does not have (it has release/0.3.0 at ${bp:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${bp:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content. Then run"
+two "a refused commit above what origin has of the release branch is refused too, with the way to reword it there" "only commits origin does not have (it has release/0.3.0 at ${bp:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${bp:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then run"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" release/0.3.0; git -C "$w" commit -q --amend -m "a clean message"; git -C "$R" worktree remove --force "$w"
 rplan finish 0.2.1 --hotfix; [ $rc = 0 ] && [ -n "$TOK" ] && git -C "$R" push -q origin release/0.3.0 2>/dev/null && ok "reworded that way the hotfix is planned, and the release branch goes out by a plain push" || no "reworded above origin: rc=$rc $(out)"
 back
+# origin pushes to a second address that lacks the branch, and the one it fetches from has the commit: no rewording is offered, the other address is brought level by hand
+save; git -C "$R" push -q origin release/0.3.0; cp -a "$O" "$T/rel2.git"; git -C "$T/rel2.git" update-ref -d refs/heads/release/0.3.0; git -C "$R" remote set-url --add origin "$T/rel2.git"; run $L finish 0.2.1 --hotfix
+[ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${b:0:12}\"" && ! sawf 'ref record --rewrite' && ! saw '^plan token: ' \
+  && sawf "The addresses of origin do not agree on release/0.3.0: the one git fetches from has it at ${b:0:12}, with such a commit in it, and an address this finish pushes to lacks that commit. It cannot be reworded any more (qargi ref record refuses a branch that origin has). Bring the other address level by hand first (git push ADDRESS $b:refs/heads/release/0.3.0); qargi does not make that push. Then run qargi release finish 0.2.1 --hotfix again" \
+  && ok "addresses of origin that do not agree: the way out is to bring the other one level by hand" || no "two addresses: rc=$rc $(out)"
+git -C "$R" push -q "$T/rel2.git" "$b:refs/heads/release/0.3.0"; run $L finish 0.2.1 --hotfix; [ $rc = 0 ] && saw '^plan token: ' && ok "and then the hotfix is planned" || no "level: rc=$rc $(out)"
+back; rm -rf "$T/rel2.git"
 # origin has the commit: the hotfix goes through
 git -C "$R" push -q origin release/0.3.0; track -d refs/remotes/origin/release/0.3.0; b4=$(git -C "$R" commit-tree "$b^{tree}" -p "$b" < "$T/m/co")
 fans "$RULE | .release = {finish_check: \"git -C $R update-ref refs/heads/release/0.3.0 $b4\"}"; rplan finish 0.2.1 --hotfix; t1=$TOK
