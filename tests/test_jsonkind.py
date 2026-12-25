@@ -23,6 +23,7 @@ MEDIA_KINDS = ("qargi-medium-check", "qargi-medium-judge")      # drafts of the 
 ARTIFACT_KINDS = ("qargi-artifact-pointer", "qargi-artifact-check")      # drafts of the media feature: the pointer artifact check reads and its --json
 RENDER_KINDS = ("qargi-render-production",)      # a draft of the media feature: the production record render fetch writes beside a pointer
 MANAGED_KINDS = ("qargi-paths", "qargi-lead-state")      # drafts of the managed lead: what qargi reads, writes and executes for one project (`qargi paths --json`), and the manifest of a bundle of the lead's state (`qargi lead state export|import`)
+HISTORY_KINDS = ("qargi-history-stats",)      # a draft of the release after 0.3.23: the figures of the whole-suite runs; tests/test_history.py checks its document
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -713,7 +714,7 @@ class RegistryFormat(Tmp):
             self.assertTrue(J.RULES[r].strip(), r)
 
     def test_the_four_first_kinds_are_pinned_at_the_first_release_and_named_after_their_files(self):
-        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS + ARTIFACT_KINDS + RENDER_KINDS + MANAGED_KINDS))
+        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS + ARTIFACT_KINDS + RENDER_KINDS + MANAGED_KINDS + HISTORY_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
             schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
@@ -807,7 +808,7 @@ class CommandLine(Tmp):
     def test_check_of_the_directory(self):
         rc, out, err = run("check")
         self.assertEqual((rc, err), (0, ""), err)
-        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS + ARTIFACT_KINDS + RENDER_KINDS + MANAGED_KINDS)), out)
+        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS + ARTIFACT_KINDS + RENDER_KINDS + MANAGED_KINDS + HISTORY_KINDS)), out)
 
     def test_check_file_and_stdin(self):
         p = os.path.join(KINDS, "qargi-handoff.json")

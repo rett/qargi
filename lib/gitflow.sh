@@ -106,6 +106,21 @@ sha_of() { g rev-parse -q --verify "refs/heads/$1" || true; }
 # (SUITE_ENV_ID, empty when the setting is off): a set, changed or removed declaration, or a new launcher, makes earlier runs stale.
 verified() { local f; f=$(rec "$1"); [ -f "$f" ] && jq -r --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" 'select(.command == $c and (.environment.id // "") == $e) | .sha + " " + .result' "$f" 2>/dev/null; }
 
+# remote_record_ok RECORD -> whether a record that counts by `verified` may be taken for what it says (RECORD is its JSON text): one of a run of this host may, and one of a run on
+# another host (it has the member `remote`: qargi feature verify --on) while it still says, member for member, what the signed text in it says and the signature verifies under the
+# suite signers of the project as they are now (qargi marshal signers add --suite). RR_HOST is the signer, empty for a run of this host; RR_WHY says why status 1
+RR_HOST='' RR_WHY=''
+remote_record_ok() {
+  local o
+  RR_HOST='' RR_WHY=''
+  [ "$(jq -r 'has("remote")' <<<"$1" 2>/dev/null)" != false ] || return 0
+  RR_HOST=$(jq -r '.remote.principal | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}$"))' <<<"$1" 2>/dev/null); RR_HOST=${RR_HOST:-unnamed}
+  o=$(python3 -I "$QARGI_TOOL/lib/suite_remote.py" record --file <(printf '%s' "$1") --signers "$DA_STATE/marshal/$PROJ.suite-signers" 2>/dev/null) || o='{}'
+  [ "$(jq -r '.ok' <<<"$o" 2>/dev/null)" != true ] || return 0
+  RR_WHY=$(jq -r '.why // "the record could not be checked"' <<<"$o" 2>/dev/null)
+  return 1
+}
+
 # journal_ref REPO REF OLD NEW VERB -> appends one line to the lead's ref journal ($DA_STATE/ref-journal.jsonl) after a local
 # branch or tag was created (OLD empty), moved or deleted (NEW empty) by one of qargi's own verbs. `qargi local verify` and
 # `local clean` accept a change of a run's refs that this journal explains, and name the verb, so the changes the lead made while
@@ -395,7 +410,16 @@ changelog_check() {
 
 WT=''
 cleanup() {
-  [ -z "$WT" ] || { if [ "$WT" = "${BUMPWT:-}" ]; then bump_cleanup; else g worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$WT"; WT=''; fi; }
+  [ -z "$WT" ] || { if [ "$WT" = "${BUMPWT:-}" ]; then bump_cleanup; else g worktree remove --force "$WT" >/dev/null 2>&1 || true; rm_checkout "$WT" || true; WT=''; fi; }
+}
+# rm_checkout DIR -> DIR, a temporary checkout, is gone, also when a program that ran in it left directories nobody may write to (rm -rf stops at those); status 1, with a
+# warning that names it, when it could not be removed
+rm_checkout() {
+  rm -rf -- "$1" 2>/dev/null && return 0
+  find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null
+  rm -rf -- "$1" 2>/dev/null && return 0
+  echo "qargi: warning: the temporary checkout $1 could not be removed (what ran in it left something this user may not remove): remove it by hand" >&2
+  return 1
 }
 # bump_worktree COMMIT -> WT: a detached temporary worktree there, made with git directly, not through g: the one declared exception of a dry run (QARGI_DRY=1),
 # for the verb whose plan already builds its commit in a worktree (release start). It is the only such caller. BUMPWT names the worktree before git is asked to
@@ -443,8 +467,9 @@ lead_advice() {
 }
 on_exit() { squeue_release; history_end interrupted; marshal_hold_stop; busy_end; cleanup; intent_unlock; }
 trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it ended
-worktree() { # commit-ish -> a detached temporary worktree there (WT)
-  WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
+worktree() { # commit-ish [DIR] -> a detached temporary worktree there (WT): DIR when the caller has chosen the path (nothing may be there yet), else a new name
+  if [ -n "${2:-}" ]; then WT=$2; mkdir -m 700 -- "$WT" || { WT=''; fail "could not make the directory $2 for a temporary worktree of $1"; }
+  else WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX"); fi
   # This detached-worktree helper has these callers: feature verify, release verify, the release preflight and finish_check, the release site build, the join of master's history (release.sh) and merge_step (the merge of the finishing and syncing verbs).
   # Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects (feature finish compares the tree it made).
   # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
@@ -665,7 +690,7 @@ suite_env_finding() { # MODE MESSAGE [AFTER]: with refuse a refusal (AFTER ends 
 suite_env_status() {  # AGAIN: the command line that verifies again
   local f rid
   [ -z "${SUITE_ENV_FINDING:-}" ] || echo "  $SUITE_ENV_FINDING"
-  f=$(rec "$1"); [ -f "$f" ] || return 0
+  f=$(rec "$1"); [ -s "$f" ] || return 0   # an emptied record (record_drop) is no run
   rid=$(jq -r '.environment.id // ""' "$f" 2>/dev/null) || return 0
   if [ "$rid" != "${SUITE_ENV_ID:-}" ]; then
     if [ -n "${SUITE_ENV_FINDING:-}" ] && [ -z "${SUITE_ENV_ID:-}" ]; then   # an invalid declaration or an unreadable file is not "off": the answers give no declaration at all
@@ -680,14 +705,14 @@ suite_env_status() {  # AGAIN: the command line that verifies again
 suite_env_waived_line() {
   local f l
   f=$(rec "$1"); [ -f "$f" ] || return 0
-  l=$(jq -r '(.environment // {}) as $e | [($e.parts // {}) | to_entries[] | select(.value == "waived-failed") | .key] as $p | if ($p | length) == 0 then empty else "\($p | join(", ")) waived-failed (\(($e.codes // []) | join(", ")))" end' "$f" 2>/dev/null) || return 0
+  l=$(jq -r '(.environment // {}) as $e | [($e.parts // {}) | to_entries[] | select(.value == "waived-failed") | .key] as $p | if ($p | length) == 0 then empty else "\($p | join(", ")) waived-failed (\(($e.codes // []) | join(", ")))" | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  verify.environment: $l: that run was made under a waiver"
 }
 # suite_env_note BRANCH -> " (verify.environment: cpu waived-failed)" for the end of a verdict line, when the last run of the branch had a waived part fail
 suite_env_note() {
   local f l
   f=$(rec "$1"); [ -f "$f" ] || return 0
-  l=$(jq -r '[((.environment // {}).parts // {}) | to_entries[] | select(.value == "waived-failed") | "\(.key) waived-failed"] | join(", ")' "$f" 2>/dev/null) || return 0
+  l=$(jq -r '[((.environment // {}).parts // {}) | to_entries[] | select(.value == "waived-failed") | "\(.key) waived-failed"] | join(", ") | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?")' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || printf ' (verify.environment: %s)' "$l"
 }
 # suite_env_prepare AGAIN BRANCH HEAD -> before the worktree of a verify: the attempt the launcher makes for the run (suite_env.py probe) and the waiver
@@ -836,16 +861,20 @@ suite_env_not_member() {
 # run_suite_cmd COMMAND LABEL -> runs one whole-suite command in the worktree WT: through run_clean as before when verify.environment is off; when on, through the
 # launcher with the command in its argv only. The report of the launcher goes to ENV_DIR/LABEL.json and decides what the status means: a complete report
 # makes the status the command's; a refusal or a missing report is noted in ENV_DIR (refused, noreport) for suite_env_settle and the status is never 0.
+# Every command gets an empty file of its own, SKIPS_DIR/LABEL, named in SUITE_SKIPS: its skip report (docs/reference/skip-report.md), which suite_skips reads after the
+# run. A file that cannot be made is no report: the command then runs without the name, and never with one that the caller of qargi has.
 run_suite_cmd() {
-  local cmd=$1 label=${2:-suite} rep rc=0 st route=scope
+  local cmd=$1 label=${2:-suite} rep rc=0 st route=scope skips=''
+  if [ -n "${SKIPS_DIR:-}" ] && ( umask 077; set -C; : > "$SKIPS_DIR/$label" ) 2>/dev/null; then skips=$SKIPS_DIR/$label; fi
   # git's replace objects are off for the command too (a suite that reads a tracked file with `git show` sees what the checkout holds); with the launcher the setting is made
   # inside it, since the launcher builds the environment from an allowlist
-  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 bash -c "$cmd"; return; fi
+  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" env -u SUITE_SKIPS GIT_NO_REPLACE_OBJECTS=1 ${skips:+"SUITE_SKIPS=$skips"} bash -c "$cmd"; return; fi
   rep=$ENV_DIR/$label.json
   local -a opt=()
   [ -z "${ENV_CPU_CODE:-}" ] || { opt=(--cpu-route no-scope --cpu-code "$ENV_CPU_CODE"); route=noscope; }
+  [ -z "$skips" ] || opt+=(--skips "$skips")
   jq -e 'has("cpu_quota") and .cpu_quota == null' >/dev/null 2>&1 <<<"$SUITE_ENV" && route=noscope
-  run_clean "$WT" python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- bash -c "$cmd" || rc=$?
+  run_clean "$WT" env -u SUITE_SKIPS python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- bash -c "$cmd" || rc=$?
   st=missing
   [ -f "$rep" ] && st=$(jq -r 'if .complete == true then (if ((.refused // []) | length) > 0 then "refused " + (.refused | join(" ")) else "ok" end) else "incomplete" end' "$rep" 2>/dev/null)
   case $st in
@@ -948,8 +977,11 @@ run_suite_logged() {
   # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
-  ENV_DIR=''
+  ENV_DIR='' SKIPS_DIR=''
   if ( umask 077; mkdir -p "$DA_STATE/suite-logs" && : > "$SUITE_LOG" ) 2>/dev/null; then
+    SKIPS_DIR=$DA_STATE/suite-logs/$PROJ.${1//\//_}.skips   # the skip reports of this run, one per command, beside the log; a run that cannot have them has no report, and nothing else changes
+    rm -rf "$SKIPS_DIR"
+    ( umask 077; mkdir "$SKIPS_DIR" ) 2>/dev/null || { SKIPS_DIR=''; echo "qargi: warning: the directory for the skip reports of this run cannot be made in $DA_STATE/suite-logs: the run has no skip report" >&2; }
     if [ -n "${SUITE_ENV:-}" ]; then   # the reports of the launcher, one per command of this run, beside the log
       ENV_DIR=$DA_STATE/suite-logs/$PROJ.${1//\//_}.env
       rm -rf "$ENV_DIR"
@@ -996,6 +1028,24 @@ history_end() {
 # suite_failing_names LOG -> the failing-test lines of a suite log (`FAIL name`, `FAIL: name` and `--- FAIL: name`), each once, in the order they appear: what the failure
 # report below prints and what the history of the run (history_end) stores
 suite_failing_names() { grep -E '^(FAIL( |:)|--- FAIL: )' "$1" | awk '!s[$0]++' || true; }
+# gate_order_advice LOG GATE -> one advice line when the failed gate GATE ran after a gate of its own tier that took at least 2 s more and at least
+# twice as long (the `== gate` lines of run_gates in LOG): the declared order put a slower gate first. The seconds are whole seconds of $SECONDS, so a
+# gate of milliseconds may read 1 s; the margin keeps such a reading from giving advice. Advice only: it changes no result and refuses nothing.
+gate_order_advice() {
+  local line
+  line=$(awk -v g="$2" '
+    # the start of a gate, `== gate NAME (TIER): ...`: its tier
+    /^== gate .* \((feature|release)\): / { n = substr($0, 9); sub(/ \((feature|release)\): .*$/, "", n); t = substr($0, 9 + length(n) + 2); sub(/\).*$/, "", t)
+      if (!(n in tier)) tier[n] = t; next }
+    # the end of a gate that ran, `== gate NAME: pass|fail (Ns)`
+    /^== gate .*: (pass|fail) \([0-9]+s\)$/ { n = substr($0, 9); sub(/: (pass|fail) \([0-9]+s\)$/, "", n); s = $NF; gsub(/[^0-9]/, "", s)
+      if (n == g && $0 ~ /: fail \([0-9]+s\)$/) {
+        for (k = 1; k <= m; k++) if (tier[ran[k]] == tier[g] && secs[k] + 0 >= s + 2 && secs[k] + 0 >= 2 * s && (slow == "" || secs[k] + 0 > slows + 0)) { slow = ran[k]; slows = secs[k] }
+        if (slow != "") printf "advice: gate %s (%ss) failed after gate %s (%ss) of tier %s, which took longer: declare the gates cheapest first, since a run stops at the first failed gate\n", g, s, slow, slows, tier[g]
+        exit }
+      ran[++m] = n; secs[m] = s }' "$1")
+  [ -z "$line" ] || printf '%s\n' "$line"
+}
 # suite_failure_report -> after a failed run_suite_logged, the last lines of the verb's output: the failing steps (`FAILED: step` lines of
 # tests/run.sh) and failing tests (`FAIL name`, `FAIL: name` and `--- FAIL: name` lines) its report holds, where its own logs of the failed
 # steps are (`logs of the failed steps: DIR`), and the log of the whole run. Any gate may print these lines (the help of feature verify names
@@ -1008,6 +1058,7 @@ suite_failure_report() {
     dir=$(sed -n 's/^logs of the failed steps: //p' "$f" | tail -1)
     gate=$(sed -n 's/^== gate \(.*\): fail ([0-9]*s)$/\1/p' "$f" | head -1)
     [ -z "$gate" ] || echo "failing gate: $gate"
+    [ -z "$gate" ] || gate_order_advice "$f" "$gate"
     if [ -n "$steps" ]; then echo "failing steps:"; printf '%s\n' "$steps" | head -20 | sed 's/^/  /'; fi
     if [ -n "$names" ]; then echo "failing tests:"; printf '%s\n' "$names" | head -20 | sed 's/^/  /'; fi
     if [ -z "$steps$names" ]; then echo "no failing test name in the output; its last lines:"; tail -5 "$f" | sed 's/^/  /'; fi
@@ -1041,6 +1092,7 @@ other_runs_warning() {
     [ "$pid" != "$$" ] || continue   # this run's own mark
     case $qp in *" $pid "*) continue;; esac   # named by the queue
     b=${f##*/}; b=${b#"$PROJ".}; b=${b%.pid}
+    case $b in verify-on.*) continue;; esac   # it waits for a run on another host
     echo "qargi: warning: another whole-suite run of $PROJ is in progress ($b, pid $pid): two suites at once slow both and can fail on timeouts; going on" >&2
   done
   reg_load
@@ -1081,21 +1133,120 @@ suite_mode() {
 # record_suite BRANCH SHA RESULT SECONDS: the record of the last whole-suite run of BRANCH (the head, the verdict, when, the command, how
 # long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
 # (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
-# chooses). `feature finish` reads both to write its proof line (proof_line).
+# chooses). `feature finish` reads both to write its proof line (proof_line). With a skip report from every command of the run it holds `skips` (suite_skips).
+# A run of develop is also the new skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
+# pass the record of an earlier run stays. After a fail it goes: an older pass of the same commit would let `feature finish` merge although the newest run failed.
 record_suite() {
+  local j
+  j=$(suite_record "$2" "$3" "$4") || j=''
+  record_keep "$1" "$2" "$3" <<<"$j"
+  [ "$1" != develop ] || skips_reference_keep <<<"$j"
+}
+# record_keep BRANCH SHA RESULT -> the record on standard input (empty: it could not be made) becomes the record of BRANCH, or the verb ends as record_suite says
+record_keep() {
+  local f
+  if ! record_put "$1"; then
+    f=$(rec "$1")
+    [ "$3" != pass ] || fail "the record of the whole-suite run of $1 could not be written ($f): this pass does not count, and a record of an earlier run stays as it was"
+    record_drop "$1" || fail "the record of the whole-suite run of $1 could not be written, and the record of an earlier run could not be removed ($f): the suite failed at $2, and $f does not say so; remove it before any finish"
+    fail "the record of the whole-suite run of $1 could not be written ($f): the suite failed at $2, and the record of an earlier run no longer counts; verify again once the file can be written"
+  fi
+}
+# record_drop BRANCH -> BRANCH has no record of a run any more: the file is removed or, in a directory that refuses that, emptied (every reader takes an empty file for no
+# run). Neither needs free space. The status is 1 when the old record is still there.
+record_drop() {
+  local f; f=$(rec "$1")
+  rm -f -- "$f" 2>/dev/null || { : > "$f"; } 2>/dev/null
+}
+# record_put BRANCH -> the record on standard input becomes the record of BRANCH
+record_put() { rdir_put "$(rec "$1")"; }
+# rdir_put FILE -> standard input becomes FILE, a file of RDIR: a temporary file beside it and a rename, so that a reader sees the old one or the new one and never a
+# part. The status is 1, and the old file stays, when it cannot be written or the input is empty (an empty line too: what `<<<` makes of an empty value).
+rdir_put() {
+  local t
+  t=$(mktemp "$RDIR/.record.XXXXXX") || return 1
+  if cat > "$t" && grep -q . "$t" && mv -f "$t" "$1"; then return 0; fi
+  rm -f "$t"; return 1
+}
+# skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and
+# the id of verify.environment, empty when off). The dot after the project keeps it apart from every record (rec: PROJECT-BRANCH.json); no release verb reads it.
+skips_reference() { printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -c1-16)"; }
+# skips_reference_keep -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on: the cases that a run
+# on this host leaves out, {sha, at, command, environment_id, skips}. Only a pass that holds `skips` is one; after any other record the reference stays what it was. It
+# decides nothing, so a file that cannot be written is a warning.
+skips_reference_keep() {
+  local j f
+  j=$(jq -c 'select(.result == "pass" and (.skips | type) == "array") | {sha, at, command, environment_id: (.environment.id // null), skips}' 2>/dev/null) || j=''
+  [ -n "$j" ] || return 0
+  f=$(skips_reference "$(jq -r '.command' <<<"$j")" "$(jq -r '.environment_id // ""' <<<"$j")")
+  rdir_put "$f" <<<"$j" || echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2
+}
+# skips_read FILE [GATE] -> the cases of one skip report as a JSON array of strings, in the order written and with repeats, each after "GATE: " when GATE is given; `null`
+# when it is no report: no file, a link, or a last line that is not a whole line `end` (the suite stopped before it was done). An empty line is no case. A second `end`
+# before the last line is no report either: two suites wrote into one file, and whether both were done cannot be told.
+skips_read() {
+  if [ ! -f "$1" ] || [ -L "$1" ]; then echo null; return 0; fi
+  jq -Rsc --arg p "${2:+$2: }" 'split("\n") | if .[-1] != "" or .[-2] != "end" then null else .[:-2] | if index("end") != null then null else map(select(test("[^ \t\r]")) | $p + .) end end' "$1" 2>/dev/null || echo null
+}
+# suite_skips -> the cases the run just made did not run, as one JSON array over its commands (the test command, or each gate that ran, its name before each case);
+# `null` when a command of the run left no report. A gate that did not run (an earlier one failed, or another covers it) has none to leave.
+suite_skips() {
+  local i name
+  if [ -z "${SKIPS_DIR:-}" ]; then echo null; return 0; fi
+  if [ -z "${GATES:-}" ]; then skips_read "$SKIPS_DIR/suite"; return 0; fi
+  while IFS=$'\t' read -r i name; do
+    skips_read "$SKIPS_DIR/$(printf 'gate-%03d' "$i")" "$name"
+  done < <(jq -rn '[inputs] | to_entries[] | select(.value.result == "pass" or .value.result == "fail") | "\(.key)\t\(.value.name)"' "${GATES_FILE:-/dev/null}" 2>/dev/null) \
+    | jq -sc 'if length == 0 or any(.[]; . == null) then null else add end'
+}
+# suite_record SHA RESULT SECONDS -> the record of the run just made, as one line of JSON (record_suite says what it holds)
+suite_record() {
   local gj=null ej run=command
   # with declared gates the record also lists each gate's name, tier and result, in the order they ran
   if [ -n "${GATES:-}" ]; then run=gates; gj=$(jq -sc '.' "${GATES_FILE:-/dev/null}" 2>/dev/null) || gj='[]'; [ -n "$gj" ] || gj='[]'; fi
   # with verify.environment the record also holds what the launcher applied (suite_env_record); off: no such member, the record is as it always was
   ej=$(suite_env_record) || die "the environment of the run cannot be recorded (see above); nothing is recorded"; [ -n "$ej" ] || ej=null
-  jq -nc --arg s "$2" --arg r "$3" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$4" --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
-    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end)' > "$(rec "$1")"
+  # the skips go through a file: a long list does not fit in an argument
+  jq -nc --arg s "$1" --arg r "$2" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$3" --slurpfile k <(suite_skips) --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
+    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end) + (if $k[0] == null then {} else {skips:$k[0]} end)'
 }
-# gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate
+# gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate. What is no visible character is
+# printed as a question mark, here and in the lines of verify.environment: a record may hold the texts of another host (feature verify --on)
 gates_line() {
   local f l; f=$(rec "$1"); [ -f "$f" ] || return 0
-  l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") end' "$f" 2>/dev/null) || return 0
+  l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  gates: $l"
+}
+# skips_line BRANCH -> "  lines not run: N ..." from the last record of BRANCH, when it holds `skips` (suite_skips); nothing for a run with no complete skip report. Lines and not
+# cases: a suite may report every line of its log that speaks of a skip, and what such a line says is the suite's own.
+skips_line() {
+  local f n; f=$(rec "$1"); [ -f "$f" ] || return 0
+  n=$(jq -r 'if (.skips | type) == "array" and (has("remote") | not) then .skips | length else empty end' "$f" 2>/dev/null) || return 0
+  [ -z "$n" ] || echo "  lines not run: $n (the suite's own report)"
+}
+# remote_note BRANCH -> for a record of a run on another host, what the verdict line of `feature status` says of it: whose run it was, and whether it counts (remote_record_ok)
+remote_note() {
+  local j; j=$(cat "$(rec "$1")" 2>/dev/null) || return 0
+  if remote_record_ok "$j"; then
+    [ -z "$RR_HOST" ] || printf ' (run on another host, %s%s)' "$RR_HOST" "$(jq -r 'if .result == "pass" then "; counts for finish, not for a release" else "" end' <<<"$j")"
+  else printf ' (run on another host, %s; %s)' "$RR_HOST" "$(jq -r --arg w "$RR_WHY" 'if .result == "pass" then "it does not count: " + $w else "not signed by an accepted key" end' <<<"$j")"; fi
+}
+# remote_lines BRANCH -> the lines of the plan of `feature finish` for a pass of a run on another host, which finish_remote_gate has checked; nothing for a run of this host
+remote_lines() {
+  jq -r 'select(has("remote")) | .remote as $r | ($r.reference | if type == "object" then . else {} end) as $f
+    | "whole suite: pass at \(.sha[:7]), run on another host (\($r.principal)), ended \(.at), signature good",
+      "  not run there: \(.skips | length) line(s), each also not run here at develop \($f.sha // "" | tostring | .[:7]) (local pass of \($f.at // "" | tostring | .[:10])); not run here, run there: \($f.lacking // "unknown") line(s)"' "$(rec "$1")" 2>/dev/null || true
+}
+# suite_history_line HEAD -> "  runs of this head, oldest first: fail (ran AT; took Ns), pass (...)": the whole-suite runs of the commit HEAD that the history holds
+# (lib/history.py), the newest ten. The record of a branch holds the last run only, so a fail before a pass of the same commit is seen here and nowhere else. It is shown
+# and refuses nothing. A run of another host names it, and one of another command or verify.environment says so. A single pass or fail of this host is the run the record
+# shows, so it gets no line; a history that cannot be read gets the message of history.py on standard error.
+suite_history_line() {
+  python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind suite --head "$1" --limit 10 --json </dev/null | jq -r --arg c "$TESTCMD" --arg e "${SUITE_ENV_ID:-}" '
+    .matched as $m | (.entries | reverse) as $r
+    | if $m == 0 or ($m == 1 and ($r[0] | (.result == "pass" or .result == "fail") and (has("host") | not))) then empty
+      else "  runs of this head, \(if $m > ($r | length) then "the newest \($r | length) of \($m)" else "oldest first" end): "
+        + ($r | map("\(.result) (\(if .host then "on \(.host); " else "" end)\(if .command == $c and (.environment_id // "") == $e then "" else "another command or environment; " end)ran \(.started); took \(.seconds)s)") | join(", ")) end' || true
 }
 # proof_line BRANCH HEAD -> PROOF_LINE and PROOF_WHY (called directly, never in $( ): a subshell would lose them). The proof line of `feature finish` (docs/flow/git-flow.md,
 # .github/proof.py reads it in CI): one line of ASCII, at most 400 bytes, what the verify record of BRANCH says of its head, as a claim and no proof:
@@ -1114,6 +1265,7 @@ proof_line() {
   [ -f "$f" ] || { PROOF_WHY='no verify record'; return 0; }
   snap=$(jq -c 'select(type == "object")' "$f" 2>/dev/null) || snap=''
   [ -n "$snap" ] && [ "$(wc -l <<<"$snap")" = 1 ] || { PROOF_WHY='the verify record is malformed'; return 0; }
+  [ "$(jq 'has("remote")' <<<"$snap")" = false ] || { PROOF_WHY='the whole suite ran on another host'; return 0; }   # the line would claim a run that the record's host did not make
   # every field starts with a mark, so that an empty one is not lost when the line is split
   fields=$(jq -r --arg m "$mark" 'def s: if type == "string" then . else "" end;
     [ ($m + (.sha | s)), ($m + (.result | s)), ($m + (.tree | s)), ($m + (.run | s)), ($m + (.at | s)),

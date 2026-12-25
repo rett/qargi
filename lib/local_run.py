@@ -208,7 +208,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import attempts as A
 import lane as LN
-import suite_queue as SQ  # noqa: E402  (try_flock, RETRIES: the same short retry for a probe of `local list --lanes` that the whole-suite queue makes)
+import suite_queue as SQ  # noqa: E402  (try_flock, RETRIES: the same short retry for a probe of `local list --lanes` that the whole-suite queue makes; beside_note)
 import prepared_request as PR
 import refusal
 import refusal as RF
@@ -4849,6 +4849,9 @@ def main(argv):
             return 0
         with os.fdopen(8, "rb") as stream:
             pending = A.decode(stream.read(2 * A.MAX_REFS + A.MAX_RECORD + 1))
+        beside = SQ.beside_note(paths.state())           # a whole-suite run on this host is said once and changes nothing: the run neither waits for it nor is refused
+        if beside:
+            print("qargi: note: " + beside, file=sys.stderr, flush=True)
         return run_it(plan, run, pending)
     except (A.Refuse, OSError) as e:
         print("qargi: lifecycle: %s" % str(e)[:1000], file=sys.stderr)
