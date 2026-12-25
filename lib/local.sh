@@ -1397,11 +1397,11 @@ live_owned() {
   done
 }
 
-# live_open NAME... : after live_owned, LIVE_OPEN, the note of a refused clean about the changed refs NAME that no pattern covers: what may be named, and that the person
-# learns first which tool writes them. Empty when the answer has a reason of its own (LIVE_WHY), the project no stored answers, or no pattern could ever cover one of them.
+# live_open NAME... : after live_owned gave LIVE_SET (the project has stored answers), LIVE_OPEN, the note of a refused clean about the changed refs NAME that no pattern covers: what may be named, and that the person
+# learns first which tool writes them. Empty when the answer has a reason of its own (LIVE_WHY) or no pattern could ever cover one of them.
 live_open() {
   local n
-  [ $# -gt 0 ] && [ -z "$LIVE_WHY" ] && [ -n "$LIVE_SET" ] || return 0
+  [ $# -gt 0 ] && [ -z "$LIVE_WHY" ] || return 0
   n=$(printf '%s\n' "$@" | python3 -I "$QARGI_TOOL/lib/owned_approval.py" nameable) && [[ $n =~ ^[0-9]+$ ]] || return 3
   [ "$n" != 0 ] || return 0
   LIVE_OPEN="$n changed ref(s) outside refs/heads, refs/tags and refs/remotes are named by no pattern of runs.owned_refs. Find out first which tool writes them; refs that are that tool's own can be named: $LIVE_SET"
@@ -1553,7 +1553,7 @@ compare() {
     esac || return 3
     bad=1
   done
-  live_open ${open[@]+"${open[@]}"} || return 3
+  [ -z "$LIVE_SET" ] || live_open ${open[@]+"${open[@]}"} || return 3
   if [ "${#LN[@]}" -gt 0 ]; then
     keys=$(set -o pipefail; printf '%s\n' "${!LN[@]}" | LC_ALL=C sort) && mapfile -t names <<<"$keys" || return 3
     short=''
