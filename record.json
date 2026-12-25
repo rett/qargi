@@ -4,20 +4,14 @@
  "goal": "join with develop after 0.3.24 and with the other-host work; remaining standard testing parts",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-24T20:06:19Z",
-  "worktree": "2cdb56d93550c225",
-  "succeeds": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-25T08:26:33Z",
- "finished_at": null,
+ "finished_at": "2026-12-25T08:34:55Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 29,
- "updated_at": "2026-12-25T08:26:33Z",
+ "rev": 30,
+ "updated_at": "2026-12-25T08:34:55Z",
  "feature": "standard-testing",
  "project": "qargi"
 }
