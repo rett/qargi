@@ -43,7 +43,48 @@ absent changes nothing, and turning it off, removing it or removing the object t
 leaf, of its parent object and a whole file are compared the same way.
 
   gated_answers.py owner-policy FILE              the effective owner answers of the answers FILE as one line of JSON (the basis of a plan token)
-  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line"""
+  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line
+
+The push answers say what is pushed to origin without the owner being asked each time. They are not stored here either: a change that widens
+one takes a plan token and the owner's words, a narrowing is plain, and a member run changes none of them. The one list of them, PUSH_ANSWERS,
+with the default an absent answer means and the order of its values from the narrowest to the widest:
+  lead.push.local           false, true                       the session leading may push agent branches and open pull requests
+  lead.push.cloud           none, branches                    the cloud lead may push agent branches and open pull requests
+  lead.push.branch_pattern  agent/* (default)                 the branches a lead may push; two patterns cannot be compared, so a change
+                                                              away from agent/* (the widest one project validate allows) is a narrowing
+                                                              and every other change a widening
+  lead.push.merge           never, ask (default)              the merges a lead may ask the person for
+  lead.push.release         never, ask (default)              the releases a lead may ask the person for
+  branches.push_features    never (default), when-shared, always   whether feature start, merge and sync push the feature branch
+  branches.push_develop     false, true (default)             whether feature finish pushes develop
+lead.push.credential_file and lead.push.vault_id (where the cloud token is kept) grant nothing and are not among them. What is compared is the
+effective value (push_policy): an absent answer counts as its default, and so does an answer under a holder that is not an object (lead,
+lead.push or branches given as a string, say), which no reader takes as a grant; the holder is kept under its own name, so the policy line of
+such a file never equals that of a valid one. A value outside its order (lead.push.local 1, say) cannot be compared, and a change from or to
+one counts as a widening.
+
+  gated_answers.py push-policy FILE              the effective push answers of the answers FILE as one line of JSON
+  gated_answers.py push-changed NEWFILE [STORED]  the seven push answers, NEWFILE against STORED (absent or empty: none stored), in the order
+                                                 above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, the values as JSON and KIND widened,
+                                                 narrowed or unchanged
+  gated_answers.py push-text < ROWS              the lines a plan shows for those seven rows, with what the new value grants under each that
+                                                 changes (the texts of PUSH_ANSWERS); no token covers them
+  gated_answers.py push-flow FILE                what the flow pushes by itself under the answers FILE, one line in the same words (qargi lead status)
+
+The attribution rule (review.trailer_policy reject) makes qargi review check, feature verify and finish and the release verbs refuse a commit
+with an attribution line. The answers it is read from (lib/gitflow.sh trailer_load) are not stored here either: a change that weakens the rule
+while it is on takes a plan token and the owner's words in qargi project set and unset (lib/project.sh trailer_answer_gate), and no whole
+answers file weakens it. Switching it on, making it stricter and every change while it is off are plain. The one list of them, TRAILER_ANSWERS,
+with what counts as a weakening (trailer_changed):
+  review.trailer_policy   any value but reject: every other one (none, null, an unknown word, no review object) is read as off
+  review.reject_trailers  a key taken out that no key left covers (letter case does not count, and X-* covers X-Request-Id); so an emptied or
+                          removed list, and a value that is no list of keys
+  repo.long_lived         a branch the rule read until now: a finish never reads a commit that a long-lived branch or the upstream line holds
+  upstream.into           the same: the upstream line of a fork (null: no upstream object; "upstream" when the object names none)
+
+  gated_answers.py trailer-changed NEWFILE [STORED]  the four answers, NEWFILE against STORED (absent or empty: none stored, so no rule), in the
+                                                 order above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND weakened, changed or unchanged
+A file that cannot be read exits 2."""
 import json
 import os
 import re
@@ -101,6 +142,178 @@ def owner_changed(new, old):
     """The owner answers whose effective value differs between the answers NEW and OLD (OLD None: nothing stored), in a fixed order."""
     a, b = owner_policy(new), owner_policy(old or {})
     return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
+
+
+# the push answers: path -> (default, order from the narrowest to the widest, what it is about, what each value of the order grants). An order of None: the
+# rule of push_kind for the branch pattern, whose one text stands for every value. The two texts are what a plan shows under a changed answer (push_text)
+# and what qargi lead status says of the flow (push_flow)
+_RELEASE_UNREAD = "nothing reads this answer yet: no lead gets a release tool, and each release takes its own approval"
+PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading", (
+                    "asks before every push",
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the owner's word "
+                    "(the pattern is an instruction: only branch protection on origin enforces it)")),
+                "lead.push.cloud": ("none", ("none", "branches"), "the cloud lead", (
+                    "never pushes",
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; its token can write to every branch that origin does not protect")),
+                "lead.push.branch_pattern": ("agent/*", None, "the branches a lead with a grant is told to push",
+                                             "the ones this pattern matches (an instruction: only branch protection on origin enforces it)"),
+                "lead.push.merge": ("ask", ("never", "ask"), "the cloud lead's merge tool", (
+                    "not given to it",
+                    "given to it, and the owner is asked for each merge")),
+                "lead.push.release": ("ask", ("never", "ask"), "releases by a lead", (_RELEASE_UNREAD, _RELEASE_UNREAD)),
+                "branches.push_features": ("never", ("never", "when-shared", "always"), "feature branches", (
+                    "not pushed by start, merge and sync",
+                    "pushed by start, merge and sync when origin already has the branch",
+                    "pushed by start, merge and sync")),
+                "branches.push_develop": (True, (False, True), "develop", (
+                    "not pushed by feature finish",
+                    "pushed by feature finish, under its plan and your words"))}
+PUSH_HOLDERS = ("lead", "lead.push", "branches")
+WIDEST_PATTERN = "agent/*"
+PATTERN_RE = re.compile(r"agent/[A-Za-z0-9._*-]*")     # what project validate takes for lead.push.branch_pattern
+
+
+def _json(value):
+    """The canonical JSON of VALUE, one line: what two values are compared by, so that true and 1 or 1 and 1.0 never count as equal."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def push_policy(doc):
+    """The effective push answers of the answers DOC: {path: value}, an absent answer as its default. A holder that is not an object (lead,
+    lead.push or branches) grants nothing, so the answers under it count as their defaults, and it is kept as it is under its own name, so
+    the policy never equals that of a valid file."""
+    out = {}
+    doc = doc if isinstance(doc, dict) else {}
+    for holder in PUSH_HOLDERS:
+        parent, _, key = holder.rpartition(".")
+        held, node = _get(doc, parent) if parent else (True, doc)
+        if held and isinstance(node, dict) and key in node and not isinstance(node[key], dict):
+            out[holder] = node[key]
+    for path, (default, *_) in PUSH_ANSWERS.items():
+        held, value = _get(doc, path)
+        out[path] = value if held else default
+    return out
+
+
+def _rank(value, order):
+    """The place of VALUE in ORDER, compared by type and value; None when it is not there."""
+    for n, v in enumerate(order):
+        if _json(v) == _json(value):
+            return n
+    return None
+
+
+def push_kind(path, old, new):
+    """widened, narrowed or unchanged: what the change of the push answer PATH from OLD to NEW does. A value outside the order of PATH
+    counts as a widening (fail closed); for the branch pattern a change away from agent/* to a pattern validate takes is a narrowing, and
+    every other change a widening."""
+    if _json(old) == _json(new):
+        return "unchanged"
+    order = PUSH_ANSWERS[path][1]
+    if order is None:
+        narrower = _json(old) == _json(WIDEST_PATTERN) and isinstance(new, str) and PATTERN_RE.fullmatch(new)
+        return "narrowed" if narrower else "widened"
+    a, b = _rank(old, order), _rank(new, order)
+    if a is None or b is None or b > a:
+        return "widened"
+    return "narrowed"
+
+
+def push_changed(new, old):
+    """The seven push answers of the answers NEW against OLD (OLD None: nothing stored), in the order of PUSH_ANSWERS: a list of
+    (path, old value, new value, kind), kind widened, narrowed or unchanged."""
+    a, b = push_policy(new), push_policy(old or {})
+    return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
+
+
+def push_meaning(path, value):
+    """What VALUE of the push answer PATH grants, one line."""
+    _, order, about, grants = PUSH_ANSWERS[path]
+    if order is None:
+        return "%s: %s" % (about, grants)
+    n = _rank(value, order)
+    return "%s: %s" % (about, "a value qargi does not know" if n is None else grants[n])
+
+
+def push_text(lines):
+    """The lines a plan shows for the seven rows LINES of push-changed: each answer, and under one that changes what its new value grants. The
+    token of a plan covers the rows and never this text. ValueError when LINES are not those rows."""
+    rows = [line.split("\t") for line in lines]
+    if [r[0] for r in rows] != list(PUSH_ANSWERS) or any(len(r) != 4 or r[3] not in ("widened", "narrowed", "unchanged") for r in rows):
+        raise ValueError("the seven rows of push-changed are expected")
+    out = []
+    for path, old, new, kind in rows:
+        if kind == "unchanged":
+            out.append("  %s: %s (unchanged)" % (path, new))
+        else:
+            out += ["  %s: %s -> %s (%s)" % (path, old, new, kind), "      " + push_meaning(path, json.loads(new))]
+    return out
+
+
+def push_flow(doc):
+    """What the flow pushes by itself under the answers DOC, one line, read as lib/gitflow.sh reads it: a value of branches.push_features other than
+    when-shared and always pushes nothing, and only false keeps feature finish from pushing develop."""
+    branches = doc.get("branches") if isinstance(doc, dict) and isinstance(doc.get("branches"), dict) else {}
+    features = branches.get("push_features")
+    features = "never" if features is None or features is False else features
+    known = features if features in ("when-shared", "always") else "never"
+    develop = branches.get("push_develop") is not False
+    return "%s (branches.push_features %s); %s%s" % (push_meaning("branches.push_features", known), features if isinstance(features, str) else _json(features),
+                                                     push_meaning("branches.push_develop", develop), "" if develop else " (branches.push_develop false)")
+
+
+# the answers the attribution rule is read from (lib/gitflow.sh trailer_load), in the order a plan shows them
+TRAILER_ANSWERS = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into")
+
+
+def trailer_policy(doc):
+    """The effective answers of the attribution rule in the answers DOC, {path: value}, as lib/gitflow.sh trailer_load reads them: null and false
+    count as absent, and an absent answer as its default. upstream.into is null when there is no upstream object, or an empty one."""
+    doc = doc if isinstance(doc, dict) else {}
+    review = doc.get("review") if isinstance(doc.get("review"), dict) else {}
+    repo = doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
+    up = doc.get("upstream") if isinstance(doc.get("upstream"), dict) else {}
+
+    def held(node, key, default):
+        value = node.get(key)
+        return default if value is None or value is False else value
+
+    return {"review.trailer_policy": held(review, "trailer_policy", "none"),
+            "review.reject_trailers": held(review, "reject_trailers", []),
+            "repo.long_lived": held(repo, "long_lived", ["master", "develop"]),
+            "upstream.into": held(up, "into", "upstream") if up else None}
+
+
+def trailer_on(doc):
+    """Is the attribution rule on in the answers DOC? Only the value reject switches it on."""
+    return trailer_policy(doc)["review.trailer_policy"] == "reject"
+
+
+def _trailer_unread(policy):
+    """The branches whose commits a finish never reads under the effective answers POLICY: the long-lived ones and the upstream line."""
+    long_lived = policy["repo.long_lived"]
+    return {b for b in (long_lived if isinstance(long_lived, list) else []) + [policy["upstream.into"]] if isinstance(b, str)}
+
+
+def _trailer_covers(wide, key):
+    """Does the refused key WIDE refuse every line the key KEY refuses? * stands for letters, digits and hyphens; letter case does not count."""
+    return re.fullmatch("[a-z0-9*-]*".join(re.escape(p) for p in wide.lower().split("*")), key.lower()) is not None
+
+
+def trailer_changed(new, old):
+    """The answers of the attribution rule in the answers NEW against OLD (OLD None: nothing stored), in the order of TRAILER_ANSWERS: a list of
+    (path, old value, new value, kind), kind weakened, changed or unchanged. Nothing is weakened while the rule of OLD is off."""
+    a, b = trailer_policy(new), trailer_policy(old or {})
+    on = b["review.trailer_policy"] == "reject"
+    keys, had = a["review.reject_trailers"], b["review.reject_trailers"]
+    lists = all(isinstance(v, list) and all(isinstance(k, str) for k in v) for v in (keys, had))
+    read_until_now = {"repo.long_lived": _trailer_unread(dict(a, **{"upstream.into": None})) - _trailer_unread(b),
+                      "upstream.into": _trailer_unread(dict(a, **{"repo.long_lived": []})) - _trailer_unread(b)}
+    weaker = {"review.trailer_policy": a["review.trailer_policy"] != "reject",
+              "review.reject_trailers": not lists or any(not any(_trailer_covers(k, h) for k in keys) for h in had),     # not comparable: fail closed
+              "repo.long_lived": bool(read_until_now["repo.long_lived"]),
+              "upstream.into": bool(read_until_now["upstream.into"])}
+    return [(p, b[p], a[p], "unchanged" if _json(a[p]) == _json(b[p]) else "weakened" if on and weaker[p] else "changed") for p in TRAILER_ANSWERS]
 
 
 def sandbox_acceptances(doc):
@@ -401,9 +614,52 @@ def owner_main(argv):
     return 2
 
 
+def push_main(argv):
+    """The verbs push-policy, push-changed, push-text and push-flow (the module's header)."""
+    try:
+        if argv[0] == "push-text" and len(argv) == 1:
+            print("\n".join(push_text(sys.stdin.read().splitlines())))
+            return 0
+        if argv[0] == "push-flow" and len(argv) == 2:
+            print(push_flow(_read_answers(argv[1], False)))
+            return 0
+        if argv[0] == "push-policy" and len(argv) == 2:
+            print(_json(push_policy(_read_answers(argv[1], False))))
+            return 0
+        if argv[0] == "push-changed" and len(argv) in (2, 3):
+            rows = push_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+            for path, old, new, kind in rows:
+                print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+            return 0
+    except ValueError as e:
+        print("qargi: the push answers cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    print("usage: gated_answers.py push-policy FILE | push-changed NEWFILE [STOREDFILE] | push-text < ROWS | push-flow FILE", file=sys.stderr)
+    return 2
+
+
+def trailer_main(argv):
+    """The verb trailer-changed (the module's header)."""
+    if len(argv) not in (2, 3):
+        print("usage: gated_answers.py trailer-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = trailer_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+    except ValueError as e:
+        print("qargi: the answers of the attribution rule cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    for path, old, new, kind in rows:
+        print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+    return 0
+
+
 def main(argv):
+    if argv and argv[0] == "trailer-changed":
+        return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):
         return owner_main(argv)
+    if argv and argv[0] in ("push-policy", "push-changed", "push-text", "push-flow"):
+        return push_main(argv)
     conf = None
     if "--conf" in argv:
         k = argv.index("--conf")

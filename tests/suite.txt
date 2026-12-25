@@ -314,6 +314,15 @@ fast | par | 300 | 16 | python3 tests/test_sign_check.py | bin/qargi-sign-check 
 # validated, and every change of their meaning gated at leaf, parent and whole-file writes, also when nothing was stored: 87s as its builder
 # measured; budget 90s.
 full | par | 300 | 90 | python3 tests/test_owner_answers.py | lib/gated_answers.py lib/project.sh lib/release_sign.py lib/owner_sig.py lib/commands.py tests/hermetic.py
+# Push answers (lib/gated_answers.py PUSH_ANSWERS): the seven paths with their defaults and orders, push_policy, push_changed (widened, narrowed,
+# unchanged; the branch pattern; a value outside its order) and the verbs push-policy and push-changed: 2.0s on the test host at load 8.7
+# (not the reference machine). With the gate of project set, unset, init, new and attach (the plan of the seven rows and its token, the owner's
+# words, the audit line project:push-grant, a member run refused both ways): 50.3s on the test host at load 12 beside one other step (not the
+# reference machine); budget ceil(50.3 * 1.10) = 56s.
+fast | par | 300 | 56 | python3 tests/test_push_answers.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/refusals.json tests/hermetic.py
+# The attribution rule is weakened only with a plan token and the owner's words (what weakens it, the refusals of project set, unset, init and attach, the audit
+# line, a member run refused both ways): 46.2s on the test host beside one other step (not the reference machine); budget ceil(46.2 * 1.10) = 51s.
+fast | par | 300 | 51 | python3 tests/test_trailer_rule.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/gitflow.sh lib/refusals.json tests/test_push_answers.py tests/hermetic.py
 full | par | 300 | 15 | bash tests/test_marshal_forget.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 18 | bash tests/test_marshal_suite_signers.sh | lib/marshal*.sh lib/marshal*.py
 fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/marshal*.py
@@ -331,7 +340,7 @@ full | par | 2000 | 185 | bash tests/test_runs_close.sh | lib/local.sh lib/local
 fast | par | 300 | 19 | bash tests/test_upstream.sh | lib/upstream.sh
 fast | par | 300 | 21 | bash tests/test_team.sh | lib/team.sh
 fast | par | 300 | 5 | bash tests/test_leadcred.sh
-fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh
+fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh lib/gated_answers.py
 full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead*.py lib/merged.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/feature.sh
 # The bundle of the lead's state (qargi lead state export|import, qargi lead move-check: lib/lead_state.py): 78 checks measured 19.4s in a member run
 # on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s. The second fix round's
@@ -481,3 +490,13 @@ fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py li
 full | par | 500 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
 # release push, release fix --push and the push of a feature branch under branches.push_features refuse unless the secret scan of what the push sends passes (push-secret-scan): a planted key, the range from origin's tip or the base branch, the whole history with its root commit, a PATH without gitleaks; measured 17s alone.
 full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
+# The attribution lines a finish refuses under review.trailer_policy reject (lib/gitflow.sh trailer_load, trailer_scan, trailer_gate, trailer_merge_gate,
+# trailer_plan_line; finish-trailer-rejected), in three parts beside each other (PART: read, feature, release; see the header of the file). Read: the one read of a range against
+# review check's read of each commit, three git processes on a clean range and none with the rule off, what cannot be read (a NUL byte in a commit too) failing closed, encodings, grafts and shallow
+# clones, the long-lived branches and a fork's upstream line left out, a merge taken with --resolved: 16s on a development host at load 5 (not the reference machine);
+# budget ceil(16 * 1.10) = 18s. Feature: feature verify and finish with the rule and without it, about 50 runs of the two verbs: 143s on that host at load 6; budget
+# ceil(143 * 1.10) = 158s, timeout 500s. Release: release verify, push and finish, a hotfix, a release cut and the merges a finish makes or keeps, 54 runs of the
+# verbs: 95s on that host at load 3; budget ceil(95 * 1.10) = 105s, timeout 500s.
+full | par | 300 | 18 | bash tests/test_finish_trailers.sh read | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
+full | par | 500 | 158 | bash tests/test_finish_trailers.sh feature | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
+full | par | 500 | 105 | bash tests/test_finish_trailers.sh release | lib/gitflow.sh lib/lib.sh lib/release.sh lib/refusals.json

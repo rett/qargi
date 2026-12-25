@@ -83,6 +83,7 @@ compares them with that page.
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
 | [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
+| [`finish-trailer-rejected`](#finish-trailer-rejected) | feature | 1 | live | With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish |
 | [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established |
 | [`verify-not-finishable`](#verify-not-finishable) | feature | 1 | live | feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint) |
@@ -216,6 +217,8 @@ compares them with that page.
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
+| [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
+| [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
@@ -656,6 +659,15 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
 - Message: `{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved`
 - Next, for a lead: with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan
+
+### finish-trailer-rejected
+
+- Rule: With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish.
+- Why: the project refuses such lines in the work members return, and the lead's own commits and merges reach develop and master through the same finish; once a commit is on a long-lived branch its message cannot be changed without rewriting pushed history, so the branch is stopped while only a short-lived branch holds it.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `commits` (sha-list).
+- Message: `{verb}: {count} commit(s) of {branch} carry an attribution line the project refuses (review.trailer_policy reject): {commits}; nothing was run, merged, moved or pushed`
+- Next, for a lead: reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands
 
 ### push-secret-scan
 
@@ -1957,6 +1969,26 @@ compares them with that page.
 - Fields: none.
 - Message: `the change of an owner answer has no plan token and owner's words that cover it`
 - Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored
+- Printed at 2 sites; the catalogue lists them.
+
+### push-answer-unapproved
+
+- Rule: A widening of a push answer takes a plan token and the owner's words.
+- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
+- Exit 1, live.
+- Fields: none.
+- Message: `the widening of a push answer has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
+- Printed at 2 sites; the catalogue lists them.
+
+### trailer-rule-unapproved
+
+- Rule: Weakening the attribution rule takes a plan token and the owner's words.
+- Why: review.trailer_policy reject stops a finish that would carry an attribution line, and a check has no override: switching it off, taking a key out of review.reject_trailers, or adding a branch whose commits are never read (repo.long_lived, upstream.into) lets such a commit through.
+- Exit 1, live.
+- Fields: none.
+- Message: `the weakening of the attribution rule has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter
 - Printed at 2 sites; the catalogue lists them.
 
 ## Class release
