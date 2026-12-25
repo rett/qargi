@@ -14,6 +14,7 @@ BASE_SHA=SHA
 CONTRACT=T/scr/qargi.XXXXXX/contract
 
 SANDBOX=strong
+REPO_PROFILE=none: no task block is written (no --task-file), so no profile is given to the member
 
 TASK-BLOCK PATHS
 RUN_DIR=T/scr/qargi.XXXXXX
@@ -40,6 +41,7 @@ exit 0
   },
   "base": "develop",
   "class": "write",
+  "effort": "low",
   "in_session_runtime": "claude-code",
   "lead": null,
   "lifecycle": 1,
@@ -47,6 +49,10 @@ exit 0
   "profile": "worker-fast",
   "project": "nxsession",
   "repo": "REPO",
+  "repo_profile": {
+    "file": null,
+    "why": "no-task-block"
+  },
   "run": "RUN",
   "runtime": "claude-code",
   "slug": "nxa",
@@ -66,6 +72,7 @@ BASE_SHA=SHA
 CONTRACT=T/scr/qargi.XXXXXX/contract
 
 SANDBOX=strong
+REPO_PROFILE=none: no task block is written (no --task-file), so no profile is given to the member
 
 TASK-BLOCK PATHS
 RUN_DIR=T/scr/qargi.XXXXXX
@@ -98,6 +105,10 @@ exit 0
   "profile": "review",
   "project": "nxsession",
   "repo": "REPO",
+  "repo_profile": {
+    "file": null,
+    "why": "no-task-block"
+  },
   "run": "RUN",
   "runtime": "claude-code",
   "slug": "nxb",
