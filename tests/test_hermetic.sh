@@ -261,12 +261,23 @@ cat > "$T/locks.table" <<'EOF'
 7: -> FLOCK  ADVISORY  WRITE 400 08:02:800 0 EOF
 8: FLOCK  ADVISORY  WRITE 500 00:2b:900 0 EOF
 9: -> FLOCK  ADVISORY  WRITE 600 00:2c:901 0 EOF
+10: FLOCK  ADVISORY  WRITE 700 08:01:902 0 EOF
+10: -> FLOCK  ADVISORY  WRITE 701 08:01:902 0 EOF
+10: -> FLOCK  ADVISORY  WRITE 702 08:01:902 0 EOF
+11: FLOCK  ADVISORY  WRITE 700 08:01:902 0 EOF
+11: -> FLOCK  ADVISORY  WRITE 701 08:01:902 0 EOF
+11: -> FLOCK  ADVISORY  WRITE 702 08:01:902 0 EOF
+12: -> FLOCK  ADVISORY  WRITE 801 00:2c:903 0 EOF
+13: -> FLOCK  ADVISORY  WRITE 801 00:2c:903 0 EOF
+14: -> FLOCK  ADVISORY  WRITE -1 00:2b:904 0 EOF
+15: -> FLOCK  ADVISORY  WRITE -1 00:2b:904 0 EOF
 EOF
 # DEV:INO=WANT. 00:2b:500 has one waiter: the lines of 00:2c and of 08:01 with the same inode number are other files (the old rule counted all three).
 # 00:2c:500 is the one line of that device. 00:2b:600: stat says 00:2b and the table 00:2c (what btrfs does): no line has the device exactly, so the inode
 # alone decides, two waiters. 08:01:700: the anonymous line of the same inode number is not this file's. 08:01:800: another real device, not a match.
 # 00:2b:900: a holder and no waiter. 00:2b:901: no line has the device, the inode alone, one waiter. 00:2b:999: no line at all.
-cases="00:2b:500=1 00:2c:500=1 00:2b:600=2 08:01:700=1 08:01:800=0 00:2b:900=0 00:2b:901=1 00:2b:999=0"
+# 08:01:902 and 00:2b:903: the table shows the same processes twice, two waiters and one. 00:2b:904: two lines without a process are two waiters.
+cases="00:2b:500=1 00:2c:500=1 00:2b:600=2 08:01:700=1 08:01:800=0 00:2b:900=0 00:2b:901=1 00:2b:999=0 08:01:902=2 00:2b:903=1 00:2b:904=2"
 sh_got=''
 for c in $cases; do
   spec=${c%%=*}

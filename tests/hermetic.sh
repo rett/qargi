@@ -104,13 +104,15 @@ kill_bg() {
 # with it: the lines of the table with this device and inode (a holder's or a waiter's) are the file's. Only when no line of the table has this
 # device exactly is the inode alone taken, and only for a line with an anonymous device (major number 0), or when stat reports one: btrfs and an
 # overlay report one device to stat and another to /proc/locks. With an exact match, the file of another filesystem that has the same inode
-# number (a tmpfs, a btrfs subvolume) is not counted.
+# number (a tmpfs, a btrfs subvolume) is not counted. A process counts once: the kernel hands out a long table in parts, and a lock taken
+# elsewhere between two parts can show the same waiter again. A line without a process (0 or -1, one the reader cannot see) counts as it is.
 lock_table_waiters() {
   awk -v dev="$1" -v ino="$2" '
+    function fresh(kind, pid) { return pid + 0 <= 0 || !seen[kind, pid]++ }
     { for (i = 3; i <= NF; i++) {
         if (split($i, q, ":") != 3 || q[3] != ino) continue
-        if (q[1] ":" q[2] == dev) { exact = 1; if ($2 == "->") ne++ }
-        else if ($2 == "->" && (q[1] ~ /^0+$/ || dev ~ /^00:/)) nl++
+        if (q[1] ":" q[2] == dev) { exact = 1; if ($2 == "->" && fresh("e", $(i - 1))) ne++ }
+        else if ($2 == "->" && (q[1] ~ /^0+$/ || dev ~ /^00:/) && fresh("l", $(i - 1))) nl++
         break } }
     END { print (exact ? ne : nl) + 0 }'
 }
