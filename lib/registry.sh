@@ -141,8 +141,9 @@ prompt_report() {
   case $st in
     current) echo "PROMPT: current (matches the prompt rendered at $at)";;
     stale*) echo "STALE: the prompt rendered now differs from the one pushed at $at (${st#stale }); qargi instances refresh-prompt $n --asked \"...\" shows what changes";;
-    unknown) echo "PROMPT: unknown (no hash recorded; the next refresh-prompt records one)";;
-    unrendered) echo "PROMPT: unknown (the prompt cannot be rendered now, so it was not compared with the hash recorded at $at)";;
+    unknown) echo "PROMPT: not compared (no hash recorded; the next refresh-prompt records one)";;
+    unrendered) echo "PROMPT: not compared (the prompt cannot be rendered now; a hash was recorded at $at)";;
+    none) [ "$(jq -r --arg n "$n" '.[$n].location' "$REG")" != cloud ] || echo "PROMPT: not compared (no prompt can be rendered for this name: it is not PROJECT-ROLE, or the role is gone)";;
   esac
 }
 
