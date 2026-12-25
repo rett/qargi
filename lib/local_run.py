@@ -2118,8 +2118,9 @@ def read_usage(path, rule):
     cannot be read as a file of the run (it is opened without following a link or waiting for a writer, as a regular file only). A line counts when
     it is a JSON object whose select pointers all have their values, none of whose skip pointers has its value, and whose tokens pointer is an
     object; each field that is a whole number of at least 0 is added. A field that no counted line reports is left out of tokens and named in
-    unreported: absent is not zero. model: the last text at the model pointer, when the rule has one. The member writes the transcript, so a line
-    is read only up to the bound of the scan (USAGE_SCAN_MAX), and a line that does not parse, nested too deep included, is passed over."""
+    unreported: absent is not zero. model: the last text at the model pointer, when the rule has one, cut at 81 characters: one more than
+    A.stream_text keeps, so that it keeps nothing of a longer name. The member writes the transcript, so a line is read only up to the bound of the
+    scan (USAGE_SCAN_MAX), and a line that does not parse, nested too deep included, is passed over."""
     fields = list(rule["fields"])
     sums, events, model, read, note = {}, 0, None, 0, None
     try:
@@ -2159,7 +2160,7 @@ def read_usage(path, rule):
                 if rule.get("model"):
                     m = pointer(rec, rule["model"])
                     if isinstance(m, str) and m:
-                        model = m[:80]
+                        model = m[:81]     # one more than A.stream_text keeps, so a longer name counts as none, not as its start
     finally:
         os.close(fd)
     got = {"events": events, "tokens": {f: sums[f] for f in fields if f in sums}}

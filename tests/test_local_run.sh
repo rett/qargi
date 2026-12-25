@@ -64,6 +64,8 @@ case ${FAKE_MODE-} in
   usage) echo '{"type":"turn","usage":{"in":3},"model":"fake-m-0"}'; echo '{"type":"turn","usage":{"in":4},"model":"fake-m-1-2026"}';;   # the usage lines a fakeuse run counts
   usagectl) echo '{"type":"turn","usage":{"in":3},"model":"fake\u001b[31m-m"}';;
   usagenone) echo '{"type":"turn","usage":{"in":3}}';;
+  usage80) printf '{"type":"turn","usage":{"in":3},"model":"%080d"}\n' 0;;
+  usagelong) printf '{"type":"turn","usage":{"in":3},"model":"%0100d"}\n' 0;;
 esac
 exit 0
 SH
@@ -577,10 +579,11 @@ mk fakeuse "$(jq '.provider = "fakeuse" | .dispatch.output = {format: "jsonl", u
 verify_controls fakeuse; accept_writes fakeuse
 RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakeuse; prep "$T/r" wuse; task
 again=()
-for m in usage usagectl usagenone; do
+for m in usage usagectl usagenone usage80 usagelong; do
   out=$(FAKE_MODE=$m $DA local run "$RUN" ${again[@]+"${again[@]}"} 2>"$T/err"); rc=$?; again=(--again)
   case $m in usage) want='MODEL_REPORTED=fake-m-1-2026 (the transcript names it; requested fake-m-1)';;
-    usagectl) want='MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested fake-m-1)';;
+    usage80) want="MODEL_REPORTED=$(printf '%080d' 0) (the transcript names it; requested fake-m-1)";;
+    usagectl | usagelong) want='MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested fake-m-1)';;
     usagenone) want='MODEL_REPORTED=none (no usage line of the transcript names a model; requested fake-m-1)';; esac
   { [ "$rc" = 0 ] && grep -qxF "$want" <<<"$out" && ! grep -q $'\e' <<<"$out"; } && ok "usage rule with a model pointer, $m: $want" || no "MODEL_REPORTED $m: rc=$rc $out $(cat "$T/err")"
 done
