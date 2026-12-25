@@ -1803,7 +1803,7 @@ class Import:
 
     def plan_history(self, f, data):
         """The history's lines this seat lacks, each a valid entry of the kind qargi-history-entry of this project; any other line is left out
-        and named by its number."""
+        and named by its number. The mark of a sign-off (`signoff`, lib/signoff.py) never comes in: its entry does, without it."""
         t = self.target(f)
         have = self.have(t) or b""
         mine = set(have.splitlines())
@@ -1814,8 +1814,13 @@ class Import:
             why = history_problem(ln, self.project)
             if why:
                 left.append(("%s line %d" % (f["rel"], n), why))
-            else:
-                good.append(ln)
+                continue
+            e = json.loads(ln)
+            if "signoff" in e and ln not in mine:          # a line this seat holds already is its own, mark and all
+                del e["signoff"]
+                ln = json.dumps(e, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+                left.append(("%s line %d: the mark of a sign-off" % (f["rel"], n), "a sign-off counts on the seat whose qargi feature review wrote it; the entry comes in without it"))
+            good.append(ln)
         add = [ln for ln in good if ln not in mine]
         act = "same" if not add else ("write" if not os.path.lexists(t) else "extend")
         return Item(f, t, b"".join(ln + b"\n" for ln in good), act, lines=add, left=left)

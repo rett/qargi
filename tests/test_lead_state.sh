@@ -533,7 +533,10 @@ fresh_seat n5; copy_bundle
 add_entry records/features/app-bogus.json records state/features/app-bogus.json '{"record":1,"status":"active"}'
 add_entry "records/$LDIR/0002.pass.json" checks "state/$LDIR/0002.pass.json" "$(cat "$A/s/$LEDGER_REC")"
 add_entry "records/$LDIR/0002.pass.json.sig" checks "state/$LDIR/0002.pass.json.sig" "$(cat "$A/s/$LEDGER_REC.sig")"
-printf '%s\n' "$H1" '{"verb":"feature verify"}' "$(hist 00000000000000b2 "feature verify" | jq -c '.project = "zed"')" "$(hist 00000000000000c3 "release verify")" \
+SIGNED=$(jq -cS -n --arg h "$(printf '1%.0s' {1..40})" '{schema: 1, kind: "qargi-history-entry", entry_kind: "review", id: "00000000000000d4", project: "app", time: "2026-01-02T03:04:05Z",
+  run: "qargi.aaaaaa", slug: "signoff-f1", verdict: "accept", report_sha256: ("f" * 64), base: "feature/f1", base_sha: $h, role: "review", class: "read-only", profile: "advisor", runtime: "unknown", model: "unknown",
+  vendor: null, tests_run: null, signoff: {head: $h, tree: $h, ci_files: []}}')
+printf '%s\n' "$H1" '{"verb":"feature verify"}' "$(hist 00000000000000b2 "feature verify" | jq -c '.project = "zed"')" "$(hist 00000000000000c3 "release verify")" "$SIGNED" \
   > "$T/cb/records/history/app.jsonl"
 rehash "$T/cb"
 CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
@@ -551,11 +554,12 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && jq -e '[.import.left_out[].what] | index("state/check-records/check-record-1/") != null' "$S_/s/lead-state/"import-*.json >/dev/null \
   && ok "crafted (N5, M2): a ledger record that does not verify leaves the whole ledger out (records, signatures, logs and HEAD), in one line that points at move-check and the gate's docs" \
   || no "N5 ledger forged: $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
-[ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' "$H1" "$(hist 00000000000000c3 "release verify")")" ] \
+[ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' "$H1" "$(hist 00000000000000c3 "release verify")" "$(jq -cS 'del(.signoff)' <<<"$SIGNED")")" ] \
+  && grep -qF '  left out: state/history/app.jsonl line 5: the mark of a sign-off (' "$T/plan" \
   && grep -qF '  left out: state/history/app.jsonl line 2 (not an entry of the kind qargi-history-entry' "$T/plan" \
   && grep -qF '  left out: state/history/app.jsonl line 3 (an entry of another project)' "$T/plan" \
   && jq -e '[.import.left_out[].what] | (index("state/history/app.jsonl line 2") != null) and (index("state/features/app-bogus.json") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
-  && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record" \
+  && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record; the mark of a sign-off is taken off its entry" \
   || no "N5 history: $(cat "$S_/s/history/app.jsonl") $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 # M2: a seat that holds a ledger of its own takes none of the bundle's: a ledger is one chain under its HEAD, and two are never merged
 fresh_seat m2own; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"

@@ -4,7 +4,8 @@
   $QARGI_STATE/history/PROJECT.jsonl    one JSON object per line (kind qargi-history-entry, lib/kinds/qargi-history-entry.json)
   $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS runs and the newest KEEP_LOGS checks of each project (and the latest pass of each branch)
 
-The file is evidence and no gate: no verb decides anything from it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
+The file is evidence and no gate: no verb decides anything from it. The mark `signoff` of a review entry says that `qargi feature review` took the review in as
+the sign-off of exactly that head (lib/signoff.py, its one writer and reader); it is shown, and nothing is accepted or refused because of it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
 evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
 verify means; an entry only says that a run happened, on which commit and tree, with which command, and how it ended. A line is written once, by
 one write(2) of one buffer on a descriptor opened with O_APPEND, under an flock on the file itself, and fsynced; it is never rewritten, and nothing
@@ -431,9 +432,10 @@ UNKNOWN = "unknown"                                 # what an entry says of a pr
 REQUESTED = ("profile", "runtime", "model")
 
 
-def review_entry(project, a):
+def review_entry(project, a, signoff=None):
     """The entry of a review report from the facts review_check.py wrote (the verdict word, the sha256 of the report and tests_run) and what the lead's registry records of the run.
-    The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none."""
+    The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none. signoff is the mark of the sign-off of a
+    feature, which lib/signoff.py alone gives ({head, tree, ci_files}); an entry that does not accept exactly that head cannot carry it."""
     try:
         with open(a.facts) as f:
             facts = json.load(f)
@@ -446,6 +448,10 @@ def review_entry(project, a):
              "base": a.base or None, "base_sha": a.base_sha if a.base_sha and SHA_RE.match(a.base_sha) else None,
              "role": a.role or None, "class": a.cls or None, **{k: getattr(a, k) or UNKNOWN for k in REQUESTED},
              "vendor": vendor_of(a.runtime), "tests_run": tests_of(facts.get("tests_run"))}
+    if signoff is not None:
+        if entry["verdict"] != "accept" or entry["base_sha"] is None or signoff.get("head") != entry["base_sha"] or entry["class"] != "read-only":
+            raise HistoryError("a sign-off is the accept of a read-only review at its own head")
+        entry["signoff"] = signoff
     return entry
 
 
@@ -780,7 +786,7 @@ def table(entries):
         suite = e.get("entry_kind") in ("suite",) + EVIDENCE_KINDS     # a run: its name, head and result (a hand run has no head)
         rows.append((cell(e.get("time")), cell(e.get("entry_kind")), cell(e.get("name") if suite else e.get("slug")),
                      short(e.get("head") if suite else e.get("base_sha")), short(e.get("tree")),
-                     cell(e.get("result") if suite else e.get("verdict")), cell(e.get("seconds")), cell(e.get("attempt")), cell(e.get("id"))))
+                     cell(e.get("result") if suite else e.get("verdict")) + (" (sign-off)" if isinstance(e.get("signoff"), dict) else ""), cell(e.get("seconds")), cell(e.get("attempt")), cell(e.get("id"))))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows) + "\n"
 
