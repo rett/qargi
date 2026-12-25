@@ -486,9 +486,9 @@ def _grant(prj, role):
         lp = {}
     if lp.get("local"):
         return ("\n\nPush grant (the project's stored answers): you may push branches named %s and open pull requests without asking each time, "
-                "when you lead. You still need the person's explicit approval for each merge and each release (\"merge it\", \"release it\"), and you never push any other branch or a tag. "
+                "when you lead. A release needs the person's own words each time (\"release it\"), and so does a merge that `qargi help approvals` names (\"merge it\"); you never push any other branch or a tag. "
                 "Workers never push." % lp.get("branch_pattern", "agent/*"))
-    return "\n\nNo push grant is stored for this project: ask before every push."
+    return "\n\nNo push grant is stored for this project: push nothing by hand without asking; the verbs push what the project's answers say (`qargi help approvals`)."
 
 
 def _args(argv, flags):
@@ -507,7 +507,7 @@ def main(argv):
     if not argv or argv[0] not in ("hook", "packet", "repo-rel"):
         print(usage, file=sys.stderr)
         return 2
-    a = _args(argv[1:], ("--project", "--role", "--repo-tier", "--checkout", "--ant", "--cap"))
+    a = _args(argv[1:], ("--cap", "--project", "--role", "--repo-tier", "--checkout", "--ant"))
     if a is None or "--project" not in a:
         print(usage, file=sys.stderr)
         return 2

@@ -109,7 +109,7 @@
   ]
  },
  "do_not_assume": [
-  "Approvals and plan tokens do not carry over: every approval you were told about was given for one action in another session; ask the owner again."
+  "An approval you were told about was for one action and is used up. The owner's lasting rules are not in this note: run qargi prefs show, or qargi role card lead."
  ],
  "notes": [
   "the shared marshal is off for app: the record is local to this host, a lead on another host is not visible here"

@@ -330,8 +330,8 @@ def lead_lines(root=None, project=None, state=None):
     codes = catalogue(root)
     live = lambda c: codes.get(c, {}).get("status") == "live"
     lines = ["Lead card, the rules that refuse late (qargi role card lead):"]
-    lines.append("Verbs that take --plan, by area: %s (`qargi AREA` lists them). They print a plan and a token; apply with --plan TOKEN --approved \"the owner's words\". "
-                 "A token dies when what it hashed changes, so run --dry-run, where the verb has one, just before asking." % ", ".join(plan_areas()))
+    lines.append("Verbs that take --plan, by area: %s (`qargi AREA` lists them). They print a plan and a token; an asked one takes --plan TOKEN --approved \"the owner's words\". "
+                 "A token dies when what it hashed changes, so run --dry-run, where offered, just before asking." % ", ".join(plan_areas()))
     lines.append("Only at a terminal, the person's own: %s." % ", ".join("`qargi %s`" % t for t in TERMINAL))
     lines.append("Wait for a run with `qargi local list`, not a loop on process names.")
     lines.append("Commits made by hand on a release or hotfix branch: `qargi release fix VER --record` journals them, needs no approval and says whether they are inside "
