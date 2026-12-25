@@ -1205,6 +1205,17 @@ trailer_answer_gate() {
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
+# trailer_off_route NAME PATH: after a set or unset of review.trailer_policy that validate refuses ($ANS_TMP) since review.reject_trailers needs the policy reject: one line
+# on standard error with the command that switches the rule off, keys and all, under one plan. The object in it is the stored review with the policy none and without the
+# keys. Nothing for another path or cause: the policy asked for is another word, the stored rule is off or has no keys, or that object is not valid either
+trailer_off_route() {
+  local obj f=$PROJ_DIR/$1.json
+  [ "$2" = review.trailer_policy ] || return 0
+  jq -e '(.review.trailer_policy // "none") == "none"' "$ANS_TMP" >/dev/null 2>&1 || return 0
+  obj=$(jq -c '.review | select(.trailer_policy == "reject" and .reject_trailers != null) | del(.reject_trailers) | .trailer_policy = "none"' "$f" 2>/dev/null) && [ -n "$obj" ] || return 0
+  jq --argjson v "$obj" '.review = $v' "$f" > "$ANS_TMP" 2>/dev/null && validate "$ANS_TMP" >/dev/null 2>&1 || return 0
+  echo "to switch the attribution rule off together with its keys, under one plan and one approval: qargi project set $1 review $(jq -r 'tojson | @sh' <<<"$obj")" >&2
+}
 trailer_plain_note() { # NAME PATH: after a set that leaves the rule on, on a project whose methodology has no finish: what is read there. Nothing on any other project
   local meth
   case $2 in review|review.trailer_policy) ;; *) return 0;; esac
@@ -1704,7 +1715,7 @@ PY
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"
        then .models.provider = (if $carry == "" then {} else {local: $carry, cloud: $carry} end) else . end)
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
-    out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid; nothing changed"; }
+    out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" set || exit $?; fi
@@ -1753,7 +1764,7 @@ PY
     [ "$was" != "(not set)" ] || die "$n: $path is not set; nothing to remove"
     ans_stage
     jq --arg p "$path" 'delpaths([$p | split(".")])' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
-    out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid (an answer it needs); nothing changed"; }
+    out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid (an answer it needs); nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" unset || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi

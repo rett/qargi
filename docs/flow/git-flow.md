@@ -755,6 +755,10 @@ or `upstream.into`, whose commits would no longer be read. `project set` and `un
 (`trailer-rule-unapproved`); `project init --force` and `attach --force` refuse such a file; an import keeps the rule that is on here; a member can do
 neither direction. The change is audited as `project:trailer-rule-weakened`.
 
+While `review.reject_trailers` holds keys, `project set NAME review.trailer_policy none` is refused before any plan, since keys without the policy are not
+valid. The way off with one approval is `review` as a whole, the policy none, the keys left out and its other keys as they are stored, for example
+`qargi project set NAME review '{"scrub":"scripts/scrub","trailer_policy":"none"}'`. The refusal prints that command with the project's own values.
+
 Not held, so the owner has to know of them:
 
 - a hand edit of the answers file, and `qargi project remove` (a plan of its own).

@@ -12,7 +12,7 @@
   whole      project init --force, new and attach --force store no file that weakens the stored rule, and store one that keeps it or has none to weaken
 Offline; the verbs run on a scratch configuration and state. Run: python3 tests/test_trailer_rule.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, json, os, re, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shlex, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -25,6 +25,7 @@ import test_push_answers as P  # noqa: E402  the scratch configuration and the c
 PATHS = ["review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into"]
 WORDS = "yes, switch the attribution check off for this project"
 ON = {"review": {"trailer_policy": "reject"}}
+ROUTE = "to switch the attribution rule off together with its keys, under one plan and one approval: qargi project set demo review "
 KEYS = {"review": {"trailer_policy": "reject", "reject_trailers": ["Signed-off-by", "X-Request-Id"]}}
 
 
@@ -184,9 +185,15 @@ class Verbs(unittest.TestCase):
                      ("set", "upstream.into", "imported"), ("set", "upstream", '{"remote": "up", "branch": "main", "into": "imported"}')):
             with self.subTest(args=args):
                 self.refused(*args)
-        r = self.q("project", "set", "demo", "review.trailer_policy", "none")                  # validate refuses it while the list is there, as before
-        self.assertEqual((r.returncode, "plan token" in r.stdout), (1, False), r.stderr)
-        self.assertEqual(self.stored()["review"], KEYS["review"])
+        for args in (("set", "demo", "review.trailer_policy", "none"), ("set", "demo", "review.trailer_policy", "null"), ("unset", "demo", "review.trailer_policy")):
+            r = self.q("project", *args)                                                       # validate refuses it while the list is there, as before, and the route follows
+            self.assertEqual((r.returncode, "plan token" in r.stdout), (1, False), r.stderr)
+            self.assertEqual(self.stored()["review"], KEYS["review"])
+            lines = r.stderr.splitlines()
+            self.assertEqual(len(lines), 3, r.stderr)
+            self.assertTrue(lines[0].startswith("review.reject_trailers: it adds to the built-in two under review.trailer_policy reject, which is not set"), r.stderr)
+            self.assertEqual(lines[1], ROUTE + "'{\"trailer_policy\":\"none\"}'")
+            self.assertTrue(lines[2].startswith("qargi: that would make the project invalid"), r.stderr)
         self.put(**dict(base, review=ON["review"]))
         self.refused("unset", "review.trailer_policy")
         self.refused("set", "review.trailer_policy", "null")
@@ -195,6 +202,29 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.splitlines()[-1].startswith("attribution rule of demo: weakened with the owner's words ("), r.stdout)
         self.assertNotIn("review", self.stored())
+
+    def test_the_printed_way_off_with_its_keys_is_one_plan_and_keeps_the_rest_of_review(self):
+        scrub = ["scripts/scrub", "it's $HOME `x`"]                                            # words a shell would act on: the command is run as it is printed
+        self.put(review=dict(KEYS["review"], scrub=scrub, keep_author=True))
+        line = self.q("project", "set", "demo", "review.trailer_policy", "none").stderr.splitlines()[1]
+        self.assertTrue(line.startswith(ROUTE), line)
+        words = shlex.split(line.split(": ", 1)[1])
+        self.assertEqual(words[:5], ["qargi", "project", "set", "demo", "review"])
+        self.assertEqual((len(words), json.loads(words[5])), (6, {"scrub": scrub, "keep_author": True, "trailer_policy": "none"}))
+        t = self.token(self.refused("set", "review", words[5]))
+        r = self.q(*words[1:], "--plan", t, "--approved", WORDS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.stored()["review"], {"scrub": scrub, "keep_author": True, "trailer_policy": "none"})
+        self.assertEqual([a["verb"] for a in self.audit()].count("project:trailer-rule-weakened"), 1)
+
+    def test_no_way_off_is_printed_for_another_cause(self):
+        self.put(**KEYS)
+        for args in (("set", "demo", "review.trailer_policy", "Reject"), ("set", "demo", "review.reject_trailers", "[]"), ("set", "demo", "review", '{"reject_trailers": ["X-A"]}')):
+            r = self.q("project", *args)
+            self.assertEqual((r.returncode, "to switch the attribution rule off" in r.stderr), (1, False), r.stderr)
+        self.put(review={"trailer_policy": "none", "reject_trailers": ["X-A"]})                 # written by hand: the rule is off already
+        r = self.q("project", "set", "demo", "review.trailer_policy", "none")
+        self.assertEqual((r.returncode, "to switch the attribution rule off" in r.stderr), (1, False), r.stderr)
 
     def test_switching_on_a_stricter_rule_and_other_answers_are_plain(self):
         def plain(*args):
