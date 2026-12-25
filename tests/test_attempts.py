@@ -192,7 +192,7 @@ class _ReportCase(_AttemptCase):
         """Exercise the shell publication and Python scan together without a runtime."""
         return self.shell("""
             source <(sed -n '/^save_rollback() {/,/^}/p; /^save_run() {/,/^}/p; /^saved_review_steps() {/,/^}/p;
-                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^gone() {/p; /^remove_tree() {/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
             reg_load
             RCLASS=read-only
         """ + hook + '\nsave_run "$1" "$2"', self.run, self.root / "snapshot")
@@ -359,6 +359,28 @@ class Publication(_ReportCase):
             receipt.unlink()
             (out / receipt.name).rename(receipt)
             self.nested_report(saved)
+
+    def test_a_removal_counts_only_when_every_path_is_gone(self):
+        """The answer of rm and that of the guard's child are not enough: either may read 0 for a removal that did not happen."""
+        cases = {
+            "removed": ("", 0),
+            "rm answers 0 and leaves it": ("rm() { :; }", 1),
+            "rm fails": ("rm() { return 1; }", 1),
+            "the end of the guard's child is lost": ("guard_removal() { return 0; }", 1),
+            "the guard refuses": ("guard_removal() { return 1; }", 1),
+            "a dangling link is left": ('rm() { command rm "$@"; ln -s nowhere "${!#}"; }', 1),
+        }
+        for name, (hook, code) in cases.items():
+            with self.subTest(name):
+                run = self.root / "removal case"
+                (run / "tmp").mkdir(parents=True)
+                (run / "tmp/keep").write_text("evidence")
+                result = self.shell("""
+                    source <(sed -n '/^gone() {/p; /^remove_tree() {/p; /^guard_gone() {/p; /^legacy_remove_work() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                """ + hook + '\nguard_gone "" legacy_remove_work "$1" "$1/tmp"', run)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(os.path.lexists(run / "tmp"), code == 1)
+                shutil.rmtree(run, ignore_errors=True)
 
     def test_legacy_save_refuses_hard_links_outside_output(self):
         out = self.external_report()
@@ -1798,7 +1820,7 @@ class PublicationRecovery(_ReportCase):
                 command mv "$@"
             }
             rm() {
-                if [ "${FUNCNAME[1]}" = saved_stray_rm ]; then probe remove; fi
+                if [ "${FUNCNAME[1]}" = remove_tree ]; then probe remove; fi
                 command rm "$@"
             }
         """
