@@ -175,7 +175,7 @@ TRAILER_RULE_NOTE = ("The attribution rule is review.trailer_policy reject. Weak
                      "change prints a plan of the four answers (PATH: OLD -> NEW (weakened) or (changed), or VALUE (unchanged)) and its token as the last line of standard output, "
                      "and is refused (trailer-rule-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the "
                      "four rows shown. An applied one prints 'attribution rule of NAME: weakened with the owner's words (...)' and writes a second audit line, "
-                     "project:trailer-rule-weakened. Switching the rule on, adding a key and every change while the rule is off are plain. To switch it off while "
+                     "project:trailer-rule-weakened. Switching the rule on, adding a key and every change while the rule is off are plain; on a project of the plain methodology switching it on notes that only members' series are read there. To switch it off while "
                      "review.reject_trailers holds keys, unset review.reject_trailers first, or set or unset review as a whole. A member run is refused any change of the two review answers and "
                      "any weakening (member-lead-verb, exit 2).")
 TRAILER_FILE_NOTE = ("A file that weakens the stored attribution rule (see project set) is refused too (trailer-rule-unapproved, exit 1, nothing stored); with none stored, or a "

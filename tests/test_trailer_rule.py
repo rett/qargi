@@ -218,6 +218,20 @@ class Verbs(unittest.TestCase):
         r = self.q("project", "set", "demo", "budget_cents", "600", "--plan", "0" * 12, "--approved", "x")
         self.assertEqual(r.returncode, 2, r.stderr)
 
+    def test_switching_on_in_a_plain_project_says_what_is_read_there(self):
+        note = ("note: demo follows the methodology plain, which has no feature or release finish: qargi checks the series members return (qargi review check), not the "
+                "lead's own commits")
+        self.put(methodology="plain", repo={"url": "https://github.com/example/demo", "path": "", "credential_file": "", "long_lived": ["master"]})
+        for path, value in (("review.trailer_policy", "reject"), ("review", json.dumps(ON["review"]))):
+            r = self.q("project", "set", "demo", path, value)
+            self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, note), r.stderr)
+        for path, value in (("review.reject_trailers", '["Change-Id"]'), ("budget_cents", "600")):
+            r = self.q("project", "set", "demo", path, value)
+            self.assertEqual((r.returncode, len(r.stdout.splitlines())), (0, 2), (r.stdout, r.stderr))
+        self.put(methodology="gitflow")
+        r = self.q("project", "set", "demo", "review.trailer_policy", "reject")
+        self.assertEqual((r.returncode, len(r.stdout.splitlines())), (0, 2), (r.stdout, r.stderr))
+
     def test_a_member_run_changes_the_rule_in_neither_direction(self):
         for stored, sets in (({"review": {"trailer_policy": "none"}}, (("review.trailer_policy", "reject"), ("review", json.dumps(ON["review"])))),
                              (KEYS, (("review.trailer_policy", "none"), ("review", "{}"), ("review.reject_trailers", '["Signed-off-by"]'),

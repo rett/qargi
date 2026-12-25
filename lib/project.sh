@@ -1205,6 +1205,13 @@ trailer_answer_gate() {
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
+trailer_plain_note() { # NAME PATH: after a set that leaves the rule on, on a project whose methodology has no finish: what is read there. Nothing on any other project
+  local meth
+  case $2 in review|review.trailer_policy) ;; *) return 0;; esac
+  meth=$(jq -r 'select((try .review.trailer_policy catch null) == "reject") | .methodology // "gitflow"' "$PROJ_DIR/$1.json" 2>/dev/null) && [ -n "$meth" ] || return 0
+  [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$(dirname "$(readlink -f "$0")")" "$meth" 2>/dev/null)" = plain ] || return 0
+  echo "note: $1 follows the methodology $meth, which has no feature or release finish: qargi checks the series members return (qargi review check), not the lead's own commits"
+}
 trailer_record() { # NAME PATH: after the answers are stored, the audit line of a weakening and the line that says what changed of the rule
   [ -n "$TRAILER_WEAK" ] || return 0
   audit_log "project:trailer-rule-weakened" "$1 $2 ($TRAILER_WEAK)"
@@ -1710,6 +1717,7 @@ PY
     echo "was: $was"
     if push_path "$path"; then push_record "$n" "$path"; fi
     if trailer_path "$path"; then trailer_record "$n" "$path"; fi
+    trailer_plain_note "$n" "$path"
     [ -z "$carry" ] || echo "note: models.provider was the single name '$carry'; it is now one name per surface, and the surface you did not set keeps '$carry'"
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac
     case $path in models.provider|models.provider.local) reads_warn "$(pymod provider of-if-set "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null)" "" "$n";; esac;;
