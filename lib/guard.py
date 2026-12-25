@@ -173,6 +173,7 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     the pure reader, python3 lib/run_plan.py, stays open as lib/backlog_graph.py does);
     `qargi history` (it reads the history of the whole-suite runs and the review reports of the lead and writes nothing, but the command is the lead's under the current policy,
     as backlog graph is; also through lib/history.py and lib/history_write.py, which append to the history);
+    `qargi prefs` (the owner's lasting rules, for the lead's session and the owner's terminal; also through lib/prefs.py, which refuses a member's run itself);
     `qargi suite` (run takes the slot of the queue of the whole-suite runs and runs a command in it, status reads the queue, serve runs the suite for another host and signs
     the result with the lead's key; all are the lead's under the current policy, as backlog graph is; also through lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and
     lib/suite_remote.py, the scripts behind them);
@@ -613,6 +614,7 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant
 # lead.sh is qargi lead and lead_state.py the script behind lead state export|import and lead move-check (read as AREA VERB: state is the lead's, usage,
 # compact-check and move-check only read); refused by name whether the file exists yet or not
 SCRIPTS = SCRIPTS + ("lead.sh", "lead_state.py")
+SCRIPTS, OWN_ONLY = SCRIPTS + ("prefs.py",), OWN_ONLY + ("prefs.py",)
 # cred.sh is qargi credential (read as AREA VERB: setup stores the lead's write token and records the cloud lead's push grant, check only probes a token);
 # refused by name whether the file exists yet or not
 SCRIPTS = SCRIPTS + ("cred.sh",)
@@ -4908,14 +4910,14 @@ def _protected_roots():
     # the library where the data lives, the default and the QARGI_HOME one beside an override
     # Besides the library, only the credentials, the install records of each configuration directory (install.json, the manifests in
     # install.d/ and the lock install.lock beside it) and the allowlists of qargi secret-scan (secret-scan/PROJECT.allow: an entry a member
-    # wrote there would let its own finding pass the scan):
+    # wrote there would let its own finding pass the scan) and the owner's lasting rules (preferences/, qargi prefs):
     # not the rest of <conf> (instances, agents, projects, profiles), which qargi verbs a member runs legitimately change.
     # The user's skills and agents directories are the ones the definitions name. No resource names a plugins directory yet, so the one
     # of Claude Code is kept here.
     roots = set(resource_dirs()[1]) | {os.path.join(home, ".claude", "plugins")}
     # (the live configuration directory is one of these: QARGI_CONF, QARGI_HOME/config or ~/.qargi/config)
     for conf in conf_dirs(P, home):
-        roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan"))
+        roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan", "preferences"))
     roots.add(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "anthropic"))   # the ant profiles and logins
     # the installed copy of the tool: ~/.claude/skills/qargi-* are links into it, and a write through such a link resolves
     # here, so it must be a root itself (it holds the skills, the member definition and the roles a member is launched with)
@@ -8630,6 +8632,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["skill", "unaccept" if "unaccept" in words[:2] else "accept"]
     if name in ("history.py", "history_write.py"):       # the script behind the verb and the one that appends to it: any use is the verb
         words = ["history"] + words
+    if name == "prefs.py":                               # the store of the owner's rules: any use of the script is the verb
+        words = ["prefs"] + words
     if name in ("suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py"):   # the script behind the verb, the one that takes the slot and the two of suite serve: any use is the verb
         words = ["suite"] + words
     if name == "marshal_handoff.py":
@@ -8719,6 +8723,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # has no write verb and stays open; the command is reserved for the lead under the current CLI policy, and a verb added to flow later gets no member permission.
         return OwnReason("qargi flow %s is a read-only query reserved for the lead under the current CLI policy; "
                          "report the plan findings in your task output" % (verb or "(no verb)"))
+    if area == "prefs":
+        return OwnReason("qargi prefs %s reads or stores the owner's lasting rules, which are for the lead's session and the owner's terminal; "
+                         "report in your task output what the owner should decide" % (verb or "(no verb)"))
     if area == "history":
         # qargi history only reads the history file, and lib/history.py and lib/history_write.py are the scripts behind it, which a member does not run: the second appends to the lead's history.
         return OwnReason("qargi history is a read-only query reserved for the lead under the current CLI policy (the history of the whole-suite runs and the review reports is the lead's evidence); "

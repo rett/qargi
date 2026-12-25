@@ -2982,6 +2982,19 @@
         {"verbs": ["release sign-tag", "release sign", "release finish", "release status", "release assets", "release site", "release publish"], "text": "qargi: the owner signature is refused [git-unsafe]: REASON"}
       ]
     },
+    "prefs-terminal": {
+      "rule": "A rule that makes qargi ask less is stored at the owner's own terminal",
+      "why": "a session that could store it would decide itself what it is asked for; qargi prefs looks for a terminal and for a session among the processes above it, and what it cannot tell counts as a session",
+      "class": "owner-context",
+      "exit": 2,
+      "status": "live",
+      "fields": {"cause": "enum:no-terminal,session,unknown"},
+      "message": "this change can make qargi ask less, or puts questions to the owner, and this is not the owner's own terminal ({cause})",
+      "next": {"lead": "the owner runs the command below in a terminal that no session started; a change that asks more, or is about style, needs none", "host": "the owner runs the command below in a terminal that no session started; a change that asks more, or is about style, needs none"},
+      "sites": [
+        {"verbs": ["prefs set", "prefs unset", "prefs note", "prefs setup"], "text": "this change can make qargi ask less, or puts questions to the owner, and this is not the owner's own terminal (CAUSE)"}
+      ]
+    },
     "sign-context": {
       "rule": "The owner signs at their own terminal, never in a member run, a nested call or a coordinator session",
       "why": "an owner key signs what qargi must not do alone; a run that is not the owner's own session cannot sign; the signing verb refuses it itself (not a member's guard), and it exits 2, as a guard's deny does",

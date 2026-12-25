@@ -1,0 +1,647 @@
+"""The owner's lasting rules: `qargi prefs` (docs/flow/owner-rules.md). Standard library only.
+
+One file for the person, CONF/preferences/person.json, and one for a project, CONF/preferences/projects/NAME.json:
+{"schema": 1, "values": {KEY: {"value": V, "since": UTC}}}. The keys, their values and their order are data (lib/preferences.json).
+
+What a rule reads as: the project's value, else the person's, else the built-in one; lists and notes add up. A value of an ordered key that is not known
+reads as the one that asks most, and a file, a key or a list entry that cannot be read makes every ordered key read so.
+
+Which way a change goes (direction): `more` or `less` asking, `style`, or `same`. An ordered choice has three steps: the loose value, not set, the strict
+value. Not set is in the middle because a loose value that is written down also wins over a strict one the person stores later. A list word that is added
+asks more, one that goes asks less. A note can say anything and so has no order: every change of one counts as `less`, and so does the removal of a key
+this version does not know. A `less` is stored only after a yes at the person's own terminal (owner_context); the rest a lead may store after the owner
+said it. A member's run reads and writes nothing here: this module refuses it, whatever the guard does.
+
+What that does not prove: a lead is a process of the same user. It can write the files by hand, or start a process that is cut loose from its session."""
+import contextlib
+import fcntl
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import approvals  # noqa: E402
+import paths  # noqa: E402
+import procenv  # noqa: E402
+import refusal  # noqa: E402
+
+SCHEMA = 1
+FILE_MAX = 65536
+AWAY_DAYS = 60
+PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+PATTERN = re.compile(r"[A-Za-z0-9._/*?\[\]@+-]{1,120}\Z")
+OWN_KEY = {"feature finish": "finish", "upgrade": "upgrade"}         # verbs with a key of their own
+LIMITS = ("A stored rule is no approval of any one act, and none passes a failed or missing check or shortens what is always asked.",
+          "It does not prove who stored it: a lead runs as your user and could write the file by hand or start a process that looks like your terminal. "
+          "A change made with qargi prefs has a line in the audit log; one without a line was made another way.")
+
+
+def is_stamp(v):
+    """A UTC stamp as procenv.now writes it, and a real time."""
+    try:
+        return isinstance(v, str) and len(v) == 20 and bool(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return False
+
+
+class Usage(Exception):
+    """A call that is wrong: exit 2."""
+
+
+class Refused(Exception):
+    """A rule refuses: (code, pairs, the lines to print after it)."""
+
+    def __init__(self, code, pairs=(), after=()):
+        Exception.__init__(self, code)
+        self.code, self.pairs, self.after = code, pairs, after
+
+
+def keys():
+    with open(os.path.join(HERE, "preferences.json"), encoding="utf-8") as f:
+        return json.load(f)["keys"]
+
+
+def ordered():
+    return [k for k, s in keys().items() if s.get("order")]
+
+
+# ---- the store -------------------------------------------------------------------------------------------------------
+
+def base():
+    return os.path.join(paths.conf(), "preferences")
+
+
+def file_of(project=None):
+    if project is None:
+        return os.path.join(base(), "person.json")
+    if not PROJECT.match(project):
+        raise Usage("%s is not a project name" % ascii(project))
+    return os.path.join(base(), "projects", project + ".json")
+
+
+def printable(text, limit):
+    return isinstance(text, str) and 0 < len(text) <= limit and text.isprintable() and text == text.strip()
+
+
+def item_problem(key, word):
+    """What is wrong with WORD as an entry of the list KEY, or None."""
+    if not isinstance(word, str):
+        return "an entry is text"
+    if keys()[key]["items"] == "verbs":
+        table = approvals.load()
+        if table is None:
+            return "the class table (lib/approvals.json) cannot be read"
+        if word in OWN_KEY:
+            return "%s has a key of its own: %s=ask" % (word, OWN_KEY[word])
+        return None if word in table["verbs"] else "%s is no verb of the class table (qargi help approvals lists them)" % ascii(word)
+    return None if PATTERN.match(word) else \
+        "%s is no path pattern (letters, digits and . _ / * ? [ ] @ + -, at most 120, no blank)" % ascii(word)[:140]
+
+
+def empty():
+    return {"schema": SCHEMA, "values": {}}
+
+
+def load(path):
+    """(document, problem): the file as stored; an absent one is an empty document, one that is not of the form is None with the reason."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(FILE_MAX + 1)
+        doc = json.loads(raw.decode("utf-8")) if len(raw) <= FILE_MAX else None
+    except FileNotFoundError:
+        return empty(), None
+    except (OSError, ValueError, RecursionError) as e:
+        return None, "cannot be read (%s)" % type(e).__name__
+    problem = form_problem(doc)
+    return (None, problem) if problem else (doc, None)
+
+
+def form_problem(doc):
+    if not isinstance(doc, dict) or set(doc) != {"schema", "values"} or not isinstance(doc["values"], dict):
+        return "is not a rules file"
+    if type(doc["schema"]) is not int or doc["schema"] != SCHEMA:
+        return "has a schema this version does not know"
+    if not all(isinstance(e, dict) and set(e) == {"value", "since"} and is_stamp(e["since"]) for e in doc["values"].values()):
+        return "holds a value that is not of the form"
+    return None
+
+
+def judge(doc, scope):
+    """(values that are understood {key: (value, since)}, defects, strict): strict when something is there that could have asked more."""
+    out, defects, strict = {}, [], False
+    spec = keys()
+    for key, e in doc["values"].items():
+        value, s = e["value"], spec.get(key)
+        if s is None or scope not in s["scopes"]:
+            defects.append("the key %s is not known here" % ascii(key)[:60])
+            strict = True
+            continue
+        if s["kind"] == "choice":
+            if value not in s["values"]:
+                defects.append("%s has a value that is not known; it reads as %s" % (key, s["order"][-1] if s.get("order") else s["default"]))
+                value = s["order"][-1] if s.get("order") else s["default"]
+        elif s["kind"] == "time":
+            if not is_stamp(value):
+                defects.append("%s holds no time; it is ignored" % key)
+                continue
+        else:
+            words = value if isinstance(value, list) else [None]
+            good = [w for w in words if (printable(w, s["chars"]) if s["kind"] == "notes" else item_problem(key, w) is None)]
+            if len(good) != len(words) or len(words) > s["max"]:
+                defects.append("%s has an entry that is not understood" % key)
+                strict = True
+            value = good[:s["max"]]
+        out[key] = (value, e["since"])
+    return out, defects, strict
+
+
+def effective(project=None):
+    """The rules as they read: {"values": {choice key: (value, from, since)}, "lists": {key: [(word, from, since)]}, "away": (until, since) or None,
+    "defects": [text], "strict": bool}. from is `built in`, `person` or `project`."""
+    spec = keys()
+    out = {"values": {k: (s["default"], "built in", None) for k, s in spec.items() if s["kind"] == "choice"},
+           "lists": {k: [] for k, s in spec.items() if s["kind"] in ("list", "notes")}, "away": None, "defects": [], "strict": False}
+    for scope, path in (("person", file_of()),) + ((("project", file_of(project)),) if project else ()):
+        doc, problem = load(path)
+        if doc is None:
+            out["defects"].append("the %s's rules file %s: %s" % (scope, problem, path))
+            out["strict"] = True
+            continue
+        have, defects, strict = judge(doc, scope)
+        out["defects"] += ["in the %s's rules, %s" % (scope, d) for d in defects]
+        out["strict"] = out["strict"] or strict
+        for key, (value, since) in have.items():
+            if key in out["values"]:
+                out["values"][key] = (value, scope, since)
+            elif key == "away":
+                out["away"] = (value, since)
+            else:
+                out["lists"][key] += [(w, scope, since) for w in value if w not in [x[0] for x in out["lists"][key]]]
+    if out["strict"]:
+        for key in ordered():
+            out["values"][key] = (spec[key]["order"][-1], "not understood", None)
+    return out
+
+
+# ---- a change and its direction ---------------------------------------------------------------------------------------
+
+def _step(spec, entry):
+    """The step of a stored choice (0 asks least): the loose value 0, not set 1, the strict value and an unknown one 2."""
+    if entry is None:
+        return 1
+    return 0 if entry["value"] == spec["order"][0] else 2
+
+
+def direction(key, old, new):
+    """Which way the entry of KEY goes from OLD to NEW (an entry of the document, or None): same, style, more or less."""
+    spec = keys().get(key)
+    if (old or {}).get("value") == (new or {}).get("value"):
+        return "same"
+    if spec is None or spec["kind"] == "notes":
+        return "less"
+    if spec["kind"] == "time" or spec["kind"] == "choice" and not spec.get("order"):
+        return "style"
+    if spec["kind"] == "choice":
+        a, b = _step(spec, old), _step(spec, new)
+        return "less" if b < a else "more"
+    a, b = ((e or {}).get("value") or [] for e in (old, new))
+    if not isinstance(a, list) or not isinstance(b, list):
+        return "less"
+    return "less" if any(w not in b for w in a) else "more"
+
+
+def show_value(entry):
+    v = (entry or {}).get("value")
+    if v is None:
+        return "not set"
+    return ", ".join(str(x) for x in v) if isinstance(v, list) else str(v)
+
+
+def apply_edits(doc, scope, edits):
+    """(new document, [(key, old entry, new entry, direction)]) of the edits [(op, key, word)]: op set, add, drop or unset. Usage for an edit that is wrong."""
+    spec, stamp = keys(), procenv.now()
+    values = {k: dict(e) for k, e in doc["values"].items()}
+    for op, key, word in edits:
+        s = spec.get(key)
+        if op == "unset":
+            if key not in values and (s is None or scope not in s["scopes"]):
+                raise Usage("%s is no key (qargi prefs show lists them)" % ascii(key))
+            values.pop(key, None)
+            continue
+        if s is None:
+            raise Usage("%s is no key (qargi prefs show lists them)" % ascii(key))
+        if scope not in s["scopes"]:
+            raise Usage("%s is kept for the person only: use --person" % key)
+        if op == "set":
+            if s["kind"] == "choice" and word not in s["values"]:
+                raise Usage("%s is one of: %s" % (key, ", ".join(s["values"])))
+            if s["kind"] == "list":
+                raise Usage("%s is a list: %s+=WORD adds, %s-=WORD takes away" % (key, key, key))
+            values[key] = {"value": word, "since": stamp}
+            continue
+        have = values.get(key, {}).get("value")
+        have = list(have) if isinstance(have, list) else []
+        if op == "add":
+            bad = item_problem(key, word) if s["kind"] == "list" else None if printable(word, s["chars"]) else \
+                "a note is one line of at most %d printable characters" % s["chars"]
+            if bad:
+                raise Usage(bad)
+            if word not in have:
+                have.append(word)
+            if len(have) > s["max"]:
+                raise Usage("%s holds at most %d" % (key, s["max"]))
+        elif word not in have:
+            raise Usage("%s does not hold %s" % (key, ascii(word)))
+        else:
+            have.remove(word)
+        if have:
+            values[key] = {"value": have, "since": stamp}
+        else:
+            values.pop(key, None)
+    changes = []
+    for key in list(dict.fromkeys(list(doc["values"]) + list(values))):
+        old, new = doc["values"].get(key), values.get(key)
+        d = direction(key, old, new)
+        if d == "same":
+            if old is not None:
+                values[key] = old
+            continue
+        changes.append((key, old, new, d))
+    return {"schema": SCHEMA, "values": values}, changes
+
+
+@contextlib.contextmanager
+def locked():
+    for d in (base(), os.path.join(base(), "projects")):
+        os.makedirs(d, mode=0o700, exist_ok=True)                    # the mode is that of the last directory only
+    fd = os.open(os.path.join(base(), ".lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def write(path, doc):
+    data = (json.dumps(doc, indent=1, sort_keys=True) + "\n").encode("utf-8")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".new-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def record(project, changes, approved="", verb="prefs:set"):
+    """The audit line of a change: the scope, the keys and their directions, never a value."""
+    procenv.audit(verb, "%s %s" % ("project=" + project if project else "person", " ".join("%s:%s" % (k, d) for k, _, _, d in changes)), approved=approved)
+
+
+# ---- who writes -------------------------------------------------------------------------------------------------------
+
+def refuse_member():
+    """Refused in a member's run, and when that cannot be told."""
+    try:
+        import marshal_refs
+        member = marshal_refs.in_member_run()
+    except Exception:  # noqa: BLE001  a test that cannot be made refuses
+        member = True
+    if member:
+        raise Refused("member-lead-verb")
+
+
+def session_marks():
+    """(variables, programs) that show a session of a runtime: from the runtime definitions, and qargi's own two."""
+    import provider
+    marks, programs = {"QARGI_LEAD", "QARGI_MEMBER_RUN", "QARGI_NESTED", "QARGI_ACTOR"}, set()
+    for name in provider.names():
+        lead = ((provider.definition(name).get("session") or {}).get("lead")) or {}
+        marks |= set(lead.get("shell_markers", ()))
+        programs |= set(lead.get("programs", ()))
+    return marks, programs
+
+
+INTERPRETERS = re.compile(r"(node|nodejs|bun|deno|python[0-9.]*|bash|sh)\Z")
+
+
+def ancestors(pid=None):
+    """[(pid, names it runs under, names of its variables)] of the processes above this one, from /proc; an OSError when that cannot be read. The
+    variables of a process of another user stay unknown (an empty set): a login daemon is one."""
+    out, pid = [], pid or os.getppid()
+    while pid > 0 and len(out) < 100:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            stat = f.read().decode("utf-8", "replace")
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            argv = [os.path.basename(a) for a in f.read().decode("utf-8", "replace").split("\0")]
+        names = {stat[stat.index("(") + 1:stat.rindex(")")], argv[0].lstrip("-")}
+        if INTERPRETERS.match(argv[0].lstrip("-")):
+            names |= set([a for a in argv[1:] if a and not a.startswith("-")][:1])
+        try:
+            with open("/proc/%d/environ" % pid, "rb") as f:
+                env = {v.split("=", 1)[0] for v in f.read().decode("utf-8", "replace").split("\0") if "=" in v}
+        except OSError:
+            env = set()
+        out.append((pid, names, env))
+        pid = int(stat[stat.rindex(")") + 2:].split()[1])
+    return out
+
+
+def not_the_owner():
+    """None when this process runs at the person's own terminal, else (cause, text)."""
+    try:
+        marks, programs = session_marks()
+        found = sorted(marks & set(os.environ))
+        if found:
+            return "session", "%s is set: this is the shell of a session" % found[0]
+        for pid, names, env in ancestors():
+            hit = sorted(n for n in names if any(procenv.program_named(n, p) for p in programs))
+            if hit:
+                return "session", "process %d above this one is %s: a session started it" % (pid, hit[0])
+            if marks & env:
+                return "session", "process %d above this one has %s set: a session started it" % (pid, sorted(marks & env)[0])
+    except Exception as e:  # noqa: BLE001  what cannot be told is not the owner
+        return "unknown", "the processes above this one cannot be read (%s)" % type(e).__name__
+    if not os.isatty(0):
+        return "no-terminal", "standard input is no terminal"
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC))
+    except OSError:
+        return "no-terminal", "there is no controlling terminal"
+    return None
+
+
+def at_terminal(lines, command):
+    """Ask at the terminal; True for a yes. Refused prefs-terminal, with the command for the person, anywhere else."""
+    why = not_the_owner()
+    if why:
+        raise Refused("prefs-terminal", [("cause", why[0])], ["  here: %s" % why[1], "  the owner runs, in a terminal no session started: %s" % command])
+    return ask(lines + ["Store it? [y/N] "]).strip().lower() in ("y", "yes")
+
+
+def ask(lines):
+    with open("/dev/tty", "r+b", buffering=0) as t:
+        t.write("\n".join(lines).encode("utf-8"))
+        out = b""
+        while not out.endswith(b"\n") and len(out) < 1000:
+            c = t.read(1)
+            if not c:
+                break
+            out += c
+    return out.decode("utf-8", "replace")
+
+
+def label(project):
+    return "project %s" % project if project else "the person, every project"
+
+
+def change(project, edits, command, asked=False):
+    """Store the edits, all or none. Returns the exit status. asked: the person already answered at the terminal (setup)."""
+    path, scope = file_of(project), "project" if project else "person"
+    with locked():
+        doc, problem = load(path)
+        if doc is None:
+            raise Usage("the rules file %s: %s. Repair it or remove it by hand; until then every normal operation reads as asked" % (problem, path))
+        new, changes = apply_edits(doc, scope, edits)
+    if not changes:
+        print("nothing changes for %s" % label(project))
+        return 0
+    if os.environ.get("QARGI_ACTOR"):
+        raise Refused("prefs-terminal", [("cause", "session")], ["  here: a coordinator session stores no rule"])
+    lines = ["  %s: %s -> %s%s" % (k, show_value(o), show_value(n), "  (asks less)" if d == "less" else "") for k, o, n, d in changes]
+    approved = ""
+    if any(d == "less" for _, _, _, d in changes):
+        head = ["The owner's rules for %s:" % label(project)] + lines + ["This can make qargi ask you less. " + LIMITS[0]]
+        if not at_terminal(head, command):
+            print("nothing stored")
+            return 1
+        approved = "interactive: confirmed at the terminal by %s at %s" % (user(), procenv.now())
+    with locked():
+        if load(path)[0] != doc:
+            raise Usage("the rules changed in the meantime; run it again")
+        record(project, changes, approved)
+        write(path, new)
+    print("stored for %s:" % label(project))
+    print("\n".join(lines))
+    return 0
+
+
+def user():
+    import pwd
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return "uid %d" % os.getuid()
+
+
+# ---- the verbs --------------------------------------------------------------------------------------------------------
+
+def scope_of(argv, need=True):
+    """(project or None, the other words). A write names its scope: --person or --project P."""
+    rest, project, person = [], None, False
+    it = iter(argv)
+    for a in it:
+        if a == "--person":
+            person = True
+        elif a == "--project" or a.startswith("--project="):
+            project = a[10:] if a.startswith("--project=") else next(it, None)
+            if not project:
+                raise Usage("--project needs a name")
+        else:
+            rest.append(a)
+    if need and person == bool(project):
+        raise Usage("say for whom: --person (every project) or --project NAME")
+    if project:
+        file_of(project)
+        if not os.path.isfile(os.path.join(paths.conf(), "projects", project + ".json")):
+            raise Usage("no project %s is stored (qargi project list)" % project)
+    return project, rest
+
+
+def here():
+    import help
+    project = help.infer_project()
+    return project if project and PROJECT.match(project) and os.path.isfile(os.path.join(paths.conf(), "projects", project + ".json")) else None
+
+
+def parse_edits(words):
+    out = []
+    for w in words:
+        m = re.match(r"([a-z_]+)(\+=|-=|=)(.*)\Z", w, re.S)
+        if not m:
+            raise Usage("%s is not KEY=VALUE, KEY+=WORD or KEY-=WORD" % ascii(w))
+        key, op, value = m.groups()
+        kind = (keys().get(key) or {}).get("kind")
+        if kind == "notes":
+            raise Usage("a note is kept with qargi prefs note")
+        if kind == "time":
+            raise Usage("the time is kept with qargi prefs away")
+        if kind == "choice" and op != "=":
+            raise Usage("%s holds one value: %s=VALUE" % (key, key))
+        out.append(({"=": "set", "+=": "add", "-=": "drop"}[op], key, value))
+    if not out:
+        raise Usage("name what to store: KEY=VALUE")
+    return out
+
+
+def command_of(argv):
+    return "qargi prefs " + " ".join(shlex.quote(a) for a in argv)
+
+
+def cmd_set(argv):
+    project, words = scope_of(argv[1:])
+    return change(project, parse_edits(words), command_of(argv))
+
+
+def cmd_unset(argv):
+    project, words = scope_of(argv[1:])
+    if not words:
+        raise Usage("name the key to take back")
+    return change(project, [("unset", w, None) for w in words], command_of(argv))
+
+
+def cmd_note(argv):
+    project, words = scope_of(argv[1:])
+    if len(words) == 2 and words[0] == "--add":
+        edits = [("add", "note", words[1])]
+    elif len(words) == 2 and words[0] == "--remove":
+        have = (((load(file_of(project))[0] or empty())["values"].get("note") or {}).get("value")) or []
+        if not words[1].isdigit() or not 1 <= int(words[1]) <= len(have):
+            raise Usage("--remove takes the number of a note (1 to %d)" % len(have) if have else "there is no note to remove")
+        edits = [("drop", "note", have[int(words[1]) - 1])]
+    elif words == ["--clear"]:
+        edits = [("unset", "note", None)]
+    else:
+        raise Usage("give one of --add LINE, --remove N and --clear")
+    return change(project, edits, command_of(argv))
+
+
+def cmd_setup(argv):
+    project, words = scope_of(argv[1:])
+    if words:
+        raise Usage("setup takes only --person or --project NAME")
+    why = not_the_owner()
+    if why:
+        raise Refused("prefs-terminal", [("cause", why[0])], ["  here: %s" % why[1], "  the owner runs, in a terminal no session started: %s" % command_of(argv)])
+    scope, edits = "project" if project else "person", []
+    now = effective(project)["values"]
+    for key, s in keys().items():
+        if s["kind"] != "choice" or scope not in s["scopes"]:
+            continue
+        lines = ["", "%s (%s), now %s:" % (s["title"], key, now[key][0])] + ["  %d  %s: %s" % (i + 1, v, s["means"][v]) for i, v in enumerate(s["values"])]
+        answer = ask(lines + ["Number, or Enter to keep it: "]).strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(s["values"]):
+            edits.append(("set", key, s["values"][int(answer) - 1]))
+        elif answer:
+            raise Usage("%s is no number of the list; nothing stored" % ascii(answer))
+    print("\nLists and notes: qargi prefs set --help, qargi prefs note --help")
+    return change(project, edits, command_of(argv))
+
+
+def until(text, now=None):
+    """UTC stamp of HH:MM (its next time) or YYYY-MM-DDTHH:MM, local time."""
+    now = time.time() if now is None else now
+    try:
+        if re.match(r"\d\d:\d\d\Z", text):
+            day = time.localtime(now)
+            t = time.strptime(text, "%H:%M")
+            at = time.mktime((day.tm_year, day.tm_mon, day.tm_mday, t.tm_hour, t.tm_min, 0, 0, 0, -1))
+            if at <= now:
+                at = time.mktime((day.tm_year, day.tm_mon, day.tm_mday + 1, t.tm_hour, t.tm_min, 0, 0, 0, -1))
+        else:
+            t = time.strptime(text.replace(" ", "T"), "%Y-%m-%dT%H:%M")
+            at = time.mktime(t[:8] + (-1,))
+    except (ValueError, OverflowError):
+        raise Usage("%s is no time: HH:MM or YYYY-MM-DDTHH:MM, local time" % ascii(text)[:60])
+    if not now < at <= now + AWAY_DAYS * 86400:
+        raise Usage("the time is in the past or more than %d days away" % AWAY_DAYS)
+    return procenv.now(at)
+
+
+def local(stamp):
+    import calendar
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))))
+
+
+def away_now(rules):
+    """The stamp the owner is away until, or None."""
+    a = rules["away"]
+    return a[0] if a and a[0] > procenv.now() else None
+
+
+def cmd_away(argv):
+    words = argv[1:]
+    if len(words) == 2 and words[0] == "--until":
+        return change(None, [("set", "away", until(words[1]))], command_of(argv))
+    if words == ["--back"]:
+        return change(None, [("unset", "away", None)], command_of(argv))
+    if words:
+        raise Usage("give --until TIME or --back, or nothing to see it")
+    t = away_now(effective())
+    print("the owner is away until %s (local time)" % local(t) if t else "no time is stored: the owner is there")
+    return 0
+
+
+def cmd_show(argv):
+    project, words = scope_of(argv[1:], need=False)
+    if words:
+        raise Usage("show takes only --project NAME")
+    project = project if project else None if "--person" in argv else here()
+    rules, spec = effective(project), keys()
+    print("The owner's rules for %s" % label(project))
+    for key, s in spec.items():
+        unread = "" if s.get("read", True) else "  [no verb reads it yet]"
+        if s["kind"] == "choice":
+            value, frm, since = rules["values"][key]
+            print("  %-11s %-8s %s: %s%s" % (key, value, frm + (" " + since[:10] if since else ""), s["means"][value], unread))
+        elif s["kind"] == "time":
+            t = away_now(rules)
+            print("  %-11s %s" % (key, "until %s (local time)" % local(t) if t else "no"))
+        else:
+            print("  %-11s %s%s" % (key, "" if rules["lists"][key] else "none", unread))
+            for w, frm, since in rules["lists"][key]:
+                print("      %s  (%s %s)" % (w, frm, since[:10]))
+    for d in rules["defects"]:
+        print("  NOT UNDERSTOOD: %s" % d)
+    if rules["strict"]:
+        print("  because of that, %s read as asked" % ", ".join(ordered()))
+    print("What is asked each time, whatever is stored: %s (qargi help approvals)" % "; ".join(approvals.always(approvals.load()) or ["everything"]))
+    print("\n".join(LIMITS))
+    return 0
+
+
+VERBS = {"show": cmd_show, "set": cmd_set, "unset": cmd_unset, "note": cmd_note, "setup": cmd_setup, "away": cmd_away}
+
+
+def main(argv):
+    verb = argv[0] if argv else ""
+    try:
+        if verb not in VERBS:
+            raise Usage("usage: qargi prefs show|set|unset|note|setup|away (qargi help prefs)")
+        refuse_member()
+        return VERBS[verb](argv)
+    except Refused as e:
+        rc = refusal.refuse(e.code, e.pairs, verb="prefs " + verb)
+        for line in e.after:
+            print(line, file=sys.stderr)
+        return rc
+    except Usage as e:
+        print("qargi: %s" % e, file=sys.stderr)
+        return 2
+    except OSError as e:
+        print("qargi: the rules could not be read or stored: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

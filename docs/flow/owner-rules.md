@@ -1,0 +1,64 @@
+# The owner's rules
+
+What the owner of the projects decided once and for good is kept by qargi, outside every repository and every session, so that it need not be said
+again when a session starts. `qargi prefs show` prints the rules in effect and where each comes from; `qargi help prefs` describes the verbs. Without
+any rule stored the built-in ones hold, and a new project needs no set-up talk: questions are mainly about design, put as multiple choice and
+collected; what its verb needs no words for runs by itself once its checks pass.
+
+## The keys
+
+The keys, their values and their order are data: `lib/preferences.json`.
+
+| Key | Values | Built in | For | Asks less, not set, asks more |
+|---|---|---|---|---|
+| `questions` | `choices`, `chat` | `choices` | person, project | style |
+| `wording` | `default`, `plain` | `default` | person, project | style |
+| `autonomy` | `act`, `ask` | `act` | person, project | `act`, not set, `ask` |
+| `finish` | `auto`, `ask` | `auto` | person, project | `auto`, not set, `ask` |
+| `upgrade` | `auto`, `ask` | `auto` | person | `auto`, not set, `ask` |
+| `always_ask` | verbs that `qargi help approvals` names, at most 40 | none | person, project | a word added asks more, a word gone asks less |
+| `ask_paths` | path patterns without blanks, at most 20 | none | person, project | a word added asks more, a word gone asks less |
+| `note` | two lines of 100 characters | none | person, project | no order: every change counts as less |
+| `away` | a time, at most 60 days ahead | none | person | style: a question waits, none goes away |
+
+The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up. No verb reads `finish`, `upgrade`,
+`always_ask` and `ask_paths` yet, and the view says so: `qargi feature finish` and `qargi upgrade` still ask, whatever is stored. The start text of a
+session names them, so that the lead keeps to them.
+
+## Who stores what
+
+A lead stores a rule after the owner said it in the chat, when the rule makes qargi ask more or is about style. A change that can make qargi ask less
+is stored only after a yes at the owner's own terminal. Anywhere else it is refused (`prefs-terminal`, exit 2) with the command the owner runs.
+
+- A choice has three steps: the loose value, not set, the strict value. A step down asks less, a step up asks more. "Not set" is in the middle because
+  a loose value that is written down also wins over a strict one stored for the person later. So `unset` of a strict value asks less, and `finish=auto`
+  for a project needs the terminal also when nothing changes on that day.
+- What has no order counts as asking less: every change of a note, and the removal of a key that this version does not know. A sentence can permit
+  anything ("releases are approved"), and qargi cannot tell what it permits, so only the owner writes one, and the sessions are told that a note adds
+  to the rules and takes no question away.
+- A call stores all of its changes or none.
+- A member's run is refused every verb of `qargi prefs` by the store itself (`member-lead-verb`, exit 2), whatever its guard does. A run that cannot
+  be told from a member's counts as one.
+
+The owner's own terminal is a terminal with no session above it: none of the processes above the call is a program of a runtime
+(`session.lead.programs` of the definitions in `lib/providers/`), and none has a variable set that a runtime gives the commands of a session
+(`session.lead.shell_markers`, and `QARGI_LEAD`, `QARGI_MEMBER_RUN`, `QARGI_NESTED`, `QARGI_ACTOR`). So a pseudo-terminal that a session makes is
+refused. A terminal server that a session started is refused too: open another terminal.
+
+## What reads as asked
+
+A value of `autonomy`, `finish` or `upgrade` that this version does not know reads as `ask`. A file that cannot be read, an unknown key or an entry of a
+list that is not understood could have held something that asks more, so all three then read as `ask`. `qargi prefs show` names the defect. A write
+to a file that cannot be read is refused; the file is left as it is.
+
+## What a rule does not prove
+
+- A rule is no approval of any one act. None passes a failed or missing check, and none shortens what is asked each time (`qargi help approvals`).
+- It does not prove who stored it. A lead runs as the same user. It can write the file by hand, or start a process that is cut loose from its session.
+  Each change made with `qargi prefs` has a line in the audit log (`prefs:set`) with the keys and which way they went, never the values, and a line
+  for a change that asks less says that it was confirmed at the terminal. A change without a line was made another way.
+
+## The files
+
+`~/.qargi/config/preferences/person.json` and `~/.qargi/config/preferences/projects/NAME.json` (mode 600, directories 700):
+`{"schema": 1, "values": {KEY: {"value": V, "since": UTC}}}`. They are written under a lock and replaced whole.

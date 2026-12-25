@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "about": "The keys of the owner's lasting rules (qargi prefs, lib/prefs.py). order: the values of a choice from the one that asks least to the one that asks most; a key without it is about style. A value qargi does not know reads as the last of order. read: false while no verb acts on the key: the view and the start text say so. scopes: where it may be stored.",
+  "keys": {
+    "questions": {"kind": "choice", "values": ["choices", "chat"], "default": "choices", "scopes": ["person", "project"],
+      "title": "How questions are put",
+      "means": {"choices": "as multiple choice with the recommended answer first, collected and put at one time", "chat": "as text in the chat, collected and put at one time"}},
+    "wording": {"kind": "choice", "values": ["default", "plain"], "default": "default", "scopes": ["person", "project"],
+      "title": "The wording of what the owner reads",
+      "means": {"default": "no rule", "plain": "plain words and short sentences, with no internal names"}},
+    "autonomy": {"kind": "choice", "values": ["act", "ask"], "default": "act", "order": ["act", "ask"], "scopes": ["person", "project"],
+      "title": "Normal operations",
+      "means": {"act": "the lead does by itself what its verb needs no words for, once the checks pass", "ask": "the lead asks before each operation that changes something others use"}},
+    "finish": {"kind": "choice", "values": ["auto", "ask"], "default": "auto", "order": ["auto", "ask"], "scopes": ["person", "project"], "read": false,
+      "title": "Finishing a feature",
+      "means": {"auto": "wanted without a question when the review and the checks pass", "ask": "asked each time"}},
+    "upgrade": {"kind": "choice", "values": ["auto", "ask"], "default": "auto", "order": ["auto", "ask"], "scopes": ["person"], "read": false,
+      "title": "Upgrading qargi",
+      "means": {"auto": "wanted without a question when the checks pass", "ask": "asked each time"}},
+    "always_ask": {"kind": "list", "items": "verbs", "max": 40, "scopes": ["person", "project"], "read": false,
+      "title": "Verbs asked in addition"},
+    "ask_paths": {"kind": "list", "items": "paths", "max": 20, "scopes": ["person", "project"], "read": false,
+      "title": "Paths whose change is asked about"},
+    "note": {"kind": "notes", "max": 2, "chars": 100, "scopes": ["person", "project"],
+      "title": "Notes of the owner"},
+    "away": {"kind": "time", "scopes": ["person"],
+      "title": "The owner is away until"}
+  }
+}

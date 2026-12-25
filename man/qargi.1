@@ -63,13 +63,13 @@ Removing work that is not kept anywhere, because it is gone: local clean.
 .PP
 Asked by the verb in this version, though not on that list: backlog done, branch prune, canon apply, canon promote, canon seed\-role, feature finish, feature merge, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, upgrade, upstream sync.
 .PP
-The person's own, at a terminal: cloud login, discover install, import, lead grant, lead revoke, release sign.
+The person's own, at a terminal: cloud login, discover install, import, lead grant, lead revoke, prefs note, prefs set, prefs setup, prefs unset, release sign (prefs set and unset only for a change that asks less).
 .PP
 A verb that takes \-\-approved and has no row in the table is asked too; one that takes none needs no words.
 .SH GUARD
-These best\-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user. qargi local verify compares snapshots.
+These best\-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user; local verify compares snapshots.
 .PP
-It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; discover install; import; packs apply, seed, link, unlink, member\-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, repo.long_lived, roles, lead.push, branches.push_features, branches.push_develop), init, new, remove, link and unlink; provider new, import, seal, remove, enable, disable, attest, accept, check and adapter\-run (the rest read); release publish, sign, sign\-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, takeover, finish, enable, disable, key, signers and resign (handoff only with \-\-write); feature start, finish, verify and park; branch prune; changelog renumber without \-\-check; upstream status, sync; backlog done; ref record; memory init, move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; \-\-grant (any verb).
+It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; discover install; import; packs apply, seed, link, unlink, member\-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, repo.long_lived, roles, lead.push, branches.push_features, branches.push_develop), init, new, remove, link and unlink; provider new, import, seal, remove, enable, disable, attest, accept, check and adapter\-run (the rest read); release publish, sign, sign\-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, takeover, finish, enable, disable, key, signers and resign (handoff only with \-\-write); feature start, finish, verify and park; branch prune; changelog renumber without \-\-check; upstream status, sync; backlog done; prefs; ref record; memory init, move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; \-\-grant (any verb).
 .PP
 It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, the state's render, providers, marshal, grants, feature and saved\-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the lead's git configuration, session and shell setup files. It refuses the tool's install.sh and lib/install_record.py (its engine) in any use. The install record is install.json, install.d and install.lock. Reading stays allowed except the lead's signing key and credentials/grantee_*. It refuses git push, send\-email, imap\-send, p4 submit, daemon, remote changes, \-c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host.
 .PP
@@ -5998,6 +5998,128 @@ Take the grant away.
 Removes the tool and the Push rules, detaches and archives the credential, deletes the token file. Revoke the token on GitHub yourself. It narrows the push answers, so its project set takes no plan token; a member run is refused (member\-lead\-verb, exit 2).
 .RE
 .TP
+.B qargi prefs
+The owner's lasting rules, read by every lead session at its start.
+.PP
+A rule is stored once, for the person (every project) or for one project, and stays until it is changed. The project's value wins over the person's, the person's over the built\-in one; lists and notes add up. The keys: questions (choices or chat; built in choices); wording (default or plain; built in default); autonomy (act or ask; built in act); finish (auto or ask; built in auto; no verb reads it yet); upgrade (auto or ask; built in auto; no verb reads it yet); always_ask (verbs asked in addition; no verb reads it yet); ask_paths (paths whose change is asked about; no verb reads it yet); note (notes of the owner); away (the owner is away until). A lead stores a rule after the owner says it in the chat, when it makes qargi ask more or is about style. What makes qargi ask less is stored only after a yes at the owner's own terminal (prefs\-terminal, exit 2, with the command to run there): the strict value of a choice taken back, its loose value written down, a word taken off a list, every change of a note (it can say anything) and every key this version does not know. For a project the change is judged on the project's own rules, so its loose value needs the terminal also where the person has none. A value that is not known reads as the one that asks most, and a file that cannot be read makes every normal operation read as asked. No rule passes a failed or missing check, none is an approval of an act, and none shortens what is asked each time (qargi help approvals). It does not prove who stored it: a lead runs as your user, so it could write the file by hand or start a process that looks like your terminal; a change made here has a line in the audit log (the keys and which way they went, never the values). A member's run is refused every one of these verbs (member\-lead\-verb, exit 2).
+.RS
+.TP
+.B show
+Print the rules in effect, where each comes from, and what a rule does not prove.
+.br
+Without an option: the project in effect, else the person's rules.
+.RS
+.TP
+.BI "\-\-project " "NAME"
+the rules of one stored project.
+.RE
+.RS
+.TP
+.B \-\-person
+the person's rules, which hold in every project.
+.RE
+.RE
+.RS
+.TP
+.BI "set " "KEY=VALUE"
+Store values: KEY=VALUE for a choice, KEY+=WORD and KEY\-=WORD for a list.
+.br
+Takes one or more. All of a call is stored or none of it. always_ask takes the verbs qargi help approvals names, ask_paths takes path patterns without blanks.
+.RS
+.TP
+.B \-\-person
+the person's rules, which hold in every project.
+.RE
+.RS
+.TP
+.BI "\-\-project " "NAME"
+the rules of one stored project.
+.RE
+.RE
+.RS
+.TP
+.BI "unset " "KEY"
+Take a key back to not set.
+.br
+Takes one or more keys. It also takes away a key this version does not know (at the terminal).
+.RS
+.TP
+.B \-\-person
+the person's rules, which hold in every project.
+.RE
+.RS
+.TP
+.BI "\-\-project " "NAME"
+the rules of one stored project.
+.RE
+.RE
+.RS
+.TP
+.B note
+Keep up to two lines of your own that every session reads (at your terminal).
+.br
+A note adds to the rules and never takes a question away; sessions are told so. It is kept at the terminal only, because qargi cannot tell what a sentence permits.
+.RS
+.TP
+.B \-\-person
+the person's rules, which hold in every project.
+.RE
+.RS
+.TP
+.BI "\-\-project " "NAME"
+the rules of one stored project.
+.RE
+.RS
+.TP
+.BI "\-\-add " "LINE"
+add a line of at most 100 characters.
+.RE
+.RS
+.TP
+.BI "\-\-remove " "N"
+take away note number N.
+.RE
+.RS
+.TP
+.B \-\-clear
+take away every note.
+.RE
+.RE
+.RS
+.TP
+.B setup
+Go through the choices one by one (at your terminal).
+.br
+Enter keeps a value; nothing is stored before the last answer. No project needs it: the built\-in rules hold without it.
+.RS
+.TP
+.B \-\-person
+the person's rules, which hold in every project.
+.RE
+.RS
+.TP
+.BI "\-\-project " "NAME"
+the rules of one stored project.
+.RE
+.RE
+.RS
+.TP
+.B away
+Say until when you are away; sessions then collect their questions.
+.br
+Without an option it prints the time. A question waits; none goes away.
+.RS
+.TP
+.BI "\-\-until " "TIME"
+HH:MM (its next time) or YYYY\-MM\-DDTHH:MM, local time, at most 60 days ahead.
+.RE
+.RS
+.TP
+.B \-\-back
+you are back.
+.RE
+.RE
+.TP
 .B qargi credential
 Check or set up the tokens qargi uses.
 .PP
@@ -6274,6 +6396,9 @@ A team:
 .TP
 .I ~/.qargi/config/projects/NAME.json
 the answers about a project.
+.TP
+.I ~/.qargi/config/preferences/
+the owner's lasting rules: person.json and projects/NAME.json, mode 600 (qargi prefs).
 .TP
 .I ~/.qargi/config/instances.json
 the registry of instances.

@@ -65,6 +65,7 @@ def topic(doc):
         out.append("%s, because %s%s." % (g["say"][0].upper() + g["say"][1:], g["why"], ": " + ", ".join(verbs) if verbs else ""))
     rest = [v for v, r in rows.items() if not r.get("group") and class_of(doc, v) == "ask"]
     out.append("Asked by the verb in this version, though not on that list: %s." % ", ".join(rest))
-    out.append("The person's own, at a terminal: %s." % ", ".join(v for v in rows if class_of(doc, v) == "terminal"))
+    out.append("The person's own, at a terminal: %s (prefs set and unset only for a change that asks less)."
+               % ", ".join(v for v in rows if class_of(doc, v) == "terminal"))
     out.append("A verb that takes --approved and has no row in the table is asked too; one that takes none needs no words.")
     return out

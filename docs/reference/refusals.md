@@ -134,6 +134,7 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`prefs-terminal`](#prefs-terminal) | owner-context | 2 | live | A rule that makes qargi ask less is stored at the owner's own terminal |
 | [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
 | [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
 | [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
@@ -1148,6 +1149,16 @@ compares them with that page.
 - Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
 
 ## Class owner-context
+
+### prefs-terminal
+
+- Rule: A rule that makes qargi ask less is stored at the owner's own terminal.
+- Why: a session that could store it would decide itself what it is asked for; qargi prefs looks for a terminal and for a session among the processes above it, and what it cannot tell counts as a session.
+- Exit 2, live.
+- Fields: `cause` (enum:no-terminal,session,unknown).
+- Message: `this change can make qargi ask less, or puts questions to the owner, and this is not the owner's own terminal ({cause})`
+- Next, for a lead: the owner runs the command below in a terminal that no session started; a change that asks more, or is about style, needs none
+- Printed at 1 site; the catalogue lists them.
 
 ### sign-context
 

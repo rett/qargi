@@ -7737,6 +7737,27 @@ class HistoryScripts(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
 
+class PrefsScript(HookCase):
+    """`qargi prefs` keeps the owner's lasting rules, which a member neither reads nor stores: the verb, lib/prefs.py behind it, and the files are refused."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+    refused = LibraryScripts.refused
+    LIB = LibraryScripts.LIB
+    WHY = "the owner's lasting rules"
+
+    def test_refuses_every_verb_and_the_script(self):
+        for c in ("qargi prefs show", "qargi prefs set --person autonomy=ask", "qargi prefs", "V=set; qargi prefs $V --person finish=auto",
+                  "python3 -I %s/prefs.py set --person finish=auto" % self.LIB):
+            self.refused(c, self.WHY)
+
+    def test_a_prefs_py_that_is_not_the_tools_is_not_refused(self):
+        r = self.bash("python3 prefs.py", cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_write_to_the_store_is_refused(self):
+        r = self.bash("echo x > ~/.qargi/config/preferences/person.json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+
 class SuiteScripts(HookCase):
     """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs and sets the quiet start of the lead's host, and lib/suite_serve.sh and lib/suite_remote.py
     run and sign a suite for another host; run directly they are the verb, which a member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""

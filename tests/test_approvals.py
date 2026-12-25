@@ -14,7 +14,7 @@ import commands as C  # noqa: E402
 import rolecard as RC  # noqa: E402
 
 DOC = A.load()
-AT_A_TERMINAL = {"import"}     # asked at the terminal, and not on the lead's card
+AT_A_TERMINAL = {"import", "prefs set", "prefs unset", "prefs note", "prefs setup"}     # asked at the terminal, and not on the lead's card
 
 
 def described():
