@@ -13,7 +13,8 @@
 # The release side (lib/release.sh): release verify refuses before the run, release push and release finish on the plan, a dry run and the apply; the plan line and the
 # token cover the rule, a release cut does not and the step says so; a release branch reworded with ref record --rewrite goes out under its own plan; the merge into
 # master and the one into develop or the open release branch are read before the .master file, a record, a tag or any ref, whether made now, resolved by hand or kept
-# from an earlier run; a commit of develop, of master or of the branch a hotfix goes into is not read as new; an owner-signed finish is checked before it is prepared.
+# from an earlier run; a commit of develop or of master is not read as new; a hotfix that goes into the open release branch is refused for a line of that
+# branch its push would be the first to publish, and not for one origin has; an owner-signed finish is checked before it is prepared.
 # Hermetic: a scratch HOME, configuration and state, a repository with no origin (a bare one for the cut-off finish). Run: tests/test_finish_trailers.sh [PART]
 # PART picks what runs, one step of tests/suite.txt each: read (the check itself, lib/gitflow.sh, and --resolved), feature (feature verify and finish)
 # and release (release verify, push and finish, a hotfix included); without it, all.
@@ -517,7 +518,6 @@ ot() { git -C "$O" rev-parse -q --verify "refs/$1" 2>/dev/null; }
 rplan() { run $L "$@"; TOK=$(tok < "$T/o"); }   # VERB VERSION [OPTION]: the plan, its token in TOK
 apply() { rplan "$@"; [ -n "$TOK" ] || { no "(setup) no plan of $*: $(out)"; return 1; }; run $L "$@" --plan "$TOK" --approved go; }
 must() { "$@"; [ $rc = 0 ] || no "(setup) $*: rc=$rc $(out)"; }
-rstart() { run $L verify "$1"; must apply start "$@" --allow-empty-notes; }
 state() { printf '%s ' "$(tip master)" "$(tip develop)" "$(ot heads/master)" "$(ot heads/develop)"; git -C "$R" tag -l | paste -sd' '; find "$T/s/finish-intent" -name '*.json' 2>/dev/null; }
 save() { rm -rf "$T/snap"; mkdir "$T/snap"; cp -a "$R" "$O" "$T/s" "$T/app.pr" "$T/snap/"; }   # the two repositories, the state and the pull request, for back
 back() { rm -rf "$R" "$O" "$T/s"; cp -a "$T/snap/." "$T/"; }   # each case of a finish starts from the same state, whatever the one before it did
@@ -628,19 +628,44 @@ run $L finish 0.2.0 --resolved --plan "$t1" --approved go
 rm "$P2.done"; run $L finish 0.2.0 --plan "$t1" --approved go
 [ $rc = 0 ] && [ "$(tip master)" = "$nm" ] && [ "$(ot "tags/0.2.0^{commit}")" = "$nm" ] && [ "$(ot heads/develop)" = "$(tip develop)" ] && [ ! -e "$MF" ] && ok "and with that file removed the finish goes through, over the clean merge that was kept" || no "finish: rc=$rc $(out)"
 
-# 13e. a hotfix: commits of master, develop and the open release branch it goes into are not new there; a commit of that branch the hotfix itself holds would reach master, and is read
-fans "$KEY1"; rstart 0.3.0; fans "$RULE"; b=$(addc release/0.3.0 "$T/m/co")
-must apply start 0.2.1 --hotfix --allow-empty-notes; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" hotfix/0.2.1; sed -i 's/^## \[0\.2\.1\].*/&\n\n- the fix/' "$w/CHANGELOG.md"; git -C "$w" commit -qam "the fix"; git -C "$R" worktree remove --force "$w"
+# 13e. a hotfix that goes into the open release branch: its own head is read in full; of that branch, whose push it makes, what neither a long-lived branch nor origin has
+fans "$RULE"; mkrel release/0.3.0 0.3.0 develop; bp=$(tip release/0.3.0); b=$(addc release/0.3.0 "$T/m/co")
+mkrel hotfix/0.2.1 0.2.1 master; addc hotfix/0.2.1 "$T/m/clean" >/dev/null
 hh=$(tip hotfix/0.2.1); git -C "$R" update-ref refs/heads/hotfix/0.2.1 "$(git -C "$R" commit-tree "$hh^{tree}" -p "$hh" -p "$b" -m "Merge branch 'release/0.3.0' into hotfix/0.2.1")"
 run $L push 0.2.1 --hotfix; [ $rc = 1 ] && saw "count=1 commits=${b:0:12}\"" && sawf 'qargi release fix 0.2.1 --hotfix, with' && ok "a hotfix that holds a refused commit of the open release branch is refused: the commit would reach master" || no "hotfix holds release: rc=$rc $(out)"
 git -C "$R" update-ref refs/heads/hotfix/0.2.1 "$hh"; must apply push 0.2.1 --hotfix; saw 'attribution lines .*: none in the 2 commit\(s\) of hotfix/0.2.1 ' || no "hotfix push plan: $(out)"
-rplan finish 0.2.1 --hotfix; t1=$TOK; run $L finish 0.2.1 --hotfix --plan "$t1" --approved go; cp=$C/app-hotfix-0.2.1-into-release_0.3.0
+S0=$(state); track() { git -C "$R" update-ref "$@"; }
+TWO="Co-Authored-By: Example Agent <agent@example.com>\" (review.trailer_policy is reject). They are commits of the open release branch, not of hotfix/0.2.1: this finish merges the hotfix into release/0.3.0 and pushes it, and a commit that origin has is not reworded any more. Reword them on release/0.3.0 in the worktree of qargi release fix 0.3.0, "
+two() { # WHAT TEXT: the plan of the finish is refused for b of release/0.3.0, before a line of it is printed; TEXT follows TWO, and then the way back to the hotfix
+  [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "\"branch\":\"release/0.3.0\"|release finish: 1 commit\(s\) of release/0.3.0 carry" && saw "count=1 commits=${b:0:12}\"" && ! saw '^plan token: |^merge into: ' && unmoved && [ "$(tip release/0.3.0)" = "$b" ] \
+    && sed -n 's/^  more: //p' "$T/e" | grep -qF -- "${b:0:12} line 3: \"$TWO$2" && sawf ". Then run qargi release finish 0.2.1 --hotfix again" && ok "$1" || no "$1: rc=$rc $(out)"
+}
+track refs/remotes/origin/release/0.3.0 "$b"; run $L finish 0.2.1 --hotfix; track -d refs/remotes/origin/release/0.3.0
+two "a hotfix finish that would publish a refused commit of the open release branch is refused before its plan, with the way to clear it there; a remote-tracking ref that says origin has it does not count" "with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges $(git -C "$R" merge-base --is-ancestor master "$b" && echo master || git -C "$R" merge-base develop "$b" | cut -c1-12) with reword"
+[ -z "$(ot heads/release/0.3.0)" ] || no "release/0.3.0 is on origin"
+git -C "$R" config remote.origin.url "$T/gone.git"; run $L finish 0.2.1 --hotfix; git -C "$R" config remote.origin.url "$O"
+[ $rc = 1 ] && sawf "release finish: this finish pushes release/0.3.0 too, the check of the attribution lines of its commits does not pass, and which of them origin has already could not be asked (" && ! saw '^plan token: ' && ok "an origin that cannot be asked is a check that could not be made" || no "origin gone: rc=$rc $(out)"
+save; git -C "$R" remote remove origin; run $L finish 0.2.1 --hotfix; [ $rc = 0 ] && saw '^plan token: ' && saw '^push: no, ' && ok "a finish that pushes nothing publishes nothing: its plan is offered" || no "no origin: rc=$rc $(out)"; back
+# origin has the branch, but not the commit: reworded above what origin has, as the text says, and the hotfix is free
+git -C "$R" push -q origin "$bp:refs/heads/release/0.3.0"; run $L finish 0.2.1 --hotfix
+two "a refused commit above what origin has of the release branch is refused too, with the way to reword it there" "only commits origin does not have (it has release/0.3.0 at ${bp:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${bp:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content. Then run"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" release/0.3.0; git -C "$w" commit -q --amend -m "a clean message"; git -C "$R" worktree remove --force "$w"
+rplan finish 0.2.1 --hotfix; [ $rc = 0 ] && [ -n "$TOK" ] && git -C "$R" push -q origin release/0.3.0 2>/dev/null && ok "reworded that way the hotfix is planned, and the release branch goes out by a plain push" || no "reworded above origin: rc=$rc $(out)"
+back
+# origin has the commit: the hotfix goes through
+git -C "$R" push -q origin release/0.3.0; track -d refs/remotes/origin/release/0.3.0; b4=$(git -C "$R" commit-tree "$b^{tree}" -p "$b" < "$T/m/co")
+fans "$RULE | .release = {finish_check: \"git -C $R update-ref refs/heads/release/0.3.0 $b4\"}"; rplan finish 0.2.1 --hotfix; t1=$TOK
+[ $rc = 0 ] && [ -n "$t1" ] && ok "a refused commit of the release branch that origin has already does not stop the hotfix" || no "origin has it: rc=$rc $(out)"
+run $L finish 0.2.1 --hotfix --plan "$t1" --approved go; [ "$(tip release/0.3.0)" = "$b4" ] || no "(setup) the finish check did not run: $(out)"
+[ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${b4:0:12}\"" && unmoved && ! ls "$C"/*0.2.1* >/dev/null 2>&1 && ok "the release branch is read again right before the merges: a commit it got while finish_check ran is refused" || no "moved meanwhile: rc=$rc $(out)"
+git -C "$R" update-ref refs/heads/release/0.3.0 "$b"; fans "$RULE"; run $L finish 0.2.1 --hotfix --plan "$t1" --approved go; cp=$C/app-hotfix-0.2.1-into-release_0.3.0
 [ $rc = 3 ] && [ -d "$cp" ] || no "(setup) the hotfix does not stop on the conflict with release/0.3.0: rc=$rc $(out)"
 echo 0.3.0 > "$cp/VERSION"; keep_hotfix_section "$cp" 0.2.1; git -C "$cp" add -A; git -C "$cp" commit -q --no-edit
 run $L finish 0.2.1 --hotfix --resolved --plan "$t1" --approved go
-[ $rc = 0 ] && [ "$(tip 0.2.1)" = "$(tip master)" ] && git -C "$R" merge-base --is-ancestor 0.2.1 release/0.3.0 && git -C "$R" merge-base --is-ancestor "$b" release/0.3.0 \
-  && ok "a hotfix goes into an open release branch that holds a refused commit of its own: that commit is not new to it" || no "hotfix into release: rc=$rc $(out)"
+[ $rc = 0 ] && [ "$(tip 0.2.1)" = "$(tip master)" ] && git -C "$R" merge-base --is-ancestor 0.2.1 release/0.3.0 && [ "$(ot heads/release/0.3.0)" = "$(tip release/0.3.0)" ] && git -C "$R" merge-base --is-ancestor "$b" release/0.3.0 \
+  && ok "and it is merged and pushed into that branch" || no "hotfix into release: rc=$rc $(out)"
 run $L verify 0.3.0; [ $rc = 1 ] && saw "count=1 commits=${b:0:12}\"" && ok "and the release itself is refused for it" || no "release after hotfix: rc=$rc $(out)"
+git -C "$R" push -q origin :release/0.3.0
 
 # 13f. develop is never read, also when repo.long_lived does not name it
 git -C "$R" update-ref refs/heads/release/0.3.0 "$b~1"; rm -rf "$T/s/release/"*; dd=$(addc develop "$T/m/co"); git -C "$R" branch -f release/0.4.0 develop

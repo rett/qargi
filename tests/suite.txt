@@ -487,7 +487,7 @@ full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib
 # review check's read of each commit, three git processes on a clean range and none with the rule off, what cannot be read (a NUL byte in a commit too) failing closed, encodings, grafts and shallow
 # clones, the long-lived branches and a fork's upstream line left out, a merge taken with --resolved: 16s on a development host at load 5 (not the reference machine);
 # budget ceil(16 * 1.10) = 18s. Feature: feature verify and finish with the rule and without it, about 50 runs of the two verbs: 143s on that host at load 6; budget
-# ceil(143 * 1.10) = 158s, timeout 500s. Release: release verify, push and finish, a hotfix, a release cut and the merges a finish makes or keeps, about 70 runs of the
+# ceil(143 * 1.10) = 158s, timeout 500s. Release: release verify, push and finish, a hotfix, a release cut and the merges a finish makes or keeps, 54 runs of the
 # verbs: 95s on that host at load 3; budget ceil(95 * 1.10) = 105s, timeout 500s.
 full | par | 300 | 18 | bash tests/test_finish_trailers.sh read | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 158 | bash tests/test_finish_trailers.sh feature | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json

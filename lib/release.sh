@@ -432,6 +432,31 @@ rel_trailer_gate() {
   [ -z "$at" ] || clear+=". That is where origin had it at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned"
   trailer_gate "$1" "$BR" "$2" "$clear"
 }
+# rel_second_trailers TIP -> under the rule, for a hotfix whose finish goes into the open release branch ($second) and pushes: refuses (finish-trailer-rejected, exit 1)
+# when a commit of that branch at TIP that no long-lived branch and not origin's copy of it holds has a refused line. The push of the finish would be the first to publish
+# that commit, and a branch origin has is not reworded any more. A line origin has already does not stop the hotfix. What origin has is asked live, where the push goes
+# (push_tip), never read from a remote-tracking ref, and only when there is a line at all; an answer that cannot be had fails. A finish that does not push (no origin, or
+# a cut without a push step) publishes nothing, the commit can be reworded after it as before, and the finish of the release itself reads it: nothing is read here.
+rel_second_trailers() {
+  local at='' rc=0 v=${second#"$RELPREFIX"} why
+  rel_trailer_load
+  [ -n "$TRAILER_ON" ] && [ "$second" != develop ] && [ -n "$pdest" ] || return 0
+  if [ -n "$CUT" ] && ! jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then return 0; fi
+  trailer_scan "$1" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  v=${v%"${REL_PAT#*\{version\}}"}
+  why="this finish pushes $second too, the check of the attribution lines of its commits does not pass, and which of them origin has already"
+  push_tip "$second"
+  case $RSTATE in
+    found) GIT_NO_REPLACE_OBJECTS=1 g cat-file -e "$RTIP^{commit}" 2>/dev/null \
+        || fail "release finish: $why cannot be told: origin has $second at ${RTIP:0:12}, which is not in this repository. Nothing was merged, moved or pushed; run git fetch origin, reconcile $second with origin/$second, then run the finish again"
+      at=$RTIP; TRAILER_NOT+=("$at");;
+    absent) ;;
+    *) fail "release finish: $why could not be asked (${RWHY:-no answer}). Nothing was merged, moved or pushed; run the finish again when origin answers";;
+  esac
+  trailer_gate "release finish" "$second" "$1" "They are commits of the open release branch, not of $BR: this finish merges the hotfix into $second and pushes it, and a commit that origin has is not reworded any more. $(rel_trailer_clear "$second" "$v" "$1" develop "$at"). Then run qargi release finish $VER --hotfix again"
+  [ -z "$at" ] || unset 'TRAILER_NOT[-1]'
+}
 # rel_trailer_plan HEAD -> with the rule on, the line of the plan (trailer_plan_line), and under a release cut that the cut does not cover the rule: a step under the cut
 # is not held to its own token, which has the rule in it. Prints nothing with the rule off.
 rel_trailer_plan() {
@@ -442,7 +467,8 @@ rel_trailer_plan() {
 # rel_merge_trailers MERGED INTO TARGET KEY -> under the rule, a merge of release finish as built (MERGED, into the commit INTO of the branch TARGET; KEY is merge_step's),
 # before any ref moves: its own message, where a hook or a template can add a line (trailer_merge_gate), then every commit it brings onto TARGET (trailer_gate over the
 # merge): a merge made by hand is held to its first two parents only, so what stands behind another one would arrive unread. The commits TARGET holds already are not new
-# to it: for a hotfix that goes into the open release branch that branch is no long-lived one, so its tip is left out here (its own commits are read at its own finish).
+# to it: for a hotfix that goes into the open release branch that branch is no long-lived one, so its tip is left out here (rel_second_trailers read what the push of it
+# would publish, and its own finish reads all of it).
 # The files that keep the merge for the next run (the .done file of a resolution, the .master file) are named with the commands that remove them. Nothing merged
 # (MERGED is INTO): nothing is read. The refusal removes nothing but this run's own .master file (FC_DROP, rel_exit).
 rel_merge_trailers() {
@@ -3618,6 +3644,7 @@ case $verb in
     rel_trailer_gate "release finish" "$h"   # nor, under review.trailer_policy reject, one with a refused attribution line in a commit no long-lived branch holds
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push
     [ -z "$TS_ON" ] || ts_addr   # the push of an owner-signed release is atomic at one receiving repository: one push address (push-dest-multiple)
+    rel_second_trailers "$(sha_of "$second")"   # nor does the push publish such a line of the open release branch that a hotfix goes into
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
     rel_trailer_plan "$h"   # with the attribution rule on, that no commit has a refused line; nothing with it off
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
@@ -3678,6 +3705,7 @@ case $verb in
     if has_answer finish_check; then worktree "$h"; run_answer finish_check "$WT" "nothing was merged, tagged or pushed"; cleanup; fi
     if [ -n "${STALE_REC:-}" ]; then intent_drop "$KIND-$VER"; echo "note: an earlier finish of $VER stopped before anything reached origin or moved here; its tag and record are removed and this one starts again" >&2; fi
     m0=$(sha_of master); s0=$(sha_of "$second")
+    rel_second_trailers "$s0"   # again at the commit that is merged into: the release branch can have moved while finish_check ran
     rm0=$(remote_was master); rs0=$(remote_was "$second"); rb0=$(remote_was "$BR")   # what origin has (fetched above): where the journal lines of the pushes start
     k1="$KIND-$VER-into-master"; k2="$KIND-$VER-into-${second//\//_}"
     # the second merge takes the master merge commit (the one that is tagged), not the branch: master then carries no merge commit that $second lacks.
