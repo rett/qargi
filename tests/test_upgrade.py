@@ -118,6 +118,7 @@ class T(unittest.TestCase):
 
     def test_a_check_that_cannot_run_is_a_note_and_the_upgrade_has_succeeded(self):
         for n, (body, code) in enumerate((("echo 'qargi doctor: unknown option --stored' >&2; exit 2", "exit 2: qargi doctor: unknown option --stored"), ("echo half; exit 3", "exit 3"),
+                                          ("echo 'timeout: failed to run command \u2018/a/qargi\u2019: \u00e9' >&2; exit 126", "exit 126: timeout: failed to run command '/a/qargi': ??"),
                                           ("printf 'Traceback\\nKeyError: \\033[31mx\\n' >&2; exit 1", "exit 1: KeyError: ?[31mx"))):
             self.with_qargi(body, "0.%d.0" % (n + 2))
             r = self.apply_upgrade()

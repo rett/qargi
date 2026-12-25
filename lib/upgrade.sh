@@ -218,7 +218,8 @@ err=$(mktemp) || err=/dev/null
 rc=0; st=$(timeout -k 10 300 "$root/bin/qargi" doctor --stored 2>"$err" </dev/null & p=$!; trap 'kill "$p" 2>/dev/null; [ "$err" = /dev/null ] || rm -f "$err"; trap - INT; kill -INT "$BASHPID"' INT; wait "$p") || rc=$?
 case $rc in
   124|137) why="stopped at the limit of 5 minutes";;
-  *) why=$(git_why "$(tail -c 4000 "$err" 2>/dev/null)"); why="exit $rc${why:+: $why}";;
+  # the quotes that timeout prints in a UTF-8 locale become plain ones here: LC_ALL=C for timeout would be the locale of the check too
+  *) why=$(git_why "$(tail -c 4000 "$err" 2>/dev/null | LC_ALL=C sed "s/\xe2\x80[\x98\x99]/'/g")"); why="exit $rc${why:+: $why}";;
 esac
 [ "$err" = /dev/null ] || rm -f "$err"
 if [ "$rc" -le 1 ] && [ -n "$st" ]; then
