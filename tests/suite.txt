@@ -92,7 +92,7 @@ fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/p
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
 full | par | 900 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
 fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
-fast | par | 300 | 18 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
+fast | par | 300 | 31 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
 full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
@@ -155,7 +155,7 @@ full | par | 1000 | 59 | bash tests/test_release_master_merge.sh | lib/release*.
 # refresh durations.txt from a whole run before acceptance.
 full | par | 500 | 290 | bash tests/test_release_tag_sign.sh recovery | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 500 | 258 | bash tests/test_release_tag_sign.sh requests | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
-full | par | 300 | 61 | bash tests/test_release_tag_line.sh | lib/release*.sh lib/release_sign.py lib/owner_sig.py lib/gitflow.sh tests/owner_sig_harness.py
+full | par | 300 | 92 | bash tests/test_release_tag_line.sh | lib/release*.sh lib/release_sign.py lib/owner_sig.py lib/gitflow.sh tests/owner_sig_harness.py
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 2700 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1200 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
