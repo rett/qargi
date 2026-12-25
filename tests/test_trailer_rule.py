@@ -13,7 +13,7 @@
   whole      project init --force, new and attach --force store no file that weakens the stored rule, and store one that keeps it or has none to weaken
 Offline; the verbs run on a scratch configuration and state. Run: python3 tests/test_trailer_rule.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, json, os, re, shlex, subprocess, sys, tempfile, unicodedata, unittest
+import hashlib, json, os, re, subprocess, sys, tempfile, unicodedata, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -257,11 +257,15 @@ class Verbs(unittest.TestCase):
         self.assertNotIn("review", self.stored())
 
     def test_the_printed_way_off_with_its_keys_is_one_plan_and_keeps_the_rest_of_review(self):
-        scrub = ["scripts/scrub", "it's $HOME `x`"]                                            # words a shell would act on: the command is run as it is printed
+        # words a shell would act on, and characters a terminal would: the command is what a shell reads of the printed line
+        scrub = ["scripts/scrub", "it's $HOME `x` \\u0041 \\", "a\u202eb\u2028c\u009bd\u00e9\U0001f512"]
         self.put(review=dict(KEYS["review"], scrub=scrub, keep_author=True))
         line = self.q("project", "set", "demo", "review.trailer_policy", "none").stderr.splitlines()[1]
         self.assertTrue(line.startswith(ROUTE), line)
-        words = shlex.split(line.split(": ", 1)[1])
+        self.assertTrue(line.isascii() and line.isprintable(), ascii(line))
+        r = subprocess.run(["bash", "-c", "qargi() { printf '%s\\0' qargi \"$@\"; }; " + line.split(": ", 1)[1]], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        words = r.stdout.split("\0")[:-1]
         self.assertEqual(words[:5], ["qargi", "project", "set", "demo", "review"])
         self.assertEqual((len(words), json.loads(words[5])), (6, {"scrub": scrub, "keep_author": True, "trailer_policy": "none"}))
         t = self.token(self.refused("set", "review", words[5]))

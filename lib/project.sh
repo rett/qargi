@@ -1208,14 +1208,14 @@ trailer_answer_gate() {
 }
 # trailer_off_route NAME PATH: after a set or unset of review.trailer_policy that validate refuses ($ANS_TMP) since review.reject_trailers needs the policy reject: one line
 # on standard error with the command that switches the rule off, keys and all, under one plan. The object in it is the stored review with the policy none and without the
-# keys. Nothing for another path or cause: the policy asked for is another word, the stored rule is off or has no keys, or that object is not valid either
+# keys, as ASCII JSON, so no character of a stored value acts on the terminal. Nothing for another path or cause: the policy asked for is another word, the stored rule is off or has no keys, or that object is not valid either
 trailer_off_route() {
   local obj f=$PROJ_DIR/$1.json
   [ "$2" = review.trailer_policy ] || return 0
   jq -e '(.review.trailer_policy // "none") == "none"' "$ANS_TMP" >/dev/null 2>&1 || return 0
-  obj=$(jq -c '.review | select(.trailer_policy == "reject" and .reject_trailers != null) | del(.reject_trailers) | .trailer_policy = "none"' "$f" 2>/dev/null) && [ -n "$obj" ] || return 0
+  obj=$(jq -ac '.review | select(.trailer_policy == "reject" and .reject_trailers != null) | del(.reject_trailers) | .trailer_policy = "none"' "$f" 2>/dev/null) && [ -n "$obj" ] || return 0
   jq --argjson v "$obj" '.review = $v' "$f" > "$ANS_TMP" 2>/dev/null && validate "$ANS_TMP" >/dev/null 2>&1 || return 0
-  echo "to switch the attribution rule off together with its keys, under one plan and one approval: qargi project set $1 review $(jq -r 'tojson | @sh' <<<"$obj")" >&2
+  echo "to switch the attribution rule off together with its keys, under one plan and one approval: qargi project set $1 review $(jq -Rr @sh <<<"$obj")" >&2
 }
 trailer_plain_note() { # NAME PATH: after a set that leaves the rule on, on a project whose methodology has no finish: what is read there. Nothing on any other project
   local meth
