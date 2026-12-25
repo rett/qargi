@@ -288,7 +288,7 @@
 14 bash tests/test_release_ci.sh finish
 243 bash tests/test_release_tag_sign.sh recovery
 234 bash tests/test_release_tag_sign.sh requests
-47 bash tests/test_release_tag_line.sh
+55 bash tests/test_release_tag_line.sh
 1 python3 tests/test_release_pr.py
 18 python3 tests/test_bytecode.py
 25 bash tests/test_journal_steps.sh

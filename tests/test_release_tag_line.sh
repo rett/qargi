@@ -94,6 +94,12 @@ answers '.owner = {principal:"owner@test.invalid", application:"ssh:app-owner"}'
 ssh-keygen -q -t ed25519 -N '' -C other -f "$T/keys/other"; signers "owner@test.invalid namespaces=\"git\" $(cut -d' ' -f1,2 "$T/keys/other.pub")"
 out=$(REL status 0.2.0 2>&1)
 grep -qF "$P does not verify: [sig-key] " <<<"$out" && grep -qF "$OFF" <<<"$out" && ok "status: a signature by a key that is not listed does not verify" || no "unlisted key: $out"
+B=$(printf 'no commit\n' | git -C "$R" hash-object -w --stdin); retag tag -a -m 0.2.0 0.2.0 "$B"
+status_is "status: a tag that points at no commit is not checked" "tag_sign: the tag 0.2.0 (${O:0:12}) is not checked: it points at no commit $OFF"
+out=$(REL status 0.2.0 2>&1); ! grep -qE '^(error|fatal): |expected commit type' <<<"$out" && ok "status: git's own error for that tag is not shown" || no "git's error reaches the user: $out"
+answers '.release = {tag_sign: true}'
+status_is "the same with tag_sign on" "warning: tag_sign: the tag 0.2.0 ($O) is not the owner's signed tag: it points at no commit; assets, sign, site and publish refuse it"
+answers 'del(.release)'; retag -c gpg.format=ssh -c user.signingkey="$T/keys/owner.plain" tag -s -m 0.2.0 0.2.0 "$C"; P="tag_sign: the tag 0.2.0 (${O:0:12})"
 : > "$T/broken"; status_is "status: a helper that fails is not checked, never one of the states" "$P is not checked: the helper gave no answer $OFF"; rm "$T/broken"
 
 # --- release.tag_sign on, the same tag: a host with no key in use cannot check it, and the verbs refuse it as before
@@ -127,10 +133,32 @@ grep -qF "$S, but no key in use on this host ([no-key-accepted] this host's owne
 is "a helper that fails: not checked, and the plan goes on" "$out" "$S; whether an owner key is in use on this host is not checked (the helper gave no answer)"
 answers '.owner.signing = "request"'; signers none; out=$(REL "${C3[@]}" 2>&1); answers 'del(.owner.signing)'
 grep -qF ": release sign-tag --signature and the push" <<<"$(cut_tag "$out")" && ! grep -q -- '--key' <<<"$out" && ok "with owner.signing request the line names no key on this host" || no "owner.signing request: $(cut_tag "$out")"
+# the owner answers: text that is not printable ASCII is filtered; with one missing sign-tag refuses, so no line says that the tag will be signed
+keep() { cp "$T/c/projects/app.json" "$T/kept/app.json"; }; back() { cp "$T/kept/app.json" "$T/c/projects/app.json"; }
+ODD=$'own\e[31mer\u202e@test.invalid' ODDA=$'ssh:app\e[2J-owner'
+odd() { jq --arg p "$ODD" --arg a "$ODDA" '.owner.principal = $p | .owner.application = $a' "$T/c/projects/app.json" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"; }
+plain() { ! LC_ALL=C grep -q '[^ -~]' <<<"$(grep -E '^ *tag: ' <<<"$1")"; }
+MISSING="release.tag_sign is true, but the owner answers are incomplete (owner.principal and owner.application are both needed): release sign-tag refuses until they are set (qargi project validate app names what is missing)"
+signers kept; keep; odd; out=$(REL "${C3[@]}" 2>&1); back
+plain "$out" && grep -qF "tag: signed by the owner (release.tag_sign, principal own?[31mer?@test.invalid), but " <<<"$out" && [ "$(tok <<<"$out")" = "$t" ] \
+  && ok "the plan of the cut prints the principal as printable ASCII, under the same token" || no "odd principal: $(cut_tag "$out" | cat -v)"
+for gone in principal application; do
+  answers "del(.owner.$gone)"; out=$(REL "${C3[@]}" 2>&1); back
+  is "the plan of the cut without owner.$gone: the answers are incomplete and sign-tag refuses" "$out" "   tag: $MISSING"
+  [ "$(tok <<<"$out")" = "$t" ] && ok "its token is the same" || no "cut token without owner.$gone: $(tok <<<"$out")"
+done
+answers 'del(.owner.principal)'; : > "$T/broken"; out=$(REL "${C3[@]}" 2>&1); rm "$T/broken"; back
+is "the same when the helper fails" "$out" "   tag: $MISSING"
 signers kept; setup apply_plan start 0.3.0 --date 2026-01-03 --allow-empty-notes; setup REL verify 0.3.0
 out=$(REL finish 0.3.0 2>&1); t=$(tok <<<"$out"); line=$(grep '^tag: ' <<<"$out")
 [ "$(grep -c '^tag: ' <<<"$out")" = 1 ] && [[ $line == "tag: signed by the owner (release.tag_sign, principal owner@test.invalid, application ssh:app-owner): "*"this token does not cover the push; $ONE" ]] \
   && ok "the plan of finish has one tag line, extended with the key this host lists" || no "finish plan: $line"
+keep; odd; out=$(REL finish 0.3.0 2>&1); back
+plain "$out" && grep -qF "tag: signed by the owner (release.tag_sign, principal own?[31mer?@test.invalid, application ssh:app?[2J-owner): " <<<"$out" && [ "$(tok <<<"$out")" = "$t" ] \
+  && ok "the plan of finish prints the principal and the application as printable ASCII, under the same token" || no "odd answers, finish: $(grep '^tag: ' <<<"$out" | cat -v)"
+answers 'del(.owner.application)'; out=$(REL finish 0.3.0 2>&1); line=$(grep '^tag: ' <<<"$out"); back
+[[ $line == "tag: $MISSING; applying this plan builds the merges"*"this token does not cover the push" ]] && ! grep -q 'signed by the owner (' <<<"$line" && [ "$(tok <<<"$out")" = "$t" ] \
+  && ok "the plan of finish without owner.application: the answers are incomplete and sign-tag refuses" || no "finish plan without owner.application: $line"
 signers none; out=$(REL finish 0.3.0 2>&1); line=$(grep '^tag: ' <<<"$out")
 [ "$(grep -c '^tag: ' <<<"$out")" = 1 ] && [[ $line == *"this token does not cover the push; $NOFILE: release sign-tag --key or --signature $REFUSE" ]] && [ -n "$t" ] && [ "$(tok <<<"$out")" = "$t" ] \
   && ok "without a signers file it says no key in use, in the same line and under the same token" || no "finish plan without a key: $line"

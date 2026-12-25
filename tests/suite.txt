@@ -155,7 +155,7 @@ full | par | 1000 | 59 | bash tests/test_release_master_merge.sh | lib/release*.
 # refresh durations.txt from a whole run before acceptance.
 full | par | 500 | 290 | bash tests/test_release_tag_sign.sh recovery | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 500 | 258 | bash tests/test_release_tag_sign.sh requests | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
-full | par | 300 | 52 | bash tests/test_release_tag_line.sh | lib/release*.sh lib/release_sign.py lib/owner_sig.py lib/gitflow.sh tests/owner_sig_harness.py
+full | par | 300 | 61 | bash tests/test_release_tag_line.sh | lib/release*.sh lib/release_sign.py lib/owner_sig.py lib/gitflow.sh tests/owner_sig_harness.py
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 2700 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1200 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
