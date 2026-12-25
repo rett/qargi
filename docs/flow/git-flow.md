@@ -21,7 +21,8 @@ refusal changes nothing.
    - The scrub is set by two answers. `review.scrub` names a command (one command line, or a list of words), run with the lead's
      rights in a throw-away checkout of the applied series (`BASE..tip`, the commit the run's base branch had when it was prepared,
      then the patches with `git am --keep-cr`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
-     (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer.
+     (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer. Under
+     `reject` the finishing verbs hold the lead's own commits to the same rule ([Attribution lines](#attribution-lines)).
      `review.reject_trailers` adds trailer keys to those two under `reject` (a list such as `["Signed-off-by", "Change-Id", "X-*"]`:
      letters, digits and hyphens, `*` for any run of them; a list while the policy is not `reject` is refused when it is set). A
      failing verdict names the commit, the line of its message and what matched, for example
@@ -683,6 +684,88 @@ inside the verb; do not set it yourself.
   `finish-develop-behind-origin` (exit 1; fetch and reconcile develop first).
 - The last line of standard output is `dry-run: N would refuse; nothing was changed`, and the exit status is what the apply would
   exit with: 0, or 1 when N is not 0.
+
+## Attribution lines
+
+With `review.trailer_policy reject` no commit with an attribution line reaches develop or master through a finish. `qargi review check` has always
+read the series members return; the finishing verbs read every commit they would land, the lead's own and the merges they make included, with the
+same matcher. A hit is `finish-trailer-rejected` (exit 1): it names each commit, the line of its message, what matched and how to clear it, and
+nothing was run, merged, moved or pushed.
+
+| Verb | What it reads, and when |
+| --- | --- |
+| `feature verify` | the feature's commits, before the suite runs, among the checks of `verify-not-finishable` (a note with `--checkpoint`) |
+| `feature finish` | the same, in the plan, the apply and a dry run; then the merge it made and every commit that merge brings, before any ref moves |
+| a merge taken with `--resolved` (`feature merge`, `feature sync`, a finish) | the message of the merge you committed, while its worktree is still there to amend it |
+| `release verify`, `release push`, `release finish` (`--hotfix` too) | the commits of the release or hotfix branch: before the suite, before the push, before anything is merged; finish then reads both its merges before a file, a tag or a ref is made |
+
+The commits read are those of the branch that no long-lived branch (`repo.long_lived`) holds and, in a fork, not the upstream line
+(`upstream.into`) either; the release verbs count master and develop as long-lived whatever the answer says. A clean plan has one more line,
+`attribution lines (review.trailer_policy reject): none in the 12 commit(s) of feature/x that no long-lived branch holds`. The token of
+`feature finish`, and the own token of `release push` and `release finish`, covers the rule and its keys: a rule changed after the plan is
+`plan-stale`. The token of a release cut does not cover it, since the cut is approved before the branch exists: each step under the cut reads the
+rule as the answers hold it then, and its plan says so.
+
+**Clearing a refusal.** Only a short-lived branch is ever reworded, never one that is on origin already:
+
+- A feature: clean its runs (`qargi local clean RUN`), `git commit --amend` for the tip or `git rebase -i --rebase-merges develop` with `reword`
+  for an older commit (`merge -c` for a merge), then `feature verify` at the new head and finish. A commit that came from a member of a join is
+  reworded in the member's own feature, and the join is built again.
+- A merge above the reworded commit that was resolved by hand conflicts again. Resolve it to the same content and run `git commit --no-edit`
+  before `git rebase --continue`: when the resolution is the branch's own content, `--continue` alone drops the merge, and with it the commits it
+  brought, without a word.
+- A release or hotfix branch that origin does not have: in the worktree of `qargi release fix VERSION`, with HEAD detached, reword as above, then
+  `qargi ref record --rewrite BRANCH OLD NEW --why TEXT`. A cut that stood at a rewritten commit no longer covers the branch: the next step takes
+  its own plan and the owner's words. With no origin at all, `release verify` has to pass again at the new head first.
+- A release or hotfix branch that origin has: only the commits above the one origin holds can be reworded, on the branch, and pushed plainly. For
+  a commit origin already holds (a branch pushed before the rule was switched on, say) qargi offers nothing, since it never force-pushes: the owner
+  replaces origin's branch by hand, or the version is abandoned.
+- A line you did not write: a `commit-msg` or `prepare-commit-msg` hook, a commit template or a runtime's attribution text added it to the merge
+  qargi made. Remove it there (`core.hooksPath`, `.git/hooks`, `commit.template`) and run the verb again.
+- A kept merge: a merge from an earlier run (a `.master` or `.done` file of the state directory) is held to the rule too. The refusal names the
+  file and the `rm` that lets the next run merge anew.
+- Rewording an outside contributor's commit drops their co-author line: name them in the text or the changelog instead.
+
+**A hotfix with a release open** goes into the open release branch and pushes that branch too. `release finish --hotfix` is therefore refused, before
+its plan, when a commit of that release branch that origin's copy does not have yet carries a refused line: once pushed it could not be reworded any
+more. The refusal names the release branch and how to reword there. A line origin already has there does not stop the hotfix (the finish of the
+release itself will be refused for it), and a finish that pushes nothing is not held to it.
+
+**A check that cannot be made is a refusal, never a pass**: a commit that is missing or damaged, no room for temporary files, an answer that cannot be
+read, or a message with a NUL byte, which git does not show past. Every verb names the cause and what clears it.
+
+**Never read**, so never refused:
+
+- a commit a long-lived branch holds already, however it got there: made on develop by hand, merged or squashed on the forge and fetched (a
+  forge's squash can add a co-author line itself), landed with `qargi gate merge --into`, or older than the rule. Pushed history is never asked to change.
+- the upstream line of a fork.
+- a finish that is resumed after its push, and a signed release finish that was prepared before the rule was switched on.
+- the site commit of `qargi release site`, and the pushes of a feature branch under `branches.push_features`.
+- a project of the plain methodology, which has no finish: there only the series of members are read (`project set` says so).
+
+**What the matcher finds.** A line that starts with `Co-Authored-By:` or with the words `Generated with` or `Generated by` (letter case does not
+count, and marks before the first word are skipped), and a line that starts with a key of `review.reject_trailers` and a colon. It reads lines, not
+meaning. A line of prose that starts with "Generated with" or "Generated by" is refused, so wrap the text another way. `Co-authored by` with a
+space, a Unicode hyphen in either form and a tab inside `Generated with` are not found. `Co-developed-by`, `Assisted-by`, `Signed-off-by` and others
+are found only when listed.
+
+**Switching the rule off.** Switching it on, or adding a key, is a plain `qargi project set`. Weakening it takes a plan and the owner's own words,
+as a wider push answer does: any other value of `review.trailer_policy`, a key out of `review.reject_trailers`, or a branch new in `repo.long_lived`
+or `upstream.into`, whose commits would no longer be read. `project set` and `unset` print the four answers and a token and refuse
+(`trailer-rule-unapproved`); `project init --force` and `attach --force` refuse such a file; an import keeps the rule that is on here; a member can do
+neither direction. The change is audited as `project:trailer-rule-weakened`.
+
+While `review.reject_trailers` holds keys, `project set NAME review.trailer_policy none` is refused before any plan, since keys without the policy are not
+valid. The way off with one approval is `review` as a whole, the policy none, the keys left out and its other keys as they are stored, for example
+`qargi project set NAME review '{"scrub":"scripts/scrub","trailer_policy":"none"}'`. The refusal prints that command with the project's own values.
+
+Not held, so the owner has to know of them:
+
+- a hand edit of the answers file, and `qargi project remove` (a plan of its own).
+- a second project name for the same repository: the rule belongs to a project's answers, not to the repository. After `qargi project init OTHER`
+  with the same `repo.path` and without the rule, `qargi feature finish NAME --project OTHER` lands the line.
+- another configuration directory (`QARGI_CONF`), which holds answers of its own.
+- the lead relaying words that are not the owner's, which qargi cannot tell.
 
 ## Detached branches
 

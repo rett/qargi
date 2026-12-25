@@ -6,6 +6,10 @@
 #   cred.sh check PROJECT [--allow-write-token]   probe the token: it must read and should not push
 #   cred.sh setup lead-push PROJECT ...           store, check and wire the cloud lead's write token (see below)
 #
+# setup records the cloud lead's push grant (lead.push.cloud branches), a widening of the push answers (lib/gated_answers.py PUSH_ANSWERS): its plan
+# shows all seven of them and its token covers them, the grant is recorded through the gate of project set with the caller's --approved, which holds
+# the owner's words, and a member run is refused before anything is read or made.
+#
 # Prefer a fine-grained, read-only token (contents: read): the policy is that agents never
 # push, and a token that cannot push makes that true on the server side as well.
 . "$(dirname "$0")/lib.sh"
@@ -43,7 +47,18 @@ case $verb in
     # from an argument), checked against GitHub (fine-grained, this repository only, no administration),
     # stored in a file only you can read, put in a vault of its own as a bearer credential for the GitHub
     # tool, attached to the lead's deployment, and recorded in the project's answers. Without --approved it
-    # only checks and prints the plan.
+    # only checks and prints the plan: the plan shows the seven push answers as the grant would leave them,
+    # and its token covers them, so an apply after one of them changed is plan-stale before anything is made.
+    # The grant widens lead.push.cloud, so it is recorded by project set with the token of the push answers
+    # (lib/lib.sh push_answer_token) and this call's --approved: the owner's words, never text qargi wrote.
+    # A member run is refused first, before the token is read or any host is asked (fail closed).
+    mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+    case $mrc in
+      3) ;;
+      0) echo "qargi: credential setup is not available in a member run: it records the cloud lead's push grant; nothing was read or made" >&2
+         QARGI_VERB="credential setup" PROJECT=$(valid_project "${2:-}" && printf '%s' "$2") refuse member-lead-verb;;
+      *) echo "qargi: credential setup could not tell whether this is a member run (the check failed with status $mrc); refused: it records the cloud lead's push grant; nothing was read or made" >&2; exit 2;;
+    esac
     kind=${1:-}; PROJECT=${2:-}; shift 2 || true
     [ "$kind" = lead-push ] && valid_project "$PROJECT" || usage_die "usage: cred.sh setup lead-push PROJECT [--from-file F] [--allow-more-repos] --asked \"...\" [--plan T --approved \"...\"]"
     FROM='' MORE='' ASKED='' APPROVED='' PLAN_ARG=''
@@ -100,10 +115,34 @@ case $verb in
     echo "token: ok, fine-grained, can push to $slug, $admin_note; checked $(printf '%s\n' $others | grep -c .) other repositories: $([ "$nw" = 0 ] && echo "it can write to none" || echo "it can write to$writable"); Pull requests write cannot be checked without opening one"
     if [ "$nw" -gt 0 ] && [ -z "$MORE" ]; then die "the token can also write to:$writable. Limit it to $slug (or accept this knowingly with --allow-more-repos)"; fi
     dest=$DA_CONF/credentials/$PROJECT-lead-push
+    # grant_rows: the seven push answers (gated_answers.py push-changed) of the stored answers as the grant leaves them (cloud branches, and the
+    # branch pattern, merges and releases it fills in when absent) against the stored answers as they are now. The token file and the vault id
+    # are not push answers, so the rows are known before the vault is
+    grant_rows() {
+      local r
+      jq '.lead = ((.lead // {}) | .push = ((.push // {}) + {cloud: "branches"} | . + {branch_pattern: (.branch_pattern // "agent/*"), merge: (.merge // "ask"), release: (.release // "ask")}))' \
+        "$PCFG" > "$tmp/granted.json" 2>/dev/null || return 1
+      r=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-changed "$tmp/granted.json" "$PCFG") || return 1
+      awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 7) }' <<<"$r" || return 1
+      printf '%s\n' "$r"
+    }
+    # the plan's token: the project, the repository, the token file, then the seven rows as the plan shows them (each answer, its old and its new value)
+    grant_token() { { printf '%s\n%s\n%s\n' "$PROJECT" "$slug" "$dest"; cut -f1-3 <<<"$rows"; } | plan_token --basis "project:name repository:name credential-file:path push-answers:name" --verb "credential setup" --target "$PROJECT:$slug"; }
+    rows=$(grant_rows) || fail "the push answers of $PROJECT could not be compared; nothing changed"
+    text=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-text <<<"$rows") || fail "the push answers of $PROJECT could not be shown; nothing changed"
     echo "plan: store the token in $dest (mode 600); create the vault $PROJECT-vault-lead with a bearer credential for the GitHub tool; attach it to the lead's deployment; record it in the project answers (lead.push)"
-    tok_plan=$(printf '%s|%s|%s' "$PROJECT" "$slug" "$dest" | plan_token --basis "grant:name" --verb "credential setup" --target "$PROJECT:$slug")
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok_plan   (apply with: --plan $tok_plan --approved \"<the user's go-ahead>\" --asked \"...\"; nothing was changed)"; exit 0; fi
-    need_asked; ant_ok; need_plan "$tok_plan"; audit_log credential-setup "$PROJECT lead-push $slug"
+    echo "push answers of $PROJECT (what is pushed to origin without the owner being asked each time):"
+    printf '%s\n' "$text"
+    tok_plan=$(grant_token)
+    if [ -z "$APPROVED" ]; then echo "plan token: $tok_plan   (apply with: --plan $tok_plan --approved \"<the owner's words>\" --asked \"...\"; nothing was changed)"; exit 0; fi
+    need_asked; ant_ok
+    # the apply plans again from the answers as they are, just before the token is checked: a push answer changed since the plan is plan-stale,
+    # with no token file written and no vault asked
+    rows=$(grant_rows) || fail "the push answers of $PROJECT could not be compared; nothing changed"
+    tok_plan=$(grant_token)
+    need_plan "$tok_plan"
+    GATE=$(push_answer_token "$PROJECT" lead.push set <<<"$rows")   # the token project set computes for these rows: the gate of the grant
+    audit_log credential-setup "$PROJECT lead-push $slug"
     mkdir -p "$(dirname "$dest")"; chmod 700 "$(dirname "$dest")"
     ( umask 077; printf '%s' "$tok" > "$dest" ); chmod 600 "$dest"
     vname=$PROJECT-vault-lead
@@ -118,7 +157,13 @@ case $verb in
     for c in $old; do ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 || true; done   # a rotation replaces the old one
     cur=$(jq -c '.lead.push // {}' "$PCFG")
     merged=$(jq -c --arg f "$dest" --arg v "$vid" '. + {cloud: "branches", credential_file: $f, vault_id: $v} + {branch_pattern: (.branch_pattern // "agent/*"), merge: (.merge // "ask"), release: (.release // "ask")}' <<<"$cur")
-    "$(dirname "$0")/project.sh" set "$PROJECT" lead.push "$merged" >/dev/null || die "could not record the grant in the project answers (vault $vid is ready)"
+    # the grant through the gate of the push answers, with the owner's words of this call; a rotation, which widens nothing, passes it plain. Only
+    # here does a refusal follow what was made, so it names what was made and kept
+    if ! "$(dirname "$0")/project.sh" set "$PROJECT" lead.push "$merged" --plan "$GATE" --approved "$APPROVED" >/dev/null; then
+      now=$(grant_rows) && [ "$now" = "$rows" ] \
+        || fail "the grant was not recorded: the push answers of $PROJECT changed while the token was being stored, and the plan no longer covers them. Made and kept: the token file $dest and the vault $vid with the new credential. No push answer changed. Run qargi credential setup lead-push $PROJECT again for a plan of the answers as they are now (it replaces the credential)"
+      fail "the grant was not recorded in the project answers (the error above). Made and kept: the token file $dest and the vault $vid with the new credential. Run qargi credential setup lead-push $PROJECT again once it is cleared (it replaces the credential)"
+    fi
     li=$(jq -c --arg n "$PROJECT-lead" '.[$n] // empty' "$REG" 2>/dev/null)
     if [ -n "$li" ]; then
       did=$(jq -r .deployment_id <<<"$li")
