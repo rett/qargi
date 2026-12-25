@@ -266,7 +266,7 @@
 0 python3 tests/test_backlog.py
 0 python3 tests/test_legacy_lint.py
 1 python3 tests/test_prose_lint.py
-9 python3 tests/test_attempts.py Attempts
+10 python3 tests/test_attempts.py Attempts
 1 python3 tests/test_seat_contract.py
 0 bash tests/test_check_record_conformance.sh second
 1 python3 tests/test_gates.py

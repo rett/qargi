@@ -145,6 +145,9 @@ if sys.argv[1:2] == ['exec'] and (run / 'wait-member').exists():
 if '-o' in sys.argv:
     Path(sys.argv[sys.argv.index('-o') + 1]).write_text('fixture report\\n')
 print('fixture transcript')
+if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage events of codex exec --json, which the runner sums
+    for n in (1200, 800):
+        print('{"type":"turn.completed","usage":{"input_tokens":%d,"cached_input_tokens":100,"output_tokens":%d}}' % (n, n // 4))
 ''')
         self.fake.chmod(0o755)
         self.pin_fake()
@@ -945,6 +948,7 @@ class ApplyAndSignals(Integration):
 
     def test_local_clean_writes_the_outcome_receipt_or_exits_3_with_the_run_kept(self):
         self.prepare("review")
+        row = self.registry_row()
         self.cmd("review", "save", self.run, input="# Findings\nNo findings.\nverdict: accept\n")
         self.verify()
         receipts = self.state / "attempts" / ".receipts"
@@ -975,13 +979,45 @@ class ApplyAndSignals(Integration):
         self.assertEqual((st.st_mode & 0o7777, st.st_nlink), (0o600, 1))
         doc = json.loads(receipt.read_text())
         self.assertEqual({k: doc[k] for k in ("version", "run", "slug", "role", "class", "base", "apply", "disposition")},
-                         {"version": 1, "run": self.run.name, "slug": "example", "role": "review", "class": "read-only",
+                         {"version": 2, "run": self.run.name, "slug": "example", "role": "review", "class": "read-only",
                           "base": {"branch": "develop", "commit": self.sha}, "apply": "none", "disposition": "cleaned"})
         self.assertEqual((doc["verification"]["state"], doc["attempt_count"]), ("verified", 1))
+        # the keys a receipt copies from the row that a real qargi local prepare wrote (the model is the catalog's: compared with the row)
+        self.assertEqual({k: doc[k] for k in ("project", "profile", "runtime", "mode", "asked_model", "prepared")},
+                         {"project": "demo", "profile": "review", "runtime": "codex", "mode": "command", "asked_model": row["model"],
+                          "prepared": row["started"]})
+        self.assertTrue(isinstance(row["model"], str) and row["model"] and row["command_request"] == 1)
         self.assertFalse(self.run.exists() or self.saved.exists() or Path(self.store.path).exists())
         self.assertTrue(self.registry_row().get("cleaned"))
         self.assertIn("cleaned already", self.cmd("local", "clean", self.run))
         self.assertEqual(os.listdir(receipts), [receipt.name])
+
+    def test_the_attempt_facts_of_a_command_run_arrive_in_the_receipt(self):
+        """A run of the fake codex that reports usage: the launch, the runner's seconds and the usage the lifecycle record holds are the
+        receipt's attempt facts after local clean, and they agree with RUN/dispatch.json."""
+        self.prepare()
+        (self.run / "print-usage").write_text("")
+        self.dispatch()
+        dispatch = json.loads((self.run / "dispatch.json").read_text())
+        facts = self.state_json()["attempts"][-1]["dispatch"]
+        self.assertEqual({k: dispatch["usage"][k] for k in ("events", "tokens")},
+                         {"events": 2, "tokens": {"input_tokens": 2000, "cached_input_tokens": 200, "output_tokens": 500}})
+        self.assertEqual(facts["usage"], {"events": 2, "tokens": dispatch["usage"]["tokens"], "model": None, "cut": False})
+        launched = facts["launched"]
+        self.assertEqual({k: launched[k] for k in ("runtime", "usage_rule", "usage_model")}, {"runtime": "codex", "usage_rule": True, "usage_model": False})
+        self.assertEqual(set(launched), {"runtime", "model", "effort", "usage_rule", "usage_model", "client"})
+        self.assertTrue(launched["model"] and launched["model"] == dispatch["model"])     # the shipped catalog's model: compared, not named
+        self.assertEqual(launched["effort"] is None, not dispatch["effort_native"])
+        pin = json.loads((ROOT / "lib/providers/codex.json").read_text())["dispatch"]["qualify"]["client_version"]
+        self.assertEqual(launched["client"], {"version": A.stream_text(dispatch["client"]["version"]), "pin": pin})
+        self.assertEqual(facts["seconds"], int(dispatch["seconds"]))
+        identity = self.state_json()["prepared"]["identity"]
+        self.cmd("local", "clean", self.run, "--discard")
+        doc = json.loads((self.state / "attempts" / ".receipts" / ("%s.%s.json" % (self.run.name, identity))).read_text())
+        self.assertEqual(doc["attempt_count"], 1)
+        self.assertEqual({k: doc["attempts"][-1][k] for k in ("launched", "seconds", "usage")},
+                         {k: facts[k] for k in ("launched", "seconds", "usage")})
+        self.assertEqual((doc["attempts"][-1]["outcome"], doc["observed"], doc["disposition"]), ("ok", {"model": None, "effort": None}, "discarded"))
 
     def test_report_publication_status_and_conflict(self):
         for command in (("review", "save"), ("local", "report")):

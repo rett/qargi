@@ -119,7 +119,7 @@ def turn_of(line, rule):
     """(tokens, model) when the line is a turn the rule picks and that used tokens, else None."""
     try:
         rec = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):                 # not JSON, or nested deeper than the parser goes: not a turn
         return None
     if not isinstance(rec, dict):
         return None
