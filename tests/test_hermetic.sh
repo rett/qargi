@@ -803,6 +803,29 @@ assert h.heredoc_bodies(lines, 0, [(False, "true", False, True)]) == ([(0, 1)], 
 assert h.heredoc_bodies(lines, 0, [(False, "true", False, False)]) == ([(0, 4)], 5)
 PY
 
+# an exported function of the caller, and one that its BASH_ENV defines, do not stand in for a stub on PATH: in a shell test, in a python test and in a step of the suite
+mkdir -p "$T/fn/tests" "$T/fnbin"; printf '#!/bin/sh\necho stub\n' > "$T/fnbin/cp"; chmod +x "$T/fnbin/cp"; echo 'cp() { echo caller; }' > "$T/fn.env"
+# shellcheck disable=SC2016  # the probes expand these
+{
+  printf 'set -u\n. "%s/tests/hermetic.sh"\ntrap '\''rm -rf "$HERMETIC"'\'' EXIT\n' "$SRC"
+  echo 'PATH=$FNBIN:$PATH bash -c cp'
+} > "$T/fn.sh"
+printf 'import os, subprocess, sys\nsys.path.insert(0, "%s/tests")\nimport hermetic\nsubprocess.run(["bash", "-c", "cp"], env=dict(os.environ, PATH=os.environ["FNBIN"] + ":" + os.environ["PATH"]))\n' "$SRC" > "$T/fn.py"
+cp tests/run.sh "$T/fn/tests/run.sh"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nPATH=$FNBIN:$PATH bash -c cp > "$FNOUT"\n' > "$T/fn/tests/test_fn.sh"; echo 'fast | par | 60 | 1 | bash tests/test_fn.sh' > "$T/fn/tests/suite.txt"
+export FNBIN=$T/fnbin FNOUT=$T/fn.out
+for how in function BASH_ENV; do
+  with() { if [ "$how" = function ]; then ( cp() { echo caller; }; export -f cp; "$@" ); else BASH_ENV=$T/fn.env "$@"; fi; }
+  [ "$(with bash -c cp)" = caller ] || no "$how: the probe itself does not show the caller's function"
+  [ "$(with bash "$T/fn.sh" 2>&1)" = stub ] && ok "$how: a shell test runs the stub on PATH, not the caller's function" || no "$how, shell test: $(with bash "$T/fn.sh" 2>&1)"
+  [ "$(with python3 "$T/fn.py" 2>&1)" = stub ] && ok "$how: a python test runs the stub on PATH" || no "$how, python test: $(with python3 "$T/fn.py" 2>&1)"
+  rm -f "$FNOUT"; out=$(cd "$T/fn" && with bash tests/run.sh -j 1 2>&1)
+  case $how in function) want='^note: exported shell functions of the caller are not given to the steps: cp$';; *) want='^note: BASH_ENV and ENV of the caller are not given to the steps$';; esac
+  [ "$(cat "$FNOUT" 2>/dev/null)" = stub ] && grep -q "$want" <<<"$out" && ok "$how: a step of the suite runs the stub, and the run says what it left out" || no "$how, suite: $(cat "$FNOUT" 2>/dev/null) $out"
+done
+unset -f with; unset FNBIN FNOUT
+
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''
 for r in $(python3 -I -c 'import sys; sys.path.insert(0, "tests"); import hermetic_lint; print(*hermetic_lint.RULES)'); do
