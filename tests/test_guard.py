@@ -3479,6 +3479,25 @@ class Marshal(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
+    def test_a_script_of_the_tool_run_as_a_module_is_that_script(self):
+        """`cd TOOL/lib && python3 -m attempts save-product RUN` runs the file that `python3 TOOL/lib/attempts.py` runs, and passed."""
+        lib = LIBDIR
+        for c in ("cd %s && python3 -m attempts save-product x" % lib, "cd %s && python3 -mattempts end x" % lib, "cd %s && python3 -Bm attempts end x" % lib,
+                  "cd %s && python3 2>/dev/null -m attempts end x" % lib, "cd %s && python3 -X ${V} -m attempts end x" % lib, "cd %s/.. && python3 -m lib.attempts end x" % lib,
+                  "PYTHONPATH=%s python3 -m attempts end x" % lib, "env PYTHONPATH=/x:%s python3 -X dev -m attempts drop x" % lib, "bash -c 'cd %s; python3 -m attempts drop x'" % lib,
+                  "cd %s && python3 -m owned_approval record app" % lib, "cd %s && python3 -m gated_answers x" % lib, "cd %s && python3 -m suite_env approved set app" % lib,
+                  "cd %s && echo end x | xargs python3 -m attempts" % lib, "cd %s && python3 -m install_record apply" % lib):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        for name in ("attempts.py",):
+            with open(os.path.join(self.clone, name), "w") as f:
+                f.write("print(1)\n")
+        for c in ("cd %s && python3 -m attempts show x" % lib, "cd %s && python3 -m suite_env approved get app" % lib, "cd %s && python3 -m json.tool x.json" % lib,
+                  "cd %s && python3 -m unittest attempts" % lib, "python3 -m attempts end x", "PYTHONPATH=src python3 -m attempts end x",
+                  "python3 -m"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_the_approved_copies_are_protected_and_readable(self):
         """$STATE/approved/owned-refs.json is the lead's approval of runs.owned_refs, which local clean compares the stored answer with; its script is refused too."""
         self.refused_directory("approved", "approved copies of project answers")

@@ -618,6 +618,7 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant
 # compact-check and move-check only read); refused by name whether the file exists yet or not
 SCRIPTS = SCRIPTS + ("lead.sh", "lead_state.py")
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
+# `python3 -m NAME` runs the same file when NAME.py is found in the tool's lib: from the directory the command runs in, or a PYTHONPATH set in front of it (module_calls).
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
 # resolved path would catch only a link that already exists when the call is judged, not one made earlier in the same command line
@@ -640,6 +641,7 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 #   - a plain variable as an option's value (`python3 -X $V dev FILE`): read as one word, while word splitting may make it none or several;
 #   - a program on python's standard input (`python3 < .../install_record.py`, `python3 - < FILE`), and names that xargs brings from a file it reads
 #     itself (`xargs -a LIST bash`);
+#   - a module of the tool found another way (a PYTHONPATH that an earlier command exports or a variable builds, a name the shell builds after -m, `python3 -m pdb FILE`);
 #   - a name looked up in PATH (`PATH=TOOL:$PATH . install.sh`: only the directory the shell is in is asked);
 #   - interpreters the guard does not know: ash, rbash, busybox sh, pypy3, python3.13t, and a shell named by a variable ($SHELL);
 #   - the bodies of a function defined in an earlier call and of an alias;
@@ -6220,7 +6222,8 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
-                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags) if verbs else None
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags,
+                                 path=[d for t in toks[:i] if t.startswith("PYTHONPATH=") for d in t[len("PYTHONPATH="):].split(":")]) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -8399,6 +8402,26 @@ def own_named(prog, rest, script, here):
     return own_script(script, here)
 
 
+def module_calls(prog, rest, here, path=()):
+    """The word lists that `python -m NAME ARGS` stands for when NAME is one of SCRIPTS and its file is the tool's own (own_script): [FILE, ARGS...], as `python FILE ARGS` has them.
+    python looks NAME up in the directory it is started in and in PYTHONPATH (path: its values set in front of the program); lib.NAME from the root of the tool names the
+    file too. With options the guard cannot read, every word that may be the -m is read as one (fail closed). A module of that name in another directory is the project's own."""
+    if not re.match(r"^python[0-9.]*$", prog):
+        return []
+    k, ends, readable, _ = read_options(prog, rest)
+    at = ([k - 1] if "m" in ends else []) if readable else [j for j, t in enumerate(rest) if re.match(r"-[A-Za-z?]*m", t)]
+    out = []
+    for j in at:
+        glued = rest[j][rest[j].index("m") + 1:]
+        n = j if glued else past_redirections(rest, j + 1)
+        if n >= len(rest):
+            continue
+        name = (glued or rest[n]).replace(".", "/") + ".py"
+        if os.path.basename(name) in SCRIPTS:
+            out += [[f] + rest[j + 1:n] + rest[n + 1:] for f in [os.path.join(d or ".", name) for d in [".", *path]] if own_script(f, here)][:1]
+    return out
+
+
 def quoted_operator(seg):
     """True when the text of a segment may hold a redirection operator that is quoted or escaped, so that a word which reads as a redirection, and the word after
     it, may be arguments the program receives: a blank-separated piece of the text with < or > and a quote or a backslash in it, or an ANSI-C or locale string
@@ -8477,12 +8500,17 @@ def xargs_replace_of(toks, i):
     return reps[0]
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True):
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True, path=()):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
-    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it."""
+    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it. path: the
+    directories of a PYTHONPATH set in front of the program, for a script named as a module (module_calls)."""
+    for words in module_calls(prog, rest, here, path):
+        why = skill_verb(prog, words, via_xargs, here, exe, quoted_ops, xargs_rep, braces)
+        if why:
+            return why
     why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep, braces)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
         why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep, braces)
