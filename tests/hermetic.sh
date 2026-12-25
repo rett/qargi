@@ -14,7 +14,7 @@
 # locale, time zone and umask are fixed (LANG=C.UTF-8, TZ=UTC, umask 022); git reads no configuration of the host or the user
 # (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1) and has a default branch name from the environment (no identity: a test that commits sets
 # its own, in the repository or in GIT_AUTHOR_*, as it did when HOME was a fresh directory); no
-# GIT_DIR, GIT_WORK_TREE, SSH_AUTH_SOCK, SSH_ASKPASS, PYTHONPATH or PYTHONSTARTUP; no exported shell function, BASH_ENV or ENV; python writes no bytecode into the source tree
+# GIT_DIR, GIT_WORK_TREE, SSH_AUTH_SOCK, SSH_ASKPASS, PYTHONPATH or PYTHONSTARTUP; python writes no bytecode into the source tree
 # (PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts and the tests use throughout, so the first `python3` on PATH
 # is a wrapper that adds -B; tests/test_hermetic.sh checks that a run, the conformance suite included, leaves no __pycache__: the provider adapters, the
 # guard command they run and lib/conformance/cases.py start python again with sys.executable -I and pass -B on when the process that starts them has it;
@@ -28,10 +28,7 @@
 # T=$(mktemp -d) and w=$(mktemp -d "$T/w.XXXXXX") come back empty and the test goes on in /, in $HOME or in the checkout it runs from.
 _pyc=${QARGI_TEST_PYC:-}   # the bytecode cache of the suite run (tests/run.sh), or empty
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*|PR_TEST_*) unset "$_v";; esac; done
-# bash takes a function before a program on PATH, so an exported function of the caller (rm, git) would stand in for the stub a test puts there; and it reads
-# BASH_ENV (sh: ENV) at every start, which can define one
-while read -r _ _ _v; do unset -f -- "$_v"; done < <(declare -Fx)
-unset _v BASH_ENV ENV CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE SUITE_SKIPS
+unset _v CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE SUITE_SKIPS
 mktemp() {
   command mktemp "$@" && return 0
   printf 'hermetic test: mktemp %s failed (TMPDIR=%s): the test stops before it works outside its temporary directory\n' "$*" "${TMPDIR:-unset}" >&2

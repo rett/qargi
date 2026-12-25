@@ -55,11 +55,6 @@ set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests, and HOME is a fresh directory
 # (each test also scrubs itself, see tests/hermetic.sh and tests/hermetic.py)
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done
-# nor an exported shell function of the caller or a BASH_ENV: bash takes a function before the stub a test puts on PATH. Said, because the caller may not know of it
-_fn=; while read -r _ _ _v; do _fn="$_fn $_v"; unset -f -- "$_v"; done < <(declare -Fx)
-[ -z "$_fn" ] || echo "note: exported shell functions of the caller are not given to the steps:$_fn"
-[ -z "${BASH_ENV:-}${ENV:-}" ] || echo "note: BASH_ENV and ENV of the caller are not given to the steps"
-unset _fn _v BASH_ENV ENV
 # python writes no bytecode into the checkout from the steps: tests/hermetic.py is imported before it can say so itself
 # (python3 -I ignores this variable; the python3 of tests/hermetic.sh and tests/hermetic.py adds -B)
 export PYTHONDONTWRITEBYTECODE=1
