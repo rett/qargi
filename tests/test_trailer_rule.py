@@ -136,7 +136,7 @@ for af in "$@"; do ( trailer_load; printf '%s\\0' "on=$TRAILER_ON" ${TRAILER_NOT
                 self.assertEqual(fields[0] == "on=1", G.trailer_on(doc))
                 left_out = {re.sub(r"\[(.)\]", r"\1", a[len("--glob=refs/heads/"):], count=1) for a in fields[1:]}
                 unread = {b for b in G._trailer_unread(G.trailer_policy(doc)) if self.a_branch(b)}
-                self.assertEqual((left_out, unread), (set(), {"master", "develop"}) if doc in differ else (unread, unread))
+                self.assertEqual((left_out, unread), (set(), {"master", "develop"}) if any(doc is d for d in differ) else (unread, unread))      # by identity: 0 == False
 
 
 class Command(unittest.TestCase):
