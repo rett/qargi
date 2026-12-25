@@ -523,6 +523,116 @@ class T(unittest.TestCase):
         self.assertEqual(p.returncode, 0, out + err)
         self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
 
+    # ---- after the move: exactly the planned commit, or nothing of it runs
+
+    def child(self, of):
+        """A commit of the installed checkout on top of OF, with its tree."""
+        return git(self.tool, "commit-tree", "-m", "by another user", "-p", of, of + "^{tree}")
+
+    def test_nothing_runs_when_the_checkout_is_not_at_the_planned_commit_after_the_move(self):
+        """Something else moves the installed checkout between the re-check and the move, or right after it: git merge --ff-only succeeds and does nothing when HEAD is
+        already past the planned commit. The apply fails, says where the checkout is, and runs no install.sh."""
+        base, tool = self.head(), shlex.quote(self.tool)
+        before = 'for a; do [ "$a" = %s ] && { "$REAL" -C ' + tool + ' %s; break; }; done'
+        after = 'for a; do [ "$a" = %s ] && { "$REAL" "$@"; rc=$?; "$REAL" -C ' + tool + ' %s; exit $rc; }; done'
+        for n, (args, body, now, want) in enumerate((
+                (("--branch", "develop"), before % ("merge", "reset -q --hard {child}"), "develop {child}", "develop {planned}"),
+                (("--tag", "v1"), after % ("checkout", "update-ref HEAD {child}"), "detached {child}", "detached {planned}"),
+                (("--tag", "v1"), after % ("checkout", "checkout -q -B aside"), "aside {planned}", "detached {planned}"),
+                (("--branch", "side"), after % ("checkout", "update-ref HEAD {child}"), "side {child}", "side {planned}"))):
+            self.shim()
+            git(self.tool, "checkout", "-q", "-B", "develop", base)
+            git(self.origin, "checkout", "-q", "-B", "develop", base)
+            self.commit("0.2.0", "planned %d" % n)
+            git(self.origin, "tag", "-f", "v1")
+            git(self.origin, "branch", "-f", "side")
+            planned = git(self.origin, "rev-parse", "HEAD")
+            tok = self.plan_token(self.q(*args).stdout)
+            child = self.child(planned)
+            self.shim(git_=body.replace("{child}", child))
+            r = self.q(*args, "--plan", tok, "--approved", "go")
+            self.assertEqual(r.returncode, 1, (n, r.stdout + r.stderr))
+            short = {"child": child[:7], "planned": planned[:7]}
+            self.assertIn("qargi: the installed checkout is not where the plan moves it: %s is now at %s, planned %s. Something else moved it during the apply. "
+                          "Nothing of it was run and install.sh was not: look at it (git -c safe.directory=%s -C %s log), then plan again with qargi upgrade"
+                          % (self.tool, now.format(**short), want.format(**short), self.tool, self.tool), r.stderr)
+            self.assertNotIn("upgraded ", r.stdout)
+            self.assertFalse(os.path.exists(self.mark), n)
+
+    def test_the_apply_stops_when_the_checkout_changed_its_branch(self):
+        """The other half of the look before the move: the same commit, on another branch."""
+        self.commit("0.2.0", "next")
+        at = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" -C %s checkout -q -b aside; break; }; done' % shlex.quote(self.tool))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the installed checkout moved during the apply (now aside %s, planned develop %s); nothing was changed; plan again" % (at[:7], at[:7]), r.stderr)
+        self.assertEqual((self.head(), os.path.exists(self.mark)), (at, False))
+
+    def test_an_apply_that_waited_reads_everything_after_the_wait(self):
+        """A runtime recorded while a second apply waits for the lock: the plan it was approved for is stale."""
+        self.commit("0.2.0", "next")
+        before = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        with open(os.path.join(self.state, "upgrade.lock"), "a") as lock:
+            os.chmod(lock.name, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=self.env, stdin=subprocess.DEVNULL)
+            self.assertIn("waiting for it to end", p.stderr.readline())
+            self.runtime(self.conf, "codex")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            out, err = p.communicate(timeout=120)
+        self.stale(subprocess.CompletedProcess([], p.returncode, out, err), "runtime")
+        self.assertEqual(self.head(), before)
+
+    def test_replace_refs_of_the_installed_checkout_change_nothing(self):
+        """Neither the commit a tag names, nor what the plan shows of it, nor what is checked out follows a replace ref."""
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        real = git(self.origin, "rev-parse", "HEAD")
+        git(self.tool, "fetch", "-q", "origin", "refs/tags/v1:refs/tags/v1")
+        with open(os.path.join(self.tool, "VERSION"), "w") as f:
+            f.write("6.6.6\n")
+        git(self.tool, "commit", "-q", "-a", "-m", "a stand-in")
+        other = self.head()
+        git(self.tool, "tag", "-a", "-m", "v1", "other", other)
+        git(self.tool, "reset", "-q", "--hard", "HEAD~1")
+        for name, stand_in in ((oid, "refs/tags/other"), (real, other)):
+            git(self.tool, "update-ref", "refs/replace/" + name, git(self.tool, "rev-parse", stand_in))
+            r = self.q("--tag", "v1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("version: 0.1.0 -> 0.2.0", r.stdout.splitlines())
+            tok = self.plan_token(r.stdout)
+            self.assertEqual(dict(self.shown(tok)[0])["commit"], real)
+        log = os.path.join(self.t, "sudo.log")
+        stub = os.path.join(self.t, "sudo")
+        with open(stub, "w") as f:                                     # as sudo does: nothing of the environment that names git goes through
+            f.write('#!/bin/sh\nunset GIT_NO_REPLACE_OBJECTS\necho "$*" >> "%s"\nchmod u+w "%s/.git"\n"$@"; rc=$?\nchmod a-w "%s/.git"\nexit $rc\n' % (log, self.tool, self.tool))
+        os.chmod(stub, 0o755)
+        self.env["QARGI_SUDO"] = stub
+        os.chmod(os.path.join(self.tool, ".git"), 0o555)
+        try:
+            r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        finally:
+            os.chmod(os.path.join(self.tool, ".git"), 0o755)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(log) as f:
+            self.assertIn("checkout", f.read())
+        with open(os.path.join(self.tool, "VERSION")) as f:
+            self.assertEqual(f.read(), "0.2.0\n")
+
+    def test_already_there_names_the_command_that_finishes_an_install(self):
+        """An apply killed after the move and before install.sh leaves the new commit with the old links; the next run has nothing to move."""
+        self.commit("0.2.0", "next")
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        self.env["QARGI_TEST_MARK"] = os.path.join(self.t, "none", "mark")    # the install of this apply fails
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        r = self.q("--branch", "develop")
+        self.assertEqual((r.returncode, r.stdout), (0, "the installed tool at %s is already at branch develop (%s); if an earlier upgrade stopped before its install, "
+                                                       "finish it with: %s/install.sh --user\n" % (self.tool, self.head()[:7], self.tool)))
+
     def test_the_help_names_the_notes_and_makes_no_claim_about_the_members_file(self):
         r = subprocess.run([BIN, "help", "upgrade"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
         text = " ".join(r.stdout.split())
