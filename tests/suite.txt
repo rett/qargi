@@ -317,7 +317,7 @@ full | par | 300 | 90 | python3 tests/test_owner_answers.py | lib/gated_answers.
 fast | par | 300 | 56 | python3 tests/test_push_answers.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/refusals.json tests/hermetic.py
 # The attribution rule is weakened only with a plan token and the owner's words (what weakens it, the refusals of project set, unset, init and attach, the audit
 # line, a member run refused both ways): 46.2s on the test host beside one other step (not the reference machine); budget ceil(46.2 * 1.10) = 51s.
-fast | par | 300 | 51 | python3 tests/test_trailer_rule.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/refusals.json tests/test_push_answers.py tests/hermetic.py
+fast | par | 300 | 51 | python3 tests/test_trailer_rule.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/gitflow.sh lib/refusals.json tests/test_push_answers.py tests/hermetic.py
 full | par | 300 | 15 | bash tests/test_marshal_forget.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 18 | bash tests/test_marshal_suite_signers.sh | lib/marshal*.sh lib/marshal*.py
 fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/marshal*.py

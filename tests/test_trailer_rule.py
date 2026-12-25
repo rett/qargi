@@ -3,6 +3,7 @@
 
   changed    trailer_changed: what is a weakening of each of the four answers the rule is read from, what is none, and that nothing is one while the
              rule is off; the effective values are the ones lib/gitflow.sh trailer_load reads
+  readers    trailer_policy and trailer_load (lib/gitflow.sh) read odd answer files alike: the rule on or off, and the branches left out
   command    trailer-changed prints four lines PATH<TAB>OLD<TAB>NEW<TAB>KIND (a missing or empty stored file: nothing stored); a file that cannot be
              read exits 2
   set        qargi project set and unset: every weakening is refused with the plan of the four rows and the token as the last line of standard output
@@ -12,7 +13,7 @@
   whole      project init --force, new and attach --force store no file that weakens the stored rule, and store one that keeps it or has none to weaken
 Offline; the verbs run on a scratch configuration and state. Run: python3 tests/test_trailer_rule.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, json, os, re, shlex, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shlex, subprocess, sys, tempfile, unicodedata, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -84,6 +85,54 @@ class Changed(unittest.TestCase):
         for old in (None, {}, {"review": {"trailer_policy": "none"}}, {"review": {"reject_trailers": ["Change-Id"]}}):
             for new in ({}, ON, KEYS, {"review": {"trailer_policy": "warn"}}, {"repo": {"long_lived": ["a", "b"]}, "upstream": {"into": "c"}}):
                 self.assertNotIn("weakened", kinds(new, old).values(), (new, old))
+
+
+class Readers(unittest.TestCase):
+    """The rule has two readers: trailer_load (jq, lib/gitflow.sh), by which a finish reads commits, and trailer_policy here, by which a weakening is judged."""
+    LOAD = """. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; PROJ=demo; shift
+for af in "$@"; do ( trailer_load; printf '%s\\0' "on=$TRAILER_ON" ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} ) || printf 'unread\\0'; printf 'end\\0'; done"""
+
+    def docs(self):
+        yield from ({}, [], ["reject"], "reject", None, 5)
+        for v in ("reject", "none", "Reject", "reject ", "reject\n", "", None, False, True, 0, 1, ["reject"], {"reject": True}):
+            yield {"review": {"trailer_policy": v}}
+        for v in (None, "reject", [], ["reject"], False, 3):
+            yield {"review": v}
+        for v in ([], ["Signed-off-by"], None, "Signed-off-by", {"a": 1}, [1, None], False):
+            yield {"review": {"trailer_policy": "reject", "reject_trailers": v}}
+        names = ["trunk", "develop", "release/1.x", "-x", "_", "", " ", "a b", "a*", "a?", "a[b", "a]b", "a\\b", "a:b", "a^", "a~1", "a\tb", "a\nb", "a\u0085b", "a\u007f", "\u00e9t\u00e9", "\u4e3b", "@", "9"]
+        for v in (names, names[:1], [], None, False, True, 0, "trunk", {"a": "trunk"}, [None, 5, ["x"], {"b": 1}, True, "ok"]):
+            yield dict(ON, repo={"long_lived": v})
+        for v in (None, [], "x", 0, False):
+            yield dict(ON, repo=v)
+        for v in ({}, None, [], ["into"], "x", False, 1, {"into": None}, {"into": False}, {"into": ""}, {"into": 5}, {"into": ["v"]}, {"into": "a b"}, {"into": "vendor"}, {"remote": "u"}):
+            yield dict(ON, upstream=v)
+            yield {"review": {"trailer_policy": "none"}, "upstream": v, "repo": {"long_lived": ["trunk", "vendor"]}}
+
+    @staticmethod
+    def a_branch(name):
+        """Can a branch have the name, as trailer_load asks it before it makes an argument of one? Another name excludes nothing."""
+        return bool(re.search("[A-Za-z0-9]", name)) and not any(unicodedata.category(c) == "Cc" or c in " ~^:?*[\\" for c in name)
+
+    def test_both_readers_agree_on_the_rule_and_on_the_branches_left_out(self):
+        docs = list(self.docs())
+        with tempfile.TemporaryDirectory() as t:
+            files = []
+            for n, doc in enumerate(docs):
+                files.append(os.path.join(t, "%03d.json" % n))
+                with open(files[-1], "w") as f:
+                    json.dump(doc, f)
+            env = dict(os.environ, HOME=t, QARGI_CONF=t, QARGI_STATE=t)
+            r = subprocess.run(["bash", "-c", self.LOAD, "load", ROOT] + files, capture_output=True, text=True, env=env)
+        got = r.stdout.split("end\0")
+        self.assertEqual((r.returncode, len(got), got[-1]), (0, len(docs) + 1, ""), r.stderr)
+        for doc, out in zip(docs, got):
+            with self.subTest(doc=doc):
+                fields = out.split("\0")[:-1]
+                self.assertIn(fields[0], ("on=", "on=1"), r.stderr)
+                self.assertEqual(fields[0] == "on=1", G.trailer_on(doc))
+                left_out = {re.sub(r"\[(.)\]", r"\1", a[len("--glob=refs/heads/"):], count=1) for a in fields[1:]}
+                self.assertEqual(left_out, {b for b in G._trailer_unread(G.trailer_policy(doc)) if self.a_branch(b)})
 
 
 class Command(unittest.TestCase):
