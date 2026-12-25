@@ -212,10 +212,10 @@ exec 8>&-   # the end of the locked part
 # other status, or no output, is a check that did not run (a version without --stored, for one)
 # the limit over the whole of it: more than twice what doctor gives one of its verbs (120 seconds), so that one slow verb is an unknown row and not
 # the end of the check, and still a wait that a person sits through. timeout puts the check in a process group of its own, and so ends its verbs too: the
-# interrupt key does not reach that group, so it is passed on
+# interrupt key does not reach that group, so it is passed on, and the file of the errors goes too
 echo "checking every stored project with the version now installed (qargi doctor --stored, offline; at most 5 minutes)"
 err=$(mktemp) || err=/dev/null
-rc=0; st=$(timeout -k 10 300 "$root/bin/qargi" doctor --stored 2>"$err" </dev/null & p=$!; trap 'kill "$p" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT; wait "$p") || rc=$?
+rc=0; st=$(timeout -k 10 300 "$root/bin/qargi" doctor --stored 2>"$err" </dev/null & p=$!; trap 'kill "$p" 2>/dev/null; [ "$err" = /dev/null ] || rm -f "$err"; trap - INT; kill -INT "$BASHPID"' INT; wait "$p") || rc=$?
 case $rc in
   124|137) why="stopped at the limit of 5 minutes";;
   *) why=$(git_why "$(tail -c 4000 "$err" 2>/dev/null)"); why="exit $rc${why:+: $why}";;

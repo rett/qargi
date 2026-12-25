@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi upgrade against a local origin and a stub install.sh. Offline; temporary state. Run: python3 tests/test_upgrade.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import fcntl, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest
+import fcntl, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -142,6 +142,47 @@ class T(unittest.TestCase):
             pid = int(f.read())
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
         self.assertTrue(state in ("", "Z"), state)
+
+    def test_an_interrupt_during_the_check_at_the_end_stops_it_at_once(self):
+        """The interrupt key signals the process group of the upgrade, which the check is not in: the upgrade ends at once, by the signal, and what the check
+        started ends with it. The signal is put back to its default first: a test run in the background would hand on an ignored one."""
+        note, tmp = os.path.join(self.t, "pid"), os.path.join(self.t, "tmp")
+        os.mkdir(tmp)
+        self.with_qargi("sleep 60 & echo $$ $! > %s.new; mv %s.new %s; wait" % ((shlex.quote(note),) * 3))
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, env=dict(self.env, TMPDIR=tmp), start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        pids = []
+
+        def running():
+            r = subprocess.run(["ps", "-o", "pid=,stat=", "-p", ",".join(pids)], capture_output=True, text=True)
+            return [ln.split()[0] for ln in r.stdout.splitlines() if not ln.split()[1].startswith("Z")]
+
+        def end():
+            for pid in running() if pids else ():
+                os.kill(int(pid), signal.SIGKILL)
+            if p.poll() is None:
+                p.kill()
+            p.communicate()
+        self.addCleanup(end)
+        until = time.monotonic() + 60
+        while not os.path.exists(note) and p.poll() is None and time.monotonic() < until:
+            time.sleep(0.05)
+        with open(note) as f:
+            pids += f.read().split()
+        self.assertEqual(len(running()), 2)
+        os.killpg(p.pid, signal.SIGINT)
+        try:
+            out, err = p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.fail("the upgrade did not end within 15 seconds of the interrupt")
+        until = time.monotonic() + 5
+        while running() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual(running(), [], "what the check started still runs")
+        self.assertIn(p.returncode, (-signal.SIGINT, 128 + signal.SIGINT), err)
+        self.assertEqual((out.splitlines()[-1], "were not checked" in err), (self.CHECKING, False))
+        self.assertEqual(os.listdir(tmp), [])
 
     def test_the_real_check_at_the_end_names_the_project_and_the_command(self):
         os.makedirs(os.path.join(self.conf, "projects"))
