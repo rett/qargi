@@ -3,8 +3,10 @@
 
 A run is checked by the answers prepare froze for it (lib/owned_refs.py). A run prepared before the lead named the refs of a third-party tool could so never be
 cleaned plainly once the tool had changed them. The answers file cannot vouch for itself: a member that runs without the member sandbox can write it, and an import
-changes it. So `qargi project set NAME runs.owned_refs` also records what the lead gave in the lead's state (STATE/approved/owned-refs.json, which the guard keeps
-from every member), and clean reads the answer of today only while the answers file and this copy hold the same.
+changes it. So `qargi project set NAME runs.owned_refs` also records what the lead gave in the lead's state (STATE/approved/owned-refs.json), and clean reads the answer
+of today only while the answers file and this copy hold the same. The member sandbox keeps a member from the copy. For a member without it the guard refuses the commands
+it can read, but the member's own program runs as the same user and can write the copy, as it can the registry and the baselines of the runs: there the copy guards
+against an import and a stray edit, not against a member that means harm.
 
   owned_approval.py record NAME         the patterns (a JSON list) on standard input; records them for the stored project NAME, with its id, the common Git directory
                                         of its repo.path and the configuration directory. One line on standard output says what was approved, or why nothing was
