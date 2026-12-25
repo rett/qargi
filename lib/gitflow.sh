@@ -1305,7 +1305,8 @@ wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit fai
 # On a conflict nothing moves: the worktree is kept as the place to resolve it (STATE/conflicts/PROJ-KEY) with the merge in
 # progress, the conflicted files are listed and the command exits 3. Resolve and commit there, then run the same command with
 # --resolved: the commit is used if it is a merge of exactly INTO_SHA and FROM, with nothing left unmerged. Running the command
-# again without --resolved while a resolution is waiting is refused, not overwritten. LABEL (default FROM) is what the messages call FROM: a commit
+# again without --resolved while a resolution is waiting is refused, not overwritten. Under review.trailer_policy reject a commit taken with --resolved whose message has
+# a line the rule refuses is refused (trailer_merge_gate, finish-trailer-rejected) with its worktree kept, to amend it there. LABEL (default FROM) is what the messages call FROM: a commit
 # that is only a sha, like the tagged master merge commit, is named by its tag.
 # MERGE_MSG_FILE (empty unless a caller sets it; only feature finish does) names the file that holds the whole message instead of MESSAGE.
 # MERGE_EXPECT_TREE (empty unless a caller sets it; feature merge and feature finish do, from --expect-tree) is the tree the merge must have: once the merge
@@ -1343,6 +1344,9 @@ merge_build() {
       [ "$(git -C "$dir" rev-parse HEAD^1 2>/dev/null)" = "$into" ] && [ "$(git -C "$dir" rev-parse HEAD^2 2>/dev/null)" = "$from_sha" ] \
         || die "the commit in $dir is not a merge of $label into the current head (the branches moved, or it is not a merge commit): remove it with git worktree remove --force $dir and start over"
       MERGED=$(git -C "$dir" rev-parse HEAD)
+      # under review.trailer_policy reject the merge the lead committed is held to the rule here, while its worktree is still there to amend it in: the finish would
+      # refuse the same merge later. feature.sh names its verb in QARGI_VERB; release.sh, whose one verb that merges is release finish, does not
+      trailer_merge_gate "${QARGI_VERB:-release finish}" "${BR:-$label}" "$MERGED" "Reword it there (git -C $dir commit --amend), then run the same command again with --resolved" "the merge you resolved in $dir"
       printf '%s %s %s\n' "$into" "$from_sha" "$MERGED" > "$donef"
       g worktree remove --force "$dir" >/dev/null 2>&1 || rm -rf "$dir"
       return 0
@@ -1556,6 +1560,204 @@ secret_scan_check() {
     fields=(verb="$verb" branch="$br" base="${a:0:12}" tip="${b:0:12}" outcome="$outcome" not_allowed="$n" verdict="${line:0:200}")
     if [ "$code" = finish-secret-scan ]; then refuse finish-secret-scan "${fields[@]}"; else refuse push-secret-scan "${fields[@]}"; fi
   done
+}
+# ---- the attribution lines a finish refuses (review.trailer_policy reject)
+# Read only by feature verify and finish, release verify, push and finish (a hotfix included) and a merge taken with --resolved, and only while the stored answers
+# hold review.trailer_policy reject: with the rule off the one jq of trailer_load is the whole cost (no git runs, no line is printed, no token changes). The lines are
+# the ones qargi review check refuses in a member's series, by the same matcher (scrub_trailer_hit, lib/lib.sh): a co-author line, a generated-with or generated-by
+# line and each key of review.reject_trailers, on any line of a message that starts with it after characters that are no letter or digit. The commits read are the
+# ones a step brings onto a long-lived branch for the first time: TIP --not each local branch of repo.long_lived (default master and develop) and, in a fork (the
+# answers name an upstream), upstream.into, whose line is a third party's that upstream sync only fast-forwards. A commit a long-lived branch holds is never read,
+# however it got there, so no rewrite of a pushed branch is ever asked.
+TRAILER_LOADED='' TRAILER_ON='' TRAILER_LINE='' TRAILER_KEYS='' TRAILER_UP='' TRAILER_N=0 TRAILER_SHAS='' TRAILER_HITS='' TRAILER_WHY='' TRAILER_FIX='' TRAILER_PASS=''
+TRAILER_NOT=()
+# trailer_load -> the rule, read from the stored answers ($af) by one jq as the verb runs: TRAILER_ON (1 under reject, else empty); SCRUB_EXTRA, which the matcher
+# reads (the keys of review.reject_trailers as scrub_declared reads them, lib/review.sh: a value that is no list is ["?"], which the matcher takes for a hit that says
+# so); TRAILER_LINE, the canonical JSON of the rule that the plans of feature finish, release push and release finish add to their token (empty with the rule off);
+# TRAILER_KEYS, the keys for a plan line; TRAILER_UP, upstream.into in a fork; and TRAILER_NOT, the arguments that leave the long-lived branches out of the range.
+# Each names one branch as a glob whose first letter or digit is in brackets (--glob=refs/heads/[d]evelop): git appends /* to a pattern without a glob character,
+# and a pattern that matches no branch adds nothing, so one git log reads the range whichever of the branches exist. A name no branch can have (empty, with a control
+# character, a space or one of ~^:?*[\, or without a letter or digit to bracket) is left out: no such branch exists. A read that fails ends the verb, with nothing
+# changed: it never counts as the rule off.
+trailer_load() {
+  local out n
+  local -a tl=()
+  out=$(jq -r '
+    def branch_name: strings | select(test("^[^[:cntrl:] ~^:?*\\[\\\\]+$") and test("[A-Za-z0-9]"));
+    ((.review? // {}) | if type == "object" then . else {} end) as $r
+    | ($r.trailer_policy // "none") as $p
+    | ($r.reject_trailers // [] | if type == "array" then . else ["?"] end) as $x
+    | (if $p == "reject" then "on" else "off" end),
+      ($x | tojson),
+      (if $p == "reject" then {reject_trailers: $x, trailer_policy: "reject"} | tojson else "" end),
+      ([$x[] | tostring | gsub("[[:cntrl:]]"; "?")] | join(", ")),
+      ((.upstream? // {}) | if type == "object" and length > 0 then [.into // "upstream" | branch_name][0] // "" else "" end),
+      ((.repo? // {}) | objects | .long_lived // ["master", "develop"] | arrays | .[] | branch_name)' "$af" 2>/dev/null) \
+    || fail "could not read review.trailer_policy, review.reject_trailers, repo.long_lived and upstream.into of $PROJ ($af): nothing was changed"
+  mapfile -t tl <<<"$out"
+  case ${tl[0]:-} in on) TRAILER_ON=1;; off) TRAILER_ON='';; *) fail "could not read review.trailer_policy of $PROJ ($af): nothing was changed";; esac
+  SCRUB_EXTRA=${tl[1]:-} TRAILER_LINE=${tl[2]:-} TRAILER_KEYS=${tl[3]:-} TRAILER_UP=${tl[4]:-}
+  [ -n "$SCRUB_EXTRA" ] || fail "could not read review.reject_trailers of $PROJ ($af): nothing was changed"
+  TRAILER_NOT=()
+  for n in "$TRAILER_UP" "${tl[@]:5}"; do
+    [[ $n =~ ^([^A-Za-z0-9]*)([A-Za-z0-9])(.*)$ ]] || continue
+    TRAILER_NOT+=("--glob=refs/heads/${BASH_REMATCH[1]}[${BASH_REMATCH[2]}]${BASH_REMATCH[3]}")
+  done
+  TRAILER_LOADED=1
+}
+# trailer_scan TIP -> 0 when no commit of the range (TIP --not TRAILER_NOT, read with git's replace objects off) has a line the rule refuses; 1 when one has: TRAILER_N
+# is the number of such commits, TRAILER_SHAS the first twenty as 12 hex digits, comma separated, and TRAILER_HITS the text of the more line (each as
+# 'SHA line N: "TEXT" (WHY)', joined with '; '); 2 when the range or a message cannot be read (TRAILER_WHY says which, TRAILER_FIX what
+# clears that cause): a failed check, never a pass. TIP is a commit id.
+# First one git log of the whole range, and its commits as they are stored (below), into files of a directory of its own under TMPDIR (mode 700, removed before the function
+# returns: a dry run makes nothing in the state), and one call of the matcher. The patterns are anchored at the start of a line and a record's first line (0x1e and the commit id) matches none, so
+# no hit there means no commit has one (TRAILER_PASS=one). A hit, a read that failed or any output that is no hit line (grep can take a message with bytes that are no
+# text in the locale for binary data and print no line) sends the check to the pass that decides (TRAILER_PASS=each): the range listed (rev-list, oldest first) and
+# each message read alone and matched, as qargi review check reads a member's series.
+# The history is the one the commits store (trailer_git): replace refs, the graft file (info/grafts) and the shallow file are not read, since each can cut a commit off
+# from its parents and so hide the ones below it from the range. In a shallow clone a range that ends above the boundary reads as in a full one, and a range that reaches a
+# commit the clone lacks cannot be listed, which fails the check.
+# Messages are read as UTF-8 whatever i18n.logOutputEncoding and i18n.commitEncoding say: in an encoding such as UTF-16 no line of the output would match. A commit
+# that names an encoding of its own (%e) is read twice, as git decodes it and as its bytes are stored: git takes the name from the configuration of whoever commits,
+# so a message in plain ASCII can name UTF-16, which decodes to other characters, and a message in EBCDIC matches only decoded. A line refused in either is refused.
+# git log prints a message up to its first NUL byte, and no encoding that is named behind a NUL in the headers (git commit writes neither, git hash-object --literally
+# does), so the commit objects of the range are read as they are stored too (rev-list into one cat-file --batch): one that holds a NUL byte fails the check, with the commit named.
+trailer_git() { GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_SHALLOW_FILE='' git -C "$REPO" "$@"; }
+trailer_scan() {
+  local d rc=0
+  TRAILER_N=0 TRAILER_SHAS='' TRAILER_HITS='' TRAILER_WHY='' TRAILER_PASS=''
+  TRAILER_FIX='repair the repository (git fsck; git fetch --unshallow for a shallow clone)'   # of the causes that are git's; every other one sets its own
+  [[ $1 =~ ^[0-9a-f]{7,64}$ ]] || { TRAILER_WHY="'$1' is no commit id"; TRAILER_FIX='run the verb again with the branch at a commit'; return 2; }
+  d=$(mktemp -d "${TMPDIR:-/tmp}/qargi-trailers.XXXXXX") \
+    || { TRAILER_WHY="no temporary directory could be made under ${TMPDIR:-/tmp}"; TRAILER_FIX="make room under ${TMPDIR:-/tmp}, or set TMPDIR to a directory that can be written"; return 2; }
+  _trailer_scan "$1" "$d" || rc=$?
+  rm -rf -- "$d"
+  return "$rc"
+}
+# trailer_stored COMMIT FILE -> writes the message of COMMIT into FILE as the commit object stores it (one git cat-file; the headers are not in it, nothing is decoded)
+trailer_stored() { trailer_git cat-file commit "$1" > "$2.object" 2>/dev/null && sed '1,/^$/d' "$2.object" > "$2" 2>/dev/null; }
+# trailer_nul FILE -> 0 when FILE holds a NUL byte, 1 when it holds none, 2 when it cannot be read
+trailer_nul() { local n; n=$(set -o pipefail; LC_ALL=C tr -cd '\000' < "$1" 2>/dev/null | wc -c) && [[ $n =~ ^[[:space:]]*[0-9]+$ ]] || return 2; [ "$n" -gt 0 ]; }
+# trailer_hit_split HIT -> what scrub_trailer_hit printed (LINE:TEXT<TAB>WHY), taken apart: TH_LINE (empty when it names no line), TH_TEXT as it is shown
+# (scrub_first_lines) and TH_WHY. The split is at the last TAB: the text is the commit's and can hold TABs, the reason is qargi's and holds none. sed makes it, in time that
+# grows with the length of the line (a pattern of the shell takes the square of it), and only the first 64 KiB of the text go on from there. scrub_first_lines drops the
+# control characters of ASCII; what else a terminal acts on is dropped here, from the at most 300 characters it leaves: the C1 controls written as UTF-8 (U+0080 to
+# U+009F, U+009B among them, which starts a sequence as ESC [ does) and the characters that set the direction of text (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+# U+2069), again and again until none is left, since dropping one can bring the bytes of another together.
+TH_LINE='' TH_TEXT='' TH_WHY=''
+trailer_hit_split() {
+  local text
+  TH_LINE='' TH_TEXT=''
+  TH_WHY=$(printf '%s\n' "$1" | LC_ALL=C sed 's/^.*\t//')
+  text=$(printf '%s\n' "$1" | LC_ALL=C sed 's/\t[^\t]*$//' | LC_ALL=C cut -b1-65536)
+  [[ $text =~ ^([0-9]+): ]] || return 0
+  TH_LINE=${BASH_REMATCH[1]} TH_TEXT=$(scrub_first_lines "${text#*:}" \
+    | LC_ALL=C sed -e ':a' -e 's/\xc2[\x80-\x9f]\|\xd8\x9c\|\xe2\x80[\x8e\x8f\xaa-\xae]\|\xe2\x81[\xa6-\xa9]//g' -e 'ta')
+}
+_trailer_scan() { # TIP DIR
+  local tip=$1 d=$2 hit hrc revs c n=0 at gitbad enc=1 nul=1   # enc: a commit of the range may name an encoding; nul: one may hold a NUL byte (known to be none only once the range is read)
+  local -a rl=()
+  if trailer_git -c log.showSignature=false log --no-color --encoding=UTF-8 '--format=%x1e%H %e%n%B' "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- > "$d/range" 2>/dev/null; then
+    # a commit that names an encoding: the bytes it stores are read too, appended to the same file
+    hrc=0; LC_ALL=C grep -aqE $'^\036[0-9a-f]+ .' "$d/range" 2>/dev/null || hrc=$?
+    [ "$hrc" != 1 ] || enc=''
+    if (set -o pipefail; trailer_git rev-list "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- | trailer_git cat-file --batch) > "$d/stored" 2>/dev/null; then
+      hrc=0; trailer_nul "$d/stored" || hrc=$?
+      [ "$hrc" != 1 ] || nul=''
+      if [ -z "$nul" ] && { [ -z "$enc" ] || cat "$d/stored" >> "$d/range" 2>/dev/null; }; then
+        hrc=0; hit=$(scrub_trailer_hit "$d/range" 2>/dev/null) || hrc=$?
+        if [ "$hrc" = 0 ] && [ -z "$hit" ]; then TRAILER_PASS=one; return 0; fi
+      fi
+    fi
+  fi
+  TRAILER_PASS=each
+  revs=$(trailer_git rev-list --reverse "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- 2>/dev/null) \
+    || { TRAILER_WHY="the commits of ${tip:0:12} that no long-lived branch holds could not be listed"
+         [ "$(g rev-parse --is-shallow-repository 2>/dev/null)" != true ] || TRAILER_WHY+=": the repository is a shallow clone that lacks some of them; git fetch --unshallow brings them"
+         return 2; }
+  [ -z "$revs" ] || mapfile -t rl <<<"$revs"
+  for c in ${rl[@]+"${rl[@]}"}; do
+    if [ -n "$nul" ]; then
+      hrc=2; ! trailer_stored "$c" "$d/message" || { hrc=0; trailer_nul "$d/message.object" || hrc=$?; }
+      case $hrc in
+        1) ;;
+        0) TRAILER_WHY="the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it"
+           TRAILER_FIX="reword ${c:0:12} on this branch, as a commit with a refused line is reworded: git then writes it anew without that byte"; return 2;;
+        *) TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2;;
+      esac
+    fi
+    trailer_git -c log.showSignature=false log -1 --no-color --encoding=UTF-8 --format=%B "$c" -- > "$d/message" 2>/dev/null \
+      || { TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2; }
+    gitbad='' hrc=0; hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
+    if [ "$hrc" = 0 ] && [ -z "$hit" ] && [ -n "$enc" ]; then
+      if trailer_stored "$c" "$d/message"; then hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?; else hrc=1 gitbad=1; fi
+    fi
+    case $hrc in
+      0) ;;
+      2) TRAILER_WHY="review.reject_trailers could not be read"; TRAILER_FIX="see that jq runs and that review.reject_trailers of $PROJ is a list of trailer keys (qargi project validate $PROJ)"; return 2;;
+      *) TRAILER_WHY="the message of ${c:0:12} could not be read"; [ -n "$gitbad" ] || TRAILER_FIX="see that files under ${TMPDIR:-/tmp} can be written and read"; return 2;;
+    esac
+    [ -n "$hit" ] || continue
+    n=$((n + 1))
+    [ "$n" -le 20 ] || continue
+    trailer_hit_split "$hit"
+    TRAILER_SHAS+=${TRAILER_SHAS:+,}${c:0:12}
+    if [ -n "$TH_LINE" ]; then at="line $TH_LINE: \"$TH_TEXT\""
+    else at="a line of its message that cannot be shown here (it holds bytes that are no text in this locale)"; fi
+    TRAILER_HITS+="${TRAILER_HITS:+; }${c:0:12} $at ($TH_WHY)"
+  done
+  [ "$n" -le 20 ] || TRAILER_HITS+="; and $((n - 20)) more"
+  TRAILER_N=$n
+  [ "$n" = 0 ]
+}
+# trailer_gate VERB BRANCH TIP CLEAR -> with the rule on (trailer_load, read here when the verb has not), refuses (finish-trailer-rejected, exit 1) when a commit of
+# BRANCH at TIP that no long-lived branch holds has a line the rule refuses (trailer_scan): the more line names each commit, the line and why, then CLEAR, how to clear
+# it for this verb. A range or a message that cannot be read ends the verb (exit 1) and names what clears the cause (TRAILER_FIX): never a pass. With the rule off it returns at once and runs no git.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+trailer_gate() {
+  local rc=0 clear=''
+  [ -n "$TRAILER_LOADED" ] || trailer_load
+  [ -n "$TRAILER_ON" ] || return 0
+  trailer_scan "$3" || rc=$?
+  [[ $TRAILER_FIX != reword* ]] || clear=". $4"   # a commit to reword: CLEAR says how
+  case $rc in
+    0) return 0;;
+    1) REFUSE_MORE="$TRAILER_HITS. $4"
+       refuse finish-trailer-rejected verb="$1" branch="$2" count="$TRAILER_N" commits="$TRAILER_SHAS";;
+    *) fail "$1: the attribution lines of the commits of $2 that no long-lived branch holds could not be checked ($TRAILER_WHY): nothing was run, merged, moved or pushed; clear it: $TRAILER_FIX$clear";;
+  esac
+}
+# trailer_merge_gate VERB BRANCH COMMIT MORE [WHAT] -> the same for one merge commit a finishing verb made or the lead resolved (WHAT, default "the merge this finish
+# made": hooks and templates run on them), read by one git cat-file: refused (finish-trailer-rejected, exit 1) when its message has a line the rule refuses. The more
+# line says which commit and line, then MORE. A message that cannot be read ends the verb (exit 1). With the rule off it returns at once and runs no git.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+trailer_merge_gate() {
+  local c=$3 d hit hrc=0 at
+  [ -n "$TRAILER_LOADED" ] || trailer_load
+  [ -n "$TRAILER_ON" ] || return 0
+  d=$(mktemp -d "${TMPDIR:-/tmp}/qargi-trailers.XXXXXX") || fail "$1: no temporary directory could be made under ${TMPDIR:-/tmp} for the check of the attribution lines of the merge ${c:0:12}: nothing was moved or pushed"
+  if trailer_stored "$c" "$d/message"; then
+    hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
+  else hrc=1; fi
+  rm -rf -- "$d"
+  [ "$hrc" = 0 ] || fail "$1: the message of the merge ${c:0:12} could not be read for its attribution lines: nothing was moved or pushed"
+  [ -n "$hit" ] || return 0
+  trailer_hit_split "$hit"
+  if [ -n "$TH_LINE" ]; then at="line $TH_LINE of its message: \"$TH_TEXT\""
+  else at="a line of its message cannot be shown here (it holds bytes that are no text in this locale)"; fi
+  REFUSE_MORE="${c:0:12} is ${5:-the merge this finish made}; $at ($TH_WHY). $4"
+  refuse finish-trailer-rejected verb="$1" branch="$2" count=1 commits="${c:0:12}"
+}
+# trailer_plan_line BRANCH TIP -> with the rule on, the plan line of a finish that the gate passed: the rule, its keys, how many commits of BRANCH at TIP no long-lived
+# branch holds (one rev-list --count over the range the gate read) and, in a fork, that the upstream line is not read. Prints nothing with the rule off.
+trailer_plan_line() {
+  local n up=''
+  [ -n "$TRAILER_LOADED" ] || trailer_load
+  [ -n "$TRAILER_ON" ] || return 0
+  n=$(trailer_git rev-list --count "$2" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] \
+    || fail "the commits of $1 that no long-lived branch holds could not be counted: nothing was changed"
+  [ -z "$TRAILER_UP" ] || up="; the upstream line ($TRAILER_UP) is a third party's and is not read"
+  echo "attribution lines (review.trailer_policy reject${TRAILER_KEYS:+; also refused: $TRAILER_KEYS}): none in the $n commit(s) of $1 that no long-lived branch holds$up"
 }
 
 # ---- the intent record of a finishing verb (release finish, feature finish)

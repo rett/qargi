@@ -57,14 +57,14 @@ concurrency:
 # manifest and fails when a limit here falls below them.
 # It allows 1.5 times each step's budget (the slow threshold) in sequence plus 600 s for checkout, packages and git setup. A shard
 # runs its steps in parallel, so this is a ceiling. With five shards balanced by the budgets in tests/suite.txt, the heaviest
-# plans 3285 s of budgets. That gives 1.5 x 3285 s + 600 s = 5527.5 s = 92.125 min, rounded up to 95 min for pr.
+# plans 3362 s of budgets. That gives 1.5 x 3362 s + 600 s = 5643 s = 94.05 min, rounded up to 95 min for pr.
 # Its fast tier plus steps covering changed files can exceed one shard.
 # CI balances the five suite shards by measured durations in tests/durations.txt. The commands in the heaviest
-# shard by budget add up to 3418 s, so 1.5 x 3418 s + 600 s = 5727 s = 95.45 min, rounded up to 100 min for suite.
+# shard by budget add up to 3891 s, so 1.5 x 3891 s + 600 s = 6436.5 s = 107.275 min, rounded up to 110 min for suite.
 # Running all steps in sequence at the slow threshold would take about seven hours before setup
-# (now 16421 s x 1.5 = 411 min to the nearest minute).
+# (now 16809 s x 1.5 = 420 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
-# 1607 s, so 1.5 x 1607 s + 600 s = 3010.5 s = 50.175 min, rounded up to 55 min. Smoke keeps its 60 min limit.
+# 1714 s, so 1.5 x 1714 s + 600 s = 3171 s = 52.85 min, rounded up to 55 min. Smoke keeps its 60 min limit.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
 # Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
 # 1.5 x (9 + 37 + 4 + 76) s + 600 s = 789 s = 13.15 min, rounded up to 15 min.
@@ -182,7 +182,7 @@ jobs:
       || contains(github.event.pull_request.labels.*.name, 'full-suite'))
     name: shard ${{ matrix.shard }} of 5
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:

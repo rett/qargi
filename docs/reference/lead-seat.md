@@ -919,6 +919,12 @@ A managed lead's sandbox holds no credential that the project's remote accepts a
 hosting service (R101). What a lead pushes, the relay pushes for it, on a request that the lead
 writes into its spool and that the relay answers with a result below the projection directory.
 
+What a verb pushes by itself is decided by the project's push answers (`lead.push`,
+`branches.push_features`, `branches.push_develop`). They are the owner's: a widening takes a plan
+token and the owner's words, a member changes none of them, and `qargi lead state import` keeps this
+seat's (`lead.push` never travels in a bundle), so a seat a lead moves to gets no push grant from
+the bundle.
+
 **R104** (a managed lead pushes by request). On a seated project no lead-side verb
 runs a push or calls a hosting service, to write or to read. A verb that pushes today writes one
 push request (R105) and reads its result (R106) instead:
