@@ -182,11 +182,13 @@ def lock_table_waiters(lines, st_dev, st_ino):
     of the table with this device and inode (a holder's or a waiter's) are the file's. Only when no line of the table has this device exactly is
     the inode alone taken, and only for a line with an anonymous device (major number 0), or when stat reports one: btrfs and an overlay report
     one device to stat and another to /proc/locks, as lib/lane.py match_flock reads it. With an exact match, the file of another filesystem that
-    has the same inode number (a tmpfs, a btrfs subvolume) is not counted. The same rule as lock_table_waiters of tests/hermetic.sh."""
-    exact, exact_n, loose_n = False, 0, 0
+    has the same inode number (a tmpfs, a btrfs subvolume) is not counted. A process counts once: the kernel hands out a long table in parts, and a
+    lock taken elsewhere between two parts can show the same waiter again. A line without a process (0 or -1, one the reader cannot see) counts as it
+    is. The same rule as lock_table_waiters of tests/hermetic.sh."""
+    exact, exact_n, loose_n, seen = False, 0, 0, set()
     for line in lines:
         parts = line.split()
-        for part in parts[2:]:
+        for i, part in enumerate(parts[2:], 2):
             q = part.split(":")
             if len(q) != 3 or not q[2].isdigit() or int(q[2]) != st_ino:
                 continue
@@ -194,11 +196,13 @@ def lock_table_waiters(lines, st_dev, st_ino):
                 dev = os.makedev(int(q[0], 16), int(q[1], 16))
             except ValueError:
                 continue
-            if dev == st_dev:
-                exact = True
-                exact_n += parts[1:2] == ["->"]
-            elif parts[1:2] == ["->"] and (os.major(dev) == 0 or os.major(st_dev) == 0):
-                loose_n += 1
+            kind = "exact" if dev == st_dev else "loose" if os.major(dev) == 0 or os.major(st_dev) == 0 else None
+            exact = exact or kind == "exact"
+            if kind and parts[1] == "->" and (kind, parts[i - 1]) not in seen:
+                if parts[i - 1] not in ("0", "-1"):
+                    seen.add((kind, parts[i - 1]))
+                exact_n += kind == "exact"
+                loose_n += kind == "loose"
             break
     return exact_n if exact else loose_n
 
