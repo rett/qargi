@@ -2,7 +2,8 @@
 # The quiet start of a host (qargi suite quiet; lib/suite_queue.py quiet, lib/suite_queue.sh squeue_quiet; docs/reference/suite-queue.md#quiet-start): unset, the two
 # verify verbs print, record and keep in the history what the tree before the setting did (tests/fixtures/suite-quiet-off.golden), also with the stand-ins of a busy
 # host set; set, a verify that has the slot waits while the load per CPU is above the bound and is refused as suite-host-busy when the wait runs out, or at once below
-# the free space, with nothing run, recorded or spent and the slot given back. The load and the free space are stand-ins (QARGI_TEST_LOAD, QARGI_TEST_FREE_MIB), never
+# the free space, with nothing run, recorded or spent and the slot given back; an interrupt of the wait ends the verb with 130 or 143 in the same way, and the advice
+# line after the line of the wait names what loads the host (here the commands of the stand-in QARGI_TEST_TOP). The load and the free space are stand-ins (QARGI_TEST_LOAD, QARGI_TEST_FREE_MIB), never
 # the host's own; systemd-run is the stand-in tests/fixtures/fake-systemd-run. Scratch homes only.
 # Run: tests/test_suite_quiet.sh
 set -u
@@ -28,8 +29,8 @@ F="$DA feature"; REL="$DA release"; Q="$DA suite quiet"
 FREC=$T/s/releases/app-feature_f.json; DREC=$T/s/releases/app-develop.json; HF=$T/s/history/app.jsonl
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
-saw() { out | grep -qE -- "$1"; }
-hcount() { if [ -f "$HF" ]; then wc -l < "$HF"; else echo 0; fi; }
+# hcount: the entries of the whole-suite runs (of the verify verbs) in the history; a run by hand (qargi suite run) leaves a line of kind hand, which is none
+hcount() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 $F start f >/dev/null 2>&1
 
 # --- 1. unset: what the tree before the setting printed, recorded and kept in the history, byte for byte (normalised: the scratch directory, a sha, the times)
@@ -106,22 +107,57 @@ run $DA suite run -- true; [ "$rc" = 0 ] && ok "suite run, a run by hand, is nev
 
 # the load falls while it waits: the run goes on at once and passes, with the one line
 $Q --load 0.5 --wait 60 >/dev/null; rm -f "$T/ran"; t0=$SECONDS
+: >"$T/e"   # emptied here: the verb empties it only once it runs, and the wait below must not read the line of an earlier case
 $F verify g >"$T/o" 2>"$T/e" & pv=$!
 wait_until 'grep -q "^qargi: suite host: " "$T/e"' 30 || no "no line of the wait: $(out)"
 echo 0.20 > "$T/load"; wait "$pv"; rc=$?; took=$((SECONDS - t0))
 { [ "$rc" = 0 ] && [ -e "$T/ran" ] && [ "$took" -lt 30 ] && [ "$(grep -c '^qargi: suite host: ' "$T/e")" = 1 ] && grep -q '^full suite: pass at ' "$T/o" && [ "$(hcount)" = $((hn + 1)) ] \
     && [ "$(jq -r .result "$GREC")" = pass ]; } \
   && ok "once the load is at the bound the run goes on and passes, printing the line once" || no "fall: rc=$rc took=$took ran=$(ls "$T/ran" 2>&1) $(out)"
-[ "$(jq -rs '[.[] | select(.name == "g")] | map(.attempt) | join(",")' "$HF")" = 1 ] && ok "the refused runs counted no attempt" || no "attempts: $(cat "$HF")"
+[ "$(jq -rs '[.[] | select(.entry_kind == "suite" and .name == "g")] | map(.attempt) | join(",")' "$HF")" = 1 ] && ok "the refused runs counted no attempt" || no "attempts: $(cat "$HF")"
 
-# the free space: refused at once, the load not waited for; the scratch filesystem is the one TMPDIR names
-mkdir -p "$T/scratch"; echo 0.10 > "$T/load"; $Q --load 0.5 --wait 60 --free-mib 100 >/dev/null; hn=$(hcount); rm -f "$T/ran"; t0=$SECONDS
+# an interrupt of the wait (the check ended by SIGTERM or SIGINT, 143 or 130) ends the verb with that status, the slot given back and nothing run or recorded;
+# the advice line after the line of the wait names the commands of the stand-in QARGI_TEST_TOP when no other run is known
+echo "cc1 make python3 ld" > "$T/top"
+# below PID: the check of the quiet start that the verb PID started (its command line names suite_queue.py quiet and this state), found by the parent links in /proc
+quiet_check_of() {
+  local p a c
+  for p in /proc/[0-9]*; do
+    c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+    case $c in *"/suite_queue.py quiet --state $T/s "*) ;; *) continue;; esac
+    a=${p#/proc/}
+    while [ -n "$a" ] && [ "$a" -gt 1 ]; do
+      [ "$a" != "$1" ] || { echo "${p#/proc/}"; return 0; }
+      a=$(awk '/^PPid:/ {print $2}' "/proc/$a/status" 2>/dev/null)
+    done
+  done
+  return 1
+}
+for sig in TERM INT; do
+  $Q --load 0.5 --wait 60 >/dev/null; echo 0.90 > "$T/load"; hn=$(hcount); rm -f "$T/ran"; cp "$GREC" "$T/grec.before"; : >"$T/e"
+  QARGI_TEST_TOP=$T/top $F verify g >"$T/o" 2>"$T/e" & pv=$!
+  wait_until 'grep -q "^  loading this host (advice): " "$T/e"' 30 || no "no line of the wait and its advice ($sig): $(out)"   # the last line before the wait: the check is there to interrupt
+  qp=$(quiet_check_of "$pv")
+  if [ -n "$qp" ]; then kill -"$sig" "$qp"; else no "no check to interrupt ($sig)"; fi
+  wait "$pv"; rc=$?; want=143; [ "$sig" = TERM ] || want=130
+  { [ "$rc" = "$want" ] && ! grep -q 'could not be checked' "$T/e" && ! grep -q 'suite-host-busy' "$T/e" && [ ! -e "$T/ran" ] && [ "$(hcount)" = "$hn" ] && cmp -s "$GREC" "$T/grec.before" \
+      && [ ! -e "$T/s/busy/app.verify.g.pid" ] && [ "$($DA suite status --json | jq -r .state)" = free ] && [ "$(cd "$T/s/suite-queue" && ls | paste -sd' ')" = "lock quiet.json" ]; } \
+    && ok "an interrupt of the wait (SIG$sig) ends the verb with $want, the slot free and nothing run or recorded" || no "interrupt $sig: rc=$rc check=$qp $(out)"
+  if [ "$sig" = TERM ]; then
+    { grep -qx '  loading this host (advice): no other whole-suite or member run of qargi; the commands that use the most CPU now: cc1, make, python3' "$T/e" \
+        && [ "$(grep -c '^qargi: suite host: ' "$T/e")" = 1 ]; } && ok "the advice line after it names three commands of the stand-in, by name" || no "advice: $(out)"
+  fi
+done
+$Q --off >/dev/null; echo 0.10 > "$T/load"
+
+# the free space: refused at once, the load above the bound not waited for (no line of the wait); the scratch filesystem is the one TMPDIR names
+mkdir -p "$T/scratch"; echo 0.90 > "$T/load"; $Q --load 0.5 --wait 60 --free-mib 100 >/dev/null; hn=$(hcount); rm -f "$T/ran"
 TMPDIR=$T/scratch QARGI_TEST_FREE_MIB=99 run $F verify g
 { [ "$rc" = 1 ] && grep -q '^qargi: refused \[suite-host-busy\] feature verify did not start its suite: this host is busy (free-space)' "$T/e" \
     && grep -q "^  more: the scratch filesystem of the run ($T/scratch) has 99 MiB free, below the 100 MiB of qargi suite quiet; nothing was run" "$T/e" \
-    && ! grep -q '^qargi: suite host: ' "$T/e" && [ $((SECONDS - t0)) -lt 30 ] && [ ! -e "$T/ran" ] && [ "$(hcount)" = "$hn" ]; } \
+    && ! grep -q '^qargi: suite host: ' "$T/e" && grep -q 'after 0 s of waiting\|waited=0' "$T/e" && [ ! -e "$T/ran" ] && [ "$(hcount)" = "$hn" ]; } \
   && ok "below the free space it is refused at once, naming the scratch filesystem, with nothing run or recorded" || no "free: rc=$rc $(out)"
-QARGI_TEST_FREE_MIB=100 run $F verify g; [ "$rc" = 0 ] && [ -e "$T/ran" ] && ok "at the free space it runs" || no "free at bound: rc=$rc $(out)"
+echo 0.10 > "$T/load"; QARGI_TEST_FREE_MIB=100 run $F verify g; [ "$rc" = 0 ] && [ -e "$T/ran" ] && ok "at the free space it runs" || no "free at bound: rc=$rc $(out)"
 
 # a file that qargi suite quiet did not write stops the run, with nothing run: a host that set a bound is never run as one without it
 echo '{"schema": 1}' > "$T/s/suite-queue/quiet.json"; hn=$(hcount); rm -f "$T/ran"

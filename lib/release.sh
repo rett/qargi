@@ -402,9 +402,10 @@ join_blocker() {
 }
 open_release() { g for-each-ref --format='%(refname:short)' "refs/heads/${RELPREFIX}*"; }   # the open release branches
 # suite_verdict BRANCH -> SV_TEXT, the last whole-suite run recorded for the branch ("pass at this head (command: C; ran AT)"; empty when none was
-# recorded), and SV_NOTE, set when release.test_command is set and is not the command of that run: the run is then not the release gate.
+# recorded), and SV_NOTE, set when release.test_command is set and is not the command of that run: the run is then not the release gate; and, a line of its own, when
+# the pass at the head of the branch was made on another host (remote_pass_note): in the words the release verbs refuse it with, a note that changes nothing they accept.
 suite_verdict() {
-  local f cur res at cmd took mode
+  local f cur res at cmd took mode rp
   SV_TEXT='' SV_NOTE=''
   f=$(rec "$1"); [ -f "$f" ] || return 0
   cur=$(jq -r '.sha // empty' "$f" 2>/dev/null) || return 0; [ -n "$cur" ] || return 0
@@ -418,6 +419,8 @@ suite_verdict() {
   elif [ -n "$TESTCMD" ] && [ "$TESTCMD" != "$cmd" ]; then
     SV_NOTE="  note: the test command is now \"$TESTCMD\", not the command of that run: a release does not start from it (qargi release verify $VER runs the current one)"
   fi
+  rp=$(remote_pass_note "$1" "$(sha_of "$1")")
+  [ -z "$rp" ] || SV_NOTE+="${SV_NOTE:+$'\n'}  note: $rp"
 }
 
 # The signing of a release (lib/release_sign.py holds the answers' checks and the record). The record of VER is a file under STATE/release/.

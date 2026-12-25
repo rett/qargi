@@ -114,15 +114,17 @@ refusal changes nothing.
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
    this order: `feature finish` asks for the passing run and not for a sign-off.
    Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
-   `feature finish` that need no run: no open run of the feature, develop inside the head (read with replace objects off), no graft
-   file, no replace ref of the head, no history of a detached branch, no draft, no duplicate changelog numbers, and origin's develop
-   inside develop (asked with `ls-remote`; an origin that cannot be asked is a note); while a finish that was cut off waits to be
-   completed, only the graft file and the replace ref, as its completion makes. A check that fails refuses the run
+   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no draft (a diff that cannot be
+   listed fails the check, as it stops finish), no duplicate changelog numbers, develop inside the head (read with replace objects
+   off), origin's develop inside develop (asked with `ls-remote`; an origin that cannot be asked is a note), no history of a
+   detached branch, and no replace ref of the head. While a finish that was cut off waits to be completed, only the graft file and
+   the replace ref, as its completion makes; the record of a finish that stopped before anything reached origin is stale (finish
+   removes it and makes all of its checks), and all the checks are made. A check that fails refuses the run
    (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
    taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
    its pass is an ordinary pass, and `feature finish` makes all of its checks again.
    `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
-   (`review: accept at COMMIT by SLUG, N commit(s) behind`, or that there is none). It is a note: a review entry is evidence, not
+   (`review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)`, or that there is none). It is a note: a review entry is evidence, not
    a sign-off.
    `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
    current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
@@ -636,14 +638,20 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   `feature merge` writes (`Merge branch 'feature/login' into feature/pair`), its second parent the member's head as merged. No record
   is kept beside the repository, so a join reads the same on every machine. A feature that merged only task branches has no member,
   and every verb behaves for it as before.
-- `feature merge` asks the marshal for the member as for the join: the caller must lead both. A third feature, or a join whose own
-  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A member that is a join itself, and
+- `feature merge` asks the marshal for the member as for the join: no other lead may hold either (a member nobody leads passes,
+  and its lease is released when the join lands it). A member's conflict resolved by hand and committed with another subject
+  (`--resolved`) is rewritten to the subject `feature merge` writes, its tree, parents, author, committer and message kept, so that
+  the join names the member; a signature on that commit is lost, as the rewritten commit is a new one. A third feature, or a join whose own
+  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A join that holds work of its own from before
+  its first member merge (a task merge or a commit on its first-parent line; a sync with develop is none) counts as one feature itself,
+  so it takes one member only; a task merged after the first member is free, as the fix of a failed run of the join. A member that is a join itself, and
   the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
   are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
   branches is not a join, and its merges are not checked so.
 - `feature status` lists each member with its head (inside the join, moved since it was merged, or without a branch), and
   `feature list` ends the join's line with `[join of feature/audit, feature/login]` and reports no overlap of a join with its member.
-- `feature finish` asks the marshal for each member, refuses more than two features (`join-too-many`), a member that is a join
+- `feature finish` asks the marshal for each member, after the graft file (`finish-graft-file`) so that no ancestry is read through
+  a graft, refuses more than two features (`join-too-many`), a member that is a join
   itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
   (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
   (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,

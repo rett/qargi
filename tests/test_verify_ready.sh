@@ -43,7 +43,8 @@ feat() { $F start "$1" >/dev/null 2>&1; task "$2"; $F merge "$1" "agent/$2" >/de
 snap() { (cd "$T/s" && find . -path ./marshal -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum; find . -path ./marshal -prune -o -print | sort); }
 HF=$T/s/history/app.jsonl
 rec() { printf '%s' "$T/s/releases/app-feature_$1.json"; }
-nhist() { if [ -f "$HF" ]; then wc -l < "$HF"; else echo 0; fi; }
+# nhist: the entries of the whole-suite runs in the history (a run by hand, qargi suite run, leaves a line of kind hand, which is none)
+nhist() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 
 # --- 1. a feature that develop has moved past: refused before anything is made; --checkpoint runs it
 feat ra a1
@@ -115,6 +116,57 @@ run $F verify rc
 run $F verify rc
 [ "$rc" = 0 ] && [ -e "$T/ran" ] && ok "once the run is cleaned the verify runs" || no "after clean: rc=$rc $(out)"
 
+# duplicate changelog numbers: the duplicate lines as the checker lists them, without its advice (which is the one for a checkout after a run); several checks in finish's order
+jq '.release.changelog.numbered = true' "$P" > "$P.new" && mv "$P.new" "$P"
+feat rg h1; rm -f "$T/ran"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/rg; printf '# Changelog\n\n## [Unreleased]\n1. one\n1. two\n' > "$w/CHANGELOG.md"
+git -C "$w" commit -qam "two items of one number"; git -C "$R" worktree remove --force "$w"
+run $F verify rg
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=changelog-numbers"' && saw '^  changelog-numbers: the changelog has duplicate item numbers \(1: lines 4, 5\); clear it: qargi changelog renumber in the feature, and commit$' \
+    && ! saw 'Fix:' && ! saw 'run the whole suite again' && [ ! -e "$T/ran" ]; } \
+  && ok "duplicate changelog numbers are named by their lines, without the checker's advice to run the whole suite (changelog-numbers)" || no "changelog: rc=$rc $(out)"
+devcommit d5; printf '%s %s\n' "$(git -C "$R" rev-parse agent/h1)" "$(git -C "$R" rev-parse agent/h1^)" > "$gf"
+run $F verify rg
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=finish-graft-file,changelog-numbers,develop-not-contained"' \
+    && [ "$(sed -n 's/^  \([a-z]*-[a-z-]*\): .*/\1/p' "$T/e" | paste -sd,)" = finish-graft-file,changelog-numbers,develop-not-contained ]; } \
+  && ok "the checks are made and named in finish's order: the graft file, the changelog, then develop" || no "order: rc=$rc $(out)"
+rm -f "$gf"; jq '.release.changelog.numbered = false' "$P" > "$P.new" && mv "$P.new" "$P"
+
+# an intent record of a finish: one that stopped before anything reached origin is stale, and every check is made; one cut off after its push narrows them
+feat rh i1; devcommit d6; IR=$T/s/finish-intent/app-feature-rh.json; mkdir -p "$T/s/finish-intent"; chmod 700 "$T/s/finish-intent"
+od=$(git -C "$R" ls-remote origin refs/heads/develop | cut -f1); hh=$(git -C "$R" rev-parse feature/rh)
+intent() { jq -nc --arg lo "$(git -C "$R" rev-parse develop)" --arg oo "$1" --arg new "$2" \
+  '{schema:1, verb:"feature:finish", project:"app", name:"rh", pushed:true, refs:[{ref:"refs/heads/develop", local_old:$lo, origin_old:$oo, new:$new, receipt:{state:"unknown"}}], ctx:{}, done:[]}' > "$IR"; }
+intent "$od" "$hh"; cp "$IR" "$T/ir.before"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: an earlier finish of rh stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks' \
+    && ! saw 'was cut off' && cmp -s "$IR" "$T/ir.before" && [ ! -e "$T/ran" ]; } \
+  && ok "a record of a finish whose push never reached origin is stale: every check is made, and the record is left as it was" || no "stale record: rc=$rc $(out)"
+intent "0000000000000000000000000000000000000001" "$od"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 0 ] && [ -e "$T/ran" ] && saw '^qargi: note: a finish of rh was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref' && ! saw 'verify-not-finishable'; } \
+  && ok "a record whose push reached origin narrows the checks to the ones its completion makes" || no "cut-off record: rc=$rc $(out)"
+intent "0000000000000000000000000000000000000001" "0000000000000000000000000000000000000002"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: a finish of rh left a record that could not be judged \(.*\): feature finish stops at it; all of these checks are made$' && [ ! -e "$T/ran" ]; } \
+  && ok "a record the question to origin cannot judge makes every check" || no "unjudged record: rc=$rc $(out)"
+echo 'not json' > "$IR"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && ! saw 'was cut off' && [ ! -e "$T/ran" ]; } \
+  && ok "a damaged record narrows no check, as finish makes them all" || no "damaged record: rc=$rc $(out)"
+rm -f "$IR"
+
+# the checks come before the slot of the queue: a head finish would refuse is refused as such while another run holds the slot, and does not wait for it
+"$DA" suite run -- sh -c "touch $T/slot; until [ -e $T/go ]; do sleep 0.05; done" >/dev/null 2>&1 & hp=$!
+wait_until '[ -e "$T/slot" ]' 30 || no "the slot was not taken"
+rm -f "$T/ran"
+run $F verify rh --queue-wait 0
+{ [ "$rc" = 1 ] && contract | grep -q '"code":"verify-not-finishable"' && ! grep -q 'suite-queue-busy' "$T/e" && ! saw 'suite queue: ' && [ ! -e "$T/ran" ] \
+    && [ "$("$DA" suite status --json | jq -r '.waiting | length')" = 0 ]; } \
+  && ok "with the slot held by another run and --queue-wait 0 the head is refused as verify-not-finishable, not suite-queue-busy, and nothing waits in the queue" || no "before the slot: rc=$rc $(out)"
+touch "$T/go"; wait "$hp"; rm -f "$T/go" "$T/slot"
+$F sync rh >/dev/null 2>&1
+
 # --- 3. a waiver given to a refused verify is not spent: the same token is good for the run that follows
 mkdir -p "$T/fakebin"; cp "$ROOT/tests/fixtures/fake-systemd-run" "$T/fakebin/systemd-run"; chmod +x "$T/fakebin/systemd-run"
 export FAKE_SYSTEMD_MODE_FILE=$T/mode; echo nouser > "$T/mode"; PATH_PLAIN=$PATH; export PATH=$T/fakebin:$PATH
@@ -154,18 +206,33 @@ hrf=$(git -C "$R" rev-parse feature/rf)
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.aaaaaa --slug other-feature --facts "$facts" --base feature/ra --base-sha "$(git -C "$R" rev-parse feature/ra)" >/dev/null
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.bbbbbb --slug sign-off-rf --facts "$facts" --base feature/rf --base-sha "$hrf" >/dev/null
 run $F status rf
-saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
+saw "^review: accept at ${hrf:0:12} by sign-off-rf, this head \\(a note: no sign-off, refuses nothing\\)$" && ok "status names the newest review entry based on this feature, at this head" || no "status review: $(out)"
 task g2; $F merge rf agent/g2 >/dev/null 2>&1; task g3; $F merge rf agent/g3 >/dev/null 2>&1
 run $F verify rf
-{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind \(a note: no sign-off, refuses nothing\)$"; } && ok "verify says how many commits the head is past the reviewed commit" || no "verify review: $(out)"
 run $F finish rf; t=$(tokof "$(cat "$T/o")")
-{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
+{ [ "$rc" = 0 ] && saw "^review: accept at ${hrf:0:12} by sign-off-rf, 4 commit\(s\) behind \(a note: no sign-off, refuses nothing\)$" && [ -n "$t" ]; } && ok "the plan of finish carries the same note" || no "finish plan review: $(out)"
 printf '{"verdict":"revise","report_sha256":"%s"}\n' "$(printf y | sha256sum | cut -d' ' -f1)" > "$facts"
 python3 -I "$ROOT/lib/history_write.py" review --project app --run qargi.cccccc --slug late-look --facts "$facts" --base feature/rf --base-sha "$(git -C "$R" rev-parse feature/rf)" >/dev/null
 run $F status rf
-saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
+saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
 run $F finish rf; t2=$(tokof "$(cat "$T/o")")
-saw '^review: revise at [0-9a-f]{12} by late-look, this head$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
+saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
+# the entries are chosen by their base before any limit: a thousand newer review entries of another feature hide nothing
+jq -c 'select(.entry_kind == "review" and .base == "feature/ra")' "$HF" | head -1 > "$T/rv.json"
+awk -v n=1000 '{ for (i = 0; i < n; i++) { l = $0; sub(/"id":"[0-9a-f]*"/, sprintf("\"id\":\"%016x\"", 4096 + i), l); print l } }' "$T/rv.json" > "$T/rv.many"
+cat "$T/rv.many" >> "$HF"
+run $F status rf
+{ [ "$(jq -s '[.[] | select(.entry_kind == "review")] | length' "$HF")" -gt 1001 ] && saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$'; } \
+  && ok "the newest entry based on the feature is found behind a thousand newer entries of another feature" || no "behind the limit: $(out)"
+# a history that cannot be read is said to be so, never taken for one without a review entry
+mv "$HF" "$T/hf.kept"; ln -s "$T/hf.kept" "$HF"
+run $F status rf
+{ saw '^review: the history could not be read \(cannot read .*\), so whether a review entry is based on feature/rf is not known$' && ! saw 'no review entry'; } \
+  && ok "a history that cannot be read is named as such in the note" || no "unreadable history: $(out)"
+run $F verify rf --checkpoint
+saw '^review: the history could not be read ' && ok "verify says the same" || no "unreadable history, verify: rc=$rc $(out)"
+rm -f "$HF"; mv "$T/hf.kept" "$HF"
 # develop inside each feature that holds a pass at its head
 run $F status rf
 { saw '^develop \([0-9a-f]{12}\) against the features that hold a pass at their head:$' && saw '^  feature/rf: develop is inside its verified head$' && ! saw '^  feature/re:'; } \

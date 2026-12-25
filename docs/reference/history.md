@@ -18,7 +18,7 @@ The state directory is `~/.qargi/state` unless `QARGI_STATE` says otherwise. The
 - **Tolerant to read.** A line that cannot be read (a torn last line is the one to expect) is skipped, with one warning on standard error and the number of lines skipped (`skipped` in the document); it is never an error.
 - **Never a failure of a verb.** If an entry cannot be written (a full disk, a file that is a link), the verb says so on standard error and goes on with the verdict it has.
 - **Attempt.** The `attempt` of a suite entry is 1 plus the number of earlier suite entries of the project with the same head, tree, command and `verify.environment` id. It is worked out under the same lock as the append, so two runs at once get two numbers.
-- **Logs.** Each run's log is kept as `suite-logs/runs/ID.log`, besides the last-run file, and so is the log of each check. A project keeps the newest 20 of them, checks and runs together; the oldest are removed as a new entry is appended, except the log of the latest pass of each branch. An entry whose log was removed keeps its `log` path, and `qargi history show` says so after the path (`(the file is gone)`).
+- **Logs.** Each run's log is kept as `suite-logs/runs/ID.log`, besides the last-run file, and so is the log of each check. A project keeps the logs of its newest 20 runs and, apart, of its newest 20 checks, so that checks never push out the log of a failed run; the oldest are removed as a new entry is appended, except the log of the latest pass of each branch. An entry whose log was removed keeps its `log` path, and `qargi history show` says so after the path (`(the file is gone)`).
 - **Lead side only.** The writers are the lead's verbs, and a member's guard refuses `qargi history`, the script behind it and a write into the state's `history/` and `suite-logs/` directories.
 
 ## What is recorded
@@ -50,12 +50,12 @@ A **review entry** (`entry_kind` `review`) is added by `qargi review check` of a
 ## The verb
 
 ```
-qargi history [--project P] [--kind suite|review|check|hand] [--head SHA] [--limit N] [--json]
+qargi history [--project P] [--kind suite|review|check|hand] [--head SHA] [--base BRANCH] [--limit N] [--json]
 qargi history show ID [--project P] [--json]
 qargi history stats [--project P] [--since DATE] [--json]
 ```
 
-The list is newest first, at most `--limit` entries (default 20, at most 1000). `--head` is a prefix of 4 to 64 hex digits and matches the head of a suite or check entry and the base of a review entry. The text has one row for each entry:
+The list is newest first, at most `--limit` entries (default 20, at most 1000). `--head` is a prefix of 4 to 64 hex digits and matches the head of a suite or check entry and the base of a review entry. `--base` is the whole name of a branch (`feature/NAME`) and matches the base of a review entry; every filter is applied before the limit, so `--kind review --base feature/NAME --limit 1` is the newest review entry based on that feature however many entries follow it. The text has one row for each entry:
 
 ```
 TIME                  KIND    NAME         HEAD      TREE      RESULT  SECONDS  ATTEMPT  ID
