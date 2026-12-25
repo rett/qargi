@@ -602,16 +602,29 @@ for path in hidden:
         self.unmark()
         shim = self.bin / 'rm'
         real_rm = shutil.which('rm')
-        shim.write_text(f'#!{sys.executable}\nimport os, sys\n'
-                        f'if {str(tmp)!r} in sys.argv:\n'
-                        "    assert '--one-file-system' in sys.argv\n"
-                        '    sys.exit(1)\n'
-                        f'os.execv({real_rm!r}, [{real_rm!r}, *sys.argv[1:]])\n')
-        shim.chmod(0o755)
-        out = self.cmd('local', 'clean', self.run, '--discard', ok=False)
-        self.assertIn('not recorded as cleaned', out)
-        self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
-        self.assertFalse(self.registry_row().get('cleaned'))
+        calls = self.root / 'rm-calls'
+        for status in (1, 0):   # 0: an rm that says it removed what it left; only the directory itself tells
+            with self.subTest(status=status):
+                calls.write_text('')
+                shim.write_text(f'#!{sys.executable}\nimport os, sys\n'
+                                f'with open({str(calls)!r}, "a") as f:\n'
+                                "    print(os.getpid(), os.getppid(), sys.argv, file=f)\n"
+                                f'if {str(tmp)!r} in sys.argv:\n'
+                                "    assert '--one-file-system' in sys.argv\n"
+                                f'    sys.exit({status})\n'
+                                f'os.execv({real_rm!r}, [{real_rm!r}, *sys.argv[1:]])\n')
+                shim.chmod(0o755)
+                p = subprocess.run([str(ROOT / 'bin/qargi'), 'local', 'clean', str(self.run), '--discard'], cwd=self.repo,
+                                   env=self.env, text=True, capture_output=True, timeout=30)
+                # what a clean that did not stop leaves to look at: which rm ran, for what, and what is there now
+                state = (f'rc={p.returncode} RUN there: {self.run.exists()} RUN/tmp there: {tmp.exists()} cleaned: {self.registry_row().get("cleaned")!r}\n'
+                         f'rm on PATH: {shutil.which("rm", path=self.env["PATH"])}, passes on to {real_rm}\n'
+                         f'calls of the stand-in (pid, parent, arguments):\n{calls.read_text()}{p.stdout}{p.stderr}')
+                self.assertNotEqual(p.returncode, 0, state)
+                self.assertIn('not recorded as cleaned', p.stderr, state)
+                self.assertTrue((tmp / 'keep').is_file(), state)
+                self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
+                self.assertFalse(self.registry_row().get('cleaned'), state)
         shim.unlink()
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(self.run.exists())
