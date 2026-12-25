@@ -1009,6 +1009,28 @@ ANSWERS_PATH = re.compile(r"config/projects/([^/]+)\.json")
 _ABSENT = object()
 
 
+def owned_refs_changes(planned, plan):
+    """The lines of the plan that name a change of runs.owned_refs: which changed refs verify and clean accept is the lead's answer, and a file named as changed does
+    not say so. Nothing is held back for it: local clean uses an answer of today only while it equals the copy project set recorded (lib/owned_approval.py), and an
+    import records none."""
+    def of(doc):
+        runs = doc.get("runs") if isinstance(doc, dict) else None
+        return runs.get("owned_refs") if isinstance(runs, dict) else None
+    lines = []
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        try:
+            new = of(json.loads(planned[p][0])) if a != "delete" else None
+        except ValueError:
+            continue
+        old = of(project_answers(m.group(1)))
+        if (old or None) != (new or None):
+            lines.append("runs.owned_refs of project %s: %s -> %s" % (m.group(1), json.dumps(old) if old else "none", json.dumps(new) if new else "none"))
+    return lines
+
+
 def _gated_values(data):
     """The value of each key of GATED_KEYS in the project answers DATA (bytes) as canonical JSON text (so true and 1 differ), None where the key
     is not there; {} when DATA is not one JSON object."""
@@ -1325,6 +1347,12 @@ def cmd_import(args):
                 print("      %-6s %s" % (a, n))
             if len(names) > 10:
                 print("      ... and %d more %s" % (len(names) - 10, a))
+    owned = owned_refs_changes(planned, plan)
+    if owned:
+        print("  the refs that verify and clean accept as a tool's own change:")
+        for line in owned:
+            print("      " + line)
+        print("      an import approves none: a plain local clean of a finished run uses the answer only after qargi project set NAME runs.owned_refs")
     todo = [x for x in plan if x[1] in ("add", "change", "delete", "append")]
     if dry:
         print("\n(dry run: nothing changed)")
