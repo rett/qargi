@@ -696,6 +696,22 @@ class T(unittest.TestCase):
             self.assertIn("link verbs", t, topic)
             self.assertNotIn("qargi upgrade and", t, topic)
 
+    def test_a_target_that_cannot_be_read_is_not_said_to_be_no_commit(self):
+        """git cannot read the tag object that was fetched: that, with git's reason. A tag of a blob is read, and points at no commit."""
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        obj = shlex.quote(os.path.join(self.tool, ".git", "objects", oid[:2], oid[2:]))
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" "$@"; rc=$?; chmod u+w %s; echo garbage > %s; exit $rc; }; done' % (obj, obj))
+        r = self.q("--tag", "v1")
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertRegex(r.stderr, r"^qargi: tag v1 of origin \(%s\) cannot be read: loose object %s \(stored in [^)]*\) is corrupt; the installed checkout is not changed\n$" % (oid[:12], oid))
+        self.shim()
+        git(self.tool, "update-ref", "-d", "refs/tags/v1")
+        os.remove(os.path.join(self.tool, ".git", "objects", oid[:2], oid[2:]))
+        git(self.origin, "tag", "-a", "-m", "v2", "v2", git(self.origin, "rev-parse", "HEAD:VERSION"))
+        r = self.q("--tag", "v2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("tag v2 of origin (%s) points at no commit; the installed checkout is not changed" % git(self.origin, "rev-parse", "v2")[:12], r.stderr)
+
     def test_the_help_names_the_notes_and_makes_no_claim_about_the_members_file(self):
         r = subprocess.run([BIN, "help", "upgrade"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
         text = " ".join(r.stdout.split())

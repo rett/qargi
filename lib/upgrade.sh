@@ -122,13 +122,15 @@ else BRANCH=${BRANCH:-$cur_branch}; [ -n "$BRANCH" ] || die "the installed tool 
 
 gw fetch --quiet origin "$fetch_spec" 8>&- || die "could not fetch $label from origin (git -C $root remote -v shows where it points; the sudo prompt needs a terminal)"
 now_ref=$(g rev-parse --verify --quiet "$ref") || die "$label is not on origin"
-new_sha=$(g rev-parse --verify --quiet "$now_ref^{commit}" 2>/dev/null) || fail "$label of origin names no commit; the installed checkout is not changed"
+new_sha=$(g rev-parse --verify --quiet "$now_ref^{commit}" 2>/dev/null) || fail "$label of origin (${now_ref:0:12}) $(no_commit_why g "$now_ref"); the installed checkout is not changed"
 
 if [ "$cur_sha" = "$new_sha" ]; then echo "the installed tool at $root is already at $label ($(g rev-parse --short HEAD)); if an earlier upgrade stopped before its install, finish it with: $root/install.sh --user"; exit 0; fi
 
 mode=checkout
 if [ -z "$TAG" ] && [ "$BRANCH" = "$cur_branch" ]; then
-  g merge-base --is-ancestor "$cur_sha" "$new_sha" || die "$label is not a fast-forward of the installed tool ($(g rev-parse --short HEAD)); the installed checkout is not changed"
+  rc=0; why=$(LC_ALL=C g merge-base --is-ancestor "$cur_sha" "$new_sha" 2>&1) || rc=$?
+  [ "$rc" -le 1 ] || fail "whether $label is a fast-forward of the installed tool cannot be told: $(git_why "$why"); the installed checkout is not changed"
+  [ "$rc" = 0 ] || die "$label is not a fast-forward of the installed tool ($(g rev-parse --short HEAD)); the installed checkout is not changed"
   mode=fast-forward
 fi
 

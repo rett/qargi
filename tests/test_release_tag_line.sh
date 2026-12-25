@@ -99,6 +99,38 @@ status_is "status: a tag that points at no commit is not checked" "tag_sign: the
 out=$(REL status 0.2.0 2>&1); ! grep -qE '^(error|fatal): |expected commit type' <<<"$out" && ok "status: git's own error for that tag is not shown" || no "git's error reaches the user: $out"
 answers '.release = {tag_sign: true}'
 status_is "the same with tag_sign on" "warning: tag_sign: the tag 0.2.0 ($O) is not the owner's signed tag: it points at no commit; assets, sign, site and publish refuse it"
+# --- an object that git cannot read is said to be that, with git's own reason: never a tag that is not there, or one that points at no commit
+loose() { printf '%s/%s' "${1:0:2}" "${1:2}"; }
+NC=$(git -C "$R" commit-tree -m 'only the tag has it' -p "$C" "$C^{tree}"); OBJ=$R/.git/objects
+SIGNS='.release = {sign: {key: "/nonexistent/key"}, assets: ["VERSION"]}'
+for bad in tag commit gone; do
+  answers 'del(.release)'; retag tag -a -m 0.2.0 0.2.0 "$NC"
+  case $bad in commit) id=$NC;; *) id=$O;; esac
+  cp -f "$OBJ/$(loose "$id")" "$T/kept/object"; chmod u+w "$OBJ/$(loose "$id")"
+  if [ "$bad" = gone ]; then rm "$OBJ/$(loose "$id")"; WHY="cannot be read: Not a valid object name $id"
+  else echo garbage > "$OBJ/$(loose "$id")"; WHY="cannot be read: loose object $id (stored in .git/objects/$(loose "$id")) is corrupt"; fi
+  L="the tag 0.2.0 (${O:0:12}) $WHY"
+  status_is "status, $bad: the tag cannot be read, with git's reason" "tag_sign: $L $OFF"
+  out=$(REL status 0.2.0 2>&1)
+  grep -qxF "warning: $L; its release workflow and its GitHub release were not checked" <<<"$out" && grep -qxF "after the release 0.2.0: not checked: $L" <<<"$out" && ! grep -qE 'points at no commit|no tag 0\.2\.0|^(error|fatal): ' <<<"$out" \
+    && ok "status, $bad: what was not checked is said, and nothing of a missing tag" || no "status, $bad: $out"
+  answers "$SIGNS"; out=$(REL status 0.2.0 2>&1)
+  grep -qxF "signature: not checked: $L" <<<"$out" && ok "status, $bad: the signature of the release is not checked" || no "sign status, $bad: $out"
+  out=$(REL sign 0.2.0 --request 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qxF "qargi: $L: the release files are signed from the tag, so nothing is signed" <<<"$out" && ok "sign, $bad: refused with that reason, not with a tag still to be made" || no "sign, $bad: rc=$rc $out"
+  out=$(REL publish 0.2.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF "qargi: $L" <<<"$out" && ! grep -q 'no tag 0' <<<"$out" && ok "publish, $bad: the same" || no "publish, $bad: rc=$rc $out"
+  answers '.release = {tag_sign: true}'
+  status_is "status with tag_sign on, $bad" "warning: tag_sign: the tag 0.2.0 ($O) $WHY; assets, sign, site and publish refuse it"
+  out=$(REL sign 0.2.0 2>&1); [ $? != 0 ] || no "sign with tag_sign on, $bad: $out"
+  cp -f "$T/kept/object" "$OBJ/$(loose "$id")"
+done
+answers 'del(.release)'; status_is "the object is back: the tag is read again" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: an annotated tag with no signature $OFF"
+cp "$R/.git/refs/tags/0.2.0" "$T/kept/ref" && echo garbage > "$R/.git/refs/tags/0.2.0"
+out=$(REL status 0.2.0 2>&1); grep -qxF "warning: tag_sign: the tag 0.2.0 cannot be read: ignoring broken ref refs/tags/0.2.0" <<<"$out" && ok "status: a tag ref that git cannot read is not a tag that is not there" || no "broken ref: $out"
+rm "$R/.git/refs/tags/0.2.0"; status_is "status: no tag at all has no line, as before" ""
+answers "$SIGNS"; out=$(REL sign 0.2.0 --request 2>&1); grep -qxF "qargi: no tag 0.2.0 yet (qargi release finish 0.2.0 makes it): sign from the tag, after finish and before publish" <<<"$out" && ok "sign without a tag says so, as before" || no "sign, no tag: $out"
+cp "$T/kept/ref" "$R/.git/refs/tags/0.2.0"
 answers 'del(.release)'; retag -c gpg.format=ssh -c user.signingkey="$T/keys/owner.plain" tag -s -m 0.2.0 0.2.0 "$C"; P="tag_sign: the tag 0.2.0 (${O:0:12})"
 : > "$T/broken"; status_is "status: a helper that fails is not checked, never one of the states" "$P is not checked: the helper gave no answer $OFF"; rm "$T/broken"
 
