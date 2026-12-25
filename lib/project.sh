@@ -24,6 +24,9 @@
 #                                         (verify-env.json): a first declaration or a lower cpu_quota is plain, every other change loosens it
 #                                         and is refused with a plan token (verify-env-change-unapproved) unless --plan TOKEN --approved WORDS
 #                                         is given; init, new and attach store no file whose declaration differs from the approved one.
+#                                         runs.owned_refs is recorded in the state too (approved/owned-refs.json, lib/owned_approval.py): the
+#                                         copy a plain local clean compares today's answer with; refused in a member run; unset, init, new, attach
+#                                         and remove take the copy away.
 #                                         render.owner and render.broker (the key every render envelope is signed by, and the broker's key and
 #                                         the command the gate runs) take a plan token and the owner's words for every change
 #                                         (render-answer-unapproved), and are refused in a member run; init, new and attach store no
@@ -999,6 +1002,28 @@ verify_env_gate() {
   echo "plan token: $tok   (apply with: qargi project $verb $1 $2$([ "$verb" = set ] && echo ' VALUE') --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
+# runs.owned_refs decides which changed refs a plain local clean of a finished run accepts, so clean reads today's answer only while it equals the copy of what the
+# lead gave to project set, kept in the state (lib/owned_approval.py, STATE/approved/owned-refs.json). Only owned_record writes it, from the value on the lead's
+# command line, never from the answers file, which a member without the member sandbox can write at any moment. Every other route that stores or removes the
+# answers (init, new, attach, unset, remove) takes the copy away first (owned_drop): what then fails leaves no copy, and clean refuses.
+OWNED_PY=$(dirname "$(readlink -f "$0")")/owned_approval.py
+owned_py() { python3 -I "$OWNED_PY" "$@"; }
+owned_path() { case $1 in runs|runs.owned_refs|runs.owned_refs.*) return 0;; esac; return 1; }   # PATH: a set or unset of it changes runs.owned_refs
+owned_record() { # NAME PATH VALUE: after the answers are stored
+  local pats
+  pats=$(jq -ce --arg p "$2" 'if $p == "runs" then .owned_refs // [] elif $p == "runs.owned_refs" then . // [] else error("path") end' <<<"$3") \
+    && owned_py record "$1" <<<"$pats" \
+    || fail "$1: the answers are stored, but the approved copy of runs.owned_refs could not be recorded: a plain local clean does not use the answer until qargi project set $1 runs.owned_refs succeeds"
+}
+owned_drop() { # NAME: exits when the copy could not be removed, with nothing changed
+  local rc=0
+  owned_py forget "$1" || rc=$?
+  case $rc in
+    0) echo "the approved copy of runs.owned_refs of $1 is removed: a plain local clean of a finished run uses the answer only after qargi project set $1 runs.owned_refs";;
+    1) ;;
+    *) fail "the approved copy of runs.owned_refs of $1 could not be removed; nothing was changed";;
+  esac
+}
 # render_answer_gate NAME PATH NEWFILE: for project set of render, render.owner, render.broker or a key below them, after validate. render.owner is the key
 # every render envelope must be signed by, so it decides whose envelopes authorize spend, and render.broker is the key every receipt must be signed by and the
 # command the lead's gate runs: any change of either is refused with a plan token (render-answer-unapproved) unless --plan names it ($PLAN_ARG) and the owner's
@@ -1133,6 +1158,7 @@ PY
     verify_env_refuse "$ans" "$n" || exit 1
     ans_stage
     with_id "$ans" > "$ANS_TMP" || fail "could not add the id to the answers of $n; nothing stored"
+    owned_drop "$n"
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; $PROJ_DIR/$n.json is as it was"
     verify_env_commit "$n" init
     echo "project $n stored in $PROJ_DIR/$n.json"
@@ -1216,6 +1242,7 @@ PY
       ans_stage
       with_id "$f" > "$ANS_TMP" || { rm -f "$f"; fail "could not add the id to the answers of $n; nothing stored"; }
       rm -f "$f"
+      owned_drop "$n"
       answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the project was created but its answers could not be stored; nothing stored (qargi project attach $dir --url URL)"
       verify_env_commit "$n" new
       echo "project $n stored in $PROJ_DIR/$n.json"
@@ -1338,6 +1365,7 @@ PY
     ans_stage
     with_id "$f" > "$ANS_TMP" || { rm -f "$f"; fail "could not add the id to the answers of $n; nothing stored"; }
     rm -f "$f"
+    owned_drop "$n"
     answers_put "$sf" "$ANS_TMP" || fail "the answers of $n could not be stored; $sf is as it was"
     verify_env_commit "$n" attach
     audit_log "project:attach" "$n"
@@ -1487,6 +1515,15 @@ PY
         0) echo "qargi: project set of $path is not available in a member run: it changes the owner answers; propose the value in your report" >&2; exit 2;;
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the owner answers" >&2; exit 2;;
       esac;; esac
+    # runs.owned_refs decides which changed refs verify and clean accept, and a set of it approves the answer for clean: a member run never sets it
+    if owned_path "$path"; then
+      mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+      case $mrc in
+        3) ;;
+        0) echo "qargi: project set of $path is not available in a member run: it changes which refs verify and clean accept; propose the pattern in your report" >&2; exit 2;;
+        *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes which refs verify and clean accept" >&2; exit 2;;
+      esac
+    fi
     # The answers that decide what an agent may run on and whether it may run without a read-only barrier or member sandbox are
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
@@ -1534,6 +1571,7 @@ PY
     audit_log "project:set" "$n $path (was: ${was:0:200})"
     echo "$n: $path = $val$(set_note "$n" "$path" "$val")"
     echo "was: $was"
+    if owned_path "$path"; then owned_record "$n" "$path" "$val"; fi
     [ -z "$carry" ] || echo "note: models.provider was the single name '$carry'; it is now one name per surface, and the surface you did not set keeps '$carry'"
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac
     case $path in models.provider|models.provider.local) reads_warn "$(pymod provider of-if-set "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null)" "" "$n";; esac;;
@@ -1572,6 +1610,7 @@ PY
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid (an answer it needs); nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" unset || exit $?; fi
+    if owned_path "$path"; then owned_drop "$n"; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac
     audit_log "project:unset" "$n $path (was: ${was:0:200})"
@@ -1675,6 +1714,8 @@ PY
       jq -r '.members[] | "    \(.name) (\(.roles | join(","))): \(if .file == "" then "no file recorded" else .file + (if .file_exists then "" else " (not there)" end) end); copy \(if .copy == "" then "none" else .copy + (if .copy_exists then "" else " (not there)" end) end)"' <<<"$scan"
     fi
     jq -r 'if .approved == null then empty else "  the approved verify.environment declaration of the project" + (if .approved == "" then " (it declares none)" else " (id " + .approved + ")" end) + " is forgotten with it (verify-env.json)" end' <<<"$scan"
+    orc=0; owned_py has "$n" || orc=$?
+    case $orc in 0) echo "  the approved copy of runs.owned_refs is forgotten with it (approved/owned-refs.json)";; 1) ;; *) fail "the approved copy of runs.owned_refs of $n could not be read; nothing was removed";; esac
     jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository'"'"'s exclude file (a runtime that keeps its member files there)" end' <<<"$scan"
     echo "  not touched: the repository's branches, history and files except the member files above (no git operation changes anything); the marshal records, the audit log, the project's memory, the rendered packs and member render, the stored plans"
     jq -r '.stays[] | "  stays: \(.) (a file of the marshal of \($n); the removal leaves it)"' --arg n "$n" <<<"$scan"
@@ -1745,6 +1786,8 @@ PY
     # exit 1 is "there was no entry", but a failed write (a traceback) exits 1 as well: when the scan found an entry (.approved is not null) only 0 is a removed one
     if [ "$(jq -r '.approved == null' <<<"$scan")" = true ]; then ok_rc="0 1"; else ok_rc=0; fi
     case " $ok_rc " in *" $frc "*) ;; *) remove_stopped "the approved declaration could not be forgotten (verify-env.json: the write failed or the entry was not there), so it was not";; esac
+    orc=0; owned_py forget "$n" || orc=$?
+    case $orc in 0|1) ;; *) remove_stopped "the approved copy of runs.owned_refs could not be forgotten (approved/owned-refs.json)";; esac
     rm -f "$PROJ_DIR/$n.json" || remove_stopped "the stored answers $PROJ_DIR/$n.json could not be removed"
     audit_log "project:remove" "$n ($nm member(s)) removed"
     echo "removed project $n: its stored answers and $nm member(s)"

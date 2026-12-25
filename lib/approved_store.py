@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The store of what qargi last accepted of a project's answer, kept in the lead's state apart from the answers, so that an edit of the answers file is never
 taken for an acceptance: one JSON file {"version": 1, "projects": {NAME: ENTRY}}, mode 600, replaced whole under a lock beside it (FILE.lock).
-Used by lib/suite_env.py (verify.environment, STATE/verify-env.json); what an entry holds is its own. A file that cannot be read is Damaged, never "no entry". Standard library only; no command line."""
+Used by lib/suite_env.py (verify.environment, STATE/verify-env.json) and lib/owned_approval.py (runs.owned_refs, STATE/approved/owned-refs.json); what an
+entry holds is theirs. A file that cannot be read is Damaged, never "no entry". Standard library only; no command line."""
 import fcntl, json, os, tempfile
 
 

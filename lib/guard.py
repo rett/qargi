@@ -180,8 +180,9 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     record) that `qargi review apply --from-saved` applies: decided like features/, reading stays allowed;
   - a write under the scrub_ok/ directory of the state, where `qargi review check` records the series whose declared take-in scrub passed and
     `qargi review apply` skips the scrub for a series recorded there: found and decided like features/, reading stays allowed;
-  - a write under the attempts/ directory of the state, where qargi keeps the lifecycle record of each run with the snapshots its refs are compared with:
-    found and decided like scrub_ok/, reading stays allowed;
+  - a write under the attempts/ directory of the state, where qargi keeps the lifecycle record of each run with the snapshots its refs are compared with, and under
+    approved/, where `qargi project set` of runs.owned_refs keeps the copy that `qargi local clean` compares the stored answer with (also through
+    lib/owned_approval.py): found and decided like scrub_ok/, reading stays allowed;
   - a write under the finish-intent/ and apply/ directories of the state, where the finishing verbs of a feature and a release keep the record a re-run
     completes from after a death, and `qargi review apply` keeps the record of the apply it is making: found and decided like scrub_ok/, reading stays allowed;
   - a write under the history/, suite-logs/ and suite-queue/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
@@ -597,6 +598,8 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 # render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
 # the other helpers behind a refused verb
 SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
+# owned_approval.py records and forgets the approved copy of runs.owned_refs for qargi project set, unset and remove
+SCRIPTS = SCRIPTS + ("owned_approval.py",)
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
@@ -4922,6 +4925,7 @@ def _protected_roots():
     roots.update(saved_runs_roots(P, home))
     roots.update(scrub_ok_roots(P, home))
     roots.update(attempts_roots(P, home))
+    roots.update(approved_roots(P, home))
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
     roots.update(intake_roots(P, home))
@@ -5018,6 +5022,12 @@ def attempts_roots(P=None, home=None):
     """The attempts/ directory of the state: the lifecycle record of each run (lib/attempts.py), with the snapshots verify and clean compare the refs with, what was
     dispatched and whether it ended. A member must not change one: it would move the baseline its own ref check stands on, or say that it had ended."""
     return state_sub("attempts", P, home)
+
+
+def approved_roots(P=None, home=None):
+    """The approved/ directory of the state: the copies of the answers the lead approved by setting them (approved/owned-refs.json, lib/owned_approval.py), which
+    `qargi local clean` compares the stored answers with. The answers themselves lie in the configuration, which a member may be able to write, so the copy is what holds."""
+    return state_sub("approved", P, home)
 
 
 def history_roots(P=None, home=None):
@@ -5132,6 +5142,9 @@ def refusal_text(what, dest, root):
     if root in attempts_roots():
         return OwnReason("%s on %s would change %s, the lead's lifecycle records of the runs (the snapshots the refs are compared with, what was dispatched and whether it "
                          "ended); a member does not write them" % (what, dest, root))
+    if root in approved_roots():
+        return OwnReason("%s on %s would change %s, the lead's approved copies of project answers (qargi local clean accepts changed refs by them); a member does not write "
+                         "them: propose the answer in your report" % (what, dest, root))
     if root in history_roots():
         return OwnReason("%s on %s would change %s, the lead's history of the whole-suite runs and the review reports, the logs of the runs (qargi history cites them as evidence), "
                          "or the queue of the whole-suite runs (qargi suite status reads it); a member does not write it" % (what, dest, root))
@@ -8616,6 +8629,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["project"] + words
     if name == "gated_answers.py":                       # store behind the dedicated provider and member-skills gates
         return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox and models.runtime_exec, for the verbs that have a plan token and is not available to an agent"
+    if name == "owned_approval.py":                      # record and forget change the copy; any use of the script is refused
+        return "lib/owned_approval.py stores the lead's approved copy of runs.owned_refs, which says which refs clean accepts, and is not available to an agent: propose the pattern in your report"
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None

@@ -57,14 +57,14 @@ concurrency:
 # manifest and fails when a limit here falls below them.
 # It allows 1.5 times each step's budget (the slow threshold) in sequence plus 600 s for checkout, packages and git setup. A shard
 # runs its steps in parallel, so this is a ceiling. With five shards balanced by the budgets in tests/suite.txt, the heaviest
-# plans 3078 s of budgets. That gives 1.5 x 3078 s + 600 s = 5217 s = 86.95 min, rounded up to 90 min for pr.
+# plans 3191 s of budgets. That gives 1.5 x 3191 s + 600 s = 5386.5 s = 89.775 min, rounded up to 90 min for pr.
 # Its fast tier plus steps covering changed files can exceed one shard.
 # CI balances the five suite shards by measured durations in tests/durations.txt. The commands in the heaviest
-# shard by budget add up to 3423 s, so 1.5 x 3423 s + 600 s = 5734.5 s = 95.575 min, rounded up to 100 min for suite.
-# Running all steps in sequence at the slow threshold would take about six hours before setup
-# (now 15386 s x 1.5 = 385 min to the nearest minute).
+# shard by budget add up to 3502 s, so 1.5 x 3502 s + 600 s = 5853 s = 97.55 min, rounded up to 100 min for suite.
+# Running all steps in sequence at the slow threshold would take about six and a half hours before setup
+# (now 15954 s x 1.5 = 399 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
-# 1571 s, so 1.5 x 1571 s + 600 s = 2956.5 s = 49.275 min, rounded up to 50 min. Smoke keeps its 60 min limit.
+# 1580 s, so 1.5 x 1580 s + 600 s = 2970 s = 49.5 min, rounded up to 50 min. Smoke keeps its 60 min limit.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
 # Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
 # 1.5 x (9 + 37 + 4 + 76) s + 600 s = 789 s = 13.15 min, rounded up to 15 min.

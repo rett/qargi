@@ -70,7 +70,10 @@ refusal changes nothing.
      (glob patterns such as `refs/heads/foo-*`; verify and clean name the pattern).
    - The answers a run is checked and applied by (`runs.owned_refs`, `repo.long_lived`, `repo.parking_branch`, `git.author`,
      `review.keep_author`) are the copy `local prepare` took into your registry: change one and the runs prepared after it follow,
-     not the ones already out.
+     not the ones already out. One exception: a plain `qargi local clean` also accepts changed refs outside `refs/heads`, `refs/tags`
+     and `refs/remotes` that today's `runs.owned_refs` names, for a finished run that `qargi local run` started and that passed verify,
+     while the answer equals the approved copy `qargi project set` recorded in your state (`qargi help local clean` has the exact rule).
+     An answer set before that copy existed, or changed by an import or by hand, counts only once you set it again.
    - `feature finish` is refused while a run of the feature is open. The message names each open run and the exact command that
      closes it; a read-only run, an advisor or a review that returned a `report.md` and no patches, closes with a plain
      `qargi local clean RUN`. A run whose patches you applied by hand (`git am`) is closed with

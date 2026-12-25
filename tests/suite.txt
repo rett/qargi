@@ -313,8 +313,8 @@ full | par | 300 | 39 | bash tests/test_marshal_remote.sh | lib/marshal*.sh lib/
 full | serial | 1150 | 108 | bash tests/test_journal.sh | lib/merged.py lib/journal_keys.py lib/local.sh lib/ref.sh lib/release_layout.py
 # The lines of the ref journal of the older key form, read by every reader and never for another repository (lib/journal_keys.py): measured 118s with no other step beside it, on a host with other work (load average 6; not the reference machine); budget ceil(118 * 1.10) = 130s.
 full | par | 600 | 130 | bash tests/test_journal_keys.sh | lib/journal_keys.py lib/merged.py lib/local.sh lib/gitflow.sh lib/ref.sh lib/lib.sh lib/feature.sh lib/branch.sh
-# The caller's Git variables and the refs that verify and clean compare: measured 61s beside one other step on a host with other work (not the reference machine); budget ceil(61 * 1.10) = 68s.
-full | par | 300 | 68 | bash tests/test_clean_refs.sh | lib/local.sh lib/lib.sh
+# Which changed refs clean accepts by the approved answer of today, and the caller's Git variables: measured 335s beside one other step on a host with other work (load average 4; not the reference machine); budget ceil(335 * 1.10) = 369s.
+full | par | 1200 | 369 | bash tests/test_clean_refs.sh | lib/local.sh lib/attempts.py lib/owned_approval.py lib/approved_store.py lib/owned_refs.py lib/journal_keys.py lib/project.sh lib/transfer.py lib/lib.sh
 full | par | 2000 | 185 | bash tests/test_runs_close.sh | lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/ref.sh lib/feature.sh lib/review.sh lib/review_check.py lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/owned_refs.py tests/class_cases.py tests/fixtures/run-classes.json
 fast | par | 300 | 19 | bash tests/test_upstream.sh | lib/upstream.sh
 fast | par | 300 | 21 | bash tests/test_team.sh | lib/team.sh

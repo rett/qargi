@@ -1368,6 +1368,29 @@ owned_bases() {
   return 0
 }
 
+# The answer runs.owned_refs of today, for a plain clean of a finished run (check_run sets LIVE_PJ, the run's project in the registry, and LIVE_NO, why this run may
+# not use it; compare asks). live_owned REPO NAME... -> LIVE_HIT[NAME], the pattern of today's answer that covers the changed local ref NAME (none of refs/heads,
+# refs/tags or refs/remotes), and LIVE_WHY, why an answer that names some does not count. lib/owned_approval.py holds the rule: the answer counts only while it equals
+# the copy recorded in the state when the lead set it. It is read here and nowhere else, once for a clean, and only when such a ref changed.
+LIVE_PJ='' LIVE_NO='' LIVE_WHY=''; declare -A LIVE_HIT=()
+live_owned() {
+  local repo=$1 doc pats bases hits i; local -a lbase=() hit=()
+  shift
+  [ $# -gt 0 ] || return 0
+  doc=$(python3 -I "$QARGI_TOOL/lib/owned_approval.py" live "$LIVE_PJ" "$repo") && LIVE_WHY=$(jq -er .why <<<"$doc") && pats=$(jq -ce .patterns <<<"$doc") || return 3
+  [ "$pats" != '[]' ] || return 0
+  if [ -n "$LIVE_NO" ]; then LIVE_WHY=$LIVE_NO; return 0; fi
+  bases=$(owned_bases) || return 3
+  [ -z "$bases" ] || mapfile -t lbase <<<"$bases" || return 3
+  hits=$(printf '%s\n' "$@" | python3 -I "$QARGI_TOOL/lib/owned_approval.py" match "$pats" ${lbase[@]+"${lbase[@]}"}) || return 3
+  mapfile -t hit <<<"$hits" || return 3
+  [ "${#hit[@]}" = $# ] || return 3
+  for i in "${hit[@]}"; do
+    case $i in -) ;; refs/*) LIVE_HIT[$1]=$i;; *) return 3;; esac
+    shift
+  done
+}
+
 # compare REPO REF AFTER [strict] [ACCEPTED] -> prints each offending change, returns 2 for differences, 3 on observation failure; each change it accepts is named in
 # the file ACCEPTED, one line each. Refs under refs/qargi/ and refs/check-record/ are not compared (see drop_tool_refs). A change is accepted, in either phase, when
 #   - the lead's ref journal explains it (journal_steps): a branch or a tag of the repository, or a branch or tag of its origin, moved,
@@ -1384,7 +1407,9 @@ owned_bases() {
 #   - a local ref that matches a pattern of the answer runs.owned_refs (refs a runtime or harness creates in the repository, set by the lead, validated by
 #     project validate; lib/owned_refs.py: a literal prefix of 3 characters, never develop, master, a long-lived or git-flow branch, a tag, a bridge branch
 #     or the base of a run). The answers are the run's own: the copy prepare took into the lead's registry (run_answers), not the stored file of today:
-#     accepted in either phase and named with the pattern. A ref that matches none is checked as before, in the strict phase too.
+#     accepted in either phase and named with the pattern. A ref that matches none is checked as before, in the strict phase too;
+#   - only for a plain local clean: a local ref outside refs/heads, refs/tags and refs/remotes that the answer runs.owned_refs of today covers (live_owned). One
+#     line names each pattern used and counts its refs; CHECK_DIR/refs.lost gets the name and the old commit of each ref that was deleted or moved.
 # Without strict (after the run's first passing verify, against RUN/verified) also: a fast-forward of develop, master (of the one long-lived branch of a plain
 # project) or an agent|feature|release|hotfix/* branch, and a new agent|feature|release|hotfix/* branch: the lead's own merges. Everything else, a rewrite
 # or a deletion nobody journaled, a tag or a push made by hand, any other ref, is offending.
@@ -1393,7 +1418,8 @@ compare() {
   local repo=$1 ref=$2 aft=$3 strict=${4:-} acc=${5:-/dev/null} bad=0 k kind name old new steps park='' dev tgt short a b c uo='' un='' hasr=''
   local zero=0000000000000000000000000000000000000000 why=" (not in the lead's ref journal)"
   local -A O=() N=() ACC=()
-  local -a asked=() names=()
+  local -a asked=() names=() foreign=()
+  local -A LIVE_HIT=() LN=()   # what live_owned finds; pattern of today's answer -> "CREATED MOVED DELETED"
   local ownf='' pat='' obase=() oans='' plainm=''   # oans: the answers of the run (run_answers), read once; plainm: the one long-lived branch of a plain project
   local before after keys bases
   before=$(drop_tool_refs < "$ref") && after=$(drop_tool_refs < "$aft") || return 3
@@ -1423,8 +1449,11 @@ compare() {
     name=${k#* }; old=${O[$k]:-}; new=${N[$k]:-}
     [ "$old" != "$new" ] || continue
     case $name in *'^{}') ;; refs/heads/?*|refs/tags/?*) asked+=("${k%% *}" "$name" "${old:-$zero}" "${new:-$zero}");; esac
+    case $k in "local refs/heads/"*|"local refs/tags/"*|"local refs/remotes/"*) ;; "local "*) foreign+=("$name");; esac
   done
   journal_steps ${asked[@]+"${asked[@]}"} || return 3
+  LIVE_WHY=''
+  [ -z "${LIVE_PJ:-}" ] || live_owned "$repo" ${foreign[@]+"${foreign[@]}"} || return 3
   for k in "${names[@]}"; do
     [ -n "$k" ] || continue
     kind=${k%% *}; name=${k#* }; old=${O[$k]:-}; new=${N[$k]:-}
@@ -1452,6 +1481,14 @@ compare() {
         refs/*) ACC[$k]=1; echo "$short $a; accepted: $pat (owned by the runtime, per runs.owned_refs)" >> "$acc" || return 3; continue ;;
         *) return 3 ;;
       esac
+    fi
+    if [ "$kind" = local ] && [ -n "${LIVE_HIT[$name]:-}" ]; then
+      ACC[$k]=1; pat=${LIVE_HIT[$name]}
+      read -r a b c <<<"${LN[$pat]:-0 0 0}"
+      if [ -z "$old" ]; then a=$((a + 1)); elif [ -z "$new" ]; then c=$((c + 1)); else b=$((b + 1)); fi
+      LN[$pat]="$a $b $c"
+      [ -z "$old" ] || echo "$name $old ${new:-deleted}" >> "$CHECK_DIR/refs.lost" || return 3
+      continue
     fi
     if [ "$kind" = local ]; then
       # a remote-tracking ref of origin that says what origin has now, and a tag fetched from origin
@@ -1499,6 +1536,15 @@ compare() {
     esac || return 3
     bad=1
   done
+  if [ "${#LN[@]}" -gt 0 ]; then
+    keys=$(set -o pipefail; printf '%s\n' "${!LN[@]}" | LC_ALL=C sort) && mapfile -t names <<<"$keys" || return 3
+    short=''
+    for pat in "${names[@]}"; do
+      read -r a b c <<<"${LN[$pat]}"; k=$((a + b + c))
+      short+="${short:+, }$pat ($k ref$([ "$k" = 1 ] || echo s): $a created, $b moved, $c deleted)"
+    done
+    echo "accepted: $short (the answer of today, which equals the copy approved by the lead; per runs.owned_refs)" >> "$acc" || return 3
+  fi
   [ "$bad" = 0 ] || return 2
 }
 
@@ -1511,12 +1557,25 @@ check_run() {
   # All comparisons, including diagnostics, are built in private lead paths.
   CHECK_DIR=$(mktemp -d "$DA_STATE/verify.XXXXXX") || return 3
   trap on_exit EXIT
+  LIVE_PJ='' LIVE_NO=''
+  # clean asks for the comparison with QARGI_VERIFY_REFS_ONLY=clean (close, and a clean that discards, with 1): only then does the answer of today count, and only
+  # for a run whose lifecycle record in the state proves what the rule stands on: the baseline is the snapshot of a passing verify, and a member was dispatched by
+  # local run and has ended. A run of the lead's own session is never dispatched, and a legacy run has its baseline in its own directory, where its member wrote.
+  if [ "${QARGI_VERIFY_REFS_ONLY:-}" = clean ] && [ "$dir" = "$run" ]; then
+    reg_val LIVE_PJ "$run" project
+    [ "$LC_SCHEMA" = true ] || LIVE_NO='the run has no lifecycle record, so nothing proves that its member had ended or what its refs were'
+    [ -z "$RUN_URL" ] && [ -n "$RUN_REPO" ] || LIVE_PJ=''
+  fi
   if [ "$LC_SCHEMA" = true ]; then
     gate=$(lc compare-input "$run") || return 3
     local phase
     ref=$(jq -er .baseline <<<"$gate") && JSTART=$(jq -er .epoch <<<"$gate") &&
       phase=$(jq -er .phase <<<"$gate") || return 3
     [ "$phase" != after-verify ] || strict=''
+    if [ -n "$LIVE_PJ" ]; then
+      if [ "$phase" != after-verify ]; then LIVE_NO='the run has not passed local verify since its last start'
+      elif [ "$(jq -r .member_ended <<<"$gate")" != true ]; then LIVE_NO='local run never started a member for the run, so nothing proves that its member had ended'; fi
+    fi
   else
     ref=$dir/refs.before
     # Publishing a diagnostic can unlink a second name for refs.before.
@@ -1548,6 +1607,19 @@ check_run() {
   case $verdict in 0|2) return "$verdict";; esac
   echo "qargi: ref comparison did not complete" >&2
   return 3
+}
+
+# lost_refs RUN VERDICT -> records in the audit log the former commit of each ref that today's answer let move or go (the owned-ref lines verify printed for clean), a
+# part of the list to a line, and sets LOST_N. A log that cannot be written stops the clean with nothing removed.
+LOST_N=0
+lost_refs() {
+  local w name old new text=''
+  while read -r w name old new; do
+    [ "$w" = owned-ref ] || continue
+    LOST_N=$((LOST_N + 1)); text+="${text:+, }$name was $old, now $new"
+    if [ "${#text}" -ge 30000 ]; then audit_log "local:clean-refs" "$1: $text" || fail "could not record the former commits of the accepted refs of $1: nothing was removed"; text=''; fi
+  done <<<"$2"
+  [ -z "$text" ] || audit_log "local:clean-refs" "$1: $text" || fail "could not record the former commits of the accepted refs of $1: nothing was removed"
 }
 
 # Archive cleanup may accept status 2 only with the full diagnostic.
@@ -2623,6 +2695,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           echo "refs differ from the snapshot only by accepted moves; observed snapshots only; scope and unavailable remotes: qargi help local verify:" || exit 3
         fi
         sed 's/^/  /' "$CHECK_DIR/refs.accepted" || exit 3
+        [ ! -s "$CHECK_DIR/refs.lost" ] || sed 's/^/owned-ref /' "$CHECK_DIR/refs.lost" || exit 3   # for clean, which records them
       else echo "refs unchanged: observed snapshots only; scope and unavailable remotes: qargi help local verify" || exit 3; fi
       [ -z "$MEDOUT" ] || printf '%s\n' "$MEDOUT"
     else
@@ -2632,6 +2705,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       else
         echo "(after a passing verify the lead's fast-forwards and new branches are accepted too; nothing else that the lead's ref journal does not name)" >&2
       fi || exit 3
+      [ -z "$LIVE_WHY" ] || echo "note: the answer runs.owned_refs of today was not used: $LIVE_WHY" >&2 || exit 3
       tm_lap save; [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] || tm_done verify_timings "$RUN"
       exit 2
     fi;;
@@ -3030,7 +3104,9 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       guard_removal "$RUN" : "$RUN" ${rt:+"$rt"} || exit 3
     fi
     # A failed comparison is evidence: kept unless explicit --discard acknowledges dropping the run.
-    vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=1 "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
+    # A plain clean lets the approved answer runs.owned_refs of today count (check_run).
+    vask=clean; [ -z "$DISCARD" ] || vask=1
+    vrc=0; vout=$(QARGI_VERIFY_REFS_ONLY=$vask "$0" verify "$RUN" 2>&1 </dev/null) || vrc=$?
     if [ "$vrc" = 3 ]; then
       [ -n "$DISCARD" ] && [ -z "${QARGI_SNAP_CACHE:-}" ] || { printf '%s\n' "$vout" >&2; refuse clean-refs-unknown run="$(refusal_text "$RUN")"; }
       echo "qargi: warning: cannot establish ref authority or complete observation for $RUN; dropped on purpose:" >&2
@@ -3044,6 +3120,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         [ "$vrc" = 2 ] && grep -q '^REFS CHANGED or observation unavailable: ref comparison failed' <<<"$vout" \
           || refuse archive-refs-incomplete status="$vrc"
       fi
+      [ -n "$DISCARD" ] || sed -n 's/^note: the answer runs\.owned_refs of today /qargi: &/p' <<<"$vout" >&2 || exit 3
       [ -n "$DISCARD" ] || die "the refs of the repository changed or could not be compared: keep $RUN as evidence and tell the user (qargi local verify $RUN)"
       # The archive driver prints the child's stdout on successful removal.
       [ -z "${QARGI_SNAP_CACHE:-}" ] || printf '%s\n' "$vout" || exit 3
@@ -3077,6 +3154,8 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     # what the member left in OUT beside the standard set is copied to the state before OUT is removed, with what the saved generations of it hold (they go with the run)
     run_generations "$RUN" || exit 3
     keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
+    # The run's snapshot is the last record of the commits its accepted refs named: they go to the audit log before the first removal.
+    if [ "$vrc" = 0 ] && [ -z "$DISCARD" ]; then lost_refs "$RUN" "$vout"; fi
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
       clean_lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null || exit $?
@@ -3102,6 +3181,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     fi
     tm_lap prune; tm_done clean_timings "$rrun"   # a legacy run keeps its cleaned line too, so it records its phases like a lifecycle run
     [ -z "$acc" ] || printf '%s\n' "$acc"
+    [ "$LOST_N" = 0 ] || echo "the former commits of the $LOST_N ref(s) moved or deleted among them are in $DA_STATE/audit.log (local:clean-refs)"
     echo "cleaned $RUN${rt:+ and $rt}";;
   close)
     # the lead took a verified run's patches in by hand (git am): the run is closed, so it is no longer open (compact-check, feature finish, marshal status). The

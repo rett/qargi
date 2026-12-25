@@ -121,6 +121,7 @@ NOT_CARRIED = (
     ("state", "runs", "the saved copies of runs (finished or verified before the move)"),
     ("state", "providers", "the verification records of the provider packs (verified.json): bound to the sealed hash of this machine; qargi provider check records them again"),
     ("state", "verify-env.json", "the approved declaration of verify.environment: the owner approves it again on the new seat"),
+    ("state", "approved", "the approved copy of runs.owned_refs: set the answer again on the new seat (qargi project set)"),
     ("state", "definitions", "the cloud definitions read on this machine"),
     ("state", "sign-requests", "the open requests for the owner's signature made on the signing machine (qargi release sign-tag --request, release sign "
      "--request): the signature is taken in on this seat (--signature FILE), or the request is made again on the new seat"),

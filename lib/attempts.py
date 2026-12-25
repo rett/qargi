@@ -1141,6 +1141,7 @@ class Store:
         return dict(baseline=v["snapshot"] if v else a["baseline"],
                     sha256=v["sha256"] if v else a["baseline_sha256"], epoch=a["epoch"],
                     phase="after-verify" if v else "strict",
+                    member_ended=a["dispatch"] is not None and a["dispatch"]["ended"] is not None,   # False too when no dispatch was recorded
                     opens_new=v is not None or a["dispatch"] is not None)
 
     def begin(self, pending, refs, *, report_scan_required=None):

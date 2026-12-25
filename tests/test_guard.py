@@ -3450,6 +3450,14 @@ class Marshal(HookCase):
         """$STATE/attempts holds the snapshots a run's refs are compared with, and whether its member ended: a member who could write it would move its own baseline."""
         self.refused_directory("attempts", "lifecycle records of the runs")
 
+    def test_the_approved_copies_are_protected_and_readable(self):
+        """$STATE/approved/owned-refs.json is the lead's approval of runs.owned_refs, which local clean compares the stored answer with; its script is refused too."""
+        self.refused_directory("approved", "approved copies of project answers")
+        for c in ("python3 -I lib/owned_approval.py record app", "python3 -I /opt/qargi/lib/owned_approval.py forget app", "./lib/owned_approval.py record app"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("approved copy of runs.owned_refs", res.stderr)
+
     def test_the_resume_record_directories_are_protected_and_readable(self):
         """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
         would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""
