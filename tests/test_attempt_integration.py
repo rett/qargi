@@ -609,8 +609,10 @@ for path in hidden:
             if tmp.is_dir():
                 tmp.chmod(0o700)
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('Permission denied', p.stderr)   # rm itself failed, not a check before it
         self.assertIn('not recorded as cleaned', p.stderr)
         self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
+        self.assertTrue((self.run / 'refs.before').exists(), 'the clean went on after the failed removal')
         self.assertFalse(self.registry_row().get('cleaned'))
         shim = self.bin / 'rm'
         real_rm = shutil.which('rm')
@@ -619,7 +621,8 @@ for path in hidden:
         # That function can be a check in front of rm: it is left in place, and the stand-in's cases are left out.
         stand_in = 'BASH_FUNC_rm%%' not in self.env
         if not stand_in:
-            print('note: the caller exports an rm function: the cases with a stand-in rm did not run', file=sys.stderr)
+            with self.subTest('stand-in rm'):
+                self.skipTest('the caller exports an rm function: the cases with a stand-in rm did not run')
         for status in (1, 0) if stand_in else ():   # 0: an rm that says it removed what it left; only the directory itself tells
             with self.subTest(status=status):
                 calls.write_text('')
