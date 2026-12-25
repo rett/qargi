@@ -370,9 +370,10 @@ class Publication(_ReportCase):
             "the guard refuses": ("guard_removal() { return 1; }", 1),
             "a dangling link is left": ('rm() { command rm "$@"; ln -s nowhere "${!#}"; }', 1),
         }
-        for name, (hook, code) in cases.items():
+        self.register()   # the registry whose lock the guard takes
+        for n, (name, (hook, code)) in enumerate(cases.items()):
             with self.subTest(name):
-                run = self.root / "removal case"
+                run = self.root / f"removal case {n}"
                 (run / "tmp").mkdir(parents=True)
                 (run / "tmp/keep").write_text("evidence")
                 result = self.shell("""
@@ -380,7 +381,6 @@ class Publication(_ReportCase):
                 """ + hook + '\nguard_gone "" legacy_remove_work "$1" "$1/tmp"', run)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(os.path.lexists(run / "tmp"), code == 1)
-                shutil.rmtree(run, ignore_errors=True)
 
     def test_legacy_save_refuses_hard_links_outside_output(self):
         out = self.external_report()
