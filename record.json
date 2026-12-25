@@ -4,19 +4,14 @@
  "goal": "",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-25T11:16:37Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-25T18:05:27Z",
- "finished_at": null,
+ "finished_at": "2026-12-25T18:06:43Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 7,
- "updated_at": "2026-12-25T18:05:27Z",
+ "rev": 8,
+ "updated_at": "2026-12-25T18:06:43Z",
  "feature": "push-words",
  "project": "qargi"
 }
