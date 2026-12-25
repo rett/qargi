@@ -10,9 +10,14 @@
 # The feature side (lib/feature.sh): feature verify refuses before the suite runs and --checkpoint notes it; feature finish refuses the plan, the apply, a dry run,
 # a merge a hook added a line to and a merge given with --resolved whose third parent brings one; the plan line and the token cover the rule, and with the rule off
 # neither has a word of it; a fork, a join, a cleaned run whose commit is reworded, and a finish that was cut off.
+# The release side (lib/release.sh): release verify refuses before the run, release push and release finish on the plan, a dry run and the apply; the plan line and the
+# token cover the rule, a release cut does not and the step says so; a release branch reworded with ref record --rewrite goes out under its own plan; the merge into
+# master and the one into develop or the open release branch are read before the .master file, a record, a tag or any ref, whether made now, resolved by hand or kept
+# from an earlier run; a commit of develop, of master or of the branch a hotfix goes into is not read as new; an owner-signed finish is checked before it is prepared.
 # Hermetic: a scratch HOME, configuration and state, a repository with no origin (a bare one for the cut-off finish). Run: tests/test_finish_trailers.sh [PART]
-# PART picks what runs, one step of tests/suite.txt each: read (the check itself, lib/gitflow.sh, and --resolved) and feature (feature verify and finish); without it, both.
-PARTS="read feature"
+# PART picks what runs, one step of tests/suite.txt each: read (the check itself, lib/gitflow.sh, and --resolved), feature (feature verify and finish)
+# and release (release verify, push and finish, a hotfix included); without it, all.
+PARTS="read feature release"
 set -u
 PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_finish_trailers.sh [all|${PARTS// /|}]" >&2; exit 2; }
@@ -333,9 +338,8 @@ out=$($DA feature sync ro --resolved 2>&1); rc=$?
 tmp_empty && ok "and TMPDIR is empty at the end" || no "TMPDIR holds: $(ls -A "$T/tmp")"
 
 fi
-if part feature; then
-# 12. the feature side: feature verify refuses before the run, feature finish on the plan, a dry run and the merge it made, and the plan token covers the rule
-F="$DA feature"; REC=$T/s/releases; CO='Co-Authored-By: Example Agent <agent@example.com>'
+# --- what the parts of the verbs use, for the repository R
+CO='Co-Authored-By: Example Agent <agent@example.com>'
 fans() { answers "$1 | .test_command = \"echo ran >> $T/ran\""; rm -f "$T/ran"; }   # JQ: the answers, with a suite that leaves a line in $T/ran
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
 saw() { out | grep -qE -- "$1"; }
@@ -346,6 +350,10 @@ addc() { # BRANCH MSGFILE: a commit on BRANCH that adds a file of its own, with 
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$1" > "$w/${w##*/}.txt"; git -C "$w" add -A; git -C "$w" commit -q -F "$2"; git -C "$w" rev-parse HEAD
   git -C "$R" worktree remove --force "$w"
 }
+
+if part feature; then
+# 12. the feature side: feature verify refuses before the run, feature finish on the plan, a dry run and the merge it made, and the plan token covers the rule
+F="$DA feature"; REC=$T/s/releases
 start() { $F start "$1" >/dev/null 2>&1 || no "feature start $1"; }
 # develop holds a commit with a co-author line, and so does the branch upstream (a fork's upstream line): no feature below is held to either
 answers "$RULE"; tip upstream >/dev/null || git -C "$R" branch upstream master; addc upstream "$T/m/co" >/dev/null; addc develop "$T/m/co" >/dev/null
@@ -497,6 +505,154 @@ PATH=$T/lie:$PATH run $F finish ct --plan "$TOK" --approved go; crc=$rc; fans "$
 run $F verify ct; vrc=$rc; vok=''; saw 'a finish of ct was cut off' && ! saw finish-trailer-rejected && vok=1
 plan ct; prc=$rc; run $F finish ct --plan "$TOK" --approved go
 [ $crc != 0 ] && [ $vrc = 0 ] && [ -n "$vok" ] && [ $prc = 0 ] && [ $rc = 0 ] && [ "$(tip develop)" != "$d0" ] && ok "a finish whose commits origin holds already is completed under a rule switched on since" || no "cut off: $crc $vrc '$vok' $prc $rc $(out)"
+tmp_empty && ok "and TMPDIR is empty at the end" || no "TMPDIR holds: $(ls -A "$T/tmp")"
+fi
+if part release; then
+# 13. the release side, in a repository of its own with an origin and a fake gh
+R=$T/rel; O=$T/rel.git; mkdir -p "$T/bin"; cp "$ROOT/tests/fixtures/release/gh" "$T/bin/gh"; chmod +x "$T/bin/gh"; export PATH=$T/bin:$PATH
+git init -q -b master "$R"; git init -q --bare "$O"; echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$R/CHANGELOG.md"
+git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" remote add origin "$O" && git -C "$R" checkout -q -b parked
+L="$DA release"; C=$T/s/conflicts
+ot() { git -C "$O" rev-parse -q --verify "refs/$1" 2>/dev/null; }
+rplan() { run $L "$@"; TOK=$(tok < "$T/o"); }   # VERB VERSION [OPTION]: the plan, its token in TOK
+apply() { rplan "$@"; [ -n "$TOK" ] || { no "(setup) no plan of $*: $(out)"; return 1; }; run $L "$@" --plan "$TOK" --approved go; }
+must() { "$@"; [ $rc = 0 ] || no "(setup) $*: rc=$rc $(out)"; }
+rstart() { run $L verify "$1"; must apply start "$@" --allow-empty-notes; }
+state() { printf '%s ' "$(tip master)" "$(tip develop)" "$(ot heads/master)" "$(ot heads/develop)"; git -C "$R" tag -l | paste -sd' '; find "$T/s/finish-intent" -name '*.json' 2>/dev/null; }
+unmoved() { [ "$(state)" = "$S0" ]; }   # since S0=$(state): master, develop, here and at origin, the tags and the records of a finish
+# develop holds, published, a commit with a refused line, and so does master
+fans "$RULE"; addc master "$T/m/co" >/dev/null; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop; git -C "$w" merge -q --no-ff -m "Merge branch 'master' into develop" master; git -C "$R" worktree remove --force "$w"
+dco=$(addc develop "$T/m/co"); git -C "$R" push -q origin master develop
+
+# 13a. verify, push and its dry run refuse, naming the commits; a branch that is not there yet is develop, which is not read
+run $L verify 0.2.0; [ $rc = 0 ] && [ -e "$T/ran" ] && ok "release verify before the branch exists runs the suite on develop, whose commits are not read" || no "verify on develop: rc=$rc $(out)"
+rplan plan 0.2.0 --date 2026-01-02 --allow-empty-notes; CT=$TOK; run $L plan 0.2.0 --date 2026-01-02 --allow-empty-notes --plan "$CT" --approved "ship it"
+rhook() { printf '#!/bin/sh\ngrep -q "^%s" "$1" || exit 0\necho >> "$1"; echo "%s" >> "$1"\n' "$1" "$CO" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"; }   # a hook that adds a line to a message
+rhook "Bumped version"; run $L start 0.2.0 --plan "$CT"; rm -f "$R/.git/hooks/commit-msg"; b1=$(tip release/0.2.0)   # the version commit gets a line from a hook
+[ $rc = 0 ] && [ -n "$b1" ] || no "(setup) start under the cut: rc=$rc $(out)"
+addc release/0.2.0 "$T/m/clean" >/dev/null; b2=$(addc release/0.2.0 "$T/m/key"); h=$(tip release/0.2.0); rm -f "$T/ran"; S0=$(state)
+MORE="${b1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${b2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by). Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges master with reword for an older one). Then qargi ref record --rewrite release/0.2.0 OLD NEW --why TEXT moves release/0.2.0 from OLD to NEW while origin has no such branch, and git switch release/0.2.0 takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
+for o in "verify 0.2.0" "push 0.2.0" "push 0.2.0 --dry-run" "push 0.2.0 --plan $CT" "push 0.2.0 --plan 0123456789ab --approved go" "fix 0.2.0 --push"; do
+  # shellcheck disable=SC2086  # the options are words
+  run $L $o; v="release ${o%% *}"; [ "$v" != "release fix" ] || v="release push"
+  [ $rc = 1 ] && code finish-trailer-rejected "$v" && ! saw '^plan token: |running the whole suite' && [ ! -e "$T/ran" ] && [ "$(tip release/0.2.0)" = "$h" ] && [ -z "$(ot heads/release/0.2.0)" ] && unmoved \
+    && [ ! -e "$T/s/releases/app-release_0.2.0.json" ] && [ "$(sed -n 's/^  more: //p' "$T/e")" = "$MORE" ] \
+    && sawf "$v: 2 commit(s) of release/0.2.0 carry an attribution line the project refuses (review.trailer_policy reject): ${b1:0:12}, ${b2:0:12}; nothing was run, merged, moved or pushed" \
+    && ok "release $o refuses the head: both commits named, no run, nothing pushed" || no "release $o: rc=$rc $(out)"
+done
+m0=$(tip master); git -C "$R" update-ref refs/heads/master "$(git -C "$R" commit-tree -m snapshot 'master^{tree}')"; run $L verify 0.2.0; git -C "$R" update-ref refs/heads/master "$m0"
+[ $rc = 1 ] && code finish-trailer-rejected "release verify" && sawf "git rebase -i --rebase-merges $(git -C "$R" merge-base develop release/0.2.0 | cut -c1-12) with reword" && ok "with a master that shares no history the reword starts where the branch left develop" || no "snapshot master: rc=$rc $(out)"
+
+# 13b. the way the refusal names: reworded on a detached HEAD, recorded, pushed under its own plan; the cut no longer covers the branch; no commit of develop is written anew
+w=$($L fix 0.2.0 2>/dev/null | sed -n 's/^worktree: //p'); git -C "$w" switch -q --detach
+GIT_SEQUENCE_EDITOR='sed -i s/^pick/reword/' GIT_EDITOR='sed -i -E "/^(Co-Authored|Signed-off)/d"' git -C "$w" rebase -q -i --rebase-merges master >/dev/null 2>&1
+# every commit since master is in that list and this editor rewords them all: the lead rewords only the commits named
+git -C "$w" reset -q --hard "$h"; SHORT="${b1:0:7}|${b2:0:7}"
+GIT_SEQUENCE_EDITOR="sed -i -E 's/^pick ($SHORT)/reword \\1/'" GIT_EDITOR='sed -i -E "/^(Co-Authored|Signed-off)/d"' git -C "$w" rebase -q -i --rebase-merges master >/dev/null 2>&1
+h2=$(git -C "$w" rev-parse HEAD); run "$DA" ref record --rewrite release/0.2.0 "$h" "$h2" --why "attribution lines"; rrc=$rc; git -C "$w" switch -q release/0.2.0
+[ $rrc = 0 ] && [ "$(tip release/0.2.0)" = "$h2" ] && [ "$h2" != "$h" ] && git -C "$R" merge-base --is-ancestor "$dco" "$h2" && [ "$(git -C "$R" merge-base develop "$h2")" = "$(tip develop)" ] \
+  && ok "the commits named are reworded and the branch moved by ref record --rewrite; develop's commits below are the same ones" || no "reword: $rrc $(out)"
+run $L push 0.2.0 --plan "$CT"; [ $rc = 1 ] && code cut-branch-moved "release push" && [ -z "$(ot heads/release/0.2.0)" ] && ok "the cut does not cover the rewritten branch (cut-branch-moved)" || no "cut push: rc=$rc $(out)"
+sawf "  the token of the cut $CT does not cover this rule: the step reads the rule as the answers hold it now" && ok "and a step under the cut says that the cut's token does not cover the rule" || no "cut line: $(out)"
+PL='attribution lines (review.trailer_policy reject; also refused: Signed-off-by, Assisted-*): none in the 3 commit(s) of release/0.2.0 that no long-lived branch holds'
+rplan push 0.2.0; t1=$TOK
+[ $rc = 0 ] && [ -n "$t1" ] && [ "$(grep -A1 '^push addresses: ' "$T/o" | tail -1)" = "$PL" ] && ! sawf 'does not cover this rule' && [ "$(jq -c '[.basis[]? | select(.lines != []) | .label]' "$T/s/plans/$t1.json")" = '["project","branch","head","push-dest","pull-request","trailer-policy"]' ] \
+  && ok "the plan of push has the line of the rule, and its record the label trailer-policy" || no "push plan: rc=$rc $(out) $(cat "$T/s/plans/$t1.json")"
+run $L push 0.2.0 --dry-run; [ $rc = 0 ] && saw '^invalidated by: project, branch, head, push-dest, pull-request, trailer-policy$' && ok "a dry run names trailer-policy among what invalidates it" || no "push dry: rc=$rc $(out)"
+KEY1='.review = {trailer_policy: "reject", reject_trailers: ["Reviewed-by"]}'
+for q in '.' "$KEY1"; do
+  fans "$q"; run $L push 0.2.0 --plan "$t1" --approved go
+  [ $rc = 1 ] && code plan-stale push && grep -q 'moved=trailer-policy' "$T/e" && [ -z "$(ot heads/release/0.2.0)" ] && ok "review answers changed after the plan of push ($q): plan-stale, moved trailer-policy" || no "stale push $q: rc=$rc $(out)"
+done
+fans "$RULE"; run $L push 0.2.0 --plan "$t1" --approved go; git -C "$R" worktree remove "$w"; [ $rc = 0 ] && [ "$(ot heads/release/0.2.0)" = "$h2" ] && ok "with the rule as planned the reworded branch is pushed under its own plan" || no "push: rc=$rc $(out)"
+
+# 13c. finish: the head (a key added after the push), the plan line and the token
+S0=$(state); fans "$KEY1"; b3=$(addc release/0.2.0 "$T/m/key"); must apply push 0.2.0; fans "$RULE"
+for o in "" "--plan 0123456789ab --approved go"; do
+  # shellcheck disable=SC2086
+  run $L finish 0.2.0 $o
+  [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${b3:0:12}\"" && ! saw '^plan token: ' && unmoved && ! ls "$C"/*0.2.0* >/dev/null 2>&1 \
+    && sawf ". origin had release/0.2.0 at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned" \
+    && ok "release finish ${o:-(plan)} refuses a line of a key added after the push: nothing merged, tagged or moved, and what is left for a pushed branch" || no "finish $o: rc=$rc $(out)"
+done
+fans "$KEY1"; rplan finish 0.2.0; t1=$TOK
+[ $rc = 0 ] && [ -n "$t1" ] && [ "$(grep -A1 '^merge into: master' "$T/o" | tail -1)" = 'attribution lines (review.trailer_policy reject; also refused: Reviewed-by): none in the 4 commit(s) of release/0.2.0 that no long-lived branch holds' ] \
+  && [ "$(jq -c '[.basis[]? | .label] | .[-3:]' "$T/s/plans/$t1.json")" = '["pull-request","trailer-policy","checks"]' ] && ok "the plan of finish has the line and the label" || no "finish plan: rc=$rc $(out) $(cat "$T/s/plans/$t1.json")"
+fans '.'; run $L finish 0.2.0 --plan "$t1" --approved go; [ $rc = 1 ] && code plan-stale finish && grep -q 'moved=trailer-policy' "$T/e" && unmoved && ok "the rule switched off after the plan of finish: plan-stale" || no "stale finish: rc=$rc $(out)"
+
+# 13d. the merges finish makes: a hook's line, a merge made by hand with a third parent, and the files that keep a merge for the next run
+fans "$KEY1"; K1=$C/app-release-0.2.0-into-master.done; MF=$C/app-release-0.2.0-into-develop.master; h=$(tip release/0.2.0); m0=$(tip master)
+HK="qargi did not write that line: a commit-msg or prepare-commit-msg hook, a commit template or the runtime's attribution text added it. Remove it there (git config core.hooksPath, .git/hooks, commit.template), then run qargi release finish 0.2.0 again"
+for q in "Merge branch 'release|master" "Merge tag|develop"; do
+  rhook "${q%|*}"; run $L finish 0.2.0 --plan "$t1" --approved go
+  [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "^  more: [0-9a-f]{12} is the merge this finish made into ${q#*|}; line [0-9]+ of its message: " && sawf "$HK" && ! saw 'The merge is kept' && unmoved && [ ! -e "$MF" ] && [ ! -e "$K1" ] \
+    && ok "a hook that adds a line to the merge into ${q#*|}: refused before anything is recorded, tagged or moved, no .master file left" || no "hook ${q#*|}: rc=$rc $(out) $(ls "$C")"
+done
+rm -f "$R/.git/hooks/commit-msg"
+x=$(git -C "$R" commit-tree "$h^{tree}" -p "$h~1" < "$T/m/co"); m=$(git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h" -p "$x" -m "Merge branch 'release/0.2.0'"); mkdir -p "$C"; git -C "$R" worktree add -q --detach "${K1%.done}" "$m"
+for i in "taken now" "kept from before"; do
+  run $L finish 0.2.0 --resolved --plan "$t1" --approved go
+  [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${x:0:12}\"" && unmoved && [ -f "$K1" ] && [ ! -e "$MF" ] \
+    && sawf ". They came in with the merge into master as built (${m:0:12}): the commits of release/0.2.0 at the head the plan covers have no such line. The merge has to be made anew, from master and release/0.2.0 alone. The merge is kept in $K1 and would be used again: rm $K1, then run the finish again without --resolved" \
+    && ok "a refused line behind the third parent of a resolved merge into master ($i): refused, the kept file named, no .master file" || no "third parent $i: rc=$rc $(out)"
+done
+m=$(printf "Merge branch 'release/0.2.0'\n\n%s\n" "$CO" | git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h"); echo "$m0 $h $m" > "$K1"
+run $L finish 0.2.0 --resolved --plan "$t1" --approved go
+[ $rc = 1 ] && saw "^  more: ${m:0:12} is the merge this finish made into master; line 3 of its message" && sawf "$HK. The merge is kept in $K1 and would be used again: rm $K1, then" && [ ! -e "$MF" ] && unmoved && ok "a kept .done file whose merge has the line itself is refused" || no "kept done: rc=$rc $(out)"
+rm -f "$K1"; echo "$m0 $h $m" > "$MF"; P2=${MF%.master}; git -C "$R" worktree add -q --detach "$P2" develop
+run $L finish 0.2.0 --plan "$t1" --approved go
+[ $rc = 1 ] && code finish-trailer-rejected "release finish" && sawf "$HK. The merge is kept in $MF and would be used again: rm $MF; git -C $R worktree remove --force $P2, then run the finish again without --resolved" && [ "$(cat "$MF")" = "$m0 $h $m" ] && unmoved \
+  && ok "a merge kept in the .master file is read when it is used again: refused, with the file and the second merge that waits on it to be removed" || no "kept master: rc=$rc $(out)"
+rm "$MF"; git -C "$R" worktree remove --force "$P2"
+# the merge into develop by hand, with a third parent
+nm=$(git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h" -m "Merge branch 'release/0.2.0'"); echo "$m0 $h $nm" > "$MF"; d0=$(tip develop)
+m=$(git -C "$R" commit-tree "$h^{tree}" -p "$d0" -p "$nm" -p "$x" -m "Merge tag '0.2.0' into develop"); git -C "$R" worktree add -q --detach "$P2" "$m"
+run $L finish 0.2.0 --resolved --plan "$t1" --approved go
+[ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${x:0:12}\"" && unmoved && [ -f "$MF" ] \
+  && sawf "They came in with the merge into develop as built (${m:0:12})" && sawf "from develop and the merge into master alone. The merge is kept in $P2.done and would be used again: rm $P2.done, then run the finish again without --resolved" \
+  && ok "a refused line behind the third parent of the merge into develop: refused before the secret scan, the clean .master file kept" || no "develop third parent: rc=$rc $(out)"
+rm "$P2.done"; run $L finish 0.2.0 --plan "$t1" --approved go
+[ $rc = 0 ] && [ "$(tip master)" = "$nm" ] && [ "$(ot "tags/0.2.0^{commit}")" = "$nm" ] && [ "$(ot heads/develop)" = "$(tip develop)" ] && [ ! -e "$MF" ] && ok "and with that file removed the finish goes through, over the clean merge that was kept" || no "finish: rc=$rc $(out)"
+
+# 13e. a hotfix: commits of master, develop and the open release branch it goes into are not new there; a commit of that branch the hotfix itself holds would reach master, and is read
+fans "$KEY1"; rstart 0.3.0; fans "$RULE"; b=$(addc release/0.3.0 "$T/m/co")
+must apply start 0.2.1 --hotfix --allow-empty-notes; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" hotfix/0.2.1; sed -i 's/^## \[0\.2\.1\].*/&\n\n- the fix/' "$w/CHANGELOG.md"; git -C "$w" commit -qam "the fix"; git -C "$R" worktree remove --force "$w"
+hh=$(tip hotfix/0.2.1); git -C "$R" update-ref refs/heads/hotfix/0.2.1 "$(git -C "$R" commit-tree "$hh^{tree}" -p "$hh" -p "$b" -m "Merge branch 'release/0.3.0' into hotfix/0.2.1")"
+run $L push 0.2.1 --hotfix; [ $rc = 1 ] && saw "count=1 commits=${b:0:12}\"" && sawf 'qargi release fix 0.2.1 --hotfix, with' && ok "a hotfix that holds a refused commit of the open release branch is refused: the commit would reach master" || no "hotfix holds release: rc=$rc $(out)"
+git -C "$R" update-ref refs/heads/hotfix/0.2.1 "$hh"; must apply push 0.2.1 --hotfix; saw 'attribution lines .*: none in the 2 commit\(s\) of hotfix/0.2.1 ' || no "hotfix push plan: $(out)"
+rplan finish 0.2.1 --hotfix; t1=$TOK; run $L finish 0.2.1 --hotfix --plan "$t1" --approved go; cp=$C/app-hotfix-0.2.1-into-release_0.3.0
+[ $rc = 3 ] && [ -d "$cp" ] || no "(setup) the hotfix does not stop on the conflict with release/0.3.0: rc=$rc $(out)"
+echo 0.3.0 > "$cp/VERSION"; keep_hotfix_section "$cp" 0.2.1; git -C "$cp" add -A; git -C "$cp" commit -q --no-edit
+run $L finish 0.2.1 --hotfix --resolved --plan "$t1" --approved go
+[ $rc = 0 ] && [ "$(tip 0.2.1)" = "$(tip master)" ] && git -C "$R" merge-base --is-ancestor 0.2.1 release/0.3.0 && git -C "$R" merge-base --is-ancestor "$b" release/0.3.0 \
+  && ok "a hotfix goes into an open release branch that holds a refused commit of its own: that commit is not new to it" || no "hotfix into release: rc=$rc $(out)"
+run $L verify 0.3.0; [ $rc = 1 ] && saw "count=1 commits=${b:0:12}\"" && ok "and the release itself is refused for it" || no "release after hotfix: rc=$rc $(out)"
+
+# 13f. develop is never read, also when repo.long_lived does not name it
+git -C "$R" update-ref refs/heads/release/0.3.0 "$b~1"; rm -rf "$T/s/release/"*; dd=$(addc develop "$T/m/co"); git -C "$R" branch -f release/0.4.0 develop
+answers "$RULE | .repo.long_lived = [\"master\"] | .test_command = \"echo ran >> $T/ran\""; run $L verify 0.4.0
+[ $rc = 0 ] && [ -n "$dd" ] && ok "a commit of develop is not read for a release when repo.long_lived names master alone" || no "long_lived master: rc=$rc $(out)"
+git -C "$R" branch -q -D release/0.4.0 release/0.3.0
+
+# a branch that shares no history with master is joined by the push: the label stands before the ones of the join, and the head with the join commit is read again
+fans "$RULE"; git -C "$R" branch release/0.9.0 develop; addc release/0.9.0 "$T/m/clean" >/dev/null; m0=$(tip master); git -C "$R" update-ref refs/heads/master "$(git -C "$R" commit-tree -m snapshot 'master^{tree}')"
+rplan push 0.9.0; t1=$TOK; run $L push 0.9.0 --plan "$t1" --approved go; git -C "$R" update-ref refs/heads/master "$m0"
+[ $rc = 0 ] && [ "$(ot heads/release/0.9.0)" = "$(tip release/0.9.0)" ] && [ "$(jq -c '[.basis[]? | select(.lines != []) | .label] | .[-4:]' "$T/s/plans/$t1.json")" = '["pull-request","trailer-policy","join","master"]' ] \
+  && ok "a push that joins the history of master goes through under the rule, its label before those of the join" || no "join: rc=$rc $(out)"
+git -C "$R" push -q origin :release/0.9.0; git -C "$R" branch -q -D release/0.9.0
+
+# 13g. the rule off: the plans say nothing of it and their tokens are the ones of the lines they had; a refused line goes through; release.tag_sign
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop; git -C "$w" merge -q -s ours -m "Merge branch 'master' into develop" master; git -C "$R" worktree remove --force "$w"   # the hotfix, which went into 0.3.0
+git -C "$R" push -q origin master develop; fans '.review = {trailer_policy: "none", reject_trailers: ["Signed-off-by"]}'; rstart 0.4.0; addc release/0.4.0 "$T/m/co" >/dev/null; run $L verify 0.4.0; vrc=$rc; rplan push 0.4.0
+[ $vrc = 0 ] && [ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | select(.lines != []) | .label]' "$T/s/plans/$TOK.json")" = '["project","branch","head","push-dest","pull-request"]' ] && ok "rule off: verify passes, the plan of push has no word of it" || no "off push: $vrc $rc $(out)"
+must apply push 0.4.0; rplan finish 0.4.0
+[ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | .label] | .[-3:]' "$T/s/plans/$TOK.json")" = '["tag-sign","pull-request","checks"]' ] && ok "nor the plan of finish" || no "off finish plan: $rc $(out)"
+SIGN='.owner = {principal: "owner@test.invalid", application: "ssh:app-owner"} | .release = {tag_sign: true}'
+KEY2='.review = {trailer_policy: "reject"}'; b=$(tip release/0.4.0); git -C "$R" update-ref refs/heads/release/0.4.0 "$b~1"; git -C "$R" push -q --force origin release/0.4.0; git -C "$R" fetch -q origin
+fans "$KEY2 | $SIGN"; must rplan finish 0.4.0; t1=$TOK; S0=$(state); rhook "Merge tag"; run $L finish 0.4.0 --plan "$t1" --approved go
+[ $rc = 1 ] && code finish-trailer-rejected "release finish" && unmoved && [ -z "$(git -C "$R" for-each-ref refs/qargi/pending)" ] && ok "an owner-signed finish is held to the rule before it is prepared: no record, no pending ref" || no "signed: rc=$rc $(out)"
+rm -f "$R/.git/hooks/commit-msg"; run $L finish 0.4.0 --plan "$t1" --approved go
+[ $rc = 4 ] && [ -n "$(git -C "$R" for-each-ref refs/qargi/pending)" ] && ok "and without the hook it is prepared for the signature" || no "prepared: rc=$rc $(out)"
 tmp_empty && ok "and TMPDIR is empty at the end" || no "TMPDIR holds: $(ls -A "$T/tmp")"
 fi
 
