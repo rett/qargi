@@ -292,7 +292,7 @@ finishable_gate() {
       rc=0; trailer_scan "$h" || rc=$?
       case $rc in
         0) ;;
-        1) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: $TRAILER_N commit(s) of $BR that no long-lived branch holds carry an attribution line the project refuses ($TRAILER_HITS); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge), then verify the new head$(trailer_join_clear)";;
+        1) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: $TRAILER_N commit(s) of $BR that no long-lived branch holds carry an attribution line the project refuses ($TRAILER_HITS); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge; a merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word), then verify the new head$(trailer_join_clear)";;
         *) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: the attribution lines of the commits of $BR that no long-lived branch holds could not be checked ($TRAILER_WHY), and finish refuses until they can be; clear it: $TRAILER_FIX";;
       esac
       rc=0
@@ -1285,7 +1285,7 @@ case $verb in
     if branch_exists develop; then draft_gate "$h" develop "feature finish" "$BR"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
     # under review.trailer_policy reject no commit that a long-lived branch does not hold yet carries a refused attribution line (finish-trailer-rejected)
-    trailer_gate "feature finish" "$BR" "$h" "Reword them on $BR, which no long-lived branch holds: clean the feature's runs first (qargi local clean RUN), then git commit --amend for the tip, or git rebase -i --rebase-merges develop with reword (merge -c for a merge commit). Then qargi feature verify $NAME_ARG (a pass counts only at the head it ran on) and finish$(trailer_join_clear)"
+    trailer_gate "feature finish" "$BR" "$h" "Reword them on $BR, which no long-lived branch holds: clean the feature's runs first (qargi local clean RUN), then git commit --amend for the tip, or git rebase -i --rebase-merges develop with reword (merge -c for a merge commit). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then qargi feature verify $NAME_ARG (a pass counts only at the head it ran on) and finish$(trailer_join_clear)"
     [ "$(verified "$BR")" = "$h pass" ] || die "the whole suite has no passing run at the head of $BR (qargi feature verify $NAME_ARG); the branch must not move after it"
     finish_remote_gate "$(cat "$(rec "$BR")")" "$h"
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"

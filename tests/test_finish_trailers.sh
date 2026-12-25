@@ -364,7 +364,7 @@ plan() { run $F finish "$@"; TOK=$(tok < "$T/o"); }   # NAME [OPTION]: the plan 
 fans "$RULE"; start two2; a1=$(addc feature/two2 "$T/m/co"); addc feature/two2 "$T/m/clean" >/dev/null; a2=$(addc feature/two2 "$T/m/key"); d0=$(tip develop); h=$(tip feature/two2)
 run $F verify two2
 [ $rc = 1 ] && code verify-not-finishable "feature verify" && grep -q 'checks=finish-trailer-rejected"' "$T/e" && [ ! -e "$T/ran" ] && [ ! -e "$REC/app-feature_two2.json" ] \
-  && sawf "  finish-trailer-rejected: 2 commit(s) of feature/two2 that no long-lived branch holds carry an attribution line the project refuses (${a1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${a2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by)); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge), then verify the new head" \
+  && sawf "  finish-trailer-rejected: 2 commit(s) of feature/two2 that no long-lived branch holds carry an attribution line the project refuses (${a1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${a2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by)); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge; a merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word), then verify the new head" \
   && ok "feature verify refuses a head with refused lines (verify-not-finishable, the check named with each commit and line) before the suite runs" || no "verify: rc=$rc $(out)"
 run $F verify two2 --checkpoint
 [ $rc = 0 ] && [ -e "$T/ran" ] && sawf '  finish-trailer-rejected: 2 commit(s) of feature/two2 ' && sawf 'the run goes on as a deliberate checkpoint' && ok "with --checkpoint the same is a note and the run goes on" || no "checkpoint: rc=$rc $(out)"
@@ -373,7 +373,7 @@ for o in "" "--dry-run" "--plan 0123456789ab --approved go"; do
   run $F finish two2 $o
   [ $rc = 1 ] && code finish-trailer-rejected "feature finish" && ! saw '^plan token: ' && [ "$(tip develop)" = "$d0" ] && [ "$(tip feature/two2)" = "$h" ] \
     && sawf "feature finish: 2 commit(s) of feature/two2 carry an attribution line the project refuses (review.trailer_policy reject): ${a1:0:12}, ${a2:0:12}; nothing was run, merged, moved or pushed" \
-    && sawf "Reword them on feature/two2, which no long-lived branch holds: clean the feature's runs first (qargi local clean RUN), then git commit --amend for the tip, or git rebase -i --rebase-merges develop with reword (merge -c for a merge commit). Then qargi feature verify two2 (a pass counts only at the head it ran on) and finish" \
+    && sawf "Reword them on feature/two2, which no long-lived branch holds: clean the feature's runs first (qargi local clean RUN), then git commit --amend for the tip, or git rebase -i --rebase-merges develop with reword (merge -c for a merge commit). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then qargi feature verify two2 (a pass counts only at the head it ran on) and finish" \
     && ok "feature finish ${o:-(plan)} refuses the head although its suite passed: both commits named, develop unmoved" || no "finish $o: rc=$rc $(out)"
 done
 
@@ -415,6 +415,20 @@ for q in '.' '.review = {trailer_policy: "reject", reject_trailers: ["Signed-off
 done
 fans "$RULE"; run $F finish two2 --plan "$t1" --approved go
 [ $rc = 0 ] && [ "$(tip develop)" != "$d0" ] && ! tip feature/two2 >/dev/null && ok "with the rule as planned the finish goes through" || no "finish: rc=$rc $(out)"
+
+# the text followed for a commit below a merge that was resolved by hand to the branch's own content: the merge and the commit it brought in stay in the history
+start hm; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop
+echo theirs > "$w/f"; git -C "$w" add f; git -C "$w" commit -q -m "their f"; side=$(git -C "$w" rev-parse HEAD); git -C "$w" switch -q feature/hm
+echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q -F "$T/m/co"; git -C "$w" merge -q "$side" >/dev/null 2>&1; echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q -m "Merge their f"; h=$(tip feature/hm)
+HAND="merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word"
+for v in "verify a" "finish A"; do
+  run $F "${v% *}" hm; [ $rc = 1 ] && sawf "${v#* } $HAND" && ok "feature ${v% *} says how a merge resolved by hand survives the reword" || no "hm ${v% *}: rc=$rc $(out)"
+done
+GIT_SEQUENCE_EDITOR='sed -i "s/^pick/reword/"' GIT_EDITOR='sed -i "/^Co-Authored/d"' git -C "$w" rebase -q -i --rebase-merges develop >/dev/null 2>&1; rrc=$?
+echo ours > "$w/f"; git -C "$w" add f; git -C "$w" commit -q --no-edit; GIT_EDITOR=true git -C "$w" rebase --continue >/dev/null 2>&1; git -C "$R" worktree remove --force "$w"
+run $F verify hm
+[ $rrc != 0 ] && [ $rc = 0 ] && [ "$(tip feature/hm)" != "$h" ] && git -C "$R" diff --quiet "$h" feature/hm && [ "$(git -C "$R" rev-list --merges --count develop..feature/hm)" = 1 ] && git -C "$R" merge-base --is-ancestor "$side" feature/hm \
+  && ok "a commit below a merge resolved to the branch's own content is reworded as the text says: the merge and what it merged are still there, and the head is verified" || no "merge kept: $rrc $rc $(git -C "$R" log --graph --oneline develop..feature/hm) $(out)"
 
 offn=0
 # 12c. the rule off: a refused line passes, no line of the plan speaks of it, and the token is the one of the nine lines it had before
