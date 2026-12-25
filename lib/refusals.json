@@ -3327,6 +3327,20 @@
         {"verbs": ["project set", "project unset"], "text": "qargi: push-answer-unapproved: PATH would widen the push answers of PROJECT (N); a widening takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: push-answer-unapproved: the answers would widen N of PROJECT (what is pushed to origin without the owner being asked each time), which no whole answers file stores: hold the push answers as they are stored or narrower (out of the file when none is stored), and widen them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
       ]
+    },
+    "trailer-rule-unapproved": {
+      "rule": "Weakening the attribution rule takes a plan token and the owner's words",
+      "why": "review.trailer_policy reject stops a finish that would carry an attribution line, and a check has no override: switching it off, taking a key out of review.reject_trailers, or adding a branch whose commits are never read (repo.long_lived, upstream.into) lets such a commit through",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the weakening of the attribution rule has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter", "host": "show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter"},
+      "sites": [
+        {"verbs": ["project set", "project unset"], "text": "qargi: trailer-rule-unapproved: PATH would weaken the attribution rule of PROJECT (N); a weakening takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init", "project new", "project attach"], "text": "qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of PROJECT (N), which no whole answers file does: hold these answers as they are stored or stricter, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
+      ]
     }
   }
 }

@@ -1528,7 +1528,12 @@ class Skills(HookCase):
                 r = self.bash(c)
                 self.assertEqual(r.returncode, 2, c)
                 self.assertIn("qargi project set of %s changes" % path, r.stderr, c)
-        for c in ("qargi project set p cis v", "qargi project set p ci_jobs v", "qargi project set p methodology v", "qargi project set p methodology_accepted_x v",
+        for path in ("repo", "repo.long_lived", "repo.long_lived.0"):      # the branches whose commits no finish reads for an attribution line
+            for form in ("qargi project set p %s v --approved x", "cd / && qargi project set p %s v", "./lib/project.sh set p %s v"):
+                r = self.bash(form % path)
+                self.assertEqual(r.returncode, 2, form % path)
+                self.assertIn("qargi project set of %s changes the long-lived branches" % path, r.stderr)
+        for c in ("qargi project set p repo.path v", "qargi project set p repo.long_lived_x v", "qargi project set p cis v", "qargi project set p ci_jobs v", "qargi project set p methodology v", "qargi project set p methodology_accepted_x v",
                   "qargi project set p verifier x", "qargi project set p verify_x v", "echo qargi project set p verify.environment x", "echo qargi project set p ci.not_gates x", "qargi project show p"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))

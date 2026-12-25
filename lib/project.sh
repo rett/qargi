@@ -41,9 +41,14 @@
 #                                         words, and then writes a second audit line, project:push-grant; a narrowing is plain and says what
 #                                         narrowed; a member run sets none of them, in either direction (member-lead-verb, exit 2); init, new and
 #                                         attach store no file that widens them against the stored ones (none stored: the defaults), and in a
-#                                         member run none that changes them
+#                                         member run none that changes them. The attribution rule (review.trailer_policy reject;
+#                                         lib/gated_answers.py TRAILER_ANSWERS) is weakened only with a plan token and the owner's words while it is
+#                                         on (trailer-rule-unapproved): the policy to any value but reject, a key out of review.reject_trailers, a
+#                                         branch into repo.long_lived or upstream.into that a finish read until now; the audit line is
+#                                         project:trailer-rule-weakened; switching it on and a stricter rule are plain; a member run changes the
+#                                         review answers of the rule in neither direction; init, new and attach store no file that weakens it
 #   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
-#                                         that take a plan token; the options are for verify.environment, the owner answers and the push answers only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
+#                                         that take a plan token; the options are for verify.environment, the owner answers, the push answers and the attribution rule only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
 #                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
 #                                         review.*, backlog.*) is the same as not set; unset removes the key itself
 #   project.sh new NAME [--methodology M] [--dir D] [--url U] [--deployment ID] [--param k=v] [--plan T --approved W]
@@ -1154,6 +1159,72 @@ push_refuse() {
   fi
   PUSH_NOTE="note: the answers narrow the push answers of $n ($changes)"
 }
+# The attribution rule (review.trailer_policy reject; lib/gated_answers.py TRAILER_ANSWERS has the four answers it is read from and what weakens it). A
+# change that weakens it while it is on takes a plan token over the four rows the plan shows and the owner's words, in set and unset alike; switching it
+# on, a stricter rule and every change while it is off are plain for the lead. A member run changes neither review.trailer_policy nor
+# review.reject_trailers, in either direction, and none of the four so that the rule gets weaker; a whole answers file (init, new, attach) never weakens it
+trailer_path() { case $1 in review|review.trailer_policy|review.trailer_policy.*|review.reject_trailers|review.reject_trailers.*|repo|repo.long_lived|repo.long_lived.*|upstream|upstream.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change the rule
+trailer_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "weakened" && $4 != "changed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 4) }'; }   # the four rows of trailer-changed on standard input, each of four fields
+trailer_rows_weak() { awk -F'\t' '$4 == "weakened" { printf "%s%s", (n++ ? ", " : ""), $1 }'; }   # the weakened answers of the rows on standard input, comma separated
+trailer_rows_changes() { awk -F'\t' '$4 != "unchanged" { printf "%s%s %s -> %s", (n++ ? ", " : ""), $1, $2, $3 }'; }   # every row that changes on standard input as "PATH OLD -> NEW, ..."
+# trailer_member_refuse VERB OBJECT NAME: in a member run, refuse qargi project VERB of OBJECT (a path, or the project NAME for a whole file), which changes the
+# attribution rule, with one line of why and member-lead-verb (exit 2); a check that cannot tell is refused with exit 2 (fail closed). Returns 0 outside a member run
+trailer_member_refuse() {
+  local mrc=0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+  case $mrc in
+    3) return 0;;
+    0) echo "qargi: project $1 of $2 is not available in a member run: it changes which commits a finish refuses for an attribution line; propose the value in your report" >&2
+       QARGI_VERB="project $1" PROJECT=$3 refuse member-lead-verb;;
+    *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes which commits a finish refuses for an attribution line" >&2; exit 2;;
+  esac
+}
+# trailer_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH trailer_path names, after validate. A change that does not weaken the
+# rule passes and prints nothing. A weakening passes only when --plan names the token of the four rows ($PLAN_ARG) and the owner's words are given
+# ($APPROVED); it sets TRAILER_WEAK (the rows that change) for the audit line project:trailer-rule-weakened. Otherwise it prints the plan and the token
+# (the last line of standard output) and the refusal on standard error, and returns 1
+trailer_answer_gate() {
+  local rows weak tok
+  TRAILER_WEAK=''
+  rows=$(python3 -I "$OWNER_PY" trailer-changed "$3" "$PROJ_DIR/$1.json") && trailer_rows_ok <<<"$rows" \
+    || { echo "qargi: the answers of the attribution rule of $1 could not be compared; nothing changed" >&2; return 1; }
+  weak=$(trailer_rows_weak <<<"$rows")
+  [ -n "$weak" ] || return 0
+  trailer_member_refuse "$4" "$2" "$1"
+  tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$rows"; } | plan_token --basis "project:name path:name attribution-rule:name" --verb "project $4" --target "$1:$2")
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+    TRAILER_WEAK=$(trailer_rows_changes <<<"$rows")
+    return 0
+  fi
+  echo "plan: project $4 $1 $2 weakens the attribution rule of $1 (which commits a finish refuses for an attribution line):"
+  awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s (%s)\n", $1, $2, $3, $4 }' <<<"$rows"
+  echo "qargi: trailer-rule-unapproved: $2 would weaken the attribution rule of $1 ($weak); a weakening takes a plan token and the owner's words; nothing changed" >&2
+  if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values)" >&2; fi
+  # the token is the last line of standard output, a line of its own, as for the push answers; the refusal stays on standard error
+  if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
+  else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
+  return 1
+}
+trailer_record() { # NAME PATH: after the answers are stored, the audit line of a weakening and the line that says what changed of the rule
+  [ -n "$TRAILER_WEAK" ] || return 0
+  audit_log "project:trailer-rule-weakened" "$1 $2 ($TRAILER_WEAK)"
+  echo "attribution rule of $1: weakened with the owner's words ($TRAILER_WEAK); audit line project:trailer-rule-weakened"
+}
+# trailer_refuse NEWFILE [STOREDFILE]: the check of the attribution rule on the routes that store a whole answers file (init, new, attach, beside push_refuse):
+# a file that weakens the stored rule is refused (trailer-rule-unapproved, return 1; none stored, or a stored rule that is off: nothing to weaken); in a
+# member run a file that changes review.trailer_policy or review.reject_trailers, or weakens the rule, is refused (member-lead-verb, exit 2)
+trailer_refuse() {
+  local rows n weak
+  [ -f "${2:-}" ] || set -- "$1" /dev/null
+  rows=$(python3 -I "$OWNER_PY" trailer-changed "$1" "$2") && trailer_rows_ok <<<"$rows" \
+    || { echo "qargi: the answers of the attribution rule could not be compared with the stored ones; nothing stored" >&2; return 1; }
+  weak=$(trailer_rows_weak <<<"$rows")
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  if [ -n "$weak" ] || [ -n "$(head -n 2 <<<"$rows" | trailer_rows_changes)" ]; then trailer_member_refuse "$verb" "$n" "$n"; fi
+  [ -n "$weak" ] || return 0
+  echo "qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of $n ($weak), which no whole answers file does: hold these answers as they are stored or stricter, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
 verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words
   [ "$VENV_WRITE" = 0 ] || venv_py approved set "$1" "$VENV_NEW" --by "$3" --state "$DA_STATE" >/dev/null \
     || die "$1: the answers are stored, but the approved declaration could not be recorded; the next verify refuses until it is: qargi project set $1 verify.environment JSON"
@@ -1216,6 +1287,7 @@ PY
     render_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     owner_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     push_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    trailer_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
     ans_stage
@@ -1298,6 +1370,7 @@ PY
       render_refuse "$f" || { rm -f "$f"; exit 1; }   # the detected answers hold no render; a file that did would be refused
       owner_refuse "$f" || { rm -f "$f"; exit 1; }    # nor an owner answer
       push_refuse "$f" || { rm -f "$f"; exit 1; }     # nor a push answer wider than the defaults
+      trailer_refuse "$f" || { rm -f "$f"; exit 1; }  # nothing is stored, so there is no rule to weaken; a member run is refused
       answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
@@ -1423,6 +1496,7 @@ PY
     render_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }   # detection holds no render and --force keeps the stored one; checked all the same
     owner_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }    # the same for the owner answers
     push_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }     # and the push answers: --force keeps the stored grant, which passes
+    trailer_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }  # and the attribution rule: the long-lived branches are what detection found
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
     mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" || { rm -f "$f"; fail "could not make $PROJ_DIR; nothing stored"; }
@@ -1535,7 +1609,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does); $path takes neither";; esac
+    case $path in verify|verify.*|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
     # the id of the project is made once by qargi and no verb changes it
@@ -1583,6 +1657,8 @@ PY
     # direction, nor lead, lead.push or branches as a whole object (the plan token is printed to whoever asks, so the owner's words are the barrier, and an
     # agent's words are no one's approval); as for verify above, fail closed
     if push_path "$path"; then push_member_refuse set "$path" "$n"; fi
+    # nor the attribution rule, in either direction; of repo.long_lived and upstream only a change that weakens it, which the gate below finds
+    case $path in review|review.trailer_policy|review.trailer_policy.*|review.reject_trailers|review.reject_trailers.*) trailer_member_refuse set "$path" "$n";; esac
     # The answers that decide what an agent may run on and whether it may run without a read-only barrier or member sandbox are
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
@@ -1626,12 +1702,14 @@ PY
     case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" set || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
+    if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"
     echo "$n: $path = $val$(set_note "$n" "$path" "$val")"
     echo "was: $was"
     if push_path "$path"; then push_record "$n" "$path"; fi
+    if trailer_path "$path"; then trailer_record "$n" "$path"; fi
     [ -z "$carry" ] || echo "note: models.provider was the single name '$carry'; it is now one name per surface, and the surface you did not set keeps '$carry'"
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac
     case $path in models.provider|models.provider.local) reads_warn "$(pymod provider of-if-set "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null)" "" "$n";; esac;;
@@ -1644,7 +1722,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does); $path takes neither";; esac
+    case $path in verify|verify.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does); $path takes neither";; esac
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     # the check answers 0 (a member run) or 3 (not one); any other status (python missing, the module unreadable, a traceback) is a failure to tell,
     # and an unknown caller is refused (fail closed), with python's own message left on stderr
@@ -1671,12 +1749,14 @@ PY
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" unset || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
+    if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac
     audit_log "project:unset" "$n $path (was: ${was:0:200})"
     echo "$n: $path removed$(set_note "$n" "$path" "$was")"
     echo "was: $was"
     if push_path "$path"; then push_record "$n" "$path"; fi
+    if trailer_path "$path"; then trailer_record "$n" "$path"; fi
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac;;
   link|unlink)
     # the project's resources, linked from where qargi keeps them: the plan first (one token for all), the change only for that plan. A link

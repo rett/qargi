@@ -67,6 +67,20 @@ one counts as a widening.
   gated_answers.py push-changed NEWFILE [STORED]  the seven push answers, NEWFILE against STORED (absent or empty: none stored), in the order
                                                  above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, the values as JSON and KIND widened,
                                                  narrowed or unchanged
+
+The attribution rule (review.trailer_policy reject) makes qargi review check, feature verify and finish and the release verbs refuse a commit
+with an attribution line. The answers it is read from (lib/gitflow.sh trailer_load) are not stored here either: a change that weakens the rule
+while it is on takes a plan token and the owner's words in qargi project set and unset (lib/project.sh trailer_answer_gate), and no whole
+answers file weakens it. Switching it on, making it stricter and every change while it is off are plain. The one list of them, TRAILER_ANSWERS,
+with what counts as a weakening (trailer_changed):
+  review.trailer_policy   any value but reject: every other one (none, null, an unknown word, no review object) is read as off
+  review.reject_trailers  a key taken out that no key left covers (letter case does not count, and X-* covers X-Request-Id); so an emptied or
+                          removed list, and a value that is no list of keys
+  repo.long_lived         a branch the rule read until now: a finish never reads a commit that a long-lived branch or the upstream line holds
+  upstream.into           the same: the upstream line of a fork (null: no upstream object; "upstream" when the object names none)
+
+  gated_answers.py trailer-changed NEWFILE [STORED]  the four answers, NEWFILE against STORED (absent or empty: none stored, so no rule), in the
+                                                 order above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND weakened, changed or unchanged
 A file that cannot be read exits 2."""
 import json
 import os
@@ -191,6 +205,60 @@ def push_changed(new, old):
     (path, old value, new value, kind), kind widened, narrowed or unchanged."""
     a, b = push_policy(new), push_policy(old or {})
     return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
+
+
+# the answers the attribution rule is read from (lib/gitflow.sh trailer_load), in the order a plan shows them
+TRAILER_ANSWERS = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into")
+
+
+def trailer_policy(doc):
+    """The effective answers of the attribution rule in the answers DOC, {path: value}, as lib/gitflow.sh trailer_load reads them: null and false
+    count as absent, and an absent answer as its default. upstream.into is null when there is no upstream object, or an empty one."""
+    doc = doc if isinstance(doc, dict) else {}
+    review = doc.get("review") if isinstance(doc.get("review"), dict) else {}
+    repo = doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
+    up = doc.get("upstream") if isinstance(doc.get("upstream"), dict) else {}
+
+    def held(node, key, default):
+        value = node.get(key)
+        return default if value is None or value is False else value
+
+    return {"review.trailer_policy": held(review, "trailer_policy", "none"),
+            "review.reject_trailers": held(review, "reject_trailers", []),
+            "repo.long_lived": held(repo, "long_lived", ["master", "develop"]),
+            "upstream.into": held(up, "into", "upstream") if up else None}
+
+
+def trailer_on(doc):
+    """Is the attribution rule on in the answers DOC? Only the value reject switches it on."""
+    return trailer_policy(doc)["review.trailer_policy"] == "reject"
+
+
+def _trailer_unread(policy):
+    """The branches whose commits a finish never reads under the effective answers POLICY: the long-lived ones and the upstream line."""
+    long_lived = policy["repo.long_lived"]
+    return {b for b in (long_lived if isinstance(long_lived, list) else []) + [policy["upstream.into"]] if isinstance(b, str)}
+
+
+def _trailer_covers(wide, key):
+    """Does the refused key WIDE refuse every line the key KEY refuses? * stands for letters, digits and hyphens; letter case does not count."""
+    return re.fullmatch("[a-z0-9*-]*".join(re.escape(p) for p in wide.lower().split("*")), key.lower()) is not None
+
+
+def trailer_changed(new, old):
+    """The answers of the attribution rule in the answers NEW against OLD (OLD None: nothing stored), in the order of TRAILER_ANSWERS: a list of
+    (path, old value, new value, kind), kind weakened, changed or unchanged. Nothing is weakened while the rule of OLD is off."""
+    a, b = trailer_policy(new), trailer_policy(old or {})
+    on = b["review.trailer_policy"] == "reject"
+    keys, had = a["review.reject_trailers"], b["review.reject_trailers"]
+    lists = all(isinstance(v, list) and all(isinstance(k, str) for k in v) for v in (keys, had))
+    read_until_now = {"repo.long_lived": _trailer_unread(dict(a, **{"upstream.into": None})) - _trailer_unread(b),
+                      "upstream.into": _trailer_unread(dict(a, **{"repo.long_lived": []})) - _trailer_unread(b)}
+    weaker = {"review.trailer_policy": a["review.trailer_policy"] != "reject",
+              "review.reject_trailers": not lists or any(not any(_trailer_covers(k, h) for k in keys) for h in had),     # not comparable: fail closed
+              "repo.long_lived": bool(read_until_now["repo.long_lived"]),
+              "upstream.into": bool(read_until_now["upstream.into"])}
+    return [(p, b[p], a[p], "unchanged" if _json(a[p]) == _json(b[p]) else "weakened" if on and weaker[p] else "changed") for p in TRAILER_ANSWERS]
 
 
 def sandbox_acceptances(doc):
@@ -509,7 +577,24 @@ def push_main(argv):
     return 2
 
 
+def trailer_main(argv):
+    """The verb trailer-changed (the module's header)."""
+    if len(argv) not in (2, 3):
+        print("usage: gated_answers.py trailer-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = trailer_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+    except ValueError as e:
+        print("qargi: the answers of the attribution rule cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    for path, old, new, kind in rows:
+        print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+    return 0
+
+
 def main(argv):
+    if argv and argv[0] == "trailer-changed":
+        return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):
         return owner_main(argv)
     if argv and argv[0] in ("push-policy", "push-changed"):

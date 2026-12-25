@@ -457,6 +457,7 @@ EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site
 PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.runtime(?:\..*)?")   # profiles.<name>.runtime: which runtime a profile's member runs on (it selects among the runtimes the owner approved); a whole profile, or all of them, holds it
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
 PUSH_ANSWER_PATH = re.compile(r"lead|lead\.push(?:\..*)?|branches|branches\.push_features|branches\.push_develop")   # the push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop) and the objects that hold them: what is pushed to origin without the owner being asked; a widening takes a plan token and the owner's words (lib/project.sh), a member changes none in either direction. lead.model, lead.effort, lead.context_window and branches.delete_merged stay open
+TRAILER_BRANCH_PATH = re.compile(r"repo|repo\.long_lived(?:\..*)?")   # the branches whose commits no finish reads for an attribution line (lib/gated_answers.py TRAILER_ANSWERS; review and upstream, the others of the rule, are kept whole above and below), and the object that holds them. repo.url and repo.path stay open
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
 XARGS_VALUE_OPTS = {"-I", "-J", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
@@ -778,7 +779,7 @@ class TooDeep(TooSlow):
 def member_kept_answer(path):
     """Why a member may not set the answer at the dotted PATH with qargi project set (the models answers, EXECUTED_ANSWERS, runs, packs,
     IDENTITY_ANSWERS, profiles.<name>.runtime and roles.<role>.tools, whole or below it, and the push answers with the objects that hold them,
-    PUSH_ANSWER_PATH), or None when it may. The one predicate of the answers the
+    PUSH_ANSWER_PATH, and repo.long_lived with repo, TRAILER_BRANCH_PATH), or None when it may. The one predicate of the answers the
     guard keeps from a member: the plan of qargi lead state import (lib/lead_state.py answer_changes) shows the value of each such answer an import
     adds or changes."""
     if path == "models.reads_ack" or path.startswith("models.reads_ack."):
@@ -794,13 +795,15 @@ def member_kept_answer(path):
     if path == "packs" or path.startswith("packs."):
         return "qargi project set of %s opts the project out of the packs render check (packs.none) and is not available to an agent: propose the value in your report" % path
     if path in IDENTITY_ANSWERS or path.startswith(tuple(a + "." for a in IDENTITY_ANSWERS)):
-        return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights), and is not available to an agent: propose the value in your report" % path
+        return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights; weakening the policy takes a plan token and the owner's words), and is not available to an agent: propose the value in your report" % path
     if PROFILE_RUNTIME_PATH.fullmatch(path):
         return "qargi project set of %s changes which runtime the members of a profile run on (profiles.<name>.runtime: another barrier, another sign-in, another executable) and is not available to an agent: propose the answer in your report" % path
     if ROLE_TOOLS_PATH.fullmatch(path):
         return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
     if PUSH_ANSWER_PATH.fullmatch(path):
         return "qargi project set of %s changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report" % path
+    if TRAILER_BRANCH_PATH.fullmatch(path):
+        return "qargi project set of %s changes the long-lived branches, whose commits no finish reads for an attribution line (repo.long_lived: adding one weakens review.trailer_policy, which takes a plan token and the owner's words), and is not available to an agent: propose the value in your report" % path
     return None
 
 
