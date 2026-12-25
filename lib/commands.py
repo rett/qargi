@@ -1478,8 +1478,10 @@ COMMANDS = {
                  "guard: `qargi` is found on PATH and `qargi __guard` answers as the guard does (it allows a harmless call and refuses git push). "
                  "answers: the stored answers of the project pass qargi project validate; a warning lists up to 10 problems (never a failure). "
                  "members: no member of the project is missing, stale or edited (the states of qargi agent list); a warning gives the qargi agent refresh line of each. "
+                 "It is ok only when the list accounts for every member that agents.json records; what it leaves out is unknown. "
                  "instances: no cloud instance of the project has an older prompt than the one rendered now (prompt STALE in qargi instances list), read offline from the hash recorded at the last refresh: the cloud is never asked, "
-                 "and an instance with no recorded hash is unknown, as not checked. "
+                 "and an instance with no recorded hash, or whose prompt cannot be rendered now (prompt not compared), is unknown, as not checked. "
+                 "In these three rows a file that cannot be read is unknown with the reason, and a name that is not valid is said to be that and stands in no command. "
                  "shm: the free space under /dev/shm (QARGI_RUN_TMP moves it) and the orphaned qargi-run.* directories there, the listing of qargi local clean --orphans; it warns on "
                  "an orphan or on less than 10% free (QARGI_DOCTOR_MIN_FREE moves the limit, in percent). "
                  "window-source: where the context-window table of the project's local runtime comes from (its definition, or the answer lead.context_window, which overrides the "
@@ -1519,7 +1521,7 @@ COMMANDS = {
                  "--json prints {project, checks: [{name, status, detail, fix}], warnings, failures, strict, exit}. "
                  "With --stored it checks every stored project and nothing of the host: the rows answers, members and instances of each, sorted by project, from one qargi agent list, one qargi instances list and one "
                  "qargi project validate for each project (at most 4 at once), offline. With --json each check then has a project key and the document has \"stored\": true. It takes no project and no --managed, and in a member's run it is refused "
-                 "(member-lead-verb, exit 2) before anything is read. The end of qargi upgrade prints it. "
+                 "(member-lead-verb, exit 2) before anything is read. One more line, unknown, names the projects that have members or instances and no stored answers. The end of qargi upgrade prints it. "
                  "With --managed it makes none of these checks and checks instead, inside the environment it runs in, that nothing of the forbidden list of a managed lead is reachable "
                  "(the section forbidden of qargi paths --json, the conditions of the lead seat's R101): one line per id, ok or fail, a failure naming the check of R101 it makes "
                  "(authority-store: a stat of the authority store where the authority side resolves it fails; credentials-directory: a stat of CONF/credentials fails; owner-keys: no file of ~/.ssh "
@@ -1676,7 +1678,7 @@ COMMANDS = {
                           opt("--no-session", "do not start a standby session"), ASKED, PLAN, APPROVED],
                          desc="Usually you provision (qargi provision) and the instance is registered for you.",
                          examples=["qargi instances init --location local --agent ./agent.md --name acme-build"]),
-            "list": verb("List the instances (cloud ones whose prompt is out of date are marked STALE) and their active sessions", [], [opt("--reconcile", "flag live sessions the tracker does not know")]),
+            "list": verb("List the instances (a cloud one is marked `prompt STALE` when its prompt is out of date and `prompt not compared` when that is not known) and their active sessions", [], [opt("--reconcile", "flag live sessions the tracker does not know")]),
             "show": verb("Show an instance and what is stale or misnamed", [("NAME", "instance")], [opt("--reconcile", "also flag untracked live sessions")]),
             "remove": verb("Forget an instance (the registry entry only)", [("NAME", "instance")], desc="Refused while it has open sessions."),
             "budget": verb("Change the spend ceiling of the instance's deployment", [("NAME", "instance:cloud"), ("CENTS", "cents")], [ASKED, opt("--session", "also change this running session", "SID", "session:active")]),

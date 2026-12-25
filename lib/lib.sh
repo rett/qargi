@@ -1206,9 +1206,10 @@ prompt_stamp() { # role project
   jq -nc --arg s "$sha" --arg k "$k" '{sha: $s, skill: $k}'
 }
 
-# prompt_state INSTANCE: current | stale skill | stale prompt | unknown | none. Compares the prompt rendered now with the
-# hash recorded when the agent was provisioned or last refreshed. A registry entry with no hash is
-# unknown, never stale; a local instance has no cloud prompt (none).
+# prompt_state INSTANCE: current | stale skill | stale prompt | unknown | unrendered | none. Compares the prompt rendered now with the
+# hash recorded when the agent was provisioned or last refreshed. A registry entry with no hash is unknown, never stale; one whose prompt
+# cannot be rendered now (stored answers that cannot be read) is unrendered; a local instance has no cloud prompt, and a name whose role is
+# gone has none to render (none).
 prompt_state() {
   local n=$1 rec old oldk cur
   rec=$(jq -c --arg n "$n" '.[$n] // empty' "$REG" 2>/dev/null)
@@ -1216,7 +1217,7 @@ prompt_state() {
   valid_project "${n%%-*}" && valid_role "${n#*-}" || { echo none; return 0; }
   old=$(jq -r '.prompt.sha // empty' <<<"$rec"); oldk=$(jq -r '.prompt.skill // empty' <<<"$rec")
   [ -n "$old" ] || { echo unknown; return 0; }
-  cur=$(prompt_stamp "${n#*-}" "${n%%-*}") || { echo unknown; return 0; }
+  cur=$(prompt_stamp "${n#*-}" "${n%%-*}") || { echo unrendered; return 0; }
   if [ "$(jq -r .sha <<<"$cur")" = "$old" ]; then echo current
   elif [ -n "$oldk" ] && [ "$(jq -r .skill <<<"$cur")" != "$oldk" ]; then echo "stale skill"
   else echo "stale prompt"; fi

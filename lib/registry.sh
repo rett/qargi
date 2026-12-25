@@ -142,6 +142,7 @@ prompt_report() {
     current) echo "PROMPT: current (matches the prompt rendered at $at)";;
     stale*) echo "STALE: the prompt rendered now differs from the one pushed at $at (${st#stale }); qargi instances refresh-prompt $n --asked \"...\" shows what changes";;
     unknown) echo "PROMPT: unknown (no hash recorded; the next refresh-prompt records one)";;
+    unrendered) echo "PROMPT: unknown (the prompt cannot be rendered now, so it was not compared with the hash recorded at $at)";;
   esac
 }
 
@@ -259,6 +260,7 @@ refresh_prompt() {
         [ "${n#*-}" != lead ] || echo "  (a lead's pinned member versions are checked against the cloud only by refresh-prompt without --if-stale)"
         return 0;;
       unknown) echo "no prompt hash is recorded for $n; checking the cloud";;
+      unrendered) echo "the prompt of $n cannot be rendered now, so it was not compared with the recorded hash";;
       none) die "refresh-prompt applies to cloud instances";;
       *) echo "the prompt of $n changed since it was last rendered; planning the refresh";;
     esac
@@ -316,9 +318,10 @@ case $verb in
       *) usage_die "init needs --location local|cloud";;
     esac;;
   list)
-    ps=$(for n in $(jq -r 'keys[]' "$REG"); do printf '%s\t%s\n' "$n" "$(prompt_state "$n")"; done | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')
+    # every cloud instance whose prompt is not known to be current or stale is marked: no hash on record, a prompt that cannot be rendered, a role that is gone
+    ps=$(while IFS= read -r n <&3; do printf '%s\t%s\n' "$n" "$(prompt_state "$n")"; done 3< <(jq -r 'keys[]' "$REG") | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')
     jq -r --argjson ps "$ps" 'to_entries[] | "\(.key)\t\(.value.location)\t" +
-        (if .value.location=="cloud" then "agent v\(.value.agent.version_pinned) \(.value.agent.model // "?")/\(.value.agent.effort // "?")\tenv \(.value.environment_id)" + (if (($ps[.key] // "") | startswith("stale")) then "  prompt STALE" else "" end)
+        (if .value.location=="cloud" then "agent v\(.value.agent.version_pinned) \(.value.agent.model // "?")/\(.value.agent.effort // "?")\tenv \(.value.environment_id)" + (($ps[.key] // "") | if startswith("stale") then "  prompt STALE" elif . == "current" then "" else "  prompt not compared" end)
          else "model \(.value.local.model)/\(.value.local.effort // "default")\t\(.value.local.agent_file)" end)' "$REG" | column -t -s "$(printf '\t')"
     echo "-- active sessions --"
     jq -r 'to_entries[] | select(.value.closed_at==null) | "\(.key)\t\(.value.instance)\t\(.value.status)\tlabel=\(.value.label // "-")\tcost=\(.value.list_cost // "-")\tcollected=\(.value.outputs_collected)\treview=\(.value.review_state)"' "$TRK" | column -t -s "$(printf '\t')"

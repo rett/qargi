@@ -3,7 +3,7 @@
 were asked; the run temporary parent is a directory of the test (QARGI_RUN_TMP), never the real one; the project is invented. Nothing waits for a
 fixed time. Offline. Run: python3 tests/test_doctor.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -318,15 +318,19 @@ class Stored(Base):
     def row(self, c):
         return D.render([c]).splitlines()
 
+    def members(self, **projects):
+        """A members file with the names given for each project."""
+        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {p: {n: {"roles": ["build"], "file": "/x"} for n in ns} for p, ns in projects.items()}})
+
     def test_members_that_are_stale_or_edited_warn_and_name_the_fix(self):
-        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {}})
+        self.members(app=["worker", "reviewer"])
         self.stubbed(agent=ROW)
         self.assertEqual(self.row(D.check_members("app")), ["warn  members: app: worker STALE+DRIFT", "    fix: qargi agent refresh worker --project app"])
         self.assertEqual(self.calls(), ["agent list --project app"])
         self.assertEqual(self.row(D.check_members("no")), ["ok  members: no: no member"])
 
     def test_members_that_are_current_and_a_list_that_fails(self):
-        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {}})
+        self.members(app=["worker", "scribe"], other=["worker"])
         self.stubbed(agent="app  worker  build  m/high  /x/w.md\napp  scribe  write  m/high  /x/s.md\nother  worker  build  m/high  /x/w.md (MISSING: qargi agent refresh worker --project other)\n")
         self.assertEqual(self.row(D.check_members("app")), ["ok  members: app: 2 current"])
         self.put(os.path.join(self.out, "agent"), "no members in project no yet: qargi agent add NAME\n")
@@ -334,7 +338,59 @@ class Stored(Base):
         self.put(os.path.join(self.out, "agent.rc"), "2")
         self.assertEqual(self.row(D.check_members("app")), ["unknown  members: app: not checked, qargi agent list could not read the members (exit 2)"])
 
+    def test_members_are_ok_only_when_the_list_accounts_for_each_recorded_one(self):
+        self.members(app=["worker", "scribe"])
+        unread = "unknown  members: app: not checked, qargi agent list could not read the members (%s)"
+        self.stubbed(agent="")
+        self.assertEqual(self.row(D.check_members("app")), [unread % "its output is empty"])
+        self.put(os.path.join(self.out, "agent"), "something else\n")
+        self.assertEqual(self.row(D.check_members("app")), [unread % "its output is not a list"])
+        line = "app  %s  build  m/high  /x/w.md\n"
+        blind = "not checked (qargi agent list does not give it one line)"
+        for text, want in (("no members in project app yet: qargi agent add NAME\n", "worker %s, scribe %s" % (blind, blind)), (line % "worker", "scribe " + blind),
+                           (line % "worker" + line % "scribe" * 2, "scribe " + blind),
+                           (line % "worker" + line % "scribe" + line % "ghost", "ghost not checked (listed, but not recorded in agents.json)")):
+            self.put(os.path.join(self.out, "agent"), text)
+            self.assertEqual(self.row(D.check_members("app")), ["unknown  members: app: " + want])
+
+    def test_a_name_that_is_not_valid_reaches_no_command(self):
+        bad = ["x;touch${IFS}PWN;", "a b", "--help", "x" * 41]
+        self.members(app=bad)
+        self.cloud(**{"app_build": "0" * 16, "app-b c": "0" * 16, "app-;id": "0" * 16})
+        self.stubbed(agent="".join("app  %s  build  m/high  /x (STALE: qargi agent refresh %s --project app)\n" % (n, n) for n in bad),
+                     instances="".join("%s  cloud  agent v1 m/high  env env_1  prompt STALE\n" % n for n in ("app-build", "app-b c", "app-;id")) + "-- active sessions --\n")
+        self.assertEqual(self.row(D.check_members("app")), ["unknown  members: app: " + ", ".join("'%s' not checked (not a valid name)" % n for n in bad)])
+        self.assertEqual(self.row(D.check_instances("app")),
+                         ["warn  instances: app: app-build prompt STALE, 'app-;id' not checked (not a valid name), 'app-b c' not checked (not a valid name)",
+                          '    fix: qargi instances refresh-prompt app-build --asked "..." (plan, then --plan TOKEN --approved "...")'])
+        for f in (D.check_answers, D.check_members, D.check_instances):
+            c = f("a;b")
+            self.assertEqual((c["status"], c["detail"], c["fix"]), ("unknown", "'a;b': not checked, not a valid project name", []))
+
+    def test_a_members_file_that_cannot_be_read_is_not_a_host_with_no_member(self):
+        path = os.path.join(self.conf, "agents.json")
+        self.stubbed(agent="no members yet\n")
+        os.symlink(os.path.join(self.t, "nowhere"), path)
+        said = "unknown  members: app: not checked, agents.json cannot be read (%s)"
+        self.assertEqual(self.row(D.check_members("app")), [said % "No such file or directory"])
+        os.remove(path)
+        for body, why in (("{", "it is not valid JSON"), ("[]", "it is not in the current shape")):
+            self.put(path, body)
+            self.assertEqual(self.row(D.check_members("app")), [said % why])
+
+    def test_answers_that_cannot_be_read_are_unknown_with_the_reason(self):
+        self.stubbed()
+        os.mkdir(os.path.join(self.conf, "projects", "app.json"))
+        self.assertEqual(self.row(D.check_answers("app")), ["unknown  answers: app: not checked, the stored answers cannot be read (Is a directory)"])
+        if os.getuid():
+            self.store("beta")
+            os.chmod(os.path.join(self.conf, "projects", "beta.json"), 0)
+            self.assertEqual(self.row(D.check_answers("beta")), ["unknown  answers: beta: not checked, the stored answers cannot be read (Permission denied)"])
+        self.assertEqual(self.calls(), [])
+
     def test_the_problems_of_the_answers_are_listed_up_to_ten(self):
+        for n in ("app", "many", "silent", "noted", "fine"):
+            self.store(n)
         self.stubbed(validate={"app": "roles.build: bad \x1b[31mvalue\u202e\nmodels: worse\n", "many": "".join("p%d\n" % i for i in range(12)), "silent": "",
                                "noted": "ok\nfinding: models.provider is not set\nWARN: a skill\n"})
         self.put(os.path.join(self.out, "validate.noted.rc"), "0")
@@ -351,17 +407,22 @@ class Stored(Base):
         self.cloud(app_build="0" * 16, app_review="1" * 16)
         self.stubbed(instances="app-build  cloud  agent v1 m/high  env env_1  prompt STALE\n")
         want = ["unknown  instances: app: not checked, qargi instances list could not be read (its output is not whole)"]
+        ok = "app-build  cloud  agent v1 m/high  env env_1\napp-review  cloud  agent v1 m/high  env env_1%s\n-- active sessions --\n"
         self.assertEqual(self.row(D.check_instances("app")), want, "no heading after the table")
         self.put(os.path.join(self.out, "instances"), "app-build  cloud  agent v1 m/high  env env_1\n-- active sessions --\n")
         self.assertEqual(self.row(D.check_instances("app")), want, "an instance of the registry is missing in it")
+        self.put(os.path.join(self.out, "instances"), ok % "")
+        self.assertEqual(self.row(D.check_instances("app")), ["ok  instances: app: 2 current"])
+        self.put(os.path.join(self.out, "instances"), ok % "  prompt not compared")
+        self.assertEqual(self.row(D.check_instances("app")), ["unknown  instances: app: app-review not checked (prompt not compared: it cannot be rendered now, or the role is gone)"])
         self.put(os.path.join(self.conf, "instances.json"), "[]")
-        self.assertEqual(self.row(D.check_instances("app")), ["unknown  instances: app: not checked, qargi instances list could not be read (instances.json cannot be read)"])
+        self.assertEqual(self.row(D.check_instances("app")), ["unknown  instances: app: not checked, instances.json cannot be read (it is not an object of instances)"])
 
     def test_stored_makes_one_list_of_each_and_one_validate_for_each_project(self):
         for n in ("beta", "alpha", "gamma"):
             self.store(n)
         self.put(os.path.join(self.conf, "projects", "Not-a-name.json"), "{}")
-        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {}})
+        self.members(alpha=["forge"], beta=["forge"])
         self.cloud(beta_build="0" * 16)
         self.stubbed(agent="alpha  forge  build  m/high  /x/f.md\nbeta  forge  build  m/high  /x/f.md (DRIFT: qargi agent refresh forge --project beta)\n",
                      instances="beta-build  cloud  agent v1 m/high  env env_1  prompt STALE\n-- active sessions --\n", validate={"gamma": "bad\n"})
@@ -373,6 +434,62 @@ class Stored(Base):
         self.assertEqual(sorted(self.calls()), ["agent list", "instances list"] + ["project validate " + path(n) for n in ("alpha", "beta", "gamma")])
         with open(self.vlog + ".setup") as f:
             self.assertEqual(set(f.read().split()), {"1"}, "every verb is called so that it makes no file")
+
+    def test_at_most_four_verbs_run_at_once(self):
+        for i in range(10):
+            self.store("p%d" % i)
+        self.members(p0=["forge"])
+        self.cloud(p0_build="0" * 16)
+        four, lock, now, seen = threading.Barrier(4, timeout=30), threading.Lock(), [0], []
+
+        def verb(*words):
+            with lock:
+                now[0] += 1
+                seen.append(now[0])
+            four.wait()                                    # the 12 calls pass in fours, so four do run together
+            time.sleep(0.1)                                # and a fifth would come in before one of them ends
+            with lock:
+                now[0] -= 1
+            return 1, "", ""
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "qargi_verb", verb):
+            D.stored_checks()
+        self.assertEqual((len(seen), max(seen)), (12, 4))
+
+    def test_projects_with_no_stored_answers_are_named_in_one_line(self):
+        self.store("alpha")
+        self.members(alpha=["forge"], ghost=["forge", "scribe"], empty=[])
+        self.cloud(ghost_build=None, other_build=None, **{"a;b": None})
+        self.stubbed(agent="alpha  forge  build  m/high  /x/f.md\n")
+        checks = D.stored_checks()
+        self.assertEqual(D.render(checks[3:]), "unknown  answers: no stored answers, so not checked: 'a;b' (1 instance), ghost (2 members, 1 instance), other (1 instance)")
+        self.assertEqual((len(checks), checks[3]["project"]), (4, None))
+        self.put(os.path.join(self.conf, "agents.json"), "{")
+        self.put(os.path.join(self.conf, "instances.json"), "{}")
+        self.assertEqual(D.render(D.stored_checks()[3:]), "unknown  answers: whether other projects are recorded is not known, agents.json cannot be read (it is not valid JSON)")
+
+    def test_the_real_verbs_say_unknown_when_a_prompt_cannot_be_rendered(self):
+        self.store("alpha")
+        self.cloud(alpha_review="0" * 16, alpha_ghost="0" * 16)
+        rc, out, _ = self.doctor("--stored")
+        self.assertIn("\nwarn  instances: alpha: alpha-review prompt STALE, alpha-ghost not checked (prompt not compared: it cannot be rendered now, or the role is gone)\n", out)
+        path = os.path.join(self.conf, "projects", "alpha.json")
+        with open(path) as f:
+            whole = f.read()
+        self.put(path, whole[:len(whole) // 2])
+        rc, out, _ = self.doctor("--stored")
+        why = "not checked (prompt not compared: it cannot be rendered now, or the role is gone)"
+        self.assertEqual((rc, out.splitlines()[-1]), (0, "unknown  instances: alpha: alpha-ghost %s, alpha-review %s" % (why, why)), out)
+
+    def test_the_real_verbs_without_column_say_unknown(self):
+        self.store("alpha")
+        self.cloud(alpha_review="0" * 16)
+        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {"alpha": {"forge": {"roles": ["build"], "file": os.path.join(self.t, "none", "forge.md"),
+                                                                                                          "provider": "claude-code", "render": {"path": "forge.md"}}}}})
+        _, out, _ = self.doctor("--stored")
+        self.assertIn("\nwarn  members: alpha: forge MISSING\n", out)
+        _, out, _ = self.doctor("--stored", PATH=os.pathsep.join((self.fakes, self.farm({"column"}))))
+        self.assertEqual(out.splitlines()[1:], ["unknown  members: alpha: not checked, qargi agent list could not read the members (its output is empty)",
+                                                "unknown  instances: alpha: not checked, qargi instances list could not be read (its output is not whole)"])
 
     def test_the_real_verbs_over_two_projects_without_the_cloud(self):
         self.store("alpha")

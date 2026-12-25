@@ -89,6 +89,8 @@ jq -n '{"alpha-build":{location:"cloud",deployment_id:"depl_B",environment_id:"e
 
 # unknown, not stale
 $DA instances list 2>&1 | grep -qw STALE && no "an entry without a hash was marked STALE" || ok "an entry with no recorded hash is not marked STALE in the list"
+$DA instances list 2>&1 | grep "alpha-build" | grep -q "  prompt not compared$" && ok "the list says that it was not compared" || no "list, no hash: $($DA instances list 2>&1)"
+$DA instances list 2>&1 | grep "alpha-local" | grep -q "prompt" && no "the list says something of the prompt of a local instance" || ok "the list says nothing of the prompt of a local instance"
 $DA instances show alpha-build 2>&1 | grep -q "PROMPT: unknown" && ok "show says the prompt state is unknown" || no "show unknown: $($DA instances show alpha-build 2>&1 | tail -4)"
 $DA instances show alpha-local 2>&1 | grep -q "PROMPT" && no "a local instance got a prompt line" || ok "a local instance has no prompt state"
 
@@ -104,6 +106,7 @@ n2=$(wc -l < "$FAKE/ant.log")
 [ $rc = 0 ] && echo "$out" | grep -q "unchanged since it was last rendered.*nothing done" && [ "$n1" = "$n2" ] && ok "--if-stale on a current prompt says so and makes no cloud call" || no "current: rc=$rc n=$n1/$n2 $out"
 $DA instances show alpha-build 2>&1 | grep -q "PROMPT: current" && ok "show says the prompt is current" || no "show current"
 $DA instances list 2>&1 | grep -qw STALE && no "current prompt marked STALE" || ok "list does not mark a current prompt"
+$DA instances list 2>&1 | grep "alpha-build" | grep -q "prompt" && no "the list says something of a current prompt: $($DA instances list 2>&1)" || ok "list says nothing of a current prompt"
 
 # the skill changes: stale, and the part is named
 echo "A new rule added to the build skill." >> "$T/copy/roles/build/ROLE.md"
@@ -157,6 +160,9 @@ n2=$(wc -l < "$FAKE/ant.log")
 [ $rc != 0 ] && [ "$n1" = "$n2" ] && ! grep -q "plan token" <<<"$out" && grep -q "could not render the system prompt" <<<"$out" && ok "refresh-prompt with an unreadable addendum stops before any cloud call and plans nothing" || no "unreadable addendum: rc=$rc ant calls $n1/$n2 $out"
 out=$($DC instances show alpha-build 2>&1 | grep "PROMPT")
 grep -q "PROMPT: unknown" <<<"$out" && ok "the prompt state with an unreadable addendum is unknown, not stale" || no "show unreadable: $out"
+grep -q "cannot be rendered now, so it was not compared" <<<"$out" && ok "and show gives the reason, not a missing hash" || no "show reason: $out"
+$DC instances list 2>/dev/null | grep "alpha-build" | grep -q "  prompt not compared$" && ok "and the list says that it was not compared" || no "list unreadable: $($DC instances list 2>&1)"
+$DC instances refresh-prompt alpha-build --if-stale --asked "t" 2>&1 | grep -q "cannot be rendered now, so it was not compared with the recorded hash" && ok "and --if-stale does not say that no hash is recorded" || no "if-stale unreadable"
 st=$(bash -c ". '$T/copy/lib/lib.sh'; prompt_stamp build alpha" 2>/dev/null); rc=$?
 [ $rc != 0 ] && [ -z "$st" ] && ok "prompt_stamp prints nothing and fails when the prompt cannot be rendered" || no "stamp: rc=$rc '$st'"
 chmod 644 "$T/copy/lib/providers/claude-platform/cloud-run.md"
