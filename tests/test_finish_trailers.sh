@@ -519,6 +519,12 @@ apply() { rplan "$@"; [ -n "$TOK" ] || { no "(setup) no plan of $*: $(out)"; ret
 must() { "$@"; [ $rc = 0 ] || no "(setup) $*: rc=$rc $(out)"; }
 rstart() { run $L verify "$1"; must apply start "$@" --allow-empty-notes; }
 state() { printf '%s ' "$(tip master)" "$(tip develop)" "$(ot heads/master)" "$(ot heads/develop)"; git -C "$R" tag -l | paste -sd' '; find "$T/s/finish-intent" -name '*.json' 2>/dev/null; }
+save() { rm -rf "$T/snap"; mkdir "$T/snap"; cp -a "$R" "$O" "$T/s" "$T/app.pr" "$T/snap/"; }   # the two repositories, the state and the pull request, for back
+back() { rm -rf "$R" "$O" "$T/s"; cp -a "$T/snap/." "$T/"; }   # each case of a finish starts from the same state, whatever the one before it did
+mkrel() { # BRANCH VERSION FROM: a release or hotfix branch as start leaves it, made with git alone
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q -b "$1" "$w" "$3"; echo "$2" > "$w/VERSION"; sed -i "s/^## \[Unreleased\]\$/&\n\n## [$2] - 2026-01-02\n\n- the notes of $2/" "$w/CHANGELOG.md"
+  git -C "$w" commit -qam "Bumped version to $2"; git -C "$R" worktree remove --force "$w"
+}
 unmoved() { [ "$(state)" = "$S0" ]; }   # since S0=$(state): master, develop, here and at origin, the tags and the records of a finish
 # develop holds, published, a commit with a refused line, and so does master
 fans "$RULE"; addc master "$T/m/co" >/dev/null; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop; git -C "$w" merge -q --no-ff -m "Merge branch 'master' into develop" master; git -C "$R" worktree remove --force "$w"
@@ -564,10 +570,14 @@ for q in '.' "$KEY1"; do
   fans "$q"; run $L push 0.2.0 --plan "$t1" --approved go
   [ $rc = 1 ] && code plan-stale push && grep -q 'moved=trailer-policy' "$T/e" && [ -z "$(ot heads/release/0.2.0)" ] && ok "review answers changed after the plan of push ($q): plan-stale, moved trailer-policy" || no "stale push $q: rc=$rc $(out)"
 done
+# the head that is pushed is read again: develop goes back while the project's own preflight runs, so its commit below the release is on no long-lived branch any more
+fans "$RULE | .release = {preflight: [\"git\", \"-C\", \"$R\", \"update-ref\", \"refs/heads/develop\", \"$dco~1\"]}"; run $L push 0.2.0 --plan "$t1" --approved go; [ "$(tip develop)" = "$(tip "$dco~1")" ] || no "(setup) the preflight did not run: $(out)"
+[ $rc = 1 ] && code finish-trailer-rejected "release push" && saw "count=1 commits=${dco:0:12}\"" && [ -z "$(ot heads/release/0.2.0)" ] && ok "release push reads the head again right before the push: a line that came in after the plan was approved is refused" || no "second gate of push: rc=$rc $(out)"
+git -C "$R" update-ref refs/heads/develop "$dco"
 fans "$RULE"; run $L push 0.2.0 --plan "$t1" --approved go; git -C "$R" worktree remove "$w"; [ $rc = 0 ] && [ "$(ot heads/release/0.2.0)" = "$h2" ] && ok "with the rule as planned the reworded branch is pushed under its own plan" || no "push: rc=$rc $(out)"
 
 # 13c. finish: the head (a key added after the push), the plan line and the token
-S0=$(state); fans "$KEY1"; b3=$(addc release/0.2.0 "$T/m/key"); must apply push 0.2.0; fans "$RULE"
+S0=$(state); fans "$KEY1"; b3=$(addc release/0.2.0 "$T/m/key"); git -C "$R" push -q origin release/0.2.0; fans "$RULE"
 for o in "" "--plan 0123456789ab --approved go"; do
   # shellcheck disable=SC2086
   run $L finish 0.2.0 $o
@@ -578,7 +588,8 @@ done
 fans "$KEY1"; rplan finish 0.2.0; t1=$TOK
 [ $rc = 0 ] && [ -n "$t1" ] && [ "$(grep -A1 '^merge into: master' "$T/o" | tail -1)" = 'attribution lines (review.trailer_policy reject; also refused: Reviewed-by): none in the 4 commit(s) of release/0.2.0 that no long-lived branch holds' ] \
   && [ "$(jq -c '[.basis[]? | .label] | .[-3:]' "$T/s/plans/$t1.json")" = '["pull-request","trailer-policy","checks"]' ] && ok "the plan of finish has the line and the label" || no "finish plan: rc=$rc $(out) $(cat "$T/s/plans/$t1.json")"
-fans '.'; run $L finish 0.2.0 --plan "$t1" --approved go; [ $rc = 1 ] && code plan-stale finish && grep -q 'moved=trailer-policy' "$T/e" && unmoved && ok "the rule switched off after the plan of finish: plan-stale" || no "stale finish: rc=$rc $(out)"
+save; fans '.'; run $L finish 0.2.0 --plan "$t1" --approved go; [ $rc = 1 ] && code plan-stale finish && grep -q 'moved=trailer-policy' "$T/e" && unmoved && ok "the rule switched off after the plan of finish: plan-stale" || no "stale finish: rc=$rc $(out)"
+back
 
 # 13d. the merges finish makes: a hook's line, a merge made by hand with a third parent, and the files that keep a merge for the next run
 fans "$KEY1"; K1=$C/app-release-0.2.0-into-master.done; MF=$C/app-release-0.2.0-into-develop.master; h=$(tip release/0.2.0); m0=$(tip master)
@@ -587,26 +598,26 @@ for q in "Merge branch 'release|master" "Merge tag|develop"; do
   rhook "${q%|*}"; run $L finish 0.2.0 --plan "$t1" --approved go
   [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "^  more: [0-9a-f]{12} is the merge this finish made into ${q#*|}; line [0-9]+ of its message: " && sawf "$HK" && ! saw 'The merge is kept' && unmoved && [ ! -e "$MF" ] && [ ! -e "$K1" ] \
     && ok "a hook that adds a line to the merge into ${q#*|}: refused before anything is recorded, tagged or moved, no .master file left" || no "hook ${q#*|}: rc=$rc $(out) $(ls "$C")"
+  back
 done
-rm -f "$R/.git/hooks/commit-msg"
 x=$(git -C "$R" commit-tree "$h^{tree}" -p "$h~1" < "$T/m/co"); m=$(git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h" -p "$x" -m "Merge branch 'release/0.2.0'"); mkdir -p "$C"; git -C "$R" worktree add -q --detach "${K1%.done}" "$m"
 for i in "taken now" "kept from before"; do
   run $L finish 0.2.0 --resolved --plan "$t1" --approved go
   [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${x:0:12}\"" && unmoved && [ -f "$K1" ] && [ ! -e "$MF" ] \
     && sawf ". They came in with the merge into master as built (${m:0:12}): the commits of release/0.2.0 at the head the plan covers have no such line. The merge has to be made anew, from master and release/0.2.0 alone. The merge is kept in $K1 and would be used again: rm $K1, then run the finish again without --resolved" \
     && ok "a refused line behind the third parent of a resolved merge into master ($i): refused, the kept file named, no .master file" || no "third parent $i: rc=$rc $(out)"
-done
-m=$(printf "Merge branch 'release/0.2.0'\n\n%s\n" "$CO" | git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h"); echo "$m0 $h $m" > "$K1"
+done; back
+m=$(printf "Merge branch 'release/0.2.0'\n\n%s\n" "$CO" | git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h"); mkdir -p "$C"; echo "$m0 $h $m" > "$K1"
 run $L finish 0.2.0 --resolved --plan "$t1" --approved go
 [ $rc = 1 ] && saw "^  more: ${m:0:12} is the merge this finish made into master; line 3 of its message" && sawf "$HK. The merge is kept in $K1 and would be used again: rm $K1, then" && [ ! -e "$MF" ] && unmoved && ok "a kept .done file whose merge has the line itself is refused" || no "kept done: rc=$rc $(out)"
-rm -f "$K1"; echo "$m0 $h $m" > "$MF"; P2=${MF%.master}; git -C "$R" worktree add -q --detach "$P2" develop
+back; mkdir -p "$C"; m=$(printf "Merge branch 'release/0.2.0'\n\n%s\n" "$CO" | git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h"); echo "$m0 $h $m" > "$MF"; P2=${MF%.master}; git -C "$R" worktree add -q --detach "$P2" develop
 run $L finish 0.2.0 --plan "$t1" --approved go
 [ $rc = 1 ] && code finish-trailer-rejected "release finish" && sawf "$HK. The merge is kept in $MF and would be used again: rm $MF; git -C $R worktree remove --force $P2, then run the finish again without --resolved" && [ "$(cat "$MF")" = "$m0 $h $m" ] && unmoved \
   && ok "a merge kept in the .master file is read when it is used again: refused, with the file and the second merge that waits on it to be removed" || no "kept master: rc=$rc $(out)"
-rm "$MF"; git -C "$R" worktree remove --force "$P2"
+back; mkdir -p "$C"
 # the merge into develop by hand, with a third parent
 nm=$(git -C "$R" commit-tree "$h^{tree}" -p "$m0" -p "$h" -m "Merge branch 'release/0.2.0'"); echo "$m0 $h $nm" > "$MF"; d0=$(tip develop)
-m=$(git -C "$R" commit-tree "$h^{tree}" -p "$d0" -p "$nm" -p "$x" -m "Merge tag '0.2.0' into develop"); git -C "$R" worktree add -q --detach "$P2" "$m"
+x=$(git -C "$R" commit-tree "$h^{tree}" -p "$h~1" < "$T/m/co"); m=$(git -C "$R" commit-tree "$h^{tree}" -p "$d0" -p "$nm" -p "$x" -m "Merge tag '0.2.0' into develop"); git -C "$R" worktree add -q --detach "$P2" "$m"
 run $L finish 0.2.0 --resolved --plan "$t1" --approved go
 [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${x:0:12}\"" && unmoved && [ -f "$MF" ] \
   && sawf "They came in with the merge into develop as built (${m:0:12})" && sawf "from develop and the merge into master alone. The merge is kept in $P2.done and would be used again: rm $P2.done, then run the finish again without --resolved" \
@@ -643,9 +654,9 @@ git -C "$R" push -q origin :release/0.9.0; git -C "$R" branch -q -D release/0.9.
 
 # 13g. the rule off: the plans say nothing of it and their tokens are the ones of the lines they had; a refused line goes through; release.tag_sign
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop; git -C "$w" merge -q -s ours -m "Merge branch 'master' into develop" master; git -C "$R" worktree remove --force "$w"   # the hotfix, which went into 0.3.0
-git -C "$R" push -q origin master develop; fans '.review = {trailer_policy: "none", reject_trailers: ["Signed-off-by"]}'; rstart 0.4.0; addc release/0.4.0 "$T/m/co" >/dev/null; run $L verify 0.4.0; vrc=$rc; rplan push 0.4.0
+git -C "$R" push -q origin master develop; fans '.review = {trailer_policy: "none", reject_trailers: ["Signed-off-by"]}'; mkrel release/0.4.0 0.4.0 develop; addc release/0.4.0 "$T/m/co" >/dev/null; run $L verify 0.4.0; vrc=$rc; rplan push 0.4.0
 [ $vrc = 0 ] && [ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | select(.lines != []) | .label]' "$T/s/plans/$TOK.json")" = '["project","branch","head","push-dest","pull-request"]' ] && ok "rule off: verify passes, the plan of push has no word of it" || no "off push: $vrc $rc $(out)"
-must apply push 0.4.0; rplan finish 0.4.0
+must run $L push 0.4.0 --plan "$TOK" --approved go; rplan finish 0.4.0
 [ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | .label] | .[-3:]' "$T/s/plans/$TOK.json")" = '["tag-sign","pull-request","checks"]' ] && ok "nor the plan of finish" || no "off finish plan: $rc $(out)"
 SIGN='.owner = {principal: "owner@test.invalid", application: "ssh:app-owner"} | .release = {tag_sign: true}'
 KEY2='.review = {trailer_policy: "reject"}'; b=$(tip release/0.4.0); git -C "$R" update-ref refs/heads/release/0.4.0 "$b~1"; git -C "$R" push -q --force origin release/0.4.0; git -C "$R" fetch -q origin
