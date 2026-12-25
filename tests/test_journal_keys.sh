@@ -3,7 +3,8 @@
 # writers wrote the resolved path of the project's checkout (repo.path). Every reader takes such a line as one of this repository while the path is a work tree
 # of it today (lib/journal_keys.py): local verify and local clean of a run prepared before, the deletion steps of feature finish and branch prune, ref note,
 # ref record --deleted and lib/merged.py. A line of another repository is never read: a clone at another path, a repository nested in the work tree, a path
-# that the other merely starts with, a path that is gone, a bare repository's parent, a symlink as it was written. Run: bash tests/test_journal_keys.sh
+# that the other merely starts with, a path that is gone, a bare repository's parent, a symlink as it was written; nor when git's own variables (GIT_DIR, as in
+# an alias or a hook) name this repository while another stands at the path. Run: bash tests/test_journal_keys.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -166,6 +167,53 @@ jq -nc --arg r "$RA" --arg o "$z0" --arg n "$z1" --argjson e "$(date +%s)" '{epo
 out=$($DA local verify "$R4" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "zz moved by qargi feature merge" <<<"$out" && ok "and accepts it from the line of this repository's work tree" || no "own old line: rc=$rc $out"
 git -C "$A" worktree prune; git -C "$T/origin.git" worktree remove --force "$T/bwt"
+
+# --- the caller's environment names a repository (GIT_DIR and its like), as git's own does for an alias or a hook that runs in a linked work tree: a listed path
+# is still judged by what stands there. $CW is the path of a linked work tree removed by hand, which git still lists, and holds a clone of the repository now
+git -C "$A" worktree add -q --detach "$T/lw" develop; LW=$(readlink -f "$T/lw")
+git -C "$A" worktree add -q --detach "$T/cw" develop; CW=$(readlink -f "$T/cw"); rm -rf "$T/cw"; git clone -q "$A" "$T/cw"
+# oldline REPO REF OLD NEW: a line of the older form
+oldline() { jq -nc --arg r "$1" --arg f "refs/heads/$2" --arg o "$3" --arg n "$4" --argjson e "$(date +%s)" '{epoch:$e, verb:"feature:merge", project:"app", repo:$r, ref:$f, old:$o, new:$n}' >> "$J"; }
+git -C "$A" config alias.q "!$DA"; git -C "$A" config alias.showdir '!printf "%s\n" "${GIT_DIR:-}"'
+alias_q() { git -C "$LW" q "$@"; }
+hook_q() { # the same from a pre-commit hook of a commit in the linked work tree; the hook fails, so nothing is committed. Its exit status is qargi's
+  { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${GIT_DIR:-}" > %q\n' "$T/hook.dir"; printf '%q ' "$DA" "$@"; printf '\necho "$?" > %q; exit 1\n' "$T/hook.rc"; } > "$A/.git/hooks/pre-commit"
+  chmod 755 "$A/.git/hooks/pre-commit"; rm -f "$T/hook.rc"
+  git -C "$LW" commit -q --allow-empty -m "from a hook" 2>&1; rm -f "$A/.git/hooks/pre-commit"; return "$(cat "$T/hook.rc" 2>/dev/null || echo 99)"
+}
+vars_q() { GIT_DIR=$C GIT_WORK_TREE=$CW $DA "$@"; }
+mkdir -p "$A/.git/hooks"; hook_q version >/dev/null
+[ "$(git -C "$LW" showdir)" = "$C/worktrees/lw" ] && [ "$(cat "$T/hook.dir")" = "$C/worktrees/lw" ] && git -C "$A" worktree list --porcelain | grep -Fxq "worktree $CW" \
+  && ok "(setup) git exports GIT_DIR to an alias and to a hook in a linked work tree, and still lists the path where a clone stands now" || no "(setup) GIT_DIR: [$(git -C "$LW" showdir)] [$(cat "$T/hook.dir")]"
+# a run for each case: a verify or a clean that accepts the move leaves nothing for the next one to refuse
+git -C "$A" branch zenv develop; declare -A RE=()
+for c in va vv ch cv own-v own-c; do RE[$c]=$(mkrun "r-env-$c"); echo '{}' > "${RE[$c]}/out/manifest.json"; done
+z0=$(sha zenv); z1=$(hand zenv); git -C "$A" update-ref refs/heads/zenv "$z1" "$z0"; oldline "$CW" zenv "$z0" "$z1"
+for c in "va alias_q" "vv vars_q"; do
+  read -r r how <<<"$c"; out=$($how local verify "${RE[$r]}" 2>&1); rc=$?
+  [ $rc = 2 ] && grep -q "zenv.*(not in the lead's ref journal)" <<<"$out" \
+    && ok "verify ($how) refuses a move that only a line of the clone at a listed path would explain" || no "verify ($how) of a foreign line: rc=$rc $out"
+done
+for c in "ch hook_q" "cv vars_q"; do
+  read -r r how <<<"$c"; out=$($how local clean "${RE[$r]}" 2>&1); rc=$?
+  [ $rc = 1 ] && [ -d "${RE[$r]}" ] && ! grep -q "accepted, the lead's own move" <<<"$out" && ok "plain clean ($how) refuses it as well and keeps the run" || no "clean ($how) of a foreign line: rc=$rc $out"
+done
+# envkeys VAR=VALUE...: the keys of the repository, asked with these variables
+envkeys() { env "$@" python3 -I lib/journal_keys.py old "$A"; }
+for e in "GIT_DIR=$C" "GIT_DIR=$C/worktrees/lw" "GIT_COMMON_DIR=$C" "GIT_DIR=$C GIT_WORK_TREE=$CW" "GIT_DIR=$C/worktrees/cw GIT_COMMON_DIR=$C"; do
+  read -ra ev <<<"$e"; ka=$(envkeys "${ev[@]}")
+  has "$ka" "$RA" && has "$ka" "$LW" && ! has "$ka" "$CW" && ok "the keys are the main and the linked work tree, not the clone, with ${e//$T/T}" || no "keys with $e: $ka"
+done
+git -C "$A" config core.worktree "$T/app2"; ka=$(envkeys "GIT_DIR=$C"); git -C "$A" config --unset core.worktree
+has "$ka" "$LW" && ! has "$ka" "$(readlink -f "$T/app2")" && ok "nor is a clone that core.worktree of the repository names, with GIT_DIR" || no "keys with core.worktree: $ka"
+# the repository's own older lines are read all the same: one keyed by the linked work tree the command runs in, one by the main work tree
+oldline "$LW" zenv "$z0" "$z1"; out=$(alias_q local verify "${RE[own-v]}" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "zenv moved by qargi feature merge" <<<"$out" && ok "verify started from an alias reads the older line of the linked work tree it runs in" || no "own older line from an alias: rc=$rc $out"
+z2=$(hand zenv); git -C "$A" update-ref refs/heads/zenv "$z2" "$z1"; oldline "$RA" zenv "$z1" "$z2"
+out=$(hook_q local clean "${RE[own-c]}" 2>&1); rc=$?
+[ $rc = 0 ] && [ ! -e "${RE[own-c]}" ] && grep -q "accepted, the lead's own move: zenv moved by qargi feature merge" <<<"$out" \
+  && ok "plain clean started from a hook reads the older lines of both work trees" || no "own older lines from a hook: rc=$rc $out"
+git -C "$A" config --unset alias.q; git -C "$A" config --unset alias.showdir; rm -rf "$T/cw"; git -C "$A" worktree prune
 
 rm -rf "$T"
 exit $fail

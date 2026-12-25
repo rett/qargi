@@ -11,7 +11,8 @@ A line belongs to the repository when its repo is
   - a key of the older form: the resolved path of a work tree of this repository. Writers wrote that before the journal was keyed by the common directory: the
     resolved path of the project's checkout (repo.path of its answers), the main work tree or a linked one. Such a path is read only while it can be proven a
     work tree of this repository now: git worktree list names it, or it is the top of the work tree DIR is in (git lists a main work tree whose Git
-    directory lies elsewhere, a submodule for one, by that directory), and it has a .git of its own that leads to this common Git directory. A path that is
+    directory lies elsewhere, a submodule for one, by that directory), and it has a .git of its own that leads to this common Git directory, whatever
+    repository the caller's environment names (GIT_DIR, as in a git alias or a hook). A path that is
     gone, that git no longer lists, that is a plain directory now, or that is a work tree of another repository today (another clone, a repository nested
     inside the work tree, a path that merely starts with the same text) is not read: its lines explain nothing. A line of the older form that a repository wrote at a path where this repository's work tree
     is now cannot be told from this repository's own.
@@ -21,15 +22,21 @@ Read-only; python3 -I, standard library only."""
 import json, os, subprocess, sys
 
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+# The proof of a path (is_top) asks what stands at that path, so nothing the caller's environment says about a repository goes into it: with GIT_DIR or
+# GIT_COMMON_DIR git answers for that repository wherever it is asked, and git itself exports GIT_DIR to an alias (!command) and a hook that run in a linked
+# work tree. The others of the list do not change the two answers today or only make git find no repository; none has a place in a question about a path.
+# The variables of git's configuration stay (safe.directory may come that way): git reads core.worktree and core.bare from the repository's own file only.
+REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES")
+PATH_ENV = {k: v for k, v in ENV.items() if k not in REPO_ENV}
 
 
-def git_common(repo):
-    """The ref journal's repo key of the repository REPO belongs to (as git_common in lib/lib.sh), or None."""
+def git_common(repo, env=ENV):
+    """The ref journal's repo key of the repository REPO belongs to (as git_common in lib/lib.sh, so with the caller's environment unless ENV is given), or None."""
     if not repo:
         return None
     try:
         r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60, env=ENV)
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60, env=env)
         if r.returncode or not os.path.isabs(r.stdout):
             return None
         return os.path.realpath(os.fsdecode(r.stdout).removesuffix("\n"), strict=True)
@@ -66,14 +73,15 @@ def toplevel(repo):
 
 
 def is_top(path, common):
-    """True when PATH is itself the top of a work tree of the repository of COMMON: it has a .git, and git finds the repository there, not in a directory above."""
+    """True when PATH is itself the top of a work tree of the repository of COMMON: it has a .git, and git finds the repository there, not in a directory above
+    and not in the caller's environment (PATH_ENV)."""
     if not os.path.lexists(os.path.join(path, ".git")):
         return False
     try:
-        r = subprocess.run(["git", "-C", path, "rev-parse", "--show-prefix"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60, env=ENV)
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--show-prefix"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60, env=PATH_ENV)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
-    return r.returncode == 0 and r.stdout == b"\n" and git_common(path) == common
+    return r.returncode == 0 and r.stdout == b"\n" and git_common(path, PATH_ENV) == common
 
 
 def old_keys(repo, common=None):
