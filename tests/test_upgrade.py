@@ -414,24 +414,26 @@ class T(unittest.TestCase):
         d = json.loads(r.stdout)
         return [(x["label"], x["value"]) for x in d["lines"]], d["verb"], d["target"]
 
+    SHOWN = "; shown only, the apply does not refuse it"
+
     def test_the_plan_of_a_tag_says_what_its_signature_is(self):
         oid = self.tagged("tag", "-a", "-m", "v1")
         r = self.q("--tag", "v1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"),
-                         ["tag v1: tag object " + oid[:12], "signature: unsigned: an annotated tag with no signature"])
+                         ["tag v1: tag object " + oid[:12], "signature: unsigned: an annotated tag with no signature" + self.SHOWN])
         commit = git(self.origin, "rev-parse", "HEAD")
         git(self.origin, "tag", "-f", "v1", commit)
         r = self.q("--tag", "v1")
         self.assertEqual(self.lines(r.stdout, "tag ", "signature:"),
-                         ["tag v1: no tag object (a lightweight tag on %s)" % commit[:12], "signature: unsigned: a lightweight tag (no tag object, so no signature)"])
+                         ["tag v1: no tag object (a lightweight tag on %s)" % commit[:12], "signature: unsigned: a lightweight tag (no tag object, so no signature)" + self.SHOWN])
         r = self.q("--branch", "develop")                              # a branch has neither line
         self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"), [])
 
     def test_the_signature_line_with_and_without_a_key_of_this_host(self):
         oid, signers, pub, fp = self.signed_host()
         line = lambda: self.lines(self.q("--tag", "v1").stdout, "signature:")  # noqa: E731
-        good = ("signature: signed by ssh-ed25519 %s, listed for git as owner@test.invalid (line 1 of %s; not protected: this user can rewrite it); shown only" % (fp, signers))
+        good = ("signature: signed by ssh-ed25519 %s, listed for git as owner@test.invalid (line 1 of %s; not protected: this user can rewrite it)" % (fp, signers)) + self.SHOWN
         self.assertEqual(line(), [good])
         tok = self.plan_token(self.q("--tag", "v1").stdout)
         rows = dict(self.shown(tok)[0])
@@ -446,15 +448,15 @@ class T(unittest.TestCase):
         self.assertEqual(self.head(), before)
         with open(signers, "w") as f:
             f.write('owner@test.invalid namespaces="qargi-release-file/1" %s\n' % pub)
-        self.assertEqual(line(), ["signature: no key in use [no-git-key]: the owner signers file %s lists no key for git; the tag is not checked" % signers])
+        self.assertEqual(line(), ["signature: cannot be checked here: no key in use on this host ([no-git-key] the owner signers file %s lists no key for git)" % signers + self.SHOWN])
         os.makedirs(os.path.join(self.t, "keys2"), mode=0o700)
         with open(signers, "w") as f:
             f.write('owner@test.invalid namespaces="git" %s\n' % H.software_key(os.path.join(self.t, "keys2"))[1])
-        self.assertEqual(line(), ["signature: does not verify [sig-key]: the key %s is not listed for git in %s (currently unlisted)" % (fp, signers)])
+        self.assertEqual(line(), ["signature: does not verify: [sig-key] the key %s is not listed for git in %s (currently unlisted)" % (fp, signers) + self.SHOWN])
         os.remove(signers)
         got = line()
         self.assertEqual(len(got), 1)
-        self.assertRegex(got[0], r"^signature: no key in use \[signers-missing\]: no owner signers file: .*; the tag is not checked$")
+        self.assertRegex(got[0], r"^signature: cannot be checked here: no key in use on this host \(\[signers-missing\] no owner signers file: .*\)%s$" % self.SHOWN)
         tok = self.plan_token(self.q("--tag", "v1").stdout)            # shown, never enforced: a tag nobody can check here is applied
         r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -462,15 +464,15 @@ class T(unittest.TestCase):
 
     def test_a_helper_that_fails_is_not_checked_and_the_plan_applies(self):
         self.tagged("tag", "-a", "-m", "v1")
-        for body, why in (('if %s; then exit 1; fi', "not checked: the signature helper gave no answer"),
-                          ('if %s; then echo "Traceback"; exit 0; fi', "not checked: the signature helper gave no answer"),
+        for body, why in (('if %s; then exit 1; fi', "not checked: the helper gave no answer"),
+                          ('if %s; then echo "Traceback"; exit 0; fi', "not checked: the helper gave no answer"),
                           ("""if %s; then echo '{"state": "not-checked", "code": "object-read", "why": "git refuses\\nsignature: signed"}'; exit 0; fi""",
-                           "not checked [object-read]: git refuses?signature: signed")):
+                           "not checked: [object-read] git refuses?signature: signed")):
             self.shim(python=body % self.TAG_STATE)
             r = self.q("--tag", "v1")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(self.lines(r.stdout, "signature:"), ["signature: " + why])
-            self.assertEqual(dict(self.shown(self.plan_token(r.stdout))[0])["signature"], "error")
+            self.assertEqual(self.lines(r.stdout, "signature:"), ["signature: " + why + self.SHOWN])
+            self.assertEqual(dict(self.shown(self.plan_token(r.stdout))[0])["signature"], "not-checked")
         r = self.q("--tag", "v1", "--plan", self.plan_token(r.stdout), "--approved", "go")
         self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -480,8 +482,9 @@ class T(unittest.TestCase):
         for answer in ("yes", "no"):
             self.shim(python="if %s; then echo '%s'; exit 0; fi\ncase \"$*\" in *sk_probe*) echo %s; exit 0;; esac" % (self.TAG_STATE, doc, answer))
             line = self.lines(self.q("--tag", "v1").stdout, "signature:")[0]
-            self.assertTrue(line.startswith("signature: does not verify [sig-invalid]: ssh-keygen does not verify the signature"), line)
+            self.assertTrue(line.startswith("signature: does not verify: [sig-invalid] ssh-keygen does not verify the signature"), line)
             self.assertEqual("the key tool can be the cause, not the tag" in line, answer == "no", line)
+            self.assertTrue(line.endswith(self.SHOWN), line)
 
     def test_a_tag_moved_on_origin_is_a_note_outside_the_token(self):
         old = self.tagged("tag", "-a", "-m", "v1")

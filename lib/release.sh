@@ -3072,6 +3072,7 @@ ts_host() {
 }
 # ts_unsigned -> the tag line of a finish with release.tag_sign off
 ts_unsigned() { echo "tag: unsigned: release.tag_sign is not true for $PROJ, so finish makes an annotated tag with no signature"; }
+# The words of a state are those of the plan of qargi upgrade (sig_state in lib/upgrade.sh).
 # ts_tag_state OID -> TS_ST, what the signature of the existing tag object OID (the id refs/tags/VERSION holds, never a peeled one) is on this host: signed, unsigned,
 # no-key, not-verified or not-checked (lib/release_sign.py tag-state); TS_STCODE its code, TS_STWHY the reason and TS_SAYS the words for status. Uses nm, the tag's commit
 ts_tag_state() {

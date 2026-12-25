@@ -87,7 +87,8 @@ where() { printf '%s %s' "$(if [ -n "$1" ]; then printf '%s' "$1" | ascii; else 
 # sig_state -> SIG_BASIS, what the token binds of the signature of the tag object TAG_REF (the id refs/tags/T holds, never a peeled one), and SIG_LINE, what the
 # plan prints of it (lib/release_sign.py tag-state). No project owns the installed tool, so the principal is the one of the line of the owner signers file that
 # lists the key. The basis names no person: the state and its code, and for a signed tag the key, its line and the signers file's hash. A helper that
-# fails, and every answer not-checked, is the basis `error` and the line `not checked`: never one of the four states
+# fails, and every answer not-checked, is the basis `not-checked` and the line `not checked`: never one of the four states. The words of a state are those of
+# release status (ts_tag_state in lib/release.sh)
 sig_state() {
   local doc
   doc=$(python3 -I "$lib/release_sign.py" tag-state --repo "$root" --git-dir "$root/.git" --oid "$TAG_REF" --tag "$TAG" --target "$new_sha" 2>/dev/null </dev/null) || doc=''
@@ -96,16 +97,15 @@ sig_state() {
          ["signed \($r.key_fingerprint) line \($r.line) signers \($r.signers_sha256[0:12])",
           "signed by \($r.key_type) \($r.key_fingerprint), listed for git as \($r.principal) (line \($r.line) of \(.signers_path)"
           + (if .unprotected == true then "; not protected: this user can rewrite it" else "" end) + ")"
-          + (if .application_checked == false then "; application \($r.application), not compared: no project names one for the installed tool" else "" end)
-          + "; shown only"]
+          + (if .application_checked == false then "; application \($r.application), not compared: no project names one for the installed tool" else "" end)]
        elif .state == "unsigned" then ["unsigned \(.code)", "unsigned: \(.why)"]
-       elif .state == "no-key" then ["no-key \(.code)", "no key in use [\(.code)]: \(.why); the tag is not checked"]
-       elif .state == "not-verified" then ["not-verified \(.code)", "does not verify [\(.code)]: \(.why)"]
-       elif .state == "not-checked" then ["error", "not checked [\(.code)]: \(.why)"]
+       elif .state == "no-key" then ["no-key \(.code)", "cannot be checked here: no key in use on this host ([\(.code)] \(.why))"]
+       elif .state == "not-verified" then ["not-verified \(.code)", "does not verify: [\(.code)] \(.why)"]
+       elif .state == "not-checked" then ["not-checked", "not checked: [\(.code)] \(.why)"]
        else empty end)
     | map(gsub("[^ -~]"; "?")) | join("\u001f")' <<<"$doc" 2>/dev/null) || doc=''
   IFS=$'\x1f' read -r SIG_BASIS SIG_LINE <<<"$doc"
-  [ -n "$SIG_BASIS" ] && [ -n "$SIG_LINE" ] || { SIG_BASIS=error; SIG_LINE="not checked: the signature helper gave no answer"; }
+  [ -n "$SIG_BASIS" ] && [ -n "$SIG_LINE" ] || { SIG_BASIS=not-checked; SIG_LINE="not checked: the helper gave no answer"; }
   # an ssh-keygen that cannot verify security key signatures at all gives sig-invalid for a sound one: the line says whose answer that is
   if [ "$SIG_BASIS" = "not-verified sig-invalid" ] && [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import owner_sig; print("no" if any(why for _, why in owner_sig.sk_probe()) else "yes")' "$lib" 2>/dev/null)" = no ]; then
     SIG_LINE+="; the ssh-keygen of this host does not verify every type of security key signature (qargi doctor, owner-sk), so for a tag signed with a security key the key tool can be the cause, not the tag"
@@ -152,7 +152,7 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
   echo "version: $(plain "$from_v") -> $(plain "$to_v")"
   if [ -n "$TAG" ]; then
     if [ "$tag_object" = none ]; then echo "tag $TAG: no tag object (a lightweight tag on ${new_sha:0:12})"; else echo "tag $TAG: tag object ${tag_object:0:12}"; fi
-    echo "signature: $SIG_LINE"
+    echo "signature: $SIG_LINE; shown only, the apply does not refuse it"
     [ -z "$was_ref" ] || [ "$was_ref" = "$now_ref" ] || echo "note: the tag $TAG here was ${was_ref:0:12} before this fetch; origin's is ${now_ref:0:12}, and the fetch replaced it"
   fi
   # how many commits come and how many go: a move to an older tag or to another branch leaves commits of the installed one behind
