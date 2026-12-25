@@ -12,12 +12,12 @@
   "worktree": "2cdb56d93550c225",
   "succeeds": "5ed11e2a-e2a6-5caf-b7c9-16f5295c6d09"
  },
- "renewed_at": "2026-12-25T08:35:31Z",
+ "renewed_at": "2026-12-25T12:15:24Z",
  "finished_at": null,
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 3,
- "updated_at": "2026-12-25T08:35:31Z",
+ "rev": 4,
+ "updated_at": "2026-12-25T12:15:24Z",
  "feature": "journal-keys",
  "project": "qargi"
 }
