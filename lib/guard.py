@@ -182,7 +182,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     `qargi review apply` skips the scrub for a series recorded there: found and decided like features/, reading stays allowed;
   - a write under the attempts/ directory of the state, where qargi keeps the lifecycle record of each run with the snapshots its refs are compared with, and under
     approved/, where `qargi project set` of runs.owned_refs keeps the copy that `qargi local clean` compares the stored answer with (also through
-    lib/owned_approval.py): found and decided like scrub_ok/, reading stays allowed;
+    lib/owned_approval.py): found and decided like scrub_ok/, reading stays allowed; so are the commands of lib/attempts.py that change a lifecycle record and
+    a shell that sources the tool's lib/lib.sh, whose functions run them; the commands that only read stay allowed;
   - a write under the finish-intent/ and apply/ directories of the state, where the finishing verbs of a feature and a release keep the record a re-run
     completes from after a death, and `qargi review apply` keeps the record of the apply it is making: found and decided like scrub_ok/, reading stays allowed;
   - a write under the history/, suite-logs/ and suite-queue/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
@@ -600,6 +601,9 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
 # owned_approval.py records and forgets the approved copy of runs.owned_refs for qargi project set, unset and remove
 SCRIPTS = SCRIPTS + ("owned_approval.py",)
+# attempts.py changes the lifecycle records of the runs for the verbs of qargi local (its reading commands stay open: ATTEMPTS_READ), and lib.sh, sourced, gives a shell the
+# functions by which those verbs call it (lc) and write the registry; a project may have files of those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("attempts.py", "lib.sh"), OWN_ONLY + ("attempts.py", "lib.sh")
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
@@ -692,6 +696,8 @@ ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
 LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
+ATTEMPTS_READ = ("check-tmp", "lock-match", "lock-check", "base-sha", "applied", "current", "clean-legacy-report", "clean-product", "product-matches", "verify-product",
+                 "clean-check", "clean-check-discard", "clean-pending", "clean-outputs", "legacy-check", "saved-copy", "compare-input", "show", "gate")   # lib/attempts.py READ_COMMANDS: any command added later changes a run's record
 MEMORY_NOTE = "propose it in your report"
 MARSHAL_READ = ("status", "check", "handoff")                # handoff only reads; with --write it makes a file and is refused (skill_verb)
 MARSHAL_SIGNING = {"key": "manages the marshal's signing key", "signers": "manages the marshal's allowed signers",
@@ -8631,6 +8637,14 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox and models.runtime_exec, for the verbs that have a plan token and is not available to an agent"
     if name == "owned_approval.py":                      # record and forget change the copy; any use of the script is refused
         return "lib/owned_approval.py stores the lead's approved copy of runs.owned_refs, which says which refs clean accepts, and is not available to an agent: propose the pattern in your report"
+    if name == "attempts.py":                            # the lifecycle of the runs: reading commands are open, with the command written out
+        if words[:1] and words[0] in ATTEMPTS_READ and not (via_xargs and (xargs_rep == "" or (xargs_rep and xargs_rep in words[0]))):
+            return None
+        return OwnReason("lib/attempts.py %s changes the lead's lifecycle record of a run (the refs it is compared with, whether its member ended, what may be removed), and is not "
+                         "available to an agent; the commands that only read (show, gate, base-sha) are allowed, written out" % (words[0] if words else "(no command)"))
+    if name == "lib.sh":
+        return OwnReason("lib/lib.sh of the tool gives the shell the functions qargi's verbs change the lead's registry and lifecycle records with, and is not available to an "
+                         "agent; run the qargi verb you need, or report in your task output what is missing; a lib.sh of the clone you work in stays yours")
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None

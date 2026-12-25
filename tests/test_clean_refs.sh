@@ -18,7 +18,7 @@ trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 DA=$SRC/bin/qargi
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm TMPDIR=$T/tmp QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
-mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/scr2" "$T/scr3" "$T/scr4" "$T/scr5" "$T/tmp" "$T/s"
+mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/scr2" "$T/scr3" "$T/scr4" "$T/scr5" "$T/scr6" "$T/tmp" "$T/s"
 A=$T/app; F=$T/c/projects/app.json
 make_repo "$A" || no "(setup) the repository"
 hand() { git -C "$A" commit-tree -p "$1" -m "$2" "$1^{tree}"; }
@@ -124,6 +124,28 @@ out=$(QARGI_MEMBER_RUN=$R $DA project set app runs.owned_refs "$PAT" 2>&1); rc=$
 [ $rc = 2 ] && grep -q "not available in a member run" <<<"$out" && ok "project set of it is refused in a member run" || no "member set: rc=$rc $out"
 out=$(QARGI_MEMBER_RUN=$R python3 -I "$TOOL/lib/owned_approval.py" record app <<<'["refs/other/abc*"]' 2>&1); rc=$?
 [ $rc = 2 ] && cmp -s "$CP" "$T/copy.json" && ok "and so is the script that records the copy" || no "member record: rc=$rc $out"
+
+# the record of a run: a member's shell cannot make the lead's verify stand on a ref list of its own
+RM=$(tooled member "$T/scr6" open); ST=$T/s/attempts/${RM##*/}/state.json; cp "$ST" "$T/state.json"
+git -C "$B" update-ref refs/heads/mine "$OLD1"
+{ git -C "$B" for-each-ref --format='local %(refname) %(objectname)'; grep '^remote' "$RM/refs.before"; } | LC_ALL=C sort | jq -Rsc '{refs: .}' > "$T/req.json"   # what verify would read now
+locked() ( exec 7>>"$T/s/attempts/.locks/${RM##*/}.lock"; flock -n 7 || exit 9; "$@" < "$T/req.json" 2>&1 )   # holds the run's lock, as any process of the same user can
+for how in script shell unmarked; do
+  case $how in
+    script) out=$(locked env QARGI_MEMBER_RUN="$RM" python3 -I "$TOOL/lib/attempts.py" save-product "$RM");;
+    shell) out=$(locked env QARGI_MEMBER_RUN="$RM" bash -c '. "$1/lib/lib.sh"; lc save-product "$2"' _ "$TOOL" "$RM");;
+    unmarked) out=$(cd "$RM/clone" && locked python3 -I "$TOOL/lib/attempts.py" save-product "$RM");;
+  esac; rc=$?
+  [ $rc = 2 ] && grep -q "save-product is not available in a member run" <<<"$out" && cmp -s "$ST" "$T/state.json" && ok "lib/attempts.py refuses a member that changes the record of a run ($how)" || no "attempts.py, $how: rc=$rc $out"
+done
+out=$(QARGI_MEMBER_RUN=$RM python3 -I "$TOOL/lib/attempts.py" base-sha "$RM" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(jq -r . <<<"$out")" = "$BASE" ] && ok "and still answers one that reads" || no "attempts.py base-sha: rc=$rc $out"
+out=$($DA local verify "$RM" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q "refs/heads/mine" <<<"$out" && ok "the lead's verify then still finds the member's branch" || no "verify after the attempts: rc=$rc $out"
+git -C "$B" update-ref -d refs/heads/mine
+before; out=$(cd "$RM/clone" && $DA local verify "$RM" 2>&1); rc=$?; after
+[ $rc = 0 ] && ok "the lead may start verify from a directory of the run" || no "verify from the clone: rc=$rc $out"
+$DA local clean "$RM" --discard >/dev/null 2>&1 || no "(setup) the run is discarded"
 
 # with the approved answer in place, each other change of the answers file, the copy, the project or the configuration
 member_write '["refs/tool/check-*","refs/other/abc*"]'

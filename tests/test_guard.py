@@ -3450,6 +3450,35 @@ class Marshal(HookCase):
         """$STATE/attempts holds the snapshots a run's refs are compared with, and whether its member ended: a member who could write it would move its own baseline."""
         self.refused_directory("attempts", "lifecycle records of the runs")
 
+    def test_the_script_behind_the_lifecycle_records_only_reads_for_a_member(self):
+        """lib/attempts.py writes those records for the verbs of the lead: save-product with a list of the member's own made verify say that the refs were unchanged."""
+        sys.path.insert(0, LIBDIR)
+        import attempts
+        import guard
+        self.assertEqual(guard.ATTEMPTS_READ, attempts.READ_COMMANDS)
+        lib = LIBDIR
+        script, run = lib + "/attempts.py", "/dev/shm/qargi.abcdef"
+        forms = ["python3 -I %s %%s %s" % (script, run), "python3 -X dev %s %%s %s < refs.json" % (script, run), "%s %%s %s" % (script, run),
+                 "cd %s && python3 attempts.py %%s %s" % (lib, run), "bash -c 'python3 %s %%s %s'" % (script, run), "echo '{}' | python3 -I %s %%s %s" % (script, run),
+                 "env A=1 timeout 5 python3 %s 2>/dev/null %%s %s" % (script, run)]
+        for cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop", "prepare-save", "reconcile", "drop", "ready", "lock-open",
+                    "clean-begin", "clean-discard", "clean-stage", "clean-work", "clean-finish", "clean-remove", "clean-forget", "$C"):
+            for form in forms if cmd in ("save-product", "end") else forms[:1]:
+                res = self.bash(form % cmd)
+                self.assertEqual(res.returncode, 2, (form % cmd, res.stderr))
+                self.assertIn("lifecycle record of a run", res.stderr, form % cmd)
+        for c in ("python3 %s" % script, "echo drop %s | xargs python3 %s" % (run, script), "echo drop | xargs -I show python3 %s show %s" % (script, run),
+                  ". %s/lib.sh; lc verified %s" % (lib, run), "source %s/lib.sh && lc end %s" % (lib, run), "bash -c '. %s/lib.sh; lc verified %s'" % (lib, run),
+                  "cd %s && . ./lib.sh && lc drop %s" % (lib, run), "bash -c \". %s/lib.sh; reg_set x\"" % lib):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        with open(os.path.join(self.clone, "attempts.py"), "w") as f:
+            f.write("print(1)\n")
+        for c in ("python3 -I %s show %s" % (script, run), "python3 %s base-sha %s" % (script, run), "cat %s %s/lib.sh" % (script, lib), "grep -n lc %s/lib.sh" % lib,
+                  "python3 attempts.py end x", ". ./lib.sh", "python3 -m unittest attempts"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_the_approved_copies_are_protected_and_readable(self):
         """$STATE/approved/owned-refs.json is the lead's approval of runs.owned_refs, which local clean compares the stored answer with; its script is refused too."""
         self.refused_directory("approved", "approved copies of project answers")
