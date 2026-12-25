@@ -729,6 +729,15 @@ class Env(unittest.TestCase):
         shutil.rmtree(self.t, ignore_errors=True)
 
 
+class Preamble(Env):
+    def test_an_instance_registry_of_another_shape_stops_no_command(self):
+        """The preamble reads the registry before every command: null, a list or an entry that is no object is no instance, never a traceback."""
+        for body in (None, [], {"alpha-build": None}):
+            self.put(os.path.join(self.t, "c", "instances.json"), body)
+            r = subprocess.run([BIN, "project", "list"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual((r.returncode, "alpha" in r.stdout, "Traceback" in r.stderr), (0, True, False), (body, r.stderr))
+
+
 class Complete(Env):
     def test_commands_verbs_and_values(self):
         self.assertIn("lead", H.complete([""]))

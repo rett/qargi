@@ -73,7 +73,7 @@ full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/li
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
 full | par | 300 | 42 | python3 tests/test_membackend.py | lib/membackend.py
-full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py
+full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py lib/project_profile.py
 full | par | 300 | 19 | python3 tests/test_discover.py | lib/discover.py lib/procenv.py lib/release_layout.py
 full | par | 366 | 6 | bash tests/test_watch.sh | lib/watch.sh
 full | par | 300 | 35 | bash tests/test_session.sh | lib/session.sh
@@ -81,7 +81,7 @@ full | par | 300 | 58 | bash tests/test_session_profiles.sh | lib/session*.sh
 fast | par | 300 | 4 | python3 tests/test_report.py | lib/report.py
 fast | par | 300 | 4 | python3 tests/test_noticed.py | lib/noticed.py
 full | par | 300 | 29 | python3 tests/test_env.py | lib/env.py lib/env_check.py lib/procenv.py
-fast | par | 500 | 84 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh Makefile AGENTS.md lib/install_record.py lib/agent_copies.py lib/owner_sig.py tests/fixtures/owner-sig/*
+fast | par | 500 | 104 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh lib/agent.sh lib/registry.sh lib/project.sh lib/packs_origin.py Makefile AGENTS.md lib/install_record.py lib/agent_copies.py lib/owner_sig.py tests/fixtures/owner-sig/*
 full | par | 300 | 43 | python3 tests/test_env_apply.py | lib/env*.py lib/procenv.py
 fast | par | 300 | 3 | python3 tests/test_tools.py | lib/tools.py lib/procenv.py
 fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_check.py lib/env_apply.py lib/local_run.py lib/tools.py lib/discover.py lib/supervise.py
@@ -92,7 +92,7 @@ fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/a
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
 full | par | 900 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
 fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
-fast | par | 300 | 6 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/install_record.py
+fast | par | 300 | 31 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
 full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
@@ -155,6 +155,7 @@ full | par | 1000 | 59 | bash tests/test_release_master_merge.sh | lib/release*.
 # refresh durations.txt from a whole run before acceptance.
 full | par | 500 | 290 | bash tests/test_release_tag_sign.sh recovery | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 500 | 258 | bash tests/test_release_tag_sign.sh requests | lib/release*.sh lib/release*.py lib/gitflow.sh lib/owner_sig.py tests/owner_sig_harness.py
+full | par | 300 | 92 | bash tests/test_release_tag_line.sh | lib/release*.sh lib/release_sign.py lib/owner_sig.py lib/gitflow.sh tests/owner_sig_harness.py
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 2700 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1200 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
@@ -228,7 +229,7 @@ full | par | 1400 | 47 | bash tests/test_local_run.sh report | lib/local*.sh lib
 full | par | 1300 | 44 | bash tests/test_local_run.sh request | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
 # A private copy of the members' sign-in (dispatch.home.link[].private), its automatic refresh, the lane lock of a plain link (it outlives a killed runner, a replaced file is noticed), the holder line, --wait and local list --lanes: 94 cases, about 100 local prepare and run starts; 345 s alone on this host (not the reference machine) before the review rework of the lane, 410 s after it with a little load beside it, so the budget (380 s, unchanged here) is re-recorded from the next whole run; the timeout 1200 s.
 full | par | 2400 | 382 | bash tests/test_signin_copy.sh | lib/local*.sh lib/local*.py lib/lane.py lib/provider.py lib/providers/* lib/refusals.json lib/refusal.py tests/fixtures.sh tests/attempt_fixture.py
-full | par | 650 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
+full | par | 650 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/project_profile.py lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
 fast | par | 300 | 2 | bash tests/test_cred.sh | lib/cred.sh
 full | par | 480 | 107 | bash tests/test_packs.sh | lib/packs.sh
 full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md packs/media/* packs/generators/*
@@ -299,8 +300,10 @@ fast | par | 300 | 1 | python3 tests/test_owner_sig.py | lib/owner_sig.py lib/re
 fast | par | 300 | 5 | python3 tests/test_owner_sign.py | lib/owner_sig.py tests/owner_sig_harness.py tests/fixtures/owner-sig/*
 # Owner signatures on Git objects (lib/owner_sig.py verify_object()): signed tags and bootstrap commits by object id in scratch repositories,
 # replace refs, substituted bytes, grafts, the caller's GIT_* variables, tag and commit shape, one terminal signature, the sk flags (signed by
-# tests/conformance/check-record/skforge.py): 1.8s on this host (3.0s under load; not the reference machine); budget ceil(3.0 * 1.10) = 4s.
-fast | par | 300 | 4 | python3 tests/test_owner_object.py | lib/owner_sig.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
+# tests/conformance/check-record/skforge.py), verify_object() beside its code before the object read was factored out, tag_state() and the
+# tag-state and signing-state commands of lib/release_sign.py: 3.9s on a test host, the median of six runs of 3.6s to 4.6s (not the reference
+# machine); budget ceil(3.9 * 1.10) = 5s.
+fast | par | 300 | 5 | python3 tests/test_owner_object.py | lib/owner_sig.py lib/release_sign.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
 # The read-only owner signers status (qargi owner signers status): the location, the protection, the hash and the verdict of each line, with and without a project's owner answers.
 fast | par | 300 | 3 | python3 tests/test_owner_signers_status.py | lib/owner_sig.py lib/commands.py lib/doctor.py bin/qargi tests/owner_sig_harness.py tests/fixtures/owner-sig/*
 # The owner's checker of a signature request (bin/qargi-sign-check: check, sign, inspect) against scratch bare remotes, sha1 and sha256, the fixed

@@ -24,6 +24,6 @@
 2 lib/supervise.sh
 5 lib/team.sh
 2 lib/tierwrite.sh
-14 lib/upgrade.sh
+13 lib/upgrade.sh
 10 lib/upstream.sh
 1 lib/watch.sh

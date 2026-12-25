@@ -102,11 +102,11 @@ ctx = H.context(keygen=standin.path, out=sys.stderr)
 trust = {"root": os.path.join(T, "root"), "home": os.path.join(T, "root", "qargi-home"), "root_uid": os.geteuid()}
 sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
-# the python3 of the verbs: release_sign.py sign-tag, verify-tag and tag-accept go to the driver unless $T/live exists (then the live owner context answers)
+# the python3 of the verbs: release_sign.py sign-tag, verify-tag, tag-state, signing-state and tag-accept go to the driver unless $T/live exists (then the live owner context answers)
 cat > "$T/bin/python3" <<P
 #!/bin/sh
 if [ ! -e "$T/live" ] && [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ]; then
-  case "\${3:-}" in sign-tag|verify-tag|tag-accept) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac
+  case "\${3:-}" in sign-tag|verify-tag|tag-state|signing-state|tag-accept) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac
 fi
 exec "$PYREAL" "\$@"
 P
