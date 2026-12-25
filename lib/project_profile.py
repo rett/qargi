@@ -54,6 +54,8 @@ PROFILE_WHY = re.compile(r"[a-z][a-z0-9-]{0,39}")
 # a line that review check reads as the run's SCOPE (lib/local.sh TB_SCOPE_RE, lib/review_check.py), on the bytes of the file
 SCOPE_LINE = re.compile(rb"^[ \t\v\f\r]*(?:[-*][ \t\v\f\r]+)?SCOPE:", re.M)
 BLANK = b" \t\n\v\f\r"
+# the placeholder of a repo.url that was not filled in: OWNER/REPO as whole parts of the address, not inside COWNER/REPOS
+PLACEHOLDER = re.compile(r"(?:^|[/:])OWNER/REPO(?:\.git)?(?:/|$)")
 
 
 def url_name(url):
@@ -68,7 +70,7 @@ def name_source(ans):
     if isinstance(path, str) and path.strip():
         return os.path.basename(os.path.normpath(os.path.expanduser(path))), "repo.path"
     url = repo.get("url") or ""
-    if isinstance(url, str) and url.strip() and "OWNER/REPO" not in url:
+    if isinstance(url, str) and url.strip() and not PLACEHOLDER.search(url):
         return url_name(url), "repo.url"
     name = ans.get("project")
     return (name if isinstance(name, str) else ""), "the name"

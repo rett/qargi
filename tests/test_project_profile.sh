@@ -170,6 +170,12 @@ out=$(res "$T/scp.json" "" git@example.invalid:Widget.git); out2=$(res "$T/slash
 out=$(res "" $'/x/a\nRUN=\e[31mb' "")
 [ "$(jq -r .says <<<"$out")" = "none: no $RC/profiles/a\\nRUN=\\x1b[31mb.md (named after the directory of --repo; the repository is in no project)" ] \
   && ok "resolve: a name with a newline or an escape is shown on one line, escaped" || no "resolve unprintable name: $out"
+pj cown '{"url":"https://example.invalid/COWNER/REPOS"}'; pj hold '{"url":"https://example.invalid/OWNER/REPO"}'; pj holdgit '{"url":"git@example.invalid:OWNER/REPO.git"}'; pj sub '{"url":"https://example.invalid/OWNER/REPO/x"}'
+got=$(for c in cown hold holdgit sub; do res "$T/$c.json" "" https://example.invalid/any | jq -r .name; done | paste -sd' ')
+[ "$got" = "REPOS hold holdgit sub" ] && ok "resolve: the placeholder OWNER/REPO counts as whole parts of repo.url only: COWNER/REPOS names REPOS, a placeholder leaves the project's name" || no "resolve placeholder: $got"
+pj colon '{"url":"https://example.invalid/o/a:b"}'; pj dot '{"url":"https://example.invalid/o/Widget/."}'
+got=$(for c in colon dot; do res "$T/$c.json" "" https://example.invalid/any | jq -c '[.name, .why]'; done | paste -sd' ')
+[ "$got" = '["b","absent"] [".","no-name"]' ] && ok "resolve: in a project a colon in the last part of repo.url ends at the name after it, and a last part . names no profile" || no "resolve colon and dot: $got"
 n=$'a\xff\\x41 b\303\274\n'; out=$(res "" "/x/$n" ""); printf -v a %b "$(jq -r .name <<<"$out")"; printf -v b %b "$(jq -r .path <<<"$out")"
 { [ "$a" = "$n" ] && [ "$b" = "$RC/profiles/$n.md" ] && [ "$(jq -r .name <<<"$out")" = 'a\xff\x5cx41 b\xc3\xbc\x0a' ]; } \
   && ok "resolve: name and path are in the form of printf %b, which gives the bytes of a name back (not UTF-8, a backslash, a newline at the end)" || no "resolve bytes: $out"
