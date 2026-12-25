@@ -921,6 +921,12 @@ msg=$($DA project new vnew --dir "$T/vnew" --url https://github.com/example/vnew
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 # new with no entry stores as before and writes no state
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+# a damaged store of the approved copies of runs.owned_refs stops project new before it makes anything
+AS=$T/s/approved/owned-refs.json; mkdir -p "${AS%/*}"; [ ! -e "$AS" ] || cp "$AS" "$T/as.keep"
+out=$($DA project new vnewd --dir "$T/vnewd" --url https://github.com/example/vnewd 2>&1); tok=$(vtok <<<"$out"); echo '{' > "$AS"
+msg=$($DA project new vnewd --dir "$T/vnewd" --url https://github.com/example/vnewd --plan "$tok" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "cannot be read as the approved copies of runs.owned_refs" <<<"$msg" && grep -q "cannot be read; nothing was made" <<<"$msg" && [ ! -e "$T/vnewd" ] && vok "project new with a damaged store of approvals makes nothing" || vno "new with a damaged store of approvals (rc=$rc)" "$msg"
+rm -f "$AS"; [ ! -e "$T/as.keep" ] || mv "$T/as.keep" "$AS"
 out=$($DA project new vnew2 --dir "$T/vnew2" --url https://github.com/example/vnew2 2>&1); tok=$(vtok <<<"$out")
 $DA project new vnew2 --dir "$T/vnew2" --url https://github.com/example/vnew2 --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL

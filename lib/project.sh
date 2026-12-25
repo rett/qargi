@@ -1015,13 +1015,13 @@ owned_record() { # NAME PATH VALUE: after the answers are stored
     && owned_py record "$1" <<<"$pats" \
     || fail "$1: the answers are stored, but the approved copy of runs.owned_refs could not be recorded: a plain local clean does not use the answer until qargi project set $1 runs.owned_refs succeeds"
 }
-owned_drop() { # NAME: exits when the copy could not be removed, with nothing changed
+owned_drop() { # NAME [AFTER]: exits when the copy could not be removed, with nothing changed, or as AFTER says
   local rc=0
   owned_py forget "$1" || rc=$?
   case $rc in
     0) echo "the approved copy of runs.owned_refs of $1 is removed: a plain local clean of a finished run uses the answer only after qargi project set $1 runs.owned_refs";;
     1) ;;
-    *) fail "the approved copy of runs.owned_refs of $1 could not be removed; nothing was changed";;
+    *) fail "the approved copy of runs.owned_refs of $1 could not be removed; ${2:-nothing was changed}";;
   esac
 }
 # render_answer_gate NAME PATH NEWFILE: for project set of render, render.owner, render.broker or a key below them, after validate. render.owner is the key
@@ -1213,6 +1213,11 @@ PY
       exit 0
     fi
     need_plan "$tok"
+    # an approval left under the name goes when the answers are stored, below: a store of the approvals that cannot be read stops here, before anything is made
+    if [ -n "$url" ]; then
+      orc=0; owned_py has "$n" || orc=$?
+      case $orc in 0|1) ;; *) fail "the approved copies of runs.owned_refs cannot be read; nothing was made";; esac
+    fi
     mkdir -p "$dir"
     jq -r '.[] | [.dest, (.content | @base64)] | @tsv' <<<"$files" | while IFS=$'\t' read -r rel b64; do
       mkdir -p "$dir/$(dirname "$rel")"; printf '%s' "$b64" | base64 -d > "$dir/$rel"
@@ -1242,7 +1247,7 @@ PY
       ans_stage
       with_id "$f" > "$ANS_TMP" || { rm -f "$f"; fail "could not add the id to the answers of $n; nothing stored"; }
       rm -f "$f"
-      owned_drop "$n"
+      owned_drop "$n" "the repository $dir was made, and its answers are not stored (qargi project attach $dir --url URL, once the copy can be removed)"
       answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the project was created but its answers could not be stored; nothing stored (qargi project attach $dir --url URL)"
       verify_env_commit "$n" new
       echo "project $n stored in $PROJ_DIR/$n.json"
