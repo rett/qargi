@@ -280,6 +280,7 @@ grep -Eq '^expected length: [0-9]+ min \(the median of the last three passes of 
 rm -f "$T/starts" "$T/go"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qa > "$T/qa.out" 2>&1 & pa=$!
 wait_until 'started 1' "$QW" || no "the holder did not start: $(cat "$T/qa.out")"
+: >"$T/qb.out"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qb > "$T/qb.out" 2>&1 & pb=$!
 wait_until on_line "$QW" || no "no queue line: $(cat "$T/qb.out")"
 kill -9 "$pb"; wait "$pb" 2>/dev/null

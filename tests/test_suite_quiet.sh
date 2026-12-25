@@ -29,7 +29,6 @@ F="$DA feature"; REL="$DA release"; Q="$DA suite quiet"
 FREC=$T/s/releases/app-feature_f.json; DREC=$T/s/releases/app-develop.json; HF=$T/s/history/app.jsonl
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
-saw() { out | grep -qE -- "$1"; }
 # hcount: the entries of the whole-suite runs (of the verify verbs) in the history; a run by hand (qargi suite run) leaves a line of kind hand, which is none
 hcount() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 $F start f >/dev/null 2>&1
@@ -108,6 +107,7 @@ run $DA suite run -- true; [ "$rc" = 0 ] && ok "suite run, a run by hand, is nev
 
 # the load falls while it waits: the run goes on at once and passes, with the one line
 $Q --load 0.5 --wait 60 >/dev/null; rm -f "$T/ran"; t0=$SECONDS
+: >"$T/e"   # emptied here: the verb empties it only once it runs, and the wait below must not read the line of an earlier case
 $F verify g >"$T/o" 2>"$T/e" & pv=$!
 wait_until 'grep -q "^qargi: suite host: " "$T/e"' 30 || no "no line of the wait: $(out)"
 echo 0.20 > "$T/load"; wait "$pv"; rc=$?; took=$((SECONDS - t0))
@@ -134,9 +134,9 @@ quiet_check_of() {
   return 1
 }
 for sig in TERM INT; do
-  $Q --load 0.5 --wait 60 >/dev/null; echo 0.90 > "$T/load"; hn=$(hcount); rm -f "$T/ran"; cp "$GREC" "$T/grec.before"
+  $Q --load 0.5 --wait 60 >/dev/null; echo 0.90 > "$T/load"; hn=$(hcount); rm -f "$T/ran"; cp "$GREC" "$T/grec.before"; : >"$T/e"
   QARGI_TEST_TOP=$T/top $F verify g >"$T/o" 2>"$T/e" & pv=$!
-  wait_until 'grep -q "^qargi: suite host: " "$T/e"' 30 || no "no line of the wait ($sig): $(out)"
+  wait_until 'grep -q "^  loading this host (advice): " "$T/e"' 30 || no "no line of the wait and its advice ($sig): $(out)"   # the last line before the wait: the check is there to interrupt
   qp=$(quiet_check_of "$pv")
   if [ -n "$qp" ]; then kill -"$sig" "$qp"; else no "no check to interrupt ($sig)"; fi
   wait "$pv"; rc=$?; want=143; [ "$sig" = TERM ] || want=130
