@@ -753,8 +753,15 @@ are found only when listed.
 as a wider push answer does: any other value of `review.trailer_policy`, a key out of `review.reject_trailers`, or a branch new in `repo.long_lived`
 or `upstream.into`, whose commits would no longer be read. `project set` and `unset` print the four answers and a token and refuse
 (`trailer-rule-unapproved`); `project init --force` and `attach --force` refuse such a file; an import keeps the rule that is on here; a member can do
-neither direction. The change is audited as `project:trailer-rule-weakened`. Not held: a hand edit of the answers file, `qargi project remove`
-(a plan of its own), and the lead relaying words that are not the owner's, which qargi cannot tell.
+neither direction. The change is audited as `project:trailer-rule-weakened`.
+
+Not held, so the owner has to know of them:
+
+- a hand edit of the answers file, and `qargi project remove` (a plan of its own).
+- a second project name for the same repository: the rule belongs to a project's answers, not to the repository. After `qargi project init OTHER`
+  with the same `repo.path` and without the rule, `qargi feature finish NAME --project OTHER` lands the line.
+- another configuration directory (`QARGI_CONF`), which holds answers of its own.
+- the lead relaying words that are not the owner's, which qargi cannot tell.
 
 ## Detached branches
 
