@@ -3,7 +3,7 @@
 # trailer_plan_line and the check of a merge taken with --resolved in merge_build; refusal finish-trailer-rejected). The matcher is the one qargi review check
 # uses (scrub_trailer_hit, lib/lib.sh), and the per-commit read of review check (git log -1 --format=%B of each commit, the matcher on it) is the oracle here:
 # the one read of the whole range and the read of each commit agree on the built-in lines, a key with *, a listed key, a body line, invalid UTF-8 bytes and
-# 0x1e bytes, in the locales C.UTF-8 and C. The clean path runs one git process (git log), the rule off none; a range or a message that cannot be read, or
+# 0x1e bytes, in the locales C.UTF-8 and C. The clean path runs three git processes however long the range is, the rule off none; a range or a message that cannot be read, or
 # answers that cannot be read, fail closed; the commits of the long-lived branches and of a fork's upstream line are not read; a merge resolved by hand and
 # taken with --resolved is refused with its worktree kept and taken after an amend. No encoding a configuration or a commit names, no graft file, shallow file or
 # shallow clone hides a line; a line with TABs or of 200 kB is shown safely and at once.
@@ -96,13 +96,13 @@ for loc in C.UTF-8 C; do
 done
 tmp_empty && ok "and no call left a file in TMPDIR" || no "TMPDIR holds: $(ls -A "$T/tmp")"
 
-# 2. the clean path runs one git process, git log over the range; the rule off runs none
+# 2. the clean path runs one git log over the range and one read of its stored commits (rev-list into cat-file --batch), whatever its length; the rule off runs none
 git -C "$R" branch -f feature/clean develop
 for i in $(seq 1 30); do printf 'task %s\n\nA body line of task %s.\n' "$i" "$i" > "$T/m/c$i"; mkc feature/clean "$T/m/c$i" >/dev/null; done
 h=$(git -C "$R" rev-parse feature/clean)
 rm -f "$T/gitcalls"; out=$(PATH=$T/gw:$PATH fn 'trailer_gate "feature finish" feature/clean "$1" "CLEAR"; echo "rc=$?"' "$h" 2>&1)
-[ "$out" = rc=0 ] && [ "$(calls)" = 1 ] && grep -q '^-C .* -c log.showSignature=false log --no-color --encoding=UTF-8 --format=%x1e%H %e%n%B [0-9a-f]* --not --glob=refs/heads/\[m\]aster --glob=refs/heads/\[d\]evelop --$' "$T/gitcalls" \
-  && ok "trailer_gate on 30 clean commits passes with one git process: one git log of the range, the long-lived branches left out by their globs" || no "clean path: $out; calls: $(cat "$T/gitcalls" 2>/dev/null)"
+[ "$out" = rc=0 ] && [ "$(calls)" = 3 ] && grep -q ' rev-list [0-9a-f]* --not --glob=refs/heads/\[m\]aster --glob=refs/heads/\[d\]evelop --$' "$T/gitcalls" && grep -q ' cat-file --batch$' "$T/gitcalls" && grep -q '^-C .* -c log.showSignature=false log --no-color --encoding=UTF-8 --format=%x1e%H %e%n%B [0-9a-f]* --not --glob=refs/heads/\[m\]aster --glob=refs/heads/\[d\]evelop --$' "$T/gitcalls" \
+  && ok "trailer_gate on 30 clean commits passes with three git processes: one git log of the range and one read of its stored commits, the long-lived branches left out by their globs" || no "clean path: $out; calls: $(cat "$T/gitcalls" 2>/dev/null)"
 git -C "$R" branch -f feature/co develop; mkc feature/co "$T/m/co" >/dev/null; hco=$(git -C "$R" rev-parse feature/co)
 answers '.'
 rm -f "$T/gitcalls"; out=$(PATH=$T/gw:$PATH fn 'trailer_gate "feature finish" feature/co "$1" CLEAR; echo "gate=$?"; trailer_merge_gate "feature finish" feature/co "$1" MORE; echo "merge=$?"; trailer_plan_line feature/co "$1"; echo "plan=$?"' "$hco" 2>&1)
@@ -151,6 +151,19 @@ out=$(fn 'trailer_gate "feature finish" feature/two "$1" CLEAR; echo "went on"' 
 [ $rc = 1 ] && grep -q "^qargi: could not read review.trailer_policy, review.reject_trailers, repo.long_lived and upstream.into of app ($AF): nothing was changed$" <<<"$out" && ! grep -q 'went on' <<<"$out" \
   && ok "answers that cannot be read end the verb, never read as the rule off" || no "bad answers: rc=$rc $out"
 cp "$T/af.keep" "$AF"
+# a commit git commit never writes: git log shows a message up to its first NUL byte, and an encoding named behind a NUL in the headers not at all; raw BRANCH AUTHOR FORMAT makes one on BRANCH and prints its id
+raw() { local p c; p=$(git -C "$R" rev-parse "$1") && c=$( { printf 'tree %s\nparent %s\nauthor ' "$(git -C "$R" rev-parse "$p^{tree}")" "$p"; printf "$2"; printf ' <t@example.net> 1700000000 +0000\ncommitter t <t@example.net> 1700000000 +0000\n\n'; printf "$3"; } \
+  | git -C "$R" hash-object -t commit -w --stdin --literally) && git -C "$R" update-ref "refs/heads/$1" "$c" && echo "$c"; }
+nulrow() { # NAME AUTHOR FORMAT: the commit between two clean ones is named and fails the check
+  local c out rc; git -C "$R" branch -f "feature/$1" develop; mkc "feature/$1" "$T/m/clean" >/dev/null; c=$(raw "feature/$1" "$2" "$3"); mkc "feature/$1" "$T/m/clean" >/dev/null
+  out=$(fn 'trailer_gate "feature finish" "$2" "$1" CLEAR; echo passed' "$(git -C "$R" rev-parse "feature/$1")" "feature/$1" 2>&1); rc=$?
+  [ -n "$c" ] && [ $rc = 1 ] && ! grep -q passed <<<"$out" \
+    && grep -q "^qargi: feature finish: the attribution lines of the commits of feature/$1 that no long-lived branch holds could not be checked (the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it): nothing was run, merged, moved or pushed$" <<<"$out" \
+    && ok "a NUL byte in a commit of the range ($1) fails the check, with the commit named" || no "$1: rc=$rc $out"
+}
+nulrow nul-line t 'task\000\n\nCo-Authored-By: Example Agent <agent@example.com>\n'
+nulrow nul-header 't\000' 'task\n\nCo-Authored-By: Example Agent <agent@example.com>\n'
+nulrow nul-clean t 'task\n\nA body line\000, and one more.\n'
 tmp_empty && ok "and none of these left a file in TMPDIR" || no "TMPDIR holds: $(ls -A "$T/tmp")"
 
 # 5. the range: the commits of the long-lived branches and of a fork's upstream line are not read
@@ -240,7 +253,7 @@ c=$(enc agree/utf16 UTF-16 "$T/m/even"); s=$(scan "$c")
 iconv -f UTF-8 -t IBM037 "$T/m/co" > "$T/m/ebcdic"; c=$(enc agree/ebcdic IBM037 "$T/m/ebcdic"); s=$(scan "$c")
 [ -s "$T/m/ebcdic" ] && [[ $s == "rc=1 pass=each n=1 shas=${c:0:12}"* ]] && ok "a message in an encoding that is no superset of ASCII is read decoded, and its line refused" || no "EBCDIC: $s"
 c=$(enc agree/latin1 ISO-8859-1 "$T/m/clean"); rm -f "$T/gitcalls"; s=$(PATH=$T/gw:$PATH scan "$c")
-[[ $s == "rc=0 pass=one n=0"* ]] && [ "$(calls)" = 2 ] && ok "a clean range with a commit that names an encoding passes with a second git log, not a read of each commit" || no "latin1: $s; $(calls) calls"
+[[ $s == "rc=0 pass=one n=0"* ]] && [ "$(calls)" = 3 ] && ok "a clean range with a commit that names an encoding passes with the same three git processes, not a read of each commit" || no "latin1: $s; $(calls) calls"
 
 # 9. a graft file, a shallow file and a clone that is shallow hide no commit of the range
 tip=$(git -C "$R" rev-parse feature/two)

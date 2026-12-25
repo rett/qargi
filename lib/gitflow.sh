@@ -1608,8 +1608,8 @@ trailer_load() {
 # trailer_scan TIP -> 0 when no commit of the range (TIP --not TRAILER_NOT, read with git's replace objects off) has a line the rule refuses; 1 when one has: TRAILER_N
 # is the number of such commits, TRAILER_SHAS the first twenty as 12 hex digits, comma separated, and TRAILER_HITS the text of the more line (each as
 # 'SHA line N: "TEXT" (WHY)', joined with '; '); 2 when the range or a message cannot be read (TRAILER_WHY says which): a failed check, never a pass. TIP is a commit id.
-# First one git log of the whole range into one file of a directory of its own under TMPDIR (mode 700, removed before the function returns: a dry run makes nothing in
-# the state) and one call of the matcher on it. The patterns are anchored at the start of a line and a record's first line (0x1e and the commit id) matches none, so
+# First one git log of the whole range, and its commits as they are stored (below), into files of a directory of its own under TMPDIR (mode 700, removed before the function
+# returns: a dry run makes nothing in the state), and one call of the matcher. The patterns are anchored at the start of a line and a record's first line (0x1e and the commit id) matches none, so
 # no hit there means no commit has one (TRAILER_PASS=one). A hit, a read that failed or any output that is no hit line (grep can take a message with bytes that are no
 # text in the locale for binary data and print no line) sends the check to the pass that decides (TRAILER_PASS=each): the range listed (rev-list, oldest first) and
 # each message read alone and matched, as qargi review check reads a member's series.
@@ -1619,6 +1619,8 @@ trailer_load() {
 # Messages are read as UTF-8 whatever i18n.logOutputEncoding and i18n.commitEncoding say: in an encoding such as UTF-16 no line of the output would match. A commit
 # that names an encoding of its own (%e) is read twice, as git decodes it and as its bytes are stored: git takes the name from the configuration of whoever commits,
 # so a message in plain ASCII can name UTF-16, which decodes to other characters, and a message in EBCDIC matches only decoded. A line refused in either is refused.
+# git log prints a message up to its first NUL byte, and no encoding that is named behind a NUL in the headers (git commit writes neither, git hash-object --literally
+# does), so the commit objects of the range are read as they are stored too (rev-list into one cat-file --batch): one that holds a NUL byte fails the check, with the commit named.
 trailer_git() { GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_SHALLOW_FILE='' git -C "$REPO" "$@"; }
 trailer_scan() {
   local d rc=0
@@ -1631,6 +1633,8 @@ trailer_scan() {
 }
 # trailer_stored COMMIT FILE -> writes the message of COMMIT into FILE as the commit object stores it (one git cat-file; the headers are not in it, nothing is decoded)
 trailer_stored() { trailer_git cat-file commit "$1" > "$2.object" 2>/dev/null && sed '1,/^$/d' "$2.object" > "$2" 2>/dev/null; }
+# trailer_nul FILE -> 0 when FILE holds a NUL byte, 1 when it holds none, 2 when it cannot be read
+trailer_nul() { local n; n=$(set -o pipefail; LC_ALL=C tr -cd '\000' < "$1" 2>/dev/null | wc -c) && [[ $n =~ ^[[:space:]]*[0-9]+$ ]] || return 2; [ "$n" -gt 0 ]; }
 # trailer_hit_split HIT -> what scrub_trailer_hit printed (LINE:TEXT<TAB>WHY), taken apart: TH_LINE (empty when it names no line), TH_TEXT as it is shown
 # (scrub_first_lines) and TH_WHY. The split is at the last TAB: the text is the commit's and can hold TABs, the reason is qargi's and holds none. sed makes it, in time that
 # grows with the length of the line (a pattern of the shell takes the square of it), and only the first 64 KiB of the text go on from there.
@@ -1644,15 +1648,19 @@ trailer_hit_split() {
   TH_LINE=${BASH_REMATCH[1]} TH_TEXT=$(scrub_first_lines "${text#*:}")
 }
 _trailer_scan() { # TIP DIR
-  local tip=$1 d=$2 hit hrc revs c n=0 at enc=1   # enc: a commit of the range may name an encoding (known to be none only once the range is read)
+  local tip=$1 d=$2 hit hrc revs c n=0 at enc=1 nul=1   # enc: a commit of the range may name an encoding; nul: one may hold a NUL byte (known to be none only once the range is read)
   local -a rl=()
   if trailer_git -c log.showSignature=false log --no-color --encoding=UTF-8 '--format=%x1e%H %e%n%B' "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- > "$d/range" 2>/dev/null; then
-    # a commit that names an encoding: the bytes it stores are read too, by a second git log appended to the same file
+    # a commit that names an encoding: the bytes it stores are read too, appended to the same file
     hrc=0; LC_ALL=C grep -aqE $'^\036[0-9a-f]+ .' "$d/range" 2>/dev/null || hrc=$?
     [ "$hrc" != 1 ] || enc=''
-    if [ -z "$enc" ] || trailer_git -c log.showSignature=false log --no-color --no-notes --encoding=none --pretty=raw "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- >> "$d/range" 2>/dev/null; then
-      hrc=0; hit=$(scrub_trailer_hit "$d/range" 2>/dev/null) || hrc=$?
-      if [ "$hrc" = 0 ] && [ -z "$hit" ]; then TRAILER_PASS=one; return 0; fi
+    if (set -o pipefail; trailer_git rev-list "$tip" --not ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} -- | trailer_git cat-file --batch) > "$d/stored" 2>/dev/null; then
+      hrc=0; trailer_nul "$d/stored" || hrc=$?
+      [ "$hrc" != 1 ] || nul=''
+      if [ -z "$nul" ] && { [ -z "$enc" ] || cat "$d/stored" >> "$d/range" 2>/dev/null; }; then
+        hrc=0; hit=$(scrub_trailer_hit "$d/range" 2>/dev/null) || hrc=$?
+        if [ "$hrc" = 0 ] && [ -z "$hit" ]; then TRAILER_PASS=one; return 0; fi
+      fi
     fi
   fi
   TRAILER_PASS=each
@@ -1662,6 +1670,14 @@ _trailer_scan() { # TIP DIR
          return 2; }
   [ -z "$revs" ] || mapfile -t rl <<<"$revs"
   for c in ${rl[@]+"${rl[@]}"}; do
+    if [ -n "$nul" ]; then
+      hrc=2; ! trailer_stored "$c" "$d/message" || { hrc=0; trailer_nul "$d/message.object" || hrc=$?; }
+      case $hrc in
+        1) ;;
+        0) TRAILER_WHY="the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it"; return 2;;
+        *) TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2;;
+      esac
+    fi
     trailer_git -c log.showSignature=false log -1 --no-color --encoding=UTF-8 --format=%B "$c" -- > "$d/message" 2>/dev/null \
       || { TRAILER_WHY="the message of ${c:0:12} could not be read"; return 2; }
     hrc=0; hit=$(scrub_trailer_hit "$d/message" 2>/dev/null) || hrc=$?
