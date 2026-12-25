@@ -287,6 +287,20 @@ for g in 'trailer_gate "feature finish" agree/t "$1" CLEAR' 'trailer_merge_gate 
     && ok "$name: a refused line of 200 kB is refused within 10 s, cut to 300 characters, with the reason" || no "$name long: rc=$rc in $dt s, ${#out} characters"
 done
 
+# the characters beyond ASCII that a terminal acts on: C1 controls written as UTF-8 (U+009B, U+009D, U+0085) and the ones that set the direction of text (U+202E, U+2066, U+200F,
+# U+061C); letters that share their bytes stay (U+039B, U+00E9, U+2019), and bytes that make another of them once one is dropped leave none (seen in the locale C)
+msg c1 'task\n\nCo-Authored-By: a\302\2332Jb\302\235c\302\205d\342\200\256e\342\201\246f\342\200\217g\330\234h \316\233\303\251\342\200\231 <agent@example.com>\n'
+nest='task\n\nCo-Authored-By: a\302\302\233\2332Jb\302\001\2332Jc <agent@example.com>\n'   # made as an object: git commit-tree takes bytes that are no UTF-8 for Latin-1
+for m in c1 c1nest; do
+  git -C "$R" branch -f agree/$m develop; if [ $m = c1 ]; then c=$(mkc agree/$m "$T/m/$m"); else c=$(raw agree/$m t "$nest"); fi; want=$'Co-Authored-By: a2Jbcdefgh \316\233\303\251\342\200\231 <agent@example.com>'; locs="C.UTF-8 C"
+  [ $m = c1 ] || { want='Co-Authored-By: a2Jb2Jc <agent@example.com>'; locs=C; }
+  for loc in $locs; do for g in 'trailer_gate "feature finish" agree/t "$1" CLEAR' 'trailer_merge_gate "feature finish" agree/t "$1" CLEAR'; do
+    out=$(LC_ALL=$loc fn "$g" "$c" 2>&1); rc=$?
+    [ $rc = 1 ] && LC_ALL=C grep -qF "\"$want\" (review.trailer_policy is reject). CLEAR" <<<"$out" \
+      && ok "$loc, ${g%% *}, message $m: the refused line is shown without C1 controls and direction overrides, its letters kept" || no "$loc ${g%% *} $m: rc=$rc $(cat -v <<<"$out")"
+  done; done
+done
+
 # 11. a merge resolved by hand and taken with --resolved: refused while its worktree is there, taken after an amend; with the rule off taken as before
 conflict() { # NAME: feature NAME and develop change clash.txt each, and qargi feature sync NAME stops on the conflict (exit 3); prints the worktree kept
   local w

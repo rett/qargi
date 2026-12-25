@@ -1637,7 +1637,10 @@ trailer_stored() { trailer_git cat-file commit "$1" > "$2.object" 2>/dev/null &&
 trailer_nul() { local n; n=$(set -o pipefail; LC_ALL=C tr -cd '\000' < "$1" 2>/dev/null | wc -c) && [[ $n =~ ^[[:space:]]*[0-9]+$ ]] || return 2; [ "$n" -gt 0 ]; }
 # trailer_hit_split HIT -> what scrub_trailer_hit printed (LINE:TEXT<TAB>WHY), taken apart: TH_LINE (empty when it names no line), TH_TEXT as it is shown
 # (scrub_first_lines) and TH_WHY. The split is at the last TAB: the text is the commit's and can hold TABs, the reason is qargi's and holds none. sed makes it, in time that
-# grows with the length of the line (a pattern of the shell takes the square of it), and only the first 64 KiB of the text go on from there.
+# grows with the length of the line (a pattern of the shell takes the square of it), and only the first 64 KiB of the text go on from there. scrub_first_lines drops the
+# control characters of ASCII; what else a terminal acts on is dropped here, from the at most 300 characters it leaves: the C1 controls written as UTF-8 (U+0080 to
+# U+009F, U+009B among them, which starts a sequence as ESC [ does) and the characters that set the direction of text (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+# U+2069), again and again until none is left, since dropping one can bring the bytes of another together.
 TH_LINE='' TH_TEXT='' TH_WHY=''
 trailer_hit_split() {
   local text
@@ -1645,7 +1648,8 @@ trailer_hit_split() {
   TH_WHY=$(printf '%s\n' "$1" | LC_ALL=C sed 's/^.*\t//')
   text=$(printf '%s\n' "$1" | LC_ALL=C sed 's/\t[^\t]*$//' | LC_ALL=C cut -b1-65536)
   [[ $text =~ ^([0-9]+): ]] || return 0
-  TH_LINE=${BASH_REMATCH[1]} TH_TEXT=$(scrub_first_lines "${text#*:}")
+  TH_LINE=${BASH_REMATCH[1]} TH_TEXT=$(scrub_first_lines "${text#*:}" \
+    | LC_ALL=C sed -e ':a' -e 's/\xc2[\x80-\x9f]\|\xd8\x9c\|\xe2\x80[\x8e\x8f\xaa-\xae]\|\xe2\x81[\xa6-\xa9]//g' -e 'ta')
 }
 _trailer_scan() { # TIP DIR
   local tip=$1 d=$2 hit hrc revs c n=0 at enc=1 nul=1   # enc: a commit of the range may name an encoding; nul: one may hold a NUL byte (known to be none only once the range is read)
