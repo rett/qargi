@@ -78,7 +78,7 @@ run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
 on() { run $F verify "${1:-names}" --on build-b "${@:2}"; }
 saw() { out | grep -qE -- "$1"; }
 rev() { git -C "$R" rev-parse -q --verify "$1" 2>/dev/null || echo none; }
-rec() { echo "$SA/releases/app-feature_${1:-names}.json"; }
+rec() { echo "$SA/releases/app-feature_names.json"; }
 count() { if [ -f "$CTL/$1" ]; then wc -l < "$CTL/$1"; else echo 0; fi; }
 sends() { cat "$CTL/ops" 2>/dev/null | grep -cx run; }   # how many runs were asked for
 set_in() { jq "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }   # FILE JQ
