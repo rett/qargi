@@ -4007,6 +4007,42 @@ class RefJournal(HookCase):
         p = os.path.join(self.t, "elsewhere/ref-journal.jsonl")
         self.assertEqual(self.call("Write", {"file_path": p}).returncode, 0)
 
+    def test_the_accepted_declaration_and_the_audit_log_are_protected_and_readable(self):
+        """verify-env.json is what verify compares the stored verify.environment with, and audit.log says what the lead's verbs did: found like the journal."""
+        for name, text in (("verify-env.json", "declaration of verify.environment the lead last accepted"), ("audit.log", "audit log of the lead's verbs")):
+            p = os.path.join(self.state, name)
+            with open(p, "w") as f:
+                f.write("{}\n")
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path")):
+                for q in (p, p + ".lock", p + ".1"):
+                    for cls in ((), ("--class", "read-only")):
+                        res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: q}, "cwd": self.clone}, self.env())
+                        self.assertEqual(res.returncode, 2, (tool, q, cls, res.stderr))
+                        self.assertIn(text, res.stderr)
+            for c in ("echo x >> %s" % p, "echo x > $QARGI_STATE/%s" % name, "rm -f %s" % p, "mv %s /tmp/gone" % p, "sed -i s/a/b/ %s" % p, "cd %s && echo y >> %s" % (self.state, name),
+                      "bash -c 'echo y >> %s'" % p, "echo x > %s.new && mv %s.new %s" % (p, p, p)):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (c, res.stderr))
+                self.assertIn(text, res.stderr, c)
+            for c in ("cat %s" % p, "grep -n x %s" % p, "cp %s %s/run/out/copy" % (p, self.t), "echo x > %s/my-%s" % (self.state, name)):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 0, (c, res.stderr))
+        for c in ("qargi feature merge f agent/x", "qargi marshal check proj f", "qargi review check %s/run/out" % self.t):      # open verbs, some with an audit line of their own
+            self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def test_the_script_that_stores_the_accepted_declaration_only_reads_for_a_member(self):
+        s = os.path.join(LIBDIR, "suite_env.py")
+        for c in ("python3 -I %s approved set app null --by set" % s, "python3 -I %s approved forget app" % s, "%s approved set app null --by x" % s, "python3 lib/suite_env.py approved set a b --by c",
+                  "bash -c 'python3 %s approved forget app'" % s, "python3 %s approved $V app" % s, "python3 %s $V set app" % s, "python3 %s approved" % s,
+                  "python3 %s approved --state get set app null --by x" % s, "echo set app null | xargs python3 %s approved" % s, "echo approved | xargs python3 %s" % s,
+                  "echo set | xargs -I get python3 %s approved get app" % s):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("declaration of verify.environment the lead accepted", res.stderr, c)
+        for c in ("python3 -I %s approved get app" % s, "python3 -I %s approved check app null" % s, "python3 -I %s id null" % s, "python3 -I %s problems '{}'" % s, "cat %s" % s):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_the_journal_is_found_like_the_other_qargi_paths(self):
         home_state = os.path.join(self.home, ".qargi/state")
         qh = os.path.join(self.t, "qh/state")

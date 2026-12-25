@@ -195,7 +195,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
   - a write to the ref journal of the state ($QARGI_STATE/ref-journal.jsonl, its lock and any rotated or temporary file next to
     it, e.g. ref-journal.jsonl.lock, .1, .tmp): the lead's record of the branch moves its own verbs made, which `qargi local verify`
     accepts as lead-side changes; and the same for the registry of local runs ($QARGI_STATE/local-runs.jsonl and the files like it), which names the
-    temporary directory `qargi local clean` removes for each run. Decided like features/; reading stays allowed. The journal is trusted only as far as the state
+    temporary directory `qargi local clean` removes for each run, the declaration of verify.environment the lead last accepted (verify-env.json, also through
+    lib/suite_env.py approved set and forget) and the audit log (audit.log; a qargi verb open to a member still adds its line, as the guard reads commands). Decided like features/; reading stays allowed. The journal is trusted only as far as the state
     directory is: an executor running as the same OS user could still edit the file by code the guard cannot see (HMAC-signed
     records are a later feature);
   - the verbs of the signed records: qargi marshal key|signers|resign (the lead's signing key, the allowed signers, a record signed
@@ -604,6 +605,8 @@ SCRIPTS = SCRIPTS + ("owned_approval.py",)
 # attempts.py changes the lifecycle records of the runs for the verbs of qargi local (its reading commands stay open: ATTEMPTS_READ), and lib.sh, sourced, gives a shell the
 # functions by which those verbs call it (lc) and write the registry; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("attempts.py", "lib.sh"), OWN_ONLY + ("attempts.py", "lib.sh")
+# suite_env.py approved set and forget change the accepted declaration of verify.environment for qargi project; its other commands stay open
+SCRIPTS = SCRIPTS + ("suite_env.py",)
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
@@ -4036,7 +4039,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     for st in state_dirs():                                   # the files beside the ref journal and the registry named like them (journal_sibling)
         tick()
         if inside(st, head):
-            for name in (JOURNAL, REGISTRY):
+            for name in STATE_RECORDS:
                 rel = os.path.normpath(os.path.join(os.path.relpath(st, head), name))
                 if takes(rel, False, prefix=True):
                     return os.path.join(st, name)
@@ -5085,6 +5088,8 @@ def memory_roots(P=None, home=None):
 
 
 JOURNAL = "ref-journal.jsonl"
+VERIFY_ENV = "verify-env.json"                               # the declaration of verify.environment the lead last accepted (lib/suite_env.py approved), which feature and release verify compare the answers with
+AUDIT = "audit.log"                                          # the audit log: what the lead's verbs did and by whose words, and the former commits of refs clean accepted
 REGISTRY = "local-runs.jsonl"                                # the lead's registry of local runs: which temporary directory `qargi local clean` removes for each
 
 
@@ -5105,16 +5110,19 @@ def state_dirs(P=None, home=None):
     return got
 
 
+STATE_RECORDS = (JOURNAL, REGISTRY, VERIFY_ENV, AUDIT)       # the single files of the state a member does not write, each with its lock and the files named like it
+
+
 def journal_roots(P=None, home=None):
-    """The lead's ref journal of the state and its lock, and the registry of local runs and its lock (real paths). Rotated and temporary files next to
+    """The files of STATE_RECORDS in the state (the lead's ref journal, the registry of local runs ...) and the lock of each (real paths). Rotated and temporary files next to
     them are found by journal_sibling. Trusted only as far as the state directory is: see the module docstring."""
-    return {os.path.join(st, n) for st in state_dirs(P, home) for n in (JOURNAL, JOURNAL + ".lock", REGISTRY, REGISTRY + ".lock")}
+    return {os.path.join(st, n) for st in state_dirs(P, home) for r in STATE_RECORDS for n in (r, r + ".lock")}
 
 
 def journal_sibling(full):
-    """The journal (or registry) root when full is a file next to it named like it (ref-journal.jsonl.1, .tmp, ...), else None."""
+    """The root of STATE_RECORDS when full is a file next to it named like it (ref-journal.jsonl.1, .tmp, ...), else None."""
     for st in state_dirs():
-        for n in (JOURNAL, REGISTRY):
+        for n in STATE_RECORDS:
             if os.path.dirname(full) == st and os.path.basename(full).startswith(n):
                 return os.path.join(st, n)
     return None
@@ -5125,6 +5133,11 @@ def refusal_text(what, dest, root):
     if os.path.basename(root).startswith(REGISTRY) and (root in journal_roots() or journal_sibling(root)):
         return MarshalReason("%s on %s would change %s, the lead's registry of local runs (it says which temporary directory `qargi local clean` removes for each run); %s"
                              % (what, dest, root, MARSHAL_NOTE))
+    if os.path.basename(root).startswith(VERIFY_ENV) and (root in journal_roots() or journal_sibling(root)):
+        return OwnReason("%s on %s would change %s, the declaration of verify.environment the lead last accepted (feature and release verify compare the stored answer with it); "
+                         "a member does not write it: propose the answer in your report" % (what, dest, root))
+    if os.path.basename(root).startswith(AUDIT) and (root in journal_roots() or journal_sibling(root)):
+        return OwnReason("%s on %s would change %s, the audit log of the lead's verbs; a member does not write it (a qargi verb you may run adds its own line)" % (what, dest, root))
     if root in journal_roots() or journal_sibling(root):
         return MarshalReason("%s on %s would change %s, the lead's ref journal of branch moves; %s" % (what, dest, root, MARSHAL_NOTE))
     name = os.path.basename(dest.rstrip("/"))
@@ -8642,6 +8655,13 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             return None
         return OwnReason("lib/attempts.py %s changes the lead's lifecycle record of a run (the refs it is compared with, whether its member ended, what may be removed), and is not "
                          "available to an agent; the commands that only read (show, gate, base-sha) are allowed, written out" % (words[0] if words else "(no command)"))
+    if name == "suite_env.py":                           # approved set and forget change the accepted declaration; approved get and check, and every other command, do not
+        unread = [t for t in words[:2] if any(c in t for c in UNREADABLE)]
+        if (words[:1] == ["approved"] and (words[1:2] not in (["get"], ["check"]) or "set" in words[2:] or "forget" in words[2:])) or (unread and unread[0] == words[0]) \
+                or (via_xargs and (not words or xargs_rep == "" or (xargs_rep and any(xargs_rep in w for w in words[:2])))):
+            return OwnReason("lib/suite_env.py %s changes the declaration of verify.environment the lead accepted (feature and release verify compare the stored answer with it), and is "
+                             "not available to an agent; approved get and approved check only read and are allowed, written out" % (" ".join(words[:2]) or "(no command)"))
+        return None
     if name == "lib.sh":
         return OwnReason("lib/lib.sh of the tool gives the shell the functions qargi's verbs change the lead's registry and lifecycle records with, and is not available to an "
                          "agent; run the qargi verb you need, or report in your task output what is missing; a lib.sh of the clone you work in stays yours")
