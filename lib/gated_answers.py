@@ -150,11 +150,13 @@ def owner_changed(new, old):
 _RELEASE_UNREAD = "nothing reads this answer yet: no lead gets a release tool, and each release takes its own approval"
 PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading", (
                     "asks before every push",
-                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the owner's word")),
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the owner's word "
+                    "(the pattern is an instruction: only branch protection on origin enforces it)")),
                 "lead.push.cloud": ("none", ("none", "branches"), "the cloud lead", (
                     "never pushes",
-                    "may push the branches of lead.push.branch_pattern and open pull requests without asking")),
-                "lead.push.branch_pattern": ("agent/*", None, "the branches a lead with a grant may push", "the ones this pattern matches, and no other"),
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; its token can write to every branch that origin does not protect")),
+                "lead.push.branch_pattern": ("agent/*", None, "the branches a lead with a grant is told to push",
+                                             "the ones this pattern matches (an instruction: only branch protection on origin enforces it)"),
                 "lead.push.merge": ("ask", ("never", "ask"), "the cloud lead's merge tool", (
                     "not given to it",
                     "given to it, and the owner is asked for each merge")),

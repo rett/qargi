@@ -195,7 +195,7 @@ status() {
   lp=$(jq -c '.lead.push // {}' "$PCFG")
   echo "Lead of $PROJECT: who may push"
   echo "  members     instructed to return patches without pushing; protection depends on their runtime"
-  ok "this session" "$(jq -r 'if .local then "may push agent branches and open pull requests; merges and releases need your explicit word" else "no grant: asks before every push" end' <<<"$lp")"
+  ok "this session" "$(jq -r 'if .local then "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" else "no grant: asks before every push" end' <<<"$lp")"
   ok "flow" "$(flow_line)"
   words_line
   if [ "$(jq -r '.cloud // "none"' <<<"$lp")" != branches ]; then
@@ -203,7 +203,7 @@ status() {
   fi
   # the cloud lines ask the cloud: only now is a login needed, so a project with no cloud grant reads the lines above without one
   ant_ok
-  ok "cloud lead" "may push $(jq -r '.branch_pattern // "agent/*"' <<<"$lp") and open pull requests; merge: $(jq -r '.merge // "ask"' <<<"$lp"); releases: not through this tool"
+  ok "cloud lead" "may push $(jq -r '.branch_pattern // "agent/*"' <<<"$lp") and open pull requests (an instruction: its token can write to every branch that origin does not protect); merge: $(jq -r '.merge // "ask"' <<<"$lp"); releases: not through this tool"
   tf=$(jq -r '.credential_file // ""' <<<"$lp"); vid=$(jq -r '.vault_id // ""' <<<"$lp")
   if [ -f "$tf" ]; then mode=$(stat -c %a "$tf"); [ "$mode" = 600 ] && ok "token file" "$tf (mode 600)" || ok "token file" "$tf has mode $mode: chmod 600 it"; else ok "token file" "MISSING ($tf)"; fi
   if [ -n "$vid" ]; then

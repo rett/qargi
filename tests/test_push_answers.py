@@ -221,7 +221,7 @@ class Command(unittest.TestCase):
   lead.push.cloud: "none" -> 7 (widened)
       the cloud lead: a value qargi does not know
   lead.push.branch_pattern: "agent/*" -> "agent/x-*" (narrowed)
-      the branches a lead with a grant may push: the ones this pattern matches, and no other
+      the branches a lead with a grant is told to push: the ones this pattern matches (an instruction: only branch protection on origin enforces it)
   lead.push.merge: "ask" -> "never" (narrowed)
       the cloud lead's merge tool: not given to it
   lead.push.release: "ask" (unchanged)
@@ -395,7 +395,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines()[1:9], [
             "  lead.push.local: false -> true (widened)",
             "      the session leading: may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the "
-            "owner's word", '  lead.push.cloud: "none" (unchanged)',
+            "owner's word (the pattern is an instruction: only branch protection on origin enforces it)", '  lead.push.cloud: "none" (unchanged)',
             '  lead.push.branch_pattern: "agent/*" (unchanged)', '  lead.push.merge: "ask" (unchanged)', '  lead.push.release: "ask" (unchanged)',
             '  branches.push_features: "never" (unchanged)', "  branches.push_develop: true (unchanged)"])
         t = self.token(r)

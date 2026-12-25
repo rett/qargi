@@ -2935,8 +2935,8 @@ COMMANDS = {
     "lead": {
         "summary": "The lead session: its context, and the cloud lead's right to push",
         "desc": ("usage and compact-check keep the lead's own context small: usage says how much of it is in use, compact-check says whether a "
-                 "compact of the session is safe now and what to re-read after it. Only the lead ever pushes, never a member. With a grant it creates agent/* "
-                 "branches and opens pull requests; every merge is asked of you, and it cannot publish releases. grant and revoke are interactive: "
+                 "compact of the session is safe now and what to re-read after it. Only the lead ever pushes, never a member. With a grant it is told to create agent/* "
+                 "branches and open pull requests (an instruction: only branch protection on origin enforces the pattern); every merge is asked of you, and it cannot publish releases. grant and revoke are interactive: "
                  "each step prints its plan and asks you at the terminal, and your answer is the recorded approval. Where the session cannot answer a prompt, the person runs them at their own terminal (qargi provider notes commands says how the lead's runtime does it)."),
         "scripts": ["lead.sh", "lead_usage.py", "lead_state.py"],
         "verbs": {
@@ -3800,8 +3800,10 @@ TOPICS = {
         "note written is added to its Sources: line."]),
     "push": ("Who may push", [
         "Push policy reserves pushing to the lead. Without a scoped grant, ask before each push. Plan-gated flow commands retain their own approval requirements.",
-        "The stored lead.push.local grant permits scoped agent/* branch pushes and pull requests without asking each time. Enforcement depends on the selected runtime and its tool permissions; inspect that adapter before relying on it.",
+        "The stored lead.push.local grant lets the session leading push the branches of lead.push.branch_pattern (agent/*) and open pull requests without asking each time. Enforcement depends on the selected runtime and its tool permissions; inspect that adapter before relying on it.",
         "The cloud lead grant, lead.push.cloud = branches, supplies a GitHub tool with a fixed allowlist. It asks before merging when lead.push.merge is ask, and omits that tool when it is never. Set it up with qargi lead grant. Long-lived branch finishing and release/publication commands retain their command-specific approval gates.",
+        "The branch pattern is no barrier: it reaches a lead as an instruction, and only branch protection on origin enforces it. The cloud lead's token can write to every branch "
+        "that origin does not protect.",
         "The scoped cloud GitHub tool excludes release creation. Release publication remains a lead operation under the release gates.",
         "A push answer (lead.push.local, cloud, branch_pattern, merge and release; branches.push_features and push_develop) gets wider only with a plan token and the owner's words "
         "(qargi help project set): a narrowing is plain, a member changes none of them, an answers file of project init, new or attach never widens them, and qargi import and "

@@ -65,7 +65,7 @@ export QARGI_TTY_IN=$T/yes QARGI_TTY_OUT=$T/out
 
 # status before anything
 out=$($DA lead status alpha 2>&1)
-echo "$out" | grep -q "this session.*may push agent branches" && echo "$out" | grep -q "cloud lead.*no grant" && ok "status before a grant shows this session's grant and no cloud grant" || no "status: $out"
+echo "$out" | grep -qF "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" && echo "$out" | grep -q "cloud lead.*no grant" && ok "status before a grant shows this session's grant and no cloud grant" || no "status: $out"
 # with no cloud grant the status asks no cloud: it reads without a login. The flow line says what the flow pushes by itself; the words line, for a
 # grant wider than the defaults, says what the audit log holds of it, and that the log is a record to read and not an approval
 CAVEAT="The log is a record to read, not an approval: whoever writes it, or imports an archive, can add a line"

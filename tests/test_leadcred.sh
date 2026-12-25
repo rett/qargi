@@ -88,7 +88,7 @@ out=$($S --from-file "$T/tokfile" 2>&1); tok=$(echo "$out" | sed -n 's/^plan tok
 rows='push answers of alpha (what is pushed to origin without the owner being asked each time):
   lead.push.local: false (unchanged)
   lead.push.cloud: "none" -> "branches" (widened)
-      the cloud lead: may push the branches of lead.push.branch_pattern and open pull requests without asking
+      the cloud lead: may push the branches of lead.push.branch_pattern and open pull requests without asking; its token can write to every branch that origin does not protect
   lead.push.branch_pattern: "agent/*" (unchanged)
   lead.push.merge: "ask" (unchanged)
   lead.push.release: "ask" (unchanged)
