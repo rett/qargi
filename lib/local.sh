@@ -140,8 +140,9 @@ snapshot_remote() {
 # for one. git takes them before the directory it is given (git -C REPO with GIT_DIR set answers for GIT_DIR), and git itself exports GIT_DIR to an alias (!command)
 # and a hook that run in a linked work tree. With GIT_DIR naming an older copy of the repository, verify and clean compared the run's snapshot with the refs of the
 # copy, found nothing changed, and a plain clean removed the run. Every question verify and clean ask is about the repository the lead's registry records, so
-# both drop them when they start, and snapshot_raw and snapshot_url_raw for every caller (prepare too). The variables of git's configuration stay (GIT_CONFIG_*:
-# safe.directory and credentials may come that way).
+# both drop them when they start, and so does prepare, which records the base, the author and the first snapshot they are compared with; snapshot_raw and
+# snapshot_url_raw do it for any other caller. The variables of git's configuration stay (GIT_CONFIG_*), as the configuration files do: credentials, a proxy and
+# safe.directory may come that way. So a caller who sets url.X.insteadOf, or another address for origin, there still chooses which remote is asked.
 OWN_REPO_ENV=(GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_PREFIX GIT_CEILING_DIRECTORIES
   GIT_REFERENCE_BACKEND GIT_REPLACE_REF_BASE GIT_GRAFT_FILE GIT_SHALLOW_FILE)
 own_repo_env() { unset "${OWN_REPO_ENV[@]}"; }
@@ -2079,6 +2080,7 @@ verb=${1:-}; shift || true
 QARGI_VERB="local $verb"
 case $verb in
   prepare)
+    own_repo_env   # as verify and clean: the repository is the one --repo names
     REPO='' URL='' CRED='' BASE='' SLUG='' SCR='' ROLE=build PROFILE='' RTOPT='' TASKF='' TASK_TEXT='' DONE='' SCOPES=() MEDIUM='' MEDIUM_HASH='' MEDIUM_VER='' MEDSEC=''
     while [ $# -gt 0 ]; do
       case $1 in --repo) need_val "$1" $#; REPO=$2; shift 2;; --repo-url) need_val "$1" $#; URL=$2; shift 2;; --credential-file) need_val "$1" $#; CRED=$2; shift 2;; --base) need_val "$1" $#; BASE=$2; shift 2;; --slug) need_val "$1" $#; SLUG=$2; shift 2;; --scratch) need_val "$1" $#; SCR=$2; shift 2;; --role) need_val "$1" $#; ROLE=$2; shift 2;; --profile) need_val "$1" $#; PROFILE=$2; shift 2;;

@@ -48,6 +48,15 @@ done
 [ -d "$R" ] || R=$(mkrun env2)
 out=$(env "GIT_DIR=$T/old.git" "$DA" local clean --stale 0 --yes --scratch "$T/scr" 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(there "$R")" = kept ] && ok "clean --stale --yes with GIT_DIR set keeps it" || no "stale under GIT_DIR: rc=$rc run $(there "$R"): $out"
+# prepare too: the base, the refs and the clone are of the repository --repo names
+git -C "$T/old.git" update-ref refs/tool/only-old develop
+R3=$(env "GIT_DIR=$T/old.git" "$DA" local prepare --repo "$A" --base develop --slug envprep --scratch "$T/scr2" 2>"$T/e" | sed -n 's/^RUN=//p')
+git -C "$A" for-each-ref --format='local %(refname) %(objectname)' | LC_ALL=C sort > "$T/want"
+[ -n "$R3" ] && grep '^local' "$R3/refs.before" | cmp -s - "$T/want" && ok "prepare with GIT_DIR set records the refs of the repository it is given" || no "prepare under GIT_DIR: $(cat "$T/e") $(diff "$T/want" "$R3/refs.before")"
+OLDC=$(git -C "$A" rev-parse develop); NEWC=$(hand "$OLDC" newer); git -C "$A" update-ref refs/heads/develop "$NEWC"
+R4=$(env "GIT_DIR=$T/old.git" "$DA" local prepare --repo "$A" --base develop --slug envbase --scratch "$T/scr2" 2>"$T/e" | sed -n 's/^RUN=//p')
+[ -n "$R4" ] && [ "$(jq -r .prepared.base_sha "$T/s/attempts/${R4##*/}/state.json")" = "$NEWC" ] && ok "and its base commit" || no "base under GIT_DIR: $(cat "$T/e")"
+git -C "$A" update-ref refs/heads/develop "$OLDC"
 R2=$(mkrun envok "$T/scr2")
 out=$(env "GIT_DIR=$T/old.git" "$DA" local clean "$R2" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(there "$R2")" = gone ] && ok "and a run with unchanged refs is cleaned, whatever GIT_DIR says" || no "unchanged refs under GIT_DIR: rc=$rc $out"
