@@ -3025,10 +3025,48 @@ pub_tag() {
   elif grep -qi 'not found\|HTTP 404' <<<"$out"; then PT_STATE=absent
   else PT_WHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); fi
 }
+# The tag lines of the cut plan, the finish plan and status are shown only: they stay out of every plan token (the finish token covers release.tag_sign itself) and
+# no refusal reads them. ts_host -> TS_HOST, whether an owner key is in use on this host for a tag that is still to be signed (lib/release_sign.py signing-state,
+# which reads the owner signers file once), and TS_KEY: yes, no, or empty when that is not known
+ts_host() {
+  local doc code who=${TS_PRINCIPAL:-owner.principal (not set)} how="release sign-tag --key or --signature"
+  ! sign_on_host_off || how="release sign-tag --signature"
+  doc=$(python3 -I "$RS" signing-state --af "$af" --repo "$REPO" 2>/dev/null </dev/null) || doc=''
+  doc=$(jq -r '[(if .keys == null then "" elif .keys > 0 then "yes" else "no" end), .code // "",
+                (.why | sub("^the owner signers file"; "this host\u0027s owner signers file")) + (if .unprotected == true then " (the file is unprotected: this user can rewrite it)" else "" end)]
+               | map(gsub("[^ -~]"; "?")) | join("\u001f")' <<<"$doc" 2>/dev/null) || doc=''
+  IFS=$'\x1f' read -r TS_KEY code TS_HOST <<<"$doc"
+  case $TS_KEY in
+    yes) ;;
+    no) TS_HOST="no key in use on this host ([$code] $TS_HOST): $how and the push of finish refuse here until its owner signers file lists an accepted key for git for $who (qargi owner signers status --project $PROJ); sign-tag --request still writes a request";;
+    *) TS_HOST="whether an owner key is in use on this host is not checked (${TS_HOST:-the helper gave no answer})";;
+  esac
+}
+# ts_unsigned -> the tag line of a finish with release.tag_sign off
+ts_unsigned() { echo "tag: unsigned: release.tag_sign is not true for $PROJ, so finish makes an annotated tag with no signature"; }
+# ts_tag_state OID -> TS_ST, what the signature of the existing tag object OID (the id refs/tags/VERSION holds, never a peeled one) is on this host: signed, unsigned,
+# no-key, not-verified or not-checked (lib/release_sign.py tag-state); TS_STCODE its code, TS_STWHY the reason and TS_SAYS the words for status. Uses nm, the tag's commit
+ts_tag_state() {
+  local doc
+  doc=$(python3 -I "$RS" tag-state --af "$af" --repo "$REPO" --git-dir "$(ts_gitdir)" --oid "$1" --tag "$VER" --target "$nm" 2>/dev/null </dev/null) || doc=''
+  doc=$(jq -r '(.receipt // {}) as $r | [.state, .code // "", .why,
+      (if .state == "signed" then "is signed by \($r.principal) (\($r.key_type) \($r.key_fingerprint)"
+           + (if .principal_from == "line" then "; the principal is the one of line \($r.line) of \(.signers_path), which lists the key for git: the project has no owner.principal and owner.application" else "" end)
+           + (if .application_checked == false then "; application \($r.application), not compared" else "" end)
+           + (if .unprotected == true then "; \(.signers_path) is unprotected: this user can rewrite it" else "" end) + ")"
+       elif .state == "unsigned" then "is unsigned: \(.why)"
+       elif .state == "no-key" then "cannot be checked here: no key in use on this host ([\(.code)] \(.why))"
+       elif .state == "not-verified" then "does not verify: [\(.code)] \(.why)"
+       else "is not checked: [\(.code)] \(.why)" end)]
+      | map(gsub("[^ -~]"; "?")) | join("\u001f")' <<<"$doc" 2>/dev/null) || doc=''
+  IFS=$'\x1f' read -r TS_ST TS_STCODE TS_STWHY TS_SAYS <<<"$doc"
+  [ -n "$TS_ST" ] || { TS_ST=not-checked TS_STCODE=error TS_STWHY="the helper gave no answer" TS_SAYS="is not checked: the helper gave no answer"; }
+}
 # ts_status -> the lines of release status for release.tag_sign: the state of a finish that is on its way, else whether the tag verifies as the owner's. TS_HELD is
 # set while the finish is on its way: status then leaves out what looks at a released tag. A tag that does not verify now because its key is not listed any more
 # (sig-key) or its line's valid-before passed (sig-expired), and whose object the owner receipt of VERSION records, reads `verified at T by KEY, currently unlisted`
-# from the latest verification of that receipt: display only, backed by this host's own receipt (never by a date in the tag); the verbs still refuse the tag
+# from the latest verification of that receipt: display only, backed by this host's own receipt (never by a date in the tag); the verbs still refuse the tag.
+# A tag that no key of this host can check reads `cannot be checked here`. With release.tag_sign off, an existing tag's own state comes first, then the setting
 # ts_status_request -> the line of release status for the signature request of a prepared finish (TS_HELDREC): open (its payload's sha256, its expiry and its
 # directory) or expired; nothing without a request
 ts_status_request() {
@@ -3087,9 +3125,13 @@ ts_status() {
     push-attempted) echo "tag_sign: push attempted: the atomic push of $VER was sent and its outcome is not known here; master and the second target have not moved here. Next: qargi release finish $VER$hot asks the push address first"; return 0;;
     completed) echo "tag_sign: pushed: origin holds the owner-signed tag of $VER; the local steps of finish are left. Next: qargi release finish $VER$hot"; return 0;;
   esac
-  [ -n "$TS_ON" ] || return 0
   oid=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "refs/tags/$VER") || return 0
   nm=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$oid^{commit}") || nm=''
+  if [ -z "$TS_ON" ]; then
+    ts_tag_state "$oid"
+    echo "tag_sign: the tag $VER (${oid:0:12}) $TS_SAYS (release.tag_sign is not true for $PROJ$([ "$TS_ST" != signed ] || echo " now"))"
+    return 0
+  fi
   if [ -n "$nm" ] && [ "$(GIT_NO_REPLACE_OBJECTS=1 g cat-file -t "$oid")" = tag ] && ts_verify "$oid"; then
     echo "tag_sign: the tag $VER ($oid) verifies by its id as the owner's signed tag ($(ts_rcpt .principal), $(ts_rcpt .key_type) $(ts_rcpt .key_fingerprint))"
     return 0
@@ -3103,6 +3145,15 @@ ts_status() {
   if [ -n "$past" ]; then
     echo "tag_sign: the tag $VER ($oid) was verified at $past, currently unlisted (the owner receipt $f; now: $TS_VWHY); assets, sign, site and publish refuse it"
   else
+    if [ -n "$TS_VWHY" ]; then   # an annotated tag that did not verify: is there a key here to check it with, and is there a signature at all
+      ts_tag_state "$oid"
+      case $TS_ST:$TS_VWHY in
+        no-key:*) echo "warning: tag_sign: the tag $VER ($oid) $TS_SAYS; assets, sign, site and publish refuse it"; return 0;;
+        unsigned:*"[signers-"*|not-verified:*"[signers-"*) TS_VWHY="[$TS_STCODE] $TS_STWHY";;
+        *"[signers-"*) past="[${TS_VWHY#*\[}"   # the helper gave no state: the refusal of the signers file says it alone
+          echo "warning: tag_sign: the tag $VER ($oid) cannot be checked here: no key in use on this host (${past/]: /] }); assets, sign, site and publish refuse it"; return 0;;
+      esac
+    fi
     echo "warning: tag_sign: the tag $VER ($oid) is not the owner's signed tag: ${TS_VWHY:-it is not an annotated tag object}; assets, sign, site and publish refuse it"
   fi
 }
@@ -3168,6 +3219,11 @@ case $verb in
     n=3
     echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it.$([ -z "$TS_ON" ] || echo " release.tag_sign: the cut's approval covers finish up to its preparation (the merges held under refs/qargi/pending/$VER/, nothing moved, exit 4); the owner then signs the tag $(if sign_on_host_off; then echo "on their signing machine ($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; else echo "($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; fi), and the push of the signed tag takes the plan finish shows then, its own token and the owner's words, which this approval does not cover.") $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (checks that were read and did not pass are refused, whatever words are given; checks that cannot be read can be passed over with --ignore-checks \"...\" at the call, in your own words, recorded, and a passing qargi release verify $VER${HOTFIX:+ --hotfix} at the head) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
     echo "   merge into: master, then the tag into $second; push: $([ -n "$haspush" ] && echo "yes, to origin/master, origin/$second and the tag $VER" || echo "no, master and $second stay local (no origin)")"
+    if [ -z "$TS_ON" ]; then echo "   $(ts_unsigned)"
+    else
+      ts_host
+      echo "   tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL)$([ "$TS_KEY" = no ] && echo ", but " || echo "; ")$TS_HOST"
+    fi
     if [ -n "$site" ]; then
       if [ -n "$haspush" ]; then
         echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR, then push $SITE_BR to origin as it stands then, including any local commits on it that origin does not have (a plain push, no force). finish does this step itself, right after its own push (which is final) and under this same approval; the approval records that it covers the push of $SITE_BR to origin at $siteshow (site_push, the branch and the push addresses, exactly): if the branch or origin changes, or origin is added or removed, the cut no longer covers the step and is planned again. If the build or the push of the site fails, the release stands, finish exits non-zero, and the step is run again with: qargi release site $VER --plan $tok"
@@ -3542,7 +3598,8 @@ case $verb in
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
     [ -z "$pdest" ] || echo "push addresses: $SD_SHOW (the approval covers these; the push, and the deletion of origin/$BR, are refused if a push to origin goes elsewhere when they are made)"
-    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag $(if sign_on_host_off; then echo "on their signing machine"; else echo "at their own terminal"; fi) ($(ts_sign_cmd "${HOTFIX:+ --hotfix}")), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push"
+    if [ -z "$TS_ON" ]; then ts_unsigned; else ts_host; fi
+    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag $(if sign_on_host_off; then echo "on their signing machine"; else echo "at their own terminal"; fi) ($(ts_sign_cmd "${HOTFIX:+ --hotfix}")), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push; $TS_HOST"
     # the commits the lead made with git on the branch (a fix, the entries of a hotfix), which the deletion takes into the journal (journal_reach): how
     # many, and from where to where. For origin's branch when it is at the head that is released, as the apply requires (a push by hand is counted there)
     if [ -z "$KEEP" ]; then
