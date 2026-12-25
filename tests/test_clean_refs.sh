@@ -90,7 +90,7 @@ ends() { printf '%s' "$(git -C "$B" commit-tree -p "$BASE" -m "$1" "$BASE^{tree}
 OLD1=$(ends one); OLD2=$(ends two); NEW2=$(ends three)
 before() { git -C "$B" update-ref refs/tool/check-gone "$OLD1"; git -C "$B" update-ref refs/tool/check-moved "$OLD2"; git -C "$B" for-each-ref --format='%(refname)' refs/tool | grep new | while read -r r; do git -C "$B" update-ref -d "$r"; done; }
 after() { git -C "$B" update-ref -d refs/tool/check-gone; git -C "$B" update-ref refs/tool/check-moved "$NEW2"; git -C "$B" update-ref refs/tool/check-new "$BASE"; }
-setans() { $DA project set app runs.owned_refs "$1" 2>&1; }
+setans() ( cd / && "$DA" project set app runs.owned_refs "$1" 2>&1 )   # from outside a run: the verb refuses a member's directory, and a member runs these tests in its clone
 member_write() { jq --argjson p "$1" '.runs = {owned_refs: $p}' "$F" > "$F.m" && mv "$F.m" "$F"; }   # what a member without the sandbox can do: write the file, not the state
 refused() { # RUN TEXT WHAT: a plain clean refuses, keeps the run and says TEXT
   local out rc; out=$($DA local clean "$1" 2>&1); rc=$?
@@ -114,7 +114,7 @@ refused "$R" "${NOTE}the lead has not approved it" "a pattern written into the a
 bans
 jq --argjson p "$PAT" '.project = "aaa" | .id = "00000000000000000000000000000aaa" | .runs = {owned_refs: $p}' "$F" > "$T/c/projects/aaa.json"
 refused "$R" "$KEEP" "a decoy project file for the same repository"
-out=$($DA project set aaa runs.owned_refs "$PAT" 2>&1)
+out=$(cd / && "$DA" project set aaa runs.owned_refs "$PAT" 2>&1)
 refused "$R" "$KEEP" "an answer the lead approved for another project of the same repository"
 $DA project unset aaa runs.owned_refs >/dev/null 2>&1; rm -f "$T/c/projects/aaa.json"
 

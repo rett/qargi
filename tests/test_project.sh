@@ -368,7 +368,7 @@ $DA project set demo budget_cents 2500 >/dev/null 2>&1 && [ "$(jq .budget_cents 
 # the message follows the key: the provision note belongs to the answers a provision reads (provision_reads in lib/project.sh) and to no
 # other; `deployment` (a methodology option, or the id of a cloud deployment) is read by no provision
 pnote() { # KEY VALUE: ok when `project set` shows the provision note, FAIL when it should not have
-  local msg; msg=$($DA project set demo "$1" "$2" 2>&1)
+  local msg da; da=$(realpath "$DA"); msg=$(cd / && "$da" project set demo "$1" "$2" 2>&1)   # from outside a run: some answers are refused in a member's directory, and a member runs these tests in its clone
   case $msg in *"applies to the next provision"*) [ "$3" = note ] && echo "ok   set $1 (a provision reads it) shows the provision note" || { echo "FAIL set $1 shows the provision note: $msg"; fail=1; };;
     "demo: $1 = "*) [ "$3" = quiet ] && echo "ok   set $1 (no provision reads it) says only what was set" || { echo "FAIL set $1 has no provision note: $msg"; fail=1; };;
     *) echo "FAIL set $1: $msg"; fail=1;; esac
