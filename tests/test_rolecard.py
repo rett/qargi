@@ -591,7 +591,9 @@ class LeadTailFile(unittest.TestCase):
         r = run(PY + [os.path.join(LIB, "rolecard.py"), "card", "lead", "--project", "acme"], env=dict(os.environ, QARGI_STATE=self.t), timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("Members STALE or DRIFT", r.stdout)
-        self.assertEqual(r.stdout, RC.card("lead")["card"] + "\n", "the card without the tail")
+        rules, _, card = r.stdout.partition("\n\n")                 # the owner's rules come first (tests/test_prefs.py)
+        self.assertTrue(rules.startswith("The owner's rules"), rules)
+        self.assertEqual(card, RC.card("lead")["card"] + "\n", "the card without the tail")
         self.assertIsNone(RC.stale_members("acme", self.t))
 
     def test_a_link_to_a_device_is_no_reading(self):

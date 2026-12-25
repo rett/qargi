@@ -518,7 +518,8 @@ COMMANDS = {
                                "it may write (OUT and TMP), how to write its report, how to test patches in a copy, and what is refused. The lead's card lists the gated verbs by area, the verbs only a terminal runs, "
                                "that a token dies when what it hashed changes (qargi release fix VERSION --record and the dry run before asking), whose words --approved is, and the line 'members STALE or DRIFT as of TIME', "
                                "read from STATE/agent-states.json, which qargi agent list writes (no stored reading, no line); a line that names a rule whose code is not live in the catalogue is left out. "
-                               "The task block carries the member card, and the lead's session-start hook loads the lead card; a runtime with no start hook runs qargi role card lead. "
+                               "The task block carries the member card, and the lead's session-start hook loads the lead card; a runtime with no start hook runs qargi role card lead, which prints the owner's rules (qargi prefs) before the card, "
+                               "for --project or the project in effect; the JSON object holds the card alone, and a member's run gets the card alone. "
                                "--project is where the lead card reads the stored member states. Exit status: 0; 1 for a role or a run that is not there; 2 for a usage error."),
                          examples=["qargi role card lead", "qargi role card review --run RUN", "qargi role card build --json"]),
         },
@@ -3096,8 +3097,9 @@ COMMANDS = {
     },
     "hook": {
         "summary": "Hooks that a runtime's session calls",
-        "desc": ("session-start loads the lead role's READMEs and indexes from both stores (about 4 KB) for the project whose repository the "
-                 "session is in, and the push grant. Register it as a SessionStart hook; it prints nothing outside a registered project. "
+        "desc": ("session-start prints the owner's rules first (qargi prefs; at a start, a resume and after a compaction alike), then the lead role's READMEs and indexes of the memory tiers for the project whose repository the "
+                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (session.lead.context_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
+                 "the open features and the tiers get what the rest leaves, and what does not fit is listed. Register it as a SessionStart hook; it prints nothing outside a registered project. "
                  "Whether the project's runtime has such a hook, and how a session gets its lead identity from it, is in the runtime's notes: qargi provider notes identity."),
         "scripts": ["hook.sh"],
         "verbs": {

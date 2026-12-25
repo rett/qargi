@@ -344,5 +344,113 @@ class Reading(Case):
         self.assertEqual(P.until("14:00", now), procenv.now(now + 23 * 3600))
 
 
+class Delivery(Case):
+    """What a new session is given: the start hook, and `role card lead` for a runtime without one."""
+
+    def hook(self, env=None, cwd=None, args=("--project", "demo")):
+        r = subprocess.run([BIN, "hook", "session-start"] + list(args), input='{"session_id":"abc","source":"compact"}', env=dict(self.env, **(env or {})), cwd=cwd or self.t,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout.strip() else ""
+
+    def card(self, *argv, env=None, cwd=None):
+        r = subprocess.run([BIN, "role", "card", "lead"] + list(argv), env=dict(self.env, **(env or {})), cwd=cwd or self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_a_stored_rule_is_the_first_thing_both_ways(self):
+        self.ok("set", "--person", "finish=ask", "wording=plain", "always_ask+=branch prune")
+        self.ok("set", "--project", "demo", "ask_paths+=deploy/*")
+        rules = P.block("demo")
+        for want in ("finishing a feature (person 2", "qargi branch prune (person 2", "a change under deploy/* (project 2", "What the owner reads: plain words"):
+            self.assertIn(want, rules)
+        self.assertNotIn("\n\n", rules)
+        for text in (self.hook(), self.card("--project", "demo"), self.card(cwd=self.repo), self.hook(args=(), cwd=self.repo)):
+            self.assertTrue(text.startswith(rules + "\n\n"), text[:300])
+            self.assertIn("Lead card", text)
+
+    def test_the_projects_value_is_the_one_that_is_given(self):
+        self.values(questions="chat", autonomy="ask")
+        self.values("demo", questions="choices", autonomy="act")
+        self.assertIn("as multiple choice", self.hook())
+        self.assertIn("Do by yourself, once the checks pass", self.hook())
+        self.assertIn("as text in the chat", self.card())                          # no project here: the person's rules
+        self.assertIn("The owner wants to be asked before each operation", self.card())
+
+    def test_what_runs_by_itself_is_what_the_class_table_says(self):
+        import approvals as A
+        table = A.load()
+        text = P.block("demo")
+        for say in A.runs(table) + A.still_asked(table) + A.always(table):
+            self.assertIn(say, text)
+        line = next(x for x in text.split("\n") if x.startswith("Do by yourself"))
+        self.assertNotIn("finish", line)
+        old, A.load = A.load, lambda root=None: None
+        try:
+            text = P.block("demo")
+        finally:
+            A.load = old
+        self.assertNotIn("Do by yourself", text)
+        self.assertIn("Asked each time: everything", text)
+
+    def test_a_note_away_and_a_defect_are_said(self):
+        self.values(note=["mind the tone"], away="2099-01-01T00:00:00Z", finish="sometimes", later="x")
+        text = P.block()
+        for want in ('take no question away): "mind the tone"', "The owner is away until 2098-12-31" if time.timezone > 0 else "The owner is away until 2099-01-01", "Not understood, so normal operations"):
+            self.assertIn(want, text)
+        self.assertNotIn("Do by yourself", text)
+
+    def test_the_whole_text_stays_within_the_limit_of_the_runtime(self):
+        verbs = [v for v in sorted(P.approvals.load()["verbs"]) if v not in P.OWN_KEY][:40]
+        full = dict(always_ask=verbs, ask_paths=[("p%02d" % i) + "x" * 117 for i in range(20)], note=["n" * 100, "m" * 100], finish="ask")
+        self.values(away="2099-01-01T00:00:00Z", wording="plain", upgrade="ask", **full)
+        self.values("demo", **dict(full, ask_paths=[("q%02d" % i) + "x" * 117 for i in range(20)], note=["o" * 100, "r" * 100]))
+        rules = P.block("demo")
+        self.assertLessEqual(len(rules), P.BLOCK_MAX)
+        self.assertIn(" more (qargi prefs show)", rules)
+        tier = os.path.join(self.repo, "qargi", "memory", "shared")
+        os.makedirs(tier)
+        with open(os.path.join(tier, "INDEX.md"), "w") as f:
+            f.write("x" * 9000)
+        for runtime, cap in (("claude-code", 10000), ("codex", 7500), ("unheard-of", 7500), ("", 10000)):
+            text = self.hook(env={"QARGI_LEAD_RUNTIME": runtime})
+            self.assertLessEqual(len(text), cap, runtime)
+            self.assertTrue(text.startswith(rules), runtime)
+            self.assertIn("Lead card", text)
+
+    def test_rules_that_cannot_be_put_together_leave_the_strict_line(self):
+        root = os.path.join(self.t, "tool")
+        for d in ("lib", "bin"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(root, d), symlinks=True)
+        shutil.copytree(os.path.join(ROOT, "roles"), os.path.join(root, "roles"))
+        os.unlink(os.path.join(root, "lib", "preferences.json"))
+        r = subprocess.run(["bash", os.path.join(root, "lib", "hook.sh"), "session-start", "--project", "demo"], input="{}", env=self.env, cwd=self.t, capture_output=True, text=True)
+        text = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(text.startswith(P.UNREADABLE), text[:300])
+
+    def test_a_members_run_is_given_the_card_alone(self):
+        env = {"QARGI_MEMBER_RUN": "1"}
+        self.assertNotIn("The owner's rules", self.card("--project", "demo", env=env))
+        self.assertNotIn("The owner's rules", self.hook(env=env))
+
+    def test_a_work_tree_outside_the_repository_is_in_the_project(self):
+        git = lambda *a: subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.net"] + list(a), check=True, capture_output=True)
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "x")
+        git("worktree", "add", "-q", os.path.join(self.t, "side"))
+        self.assertTrue(self.hook(args=(), cwd=os.path.join(self.t, "side")).startswith("The owner's rules for demo"))
+        self.assertEqual(self.hook(args=(), cwd=self.t), "")
+
+    def test_the_view_says_who_gets_them_and_when_one_last_did(self):
+        self.assertIn("no start of a session is recorded", self.ok("show", "--project", "demo"))
+        self.hook()
+        self.assertRegex(self.ok("show", "--project", "demo"), r"last given at the start of a session: .*, as they are now")
+        self.ok("set", "--project", "demo", "finish=ask")
+        out = self.ok("show", "--project", "demo")
+        self.assertIn("before they last changed", out)
+        self.assertRegex(out, r"codex: no start hook is known to work; the session reads them with qargi role card lead")
+        self.assertRegex(out, r"claude-code: at a start, a resume and after a compaction")
+
+
 if __name__ == "__main__":
     unittest.main()

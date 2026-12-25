@@ -41,7 +41,7 @@ row() { printf '\n| %s | a note | always |' "$1"; }   # one index row
 mkdir -p "$T/fakebin"; printf '#!/bin/sh\nexit 127\n' > "$T/fakebin/ant"; chmod 755 "$T/fakebin/ant"   # a fake ant first on PATH: no test reaches a real one
 export PATH=$T/fakebin:$PATH
 hook() { printf '%s' "$sid" | timeout 300 bash "$HOOK" session-start --project alpha 2>/dev/null; }
-ctxof() { jq -r '.hookSpecificOutput.additionalContext'; }
+ctxof() { jq -r '.hookSpecificOutput.additionalContext | if startswith("The owner'"'"'s rules for alpha") then split("\n\n")[1:] | join("\n\n") else "NO RULES FIRST" end'; }   # what follows the owner's rules
 has() { case $1 in *"$2"*) return 0;; *) return 1;; esac; }
 before() { local p=${1%%"$2"*}; echo ${#p}; }   # offset of $2 in $1
 
@@ -88,7 +88,7 @@ has "$ctx" "NOTE-OK" && has "$ctx" "### memory tier repo (repo) /roles/lead/ok.m
 has "$ctx" "not loaded (not UTF-8)" && ok "a non-UTF-8 note is listed as not loaded (not UTF-8)" || no "non-UTF-8: $ctx"
 has "$ctx" "NOTE-OK" && has "$ctx" "INDEX-REPO" && ok "the skipped notes do not stop the others" || no "others lost"
 
-# ---- caps: a 20 kB note is truncated; many notes hit the 16000 total; the marshal block is outside the total
+# ---- caps: a 20 kB note is truncated; many notes hit the limit of the whole start text; the other parts keep their place
 reset
 tier "$REPOD" REPO; w "$REPOD/roles/lead/INDEX.md" "ROLE-INDEX$(row big.md)"$'\n'
 head -c 20000 /dev/zero | tr '\0' 'z' > "$REPOD/roles/lead/big.md"
@@ -104,10 +104,8 @@ for i in 1 2 3 4 5 6; do w "$PROJD/roles/lead/p$i.md" "$(head -c 3500 /dev/zero 
 pidx=ROLE-INDEX; for i in 1 2 3 4 5 6; do pidx+=$(row "p$i.md"); done
 w "$PROJD/roles/lead/INDEX.md" "$pidx"$'\n'
 out=$(hook); ctx=$(printf '%s' "$out" | ctxof)
-mb=${ctx#*"Open features of alpha"}; mlen=$((${#ctx} - ${#mb} + 22))
-composed=${ctx%%"Open features of alpha"*}
-[ "${#composed}" -le 16000 ] && [ "${#composed}" -gt 12000 ] && ok "the whole composed text (header, files, not-loaded lines) stays within 16000 characters (${#composed}); the marshal block is outside" || no "composed ${#composed}"
-[ "${#ctx}" -le $((16000 + mlen + 100)) ] || no "total ${#ctx}"
+whole=$(printf '%s' "$out" | jq '.hookSpecificOutput.additionalContext | length')
+[ "$whole" -le 10000 ] && [ "$whole" -gt 6000 ] && ok "the whole start text stays within the 10000 characters of the runtime ($whole)" || no "total $whole"
 has "$ctx" "not loaded (size cap): project /roles/lead/p" && ok "what did not fit is listed as not loaded (size cap): TIER PATH" || no "size-cap lines: $(printf '%s' "$ctx" | grep -c 'size cap')"
 has "$ctx" "Open features of alpha" && ok "the marshal block survives the cap" || no "marshal block lost under the cap"
 
@@ -130,7 +128,7 @@ has "$ctx" "Open features of alpha" && ok "the marshal block is added without an
 rm -rf "$REPOD" "$QARGI_HOME"; reset
 out=$(printf '%s' "$sid" | env -u QARGI_CANON_FIXTURE_DIR PATH="$T/nobin" bash "$HOOK" session-start --project alpha 2>/dev/null)
 printf '%s' "$out" | jq -e '.systemMessage=="qargi: alpha resources not loaded (no tier has files; cloud tier unreachable: ant is not installed)"' >/dev/null && ok "no tier has files: one clear message" || no "no files message: $out"
-printf '%s' "$out" | jq -e '.hookSpecificOutput.additionalContext|startswith("Open features of alpha")' >/dev/null && ok "and the context is the marshal block alone (the tier summary is only in the systemMessage)" || no "no-files marshal: $out"
+printf '%s' "$out" | jq -e '.hookSpecificOutput.additionalContext|split("\n\n")[1]|startswith("Open features of alpha")' >/dev/null && ok "and the context is the marshal block alone (the tier summary is only in the systemMessage)" || no "no-files marshal: $out"
 
 # ---- the repo tier with uncommitted files
 reset

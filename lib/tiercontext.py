@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a session or a task is told about the memory tiers. Read-only: nothing here writes to a tier or to any store.
 
-  python3 -I tiercontext.py hook   --project P [--role R]                  JSON {context, files, tiers, cloud_why}
+  python3 -I tiercontext.py hook   --project P [--role R] [--cap N]        JSON {context, files, tiers, cloud_why, why}; at most N characters (default CAP)
   python3 -I tiercontext.py packet --project P --role R [--repo-tier DIR] [--checkout REPO]   the dispatch context packet
   python3 -I tiercontext.py repo-rel --project P                           the repo tier's path inside the checkout
 
@@ -507,7 +507,7 @@ def main(argv):
     if not argv or argv[0] not in ("hook", "packet", "repo-rel"):
         print(usage, file=sys.stderr)
         return 2
-    a = _args(argv[1:], ("--project", "--role", "--repo-tier", "--checkout", "--ant"))
+    a = _args(argv[1:], ("--project", "--role", "--repo-tier", "--checkout", "--ant", "--cap"))
     if a is None or "--project" not in a:
         print(usage, file=sys.stderr)
         return 2
@@ -528,9 +528,13 @@ def main(argv):
     if argv[0] == "hook":
         c = collect(answers, prj, role, ant, time.time() + 10)
         c["grant"] = _grant(prj, role)
-        text, n = compose(c)
+        cap = int(a["--cap"]) if a.get("--cap", "").isdigit() else CAP
+        text, n = compose(c, cap=cap)
+        why = ""
+        if len(text) > cap:                                        # the head alone is too long for the room the runtime leaves
+            text, n, why = "", 0, "no room for them in the start text"
         used = {f[0] for f in c["files"][:n]} - {"reference"}      # the files that fit are the first n; the reference store is not a tier
-        print(json.dumps({"context": text, "files": n, "tiers": len(used), "cloud_why": c["cloud_why"]}))
+        print(json.dumps({"context": text, "files": n, "tiers": len(used), "cloud_why": c["cloud_why"], "why": why}))
         return 0
     c = collect(answers, prj, role, ant, time.time() + 6, repo_tier=a.get("--repo-tier"), checkout=a.get("--checkout"), light=True)
     if not a.get("--checkout"):

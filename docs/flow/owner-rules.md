@@ -58,6 +58,19 @@ to a file that cannot be read is refused; the file is left as it is.
   Each change made with `qargi prefs` has a line in the audit log (`prefs:set`) with the keys and which way they went, never the values, and a line
   for a change that asks less says that it was confirmed at the terminal. A change without a line was made another way.
 
+## How a session gets them
+
+A runtime that runs qargi's start hook (`qargi hook session-start`) puts the rules before the session at a start, at a resume and after a compaction,
+as the first thing of the start text. A runtime for which no start hook is known to work reads them with `qargi role card lead`, which prints the rules
+and then the lead card; the lead skills tell the session to run it first. Which runtime is which is data: `session.lead` of its definition.
+`qargi prefs show` prints that for each runtime, and when the rules were last given in the project and whether they have changed since. Cloud sessions,
+members, and a session outside the repository of a stored project do not get them. A work tree of the repository counts as inside it.
+
+What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. The rules take at
+most 3200 characters; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
+the open features and the memory tiers get what is left. When the rules cannot be put together, one line tells the session to ask before every operation that
+changes something others use.
+
 ## The files
 
 `~/.qargi/config/preferences/person.json` and `~/.qargi/config/preferences/projects/NAME.json` (mode 600, directories 700):
