@@ -977,7 +977,9 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
   echo "qargi: warning: $detail; $live is dropped on purpose" >&2
 }
 
-remove_tree() { rm -rf --one-file-system -- "$1"; }
+# remove_tree DIR: 0 only when DIR is gone. The status of rm alone does not say so: another rm on PATH may answer 0 for what it left, and bash takes 0 for a
+# child whose end it could not read. A caller records the removal, or goes on to remove the directory around DIR, on this answer.
+remove_tree() { rm -rf --one-file-system -- "$1" && [ ! -e "$1" ] && [ ! -L "$1" ]; }
 
 legacy_remove_work() {
   if [ -n "${2:-}" ]; then remove_tree "$2" || return 1; fi
@@ -1215,7 +1217,7 @@ saved_stray_rm() {
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(runs_root) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   ! tree_has_mount "$rp" || return 1
   find -P "$rp" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
-  rm -rf --one-file-system -- "$rp"
+  remove_tree "$rp"
 }
 # pub_orphan_scan DAYS: the files a publication of file_rewrite (lib.sh) left in a saved copy of the state's runs/ when its verb was killed between its copy and its
 # rename: runs/RUN-ID/.NAME.pub.XXXXXXXXXX, NAME a record that review apply or local verify publishes there from the lead's state (refs.before, applied, verified).
