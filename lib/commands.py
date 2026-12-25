@@ -7,6 +7,13 @@ Argument and option value types drive completion: project (left out inside the p
 the verbs that remove a project take it), instance, team, role, session, pack-skill,
 pack-tool, member, file, dir, none, or a tuple of fixed words."""
 
+import os
+import sys
+
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import approvals as _APPROVALS  # noqa: E402  the class table of the verbs that ask the owner (lib/approvals.json), for the topic `approvals`
+
 TAGLINE = "A gathering place for agent work: dispatch, review, remember."
 
 INTRO = (
@@ -26,8 +33,6 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 def _provider_models():
     """The model ids and aliases of the shipped runtimes (lib/provider.py, their catalogs followed), for completion."""
-    import os, sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import provider as P
     out = []
     for n in P.names(P.PROVIDERS):
@@ -3737,7 +3742,9 @@ TOPICS = {
         "The rules. The token covers the plan the person saw, and an apply refuses when the plan is no longer that one. The --approved text is "
         "recorded, not verified: it is not proof that a person agreed. Never allow-list a gated verb in the runtime's settings: the permission "
         "prompt is the person's real control. A member never applies: it reports the plan and its token, and the lead shows them to the person "
-        "(what the member's guard refuses: qargi help guard)."]),
+        "(what the member's guard refuses: qargi help guard).",
+        "Words in the chat cover the acts they name, in this session. Nothing said passes a failed or missing check: that is something to get, not to ask for."]
+        + _APPROVALS.topic(_APPROVALS.load())),
     "guard": ("What a member's guard refuses", [
         "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user. qargi local verify compares snapshots.",
         "It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "

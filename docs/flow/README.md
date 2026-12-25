@@ -154,7 +154,7 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   it, and so does the verb in a member's run directory), and a coordinator session (`QARGI_ACTOR`) may not.
 
 Each prints a plan and a token; they write only when you apply it with `--plan TOKEN --approved "<your
-words>"` (`qargi help approvals`). With `--json` on any of these (or any other gated verb) the plan comes as one JSON object,
+words>"` (`qargi help approvals`, which also lists what is asked each time and why, from `lib/approvals.json`). With `--json` on any of these (or any other gated verb) the plan comes as one JSON object,
 `{"verb", "plan", "token", "apply", "exit"}`, so a lead reads the token and the command that applies it instead of scraping the text; `apply`
 holds the call without `--json` plus `--plan TOKEN --approved "<the user's go-ahead>"`, and the words are the person's to fill in. A call with
 no plan token (it ran, or refused) gives `plan` and `token` as `null` and the text in `output`; the exit status is the verb's. `--json` never

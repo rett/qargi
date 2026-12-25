@@ -300,3 +300,4 @@
 16 bash tests/test_marshal_suite_signers.sh
 7 bash tests/test_runner_skips.sh
 71 bash tests/test_suite_quiet.sh
+1 python3 tests/test_approvals.py
