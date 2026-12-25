@@ -3425,6 +3425,31 @@ class Marshal(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
+    def refused_directory(self, name, text):
+        """The directory NAME of the state: every write is refused with TEXT, for a write and a read-only member, and reading is allowed."""
+        p = os.path.join(self.state, name)
+        os.makedirs(p)
+        with open(os.path.join(p, "record.json"), "w") as f:
+            f.write("{}\n")
+        os.symlink(p, os.path.join(self.clone, "to-" + name))
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+            for cls in ((), ("--class", "read-only")):
+                for f in (p + "/record.json", p + "/sub/new.json", "to-%s/new.json" % name):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: f}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, f, cls, res.stderr))
+                    self.assertIn(text, res.stderr)
+        for c in ["echo h > %s/record.json" % p, "echo h >> $QARGI_STATE/%s/record.json" % name, "printf h | tee %s/x" % p, "cp a.txt %s/x" % p, "mv a.txt %s/x" % p,
+                  "ln -s /x %s/x" % p, "rm -rf %s" % p, "mv %s %s.old" % (p, p), "echo h > to-%s/x" % name, "cd %s && echo h > x" % p, "bash -c 'echo h > %s/x'" % p]:
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        for c in ("cat %s/record.json" % p, "ls %s" % p, "echo x > %s/%s-notes.md" % (self.state, name)):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_the_lifecycle_records_are_protected_and_readable(self):
+        """$STATE/attempts holds the snapshots a run's refs are compared with, and whether its member ended: a member who could write it would move its own baseline."""
+        self.refused_directory("attempts", "lifecycle records of the runs")
+
     def test_the_resume_record_directories_are_protected_and_readable(self):
         """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
         would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""

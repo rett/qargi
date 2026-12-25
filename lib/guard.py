@@ -180,6 +180,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     record) that `qargi review apply --from-saved` applies: decided like features/, reading stays allowed;
   - a write under the scrub_ok/ directory of the state, where `qargi review check` records the series whose declared take-in scrub passed and
     `qargi review apply` skips the scrub for a series recorded there: found and decided like features/, reading stays allowed;
+  - a write under the attempts/ directory of the state, where qargi keeps the lifecycle record of each run with the snapshots its refs are compared with:
+    found and decided like scrub_ok/, reading stays allowed;
   - a write under the finish-intent/ and apply/ directories of the state, where the finishing verbs of a feature and a release keep the record a re-run
     completes from after a death, and `qargi review apply` keeps the record of the apply it is making: found and decided like scrub_ok/, reading stays allowed;
   - a write under the history/, suite-logs/ and suite-queue/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
@@ -4919,6 +4921,7 @@ def _protected_roots():
     roots.update(lead_import_roots(P, home))
     roots.update(saved_runs_roots(P, home))
     roots.update(scrub_ok_roots(P, home))
+    roots.update(attempts_roots(P, home))
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
     roots.update(intake_roots(P, home))
@@ -5009,6 +5012,12 @@ def scrub_ok_roots(P=None, home=None):
     """The scrub_ok/ directory of the state: the record `qargi review check` writes for the series whose declared scrub passed, which `qargi review apply` takes
     as the scrub done. A member must not write one (it could name a series that never passed)."""
     return state_sub("scrub_ok", P, home)
+
+
+def attempts_roots(P=None, home=None):
+    """The attempts/ directory of the state: the lifecycle record of each run (lib/attempts.py), with the snapshots verify and clean compare the refs with, what was
+    dispatched and whether it ended. A member must not change one: it would move the baseline its own ref check stands on, or say that it had ended."""
+    return state_sub("attempts", P, home)
 
 
 def history_roots(P=None, home=None):
@@ -5120,6 +5129,9 @@ def refusal_text(what, dest, root):
     if root in scrub_ok_roots():
         return OwnReason("%s on %s would change %s, the lead's record of the series whose declared scrub passed (review apply skips the scrub for a series "
                          "recorded there); a member does not write it" % (what, dest, root))
+    if root in attempts_roots():
+        return OwnReason("%s on %s would change %s, the lead's lifecycle records of the runs (the snapshots the refs are compared with, what was dispatched and whether it "
+                         "ended); a member does not write them" % (what, dest, root))
     if root in history_roots():
         return OwnReason("%s on %s would change %s, the lead's history of the whole-suite runs and the review reports, the logs of the runs (qargi history cites them as evidence), "
                          "or the queue of the whole-suite runs (qargi suite status reads it); a member does not write it" % (what, dest, root))
