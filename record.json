@@ -1,0 +1,22 @@
+{
+ "purpose": "",
+ "started": "2026-12-25T11:16:37Z",
+ "goal": "",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-25T11:16:37Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-25T11:16:37Z",
+ "finished_at": null,
+ "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-25T11:16:37Z",
+ "feature": "push-words",
+ "project": "qargi"
+}
