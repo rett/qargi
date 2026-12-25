@@ -79,12 +79,13 @@ class T(unittest.TestCase):
         self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
         self.assertEqual(self.marked(), "--user\n")                   # install.sh --user ran: it relinks every recorded runtime itself
         self.assertNotIn("qargi agent refresh", r.stdout)             # no list of every member
-        self.assertIn(self.NOT_CHECKED % 127, r.stderr)               # this checkout has no bin/qargi, so its check cannot run
+        self.assertRegex(r.stderr, re.escape(self.NOT_CHECKED).replace("%s", "exit 127: [^\n]*No such file or directory"))               # this checkout has no bin/qargi, so its check cannot run
 
     # ---- the end of an apply: every stored project, checked by the version now installed
 
     HEADING = "stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):"
-    NOT_CHECKED = "qargi: note: the stored projects were not checked (qargi doctor --stored: exit %d); run qargi doctor PROJECT for each"
+    NOT_CHECKED = "qargi: note: the stored projects were not checked (qargi doctor --stored: %s); run qargi doctor PROJECT for each"
+    CHECKING = "checking every stored project with the version now installed (qargi doctor --stored, offline; at most 5 minutes)"
 
     def with_qargi(self, body, version="0.2.0"):
         """The next commit of the origin ships a bin/qargi that notes its arguments and runs the shell text BODY."""
@@ -108,20 +109,39 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)                   # a finding is no failure of the upgrade
         lines = r.stdout.splitlines()
         i = lines.index(self.HEADING)
-        self.assertTrue(lines[i - 1].startswith("upgraded "), lines)
+        self.assertTrue(lines[i - 2].startswith("upgraded "), lines)
+        self.assertEqual(lines[i - 1], self.CHECKING)
         self.assertEqual(lines[i + 1:], ["ok  answers: alpha: valid", "warn  members: beta: forge STALE", "    fix: qargi agent refresh forge --project beta"])
         self.assertNotIn("were not checked", r.stderr)
         with open(os.path.join(self.t, "doctor.log")) as f:
             self.assertEqual(f.read(), "doctor --stored\n")
 
     def test_a_check_that_cannot_run_is_a_note_and_the_upgrade_has_succeeded(self):
-        for n, (body, code) in enumerate((("echo 'qargi doctor: unknown option --stored' >&2; exit 2", 2), ("echo half; exit 3", 3), ("echo Traceback >&2; exit 1", 1))):
+        for n, (body, code) in enumerate((("echo 'qargi doctor: unknown option --stored' >&2; exit 2", "exit 2: qargi doctor: unknown option --stored"), ("echo half; exit 3", "exit 3"),
+                                          ("printf 'Traceback\\nKeyError: \\033[31mx\\n' >&2; exit 1", "exit 1: KeyError: ?[31mx"))):
             self.with_qargi(body, "0.%d.0" % (n + 2))
             r = self.apply_upgrade()
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("upgraded ", r.stdout)
             self.assertNotIn(self.HEADING, r.stdout)
             self.assertEqual([ln for ln in r.stderr.splitlines() if "stored projects" in ln], [self.NOT_CHECKED % code])
+
+    def test_the_check_at_the_end_has_one_limit_and_leaves_no_verb_behind(self):
+        """The real timeout runs with 1 second in the place of the 300 it is given; what the check started is ended with it."""
+        self.with_qargi("echo half; sleep 60 & echo $! > %s; wait" % shlex.quote(os.path.join(self.t, "pid")))
+        self.shim()
+        with open(os.path.join(self.t, "bin", "timeout"), "w") as f:
+            f.write('#!/bin/bash\n[ "$1 $2 $3" = "-k 10 300" ] || exit 99\nshift 3\nexec %s -k 10 1 "$@"\n' % shlex.quote(shutil.which("timeout")))
+        os.chmod(f.name, 0o755)
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.NOT_CHECKED % "stopped at the limit of 5 minutes", r.stderr)
+        self.assertIn(self.CHECKING, r.stdout.splitlines())
+        self.assertNotIn("half", r.stdout)
+        with open(os.path.join(self.t, "pid")) as f:
+            pid = int(f.read())
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        self.assertTrue(state in ("", "Z"), state)
 
     def test_the_real_check_at_the_end_names_the_project_and_the_command(self):
         os.makedirs(os.path.join(self.conf, "projects"))

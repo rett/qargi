@@ -210,11 +210,21 @@ echo "upgraded $root to $label $(g rev-parse --short "$new_sha") (approved: $APP
 exec 8>&-   # the end of the locked part
 # every stored project, as the checkout now in place judges it: its own qargi is run, as you. It answers 0, or 1 on a failure; any
 # other status, or no output, is a check that did not run (a version without --stored, for one)
-rc=0; st=$("$root/bin/qargi" doctor --stored 2>/dev/null) || rc=$?
+# the limit over the whole of it: more than twice what doctor gives one of its verbs (120 seconds), so that one slow verb is an unknown row and not
+# the end of the check, and still a wait that a person sits through. timeout puts the check in a process group of its own, and so ends its verbs too: the
+# interrupt key does not reach that group, so it is passed on
+echo "checking every stored project with the version now installed (qargi doctor --stored, offline; at most 5 minutes)"
+err=$(mktemp) || err=/dev/null
+rc=0; st=$(timeout -k 10 300 "$root/bin/qargi" doctor --stored 2>"$err" </dev/null & p=$!; trap 'kill "$p" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT; wait "$p") || rc=$?
+case $rc in
+  124|137) why="stopped at the limit of 5 minutes";;
+  *) why=$(git_why "$(tail -c 4000 "$err" 2>/dev/null)"); why="exit $rc${why:+: $why}";;
+esac
+[ "$err" = /dev/null ] || rm -f "$err"
 if [ "$rc" -le 1 ] && [ -n "$st" ]; then
   printf 'stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):\n%s\n' "$st"
 else
-  echo "qargi: note: the stored projects were not checked (qargi doctor --stored: exit $rc); run qargi doctor PROJECT for each" >&2
+  echo "qargi: note: the stored projects were not checked (qargi doctor --stored: $why); run qargi doctor PROJECT for each" >&2
 fi
 # the skills of your library that the checkout now in place ships (packs/) and whose copy differs from the shipped one: one line each, with the command
 # that takes the shipped text. Read only: the library is changed by the seed verb, with a plan and your approval (lib/packs_check.py, stale)
