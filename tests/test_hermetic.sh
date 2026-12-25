@@ -173,14 +173,16 @@ cat > "$T/lk.sh" <<'EOF'
 set -u
 . "$1/tests/hermetic.sh"
 L=$HERMETIC/lockfile
+# count N: the number of waiters, read again for up to 2 s until it is N: one reading of a long table can miss a line while other locks change
+count() { local n i; for ((i = 0; i < 40; i++)); do n=$(lock_waiters "$L"); [ "$n" != "$1" ] || break; sleep 0.05; done; echo "$n"; }
 hold_lock "$L" || exit 10
 echo "held=$(lock_waiters "$L")"
 flock -n "$L" true && echo "free-while-held" || echo "busy-while-held"
 tr '\0' ' ' < "/proc/$HOLD_PID/cmdline" | grep -q '^timeout 60 ' && echo "bounded"
 flock -x "$L" true & w1=$!
-wait_lock_waiters "$L" 1 $w1 && echo "one-waiter=$(lock_waiters "$L")" || echo "one-waiter-failed"
+wait_lock_waiters "$L" 1 $w1 && echo "one-waiter=$(count 1)" || echo "one-waiter-failed"
 flock -x "$L" true & w2=$!
-wait_lock_waiters "$L" 2 $w1 $w2 && echo "two-waiters=$(lock_waiters "$L")" || echo "two-waiters-failed"
+wait_lock_waiters "$L" 2 $w1 $w2 && echo "two-waiters=$(count 2)" || echo "two-waiters-failed"
 release_lock
 wait $w1 $w2
 echo "after=$(lock_waiters "$L")"
@@ -214,7 +216,7 @@ missing-rc=1'
   && ok "lock helpers (shell): lock_waiters counts the writers blocked on a held lock, wait_lock_waiters returns when they are there, at once when a watched writer ended and at its deadline, hold_lock holds (bounded to 60 s) and release_lock lets go" \
   || no "lock helpers (shell): rc=$rc $out"
 cat > "$T/lk.py" <<'EOF'
-import sys, os, fcntl, subprocess
+import sys, os, fcntl, subprocess, time
 sys.path.insert(0, sys.argv[1]); import hermetic
 L = os.path.join(hermetic.ROOT, "lockfile")
 fd = os.open(L, os.O_WRONLY | os.O_CREAT, 0o600)
@@ -222,7 +224,12 @@ fcntl.flock(fd, fcntl.LOCK_EX)
 out = ["held=%d" % hermetic.lock_waiters(L)]
 w = [subprocess.Popen(["flock", "-x", L, "true"]) for _ in range(2)]
 out.append("two=%s" % hermetic.wait_lock_waiters(L, 2, w))
-out.append("count=%d" % hermetic.lock_waiters(L))
+for _ in range(40):   # one reading of a long table can miss a line while other locks change
+    n = hermetic.lock_waiters(L)
+    if n == 2:
+        break
+    time.sleep(0.05)
+out.append("count=%d" % n)
 quick = subprocess.Popen(["true"]); quick.wait()
 out.append("ended=%s" % hermetic.wait_lock_waiters(L, 3, [quick], timeout=600))
 idle = subprocess.Popen(["sleep", "300"])
