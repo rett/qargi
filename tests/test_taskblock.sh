@@ -139,6 +139,18 @@ printf 'Rule: the worktree profile.\n' > "$T/c/profiles/fix-wt.md"
 out=$($Q local prepare --repo "$T/fix-wt" --base main --scratch "$T" --slug pwt2 --task-file "$T/task.txt" --done 'true' 2>&1); RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -qx 'Rule: the worktree profile.' "$RUN/task.md" && ok "and with fix-wt.md it gets that one" || no "worktree profile: $out"
 git -C "$R" worktree remove --force "$T/fix-wt"
+# a repository directory whose name is not UTF-8 (one byte 0xff): the block's PROJECT: line holds its bytes, and a profile of that name goes in
+B=$T/$'od\xffd'; git clone -q "$R" "$B"
+out=$($Q local prepare --repo "$B" --base main --scratch "$T" --slug pbytes --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(LC_ALL=C sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && LC_ALL=C grep -qxF $'PROJECT: od\xffd' "$RUN/task.md" && [ "$(row "$RUN" .repo_profile)" = '{"file":null,"why":"absent"}' ]; } \
+  && ok "a directory whose name is not UTF-8 is named by its bytes in the PROJECT: line" || no "a name that is not UTF-8: rc=$rc $out"
+printf 'Rule: the profile of the bytes.\n' > "$T/c/profiles/"$'od\xffd.md'; fsum=$(sha256sum < "$T/c/profiles/"$'od\xffd.md' | cut -c1-64)
+out=$($Q local prepare --repo "$B" --base main --scratch "$T" --slug pbytes2 --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(LC_ALL=C sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && LC_ALL=C grep -qx 'Rule: the profile of the bytes.' "$RUN/task.md" && LC_ALL=C grep -qxF $'PROJECT: od\xffd' "$RUN/task.md" \
+  && [ "$(row "$RUN" .repo_profile)" = "{\"file\":null,\"sha256\":\"$fsum\"}" ]; } \
+  && ok "and the profile of that name goes into the block; the row keeps its sha256, not the name" || no "the profile of a name that is not UTF-8: rc=$rc $out"
 
 # --- the refusals: each makes no run
 refuse() { # LABEL EXPECTED-TEXT ARGS...

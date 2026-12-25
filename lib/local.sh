@@ -1903,8 +1903,8 @@ taskblock_contract_check() {
 # project, so that a runtime can cache it, and holds no path of the run: the contract (the core, the part of the class and the runtime's addenda as prepare read
 # them, CT_CORE, CT_CLASS and ADDENDA, the texts of the run's copy in RUN/contract: none of them may hold a line that review check reads as SCOPE or DONE), ROLE (with the class), ABILITY (the role's text) and PROFILE (the repository's
 # profile, CONFIG/profiles/<repository>.md, when there is one: the one resolver, lib/project_profile.py resolve, chooses it, by the project's identity for a run in a
-# project (CPJ) and by the name of the directory of --repo or the last part of --repo-url for one in no project; RPROF holds its answer, which prepare prints as
-# REPO_PROFILE= and the registry row keeps as repo_profile). The part of this run follows: CARD, the role's card (lib/rolecard.py, with the run's real paths), what
+# project (CPJ) and by the name of the directory of --repo or the last part of --repo-url for one in no project; RPROF holds its answer
+# (its name and path in the form of printf %b, so that a name that is not UTF-8 keeps its bytes), which prepare prints as REPO_PROFILE= and the registry row keeps as repo_profile). The part of this run follows: CARD, the role's card (lib/rolecard.py, with the run's real paths), what
 # the guard and the verbs hold the role to, so that a member reads a limit before it is refused by it; BASE, BASE_SHA, SCOPE (paths comma separated; none without any),
 # PROJECT (the run's project, CPJ, or for a repository in no project the name of its directory: what a member gives qargi secret-scan --project, since the
 # directory of its clone is called clone) and the paths, said once here (SCOPE is the first SCOPE line of the block, which review check reads); SUBMODULES (the submodules checked out for the role, when there
@@ -1923,6 +1923,7 @@ taskblock_write() {
   [ -z "${CPJ:-}" ] || pans=$DA_CONF/projects/$CPJ.json
   RPROF=$(python3 -I "$(dirname "$0")/project_profile.py" resolve "$DA_CONF" "$pans" "$repo" "$url" </dev/null) \
     && name=$(jq -r .name <<<"$RPROF") && pf=$(jq -r 'if .why == null then .path else "" end' <<<"$RPROF") \
+    && printf -v name %b "$name" && printf -v pf %b "$pf" \
     || { echo "qargi: could not choose the repository profile of the run (lib/project_profile.py resolve)" >&2; return 1; }
   # the contract texts were checked for lines review check would read as the run's own SCOPE or DONE (taskblock_contract_check) before the run was made
   # a subshell, so a read that fails stops the block (exit) and no later output hides it; the contract is the text prepare read (CT_CORE, CT_CLASS, ADDENDA)

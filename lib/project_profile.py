@@ -18,7 +18,8 @@ block unless it is absent, a link, not a regular file, cannot be read, has no ch
 check reads as the run's SCOPE (then why says which). The JSON has file (NAME.md of the profile that goes in, when the name is of the form
 PROFILE_FILE; null when none goes in, and for a name out of that form, which is then not kept), path (null when there is no name), sha256 (of
 the bytes that were read; null when none goes in), why (null when it goes in, else a reason word of the form PROFILE_WHY), name (the name
-looked up, "" when there is none) and says, the text of prepare's REPO_PROFILE= line (one line: what does not print is escaped). The forms are those of the outcome receipt's
+looked up, "" when there is none) and says, the text of prepare's REPO_PROFILE= line (one line: what does not print is escaped). name and path are written
+in the form of bash's printf %b (bytes_form), because a name of a file is bytes and a JSON text holds only characters. The forms are those of the outcome receipt's
 repo_profile (lib/attempts.py PROFILE_FILE, PROFILE_WHY).
 
 The shipped example (examples/myproject/profile.md) opens with an "Example profile" title and a "Copy to ~/.qargi/config/profiles/<repository-name>.md"
@@ -80,6 +81,12 @@ def repo_name(ans):
 def shown(text):
     """Text for one printed line: a character that does not print (a newline in the name of a directory, an escape) is written as its escape."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in text)
+
+
+def bytes_form(text):
+    """The bytes of a file's name as printable ASCII, for bash's printf %b, which gives the same bytes back: a printable ASCII character other
+    than the backslash stands for itself, every other byte is \\xHH."""
+    return "".join(chr(b) if 0x20 <= b < 0x7f and b != 0x5c else "\\x%02x" % b for b in os.fsencode(text))
 
 
 def profile_for(conf, answers, repo, url):
@@ -290,7 +297,9 @@ def resolve(conf, answers, repo, url):
         ans = load(answers)
         if not isinstance(ans, dict):
             ans = {}
-    print(json.dumps(profile_for(conf, ans, repo, url), sort_keys=True))
+    out = profile_for(conf, ans, repo, url)
+    out.update((k, bytes_form(out[k])) for k in ("name", "path") if out[k] is not None)
+    print(json.dumps(out, sort_keys=True))
     return 0
 
 

@@ -170,6 +170,9 @@ out=$(res "$T/scp.json" "" git@example.invalid:Widget.git); out2=$(res "$T/slash
 out=$(res "" $'/x/a\nRUN=\e[31mb' "")
 [ "$(jq -r .says <<<"$out")" = "none: no $RC/profiles/a\\nRUN=\\x1b[31mb.md (named after the directory of --repo; the repository is in no project)" ] \
   && ok "resolve: a name with a newline or an escape is shown on one line, escaped" || no "resolve unprintable name: $out"
+n=$'a\xff\\x41 b\303\274\n'; out=$(res "" "/x/$n" ""); printf -v a %b "$(jq -r .name <<<"$out")"; printf -v b %b "$(jq -r .path <<<"$out")"
+{ [ "$a" = "$n" ] && [ "$b" = "$RC/profiles/$n.md" ] && [ "$(jq -r .name <<<"$out")" = 'a\xff\x5cx41 b\xc3\xbc\x0a' ]; } \
+  && ok "resolve: name and path are in the form of printf %b, which gives the bytes of a name back (not UTF-8, a backslash, a newline at the end)" || no "resolve bytes: $out"
 printf 'text\n' > "$RC/profiles/-odd.md"
 out=$(res "" /x/-odd "")
 [ "$(jq -c '[.file, .why, (.sha256 | length)]' <<<"$out")" = '[null,null,64]' ] && ok "resolve: a profile whose name is not of the receipt's form goes in, and its name is not kept (file null, its sha256 kept)" || no "resolve odd name: $out"
