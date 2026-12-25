@@ -329,11 +329,21 @@ notes_report() {
   fi
   rm -f "$ntmp" "$stmp"
 }
+# tag_lack -> why refs/tags/VERSION gives no commit, when there is such a tag (no_commit_why); nothing when there is none. A lookup that failed is not a tag that is
+# not there: every reader of the tag's commit asks this before it says so, or says nothing
+tag_lack() {
+  local o why
+  if o=$(g rev-parse -q --verify "refs/tags/$VER" 2>/dev/null); then echo "the tag $VER (${o:0:12}) $(no_commit_why g "$o")"; return 0; fi
+  why=$(LC_ALL=C g rev-parse -q --verify "refs/tags/$VER" 2>&1 >/dev/null) || :
+  [ -z "$why" ] || echo "the tag $VER cannot be read: $(git_why "$why")"
+}
+# tag_none -> the same for a verb that needs the tag: its lack, or that there is no such tag
+tag_none() { local l; l=$(tag_lack); echo "${l:-no tag $VER (qargi release finish $VER makes it)}"; }
 # tag_checks: for a tag VER that exists, warnings (never a failure) about what stops it from being a published release:
 # a tag workflow starts only if the tagged commit holds it, and a release must exist on GitHub for the tag
 tag_checks() {
-  local tc on
-  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
+  local tc on lack
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || { lack=$(tag_lack); [ -z "$lack" ] || echo "warning: $lack; its release workflow and its GitHub release were not checked"; return 0; }
   on=$BR; branch_exists "$BR" || on=$BASE
   if g cat-file -e "$on:.github/workflows/release.yml" 2>/dev/null && ! g cat-file -e "$tc:.github/workflows/release.yml" 2>/dev/null; then
     echo "warning: tag $VER (${tc:0:7}) lacks .github/workflows/release.yml, which $on has: pushing a tag starts the release workflow only when the tagged commit contains it. Publish the release with: qargi release publish $VER"
@@ -462,10 +472,11 @@ ASSETREC=$DA_STATE/release/$PROJ-$VER.assets.json
 ASSETWT=$DA_STATE/release-assets/$PROJ-$VER
 # asset_wt: sets AWT to the recorded asset worktree of VER when it exists and is still at the tag (a note on stderr when the record is stale); else ''
 asset_wt() {
-  local p tc
+  local p tc lack
   AWT=''
   [ -f "$ASSETREC" ] || return 0
-  p=$(jq -r '.worktree // empty' "$ASSETREC" 2>/dev/null); tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
+  p=$(jq -r '.worktree // empty' "$ASSETREC" 2>/dev/null)
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || { lack=$(tag_lack); [ -z "$lack" ] || echo "note: the release asset worktree of $VER (${p:-none}) is not used: $lack" >&2; return 0; }
   if [ -n "$p" ] && [ -d "$p" ] && [ "$(git -C "$p" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$tc" ]; then AWT=$p
   else echo "note: the release asset worktree of $VER (${p:-none}) is gone or no longer at the tag: ignored (qargi release assets $VER --recreate makes it again)" >&2; fi
 }
@@ -526,9 +537,9 @@ check_receipt() {
   CHKRCPT=$ftmp/check-receipt.json; rm -f "$CHKRCPT"
 }
 sign_status() {
-  local tc s exp
+  local tc s exp lack
   sign_configured || return 0
-  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || { lack=$(tag_lack); [ -z "$lack" ] || echo "signature: not checked: $lack"; return 0; }
   [ "${GHS:-}" != found ] || return 0
   python3 -I "$RS" config "$af" >/dev/null 2>&1 || { echo "warning: the release answers of $PROJ are not valid (qargi project validate $PROJ), so the signature of $VER was not checked"; return 0; }
   check_receipt
@@ -550,9 +561,13 @@ sign_status() {
 # sign_gate: sets SG_WHY to why the repository is not in a state to sign VER (empty when it is). The files are built from the tagged commit, so
 # the repository's HEAD must be that commit, on master or detached (a develop, feature or other branch is refused) with no tracked file modified.
 sign_gate() {
-  local tc head br f
+  local tc head br f lack
   SG_WHY=''
-  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || { SG_WHY="no tag $VER yet (qargi release finish $VER makes it): sign from the tag, after finish and before publish"; return 0; }
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || {
+    lack=$(tag_lack)
+    if [ -n "$lack" ]; then SG_WHY="$lack: the release files are signed from the tag, so nothing is signed"
+    else SG_WHY="no tag $VER yet (qargi release finish $VER makes it): sign from the tag, after finish and before publish"; fi
+    return 0; }
   asset_wt
   if [ -n "$AWT" ]; then   # the release files were built in the asset worktree of the tag (qargi release assets): the repository's own checkout is not involved
     if [ -n "$(git -C "$AWT" status --porcelain --untracked-files=no)" ]; then SG_WHY="tracked files of the asset worktree $AWT are modified: the release files must be built from the tag as it is"; return 0; fi
@@ -1067,7 +1082,7 @@ release_site_run() {
   python3 -I "$RSITE" lead-only || exit $?
   site_answers || die "the site answers of $PROJ are not valid (qargi project validate $PROJ)"
   [ "$SITE_ON" = true ] || die "the site of $PROJ is not enabled: set site.enabled to true (qargi project set $PROJ site.enabled true; site.branch and site.config say where it lives)"
-  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || die "no tag $VER (qargi release finish $VER makes it): the site is built from the tag"
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || die "$(tag_none): the site is built from the tag"
   tag_owner_check site   # under release.tag_sign: the owner's signed tag, by its id
   [ -z "$TAG_OID" ] || tc=$(g rev-parse "$TAG_OID^{commit}")
   if [ -n "$CUT" ]; then cut_why site ''; [ -z "$CW_CODE" ] || step_gate site ''; fi   # a cut that does not cover the step is refused before anything is built
@@ -1946,8 +1961,8 @@ remote_tag_state() {
 # project records (release.assets; the signed list of the release files and its signature) and the project's own after-steps (release.after_steps: the recorded
 # ones, each done or pending). Read-only; what cannot be asked is said, not guessed.
 post_release() {
-  local tc names='' step n=0
-  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || return 0
+  local tc names='' step n=0 lack
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || { lack=$(tag_lack); [ -z "$lack" ] || echo "after the release $VER: not checked: $lack"; return 0; }
   echo "after the release $VER (tag at ${tc:0:7}):"
   remote_tag_state "$VER"
   case $RTAG in
@@ -2487,7 +2502,8 @@ cut_load
 # than the one recorded (a foreign tag, a pending ref this finish did not make) is never moved or deleted: it is reported and refused.
 TS_ON='' TS_PRINCIPAL='' TS_APP='' TAG_OID='' TAG_RCPT='' PT_STATE='' PT_OID='' PT_WHY=''
 if jq -e '(.release // {}).tag_sign == true' "$af" >/dev/null 2>&1; then
-  TS_ON=1; TS_PRINCIPAL=$(jq -r '.owner.principal // empty' "$af"); TS_APP=$(jq -r '.owner.application // empty' "$af")
+  # shown only (the tag lines of the plans): printable ASCII, as the text the helpers read from a tag; what signs and verifies reads the answers itself
+  TS_ON=1; TS_PRINCIPAL=$(jq -r '.owner.principal // empty | tostring | gsub("[^ -~]"; "?")' "$af"); TS_APP=$(jq -r '.owner.application // empty | tostring | gsub("[^ -~]"; "?")' "$af")
 fi
 ts_pending() { printf 'refs/qargi/pending/%s/%s\n' "$VER" "$1"; }   # master|second -> the ref that holds the merge until the push
 ts_zero() { if [ "$(g rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then printf '%064d\n' 0; else printf '%040d\n' 0; fi; }   # the id a create-only update-ref expects
@@ -2995,8 +3011,9 @@ tag_owner_check() {
   [ -n "$TS_ON" ] || return 0
   export GIT_NO_REPLACE_OBJECTS=1
   TAG_OID=$(g rev-parse -q --verify "refs/tags/$VER") || fail "no tag $VER (qargi release finish $VER makes it)"
-  [ "$(g cat-file -t "$TAG_OID" 2>/dev/null)" = tag ] || fail "the tag $VER is $TAG_OID, a $(g cat-file -t "$TAG_OID" 2>/dev/null || echo missing object), not an annotated tag object: with release.tag_sign the tag of a release is the owner's signed tag object (qargi release sign-tag). Nothing was changed"
-  nm=$(g rev-parse -q --verify "$TAG_OID^{commit}") || fail "the tag $VER ($TAG_OID) does not point at a commit. Nothing was changed"
+  [ -n "$(g cat-file -t "$TAG_OID" 2>/dev/null)" ] || fail "the tag $VER ($TAG_OID) $(no_commit_why g "$TAG_OID"). Nothing was changed"
+  [ "$(g cat-file -t "$TAG_OID" 2>/dev/null)" = tag ] || fail "the tag $VER is $TAG_OID, a $(g cat-file -t "$TAG_OID" 2>/dev/null), not an annotated tag object: with release.tag_sign the tag of a release is the owner's signed tag object (qargi release sign-tag). Nothing was changed"
+  nm=$(g rev-parse -q --verify "$TAG_OID^{commit}" 2>/dev/null) || fail "the tag $VER ($TAG_OID) $(no_commit_why g "$TAG_OID"). Nothing was changed"
   f=$DA_STATE/release/$PROJ-$VER.owner.json
   rt=$(jq -r '.tag.object // empty' "$f" 2>/dev/null) || rt=''
   if [ -n "$rt" ] && [ "$rt" != "$TAG_OID" ]; then
@@ -3028,10 +3045,62 @@ pub_tag() {
   elif grep -qi 'not found\|HTTP 404' <<<"$out"; then PT_STATE=absent
   else PT_WHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); fi
 }
+# The tag lines of the cut plan, the finish plan and status are shown only: they stay out of every plan token (the finish token covers release.tag_sign itself) and
+# no refusal reads them. ts_host -> TS_HOST, whether an owner key is in use on this host for a tag that is still to be signed (lib/release_sign.py signing-state,
+# which reads the owner signers file once), and TS_KEY: yes, no, or empty when that is not known. TS_NOOWNER is set when owner.principal or owner.application is
+# missing: sign-tag then refuses whatever the signers file lists, so TS_HOST says that and the line does not say that the tag will be signed
+TS_NOOWNER=''
+ts_host() {
+  local doc code who=$TS_PRINCIPAL how="release sign-tag --key or --signature"
+  ! sign_on_host_off || how="release sign-tag --signature"
+  TS_NOOWNER=''; [ -n "$TS_PRINCIPAL" ] && [ -n "$TS_APP" ] || TS_NOOWNER=1
+  doc=$(python3 -I "$RS" signing-state --af "$af" --repo "$REPO" 2>/dev/null </dev/null) || doc=''
+  [ "$(jq -r 'has("principal") and .principal == null' <<<"$doc" 2>/dev/null)" != true ] || TS_NOOWNER=1
+  if [ -n "$TS_NOOWNER" ]; then
+    TS_KEY=no TS_HOST="the owner answers are incomplete (owner.principal and owner.application are both needed): release sign-tag refuses until they are set (qargi project validate $PROJ names what is missing)"
+    return 0
+  fi
+  doc=$(jq -r '[(if .keys == null then "" elif .keys > 0 then "yes" else "no" end), .code // "",
+                (.why | sub("^the owner signers file"; "this host\u0027s owner signers file")) + (if .unprotected == true then " (the file is unprotected: this user can rewrite it)" else "" end)]
+               | map(gsub("[^ -~]"; "?")) | join("\u001f")' <<<"$doc" 2>/dev/null) || doc=''
+  IFS=$'\x1f' read -r TS_KEY code TS_HOST <<<"$doc"
+  case $TS_KEY in
+    yes) ;;
+    no) TS_HOST="no key in use on this host ([$code] $TS_HOST): $how and the push of finish refuse here until its owner signers file lists an accepted key for git for $who (qargi owner signers status --project $PROJ); sign-tag --request still writes a request";;
+    *) TS_HOST="whether an owner key is in use on this host is not checked (${TS_HOST:-the helper gave no answer})";;
+  esac
+}
+# ts_unsigned -> the tag line of a finish with release.tag_sign off
+ts_unsigned() { echo "tag: unsigned: release.tag_sign is not true for $PROJ, so finish makes an annotated tag with no signature"; }
+# The words of a state are those of the plan of qargi upgrade (sig_state in lib/upgrade.sh).
+# ts_tag_state OID -> TS_ST, what the signature of the existing tag object OID (the id refs/tags/VERSION holds, never a peeled one) is on this host: signed, unsigned,
+# no-key, not-verified or not-checked (lib/release_sign.py tag-state); TS_STCODE its code, TS_STWHY the reason and TS_SAYS the words for status. Uses nm, the tag's commit
+ts_tag_state() {
+  local doc
+  if [ -z "$nm" ]; then
+    TS_ST=not-checked TS_STCODE=object-read TS_SAYS=$(GIT_NO_REPLACE_OBJECTS=1 no_commit_why g "$1"); TS_STWHY="it $TS_SAYS"
+    [ "$TS_SAYS" != "points at no commit" ] || TS_STCODE=usage TS_SAYS="is not checked: it points at no commit"
+    return 0
+  fi
+  doc=$(python3 -I "$RS" tag-state --af "$af" --repo "$REPO" --git-dir "$(ts_gitdir)" --oid "$1" --tag "$VER" --target "$nm" 2>/dev/null </dev/null) || doc=''
+  doc=$(jq -r '(.receipt // {}) as $r | [.state, .code // "", .why,
+      (if .state == "signed" then "is signed by \($r.principal) (\($r.key_type) \($r.key_fingerprint)"
+           + (if .principal_from == "line" then "; the principal is the one of line \($r.line) of \(.signers_path), which lists the key for git: the project has no owner.principal and owner.application" else "" end)
+           + (if .application_checked == false then "; application \($r.application), not compared" else "" end)
+           + (if .unprotected == true then "; \(.signers_path) is unprotected: this user can rewrite it" else "" end) + ")"
+       elif .state == "unsigned" then "is unsigned: \(.why)"
+       elif .state == "no-key" then "cannot be checked here: no key in use on this host ([\(.code)] \(.why))"
+       elif .state == "not-verified" then "does not verify: [\(.code)] \(.why)"
+       else "is not checked: [\(.code)] \(.why)" end)]
+      | map(gsub("[^ -~]"; "?")) | join("\u001f")' <<<"$doc" 2>/dev/null) || doc=''
+  IFS=$'\x1f' read -r TS_ST TS_STCODE TS_STWHY TS_SAYS <<<"$doc"
+  [ -n "$TS_ST" ] || { TS_ST=not-checked TS_STCODE=error TS_STWHY="the helper gave no answer" TS_SAYS="is not checked: the helper gave no answer"; }
+}
 # ts_status -> the lines of release status for release.tag_sign: the state of a finish that is on its way, else whether the tag verifies as the owner's. TS_HELD is
 # set while the finish is on its way: status then leaves out what looks at a released tag. A tag that does not verify now because its key is not listed any more
 # (sig-key) or its line's valid-before passed (sig-expired), and whose object the owner receipt of VERSION records, reads `verified at T by KEY, currently unlisted`
-# from the latest verification of that receipt: display only, backed by this host's own receipt (never by a date in the tag); the verbs still refuse the tag
+# from the latest verification of that receipt: display only, backed by this host's own receipt (never by a date in the tag); the verbs still refuse the tag.
+# A tag that no key of this host can check reads `cannot be checked here`. With release.tag_sign off, an existing tag's own state comes first, then the setting
 # ts_status_request -> the line of release status for the signature request of a prepared finish (TS_HELDREC): open (its payload's sha256, its expiry and its
 # directory) or expired; nothing without a request
 ts_status_request() {
@@ -3090,9 +3159,13 @@ ts_status() {
     push-attempted) echo "tag_sign: push attempted: the atomic push of $VER was sent and its outcome is not known here; master and the second target have not moved here. Next: qargi release finish $VER$hot asks the push address first"; return 0;;
     completed) echo "tag_sign: pushed: origin holds the owner-signed tag of $VER; the local steps of finish are left. Next: qargi release finish $VER$hot"; return 0;;
   esac
-  [ -n "$TS_ON" ] || return 0
-  oid=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "refs/tags/$VER") || return 0
-  nm=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$oid^{commit}") || nm=''
+  oid=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "refs/tags/$VER" 2>/dev/null) || { f=$(tag_lack); [ -z "$f" ] || echo "warning: tag_sign: $f"; return 0; }
+  nm=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse -q --verify "$oid^{commit}" 2>/dev/null) || nm=''   # what git says is in the line below (no_commit_why)
+  if [ -z "$TS_ON" ]; then
+    ts_tag_state "$oid"
+    echo "tag_sign: the tag $VER (${oid:0:12}) $TS_SAYS (release.tag_sign is not true for $PROJ$([ "$TS_ST" != signed ] || echo " now"))"
+    return 0
+  fi
   if [ -n "$nm" ] && [ "$(GIT_NO_REPLACE_OBJECTS=1 g cat-file -t "$oid")" = tag ] && ts_verify "$oid"; then
     echo "tag_sign: the tag $VER ($oid) verifies by its id as the owner's signed tag ($(ts_rcpt .principal), $(ts_rcpt .key_type) $(ts_rcpt .key_fingerprint))"
     return 0
@@ -3106,7 +3179,20 @@ ts_status() {
   if [ -n "$past" ]; then
     echo "tag_sign: the tag $VER ($oid) was verified at $past, currently unlisted (the owner receipt $f; now: $TS_VWHY); assets, sign, site and publish refuse it"
   else
-    echo "warning: tag_sign: the tag $VER ($oid) is not the owner's signed tag: ${TS_VWHY:-it is not an annotated tag object}; assets, sign, site and publish refuse it"
+    if [ -n "$TS_VWHY" ]; then   # an annotated tag that did not verify: is there a key here to check it with, and is there a signature at all
+      ts_tag_state "$oid"
+      case $TS_ST:$TS_VWHY in
+        no-key:*) echo "warning: tag_sign: the tag $VER ($oid) $TS_SAYS; assets, sign, site and publish refuse it"; return 0;;
+        unsigned:*"[signers-"*|not-verified:*"[signers-"*) TS_VWHY="[$TS_STCODE] $TS_STWHY";;
+        *"[signers-"*) past="[${TS_VWHY#*\[}"   # the helper gave no state: the refusal of the signers file says it alone
+          echo "warning: tag_sign: the tag $VER ($oid) cannot be checked here: no key in use on this host (${past/]: /] }); assets, sign, site and publish refuse it"; return 0;;
+      esac
+    fi
+    if [ -z "$nm" ]; then
+      ts_tag_state "$oid"
+      [ "$TS_STCODE" = usage ] || { echo "warning: tag_sign: the tag $VER ($oid) $TS_SAYS; assets, sign, site and publish refuse it"; return 0; }
+    fi
+    echo "warning: tag_sign: the tag $VER ($oid) is not the owner's signed tag: ${TS_VWHY:-$([ -n "$nm" ] && echo "it is not an annotated tag object" || echo "$TS_STWHY")}; assets, sign, site and publish refuse it"
   fi
 }
 
@@ -3171,6 +3257,12 @@ case $verb in
     n=3
     echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it.$([ -z "$TS_ON" ] || echo " release.tag_sign: the cut's approval covers finish up to its preparation (the merges held under refs/qargi/pending/$VER/, nothing moved, exit 4); the owner then signs the tag $(if sign_on_host_off; then echo "on their signing machine ($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; else echo "($(ts_sign_cmd "${HOTFIX:+ --hotfix}"))"; fi), and the push of the signed tag takes the plan finish shows then, its own token and the owner's words, which this approval does not cover.") $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (checks that were read and did not pass are refused, whatever words are given; checks that cannot be read can be passed over with --ignore-checks \"...\" at the call, in your own words, recorded, and a passing qargi release verify $VER${HOTFIX:+ --hotfix} at the head) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
     echo "   merge into: master, then the tag into $second; push: $([ -n "$haspush" ] && echo "yes, to origin/master, origin/$second and the tag $VER" || echo "no, master and $second stay local (no origin)")"
+    if [ -z "$TS_ON" ]; then echo "   $(ts_unsigned)"
+    else
+      ts_host
+      if [ -n "$TS_NOOWNER" ]; then echo "   tag: release.tag_sign is true, but $TS_HOST"
+      else echo "   tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL)$([ "$TS_KEY" = no ] && echo ", but " || echo "; ")$TS_HOST"; fi
+    fi
     if [ -n "$site" ]; then
       if [ -n "$haspush" ]; then
         echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR, then push $SITE_BR to origin as it stands then, including any local commits on it that origin does not have (a plain push, no force). finish does this step itself, right after its own push (which is final) and under this same approval; the approval records that it covers the push of $SITE_BR to origin at $siteshow (site_push, the branch and the push addresses, exactly): if the branch or origin changes, or origin is added or removed, the cut no longer covers the step and is planned again. If the build or the push of the site fails, the release stands, finish exits non-zero, and the step is run again with: qargi release site $VER --plan $tok"
@@ -3545,7 +3637,8 @@ case $verb in
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
     [ -z "$pdest" ] || echo "push addresses: $SD_SHOW (the approval covers these; the push, and the deletion of origin/$BR, are refused if a push to origin goes elsewhere when they are made)"
-    [ -z "$TS_ON" ] || echo "tag: signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP): applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag $(if sign_on_host_off; then echo "on their signing machine"; else echo "at their own terminal"; fi) ($(ts_sign_cmd "${HOTFIX:+ --hotfix}")), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push"
+    if [ -z "$TS_ON" ]; then ts_unsigned; else ts_host; fi
+    [ -z "$TS_ON" ] || echo "tag: $(if [ -n "$TS_NOOWNER" ]; then echo "release.tag_sign is true, but $TS_HOST"; else echo "signed by the owner (release.tag_sign, principal $TS_PRINCIPAL, application $TS_APP)"; fi)$([ -n "$TS_NOOWNER" ] && echo ";" || echo ":") applying this plan builds the merges, holds them under refs/qargi/pending/$VER/ and stops (exit 4) before anything is tagged, moved or pushed; the owner signs the tag $(if sign_on_host_off; then echo "on their signing machine"; else echo "at their own terminal"; fi) ($(ts_sign_cmd "${HOTFIX:+ --hotfix}")), and finish then shows the plan of the push, which needs its own token and the owner's words: this token does not cover the push$([ -n "$TS_NOOWNER" ] || echo "; $TS_HOST")"
     # the commits the lead made with git on the branch (a fix, the entries of a hotfix), which the deletion takes into the journal (journal_reach): how
     # many, and from where to where. For origin's branch when it is at the head that is released, as the apply requires (a push by hand is counted there)
     if [ -z "$KEEP" ]; then
@@ -3738,7 +3831,7 @@ case $verb in
     python3 -I "$RS" lead-only assets || exit $?
     rel_valid
     jq -e '(.release // {}) | has("assets_command")' "$af" >/dev/null 2>&1 || die "release.assets_command is not set for $PROJ: the command that builds the release files, run in a clean worktree of the tag (qargi project set $PROJ release.assets_command '[\"make\", \"dist\"]'; a command line or a list of words)"
-    tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || die "no tag $VER (qargi release finish $VER makes it): the release files are built from the tag"
+    tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || die "$(tag_none): the release files are built from the tag"
     tag_owner_check assets   # under release.tag_sign: the owner's signed tag, by its id
     [ -z "$TAG_OID" ] || tc=$(g rev-parse "$TAG_OID^{commit}")
     if [ -e "$ASSETWT" ] || [ -f "$ASSETREC" ]; then
@@ -3862,7 +3955,7 @@ case $verb in
       *) fail "signing failed: nothing is recorded as signed";;
     esac;;
   publish)
-    tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || die "no tag $VER (qargi release finish $VER makes it)"
+    tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || die "$(tag_none)"
     tag_owner_check publish   # under release.tag_sign: the owner's signed tag, by its id, and below the same id at the publication repository
     [ -z "$TAG_OID" ] || tc=$(g rev-parse "$TAG_OID^{commit}")
     python3 -I "$RS" config "$af" || die "the release answers of $PROJ are not valid (qargi project validate $PROJ)"

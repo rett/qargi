@@ -86,6 +86,35 @@ this file or any argument of it. The open request of the list is $STATE/release/
   release_sign.py verify-tag --af AF --repo R --git-dir D --oid OID --tag V --target C
                                                  the owner's signature on the tag object OID by its id (lib/owner_sig.py verify_object): an annotated tag
                                                  of exactly V on exactly C, by owner.principal with a key listed now; prints the receipt as one JSON line
+  release_sign.py tag-state --repo R --git-dir D --oid OID --tag V --target C [--af AF]
+                                                 what the signature of the tag object OID is on this host, for the lines that show it (it refuses
+                                                 nothing): lib/owner_sig.py tag_state() prints one JSON line {state, code, why, oid, object_type, receipt,
+                                                 signers_path, unprotected, application_checked, principal_from} and exits 0 for every state, 1 only for
+                                                 a wrong call (an option missing or unknown). STATE: signed (the tag object verifies by its id in the
+                                                 namespace git by a key the owner signers file lists now), unsigned (CODE lightweight or annotated: no
+                                                 signature block), no-key ("no key in use": CODE signers-missing, signers-unsafe, signers-grammar,
+                                                 signers-not-distinct or no-git-key), not-verified ("does not verify": CODE the refusal of
+                                                 verify_object(), such as sig-key, sig-expired, object-target, object-sig) or not-checked (CODE usage,
+                                                 object-read, object-trust, git-missing, git-unsafe, keygen-missing, keygen-unsafe, or error: the helper
+                                                 itself failed). With AF the principal and application are owner.principal and owner.application
+                                                 (owner_of(AF, tag_sign=False)); without them, or when that answer is missing or the file cannot be read,
+                                                 the principal is that of the signers line that lists the signature's key for git, and an sk key's
+                                                 application is not compared (application_checked false)
+  release_sign.py signing-state --af AF --repo R
+                                                 whether a release tag of AF will be signed by the owner and whether an owner key is in use on this host,
+                                                 for the lines that show it (it refuses nothing): one JSON line {tag_sign, principal, signers_path,
+                                                 unprotected, listed, keys, code, why}. TAG_SIGN is release.tag_sign is true; PRINCIPAL owner.principal, or
+                                                 null without owner.principal and owner.application; LISTED the lines of the owner signers file that name
+                                                 the namespace git for PRINCIPAL (for any principal without it), whatever their state; KEYS those of them
+                                                 accepted for git now (lib/owner_sig.py signers_status(): not expired, a key type git admits, and with
+                                                 PRINCIPAL an sk key of owner.application). CODE null when KEYS is at least 1; no-key-accepted when LISTED
+                                                 is above 0 and KEYS is 0 (a line says 'N listed, none accepted now'); no-git-key when LISTED is 0; the
+                                                 refusal of the signers file (signers-missing, signers-unsafe, signers-grammar, signers-not-distinct;
+                                                 LISTED and KEYS 0); or error, with LISTED and KEYS null (and SIGNERS_PATH and UNPROTECTED null). Where the
+                                                 only lines for git are not accepted now, tag-state still reads an existing tag on them and says why it
+                                                 does not verify (sig-expired, sig-key and the others), and its no-git-key means LISTED 0: the two
+                                                 agree on no-git-key and differ only where these lines say no-key-accepted. Exit 0, 1 for a wrong call or
+                                                 an answers file that cannot be read
   release_sign.py tag-request --af AF --repo R --git-dir D --record F --dir DIR --tagger IDENT --lines FILE --push-to ADDR [--renew]
                                                  the request for the owner's signature of the tag of the prepared finish whose record is F (release sign-tag
                                                  --request): in the new directory DIR (mode 0700) the payload PROJECT-VERSION.tag, exactly the tag object
@@ -830,6 +859,96 @@ def cmd_verify_tag(argv, trust=None):
     return 0
 
 
+def _call(argv, cmd, names, required):
+    """The options of a call of CMD (args_of()); ValueError, exit 1 in owner_cmd(), for an option that is unknown, has no value or is missing."""
+    try:
+        a = args_of(argv, names)
+    except SystemExit as e:
+        raise ValueError(str(e).replace("qargi: ", "", 1)) from None
+    for k in required:
+        if k not in a:
+            raise ValueError("%s needs %s" % (cmd, k))
+    return a
+
+
+def _printable(text):
+    return "".join(c for c in str(text) if " " <= c <= "~")[:200]
+
+
+def cmd_tag_state(argv, trust=None):
+    """tag-state: what the signature of the tag object --oid is on this host (lib/owner_sig.py tag_state()), one JSON line; exit 0 for every state.
+    The owner signers file is read at its fixed place (TRUST: tests only); its refusal is the state no-key. A failure of this code is not-checked."""
+    a = _call(argv, "tag-state", ("--af", "--repo", "--git-dir", "--oid", "--tag", "--target"), ("--repo", "--git-dir", "--oid", "--tag", "--target"))
+    import owner_sig as O
+    try:
+        principal = app = None
+        if "--af" in a:
+            try:
+                principal, app = owner_of(a["--af"], tag_sign=False)
+            except ValueError:
+                pass                                          # no owner answers: the principal of the signers line that lists the key
+        signers = refusal = None
+        try:
+            signers, _ = _owner_signers(O, a["--repo"], trust)
+        except O.OwnerSigError as e:
+            refusal = e
+        doc = O.tag_state(a["--git-dir"], a["--oid"], a["--tag"], a["--target"], signers=signers, signers_refusal=refusal, principal=principal,
+                          application=app)
+    except Exception as e:                                     # the helper itself failed: not checked, never one of the four states
+        doc = {"state": "not-checked", "code": "error", "why": "%s: %s" % (type(e).__name__, _printable(e)), "oid": None, "object_type": None,
+               "receipt": None, "signers_path": None, "unprotected": None, "application_checked": None, "principal_from": None}
+    print(json.dumps(doc, sort_keys=True))
+    return 0
+
+
+NO_KEY_ACCEPTED = "no-key-accepted"   # signing-state's code: the owner signers file lists keys for git (LISTED above 0), none accepted now (KEYS 0)
+
+
+def cmd_signing_state(argv, trust=None):
+    """signing-state: release.tag_sign of --af, owner.principal, the lines of the owner signers file that list git for it and those of them accepted now,
+    one JSON line; exit 0, 1 for a wrong call or an answers file that cannot be read. The signers file is read at its fixed place (TRUST: tests only)."""
+    a = _call(argv, "signing-state", ("--af", "--repo"), ("--af", "--repo"))
+    try:
+        with open(a["--af"], encoding="utf-8") as f:
+            answers = json.load(f)
+    except (OSError, ValueError):
+        raise ValueError("the answers file %s cannot be read" % a["--af"]) from None
+    import owner_sig as O
+    rel = answers.get("release") if isinstance(answers, dict) and isinstance(answers.get("release"), dict) else {}
+    doc = {"tag_sign": rel.get("tag_sign") is True, "principal": None, "signers_path": None, "unprotected": None, "listed": 0, "keys": 0,
+           "code": None, "why": ""}
+    try:
+        try:
+            principal, app = owner_of(a["--af"], tag_sign=False)
+        except ValueError:
+            principal = app = None
+        doc["principal"] = principal
+        try:
+            signers, _ = _owner_signers(O, a["--repo"], trust)
+        except O.OwnerSigError as e:
+            doc.update(code=e.code, why=str(e)[len(e.code) + 2:])
+        else:
+            own = {"principal": principal, "application": app, "grant_application": None} if principal else None
+            status = O.signers_status(signers, answers=own)
+            listed = [ln for ln in status["lines"] if O.NS_GIT in ln["namespaces"] and (principal is None or ln["principal"] == principal)]
+            keys = sum(1 for ln in listed if ln["accepted"]["git"]["accepted"])
+            whose = ("for %s" % principal) if principal else "for any principal (no owner.principal and owner.application)"
+            doc.update(signers_path=signers.path, unprotected=signers.unprotected, listed=len(listed), keys=keys)
+            if keys:
+                doc["why"] = "the owner signers file %s lists %d key%s for git %s accepted now%s" % (
+                    signers.path, keys, "" if keys == 1 else "s", whose, "" if keys == len(listed) else ", of %d listed" % len(listed))
+            elif listed:
+                doc.update(code=NO_KEY_ACCEPTED, why="the owner signers file %s lists %d key%s for git %s, none accepted now (%s)" % (
+                    signers.path, len(listed), "" if len(listed) == 1 else "s", whose,
+                    "; ".join("line %d: %s" % (ln["line"], ln["accepted"]["git"]["why"]) for ln in listed[:3]) + ("; ..." if len(listed) > 3 else "")))
+            else:
+                doc.update(code=O.NO_GIT_KEY, why="the owner signers file %s lists no key for git %s" % (signers.path, whose))
+    except Exception as e:                                     # this code failed: say so, never a count
+        doc.update(signers_path=None, unprotected=None, listed=None, keys=None, code="error", why="%s: %s" % (type(e).__name__, _printable(e)))
+    print(json.dumps(doc, sort_keys=True))
+    return 0
+
+
 # ---- the release tag signed elsewhere: the request, then its signature (release sign-tag --request, --signature FILE) ---------------------------
 
 REQUEST_FORMAT = "qargi-sign-request/1"
@@ -1511,10 +1630,11 @@ def cmd_verify_run(argv, bwraps=BWRAP):
 
 
 def owner_cmd(cmd, rest, trust=None, context=None):
-    """sign-tag, verify-tag, sign-list, tag-request, tag-accept, list-request, list-accept or covered; an owner signature refused is exit 1 with
-    `qargi: [CODE] ...` (2 for a member run or a nested call, sign-context)."""
+    """sign-tag, verify-tag, tag-state, signing-state, sign-list, tag-request, tag-accept, list-request, list-accept or covered; an owner signature
+    refused is exit 1 with `qargi: [CODE] ...` (2 for a member run or a nested call, sign-context)."""
     import owner_sig as O
     run = {"sign-tag": lambda: cmd_sign_tag(rest, trust, context), "verify-tag": lambda: cmd_verify_tag(rest, trust),
+           "tag-state": lambda: cmd_tag_state(rest, trust), "signing-state": lambda: cmd_signing_state(rest, trust),
            "sign-list": lambda: cmd_sign_list(rest, trust, context), "tag-request": lambda: cmd_tag_request(rest),
            "tag-accept": lambda: cmd_tag_accept(rest, trust, context), "list-request": lambda: cmd_list_request(rest),
            "list-accept": lambda: cmd_list_accept(rest, trust, context), "covered": lambda: cmd_covered(rest)}[cmd]
@@ -1533,7 +1653,8 @@ def main(argv, trust=None, sign_context=None):
         print(__doc__, file=sys.stderr)
         return 2
     cmd, rest = argv[0], argv[1:]
-    if cmd in ("sign-tag", "verify-tag", "sign-list", "tag-request", "tag-accept", "list-request", "list-accept", "covered"):
+    if cmd in ("sign-tag", "verify-tag", "tag-state", "signing-state", "sign-list", "tag-request", "tag-accept", "list-request", "list-accept",
+               "covered"):
         return owner_cmd(cmd, rest, trust, sign_context)
     if cmd == "verify-run":
         try:

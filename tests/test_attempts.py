@@ -2778,6 +2778,9 @@ class Attempts(_ReportCase):
         self.assertEqual(A.usage_fact(huge, False), {"unknown": "out-of-range"})
         path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1.5,"tokens_out":2},"model":"m\\u001b[2Jmodel"}\n')
         self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False), {"events": 1, "tokens": {"tokens_out": 2}, "model": None, "cut": False})
+        for n, kept in ((80, "m" * 80), (81, None), (100, None)):             # a name longer than what is kept is none, not its start
+            path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1},"model":"%s"}\n' % (b"m" * n))
+            self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False)["model"], kept, n)
         self.assertEqual(A.usage_fact(R.read_usage(str(self.root / "absent"), rule), False), {"unknown": "unreadable"})
         # a rule whose fields are camelCase and dotted: the sums dispatch.json and USAGE= show are the sums the attempt keeps
         named = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["inputTokens", "cache.read"]}

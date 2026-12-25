@@ -1907,7 +1907,9 @@ taskblock_contract_check() {
 # taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKTEXT SCOPE...: RUN/task.md. It begins with the stable part, the same for every run of the role in the
 # project, so that a runtime can cache it, and holds no path of the run: the contract (the core, the part of the class and the runtime's addenda as prepare read
 # them, CT_CORE, CT_CLASS and ADDENDA, the texts of the run's copy in RUN/contract: none of them may hold a line that review check reads as SCOPE or DONE), ROLE (with the class), ABILITY (the role's text) and PROFILE (the repository's
-# profile, CONFIG/profiles/<repository>.md, when there is one). The part of this run follows: CARD, the role's card (lib/rolecard.py, with the run's real paths), what
+# profile, CONFIG/profiles/<repository>.md, when there is one: the one resolver, lib/project_profile.py resolve, chooses it, by the project's identity for a run in a
+# project (CPJ) and by the name of the directory of --repo or the last part of --repo-url for one in no project; RPROF holds its answer
+# (its name and path in the form of printf %b, so that a name that is not UTF-8 keeps its bytes), which prepare prints as REPO_PROFILE= and the registry row keeps as repo_profile). The part of this run follows: CARD, the role's card (lib/rolecard.py, with the run's real paths), what
 # the guard and the verbs hold the role to, so that a member reads a limit before it is refused by it; BASE, BASE_SHA, SCOPE (paths comma separated; none without any),
 # PROJECT (the run's project, CPJ, or for a repository in no project the name of its directory: what a member gives qargi secret-scan --project, since the
 # directory of its clone is called clone) and the paths, said once here (SCOPE is the first SCOPE line of the block, which review check reads); SUBMODULES (the submodules checked out for the role, when there
@@ -1919,19 +1921,22 @@ taskblock_contract_check() {
 # a read-only role whose runtime returns the member's final message as the report is told so, and to write nothing (rolecard.py run-card). The card is one block with
 # no blank line in it, and none of its lines reads as SCOPE or DONE to review check.
 taskblock_write() {
-  local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 task=${10} name pf rd out s card sc=''; shift 10
+  local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 task=${10} name pf pans='' rd out s card sc=''; shift 10
   for s in "$@"; do s=${s#./}; sc+="${sc:+, }$s"; done
   rd=$(role_dir "$role"); out=$run/task.md.new
   card=$(python3 -I "$(dirname "$0")/rolecard.py" run-card "$role" "$run" "${R:-}" "${CPJ:-}" </dev/null) || { echo "qargi: could not make the card of role $role" >&2; return 1; }
-  if [ -n "$repo" ]; then name=$(basename -- "$repo"); else name=${url%/}; name=${name##*/}; name=${name%.git}; fi
-  pf=$DA_CONF/profiles/$name.md
+  [ -z "${CPJ:-}" ] || pans=$DA_CONF/projects/$CPJ.json
+  RPROF=$(python3 -I "$(dirname "$0")/project_profile.py" resolve "$DA_CONF" "$pans" "$repo" "$url" </dev/null) \
+    && name=$(jq -r .name <<<"$RPROF") && pf=$(jq -r 'if .why == null then .path else "" end' <<<"$RPROF") \
+    && printf -v name %b "$name" && printf -v pf %b "$pf" \
+    || { echo "qargi: could not choose the repository profile of the run (lib/project_profile.py resolve)" >&2; return 1; }
   # the contract texts were checked for lines review check would read as the run's own SCOPE or DONE (taskblock_contract_check) before the run was made
   # a subshell, so a read that fails stops the block (exit) and no later output hides it; the contract is the text prepare read (CT_CORE, CT_CLASS, ADDENDA)
   (
     printf '%s\n%s' "$CT_CORE" "$CT_CLASS"
     [ -z "${ADDENDA:-}" ] || printf '\n%s\n' "$ADDENDA"
     printf '\nROLE: %s (class %s)\n\nABILITY:\n' "$role" "$class"; cat "$rd/ROLE.md" || exit 1
-    if [ -n "$name" ] && [ -f "$pf" ] && [ ! -L "$pf" ] && grep -q '[^[:space:]]' "$pf" && ! grep -Eq "$TB_SCOPE_RE" "$pf"; then printf '\nPROFILE:\n'; cat "$pf" || exit 1; fi
+    if [ -n "$pf" ]; then printf '\nPROFILE:\n'; cat "$pf" || exit 1; fi
     printf '\nCARD:\n%s\n' "$card"
     printf '\nBASE: %s\nBASE_SHA: %s\nSCOPE: %s\nPROJECT: %s\nRUN_DIR: %s\nCLONE: %s/clone\nOUT: %s/out\nTMP: %s\nGIT: %s/git\nCONTRACT: %s/contract\n' \
       "$base" "$bsha" "${sc:-none}" "${CPJ:-$name}" "$run" "$run" "$run" "$tmpd" "$run" "$run"
@@ -2156,7 +2161,8 @@ case $verb in
       if [ -n "$SELECTOR" ]; then MEMBER=$(jq -r '.member // ""' <<<"$PRES"); MODEL=$OVMODEL; EFFORT=$OVEFFORT; fi
     fi
     # what the registry line records of every run besides its profile: the runtime (R, none when no runtime is known) and the model asked for (MODEL, none when nothing asked
-    # for one), for the review history. A project with extra runtimes also records whether the runtime's model override is verified (MCONF, a display field: no runtime
+    # for one), for the review history; the effort asked for (EFFORT, as effort when it is a level, [a-z]{1,16}) and the repository profile of the task block (repo_profile:
+    # {file, sha256} or {file: null, why}, file null when the name is not of the form the outcome receipt keeps), which the outcome receipt copies. A project with extra runtimes also records whether the runtime's model override is verified (MCONF, a display field: no runtime
     # reports the model that answered): its presence tells the views and the drift check that the project had extra runtimes at prepare (reg_extras)
     MCONF=''
     if [ -n "$HASX" ]; then
@@ -2331,7 +2337,9 @@ WRAP
       medium_block "$RUN" || { prep_undo; fail "the MEDIUM section of the task block could not be made (the lines above say why), so the run was not made and nothing was registered"; }
     fi
     # the task block is rendered before the run's lifecycle is initialized and the run registered, from the texts read before anything was made (the
-    # contract, the task): a block that cannot be written removes what prepare made (prep_undo) and leaves no line in the registry, so no open run is left
+    # contract, the task): a block that cannot be written removes what prepare made (prep_undo) and leaves no line in the registry, so no open run is left.
+    # RPROF, the repository profile of the run, is the resolver's answer (taskblock_write); a run with no task block is given none
+    RPROF='{"file":null,"sha256":null,"why":"no-task-block","says":"none: no task block is written (no --task-file), so no profile is given to the member"}'
     if [ -n "$TASKF" ]; then
       taskblock_write "$RUN" "$ROLE" "$CLASS" "$REPO" "$URL" "$BASE" "$BSHA" "$TMPD" "$DONE" "$TASK_TEXT" ${SCOPES[@]+"${SCOPES[@]}"} \
         || { prep_undo; fail "could not write $RUN/task.md; the run directory was removed and nothing was registered"; }
@@ -2355,8 +2363,10 @@ WRAP
       die "cannot initialize prepared authority"
     fi
     REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
-      --arg mode "$CMODE" --arg selected "$R" \
+      --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" --arg ef "$EFFORT" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
+       + {repo_profile: ($rprof | {file} + (if .sha256 == null then {} else {sha256} end) + (if .why == null then {} else {why} end))}
+       + (if ($ef | test("^[a-z]{1,16}$")) then {effort:$ef} else {} end)
        + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
        + (if $med == "" then {} else {medium:$med, medium_content:$medh} end)
@@ -2398,6 +2408,7 @@ WRAP
     words=''
     [ -z "$SANDBOX" ] || words+="SANDBOX=$SANDBOX"$'\n'
     [ -z "$SKNOTICE" ] || words+="MEMBER_SKILLS=$SKNOTICE"$'\n'
+    words+="REPO_PROFILE=$(jq -r .says <<<"$RPROF")"$'\n'   # the repository profile of the task block, or none with the reason (lib/project_profile.py resolve)
     if [ -n "$OVERRIDE" ]; then
       if [ -n "$PRTN" ]; then words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names $PRTN, resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'
       else words+="RUNTIME_OVERRIDE=profile ${PN:-$PROFILE} names no runtime ($CPROV), resolved in $R: ${OVMODEL:--} ${OVEFFORT:--}"$'\n'; fi

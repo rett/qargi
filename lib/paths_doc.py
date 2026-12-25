@@ -416,7 +416,7 @@ def _cleaned_tmp(row):
         if not _parents_without_links(run) or not _parents_without_links(tmp):
             return False
         extra |= {"lifecycle", "in_session_runtime", "actor", "feature", "medium", "medium_content",
-                  "command_request", "runtime", "model_confirmed", "model"}
+                  "command_request", "runtime", "model_confirmed", "model", "effort", "repo_profile"}
     return _absent_historical_run(row, extra) and _absent(tmp)
 
 

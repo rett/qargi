@@ -61,6 +61,11 @@ case ${FAKE_MODE-} in
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
           chmod 755 .git/hooks/pre-commit;;
+  usage) echo '{"type":"turn","usage":{"in":3},"model":"fake-m-0"}'; echo '{"type":"turn","usage":{"in":4},"model":"fake-m-1-2026"}';;   # the usage lines a fakeuse run counts
+  usagectl) echo '{"type":"turn","usage":{"in":3},"model":"fake\u001b[31m-m"}';;
+  usagenone) echo '{"type":"turn","usage":{"in":3}}';;
+  usage80) printf '{"type":"turn","usage":{"in":3},"model":"%080d"}\n' 0;;
+  usagelong) printf '{"type":"turn","usage":{"in":3},"model":"%0100d"}\n' 0;;
 esac
 exit 0
 SH
@@ -565,6 +570,33 @@ cp -- "$T/forge-seen" "$OUT/transcript"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
 RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
+grep -q '^CLIENT' <<<"$out" && no "a runtime without a pin printed a CLIENT line: $out" || ok "a runtime without a pin (no dispatch.version_argv) prints no CLIENT= line"
+[ "$(grep -A1 '^TRANSCRIPT=' <<<"$out" | tail -1)" = 'MODEL_REPORTED=none (dispatch.output.usage names no model pointer; requested fake-m-1)' ] \
+  && ok "a runtime with no usage rule prints MODEL_REPORTED=none with the reason and the model asked for, after TRANSCRIPT=" || no "MODEL_REPORTED without a usage rule: $out"
+# a runtime whose usage rule names a model pointer (dispatch.output.usage.model): MODEL_REPORTED= names the last model the usage lines name, beside the model asked
+# for; text that is not printable ASCII of 1 to 80 characters is not shown, and no line naming a model is said
+mk fakeuse "$(jq '.provider = "fakeuse" | .dispatch.output = {format: "jsonl", usage: {select: {"/type": "turn"}, tokens: "/usage", fields: ["in"], model: "/model"}}' "$LIB/fakecmd/definition.json")"
+verify_controls fakeuse; accept_writes fakeuse
+RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakeuse; prep "$T/r" wuse; task
+again=()
+for m in usage usagectl usagenone usage80 usagelong; do
+  out=$(FAKE_MODE=$m $DA local run "$RUN" ${again[@]+"${again[@]}"} 2>"$T/err"); rc=$?; again=(--again)
+  case $m in usage) want='MODEL_REPORTED=fake-m-1-2026 (the transcript names it; requested fake-m-1)';;
+    usage80) want="MODEL_REPORTED=$(printf '%080d' 0) (the transcript names it; requested fake-m-1)";;
+    usagectl | usagelong) want='MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested fake-m-1)';;
+    usagenone) want='MODEL_REPORTED=none (no usage line of the transcript names a model; requested fake-m-1)';; esac
+  { [ "$rc" = 0 ] && grep -qxF "$want" <<<"$out" && ! grep -q $'\e' <<<"$out"; } && ok "usage rule with a model pointer, $m: $want" || no "MODEL_REPORTED $m: rc=$rc $out $(cat "$T/err")"
+done
+python3 - <<'PY' && ok "MODEL_REPORTED=none says when the member was not started, when the transcript could not be read, and that no model was asked for" || no "model_line without a transcript"
+import sys; sys.path.insert(0, "lib")
+import local_run as L
+rule = {"usage": {"model": "/model"}, "model": "m-1"}
+got = [L.model_line(rule, {}, False), L.model_line(rule, {"usage": None}, True), L.model_line(dict(rule, model=""), {"usage": {"model": "x" * 81}}, True)]
+sys.exit(got != ["MODEL_REPORTED=none (the member was not started; requested m-1)",
+                 "MODEL_REPORTED=none (the transcript could not be read as a file of the run; requested m-1)",
+                 "MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested none)"])
+PY
+setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
 RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
@@ -576,13 +608,35 @@ out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
   && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
 [ "$(lcd .launched)" = '{"client":{"pin":"7.1","version":"fakellm 7.1 (fixture)"},"effort":null,"model":null,"runtime":"fakever","usage_model":null,"usage_rule":false}' ] \
   && ok "and the launch fact of the lifecycle record names that version line, the definition's pin (dispatch.qualify.client_version), and no model or effort, which its argv does not pass" || no "launched client: $(lcd .launched)"
+# the version against the pin (provider.version_matches: the second word of NAME VERSION, exactly), shown only: CLIENT= after TRANSCRIPT=, a note when it differs
+{ grep -qxF 'CLIENT=fakellm 7.1 (fixture) (qualified 7.1)' <<<"$out" && [ "$(grep -A1 '^TRANSCRIPT=' <<<"$out" | tail -1)" = 'CLIENT=fakellm 7.1 (fixture) (qualified 7.1)' ] \
+  && ! grep -q 'qargi: note: the client' "$T/err"; } \
+  && ok "a client that prints the pin: CLIENT= names the line and the pin after TRANSCRIPT=, and no note" || no "client same: $out $(cat "$T/err")"
+dout=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "CLIENT_QUALIFIED=7.1 (the version is read when the run starts, where the member starts: in its sandbox when it has one)" <<<"$dout" && ! grep -q '^CLIENT=' <<<"$dout"; } \
+  && ok "the dry run prints CLIENT_QUALIFIED= with the pin and asks nothing" || no "dry client: rc=$rc $(grep -n CLIENT <<<"$dout")"
 cp -- "$T/bin/fakellm" "$T/fakellm.keep"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm 7.10 (fixture, built with 7.1)"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && grep -q '^ARG\[run\]' "$OUT/transcript" \
+  && grep -qxF "qargi: note: the client of fakever prints fakellm 7.10 (fixture, built with 7.1), not the qualified 7.1 (dispatch.qualify.client_version): the run goes on, and the attempt's launch fact records both (the outcome receipt keeps them after qargi local clean)" "$T/err" \
+  && grep -qxF 'CLIENT=fakellm 7.10 (fixture, built with 7.1) (qualified 7.1: differs)' <<<"$out" \
+  && [ "$(lcd .launched.client)" = '{"pin":"7.1","version":"fakellm 7.10 (fixture, built with 7.1)"}' ] \
+  && [ "$(jq -cS '.client | keys' "$RUN/dispatch.json")" = '["argv","chain","executable","notes","passed","prefix","sha256","source","version"]' ]; } \
+  && ok "another version (the pin elsewhere in the line is no match): a note before the member starts, the run goes on, CLIENT= says differs, the launch fact keeps both, dispatch.json adds no key" \
+  || no "client differs: rc=$rc $out $(cat "$T/err") $(lcd .launched.client) $(jq -c .client "$RUN/dispatch.json")"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF 'CLIENT=fakellm (qualified 7.1: the line is not NAME VERSION)' <<<"$out" && ! grep -q 'qargi: note: the client' "$T/err"; } \
+  && ok "a line that is not NAME VERSION is no match and no difference: CLIENT= says so, and no note" || no "client form: rc=$rc $out $(cat "$T/err")"
+cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"
 printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
 out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ] \
   && [ "$(jq -r .client.sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$HOME/pin/sh" | cut -c1-64)" ]; } \
   && ok "a client that cannot say its version is recorded as version null with the reason, and the run goes on" || no "client version failure: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out"
 [ "$(lcd .launched.client)" = '{"pin":"7.1","version":null}' ] && ok "and the launch fact records no version, and the pin still" || no "launched client without version: $(lcd .launched)"
+grep -qxF 'CLIENT=unknown (exited with status 4; qualified 7.1)' <<<"$out" && ok "and CLIENT= says unknown with the reason and the pin" || no "client unknown: $out"
 cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"; rm -f "$T/fakellm.keep"
 setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
@@ -1093,6 +1147,8 @@ out=$($DA local run "$RUN" 2>&1); rc=$?; tr=$OUT/transcript
 { [ "$(jq -cS .usage "$RUN/dispatch.json")" = '{"events":2,"tokens":{"cache_write_input_tokens":7,"cached_input_tokens":300,"input_tokens":2000,"output_tokens":450,"reasoning_output_tokens":50}}' ] \
   && grep -q '^USAGE=input_tokens=2000 cached_input_tokens=300 cache_write_input_tokens=7 output_tokens=450 reasoning_output_tokens=50 (2 events)$' <<<"$out"; } \
   && ok "a codex run records the sum of its two turn.completed usages in dispatch.json and prints it as USAGE=" || no "usage: $(jq -c .usage "$RUN/dispatch.json") $(grep '^USAGE' <<<"$out")"
+grep -qxF "MODEL_REPORTED=none (dispatch.output.usage names no model pointer; requested $(jq -r .model "$RUN/dispatch.json"))" <<<"$out" \
+  && ok "the shipped codex, whose usage rule names no model pointer, prints MODEL_REPORTED=none with the model asked for" || no "codex MODEL_REPORTED: $(grep '^MODEL' <<<"$out")"
 # the same sums in the attempt facts of the lifecycle record, with the launch: the model passed as -m, the effort level, the plan's runtime, and whole seconds
 { [ "$(lcd .usage)" = "$(jq -cS '{cut: false, events: .usage.events, model: null, tokens: .usage.tokens}' "$RUN/dispatch.json")" ] \
   && [ "$(lcd '.launched | del(.model)')" = '{"client":null,"effort":"high","runtime":"codex","usage_model":false,"usage_rule":true}' ] \

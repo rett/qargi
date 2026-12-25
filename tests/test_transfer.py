@@ -169,6 +169,20 @@ class Export(Env):
         self.assertTrue(any(k == "config/projects/beta.json" for k in m))
         self.assertFalse(any("alpha" in k for k in m))
 
+    def test_a_profile_is_the_project_s_by_the_name_prepare_looks_it_up_by(self):
+        """A profile belongs to the project whose repository name (lib/project_profile.py repo_name: repo.path's directory, else repo.url's last
+        part, else the project's name) is its stem, as qargi local prepare names it: the case is kept, and the project's own name is not a
+        second name when repo.path names another directory."""
+        self.write(os.path.join(self.conf, "projects", "gamma.json"), json.dumps({"project": "gamma", "repo": {"path": "/x/Widget"}, "memory": {}}))
+        self.write(os.path.join(self.conf, "projects", "delta.json"), json.dumps({"project": "delta", "repo": {"url": "https://example.invalid/o/Tool.git"}, "memory": {}}))
+        for name in ("Widget.md", "widget.md", "gamma.md", "Tool.md", "delta.md"):
+            self.write(os.path.join(self.conf, "profiles", name), "profile " + name)
+        m = self.members(self.export(extra=["--project", "gamma,delta"]))
+        manifest = json.loads(m["manifest.json"])
+        got = sorted(k for k in m if k.startswith("config/profiles/"))
+        self.assertEqual(got, ["config/profiles/Tool.md", "config/profiles/Widget.md"])
+        self.assertEqual((manifest["files"]["config/profiles/Widget.md"]["project"], manifest["files"]["config/profiles/Tool.md"]["project"]), ("gamma", "delta"))
+
     def test_credentials_need_a_password(self):
         r = self.qargi(["export", "--only", "credentials", "--no-encrypt", "--out", os.path.join(self.t, "c.tgz")])
         self.assertNotEqual(r.returncode, 0)

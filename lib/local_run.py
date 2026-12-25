@@ -2099,6 +2099,8 @@ def dry(plan, run):
     print("PROMPT_VIA=" + plan["via"])
     print("PROMPT_FILE=" + plan["prompt_file"])
     print("TRANSCRIPT=" + os.path.join(run, "out", "transcript"))
+    if client_pin(plan):                                 # nothing is run for it: the version is read when the run starts
+        print("CLIENT_QUALIFIED=%s (the version is read when the run starts, where the member starts: in its sandbox when it has one)" % client_pin(plan))
     if plan["final"]:
         print("FINAL_MESSAGE=%s (its directory is made new when the run starts; the file is published as %s)" % (plan["final"]["path"], os.path.join(run, "out", REPORT)))
     for n in plan["notes"]:
@@ -2116,8 +2118,9 @@ def read_usage(path, rule):
     cannot be read as a file of the run (it is opened without following a link or waiting for a writer, as a regular file only). A line counts when
     it is a JSON object whose select pointers all have their values, none of whose skip pointers has its value, and whose tokens pointer is an
     object; each field that is a whole number of at least 0 is added. A field that no counted line reports is left out of tokens and named in
-    unreported: absent is not zero. model: the last text at the model pointer, when the rule has one. The member writes the transcript, so a line
-    is read only up to the bound of the scan (USAGE_SCAN_MAX), and a line that does not parse, nested too deep included, is passed over."""
+    unreported: absent is not zero. model: the last text at the model pointer, when the rule has one, cut at 81 characters: one more than
+    A.stream_text keeps, so that it keeps nothing of a longer name. The member writes the transcript, so a line is read only up to the bound of the
+    scan (USAGE_SCAN_MAX), and a line that does not parse, nested too deep included, is passed over."""
     fields = list(rule["fields"])
     sums, events, model, read, note = {}, 0, None, 0, None
     try:
@@ -2157,7 +2160,7 @@ def read_usage(path, rule):
                 if rule.get("model"):
                     m = pointer(rec, rule["model"])
                     if isinstance(m, str) and m:
-                        model = m[:80]
+                        model = m[:81]     # one more than A.stream_text keeps, so a longer name counts as none, not as its start
     finally:
         os.close(fd)
     got = {"events": events, "tokens": {f: sums[f] for f in fields if f in sums}}
@@ -4191,6 +4194,62 @@ def client_record(plan):
     return rec
 
 
+def client_pin(plan):
+    """The pin the attempt's launch fact records (A.launched_fact): dispatch.qualify.client_version of a runtime that is asked its version
+    (dispatch.version_argv), in the pin's form, else None."""
+    pin = plan.get("client_pin")
+    return pin if plan.get("version_argv") and isinstance(pin, str) and A.FACT_PIN.fullmatch(pin) else None
+
+
+def client_note(plan, client):
+    """The note on standard error, before the member starts, when the client's version line names another version than the pin
+    (provider.version_matches on the line as the launch fact keeps it, A.stream_text), else None. Shown only: the run goes on."""
+    pin, line = client_pin(plan), A.stream_text((client or {}).get("version"))
+    if pin is None or P.version_matches(pin, line) is not False:
+        return None
+    return ("qargi: note: the client of %s prints %s, not the qualified %s (dispatch.qualify.client_version): the run goes on, and the attempt's "
+            "launch fact records both (the outcome receipt keeps them after qargi local clean)" % (plan["runtime"], line, pin))
+
+
+def model_line(plan, rec, started):
+    """The MODEL_REPORTED= line of the run's end: the model the transcript names (the last text at the usage rule's model pointer, kept as qargi
+    keeps text from a member's stream, A.stream_text: printable ASCII of 1 to 80 characters), else none with the reason, beside the model the run
+    asked for. Shown only: no judgment is made, and an alias is not called a difference from an id."""
+    asked = "; requested %s" % (plan["model"] or "none")
+    rule = plan["usage"]
+    if not isinstance(rule, dict) or not rule.get("model"):
+        return "MODEL_REPORTED=none (dispatch.output.usage names no model pointer%s)" % asked
+    if not started:
+        return "MODEL_REPORTED=none (the member was not started%s)" % asked
+    usage = rec.get("usage")
+    if usage is None:
+        return "MODEL_REPORTED=none (the transcript could not be read as a file of the run%s)" % asked
+    model = usage.get("model")
+    if model is None:
+        return "MODEL_REPORTED=none (no usage line of the transcript names a model%s)" % asked
+    kept = A.stream_text(model)
+    if kept is None:
+        return "MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters%s)" % asked
+    return "MODEL_REPORTED=%s (the transcript names it%s)" % (kept, asked)
+
+
+def client_line(plan, client):
+    """The CLIENT= line of the run's end, for a runtime with a pin only (else None): the version line as the launch fact keeps it (A.stream_text)
+    and the pin, with the comparison of provider.version_matches."""
+    pin = client_pin(plan)
+    if pin is None:
+        return None
+    if client is None:
+        return "CLIENT=unknown (not asked: the run ended before the client was; qualified %s)" % pin
+    if client.get("version") is None:
+        return "CLIENT=unknown (%s; qualified %s)" % (client.get("reason") or "no version", pin)
+    line = A.stream_text(client["version"])
+    if line is None:
+        return "CLIENT=unknown (the version line is not kept: it is not 1 to 80 printable ASCII characters; qualified %s)" % pin
+    m = P.version_matches(pin, line)
+    return "CLIENT=%s (qualified %s%s)" % (line, pin, "" if m else ": differs" if m is False else ": the line is not NAME VERSION")
+
+
 CATALOG_FEATURES = ("omit_skill_descriptions", "compress_skill_paths")   # the client features that change what the skills catalog shows
 
 
@@ -4527,6 +4586,9 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             if client is not None:
                 begun["client"] = client
                 dispatch_state["client_version"] = client.get("version")   # for the launch fact, which end fills (A.stream_text bounds it)
+                note = client_note(plan, client)
+                if note:
+                    print(note, file=sys.stderr, flush=True)
             if "skills" in begun or client is not None:
                 write_private(dispatch, json.dumps(begun, indent=2, sort_keys=True) + "\n")
             sig.check()
@@ -4751,6 +4813,10 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
           + (" (the runtime ended ok, but the clone holds uncommitted changes and OUT holds no patches)" if work and work["refused"] else ""))
     print("EXIT=%s" % ("" if code is None else code))
     print("TRANSCRIPT=" + rec["transcript"])
+    cl = client_line(plan, rec.get("client"))
+    if cl:
+        print(cl)
+    print(model_line(plan, rec, proc is not None))
     if work:
         print(worktree_line(work, run))
     if gitdir and gitdir["changed"]:
