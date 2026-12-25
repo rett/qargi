@@ -600,10 +600,27 @@ for path in hidden:
         self.assertTrue(tmp.is_dir())
         (tmp / 'keep').write_text('mounted evidence')
         self.unmark()
+        # A real failure first: nothing can be removed from a directory without write permission.
+        tmp.chmod(0o500)
+        try:
+            p = subprocess.run([str(ROOT / 'bin/qargi'), 'local', 'clean', str(self.run), '--discard'], cwd=self.repo,
+                               env=self.env, text=True, capture_output=True, timeout=30)
+        finally:
+            if tmp.is_dir():
+                tmp.chmod(0o700)
+        self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('not recorded as cleaned', p.stderr)
+        self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
+        self.assertFalse(self.registry_row().get('cleaned'))
         shim = self.bin / 'rm'
         real_rm = shutil.which('rm')
         calls = self.root / 'rm-calls'
-        for status in (1, 0):   # 0: an rm that says it removed what it left; only the directory itself tells
+        # bash takes an exported function before any program on PATH, so a stand-in is never called when the caller exports an rm.
+        # That function can be a check in front of rm: it is left in place, and the stand-in's cases are left out.
+        stand_in = 'BASH_FUNC_rm%%' not in self.env
+        if not stand_in:
+            print('note: the caller exports an rm function: the cases with a stand-in rm did not run', file=sys.stderr)
+        for status in (1, 0) if stand_in else ():   # 0: an rm that says it removed what it left; only the directory itself tells
             with self.subTest(status=status):
                 calls.write_text('')
                 shim.write_text(f'#!{sys.executable}\nimport os, sys\n'
@@ -625,7 +642,7 @@ for path in hidden:
                 self.assertTrue((tmp / 'keep').is_file(), state)
                 self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
                 self.assertFalse(self.registry_row().get('cleaned'), state)
-        shim.unlink()
+        shim.unlink(missing_ok=True)
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(self.run.exists())
 
