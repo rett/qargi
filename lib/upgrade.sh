@@ -140,6 +140,8 @@ if [ -n "$TAG" ]; then
   [ "$(g cat-file -t "$TAG_REF" 2>/dev/null)" != tag ] || tag_object=$TAG_REF
   sig_state
 fi
+replaced=''   # the reminder of a tag that this fetch replaced: of a plan, or of an apply, whose own fetch did it (then before the token check, which can refuse for that)
+[ -z "$was_ref" ] || [ "$was_ref" = "$now_ref" ] || replaced="the tag $TAG here was ${was_ref:0:12} before this fetch; origin's is ${now_ref:0:12}, and the fetch replaced it"
 # the plan: line N of the hashed text is label N of --basis, and each line after the last label is one more runtime
 basis=("$root" "$cur_sha" "${cur_branch:+branch }${cur_branch:-detached}" "$kind" "$target" "$new_sha" "$tag_object" "$mode" "$SIG_BASIS")
 if [ -n "$runtimes" ]; then while IFS=$'\t' read -r rt dir; do basis+=("$rt in $dir"); done <<<"$runtimes"; fi
@@ -153,7 +155,7 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
   if [ -n "$TAG" ]; then
     if [ "$tag_object" = none ]; then echo "tag $TAG: no tag object (a lightweight tag on ${new_sha:0:12})"; else echo "tag $TAG: tag object ${tag_object:0:12}"; fi
     echo "signature: $SIG_LINE; shown only, the apply does not refuse it"
-    [ -z "$was_ref" ] || [ "$was_ref" = "$now_ref" ] || echo "note: the tag $TAG here was ${was_ref:0:12} before this fetch; origin's is ${now_ref:0:12}, and the fetch replaced it"
+    [ -z "$replaced" ] || echo "note: $replaced"
   fi
   # how many commits come and how many go: a move to an older tag or to another branch leaves commits of the installed one behind
   ahead=$(g rev-list --count "$cur_sha..$new_sha" 2>/dev/null) || ahead='?'
@@ -178,6 +180,7 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
   exit 0
 fi
 
+[ -z "$replaced" ] || echo "note: $replaced"
 need_plan "$token"
 # the fetch above can wait at a password prompt: is the checkout still where the plan found it
 at_branch=$(g branch --show-current); at_sha=$(g rev-parse HEAD)

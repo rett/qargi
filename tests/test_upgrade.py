@@ -488,6 +488,20 @@ class T(unittest.TestCase):
             self.assertEqual("the key tool can be the cause, not the tag" in line, answer == "no", line)
             self.assertTrue(line.endswith(self.SHOWN), line)
 
+    def test_an_apply_whose_fetch_replaced_the_tag_says_so_before_the_refusal(self):
+        old, before = self.tagged("tag", "-a", "-m", "v1"), self.head()
+        tok = self.plan_token(self.q("--tag", "v1").stdout)
+        git(self.origin, "tag", "-f", "-a", "-m", "again", "v1", "HEAD")
+        new = git(self.origin, "rev-parse", "refs/tags/v1")
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        self.stale(r, "tag-object")
+        note = "note: the tag v1 here was %s before this fetch; origin's is %s, and the fetch replaced it\n" % (old[:12], new[:12])
+        self.assertEqual(r.stdout, note)
+        self.assertEqual(self.head(), before)
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")   # this fetch replaced nothing
+        self.stale(r, "tag-object")
+        self.assertEqual(r.stdout, "")
+
     def test_a_tag_moved_on_origin_is_a_note_outside_the_token(self):
         old = self.tagged("tag", "-a", "-m", "v1")
         first = self.q("--tag", "v1")
