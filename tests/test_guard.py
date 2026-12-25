@@ -4064,7 +4064,7 @@ class RefJournal(HookCase):
 
     def test_the_script_that_stores_the_accepted_declaration_only_reads_for_a_member(self):
         s = os.path.join(LIBDIR, "suite_env.py")
-        for c in ("python3 -I %s approved set app null --by set" % s, "python3 -I %s approved forget app" % s, "%s approved set app null --by x" % s, "python3 lib/suite_env.py approved set a b --by c",
+        for c in ("python3 -I %s approved set app null --by set" % s, "python3 -I %s approved forget app" % s, "%s approved set app null --by x" % s, "cd %s/.. && python3 lib/suite_env.py approved set a b --by c" % LIBDIR,
                   "bash -c 'python3 %s approved forget app'" % s, "python3 %s approved $V app" % s, "python3 %s $V set app" % s, "python3 %s approved" % s,
                   "python3 %s approved --state get set app null --by x" % s, "echo set app null | xargs python3 %s approved" % s, "echo approved | xargs python3 %s" % s,
                   "echo set | xargs -I get python3 %s approved get app" % s):

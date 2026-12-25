@@ -90,7 +90,9 @@ ends() { printf '%s' "$(git -C "$B" commit-tree -p "$BASE" -m "$1" "$BASE^{tree}
 OLD1=$(ends one); OLD2=$(ends two); NEW2=$(ends three)
 before() { git -C "$B" update-ref refs/tool/check-gone "$OLD1"; git -C "$B" update-ref refs/tool/check-moved "$OLD2"; git -C "$B" for-each-ref --format='%(refname)' refs/tool | grep new | while read -r r; do git -C "$B" update-ref -d "$r"; done; }
 after() { git -C "$B" update-ref -d refs/tool/check-gone; git -C "$B" update-ref refs/tool/check-moved "$NEW2"; git -C "$B" update-ref refs/tool/check-new "$BASE"; }
-setans() ( cd / && "$DA" project set app runs.owned_refs "$1" 2>&1 )   # from outside a run: the verb refuses a member's directory, and a member runs these tests in its clone
+# from outside a run: these verbs refuse a member's directory, and a member runs these tests in its clone
+lead() ( cd / && "$DA" "$@" )
+setans() { lead project set app runs.owned_refs "$1" 2>&1; }
 member_write() { jq --argjson p "$1" '.runs = {owned_refs: $p}' "$F" > "$F.m" && mv "$F.m" "$F"; }   # what a member without the sandbox can do: write the file, not the state
 refused() { # RUN TEXT WHAT: a plain clean refuses, keeps the run and says TEXT
   local out rc; out=$($DA local clean "$1" 2>&1); rc=$?
@@ -130,9 +132,9 @@ refused "$R" "${NOTE}the lead has not approved it$APPROVE$SET" "a pattern writte
 bans
 jq --argjson p "$PAT" '.project = "aaa" | .id = "00000000000000000000000000000aaa" | .runs = {owned_refs: $p}' "$F" > "$T/c/projects/aaa.json"
 refused "$R" "$KEEP" "a decoy project file for the same repository"
-out=$(cd / && "$DA" project set aaa runs.owned_refs "$PAT" 2>&1)
+out=$(lead project set aaa runs.owned_refs "$PAT" 2>&1)
 refused "$R" "$KEEP" "an answer the lead approved for another project of the same repository"
-$DA project unset aaa runs.owned_refs >/dev/null 2>&1; rm -f "$T/c/projects/aaa.json"
+lead project unset aaa runs.owned_refs >/dev/null 2>&1; rm -f "$T/c/projects/aaa.json"
 
 # the lead sets it
 out=$(setans "$PAT"); rc=$?
@@ -221,18 +223,18 @@ gone_after() { # WHAT
   cp "$T/approved-answers.json" "$F"; refused "$R" "${NOTE}the lead has not approved it" "the same answer written back after $1"
   cp "$T/copy.json" "$CP"
 }
-out=$($DA project unset app runs.owned_refs 2>&1); grep -q "the approved copy of runs.owned_refs of app is removed" <<<"$out" || no "unset says nothing: $out"
+out=$(lead project unset app runs.owned_refs 2>&1); grep -q "the approved copy of runs.owned_refs of app is removed" <<<"$out" || no "unset says nothing: $out"
 gone_after "project unset"
-out=$($DA project init app --answers "$T/approved-answers.json" --force 2>&1) || no "init --force: $out"
+out=$(lead project init app --answers "$T/approved-answers.json" --force 2>&1) || no "init --force: $out"
 gone_after "project init --force"
-out=$($DA project attach "$B" --name app --url https://github.com/example/app --force 2>&1); t=$(tok <<<"$out")
-out=$($DA project attach "$B" --name app --url https://github.com/example/app --force --plan "$t" --approved go 2>&1) || no "attach --force: $out"
+out=$(lead project attach "$B" --name app --url https://github.com/example/app --force 2>&1); t=$(tok <<<"$out")
+out=$(lead project attach "$B" --name app --url https://github.com/example/app --force --plan "$t" --approved go 2>&1) || no "attach --force: $out"
 gone_after "project attach --force"
-out=$($DA project remove app 2>&1); t=$(tok <<<"$out")
+out=$(lead project remove app 2>&1); t=$(tok <<<"$out")
 grep -q "the approved copy of runs.owned_refs is forgotten with it" <<<"$out" && ok "the plan of project remove names the approved copy" || no "remove plan: $out"
-out=$($DA project remove app --plan "$t" --approved go 2>&1) || no "remove: $out"
+out=$(lead project remove app --plan "$t" --approved go 2>&1) || no "remove: $out"
 [ ! -e "$F" ] && [ -z "$(jq -r '.projects.app // empty' "$CP")" ] && ok "project remove forgets the approved copy" || no "remove left: $(cat "$CP")"
-jq 'del(.id, .models.runtime_exec)' "$T/approved-answers.json" > "$T/again.json"; out=$($DA project init app --answers "$T/again.json" 2>&1) || no "init again: $out"
+jq 'del(.id, .models.runtime_exec)' "$T/approved-answers.json" > "$T/again.json"; out=$(lead project init app --answers "$T/again.json" 2>&1) || no "init again: $out"
 refused "$R" "${NOTE}the lead has not approved it" "a project removed and made again under the name, with the answer in its file"
 cp "$T/copy.json" "$CP"; refused "$R" "${NOTE}it was approved for another project, repository or configuration" "even with the approval of the removed project left behind"
 cp "$T/approved-answers.json" "$F"
