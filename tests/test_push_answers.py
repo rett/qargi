@@ -9,6 +9,7 @@ lead.push.release, branches.push_features and branches.push_develop.
              from agent/* is narrowed, any other change widened; a value outside its order is widened, from it and to it
   command    push-policy prints one line of canonical JSON, push-changed seven lines PATH<TAB>OLD<TAB>NEW<TAB>KIND in the table's order
              (a missing or empty stored file: nothing stored); a file that cannot be read exits 2
+             push-text prints the lines a plan shows for these rows, under a changed one what its new value grants; push-flow what the flow pushes
   set        qargi project set and unset of a push answer: a widening is refused with the plan of the seven rows and the token as the last line
              of standard output (push-answer-unapproved, nothing stored); it applies with that token and the owner's words, and the audit lines
              project:set and project:push-grant both hold the words; a wrong token, another value, a stored value changed meanwhile, a plan with
@@ -55,13 +56,16 @@ class Table(unittest.TestCase):
     def test_the_seven_paths_their_defaults_and_orders(self):
         self.assertEqual(list(G.PUSH_ANSWERS), PATHS)
         for p in PATHS:
-            default, order = G.PUSH_ANSWERS[p]
+            default, order, about, grants = G.PUSH_ANSWERS[p]
+            self.assertTrue(about)
             self.assertEqual(json.dumps(default), json.dumps(DEFAULTS[p]), p)
             if p == "lead.push.branch_pattern":
                 self.assertIsNone(order)
+                self.assertIsInstance(grants, str)
             else:
                 self.assertEqual(json.dumps(list(order)), json.dumps(ORDERS[p]), p)
                 self.assertIn(default, order, p)
+                self.assertEqual(len(grants), len(order), p)                                  # one meaning for each value
 
     def test_the_answers_that_grant_nothing_are_not_in_the_table(self):
         for p in ("lead.push.credential_file", "lead.push.vault_id", "branches.delete_merged", "lead.model", "lead.effort", "lead.context_window"):
@@ -208,6 +212,37 @@ class Command(unittest.TestCase):
         for line in out.splitlines():
             self.assertEqual(len(line.split("\t")), 4, line)
 
+    def test_push_text_shows_the_rows_with_what_a_changed_answer_grants(self):
+        def text(rows):
+            r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "gated_answers.py"), "push-text"], input=rows, capture_output=True, text=True)
+            return r.returncode, r.stdout
+        _, rows, _ = self.run_verb("push-changed", self.put("n.json", {"lead": {"push": {"cloud": 7, "branch_pattern": "agent/x-*", "merge": "never"}}, "branches": {"push_features": "always"}}))
+        self.assertEqual(text(rows), (0, """  lead.push.local: false (unchanged)
+  lead.push.cloud: "none" -> 7 (widened)
+      the cloud lead: a value qargi does not know
+  lead.push.branch_pattern: "agent/*" -> "agent/x-*" (narrowed)
+      the branches a lead with a grant may push: the ones this pattern matches, and no other
+  lead.push.merge: "ask" -> "never" (narrowed)
+      the cloud lead's merge tool: not given to it
+  lead.push.release: "ask" (unchanged)
+  branches.push_features: "never" -> "always" (widened)
+      feature branches: pushed by start, merge and sync
+  branches.push_develop: true (unchanged)
+"""))
+        for bad in ("", rows.split("\n", 1)[1], rows.replace("widened", "other", 1), rows.replace("\t7", "\t{", 1)):
+            self.assertEqual(text(bad), (2, ""), bad)
+
+    def test_push_flow_reads_the_two_answers_as_the_flow_does(self):
+        no, yes = "develop: pushed by feature finish, under its plan and your words", "feature branches: pushed by start, merge and sync"
+        for doc, want in (({}, "feature branches: not pushed by start, merge and sync (branches.push_features never); " + no),
+                          ({"branches": "x"}, "feature branches: not pushed by start, merge and sync (branches.push_features never); " + no),
+                          ({"branches": {"push_features": None, "push_develop": None}}, "feature branches: not pushed by start, merge and sync (branches.push_features never); " + no),
+                          ({"branches": {"push_features": "sometimes", "push_develop": 0}}, "feature branches: not pushed by start, merge and sync (branches.push_features sometimes); " + no),
+                          ({"branches": {"push_features": "always"}}, yes + " (branches.push_features always); " + no),
+                          ({"branches": {"push_features": "when-shared", "push_develop": False}}, yes + " when origin already has the branch (branches.push_features when-shared); "
+                           "develop: not pushed by feature finish (branches.push_develop false)")):
+            self.assertEqual(self.run_verb("push-flow", self.put("f.json", doc)), (0, want + "\n", ""), doc)
+
     def test_a_value_with_a_tab_or_a_newline_stays_on_its_row(self):
         new = self.put("n.json", {"lead": {"push": {"branch_pattern": "agent/\t\n\u2028x"}}})
         rc, out, _ = self.run_verb("push-changed", new)
@@ -343,21 +378,28 @@ class Verbs(unittest.TestCase):
         out = r.stdout.splitlines()
         self.assertEqual(out[0], "plan: project %s demo %s changes the push answers of demo (what is pushed to origin without the owner being asked "
                                  "each time):" % (verb, path))
-        self.assertEqual([line.split(":")[0] for line in out[1:8]], ["  " + p for p in PATHS])
-        self.assertEqual(len(out), 9, r.stdout)
-        self.assertTrue(TOKEN_RE.match(out[8]), r.stdout)
+        rows = [line for line in out[1:-1] if not line.startswith("      ")]
+        self.assertEqual([line.split(":")[0] for line in rows], ["  " + p for p in PATHS])
+        self.assertEqual(len(out), 9 + sum(" -> " in line for line in rows), r.stdout)
+        for n, line in enumerate(out[1:-1], 1):                                               # under each changed row, and nowhere else, what its new value grants
+            if line in rows:
+                m = re.match(r"  (\S+): .* -> (.*) \((?:widened|narrowed)\)$", line)
+                self.assertEqual(out[n + 1] if out[n + 1].startswith("      ") else None, "      " + G.push_meaning(m[1], json.loads(m[2])) if m else None, r.stdout)
+        self.assertTrue(TOKEN_RE.match(out[-1]), r.stdout)
         self.assertEqual(self.raw(), before)
         self.assertEqual(len(self.audit()), lines)
         return r
 
     def test_a_widening_is_refused_with_the_seven_rows_and_applies_with_the_token_and_the_words(self):
         r = self.refused("set", "lead.push.local", "true")
-        self.assertEqual(r.stdout.splitlines()[1:8], [
-            "  lead.push.local: false -> true (widened)", '  lead.push.cloud: "none" (unchanged)',
+        self.assertEqual(r.stdout.splitlines()[1:9], [
+            "  lead.push.local: false -> true (widened)",
+            "      the session leading: may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the "
+            "owner's word", '  lead.push.cloud: "none" (unchanged)',
             '  lead.push.branch_pattern: "agent/*" (unchanged)', '  lead.push.merge: "ask" (unchanged)', '  lead.push.release: "ask" (unchanged)',
             '  branches.push_features: "never" (unchanged)', "  branches.push_develop: true (unchanged)"])
         t = self.token(r)
-        self.assertEqual(r.stdout.splitlines()[8], "plan token: %s   (apply with: qargi project set demo lead.push.local VALUE --plan %s --approved "
+        self.assertEqual(r.stdout.splitlines()[9], "plan token: %s   (apply with: qargi project set demo lead.push.local VALUE --plan %s --approved "
                                                    "\"<the owner's words>\")" % (t, t))
         self.assertEqual(r.stderr, "qargi: push-answer-unapproved: lead.push.local would widen the push answers of demo (lead.push.local); a widening "
                                    "takes a plan token and the owner's words; nothing changed\n")
@@ -399,7 +441,8 @@ class Verbs(unittest.TestCase):
                 self.assertNotEqual(self.token(r), t, value)
         self.put(lead={"push": {"merge": "never", "release": "never"}})      # a stored value changed meanwhile: other rows, another token
         r = self.refused("set", "lead.push", same, "--plan", t, "--approved", WORDS)
-        self.assertIn('  lead.push.release: "never" -> "ask" (widened)', r.stdout.splitlines())
+        self.assertIn('  lead.push.release: "never" -> "ask" (widened)\n      releases by a lead: nothing reads this answer yet: no lead gets a release tool, and each release '
+                      "takes its own approval\n", r.stdout)
         self.assertNotEqual(self.token(r), t)
         r = self.q("project", "set", "demo", "lead.push", same, "--plan", self.token(r), "--approved", WORDS)
         self.assertEqual(r.returncode, 0, r.stderr)

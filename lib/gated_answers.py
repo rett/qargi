@@ -67,6 +67,9 @@ one counts as a widening.
   gated_answers.py push-changed NEWFILE [STORED]  the seven push answers, NEWFILE against STORED (absent or empty: none stored), in the order
                                                  above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, the values as JSON and KIND widened,
                                                  narrowed or unchanged
+  gated_answers.py push-text < ROWS              the lines a plan shows for those seven rows, with what the new value grants under each that
+                                                 changes (the texts of PUSH_ANSWERS); no token covers them
+  gated_answers.py push-flow FILE                what the flow pushes by itself under the answers FILE, one line in the same words (qargi lead status)
 
 The attribution rule (review.trailer_policy reject) makes qargi review check, feature verify and finish and the release verbs refuse a commit
 with an attribution line. The answers it is read from (lib/gitflow.sh trailer_load) are not stored here either: a change that weakens the rule
@@ -141,14 +144,28 @@ def owner_changed(new, old):
     return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
 
 
-# the push answers: path -> (default, order from the narrowest to the widest); None: the rule of push_kind for the branch pattern
-PUSH_ANSWERS = {"lead.push.local": (False, (False, True)),
-                "lead.push.cloud": ("none", ("none", "branches")),
-                "lead.push.branch_pattern": ("agent/*", None),
-                "lead.push.merge": ("ask", ("never", "ask")),
-                "lead.push.release": ("ask", ("never", "ask")),
-                "branches.push_features": ("never", ("never", "when-shared", "always")),
-                "branches.push_develop": (True, (False, True))}
+# the push answers: path -> (default, order from the narrowest to the widest, what it is about, what each value of the order grants). An order of None: the
+# rule of push_kind for the branch pattern, whose one text stands for every value. The two texts are what a plan shows under a changed answer (push_text)
+# and what qargi lead status says of the flow (push_flow)
+_RELEASE_UNREAD = "nothing reads this answer yet: no lead gets a release tool, and each release takes its own approval"
+PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading", (
+                    "asks before every push",
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the owner's word")),
+                "lead.push.cloud": ("none", ("none", "branches"), "the cloud lead", (
+                    "never pushes",
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking")),
+                "lead.push.branch_pattern": ("agent/*", None, "the branches a lead with a grant may push", "the ones this pattern matches, and no other"),
+                "lead.push.merge": ("ask", ("never", "ask"), "the cloud lead's merge tool", (
+                    "not given to it",
+                    "given to it, and the owner is asked for each merge")),
+                "lead.push.release": ("ask", ("never", "ask"), "releases by a lead", (_RELEASE_UNREAD, _RELEASE_UNREAD)),
+                "branches.push_features": ("never", ("never", "when-shared", "always"), "feature branches", (
+                    "not pushed by start, merge and sync",
+                    "pushed by start, merge and sync when origin already has the branch",
+                    "pushed by start, merge and sync")),
+                "branches.push_develop": (True, (False, True), "develop", (
+                    "not pushed by feature finish",
+                    "pushed by feature finish, under its plan and your words"))}
 PUSH_HOLDERS = ("lead", "lead.push", "branches")
 WIDEST_PATTERN = "agent/*"
 PATTERN_RE = re.compile(r"agent/[A-Za-z0-9._*-]*")     # what project validate takes for lead.push.branch_pattern
@@ -170,7 +187,7 @@ def push_policy(doc):
         held, node = _get(doc, parent) if parent else (True, doc)
         if held and isinstance(node, dict) and key in node and not isinstance(node[key], dict):
             out[holder] = node[key]
-    for path, (default, _) in PUSH_ANSWERS.items():
+    for path, (default, *_) in PUSH_ANSWERS.items():
         held, value = _get(doc, path)
         out[path] = value if held else default
     return out
@@ -205,6 +222,42 @@ def push_changed(new, old):
     (path, old value, new value, kind), kind widened, narrowed or unchanged."""
     a, b = push_policy(new), push_policy(old or {})
     return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
+
+
+def push_meaning(path, value):
+    """What VALUE of the push answer PATH grants, one line."""
+    _, order, about, grants = PUSH_ANSWERS[path]
+    if order is None:
+        return "%s: %s" % (about, grants)
+    n = _rank(value, order)
+    return "%s: %s" % (about, "a value qargi does not know" if n is None else grants[n])
+
+
+def push_text(lines):
+    """The lines a plan shows for the seven rows LINES of push-changed: each answer, and under one that changes what its new value grants. The
+    token of a plan covers the rows and never this text. ValueError when LINES are not those rows."""
+    rows = [line.split("\t") for line in lines]
+    if [r[0] for r in rows] != list(PUSH_ANSWERS) or any(len(r) != 4 or r[3] not in ("widened", "narrowed", "unchanged") for r in rows):
+        raise ValueError("the seven rows of push-changed are expected")
+    out = []
+    for path, old, new, kind in rows:
+        if kind == "unchanged":
+            out.append("  %s: %s (unchanged)" % (path, new))
+        else:
+            out += ["  %s: %s -> %s (%s)" % (path, old, new, kind), "      " + push_meaning(path, json.loads(new))]
+    return out
+
+
+def push_flow(doc):
+    """What the flow pushes by itself under the answers DOC, one line, read as lib/gitflow.sh reads it: a value of branches.push_features other than
+    when-shared and always pushes nothing, and only false keeps feature finish from pushing develop."""
+    branches = doc.get("branches") if isinstance(doc, dict) and isinstance(doc.get("branches"), dict) else {}
+    features = branches.get("push_features")
+    features = "never" if features is None or features is False else features
+    known = features if features in ("when-shared", "always") else "never"
+    develop = branches.get("push_develop") is not False
+    return "%s (branches.push_features %s); %s%s" % (push_meaning("branches.push_features", known), features if isinstance(features, str) else _json(features),
+                                                     push_meaning("branches.push_develop", develop), "" if develop else " (branches.push_develop false)")
 
 
 # the answers the attribution rule is read from (lib/gitflow.sh trailer_load), in the order a plan shows them
@@ -560,8 +613,14 @@ def owner_main(argv):
 
 
 def push_main(argv):
-    """The verbs push-policy and push-changed (the module's header)."""
+    """The verbs push-policy, push-changed, push-text and push-flow (the module's header)."""
     try:
+        if argv[0] == "push-text" and len(argv) == 1:
+            print("\n".join(push_text(sys.stdin.read().splitlines())))
+            return 0
+        if argv[0] == "push-flow" and len(argv) == 2:
+            print(push_flow(_read_answers(argv[1], False)))
+            return 0
         if argv[0] == "push-policy" and len(argv) == 2:
             print(_json(push_policy(_read_answers(argv[1], False))))
             return 0
@@ -573,7 +632,7 @@ def push_main(argv):
     except ValueError as e:
         print("qargi: the push answers cannot be read: %s" % e, file=sys.stderr)
         return 2
-    print("usage: gated_answers.py push-policy FILE | push-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+    print("usage: gated_answers.py push-policy FILE | push-changed NEWFILE [STOREDFILE] | push-text < ROWS | push-flow FILE", file=sys.stderr)
     return 2
 
 
@@ -597,7 +656,7 @@ def main(argv):
         return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):
         return owner_main(argv)
-    if argv and argv[0] in ("push-policy", "push-changed"):
+    if argv and argv[0] in ("push-policy", "push-changed", "push-text", "push-flow"):
         return push_main(argv)
     conf = None
     if "--conf" in argv:

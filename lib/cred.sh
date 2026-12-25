@@ -129,9 +129,10 @@ case $verb in
     # the plan's token: the project, the repository, the token file, then the seven rows as the plan shows them (each answer, its old and its new value)
     grant_token() { { printf '%s\n%s\n%s\n' "$PROJECT" "$slug" "$dest"; cut -f1-3 <<<"$rows"; } | plan_token --basis "project:name repository:name credential-file:path push-answers:name" --verb "credential setup" --target "$PROJECT:$slug"; }
     rows=$(grant_rows) || fail "the push answers of $PROJECT could not be compared; nothing changed"
+    text=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-text <<<"$rows") || fail "the push answers of $PROJECT could not be shown; nothing changed"
     echo "plan: store the token in $dest (mode 600); create the vault $PROJECT-vault-lead with a bearer credential for the GitHub tool; attach it to the lead's deployment; record it in the project answers (lead.push)"
     echo "push answers of $PROJECT (what is pushed to origin without the owner being asked each time):"
-    awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s (%s)\n", $1, $2, $3, $4 }' <<<"$rows"
+    printf '%s\n' "$text"
     tok_plan=$(grant_token)
     if [ -z "$APPROVED" ]; then echo "plan token: $tok_plan   (apply with: --plan $tok_plan --approved \"<the owner's words>\" --asked \"...\"; nothing was changed)"; exit 0; fi
     need_asked; ant_ok

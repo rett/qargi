@@ -1110,12 +1110,13 @@ push_member_refuse() {
 # sha256 of the push-policy line of NEWFILE, the bytes answers_put stores) for the audit line project:push-grant. Otherwise it prints the plan and the
 # token (the last line of standard output) and the refusal on standard error, and returns 1
 push_answer_gate() {
-  local rows tok pol
+  local rows text tok pol
   PUSH_WIDE='' PUSH_NARROW='' PUSH_CHANGES='' PUSH_SHA=''
   rows=$(python3 -I "$OWNER_PY" push-changed "$3" "$PROJ_DIR/$1.json") && push_rows_ok <<<"$rows" \
     || { echo "qargi: the push answers of $1 could not be compared; nothing changed" >&2; return 1; }
   PUSH_WIDE=$(push_rows_changes widened <<<"$rows"); PUSH_NARROW=$(push_rows_changes narrowed <<<"$rows")
   [ -n "$PUSH_WIDE" ] || return 0
+  text=$(python3 -I "$OWNER_PY" push-text <<<"$rows") || { echo "qargi: the push answers of $1 could not be shown; nothing changed" >&2; return 1; }
   tok=$(push_answer_token "$1" "$2" "$4" <<<"$rows")
   if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
     pol=$(python3 -I "$OWNER_PY" push-policy "$3") || { echo "qargi: the push answers of $1 could not be read; nothing changed" >&2; return 1; }
@@ -1124,7 +1125,7 @@ push_answer_gate() {
     return 0
   fi
   echo "plan: project $4 $1 $2 changes the push answers of $1 (what is pushed to origin without the owner being asked each time):"
-  awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s (%s)\n", $1, $2, $3, $4 }' <<<"$rows"
+  printf '%s\n' "$text"
   echo "qargi: push-answer-unapproved: $2 would widen the push answers of $1 ($(push_rows_keys <<<"$rows")); a widening takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values)" >&2; fi
   # the token is the last line of standard output, a line of its own, as for the owner answers; the refusal stays on standard error

@@ -161,7 +161,7 @@ OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what 
 PUSH_ANSWERS_NOTE = ("The push answers say what is pushed to origin without the owner being asked each time: lead.push.local, lead.push.cloud, lead.push.branch_pattern, "
                      "lead.push.merge, lead.push.release, branches.push_features and branches.push_develop. One gets wider only with the owner's words: a set or unset that "
                      "widens one, at the leaf or as a whole lead, lead.push or branches object (judged key by key; an absent answer counts as its default), prints a plan of "
-                     "all seven (PATH: OLD -> NEW (widened), (narrowed) or VALUE (unchanged)) and its token as the last line of standard output, and is refused "
+                     "all seven (PATH: OLD -> NEW (widened), (narrowed), with what the new value grants on the line below, or VALUE (unchanged)) and its token as the last line of standard output, and is refused "
                      "(push-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the seven rows "
                      "shown, so another value or a stored answer changed meanwhile needs a new plan. An applied widening prints 'push answers of NAME: widened with the "
                      "owner's words (...)' and writes a second audit line, project:push-grant, with the words and the push answers it stored (qargi lead status reads it, "

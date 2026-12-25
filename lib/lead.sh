@@ -151,17 +151,8 @@ lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH HAS_MEMBERS VAULT DEPVA
   DEPVAULTS=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$INST")" </dev/null 2>/dev/null | jq -r '(.vault_ids // []) | join(" ")')
 }
 
-# flow_line: what the flow pushes by itself, read as lib/gitflow.sh reads it (branches.push_features: a value other than when-shared or always
-# pushes nothing; branches.push_develop: only false keeps feature finish from pushing develop)
-flow_line() {
-  jq -r '(.branches.push_features? // "never") as $f | (if .branches.push_develop? == false then "false" else "true" end) as $d
-    | "feature branches: "
-      + (if $f == "always" then "pushed by start, merge and sync"
-         elif $f == "when-shared" then "pushed by start, merge and sync when origin already has the branch"
-         else "not pushed by start, merge and sync" end)
-      + " (branches.push_features \($f | tostring))"
-      + "; develop: " + (if $d == "true" then "pushed by feature finish, under its plan and your words" else "not pushed by feature finish (branches.push_develop false)" end)' "$PCFG"
-}
+# flow_line: what the flow pushes by itself, in the words a plan of the push answers uses (lib/gated_answers.py push_flow)
+flow_line() { python3 -I "$here/gated_answers.py" push-flow "$PCFG"; }
 # words_line: for push answers wider than the defaults (a row of push-changed against nothing stored is widened: lead.push.local true,
 # lead.push.cloud branches, branches.push_features other than never), what the newest project:push-grant line of this project in the audit
 # log says of them: its words when its policy (the first 12 hex of the sha256 of the push-policy line it stored) is the one stored now, that

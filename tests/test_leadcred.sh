@@ -88,13 +88,14 @@ out=$($S --from-file "$T/tokfile" 2>&1); tok=$(echo "$out" | sed -n 's/^plan tok
 rows='push answers of alpha (what is pushed to origin without the owner being asked each time):
   lead.push.local: false (unchanged)
   lead.push.cloud: "none" -> "branches" (widened)
+      the cloud lead: may push the branches of lead.push.branch_pattern and open pull requests without asking
   lead.push.branch_pattern: "agent/*" (unchanged)
   lead.push.merge: "ask" (unchanged)
   lead.push.release: "ask" (unchanged)
   branches.push_features: "never" (unchanged)
   branches.push_develop: true (unchanged)'
-# the plan line, the seven rows right after it, and the token line last
-[ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | sed -n '2,9p')" = "$rows" ] && [ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | grep -c .)" = 10 ] \
+# the plan line, the seven rows right after it (under the one that changes what it grants), and the token line last
+[ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | sed -n '2,10p')" = "$rows" ] && [ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | grep -c .)" = 11 ] \
   && [ "$(tail -1 <<<"$out")" = "plan token: $tok   (apply with: --plan $tok --approved \"<the owner's words>\" --asked \"...\"; nothing was changed)" ] \
   && ok "the plan shows the seven push answers after its own line, the grant's one widened, and the token line asks for the owner's words" || no "seven rows: $out"
 # a push answer changed between the plan and the apply: plan-stale, and nothing is made (no token file, no call to the vault)
