@@ -129,6 +129,8 @@ jq -e --arg w "$WORDS" 'select(.verb == "project:push-grant") | .approved == $w 
   && [ "$(jq -c 'select(.verb == "credential-setup" or .verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)" = 2 ] \
   && ok "the grant passes the words typed at the terminal: its audit lines hold them, not the 'interactive:' text" || no "words audit: $(cat "$T/s/audit.log")"
 echo "$out" | grep -q "GitHub tool.*attached" && echo "$out" | grep -q "Push rules.*in its prompt" && echo "$out" | grep -q "deployment.*vault is attached" && ok "the closing status shows everything in place" || no "closing status: $(echo "$out" | tail -12)"
+grep -qF "may push agent/* and open pull requests (an instruction: its token can write to every branch that origin does not protect); merge: ask; releases: not through this tool" <<<"$out" \
+  && ok "the closing status says the branch pattern is an instruction and what the token can write to" || no "cloud lead line: $out"
 grep -qF "  words     the newest project:push-grant line of the audit log for this grant (" <<<"$out" \
   && grep -qF ", project set lead.push) records: \"$WORDS\". $CAVEAT" <<<"$out" \
   && ok "after the grant the words line prints the words its project:push-grant line recorded, with the caveat" || no "words after grant: $(grep words <<<"$out")"
