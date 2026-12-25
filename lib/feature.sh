@@ -221,7 +221,8 @@ open_run_gate() {
 # finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
 # finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
 # (finish-graft-file), for a join the checks of its members (join_ready_lines), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
-# listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), develop inside the head, read with replace objects off
+# listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), under
+# review.trailer_policy reject a refused attribution line in a commit no long-lived branch holds (finish-trailer-rejected), develop inside the head, read with replace objects off
 # (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as
 # finish asks it again), the history of a detached branch (detached-history) and a replace ref of the head (finish-head-replaced, which finish reads once the merge is
 # built). What needs the run (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch
@@ -285,6 +286,17 @@ finishable_gate() {
       msg=$(printf '%s\n' "$msg" | sed -n 's/^ *\([0-9][0-9]*: lines .*\)$/\1/p' | head -3 | paste -sd';' - | sed 's/;/; /g')
       codes+=(changelog-numbers); lines+=$'\n'"  changelog-numbers: the changelog has duplicate item numbers${msg:+ ($msg)}; clear it: qargi changelog renumber in the feature, and commit"
     fi
+    # the attribution lines, by the read finish makes of the same range (trailer_scan); with the rule off nothing is read but the answers
+    trailer_load
+    if [ -n "$TRAILER_ON" ]; then
+      rc=0; trailer_scan "$h" || rc=$?
+      case $rc in
+        0) ;;
+        1) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: $TRAILER_N commit(s) of $BR that no long-lived branch holds carry an attribution line the project refuses ($TRAILER_HITS); clear it: clean the feature's runs first, then reword (git commit --amend for the tip; git rebase -i --rebase-merges develop with reword for an older commit, merge -c for a merge; a merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word), then verify the new head$(trailer_join_clear)";;
+        *) codes+=(finish-trailer-rejected); lines+=$'\n'"  finish-trailer-rejected: the attribution lines of the commits of $BR that no long-lived branch holds could not be checked ($TRAILER_WHY), and finish refuses until they can be; clear it: $TRAILER_FIX";;
+      esac
+      rc=0
+    fi
     if ! branch_exists develop; then
       codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
     elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
@@ -311,6 +323,18 @@ finishable_gate() {
   fi
   [ -z "$note" ] || echo "qargi: note: $note" >&2
   finishable_end "$h" "$lines" ${codes[@]+"${codes[@]}"}
+}
+# trailer_join_clear -> for a join (JN, set by join_scan), where a line in a member's commit is cleared: the join only holds the commit. Nothing for a plain feature.
+trailer_join_clear() { [ "${#JN[@]}" = 0 ] || printf '%s' ". $BR is a join: reword a member's commit in the member's own feature, then rebuild the join from its members"; }
+# finish_trailer_gates MERGED KEY -> under review.trailer_policy reject, the merge into develop as built, before any ref moves: its own message (hooks and templates run on it;
+# trailer_merge_gate), then every commit it brings onto develop (trailer_gate over the merge). The range of the feature was read before the plan; the merge can bring more: one the lead
+# made by hand and gave with --resolved is held to its first two parents only, and a commit behind another parent would reach develop unread. KEY is merge_step's: a kept
+# merge (its .done file) is named, since the next --resolved would use it again.
+finish_trailer_gates() {
+  local m=$1 kept=$DA_STATE/conflicts/$PROJ-$2.done
+  if [ -f "$kept" ]; then kept=". The merge is kept in $kept and would be used again: rm $kept, then run the finish again without --resolved"; else kept=''; fi
+  trailer_merge_gate "feature finish" "$BR" "$m" "qargi did not write that line: a commit-msg or prepare-commit-msg hook, a commit template or the runtime's attribution text added it. Remove it there (git config core.hooksPath, .git/hooks, commit.template), then run qargi feature finish $NAME_ARG again$kept"
+  trailer_gate "feature finish" "$BR" "$m" "They came in with the merge into develop as built (${m:0:12}): the commits of $BR at the head the plan covers have no such line. The merge has to be made anew, from develop and $BR alone$kept"
 }
 # join_ready_lines HEAD -> for a join, the checks of join_finish_gate that need no marshal, as lines of finishable_gate (it reads and adds to its codes and lines):
 # more than two features (join-too-many), an open run of a member (feature-runs-open, the code of the join's own), a member's head outside the join (join-member-moved)
@@ -1260,6 +1284,8 @@ case $verb in
     # a draft that reached the feature some other way (a merge from before this rule, a commit made on the branch) is not carried into develop either
     if branch_exists develop; then draft_gate "$h" develop "feature finish" "$BR"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
+    # under review.trailer_policy reject no commit that a long-lived branch does not hold yet carries a refused attribution line (finish-trailer-rejected)
+    trailer_gate "feature finish" "$BR" "$h" "Reword them on $BR, which no long-lived branch holds: clean the feature's runs first (qargi local clean RUN), then git commit --amend for the tip, or git rebase -i --rebase-merges develop with reword (merge -c for a merge commit). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content and run git commit --no-edit before git rebase --continue, which drops a merge that was resolved to the branch's own content without a word. Then qargi feature verify $NAME_ARG (a pass counts only at the head it ran on) and finish$(trailer_join_clear)"
     [ "$(verified "$BR")" = "$h pass" ] || die "the whole suite has no passing run at the head of $BR (qargi feature verify $NAME_ARG); the branch must not move after it"
     finish_remote_gate "$(cat "$(rec "$BR")")" "$h"
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"
@@ -1308,10 +1334,12 @@ case $verb in
     join_plan
     pdest='' pfp='' plabel=''
     if [ -n "$pushd" ] || [ -n "$rdel" ] || [ -n "$JRDEL" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${JLABELS}${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
+    trailer_plan_line "$BR" "$h"   # with the rule on, that no commit has a refused line; nothing with it off
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
     [ -z "$plabel" ] || echo "push addresses: $OD_SHOW (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)"
     [ -z "$rnote" ] || echo "  note: $rnote"
@@ -1328,7 +1356,7 @@ case $verb in
     review_note "$h"   # a note too: the newest review entry based on the feature, and how far the head is past it
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${JPLAN:+ member}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"
@@ -1375,6 +1403,7 @@ case $verb in
         cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR") || fail "the merge without the proof line does not have the subject alone: nothing was changed"
       fi
     fi
+    [ "$MERGED" = "$d0" ] || finish_trailer_gates "$MERGED" "$k"   # the merge as it goes to develop, made again or not; nothing was merged when it is develop's own head
     # the merge has the tree the whole suite passed on (and the --expect-tree one), before the intent record, the push or any ref
     finish_tree_gate "$MERGED" "$h"
     # the secret scan of exactly the commits this finish puts on develop (gitflow.sh, secret_scan_gate): with a push from the tip origin has, asked live right now

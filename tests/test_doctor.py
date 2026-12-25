@@ -4,6 +4,7 @@ were asked; the run temporary parent is a directory of the test (QARGI_RUN_TMP),
 fixed time. Offline. Run: python3 tests/test_doctor.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
+from concurrent import futures
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -436,22 +437,34 @@ class Stored(Base):
             self.assertEqual(set(f.read().split()), {"1"}, "every verb is called so that it makes no file")
 
     def test_at_most_four_verbs_run_at_once(self):
+        """The first verbs are held until all 12 calls are handed to the pool and every thread it started is in a verb. No thread is free meanwhile, so the pool
+        starts one for each call up to its bound: as many verbs are held together as it ever runs at once."""
         for i in range(10):
             self.store("p%d" % i)
         self.members(p0=["forge"])
         self.cloud(p0_build="0" * 16)
-        four, lock, now, seen = threading.Barrier(4, timeout=30), threading.Lock(), [0], []
+        turn, handed, inside, seen, opened = threading.Condition(), [], [], [], []
+        others, submit = set(threading.enumerate()), futures.ThreadPoolExecutor.submit
+
+        def counted(pool, *args, **kw):
+            f = submit(pool, *args, **kw)
+            with turn:
+                handed.append(f)
+                turn.notify_all()
+            return f
 
         def verb(*words):
-            with lock:
-                now[0] += 1
-                seen.append(now[0])
-            four.wait()                                    # the 12 calls pass in fours, so four do run together
-            time.sleep(0.1)                                # and a fifth would come in before one of them ends
-            with lock:
-                now[0] -= 1
+            with turn:
+                inside.append(words)
+                seen.append(len(inside))
+                turn.notify_all()
+                if not turn.wait_for(lambda: opened or (len(handed) == 12 and len(inside) == len(set(threading.enumerate()) - others)), timeout=30):
+                    raise AssertionError("%d calls handed over, %d verbs inside" % (len(handed), len(inside)))
+                opened.append(True)
+                turn.notify_all()
+                inside.remove(words)
             return 1, "", ""
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "qargi_verb", verb):
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "qargi_verb", verb), mock.patch.object(futures.ThreadPoolExecutor, "submit", counted):
             D.stored_checks()
         self.assertEqual((len(seen), max(seen)), (12, 4))
 

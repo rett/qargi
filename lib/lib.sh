@@ -858,6 +858,37 @@ run_clean() { # DIR COMMAND...: runs a command in DIR without the project's clou
   local dir=$1; shift
   (cd "$dir" && env -u ANTHROPIC_PROFILE -u QARGI_CLOUD_WORKSPACE -u QARGI_CLOUD_PROJECT "$@") 7>&-
 }
+# The one matcher of attribution lines: qargi review check (scrub_in, lib/review.sh) reads a member's series with it and the finishing verbs (trailer_scan, lib/gitflow.sh)
+# the commits no long-lived branch holds, under review.trailer_policy reject; both set SCRUB_EXTRA, the keys of review.reject_trailers, before the call.
+# scrub_trailer_hit FILE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message in FILE that the trailer policy rejects (the built-in two: a
+# co-author and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them),
+# the line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
+# Returns 1 when the message cannot be read, 2 when the keys cannot be read: grep reads the file (a here-string longer than a pipe goes through a temporary file,
+# whose write can fail), its status 1 alone is "no match" and any other is a read that failed; jq reads the keys from a pipe, its status checked, and they are
+# split in memory. A read that failed never means no trailer.
+scrub_trailer_hit() {
+  local hit k ere keys grc
+  local -a kl=()
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  grc=0; hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' -- "$1") || grc=$?
+  case $grc in 0) printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0;; 1) ;; *) return 1;; esac
+  keys=$(set -o pipefail; printf '%s\n' "$SCRUB_EXTRA" | jq -r '.[]? | tostring' 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  kl=($keys)
+  for k in ${kl[@]+"${kl[@]}"}; do
+    if ! [[ $k =~ ^[A-Za-z0-9*-]+$ ]]; then printf '1:%s\treview.reject_trailers has an entry that is no trailer key\n' "$k"; return 0; fi
+    ere=${k//\*/[A-Za-z0-9-]*}
+    grc=0; hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" -- "$1") || grc=$?
+    case $grc in 0) printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0;; 1) ;; *) return 1;; esac
+  done
+  return 0
+}
+# scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
+scrub_first_lines() {
+  printf '%s\n' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed -e '/^[[:space:]]*$/d' | head -n 3 | awk 'NR > 1 {printf " | "} {printf "%s", $0}' | cut -c1-300
+}
 
 # Cloud verbs that create or drive a session need --asked "<what the user
 # said>": the quote is stored in the tracker so the choice is auditable.
@@ -929,6 +960,13 @@ need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always c
   # the labels whose lines differ between the plan that was shown and this one, when both were planned with plan_token --basis
   moved=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/refusal.py" basis moved "$PLAN_ARG" "$1" 2>/dev/null) && [ -n "$moved" ] || moved=unrecorded
   refuse plan-stale "moved=$moved" ${tokarg[@]+"${tokarg[@]}"}
+}
+# push_answer_token NAME PATH VERB: the plan token of a widening of the push answers of the project NAME (lib/gated_answers.py PUSH_ANSWERS) by qargi project
+# VERB of PATH. Standard input holds the seven rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
+# and, of each row, the answer and its old and new value: the rows the plan shows. Another value, a narrowing moved in or a stored value changed meanwhile
+# give other rows and another token
+push_answer_token() {
+  { printf '%s\n%s\n' "$1" "$2"; cut -f1-3; } | plan_token --basis "project:name path:name push-answers:name" --verb "project $3" --target "$1:$2"
 }
 phrase_in() { # PHRASE WORDS: succeeds when WORDS carry PHRASE as words, in any letter case and with any blanks between them; a hyphen and an underscore are part of a word, so
   # "xphrase", "phrase-x" and "x-phrase" do not carry "phrase" (the phrase of a run option, the reads phrase of a runtime)

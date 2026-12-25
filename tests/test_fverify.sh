@@ -135,7 +135,10 @@ $F finish pd1 --plan "$t_true" --approved go >/dev/null 2>&1 && no "the token of
 out=$($F finish pd1 --plan "$t_false" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-parse develop)" != "$d0" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$od0" ] && grep -q 'develop was not pushed (branches.push_develop is false)' <<<"$out" && ! grep -qx 'pushed develop' <<<"$out" \
   && ok "finish merges locally and leaves origin's develop alone" || no "local finish rc=$rc: $out"
-$DA project set app branches.push_develop true >/dev/null 2>&1
+# back to true: a widening of a push answer, so it takes the plan token of project set and the owner's words
+t=$($DA project set app branches.push_develop true 2>/dev/null | tok)
+out=$($DA project set app branches.push_develop true --plan "$t" --approved "the owner agreed" 2>&1) && [ "$(jq -r '.branches.push_develop' "$T/c/projects/app.json")" = true ] \
+  && ok "project set takes branches.push_develop back to true with the plan token and the owner's words" || no "project set true: $out"
 feat pd2 e2
 out=$($F finish pd2 2>&1); t=$(tok <<<"$out")
 [ "$(head -n 1 <<<"$out")" = "push: yes, to origin/develop" ] && ok "true: the plan says it will push" || no "true plan: $out"
