@@ -96,9 +96,11 @@ class T(unittest.TestCase):
         os.chmod(path, 0o755)
         self.commit(version, "ships qargi " + version)
 
-    def test_the_plan_says_that_the_stored_projects_are_checked(self):
+    def test_the_plan_says_what_approving_runs_and_that_the_stored_projects_are_checked(self):
         self.commit("0.2.0", "next")
         lines = self.q("--branch", "develop").stdout.splitlines()
+        self.assertEqual(lines[-3], "what approving runs: install.sh --user of the target commit, as you (it relinks the recorded runtimes and adds missing baseline packs to your library, unlinked); "
+                                    "where you cannot write to the installed checkout, the git commands that move it and the compile of its lib/ to bytecode run with sudo (QARGI_SUDO names another command)")
         self.assertEqual(lines[-2], "after the apply, the version installed checks every stored project (qargi doctor --stored, offline); that check changes nothing")
         self.assertTrue(lines[-1].startswith("plan token: "), lines)
 
@@ -330,7 +332,7 @@ class T(unittest.TestCase):
         lines = r.stdout.splitlines()
         i = lines.index("runtimes recorded for the install (install.sh --user of the new checkout refreshes each):")
         self.assertEqual(lines[i + 1:i + 3], ["  claude-code in " + claude, "  codex in " + codex])
-        self.assertTrue(lines[i + 4].startswith("plan token"), lines)
+        self.assertTrue(lines[i + 5].startswith("plan token"), lines)
 
     def test_the_token_covers_the_runtimes(self):
         """A runtime recorded between the plan and the apply makes the plan stale: refused as plan-stale, naming what moved, and nothing is moved."""

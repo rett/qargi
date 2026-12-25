@@ -13,7 +13,7 @@
 # anything is fetched or moved and says to run install.sh --user first. Members and agents cannot use it (the guard refuses the verb). Nothing is pushed anywhere.
 #
 # The plan token is the hash of the basis below, and every printed line of the plan is made from it (the version, the commits and the files from the two
-# commit ids), except the lines that start with note:, which are reminders and stay outside, and the constant line on the check that follows an apply; of the signature line it holds the answer with its code, not the
+# commit ids), except the lines that start with note:, which are reminders and stay outside, and the two constant lines on what an apply runs and on the check that follows it; of the signature line it holds the answer with its code, not the
 # wording of the reason. The signature of a tag is shown and never enforced: any answer about it, `not checked` included, leaves the plan applicable.
 # The apply takes STATE/upgrade.lock before it reads anything and holds it to the end of install.sh, looks again that the checkout is where the plan found it,
 # moves it to the commit id of the plan, never to a name, and runs nothing of it unless HEAD is then exactly there. What comes after the line `upgraded` only reads and only reports: it is no part of the plan or
@@ -172,6 +172,7 @@ if [ -z "$APPROVED" ] || [ -z "$PLAN_ARG" ]; then
   if edits=$(g --no-optional-locks status --porcelain --untracked-files=no 2>/dev/null); then
     [ -z "$edits" ] || echo "note: tracked files of the installed checkout differ from its commit: $(wc -l <<<"$edits") (git -c safe.directory=$root -C $root status names them); the plan does not cover local edits and the apply does not remove them, and git refuses the move when the target changes the same file"
   else echo "note: whether tracked files of the installed checkout were edited is not checked (git status failed)"; fi
+  echo "what approving runs: install.sh --user of the target commit, as you (it relinks the recorded runtimes and adds missing baseline packs to your library, unlinked); where you cannot write to the installed checkout, the git commands that move it and the compile of its lib/ to bytecode run with sudo (QARGI_SUDO names another command)"
   echo "after the apply, the version installed checks every stored project (qargi doctor --stored, offline); that check changes nothing"
   echo "plan token: $token   (apply with: --plan $token --approved \"...\"; qargi plan show $token lists what it covers)"
   exit 0
