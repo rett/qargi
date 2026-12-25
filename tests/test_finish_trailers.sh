@@ -142,7 +142,7 @@ answers "$RULE"
 
 # 4. what cannot be read fails closed
 out=$(fn 'trailer_gate "feature finish" feature/x "$1" CLEAR' 0123456789abcdef0123456789abcdef01234567 2>&1); rc=$?
-[ $rc = 1 ] && grep -q '^qargi: feature finish: the attribution lines of the commits of feature/x that no long-lived branch holds could not be checked (the commits of 0123456789ab that no long-lived branch holds could not be listed): nothing was run, merged, moved or pushed$' <<<"$out" \
+[ $rc = 1 ] && grep -q '^qargi: feature finish: the attribution lines of the commits of feature/x that no long-lived branch holds could not be checked (the commits of 0123456789ab that no long-lived branch holds could not be listed): nothing was run, merged, moved or pushed; clear it: repair the repository (git fsck; git fetch --unshallow for a shallow clone)$' <<<"$out" \
   && ok "a tip that is not in the repository fails the check (exit 1), never a pass" || no "missing tip: rc=$rc $out"
 git -C "$R" branch -f feature/gone develop; g1=$(mkc feature/gone "$T/m/clean"); mkc feature/gone "$T/m/clean" >/dev/null
 hg=$(git -C "$R" rev-parse feature/gone); rm -f "$R/.git/objects/${g1:0:2}/${g1:2}"; git -C "$R" update-ref -d refs/heads/feature/gone
@@ -150,7 +150,7 @@ out=$(fn 'trailer_gate "feature finish" feature/gone "$1" CLEAR' "$hg" 2>&1); rc
 [ $rc = 1 ] && grep -q 'could not be checked (the commits of [0-9a-f]* that no long-lived branch holds could not be listed)' <<<"$out" \
   && ok "a commit of the range whose object is gone fails the check, never a pass" || no "gone object: rc=$rc $out"
 out=$(fn 'trailer_gate "feature finish" feature/two "$1" CLEAR' "not-a-commit" 2>&1); rc=$?
-[ $rc = 1 ] && grep -q "could not be checked ('not-a-commit' is no commit id)" <<<"$out" && ok "a tip that is no commit id fails the check" || no "no id: rc=$rc $out"
+[ $rc = 1 ] && grep -q "could not be checked ('not-a-commit' is no commit id): nothing was run, merged, moved or pushed; clear it: run the verb again with the branch at a commit$" <<<"$out" && ok "a tip that is no commit id fails the check, with the advice for that cause" || no "no id: rc=$rc $out"
 cp "$AF" "$T/af.keep"; printf '{"schema": 1, "review": ' > "$AF"
 out=$(fn 'trailer_gate "feature finish" feature/two "$1" CLEAR; echo "went on"' "$h" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "^qargi: could not read review.trailer_policy, review.reject_trailers, repo.long_lived and upstream.into of app ($AF): nothing was changed$" <<<"$out" && ! grep -q 'went on' <<<"$out" \
@@ -163,7 +163,7 @@ nulrow() { # NAME AUTHOR FORMAT: the commit between two clean ones is named and 
   local c out rc; git -C "$R" branch -f "feature/$1" develop; mkc "feature/$1" "$T/m/clean" >/dev/null; c=$(raw "feature/$1" "$2" "$3"); mkc "feature/$1" "$T/m/clean" >/dev/null
   out=$(fn 'trailer_gate "feature finish" "$2" "$1" CLEAR; echo passed' "$(git -C "$R" rev-parse "feature/$1")" "feature/$1" 2>&1); rc=$?
   [ -n "$c" ] && [ $rc = 1 ] && ! grep -q passed <<<"$out" \
-    && grep -q "^qargi: feature finish: the attribution lines of the commits of feature/$1 that no long-lived branch holds could not be checked (the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it): nothing was run, merged, moved or pushed$" <<<"$out" \
+    && grep -q "^qargi: feature finish: the attribution lines of the commits of feature/$1 that no long-lived branch holds could not be checked (the commit ${c:0:12} holds a NUL byte, and git does not show what stands behind it): nothing was run, merged, moved or pushed; clear it: reword ${c:0:12} on this branch, as a commit with a refused line is reworded: git then writes it anew without that byte. CLEAR$" <<<"$out" \
     && ok "a NUL byte in a commit of the range ($1) fails the check, with the commit named" || no "$1: rc=$rc $out"
 }
 nulrow nul-line t 'task\000\n\nCo-Authored-By: Example Agent <agent@example.com>\n'

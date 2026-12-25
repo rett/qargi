@@ -1712,18 +1712,19 @@ _trailer_scan() { # TIP DIR
 }
 # trailer_gate VERB BRANCH TIP CLEAR -> with the rule on (trailer_load, read here when the verb has not), refuses (finish-trailer-rejected, exit 1) when a commit of
 # BRANCH at TIP that no long-lived branch holds has a line the rule refuses (trailer_scan): the more line names each commit, the line and why, then CLEAR, how to clear
-# it for this verb. A range or a message that cannot be read ends the verb (exit 1): never a pass. With the rule off it returns at once and runs no git.
+# it for this verb. A range or a message that cannot be read ends the verb (exit 1) and names what clears the cause (TRAILER_FIX): never a pass. With the rule off it returns at once and runs no git.
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
 trailer_gate() {
-  local rc=0
+  local rc=0 clear=''
   [ -n "$TRAILER_LOADED" ] || trailer_load
   [ -n "$TRAILER_ON" ] || return 0
   trailer_scan "$3" || rc=$?
+  [[ $TRAILER_FIX != reword* ]] || clear=". $4"   # a commit to reword: CLEAR says how
   case $rc in
     0) return 0;;
     1) REFUSE_MORE="$TRAILER_HITS. $4"
        refuse finish-trailer-rejected verb="$1" branch="$2" count="$TRAILER_N" commits="$TRAILER_SHAS";;
-    *) fail "$1: the attribution lines of the commits of $2 that no long-lived branch holds could not be checked ($TRAILER_WHY): nothing was run, merged, moved or pushed";;
+    *) fail "$1: the attribution lines of the commits of $2 that no long-lived branch holds could not be checked ($TRAILER_WHY): nothing was run, merged, moved or pushed; clear it: $TRAILER_FIX$clear";;
   esac
 }
 # trailer_merge_gate VERB BRANCH COMMIT MORE [WHAT] -> the same for one merge commit a finishing verb made or the lead resolved (WHAT, default "the merge this finish
