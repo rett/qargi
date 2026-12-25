@@ -3805,7 +3805,10 @@ TOPICS = {
         "The scoped cloud GitHub tool excludes release creation. Release publication remains a lead operation under the release gates.",
         "A push answer (lead.push.local, cloud, branch_pattern, merge and release; branches.push_features and push_develop) gets wider only with a plan token and the owner's words "
         "(qargi help project set): a narrowing is plain, a member changes none of them, an answers file of project init, new or attach never widens them, and qargi import and "
-        "lead state import keep this seat's. A new project gets its grant after it is stored. qargi lead status shows them, and what the audit log holds of the grant stored: a record to read, never an approval."]),
+        "lead state import keep this seat's. A new project gets its grant after it is stored. qargi lead status shows them, and what the audit log holds of the grant stored: a record to read, never an approval.",
+        "This guards against slips, not against a lead who goes around it. qargi does not hold a hand edit of the answers file, a git push by hand, other answers "
+        "through QARGI_CONF or QARGI_HOME, words that are relayed or made up (qargi records them and cannot tell whose they are), or words fed to qargi lead grant "
+        "through QARGI_TTY_IN in place of the terminal."]),
     "environment": ("Declaring a development environment", [
         "There is no file format of this tool for it. A project says how to set up a checkout in what it already has: a section of AGENTS.md (or README.md) headed "
         "Development environment, Environment or Setup; version pins in go.mod, .tool-versions, mise.toml, .python-version, .nvmrc or package.json; "
