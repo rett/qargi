@@ -401,18 +401,35 @@ rel_trailer_load() {
     case " ${TRAILER_NOT[*]-} " in *" --glob=refs/heads/$b "*) ;; *) TRAILER_NOT+=("--glob=refs/heads/$b");; esac
   done
 }
+# rel_trailer_clear BRANCH VERSION-ARGS HEAD FROM TIP -> how a commit of the release or hotfix branch BRANCH at HEAD is reworded, for the more line (VERSION-ARGS:
+# what follows qargi release fix; FROM: the branch it starts from; TIP: the commit origin has BRANCH at, empty when origin has no such branch or there is none).
+# While origin has no such branch: from master, which the branch descends from in the usual case, else (master shares no history with it yet, say) from where it left
+# FROM, so that no commit of develop is written anew; and on a detached HEAD, since ref record --rewrite moves the branch itself, from the commit it is at. ref record
+# refuses a branch that origin has, so there only the commits above TIP can be reworded, with git on the branch: the push stays a plain one.
+rel_trailer_clear() {
+  local br=$1 from=master
+  if [ -n "$5" ]; then
+    printf '%s' "Reword them on $br in the worktree of qargi release fix $2, only commits origin does not have (it has $br at ${5:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${5:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content"
+    return 0
+  fi
+  if ! g merge-base --is-ancestor master "$3" 2>/dev/null; then from=$(g merge-base "$4" "$3" 2>/dev/null) || from=''; from=${from:0:12}; fi
+  printf '%s' "Reword them on $br in the worktree of qargi release fix $2, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges ${from:-master} with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree. Then qargi ref record --rewrite $br OLD NEW --why TEXT moves $br from OLD to NEW"
+  if g remote get-url origin >/dev/null 2>&1; then
+    printf '%s' " while origin has no such branch, and git switch $br takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
+  else
+    printf '%s' ", and git switch $br takes it up again. Then run qargi release verify $2 again: without an origin release finish needs a passing run at the new head. A cut that stood at a commit written anew no longer covers the branch: release finish then takes its own plan and the owner's words"
+  fi
+}
 # rel_trailer_gate VERB HEAD -> under review.trailer_policy reject refuses (finish-trailer-rejected, exit 1) when a commit of the release or hotfix branch at HEAD that no
 # long-lived branch holds has a line the rule refuses (trailer_gate). A hotfix is read the same way with a release open: a commit it took from that release branch is on
-# no long-lived branch yet and would reach master with it. The more line says how such a commit is reworded: from master, which the branch descends from in the usual
-# case, else (master shares no history with it yet, say) from where it left its base, so that no commit of develop is written anew; and on a detached HEAD, since
-# ref record --rewrite moves the branch itself, from the commit it is at.
+# no long-lived branch yet and would reach master with it. The more line says how such a commit is reworded (rel_trailer_clear).
 rel_trailer_gate() {
-  local from=master hf=${HOTFIX:+ --hotfix} clear
+  local clear at
   rel_trailer_load
   [ -n "$TRAILER_ON" ] || return 0
-  if ! g merge-base --is-ancestor master "$2" 2>/dev/null; then from=$(g merge-base "$BASE" "$2" 2>/dev/null) || from=''; from=${from:0:12}; fi
-  clear="Reword them on $BR in the worktree of qargi release fix $VER$hf, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges ${from:-master} with reword for an older one). Then qargi ref record --rewrite $BR OLD NEW --why TEXT moves $BR from OLD to NEW while origin has no such branch, and git switch $BR takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
-  [ -z "$(remote_was "$BR")" ] || clear+=". origin had $BR at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned"
+  at=$(remote_was "$BR")
+  clear=$(rel_trailer_clear "$BR" "$VER${HOTFIX:+ --hotfix}" "$2" "$BASE" "$at")
+  [ -z "$at" ] || clear+=". That is where origin had it at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned"
   trailer_gate "$1" "$BR" "$2" "$clear"
 }
 # rel_trailer_plan HEAD -> with the rule on, the line of the plan (trailer_plan_line), and under a release cut that the cut does not cover the rule: a step under the cut

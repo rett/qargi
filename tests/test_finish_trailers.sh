@@ -537,7 +537,7 @@ rhook() { printf '#!/bin/sh\ngrep -q "^%s" "$1" || exit 0\necho >> "$1"; echo "%
 rhook "Bumped version"; run $L start 0.2.0 --plan "$CT"; rm -f "$R/.git/hooks/commit-msg"; b1=$(tip release/0.2.0)   # the version commit gets a line from a hook
 [ $rc = 0 ] && [ -n "$b1" ] || no "(setup) start under the cut: rc=$rc $(out)"
 addc release/0.2.0 "$T/m/clean" >/dev/null; b2=$(addc release/0.2.0 "$T/m/key"); h=$(tip release/0.2.0); rm -f "$T/ran"; S0=$(state)
-MORE="${b1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${b2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by). Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges master with reword for an older one). Then qargi ref record --rewrite release/0.2.0 OLD NEW --why TEXT moves release/0.2.0 from OLD to NEW while origin has no such branch, and git switch release/0.2.0 takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
+MORE="${b1:0:12} line 3: \"$CO\" (review.trailer_policy is reject); ${b2:0:12} line 3: \"Signed-off-by: Example Author <author@example.com>\" (review.reject_trailers names Signed-off-by). Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, with its HEAD detached (git switch --detach; then git commit --amend for the tip, or git rebase -i --rebase-merges master with reword for an older one). A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content, since ref record needs the same tree. Then qargi ref record --rewrite release/0.2.0 OLD NEW --why TEXT moves release/0.2.0 from OLD to NEW while origin has no such branch, and git switch release/0.2.0 takes it up again. A cut that stood at a commit written anew no longer covers the branch: release push then takes its own plan and the owner's words"
 for o in "verify 0.2.0" "push 0.2.0" "push 0.2.0 --dry-run" "push 0.2.0 --plan $CT" "push 0.2.0 --plan 0123456789ab --approved go" "fix 0.2.0 --push"; do
   # shellcheck disable=SC2086  # the options are words
   run $L $o; v="release ${o%% *}"; [ "$v" != "release fix" ] || v="release push"
@@ -546,8 +546,11 @@ for o in "verify 0.2.0" "push 0.2.0" "push 0.2.0 --dry-run" "push 0.2.0 --plan $
     && sawf "$v: 2 commit(s) of release/0.2.0 carry an attribution line the project refuses (review.trailer_policy reject): ${b1:0:12}, ${b2:0:12}; nothing was run, merged, moved or pushed" \
     && ok "release $o refuses the head: both commits named, no run, nothing pushed" || no "release $o: rc=$rc $(out)"
 done
-m0=$(tip master); git -C "$R" update-ref refs/heads/master "$(git -C "$R" commit-tree -m snapshot 'master^{tree}')"; run $L verify 0.2.0; git -C "$R" update-ref refs/heads/master "$m0"
+m0=$(tip master); git -C "$R" update-ref refs/heads/master "$(git -C "$R" commit-tree -m snapshot 'master^{tree}')"; git -C "$R" remote remove origin; run $L verify 0.2.0
+git -C "$R" update-ref refs/heads/master "$m0"; git -C "$R" remote add origin "$O"; git -C "$R" fetch -q origin
 [ $rc = 1 ] && code finish-trailer-rejected "release verify" && sawf "git rebase -i --rebase-merges $(git -C "$R" merge-base develop release/0.2.0 | cut -c1-12) with reword" && ok "with a master that shares no history the reword starts where the branch left develop" || no "snapshot master: rc=$rc $(out)"
+sawf "moves release/0.2.0 from OLD to NEW, and git switch release/0.2.0 takes it up again. Then run qargi release verify 0.2.0 again: without an origin release finish needs a passing run at the new head. A cut that stood at a commit written anew no longer covers the branch: release finish then takes its own plan and the owner's words" \
+  && ! sawf 'release push then' && ok "without an origin the text names release verify and release finish, not release push" || no "no origin text: $(out)"
 
 # 13b. the way the refusal names: reworded on a detached HEAD, recorded, pushed under its own plan; the cut no longer covers the branch; no commit of develop is written anew
 w=$($L fix 0.2.0 2>/dev/null | sed -n 's/^worktree: //p'); git -C "$w" switch -q --detach
@@ -582,7 +585,7 @@ for o in "" "--plan 0123456789ab --approved go"; do
   # shellcheck disable=SC2086
   run $L finish 0.2.0 $o
   [ $rc = 1 ] && code finish-trailer-rejected "release finish" && saw "count=1 commits=${b3:0:12}\"" && ! saw '^plan token: ' && unmoved && ! ls "$C"/*0.2.0* >/dev/null 2>&1 \
-    && sawf ". origin had release/0.2.0 at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned" \
+    && sawf "Reword them on release/0.2.0 in the worktree of qargi release fix 0.2.0, only commits origin does not have (it has release/0.2.0 at ${b3:0:12}): git commit --amend for the tip, or git rebase -i --rebase-merges ${b3:0:12} with reword for an older one. A merge above it that was resolved by hand is made again and conflicts again: resolve it to the same content. That is where origin had it at the last fetch, and qargi never force-pushes: for a commit that is there already the owner replaces origin's branch by hand, or the version is abandoned" \
     && ok "release finish ${o:-(plan)} refuses a line of a key added after the push: nothing merged, tagged or moved, and what is left for a pushed branch" || no "finish $o: rc=$rc $(out)"
 done
 fans "$KEY1"; rplan finish 0.2.0; t1=$TOK
