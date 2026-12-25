@@ -1181,6 +1181,16 @@
       "message": "cannot establish that the interrupted branch is absent",
       "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
     },
+    "apply-lead-only": {
+      "rule": "Only the lead applies the patches of a run",
+      "why": "review apply has local verify record the refs and the output the run is held to from then on; a member that could start it would set the record its own work is compared with",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "qargi review apply is the lead's, and this call carries the member mark (QARGI_MEMBER_RUN); nothing was applied",
+      "next": {"lead": "run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it", "host": "run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it"}
+    },
     "apply-not-done": {
       "rule": "review apply applies only a series whose verified manifest says status DONE",
       "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",
