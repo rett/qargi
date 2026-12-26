@@ -11560,7 +11560,7 @@ class LeadStateIsTheLeads(HookCase):
                             LIBDIR], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         paths, holders = json.loads(r.stdout)
-        self.assertEqual(len(paths), 7)
+        self.assertEqual(len(paths), 8)
         kept = self.J.m.member_kept_answer
         for p in paths + holders + ["lead.push.local.x", "lead.push.vault_id"]:
             self.assertIn("changes what is pushed to origin", kept(p) or "", p)
