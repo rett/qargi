@@ -76,7 +76,9 @@ projects. So a second project stored for a repository takes no rule away.
 
 When no stored project holds the repository, a session is usually given nothing. It is given the one strict line below when a stored project whose rules ask more has
 lost its own repository: `repo.path` is gone, or is no repository any more. The line names that project. A repository whose remotes all have other URLs than the
-project's `repo.url` is left alone, and so is a directory that is in no repository.
+project's `repo.url` is left alone, and so is a directory that is in no repository. When another stored project holds the repository, the line is given in place of
+the rules of that project only when a remote has the `repo.url` of the lost one: a checkout moved by hand keeps the line, whatever is stored for its new place,
+until the path of the lost project is corrected or the project is removed.
 
 What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
 does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:

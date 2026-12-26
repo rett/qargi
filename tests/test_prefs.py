@@ -621,6 +621,50 @@ class Delivery(Case):
         self.values("demo", autonomy="act")                                          # nothing that asks more is lost
         self.assertEqual(strict(), "")
 
+    def test_a_project_that_holds_the_new_place_of_a_moved_checkout_takes_no_rule_away(self):
+        url, up = "https://example.net/o/demo", os.path.join(self.t, "up")
+        new, under = os.path.join(self.t, "moved"), os.path.join(up, "moved")
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", url)
+        self.project("demo", self.repo, url, autonomy="ask")
+        doc = json.loads(subprocess.run([BIN, "project", "template", "other"], env=self.env, cwd=self.t, capture_output=True, text=True).stdout)
+        doc["repo"].update(url=url, path=new)
+        with open(os.path.join(self.t, "a.json"), "w") as f:
+            json.dump(doc, f)
+        os.rename(self.repo, new)
+        r = subprocess.run([BIN, "project", "init", "other", "--answers", os.path.join(self.t, "a.json")], env=self.env, cwd=self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        want = P.UNREADABLE + " This may be the repository of project demo"
+        def strict(cwd, name):
+            for text in (self.hook(args=(), cwd=cwd), self.hook(args=("--project", name), cwd=cwd), self.card(cwd=cwd)):
+                self.assertTrue(text.startswith(want), text[:200])
+                self.assertNotIn("Do by yourself", text)
+            self.assertIn(want, self.ok("show", cwd=cwd))
+        strict(new, "other")
+        os.unlink(os.path.join(self.home, "config", "projects", "other.json"))
+        os.makedirs(up)
+        self.project("up", up, "https://example.net/o/up")
+        os.rename(new, under)                                                        # below the directory of another project, with no verb at all
+        strict(under, "up")
+        self.assertTrue(self.hook(args=(), cwd=under, env={"QARGI_PROJECT": "demo"}).startswith("The owner's rules for demo and up"))
+        self.project("demo", under, url)                                             # corrected: the rules again
+        self.assertTrue(self.hook(args=(), cwd=under).startswith("The owner's rules for demo and up"))
+
+    def test_a_project_beside_a_strict_one_gets_no_strict_line(self):
+        side = os.path.join(self.t, "side")
+        os.makedirs(side)
+        for repo in (self.repo, side):
+            self.git("init", "-q", repo=repo)
+            self.git("remote", "add", "origin", "https://example.net/o/demo", repo=repo)
+        self.project("demo", self.repo, "https://example.net/o/demo", autonomy="ask")
+        self.project("other", side, "https://example.net/o/demo")
+        mine = lambda: self.assertTrue(self.hook(args=(), cwd=side).startswith("The owner's rules for other, kept by qargi"))
+        mine()                                                                       # its neighbour's repository is there, of the same URL even
+        shutil.rmtree(self.repo)
+        for change in (("set-url", "origin", "https://example.net/o/other"), ("remove", "origin")):
+            self.git("remote", *change, repo=side)
+            mine()                                                                   # it is gone, and nothing shows that this one is it
+
     def test_a_look_for_the_project_that_fails_is_not_silent(self):
         root = os.path.join(self.t, "tool")
         shutil.copytree(LIB, os.path.join(root, "lib"), symlinks=True)

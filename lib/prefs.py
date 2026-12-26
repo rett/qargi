@@ -695,7 +695,7 @@ def block_or_line(project=None):
         if member or member is None:
             return None if member else UNREADABLE
         projects = holding(project)
-        return not projects and lost() or block(projects)
+        return lost(projects) or block(projects)
     except Exception:  # noqa: BLE001  a start must not fail, and must not be silent
         return UNREADABLE
 
@@ -748,7 +748,8 @@ def start(argv):
         print(json.dumps({"member": True}))
         return 0
     project, _ = scope_of(argv[1:])
-    text = block(holding(project))
+    projects = holding(project)
+    text = lost(projects) or block(projects)
     print(json.dumps({"text": text, "cap": start_cap(os.environ.get("QARGI_LEAD_RUNTIME")), "receipt": json.dumps({"at": procenv.now(), "digest": digest(text)})}))
     return 0
 
@@ -854,14 +855,15 @@ def holding(project=None, cwd=True):
     return ([first] if project or first in have else []) + rest
 
 
-def lost():
-    """The strict line for a session in a repository that no stored project holds, when it could be that of a project whose rules ask more: the repository
-    stored for that project is gone, or is none any more. None when there is no such project. A repository with a remote is left alone when the project names
-    another URL: without that, one lost project would make every repository of the machine ask."""
+def lost(held=()):
+    """The strict line for a session in a repository that could be that of a project whose rules ask more: the repository stored for that project is gone, or is
+    none any more. None when there is no such project. HELD are the projects that hold this repository (holding). With none, a repository with a remote is left
+    alone when the project names another URL: without that, one lost project would make every repository of the machine ask. With some, only a remote that has the
+    URL of the lost project counts: a project stored for the new place of a moved checkout takes no rule away, and other projects are left alone."""
     gone = []
     for name, (doc, repo) in stored().items():
         got = leftover(name)
-        if got and got[0] and not (repo and os.path.isdir(repo) and git_dir(repo)):
+        if name not in held and got and got[0] and not (repo and os.path.isdir(repo) and git_dir(repo)):
             gone.append((name, doc))
     if not gone or not git_dir():
         return None
@@ -870,7 +872,7 @@ def lost():
     remotes = {_url(line.split(None, 1)[1]) for line in out.splitlines() if len(line.split(None, 1)) == 2}
     for name, doc in gone:
         url = _url(lead_state.url_of(doc) or "") if isinstance(doc, dict) else ""
-        if not (url and remotes) or url in remotes:
+        if url in remotes if held else not (url and remotes) or url in remotes:
             return "%s This may be the repository of project %s, whose rules ask more: the one stored for it is not there. Its new place: qargi project set %s repo.path DIR" % (
                 UNREADABLE, name, name)
     return None
@@ -1008,8 +1010,9 @@ def cmd_show(argv):
     projects = holding(project, cwd=False) if project else [] if "--person" in argv else holding()
     rules, spec = effective(projects), keys()
     print("The owner's rules for %s" % label(projects))
-    if not projects and "--person" not in argv and lost():
-        print("  A session here is given one strict line instead: %s" % lost())
+    line = None if project or "--person" in argv else lost(projects)
+    if line:
+        print("  A session here is given one strict line instead: %s" % line)
     for key, s in spec.items():
         unread = "" if s.get("read", True) else "  [no verb reads it yet]"
         if s["kind"] == "choice":
@@ -1039,7 +1042,7 @@ def in_effect(argv):
     """For lib/hook.sh, `_project`: the name of the project in effect, or nothing. Exit 3 with the strict line when the project of this repository cannot be
     told (lost) and this is no member's run."""
     projects = holding()
-    line = None if projects else lost()
+    line = lost(projects)
     if line and not in_member():
         print(line)
         return 3
