@@ -745,8 +745,13 @@ class ThePath(Case):
                 continue
             self.kept(r)
             self.assertIn("qargi: repo-path-unapproved: %s would change the repository of demo, whose rules ask more (autonomy)" % argv[2], r.stderr)
+            self.assertNotIn("defect", r.stderr)
+            self.assertNotIn("was not kept", r.stderr)
             self.kept(self.q(*argv, env={"QARGI_MEMBER_RUN": "1"}), 2)
         token = self.q("set", "demo", "repo.path", self.t).stdout.split("plan token: ")[1].split()[0]
+        shown = subprocess.run([BIN, "plan", "show", token], env=self.env, cwd=self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("old-repository", shown.stdout)
         self.kept(self.q("set", "demo", "repo.path", "/elsewhere", "--plan", token, "--approved", "yes"))
         self.kept(self.q("set", "demo", "repo.path", self.t, "--plan", token))
         link = os.path.join(self.t, "link")

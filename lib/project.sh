@@ -1181,7 +1181,7 @@ repo_path_gate() {
   repo_path_move "$1" "$3" || return 1
   [ -n "$MOVE_OLD" ] || return 0
   tok=$(printf '%s\n%s\n%s\n%s\n%s\n' "$1" "$2" "$MOVE_OLD" "$MOVE_NEW" "$MOVE_KEYS" \
-        | plan_token --basis "project:name path:name old-repository:path new-repository:path rules:keys" --verb "project $4" --target "$1:$2")
+        | plan_token --basis "project:name path:name old-repository:path new-repository:path rules:name" --verb "project $4" --target "$1:$2")
   if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi
   echo "plan: project $4 $1 $2 takes the owner's rules of $1 that ask more ($MOVE_KEYS) from the sessions in $MOVE_OLD; the repository would be: $MOVE_NEW"
   echo "qargi: repo-path-unapproved: $2 would change the repository of $1, whose rules ask more ($MOVE_KEYS); it takes a plan token and the owner's words; nothing changed" >&2
