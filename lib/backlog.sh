@@ -76,6 +76,8 @@ case $verb in
     printf '%s\n' "$plan"
     if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi backlog done $SHOWN --evidence \"...\" --plan $tok)"; exit 0; fi
     need_go_plan "$tok" "backlog done"   # a caller that is itself approved has not approved this plan: the token is always needed
-    python3 -I "$BL" apply "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"} || exit 1
-    audit_log "backlog:done" "$PROJ $SHOWN";;
+    said=$(python3 -I "$BL" apply "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
+    printf '%s\n' "$said"
+    into=${said%%$'\n'*}; into=${into#*: moved to }   # the archive file, which holds the items: the audit line names it
+    audit_log "backlog:done" "$PROJ $SHOWN moved to ${into% and removed from "$BF"}";;
 esac

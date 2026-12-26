@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""The archive that `qargi local clean RUN --discard` and `--orphans` make before they remove what nobody merged.
+"""The archive that `qargi local clean RUN --discard` and `--orphans` make before they remove what nobody merged, and `qargi branch prune` of the files git does not keep.
 
   run_archive.py run STATE NAME [LIVE] [--gen LABEL OUT]...   archives what is left of the run NAME (qargi.XXXXXX): LIVE, its directory where cleanup has put it (left out when it is
                                                    gone), without OMIT below, and each further copy of its output (--gen: the saved copy, a retained or a staged one). LIVE/clone holds the commits
                                                    and the uncommitted, untracked and ignored files as they are on disk: no git runs in it. The run's registry line comes on standard input
   run_archive.py path STATE NAME PATH              archives one directory or file that no run accounts for
-  run_archive.py stamp [LIVE] [--gen LABEL OUT]... a sha256 over the names, sizes and times of what `run` would archive: what a plan token covers when no archive could be made
+  run_archive.py files STATE NAME DIR              archives the files of the directory DIR that standard input names (relative, each ended by a NUL byte; a directory: all of it)
+  run_archive.py stamp [LIVE] [--gen LABEL OUT]... a sha256 over the names, modes, sizes and times of what `run` would archive; `stamp --path PATH`: of what `path` would
+  run_archive.py count DIR                         "FILES BYTES STAMP" of what `files` would archive, with the same standard input; exit 1 when that is over the limit
 
-`run` and `path` write STATE/runs-archive/NAME-DIGEST.tar.gz (DIGEST: 12 hex digits of the sha256 of its list of entries) and print
-"archive PATH BYTES ENTRIES", then "left out: N ..." for sockets, pipes and devices, which hold no work. They print "nothing" when there is nothing to archive. Exit 1, with the
-reason on standard error, when no archive that can be relied on is there; the caller then removes nothing.
+`run`, `path` and `files` write STATE/runs-archive/NAME-DIGEST.tar.gz (DIGEST: 12 hex digits of the sha256 of its list of entries) and print
+"archive PATH BYTES ENTRIES", then "left out: N ..." for sockets, pipes and devices, which hold no work. They print "nothing" when there is nothing to archive. The last line is
+"stamp HEX", taken before anything was read: the caller takes the stamp again directly before the removal, and removes nothing when it is another one, so what was written while
+or after the archive was made is not lost. Exit 1, with the reason on standard error, when no archive that can be relied on is there; the caller then removes nothing.
 
 What makes it one that can be relied on: it is written beside its name, read back in full (lib/legacy_runs.py contents: the gzip checksum, each entry, the sha256 of each file), compared
 with the list that was made from the files before they were packed, flushed to disk, and only then renamed. An archive is never replaced. A rerun after an interruption finds the
 archive of the first call and uses it when it holds everything that is still there, so a clean that was cut off half way goes on.
 
-A clone whose git directory names objects outside the run (alternates, a link, a git directory elsewhere) is not archived: its commits would not come back.
+A clone whose git directory names objects outside the run (alternates, a link, a git directory elsewhere) is not archived, nor is anything that holds a repository with
+alternates, a nested one or a submodule: the commits would not come back.
 
 What it never does: follow a link (each name is opened below its open directory, O_NOFOLLOW; a link is packed as a link), or leave the file system a directory is on. The archive
 has mode 600 and its directory 700, and its entries carry the owner's permissions only. It writes nothing but the archive. python3 -I, standard library only."""
@@ -27,6 +31,7 @@ import re
 import stat
 import sys
 import tarfile
+from collections import namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import legacy_runs as L  # noqa: E402
@@ -42,6 +47,8 @@ OMIT = ("home", "bare.git", "cred.path")
 DIAGNOSTICS = ("refs.after", "refs.accepted", "refs.diff")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}\Z")
 CHUNK = 1 << 20
+# one thing to archive: PATH, as ARC below the archive's name; without the names OMIT at its top; ONLY (tree_of) names what is taken, None: everything
+Source = namedtuple("Source", "arc path omit only", defaults=((), None))
 
 
 class Walk:
@@ -75,8 +82,8 @@ class Walk:
             self.tar.addfile(ti)
         self.rows.append((arc, kind, ti.size, link, sha))
 
-    def add(self, arc, dirfd, name, omit=(), dev=None):
-        """The entry NAME of the open directory DIRFD, and what is below it."""
+    def add(self, arc, dirfd, name, omit=(), dev=None, only=None):
+        """The entry NAME of the open directory DIRFD, and what is below it (ONLY: of that, what the tree names)."""
         st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode):
             return self.put(arc, "link", st, os.readlink(name, dir_fd=dirfd))
@@ -94,12 +101,12 @@ class Walk:
                 raise OSError("%s is on another file system" % arc)
             self.put(arc, "dir", now)
             for n in sorted(os.listdir(fd)):
-                if n not in omit:
-                    self.add(arc + "/" + n, fd, n, dev=now.st_dev)
+                if n not in omit and (only is None or n in only):
+                    self.add(arc + "/" + n, fd, n, dev=now.st_dev, only=only[n] if only else None)
         finally:
             os.close(fd)
 
-    def top(self, arc, path, omit=()):
+    def top(self, arc, path, omit=(), only=None):
         """The source at PATH: its directory is resolved, PATH itself is not followed. Nothing when it is not there."""
         up = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
@@ -107,7 +114,7 @@ class Walk:
                 os.stat(os.path.basename(path), dir_fd=up, follow_symlinks=False)
             except FileNotFoundError:
                 return
-            self.add(arc, up, os.path.basename(path), omit)
+            self.add(arc, up, os.path.basename(path), omit, only=only)
         finally:
             os.close(up)
 
@@ -141,8 +148,8 @@ class Reader:
 
 def passed(name, sources, record, tar=None):
     w = Walk(tar)
-    for arc, path, omit in sources:
-        w.top(name + "/" + arc if arc else name, path, omit)
+    for s in sources:
+        w.top(name + "/" + s.arc if s.arc else name, s.path, s.omit, s.only)
     if record and w.rows:
         data = record.encode()
         ti = tarfile.TarInfo(name + "/record.json")
@@ -155,11 +162,15 @@ def passed(name, sources, record, tar=None):
 
 def private_dir(state):
     path = os.path.join(state, "runs-archive")
+    linked = os.path.islink(path)
+    path = os.path.realpath(path) if linked else path       # the person's link to a larger disk
     os.makedirs(path, mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         if os.fstat(fd).st_uid != os.getuid():
             raise OSError("%s belongs to another user" % path)
+        if linked and stat.S_IMODE(os.fstat(fd).st_mode) & 0o077:      # not a directory qargi made, so its mode is not changed
+            raise OSError("runs-archive is a link to %s, which others can enter: chmod 700 it" % path)
         os.fchmod(fd, 0o700)
     finally:
         os.close(fd)
@@ -181,11 +192,12 @@ def holds(dest, rows, name):
 
 
 def elsewhere(name, rows):
-    """The first entry of the clone's git directory that says a part of it lies outside the clone, so that its commits would not come back from the archive; None: it is whole."""
+    """The first entry that says a part of a repository lies outside what is archived, so that its commits would not come back; None: it is whole. In the clone's git
+    directory a link says so (one under hooks holds no commits); alternates do in any repository, also in a nested one or a submodule's."""
     git = name + "/clone/.git"
     for arc, kind, *_ in rows:
-        if (arc == git and kind != "dir") or (kind == "link" and arc.startswith(git + "/")) or \
-           arc in (git + "/objects/info/alternates", git + "/objects/info/http-alternates", git + "/commondir"):
+        if (arc == git and kind != "dir") or (kind == "link" and arc.startswith(git + "/") and not arc.startswith(git + "/hooks/")) or \
+           arc == git + "/commondir" or arc.endswith(("/objects/info/alternates", "/objects/info/http-alternates")):
             return arc
     return None
 
@@ -199,7 +211,7 @@ def archive(state, name, sources, record):
         return None
     out = elsewhere(name, first.rows)
     if out:
-        raise OSError("%s keeps a part of the clone's repository outside the run, so the archive would not hold its commits" % ascii(out))
+        raise OSError("%s keeps a part of a repository outside of it, so the archive would not hold its commits" % ascii(out))
     adir = private_dir(state)
     old = re.compile(re.escape(name) + r"-[0-9a-f]{12}\.tar\.gz\Z")
     for n in os.listdir(adir):
@@ -241,66 +253,122 @@ def archive(state, name, sources, record):
     return dest, os.path.getsize(dest), len(first.rows), first.left
 
 
-def stamp(sources):
+def tree_of(data):
+    """The NUL separated relative paths DATA as nested {name: tree}, None for a path itself: everything below it."""
+    top = {}
+    for path in os.fsdecode(data).split("\0"):
+        parts = path.rstrip("/").split("/")
+        if parts == [""]:
+            continue
+        if any(p in ("", ".", "..") for p in parts):
+            raise ValueError
+        at = top
+        for p in parts[:-1]:
+            at = at.setdefault(p, {})
+            if at is None:
+                break
+        else:
+            at[parts[-1]] = None
+    return top
+
+
+def chosen(path, only):
+    """The paths ONLY names below PATH."""
+    for n in sorted(only):
+        if only[n] is None:
+            yield os.path.join(path, n)
+        else:
+            yield from chosen(os.path.join(path, n), only[n])
+
+
+def stamp(sources, seen=None):
+    """The digest of what the sources look like; SEEN, a list, takes (mode, size) of each entry."""
     h = hashlib.sha256()
-    for arc, path, omit in sources:
-        def line(p, rel):
-            try:
-                st = os.lstat(p)
-                h.update(b"%s\0%d\0%d\0%d\n" % (os.fsencode(rel), st.st_mode, st.st_size, st.st_mtime_ns))
-            except OSError as e:
-                h.update(b"%s\0unread %d\n" % (os.fsencode(rel), e.errno or 0))
-        skip = tuple(omit) + (DIAGNOSTICS if omit else ())
-        if not omit:                       # the directory of a run itself changes with the diagnostics written into it
-            line(path, arc)
-        for base, dirs, files in os.walk(path, onerror=lambda e: h.update(b"unlisted %s\n" % os.fsencode(e.filename or ""))):
-            dirs[:] = sorted(d for d in dirs if base != path or d not in skip)
-            for n in sorted(dirs + [f for f in files if base != path or f not in skip]):
-                line(os.path.join(base, n), arc + "/" + os.path.relpath(os.path.join(base, n), path))
+
+    def line(p, rel):
+        try:
+            st = os.lstat(p)
+            h.update(b"%s\0%d\0%d\0%d\n" % (os.fsencode(rel), st.st_mode, st.st_size, st.st_mtime_ns))
+            if seen is not None:
+                seen.append((st.st_mode, st.st_size))
+        except OSError as e:
+            h.update(b"%s\0unread %d\n" % (os.fsencode(rel), e.errno or 0))
+
+    for s in sources:
+        skip = tuple(s.omit) + (DIAGNOSTICS if s.omit else ())
+        for top in [s.path] if s.only is None else chosen(s.path, s.only):
+            under = s.arc + "/" + os.path.relpath(top, s.path)
+            if not s.omit:                 # the directory of a run itself changes with the diagnostics written into it
+                line(top, under)
+            if os.path.islink(top):
+                continue
+            for base, dirs, files in os.walk(top, onerror=lambda e: h.update(b"unlisted %s\n" % os.fsencode(e.filename or ""))):
+                dirs[:] = sorted(d for d in dirs if base != top or d not in skip)
+                for n in sorted(dirs + [f for f in files if base != top or f not in skip]):
+                    line(os.path.join(base, n), under + "/" + os.path.relpath(os.path.join(base, n), top))
     return h.hexdigest()
 
 
 def sources_of(args):
-    """[LIVE] [--gen LABEL OUT]... -> the sources; the generation `live` is part of LIVE."""
+    """[LIVE] [--gen LABEL OUT]... or --path PATH -> the sources; the generation `live` is part of LIVE."""
     live, gens = None, []
     args = list(args)
+    if len(args) == 2 and args[0] == "--path":
+        return [Source("", args[1])]
     if args and args[0] != "--gen":
         live = args.pop(0)
     while args:
         if len(args) < 3 or args[0] != "--gen" or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", args[1]):
             raise ValueError
         if args[1] != "live" or not live:
-            gens.append(("generations/" + args[1], args[2], ()))
+            gens.append(Source("generations/" + args[1], args[2]))
         args = args[3:]
-    return ([("", live, OMIT)] if live else []) + gens
+    return ([Source("", live, OMIT)] if live else []) + gens
 
 
 def main(argv):
+    record = ""
     try:
         cmd, rest = argv[0], argv[1:]
         if cmd == "stamp":
             print(stamp(sources_of(rest)))
             return 0
+        if cmd == "count" and len(rest) == 1:
+            seen = []
+            got = stamp([Source("", rest[0], only=tree_of(sys.stdin.buffer.read()))], seen)
+            size = sum(n for m, n in seen if stat.S_ISREG(m))
+            if size + HEADER * len(seen) > LIMIT:
+                raise OSError("they hold more than %d MiB, the most that is archived without asking" % (LIMIT >> 20))
+            print("%d %d %s" % (sum(not stat.S_ISDIR(m) for m, _ in seen), size, got))
+            return 0
         if cmd == "path" and len(rest) == 3:
-            state, name, sources, record = rest[0], rest[1], [("", rest[2], ())], ""
+            sources = [Source("", rest[2])]
+        elif cmd == "files" and len(rest) == 3:
+            sources = [Source("", rest[2], only=tree_of(sys.stdin.buffer.read()))]
         elif cmd == "run" and len(rest) >= 2:
-            state, name, sources, record = rest[0], rest[1], sources_of(rest[2:]), sys.stdin.read()
+            sources, record = sources_of(rest[2:]), sys.stdin.read()
         else:
             raise ValueError
     except (IndexError, ValueError):
-        print("usage: run_archive.py run STATE NAME [LIVE] [--gen LABEL OUT]... | path STATE NAME PATH | stamp [LIVE] [--gen LABEL OUT]...", file=sys.stderr)
+        print("usage: run_archive.py run STATE NAME [LIVE] [--gen LABEL OUT]... | path STATE NAME PATH | files STATE NAME DIR | "
+              "stamp [LIVE] [--gen LABEL OUT]... | stamp --path PATH | count DIR", file=sys.stderr)
         return 64
+    except OSError as e:
+        print("not archived: %s" % ascii(str(e))[1:-1], file=sys.stderr)
+        return 1
+    before = stamp(sources)          # first: what changes from here on makes another stamp
     try:
-        got = archive(state, name, sources, record)
+        got = archive(rest[0], rest[1], sources, record)
     except (OSError, tarfile.TarError, EOFError, ValueError, RecursionError) as e:
         print("not archived: %s" % (ascii(str(e))[1:-1] if str(e) else type(e).__name__), file=sys.stderr)
         return 1
     if got is None:
         print("nothing")
-        return 0
-    print("archive %s %d %d" % got[:3])
-    if got[3]:
-        print("left out: %d socket(s), pipe(s) or device(s), which hold no work" % got[3])
+    else:
+        print("archive %s %d %d" % got[:3])
+        if got[3]:
+            print("left out: %d socket(s), pipe(s) or device(s), which hold no work" % got[3])
+    print("stamp " + before)
     return 0
 
 

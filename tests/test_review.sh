@@ -1219,12 +1219,15 @@ chmod -R u+w "$T/ro-out"; rm -f "$T/ro-backup" "$T/ro-backup1"
 # mount point has its mode changed, and the copy and the record stay. chmod -R went into the mounted file system first
 RO=$(rocopy rocopymnt); IO=${RO##*/}; SO=$T/s/runs/$IO; mkdir -p "$SO/out/mnt"
 mnt=$(unshare -rm bash -c 'mount -t tmpfs none "$1/out/mnt" || exit 9; mkdir "$1/out/mnt/d"; echo m > "$1/out/mnt/d/f"; chmod 444 "$1/out/mnt/d/f"; chmod 555 "$1/out/mnt/d"
-  "$2" local clean "$3" --discard > "$4" 2>&1; echo "rc=$?"; stat -c %a "$1/out/mnt/d" "$1/out/mnt/d/f"' _ "$SO" "$DA" "$RO" "$T/mntclean" 2>&1); urc=$?
+  "$2" local clean "$3" --discard > "$4.first" 2>&1; echo "first=$?"; t=$(sed -n "s/^plan token: \([0-9a-f]*\) .*/\1/p" "$4.first")
+  "$2" local clean "$3" --discard --plan "$t" --approved "drop it" > "$4" 2>&1; echo "rc=$?"; stat -c %a "$1/out/mnt/d" "$1/out/mnt/d/f"' _ "$SO" "$DA" "$RO" "$T/mntclean" 2>&1); urc=$?
 if [ "$urc" != 0 ] || ! grep -q '^rc=' <<<"$mnt"; then ok "(no mount namespace for this user on this host: the clean of a copy with a mount point in it is not checked here)"
 else
-  { grep -qx 'rc=1' <<<"$mnt" && grep -q "could not remove its saved copy $SO completely" "$T/mntclean" && [ "$(sed -n 2,3p <<<"$mnt" | tr '\n' ' ')" = "555 444 " ] \
+  { grep -qx 'first=1' <<<"$mnt" && grep -q "generations/saved/mnt is on another file system" "$T/mntclean.first" && grep -q "clean-archive-failed" "$T/mntclean.first"; } \
+    && ok "a saved copy with a mount point in it cannot be archived, so the discard is refused with a plan" || no "archive of a saved copy with a mount point: $mnt $(cat "$T/mntclean.first")"
+  { grep -qx 'rc=1' <<<"$mnt" && grep -q "could not remove its saved copy $SO completely" "$T/mntclean" && [ "$(sed -n 3,4p <<<"$mnt" | tr '\n' ' ')" = "555 444 " ] \
     && [ -d "$SO/out/mnt" ] && [ "$(jq -r --arg r "$(readlink -m "$RO")" 'select(.run == $r) | .cleaned // "no"' "$T/s/local-runs.jsonl")" = no ]; } \
-    && ok "local clean refuses a saved copy with a mount point in it, and changes no mode below the mount point" || no "saved copy with a mount point: $mnt $(cat "$T/mntclean")"
+    && ok "with the token and the words local clean still refuses to remove a saved copy with a mount point in it, and changes no mode below the mount point" || no "saved copy with a mount point: $mnt $(cat "$T/mntclean")"
 fi
 $DA local clean "$RO" --discard >/dev/null 2>&1 || no "(teardown) the clean of $RO once the mount is gone"
 fi

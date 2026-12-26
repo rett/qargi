@@ -1001,6 +1001,16 @@
       "message": "{out} holds no manifest",
       "next": {"lead": "collect the work first, or use --discard to drop a run that produced none", "host": "collect the work first, or use --discard to drop a run that produced none"}
     },
+    "clean-archive-stale": {
+      "rule": "What changed after its archive was made is not removed",
+      "why": "what was written while or after the archive was made is not in it, and the removal would drop it",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} changed while it was archived, so nothing was removed: something still writes to it",
+      "next": {"lead": "find and end what still writes to the run, then run the same command again: it makes another archive", "host": "find and end what still writes to the run, then run the same command again: it makes another archive"}
+    },
     "clean-archive-failed": {
       "rule": "A discarded run is archived before it is removed",
       "why": "a discard drops work that was never merged, and the archive is the only copy of it",

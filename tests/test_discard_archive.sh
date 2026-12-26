@@ -13,12 +13,13 @@ T=$(mktemp -d); trap 'chmod -R u+rwX "$T"; rm -rf "$T" "$HERMETIC"' EXIT; fail=0
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 export QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm
-S=$T/s; DA=./bin/qargi; REPO=$T/r; SCR=$T/scr; AR=$S/runs-archive
+S=$T/s; DA=$PWD/bin/qargi; REPO=$T/r; SCR=$T/scr; AR=$S/runs-archive
 mkdir -p "$T/c/projects" "$T/shm" "$SCR"
 LC="git -c user.name=t -c user.email=t@example.net"
 git init -q -b main "$REPO" && $LC -C "$REPO" commit -q --allow-empty -m one
 git init -q --bare "$T/remote.git" && git -C "$REPO" remote add origin "$T/remote.git" && git -C "$REPO" push -q origin main
 
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs below refuse
 newrun() { # SLUG -> a run with a commit and its patch, a file changed after the commit, an untracked and an ignored file; G_RUN: the git to use in the clone
   local o r g c
   o=$($DA local prepare --repo "$REPO" --base main --slug "$1" --scratch "$SCR" 2>/dev/null) || return 1
@@ -37,6 +38,7 @@ R=$(newrun one); [ -d "$R/clone" ] || { no "setup: no run"; exit 1; }
 tip=$(GIT_CONFIG_NOSYSTEM=1 git -C "$R/clone" rev-parse HEAD)
 $DA local clean "$R" >/dev/null 2>&1 && no "a plain clean removed unmerged work" || ok "a plain clean still refuses unmerged work"
 [ -d "$R" ] && [ -z "$(arch "$R")" ] && ok "and makes no archive" || no "plain clean: $(arch "$R")"
+side=$(git -C "$R/clone" -c user.name=t -c user.email=t@example.net commit-tree "HEAD^{tree}" -p HEAD -m side); git -C "$R/clone" update-ref refs/heads/side "$side"
 out=$($DA local clean "$R" --discard 2>&1); rc=$?; A=$(arch "$R")
 { [ "$rc" = 0 ] && [ ! -e "$R" ] && [ -f "$A" ] && grep -qF "archived $R: $A (" <<<"$out" && grep -qF "restore it: tar -xzf $A -C " <<<"$out"; } \
   && ok "clean --discard archives the run, removes it, and names the archive and how to restore it" || no "discard (rc=$rc): $out"
@@ -44,11 +46,32 @@ out=$($DA local clean "$R" --discard 2>&1); rc=$?; A=$(arch "$R")
 mkdir "$T/back"; tar -xzf "$A" -C "$T/back"; B=$T/back/${R##*/}
 { [ "$(cat "$B/clone/work.txt")" = "$(printf 'committed\nnot committed')" ] && [ "$(cat "$B/clone/new file.txt")" = untracked ] && [ "$(cat "$B/clone/build.log")" = ignored ]; } \
   && ok "the uncommitted, untracked and ignored files come back" || no "files: $(ls -A "$B/clone" 2>&1)"
-git -C "$REPO" fetch -q "$B/clone" HEAD 2>/dev/null && [ "$(git -C "$REPO" rev-parse FETCH_HEAD)" = "$tip" ] && [ "$(git -C "$REPO" show "$tip:work.txt")" = committed ] \
+grep -qF "git fetch DIRECTORY/clone HEAD 'refs/*:refs/restored/*'" <<<"$out" && git -C "$REPO" fetch -q "$B/clone" HEAD 'refs/*:refs/restored/*' 2>/dev/null && [ "$(git -C "$REPO" rev-parse refs/restored/heads/side)" = "$side" ] && [ "$(git -C "$REPO" rev-parse FETCH_HEAD)" = "$tip" ] && [ "$(git -C "$REPO" show "$tip:work.txt")" = committed ] \
   && ok "the commit that existed nowhere else is fetched from the restored clone" || no "fetch of $tip"
 grep -q '^+committed' "$B"/out/patches/0001-*.patch && jq -e --arg r "$R" '.run == $r' "$B/record.json" >/dev/null && ok "the returned patch and the registry line come back" || no "out: $(ls -R "$B/out" 2>&1)"
 { [ ! -e "$B/home" ] && [ ! -e "$B/bare.git" ]; } && ok "no copy of a sign-in and no copy of the repository is in it" || no "$(ls -A "$B")"
 [ "$(last local:clean-discard)" = "" ] && jq -e --arg a "$A" 'select(.verb == "local:clean-discard") | .detail | contains($a)' "$S/audit.log" >/dev/null && ok "the audit line has no words and names the archive" || no "audit: $(tail -2 "$S/audit.log")"
+
+# --- 1b. a member run removes nothing, in no form of the verb; what is written while or after the archive is made is not lost
+R=$(newrun mem); echo 1 > "$R/started"; cp "$R/refs.before" "$R/verified"; TM=$(jq -r --arg r "$R" 'select(.run == $r) | .tmpdir' "$S/local-runs.jsonl"); echo tmp > "$TM/f"
+for form in "$R" "$R --discard" "$R --discard --plan 000000000000 --approved go" "--applied --scratch $SCR" "--applied --legacy --scratch $SCR --plan 000000000000" "--stale 0 --yes --scratch $SCR"; do
+  # shellcheck disable=SC2086
+  out=$(QARGI_MEMBER_RUN=$T/other $DA local clean $form 2>&1); rc=$?
+  { [ "$rc" = 2 ] && grep -q '"code":"member-lead-verb"' <<<"$out" && [ -f "$R/clone/new file.txt" ] && [ -f "$TM/f" ] && [ -z "$(arch "$R")" ]; } && ok "a member run is refused: local clean ${form//$T/T}" || no "member, $form (rc=$rc): $out"
+done
+out=$(cd "$R/clone" && $DA local clean "$R" --discard 2>&1); rc=$?
+{ [ "$rc" = 2 ] && [ -f "$R/clone/new file.txt" ]; } && ok "and so is one from the clone of a run" || no "from the clone (rc=$rc): $out"
+out=$(QARGI_MEMBER_RUN=$T/other $DA local clean --stale 0 --scratch "$SCR" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q "nothing changed" <<<"$out"; } && ok "a member may read the plan of --stale" || no "stale plan (rc=$rc): $out"
+mkdir -p "$T/late"; printf '#!/usr/bin/env bash\n%s "$@"; rc=$?\ncase "$*" in *"/run_archive.py run "*) eval "$LATE";; *"/run_archive.py path "*) eval "$LATEP";; esac\nexit $rc\n' "$(command -v python3)" > "$T/late/python3"; chmod +x "$T/late/python3"
+# shellcheck disable=SC2016  # the shim expands them
+for what in 'echo later > "$RD/clone/late"' 'echo "NOT committed" > "$RD/clone/work.txt"'; do
+  out=$(PATH="$T/late:$PATH" RD=$R LATE=$what $DA local clean "$R" --discard 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -q '"code":"clean-archive-stale"' <<<"$out" && [ -f "$R/clone/new file.txt" ] && [ -d "$R/out/patches" ] && [ -f "$TM/f" ]; } && ok "written after the archive ($what): nothing is removed" || no "late write $what (rc=$rc): $out"
+done
+out=$($DA local clean "$R" --discard 2>&1); rc=$?; A=$(sed -n "s/^archived .*: \(.*\) ([0-9]* bytes.*/\1/p" <<<"$out")
+{ [ "$rc" = 0 ] && [ ! -e "$R" ] && [ "$(tar -xzOf "$A" "${R##*/}/clone/late")" = later ] && [ "$(tar -xzOf "$A" "${R##*/}/clone/work.txt")" = "NOT committed" ]; } && ok "the same command then archives what was written, and removes the run" || no "after the late writes (rc=$rc): $out"
+grep -qF "nor its TMP $TM" <<<"$out" && ok "and says that the TMP is not in the archive" || no "TMP: $out"
 
 # --- 2. no archive, no removal without the token and the words
 blocked() { # WHAT RUN REASON: the discard is refused with a plan, whatever is short of the token and the words; the run is whole. -> TK
@@ -94,7 +117,7 @@ out=$($DA local clean "$R" --discard 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -f "$R/clone/work.txt" ]; } && ok "an archive that cannot be read back is no archive: the run stays" || no "damaged archive (rc=$rc): $out"
 cp "$T/good" "$A"
 out=$($DA local clean "$R" --discard 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ ! -e "$R" ] && [ "$(arch "$R")" = "$A" ] && cmp -s "$A" "$T/good" && grep -qF "archived $R: $A (" <<<"$out"; } \
+{ [ "$rc" = 0 ] && [ ! -e "$R" ] && [ "$(arch "$R")" = "$A" ] && cmp -s "$A" "$T/good" && grep -qF "left of $R: $A (" <<<"$out"; } \
   && ok "a repeated discard goes on with the archive that was made, and makes no second one" || no "resume (rc=$rc): $out $(arch "$R")"
 
 # --- 4. a cut in the middle of the removal: the archive holds what is gone already
@@ -114,6 +137,11 @@ $DA local clean --orphans --plan 000000000000 >/dev/null 2>&1; rc=$?
 { [ "$rc" != 0 ] && [ -d "$T/shm/qargi-run.AAAAAA" ]; } && ok "a wrong token removes nothing" || no "orphans, wrong token"
 QARGI_MEMBER_RUN=1 $DA local clean --orphans --plan "$TK" >/dev/null 2>&1; rc=$?
 { [ "$rc" != 0 ] && [ -d "$T/shm/qargi-run.AAAAAA" ]; } && ok "a member run is refused" || no "orphans, member"
+grep -q "another state directory" <<<"$out" && ok "the plan warns of directories that only look orphaned" || no "orphans warning: $out"
+out=$(PATH="$T/late:$PATH" LATEP="echo late > '$T/shm/qargi-run.AAAAAA/late'" $DA local clean --orphans --plan "$TK" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && [ -f "$T/shm/qargi-run.AAAAAA/f" ] && grep -q "^kept $T/shm/qargi-run.AAAAAA: it changed after its archive was made" <<<"$out"; } && ok "an orphan that something still writes to is kept" || no "late orphan (rc=$rc): $out"
+rm "$T/shm/qargi-run.AAAAAA/late"; touch -d '5 days ago' "$T/shm/qargi-run.AAAAAA"; TK=$($DA local clean --orphans 2>&1 | tok)
+find "$AR" -name 'qargi-run.AAAAAA-*' -delete
 out=$($DA local clean --orphans --plan "$TK" 2>&1); rc=$?; A=$AR/$(basename "$(find "$AR" -name 'qargi-run.AAAAAA-*')")
 { [ ! -e "$T/shm/qargi-run.AAAAAA" ] && [ "$(tar -xzOf "$A" qargi-run.AAAAAA/f)" = "left AAAAAA" ] && [ "$(last local:clean-orphans)" = "" ]; } \
   && ok "the token alone archives an orphan, removes it and logs no words" || no "orphans apply (rc=$rc): $out"
@@ -137,4 +165,7 @@ out=$($DA skill remove gone 2>&1 && $DA tool remove gonetool 2>&1); rc=$?
   && tar -xzOf "$(find "$AR" -name 'skill-gone-*')" skill-gone/SKILL.md | grep -q "a text of my own" && tar -tzf "$(find "$AR" -name 'skill-gone-*')" | grep -qx skill-gone/.pack.json \
   && tar -xzOf "$(find "$AR" -name 'tool-gonetool.json-*')" | grep -q gonetool && tar -xzOf "$(find "$AR" -name 'tool-gonetool.pack.json-*')" | grep -q kind; } \
   && ok "skill remove and tool remove archive the pack and its record first" || no "packs (rc=$rc): $out $(ls "$AR")"
+grep -qF "move skill-gone from there to " <<<"$out" && ok "and say how to put it back" || no "restore of a skill: $out"
+mkdir -p "$T/c/packs/skills/hollow"; out=$($DA skill remove hollow 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$T/c/packs/skills/hollow" ]; } && ok "an empty pack directory, which has nothing to archive, is removed" || no "empty pack (rc=$rc): $out"
 exit $fail

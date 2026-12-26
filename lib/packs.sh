@@ -966,9 +966,10 @@ case "$VERB" in
     for f in "$P" "$rec"; do
       [ -e "$f" ] && [ "$f" != "$P/.pack.json" ] || continue      # the record of a skill lies in its directory
       out=$(python3 -I "$(dirname "$(readlink -f "$0")")/run_archive.py" path "$DA_STATE" "$KIND-$(basename "$f")" "$(readlink -f "$(dirname "$f")")/$(basename "$f")" 2>&1) \
-        && [[ $out = "archive "* ]] || fail "$KIND $NAME was not removed: ${out%%$'\n'*}"
-      out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}; echo "archived $f: $out (tar -xzf brings it back)"; kept="$kept $out"
+        || fail "$KIND $NAME was not removed: ${out%%$'\n'*}"
+      [[ $out != nothing* ]] || continue                          # empty directories only
+      out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}; echo "archived $f: $out (to restore: tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY, then move $KIND-$(basename "$f") from there to $f)"; kept="$kept $out"
     done
-    audit_log "$KIND-remove" "$NAME archived to$kept"; rm -rf "$P" "$rec"; echo "removed $KIND $NAME";;
+    audit_log "$KIND-remove" "$NAME${kept:+ archived to$kept}"; rm -rf "$P" "$rec"; echo "removed $KIND $NAME";;
   *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; skill lint DIR [--name NAME]; tool lint FILE [--draft]";;
 esac

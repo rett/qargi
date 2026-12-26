@@ -282,6 +282,7 @@ compares them with that page.
 | [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
 | [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-archive-stale`](#clean-archive-stale) | state | 1 | live | What changed after its archive was made is not removed |
 | [`clean-archive-failed`](#clean-archive-failed) | state | 1 | live | A discarded run is archived before it is removed |
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
@@ -2585,6 +2586,15 @@ compares them with that page.
 - Fields: `out` (path).
 - Message: `{out} holds no manifest`
 - Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-archive-stale
+
+- Rule: What changed after its archive was made is not removed.
+- Why: what was written while or after the archive was made is not in it, and the removal would drop it.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} changed while it was archived, so nothing was removed: something still writes to it`
+- Next, for a lead: find and end what still writes to the run, then run the same command again: it makes another archive
 
 ### clean-archive-failed
 

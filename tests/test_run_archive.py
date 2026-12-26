@@ -151,7 +151,7 @@ class Making(Case):
     def test_nothing_to_archive(self):
         self.assertIsNone(R.archive(str(self.state), NAME, R.sources_of([]), "x"))
         (self.t / "empty" / "dirs").mkdir(parents=True)
-        self.assertIsNone(R.archive(str(self.state), "empty", [("", str(self.t / "empty"), ())], ""))
+        self.assertIsNone(R.archive(str(self.state), "empty", [R.Source("", str(self.t / "empty"))], ""))
         self.assertEqual(self.kept(), [])
 
 
@@ -177,12 +177,73 @@ class Failing(Case):
     def test_a_clone_with_a_part_of_its_repository_elsewhere(self):
         objects = self.clone / ".git" / "objects"
         (objects / "info" / "alternates").write_text(str(self.t / "outside") + "\n")
-        self.fails("outside the run")
+        self.fails("a repository outside of it")
         (objects / "info" / "alternates").unlink()
+        for nested in (self.clone / "sub" / ".git", self.clone / ".git" / "modules" / "x"):
+            (nested / "objects" / "info").mkdir(parents=True)
+            (nested / "objects" / "info" / "alternates").write_text(str(self.t / "outside") + "\n")
+            self.fails("a repository outside of it")
+            (nested / "objects" / "info" / "alternates").unlink()
         os.rename(objects, self.t / "objects")
         objects.symlink_to(self.t / "objects")
-        self.fails("outside the run")
+        self.fails("a repository outside of it")
         self.assertEqual(self.kept(), [])
+
+    def test_a_linked_hook_holds_no_commit(self):
+        (self.clone / ".git" / "hooks").mkdir(exist_ok=True)
+        (self.clone / ".git" / "hooks" / "pre-commit").symlink_to("../../tool.sh")
+        with tarfile.open(self.archive()[0]) as tf:
+            self.assertTrue(tf.getmember(NAME + "/clone/.git/hooks/pre-commit").issym())
+
+    def test_a_linked_archive_directory(self):
+        disk = self.t / "disk"
+        disk.mkdir()
+        (self.state / "runs-archive").symlink_to(disk)
+        disk.chmod(0o755)
+        self.fails("chmod 700")
+        self.assertEqual((os.listdir(disk), stat.S_IMODE(os.stat(disk).st_mode)), ([], 0o755))
+        disk.chmod(0o700)
+        self.assertEqual(os.path.dirname(self.archive()[0]), str(disk))
+
+    def test_the_stamp_is_of_before_the_archive(self):
+        """Whatever changes from the stamp to the removal gives another one: a new file, another content of the same size, another mode; the refs a verify writes do not."""
+        look = lambda: R.stamp(R.sources_of([str(self.run_dir)]))
+        real, first = R.passed, look()
+
+        def passed(name, sources, record, tar=None):
+            w = real(name, sources, record, tar)
+            if tar is not None:                                    # the second pass is over: b.txt was read
+                (self.clone / "b.txt").write_text("ONLY here\n")
+            return w
+        with mock.patch.object(R, "passed", passed), mock.patch.object(sys, "stdin", io.StringIO("{}")), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(R.main(["run", str(self.state), NAME, str(self.run_dir)]), 0)
+        self.assertEqual(out.getvalue().splitlines()[-1], "stamp " + first)
+        self.assertNotEqual(look(), first)
+        now = look()
+        (self.run_dir / "refs.after").write_text("x")
+        self.assertEqual(look(), now)
+        (self.clone / "late").write_text("")
+        self.assertNotEqual(look(), now)
+
+    def test_chosen_files_of_a_directory(self):
+        (self.clone / "build" / "deep").mkdir(parents=True)
+        (self.clone / "build" / "deep" / "o").write_text("made\n")
+        (self.clone / "build" / "p").symlink_to("/etc")
+        run = lambda *a, names=b"build.log\0build/deep/o\0build/p\0": subprocess.run(
+            [sys.executable, "-I", str(ROOT / "lib" / "run_archive.py"), *map(str, a)], input=names, capture_output=True)
+        r = run("count", self.clone)
+        self.assertRegex(r.stdout.decode(), r"\A3 13 [0-9a-f]{64}\n\Z")
+        got = run("files", self.state, "wt", self.clone).stdout.decode().splitlines()
+        self.assertEqual(got[-1].split()[1], r.stdout.decode().split()[2])
+        with tarfile.open(got[0].split()[1]) as tf:
+            self.assertEqual(sorted(tf.getnames()), ["wt", "wt/build", "wt/build.log", "wt/build/deep", "wt/build/deep/o", "wt/build/p"])
+        self.assertEqual(run("count", self.clone, names=b"build/\0").stdout.split()[0], b"2")
+        for bad in (b"../x\0", b"/etc/passwd\0", b"a//b\0"):
+            self.assertEqual(run("files", self.state, "wt", self.clone, names=bad).returncode, 64, bad)
+        with mock.patch.object(R, "LIMIT", 1000), mock.patch.object(sys, "stdin", mock.Mock(buffer=io.BytesIO(b"build.log\0tool.sh\0"))), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(R.main(["count", str(self.clone)]), 1)
+        self.assertIn("MiB", err.getvalue())
 
     def test_a_file_that_changes_while_it_is_archived(self):
         real, calls = R.passed, []
@@ -222,7 +283,9 @@ class Failing(Case):
         run = lambda *a: subprocess.run([sys.executable, "-I", str(ROOT / "lib" / "run_archive.py"), *map(str, a)], input="{}\n", capture_output=True, text=True)
         r = run("run", self.state, NAME, self.run_dir)
         self.assertEqual((r.returncode, r.stdout.split()[0]), (0, "archive"), r.stderr)
-        self.assertEqual(run("run", self.state, NAME).stdout, "nothing\n")
+        self.assertRegex(r.stdout, r"\nstamp [0-9a-f]{64}\n\Z")
+        self.assertEqual(run("stamp", self.run_dir).stdout, r.stdout.splitlines()[-1][6:] + "\n")
+        self.assertRegex(run("run", self.state, NAME).stdout, r"\Anothing\nstamp [0-9a-f]{64}\n\Z")
         for bad in ((), ("run", self.state), ("path", self.state, NAME), ("run", self.state, NAME, self.run_dir, "--gen", "a/b", "x"), ("run", self.state, NAME, "--gen", "x")):
             self.assertEqual(run(*bad).returncode, 64, bad)
         r = run("path", self.state, "../x", self.run_dir)
