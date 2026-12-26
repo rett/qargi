@@ -12,7 +12,7 @@
 # that the real tool is not available and exits 127, so a test that did not bring its own fake cannot reach the real tools, not even through
 # a local run's ladder, which passes over a script and would go on down PATH to the host's client; the
 # locale, time zone and umask are fixed (LANG=C.UTF-8, TZ=UTC, umask 022); git reads no configuration of the host or the user
-# (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1), has a default branch name and starts no maintenance in the background, both from the environment (no identity: a test that commits sets
+# (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1), has a default branch name and starts no maintenance in the background after a commit (a repository that is pushed to needs maintenance.auto=false of its own), both from the environment (no identity: a test that commits sets
 # its own, in the repository or in GIT_AUTHOR_*, as it did when HOME was a fresh directory); no
 # GIT_DIR, GIT_WORK_TREE, SSH_AUTH_SOCK, SSH_ASKPASS, PYTHONPATH or PYTHONSTARTUP; python writes no bytecode into the source tree
 # (PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts and the tests use throughout, so the first `python3` on PATH
