@@ -6,7 +6,7 @@
 154 bash tests/test_finish_auto.sh
 114 bash tests/test_finish_auto_begun.sh
 4 python3 tests/test_finish_auto.py
-13 python3 tests/test_always_ask.py
+15 python3 tests/test_always_ask.py
 134 bash tests/test_feature_review.sh
 145 bash tests/test_feature_review_again.sh
 135 bash tests/test_feature_review_session.sh

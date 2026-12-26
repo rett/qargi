@@ -116,6 +116,21 @@ class Walk(Base):
         for verb in TABLE["verbs"]:
             self.assertEqual((W.verb_of(verb.split()) or (None,))[0], verb)
 
+    def test_the_form_that_writes_is_found_behind_the_options(self):
+        self.rules(always_ask=["history repair"])
+        path = os.path.join(self.state, "history", "demo.jsonl")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            f.write("{torn\n")
+        for words in (["repair", "--project", "demo"], ["--project", "demo", "repair"], ["--project=demo", "repair"], ["--project", "demo", "--", "repair"]):
+            self.refused(self.q("history", *words), "history repair")
+        with open(path) as f:
+            self.assertEqual(f.read(), "{torn\n")
+        for words in (["--project", "demo"], ["show", "--project", "demo"], ["--project", "repair"]):       # these read, and the last names a project
+            self.passed(self.q("history", *words))
+        self.assertEqual(self.q("history", "--project", "demo", "repair", "--approved", "yes, repair it").returncode, 0)
+        self.assertEqual([(e["verb"], e["detail"]) for e in self.audit()][0], ("always-ask", "history --project demo repair"))
+
     def test_a_verb_that_shows_a_plan_first_has_the_option_and_a_row_that_asks(self):
         for verb, now in W.PLANS.items():
             opts = W.verb_of(verb.split())[1]
@@ -210,6 +225,40 @@ class Words(Base):
     def test_a_member_run_is_left_to_its_guard_and_to_the_verb(self):
         self.rules(always_ask=["backlog add"])
         self.passed(self.q("backlog", "add", QARGI_MEMBER_RUN="1"))
+
+
+class Entry(Base):
+    """What bin/qargi itself does with the command line, seen by a verb that prints its arguments, in a copy of the tool."""
+
+    def tool(self, **files):
+        tool = os.path.join(self.t, "tool")
+        for name in ("bin", "lib"):
+            os.makedirs(os.path.join(tool, name))
+            for f in os.listdir(os.path.join(ROOT, name)):
+                os.symlink(os.path.join(ROOT, name, f), os.path.join(tool, name, f))
+        files["backlog.sh"] = '#!/usr/bin/env bash\nprintf "[%s]" "$@"\n'
+        files["qargi"] = open(BIN).read()                                   # it finds its lib by its own real path
+        for f, text in files.items():
+            path = os.path.join(tool, "bin" if f == "qargi" else "lib", f.replace("_py", ".py"))
+            os.unlink(path)
+            with open(path, "w") as out:
+                out.write(text)
+            os.chmod(path, 0o755)
+        return lambda *w: subprocess.run([os.path.join(tool, "bin", "qargi"), *w], env=dict(self.env, QARGI_PROJECT="demo"), cwd=self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    def test_blank_words_are_no_words_for_every_verb(self):
+        q = self.tool()
+        for blank in (" ", "\t", "\n \t", "\x01 "):
+            self.assertEqual(q("backlog", "add", "--approved", blank, "--plan", " ").stdout, "[add][--approved][][--plan][ ]")
+            self.assertEqual(q("backlog", "add", "--approved=" + blank).stdout, "[add][--approved=]")
+        for words in (["--approved", " yes "], ["--approved=yes"], ["--approved", "."], ["--", "--approved", " "], ["--note", "about --approved", " "], ["--approved"]):
+            self.assertEqual(q("backlog", "add", *words).stdout, "".join("[%s]" % w for w in ["add"] + words))
+
+    def test_a_command_line_that_was_cut_off_is_not_run(self):
+        self.rules(always_ask=["backlog add"])
+        q = self.tool(always_ask_py='import os, sys\n\n\ndef main(argv):\n    sys.stdout.write("\\0".join(argv[:2]) + "\\0")\n    sys.stdout.flush()\n    os._exit(1)\n')
+        r = q("backlog", "add", "--note", "a text", "--project", "demo")
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
 
 
 class Unread(Base):

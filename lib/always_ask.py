@@ -15,6 +15,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import approvals  # noqa: E402
 import commands as C  # noqa: E402
+import help  # noqa: E402
 import prefs  # noqa: E402
 import procenv  # noqa: E402
 import refusal  # noqa: E402
@@ -37,8 +38,9 @@ def verb_of(words):
         more = C.ACTOR_WORDS.get((words[0], words[1]), ())
     else:
         name, opts, n, more = words[0], spec.get("opts", ()), 1, C.ACTOR_WORDS.get((words[0], ""), ())
-    if words[n:n + 1] and words[n] in more:                                # the form of a verb that reads which writes: a row of its own
-        name, n = "%s %s" % (name, words[n]), n + 1
+    act = help.action_word(words[n:], more, opts)                          # the form of a verb that reads which writes, wherever the word is: a row of its own
+    if act:
+        name = "%s %s" % (name, act)
     return name, {o["flag"]: o for o in opts}, n
 
 
@@ -72,7 +74,6 @@ def options(words, opts):
 def projects(words, got):
     """The projects whose lists count: those the command line names (a project, one of its roles or features by a word that begins with its name, a run of it), and
     those that hold their repository or the current directory. A project too many asks more, never less."""
-    import help
     names = set(prefs.stored())
     said = [w for w in words + [v for v in got.values() if isinstance(v, str)] if w]
     named = {n for n in names for w in said if w == n or w.startswith(n + "-")}

@@ -29,7 +29,7 @@ The project's value wins over the person's, and the person's over the built-in o
 feature changes a path that `ask_paths` names, it takes them. A pattern names a path, everything under a directory, or, without a slash, a file or directory of that name anywhere; `*` stands for any text, a slash included.
 
 `always_ask` holds for every verb, at the one place all of them pass (`lib/always_ask.py`, called by `bin/qargi`). A verb on the list that runs without the owner's words, in whole or in one
-form, is refused without them (`always-ask`, exit 1, nothing was run). With `--approved WORDS` it runs, and the words are a line `always-ask` of the audit log when the verb
+form, is refused without them (`always-ask`, exit 1, nothing was run). A form that is a word of its own (`history repair`) is found wherever the word is. The verb is the one that was called: what it runs itself on the way is not judged again. With `--approved WORDS` it runs, and the words are a line `always-ask` of the audit log when the verb
 does not record them itself. Only the plan of a verb that shows one first, a dry run and the help pass without words. The lists of the person, of each project that the call names and of those that hold the current directory count.
 A rules file that cannot be read could name any verb, so until it is repaired every such verb is refused without words. The verbs that ask by themselves (`qargi help approvals`) are not touched, and a member's run is judged by its guard.
 The start text of a session names the entries.

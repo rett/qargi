@@ -566,6 +566,11 @@ judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"
 J1=$(jrun)
 { [ "$RC" = 0 ] && [ -d "$J1" ] && has '^judge brief: medium tale 0\.1\.0, rubric fit@[0-9a-f]{12}, 3 items under neutral ids \(2 anchors and the candidate' \
   && has "^then: qargi local verify $J1 " && has "^then: qargi medium judge-record $J1\$" && noword; } && ok "medium judge prepares a run and prints RUN, the pins and how to start and record it" || { no "judge (rc=$RC)"; shown; }
+# the owner's rule always_ask is about the verb the lead runs, not about what that verb runs on the way
+mkdir -p "$T/c/preferences"; asks() { jq -n --arg v "$1" '{schema: 1, values: {always_ask: {value: [$v], since: "2026-01-01T00:00:00Z"}}}' > "$T/c/preferences/person.json"; chmod 600 "$T/c/preferences/person.json"; }
+asks "local prepare"; judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"; { [ "$RC" = 0 ] && [ -d "$(jrun)" ]; } && ok "always_ask on local prepare does not stop medium judge" || { no "judge under always_ask local prepare (rc=$RC)"; shown; }
+run "$DA" local prepare --repo "$R" --scratch "$T/scr"; { [ "$RC" = 1 ] && has 'refused \[always-ask\]'; } && ok "  while local prepare itself is refused" || { no "local prepare under always_ask (rc=$RC)"; shown; }
+rm -r "$T/c/preferences"; rm -f "$(pending)"   # the brief of the run above, which nobody judges
 TASKB=$(sed -n '/^TASK:$/,/^DONE: /p' "$J1/task.md")
 { grep -q '^ROLE: review (class read-only)$' "$J1/task.md" && grep -qxF "DONE: $DA review check ../out" "$J1/task.md" && [ "$(cat "$J1/class")" = read-only ]; } \
   && ok "the judge's run is a read-only review whose DONE is review check ../out of this qargi, by its path" || no "task block of the judge: $(head -3 "$J1/task.md")"

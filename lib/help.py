@@ -1144,6 +1144,22 @@ def _run_record(reg, word, parent=False):
     return None
 
 
+def action_word(words, actions, opts=()):
+    """The first of the words that is one of the ACTIONS of its verb (lib/commands.py ACTOR_WORDS), or None: anywhere among them, before or after the options and after
+    a -- too, as the reader of such a verb takes it (argparse). The value of an option that takes one (opts, as the verb describes them) is no action."""
+    takes, after, skip = {o["flag"] for o in opts if o.get("arg")}, False, False
+    for w in words:
+        if skip:
+            skip = False
+        elif not after and w == "--":
+            after = True
+        elif not after and w in takes:
+            skip = True
+        elif w in actions:
+            return w
+    return None
+
+
 def actor_gate(argv):
     """The narrowing of a session that carries a coordinator label. argv is the command line after `qargi` (area, verb, arguments). Returns 0 to go on,
     2 with the message on standard error when the label is not valid or the command line is not a coordinator's. No label (unset or empty): 0, nothing
@@ -1177,10 +1193,11 @@ def actor_gate(argv):
     if subs is not None and body and body[0] not in subs:    # fail closed: the script dispatches on its first word, and only the listed ones are a coordinator's
         print(actor_refusal(label, "run %s %s" % (where, body[0] or '""')), file=sys.stderr)
         return 2
+    act = action_word(body, C.ACTOR_WORDS.get((area, verb), ()), (vs[verb] if verb else C.COMMANDS[area]).get("opts", ()))
+    if act:
+        print(actor_refusal(label, "run %s %s" % (where, act)), file=sys.stderr)
+        return 2
     for w in body:
-        if w in C.ACTOR_WORDS.get((area, verb), ()):
-            print(actor_refusal(label, "run %s %s" % (where, w)), file=sys.stderr)
-            return 2
         for o in C.ACTOR_ANY_OPTS:
             if w == o or w.startswith(o + "="):
                 print(actor_refusal(label, "run a command line with %s (%s)" % (o, where)), file=sys.stderr)

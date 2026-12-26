@@ -59,7 +59,18 @@ answers '.marshal.seat = {mode: "managed"}'; refused fa finish-needs-words seat 
 answers 'del(.branches)'; refused fa finish-needs-words deploy "the set-up answer is not given"
 grep -q 'qargi project set app branches.develop_deploys false' "$T/why" && ok "  the refusal names the one answer and the command that stores it" || no "deploy text: $(cat "$T/why")"
 answers '.branches.develop_deploys = true'; refused fa finish-needs-words deploy "a push to develop deploys"; cp "$T/answers" "$P"
-# another stored project of the repository
+# the words of the owner that are blank are none
+rules person finish '"ask"'; s0=$(state fa); finish fa --plan "$TOK" --approved "$(printf ' \t\n ')"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && [ "$(state fa)" = "$s0" ] && ok "an approval of blanks alone is no approval" || no "blank words: rc=$rc $(out)"
+# a refusal comes before the merge is made, and a dry run with the token meets it too
+printf '#!/bin/sh\n: > "%s"\n' "$T/merged" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
+finish fa --plan "$TOK"; [ "$rc" = 1 ] && [ ! -e "$T/merged" ] && ok "a condition that fails stops the finish before the merge is made" || no "merge made: rc=$rc $(out)"
+finish fa --plan "$TOK" --dry-run; [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && ok "a dry run with the token says so too" || no "dry run: rc=$rc $(out)"
+rm -f "$R/.git/hooks/commit-msg"; norules
+# another stored project of the repository, and one of another repository
+git init -q "$T/far"; jq --arg p "$T/far" '.project = "zz" | .repo.path = $p | .test_command = "false" | .branches.develop_deploys = true' "$T/answers" > "$C/projects/zz.json"; rules zz finish '"ask"'
+finish fa --plan "$TOK" --dry-run; [ "$rc" = 0 ] && saw '^  rule: finish is auto and autonomy is act for app$' && saw 'the apply of finish would go on' && ok "a stored project of another repository has no say" || no "unrelated project: $(out)"
+norules
 other() { jq --arg p "$1" ".project = \"zz\" | .repo.path = \$p | $2" "$T/answers" > "$C/projects/zz.json"; }
 other "$R" .; finish fa --plan "$TOK" --dry-run; [ "$rc" = 0 ] && saw 'rule: finish is auto and autonomy is act for app, zz' && ok "a second project with the same checks changes nothing" || no "second project: $(out)"
 for c in '.test_command = "false"' '.gates = [{"name": "a", "command": "true"}]' '.release.test_command = "x"'; do other "$R" "$c"; refused fa finish-needs-words checks "a second project of the repository with $c"; done
