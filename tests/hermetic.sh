@@ -10,7 +10,8 @@
 # first program on PATH named after a runtime's client (ant, claude, codex, grok, gemini and each runtime and command word of
 # lib/providers/*.json) is a native stop in HERMETIC/stop, right after HERMETIC/bin, made by tests/hermetic.py (read it there): it prints
 # that the real tool is not available and exits 127, so a test that did not bring its own fake cannot reach the real tools, not even through
-# a local run's ladder, which passes over a script and would go on down PATH to the host's client; the
+# a local run's ladder, which passes over a script and would go on down PATH to the host's client; an installed qargi of the host is not on PATH
+# (hide_tool of tests/hermetic.py), so a step that relies on one fails here as on a host without; the
 # locale, time zone and umask are fixed (LANG=C.UTF-8, TZ=UTC, umask 022); git reads no configuration of the host or the user
 # (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1), has a default branch name and starts no maintenance in the background after a commit (a repository that is pushed to needs maintenance.auto=false of its own), both from the environment (no identity: a test that commits sets
 # its own, in the repository or in GIT_AUTHOR_*, as it did when HOME was a fresh directory); no
@@ -40,7 +41,7 @@ fi
 HERMETIC=$(command mktemp -d) || { echo "hermetic test: cannot make a temporary directory" >&2; exit 1; }
 mkdir -p "$HERMETIC/home" "$HERMETIC/bin" "$HERMETIC/tmp"
 # the native stops (tests/hermetic.py): a test does not run without them
-python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" \
+_path=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" "$HERMETIC/path") \
   || { echo "hermetic test: cannot make the native stops in $HERMETIC/stop" >&2; rm -rf "$HERMETIC"; exit 1; }
 # the wrapper: the real python3 with -B. `python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script and test starts that way.
 # In a suite run it also names the bytecode cache of the run (tests/bytecode.py), through HERMETIC/pyc: a directory of the test's own that links the parts of
@@ -71,7 +72,8 @@ if _py=$(command -v python3); then
   chmod 755 "$HERMETIC/bin/python3"
 fi
 unset _py _pyc _d
-export HOME=$HERMETIC/home QARGI_CONF=$HERMETIC/conf QARGI_STATE=$HERMETIC/state PATH=$HERMETIC/bin:$HERMETIC/stop:$PATH
+export HOME=$HERMETIC/home QARGI_CONF=$HERMETIC/conf QARGI_STATE=$HERMETIC/state PATH=$HERMETIC/bin:$HERMETIC/stop:$_path
+unset _path
 export XDG_CONFIG_HOME=$HERMETIC/home/.config XDG_STATE_HOME=$HERMETIC/home/.local/state
 # what the test and the verbs it runs make with mktemp goes into the test's own temporary directory (HERMETIC), removed with it; the
 # directory of the caller (HERMETIC's parent) is left as it was
