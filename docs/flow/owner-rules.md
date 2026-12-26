@@ -90,9 +90,11 @@ until the path of the lost project is corrected or the project is removed.
 What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
 does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:
 among them a change of `budget_cents`, linking or removing a skill or a tool, storing a whole answers file with `qargi project init`, and any push, and a
-merge into a long-lived branch, made by hand with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. The rules take at
-most 4200 characters; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
-the open features and the memory tiers get what is left. When the rules cannot be put together, one line tells the session to ask before every operation that
+merge into a long-lived branch, made by hand with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. What a verb asks for by itself is not listed there but in
+`qargi help approvals`. Verbs of one kind share one text in the table, so a new verb does not make the rules longer. The built-in rules take about 2000 characters
+(a test keeps them under 2050), and with stored rules at most 4200; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
+the open features and the memory tiers get what is left. A note that does not fit whole is cut to that room when 1000 characters of it fit, with a line that
+says how long it is and where to read it, and is listed as not loaded otherwise. When the rules cannot be put together, one line tells the session to ask before every operation that
 changes something others use.
 
 ## Another machine
