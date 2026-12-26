@@ -1,6 +1,6 @@
 ---
 name: gitflow-member
-description: "Your part of a git-flow project as a member: work on agent/SLUG from the BASE you were given, leave the long-lived branches and merges to the lead, and run only the checks that cover your change."
+description: "Your part of a git-flow project as a member: work on agent/SLUG from the BASE you were given, leave the long-lived branches and merges to the lead, and run only the checks your contract requires."
 ---
 # Git-flow, the member's part
 
@@ -19,7 +19,7 @@ description: "Your part of a git-flow project as a member: work on agent/SLUG fr
 - Do not rebase or merge to catch up: report that BASE moved (old and new sha) or which files conflict.
 
 ## Checks
-- Run the DONE check and the PROFILE checks for paths you touched, nothing wider.
+- Run the DONE check and every check your contract requires, nothing wider.
 - The whole-suite run per feature is the lead's, unless DONE is the suite. A project may declare gates, which `feature verify` and `release verify` run in order, stopping at the first failure; also the lead's.
 
 ## Commits

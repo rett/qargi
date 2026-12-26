@@ -11,7 +11,7 @@ exit 0
 In Claude Code a line that starts with `!` runs as a shell command in the session; use it for a command the person must run, such as one that needs their terminal.
 exit 0
 >>> notes exploration --project demo 
-To map a repository and find call sites, use a read-only exploration subagent on a small model (Haiku) inside your own context, then act on the result.
+For a wide search across many files, use a read-only exploration subagent on a small model (Haiku); look up a known file or symbol yourself.
 exit 0
 >>> notes identity --project demo 
 The SessionStart hook (`qargi hook session-start`) appends `export QARGI_LEAD='ID'`, ID being the session id, to the file named by `CLAUDE_ENV_FILE`, so the later commands of the session know their lead identity. Tested by qargi: the line is written when `CLAUDE_ENV_FILE` is set and `QARGI_LEAD` is not. Not verified: that Claude Code reads that file in a real session. Without it start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. The anonymous instance id works but only warns.
@@ -44,7 +44,7 @@ exit 0
 In Claude Code a line that starts with `!` runs as a shell command in the session; use it for a command the person must run, such as one that needs their terminal.
 exit 0
 >>> notes exploration --project demo --lead-runtime claude-code
-To map a repository and find call sites, use a read-only exploration subagent on a small model (Haiku) inside your own context, then act on the result.
+For a wide search across many files, use a read-only exploration subagent on a small model (Haiku); look up a known file or symbol yourself.
 exit 0
 >>> notes identity --project demo --lead-runtime claude-code
 The SessionStart hook (`qargi hook session-start`) appends `export QARGI_LEAD='ID'`, ID being the session id, to the file named by `CLAUDE_ENV_FILE`, so the later commands of the session know their lead identity. Tested by qargi: the line is written when `CLAUDE_ENV_FILE` is set and `QARGI_LEAD` is not. Not verified: that Claude Code reads that file in a real session. Without it start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. The anonymous instance id works but only warns.

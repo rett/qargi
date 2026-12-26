@@ -10,7 +10,7 @@ A new session knows only what is stored. `qargi marshal handoff` prints that sta
 
 ## When to hand off
 
-Run `qargi lead compact-check --advise`: exit 0 means a compact is safe now, 1 lists what to clear first; it prints what to re-read after. The stage lines of `feature finish`, the last `feature merge`, `release finish` and `marshal handoff` say the same from 40% of a known window (on an assumed one: the tokens, "window unknown", no advice). A compact and a restart are the owner's commands: ask, never run them. Hand off after a skill, agent or settings change a running session cannot reload, or when the owner asks. Open runs need no clean before the next `qargi feature finish`: verify and clean accept qargi's own moves. A reboot loses runs on a tmpfs: apply the verified ones first, or later `qargi review apply --from-saved ID`.
+Run `qargi lead compact-check --advise`: exit 0 means a compact is safe now, 1 lists what to clear first; it prints what to re-read after. The stage lines of `feature finish`, the last `feature merge`, `release finish` and `marshal handoff` say the same from 40% of a known window (on an assumed one: the tokens, "window unknown", no advice). A compact and a restart are the owner's commands: ask, never run them. Hand off after a skill, agent or settings change a running session cannot reload, or when the owner asks. Merged runs need no clean before the next `qargi feature finish`: verify and clean accept qargi's own moves. A reboot loses runs on a tmpfs: apply the verified ones first, or later `qargi review apply --from-saved ID`.
 
 ## The procedure
 
