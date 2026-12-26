@@ -61,4 +61,6 @@ The owner signature checks print their code in the message (`qargi owner signers
 
 A receipt of a verified signature (schema `qargi.owner-sig-receipt/1`) names the principal, the namespace, the key fingerprint and type, the application, the flags it reported and the flags required, the line of the file, the digest of the file, whether it was unprotected and the time. A release's receipt is `PROJECT-VERSION.owner.json` in the state's `release` directory.
 
+`qargi upgrade` prints what the signature of a tag is by this file, and with the owner's rule `upgrade_signed` at `required` it goes only to a tag that verifies ([Upgrading the installed tool](../install-and-upgrade/README.md#upgrading-the-installed-tool)).
+
 `qargi doctor` has a check `owner-sk`, and `make doctor` a line, for whether the `ssh-keygen` that verifies the signatures verifies a security-key signature; see [Checking the host](../install-and-upgrade/README.md#checking-the-host).

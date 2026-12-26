@@ -21,7 +21,7 @@ looks like a token):
   no token: the call is wrapped with a null token and its whole text in output.
 
 COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
-approval, only the person's words do. A verb whose token is enough (class go of lib/approvals.json) prints a hint that names the token and no
+approval, only the person's words do. A verb that has a form whose token is enough (token or go in its row of lib/approvals.json; the upgrade is one) prints a hint that names the token and no
 --approved; COMMAND LINE has none then either. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
 wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
 --target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH); a flag written before such a verb
@@ -89,10 +89,13 @@ def token_line(out):
     return m.group(1) if m else None
 
 
-def needs_words(out, token):
-    """False when the hint of the final token line gives the command with the token and without --approved: the verb asks for no words."""
+def needs_words(name, out, token):
+    """False when the verb NAME has a form that needs no words (lib/approvals.json) and the hint of the final token line has the token and no --approved."""
+    sys.path.insert(0, HERE)
+    import approvals
+    row = ((approvals.load() or {}).get("verbs") or {}).get(name) or {}
     _, line = last_line(out)
-    return not ("--plan " + token in (line or "") and "--approved" not in line)
+    return not ((row.get("token") or row.get("go")) and "--plan " + token in (line or "") and "--approved" not in line)
 
 
 def plan_text(out, token):
@@ -191,7 +194,7 @@ def main(argv):
     code = r.returncode if r.returncode >= 0 else 128 - r.returncode
     if token:
         apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token]
-                         + (["--approved", '"%s"' % GO_AHEAD] if needs_words(out, token) else []))
+                         + (["--approved", '"%s"' % GO_AHEAD] if needs_words(name, out, token) else []))
         doc = {"verb": name, "plan": plan_text(out, token), "token": token, "apply": apply, "exit": code}
     else:
         doc = {"verb": name, "plan": None, "token": None, "output": out, "exit": code}

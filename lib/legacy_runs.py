@@ -47,8 +47,8 @@ def measure(path):
     return total, len(rows) - 1, h.hexdigest()
 
 
-def member_marks():
-    """The set of runs that some process names in QARGI_MEMBER_RUN: one pass over /proc."""
+def member_marks(home=None):
+    """The set of runs that some process names in QARGI_MEMBER_RUN: one pass over /proc. With HOME only of the processes that have this directory as their HOME."""
     seen = set()
     try:
         pids = [n for n in os.listdir("/proc") if n.isdigit()]
@@ -58,9 +58,12 @@ def member_marks():
     for p in pids:
         try:
             with open("/proc/%s/environ" % p, "rb") as f:
-                for item in f.read(1 << 20).split(b"\0"):
-                    if item.startswith(key):
-                        seen.add(os.fsdecode(item[len(key):]))
+                items = f.read(1 << 20).split(b"\0")
+            if home is not None and not any(i.startswith(b"HOME=") and os.path.realpath(os.fsdecode(i[5:])) == os.path.realpath(home) for i in items):
+                continue
+            for item in items:
+                if item.startswith(key) and item != key:             # set but empty is no member (marshal_refs.in_member_run)
+                    seen.add(os.fsdecode(item[len(key):]))
         except OSError:
             continue
     return seen
