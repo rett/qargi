@@ -969,6 +969,10 @@ at most 512 MiB; the output and the audit line name it), and the worktree goes o
 objects lie elsewhere), the plan lists the branch as kept, with the reason; when they changed since,
 the branch and its worktree are kept with the reason, and no words change that: move the files away, or remove the worktree yourself.
 
+`qargi feature finish` does the same with the worktree of the feature, and of each member of a join, which it removes with the branch: the plan has a `worktree of feature/NAME:` line,
+the token covers the files, and they are archived before the worktree goes. When they cannot be archived or changed since the plan, the finish goes through (the merge, and the push of
+develop) and that worktree and its branch stay. It says why and names `qargi branch prune`, which archives and removes both later. A member that stays keeps its lease.
+
 `qargi branch prune --agents [--dry-run]` is the exception to the plan: it deletes the merged `agent/*` branches of the repository at
 once, with no plan token and no approval, because the tip of each stays reachable from the merge that took it in. It prints what it
 deletes (each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with

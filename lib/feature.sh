@@ -602,6 +602,46 @@ join_plan_lines() {
     [ -z "${JRD[i]}" ] || journal_reach_plan remote "refs/heads/feature/$n" "${JRD[i]}" "    "
   done
 }
+# finish_worktrees BRANCH... -> WTS, {BRANCH: {path, files, why}} (files as wt_count prints them, empty with the reason in why when they cannot be archived), and WTLINES for the
+# token. A worktree with uncommitted changes is left out: its branch is not deleted either.
+WTS='{}' WTLINES=''
+finish_worktrees() {
+  local b w wf why
+  WTS='{}' WTLINES=''
+  for b in "$@"; do
+    w=$(wt_of "$b")
+    [ -n "$w" ] && [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || continue
+    why=''; wf=$(wt_count "$w") || { why=${wf#not archived: }; wf=''; }
+    WTS=$(jq -c --arg b "$b" --arg w "$w" --arg f "$wf" --arg y "$why" '.[$b] = {path: $w, files: $f, why: $y}' <<<"$WTS")
+    WTLINES+="worktree $b $w ${wf:-kept}"$'\n'
+  done
+}
+finish_worktree_lines() {
+  local b w wf why
+  while IFS=$'\t' read -r b w wf why; do
+    [ -n "$b" ] && [ -e "$w" ] || continue   # gone already on the completion of a finish that was cut off
+    if [ "$wf" = - ]; then echo "worktree of $b: $w stays, and so does the branch here: the ignored or untracked files in it cannot be archived: $why"
+    else wf=$(wt_kept_line "$wf"); echo "worktree of $b: $w is removed${wf:+ ($wf)}"; fi
+  done < <(jq -r 'to_entries[] | [.key, .value.path, (if .value.files == "" then "-" else .value.files end), .value.why] | @tsv' <<<"$WTS")
+}
+# finish_worktree_go BRANCH -> 0 when no worktree holds BRANCH any more, so it can be deleted; 1 when both stay, the reason and the next step on standard error
+finish_worktree_go() {
+  local w wf why=''
+  w=$(wt_of "$1"); [ -n "$w" ] || return 0
+  wf=$(jq -r --arg b "$1" --arg w "$w" '.[$b] // {} | if .path == $w then .files else "" end' <<<"$WTS")
+  # empty also for a worktree made after the plan and for a record from before the files were counted: only one without such files goes then
+  if [ -z "$wf" ]; then
+    if ! wf=$(wt_count "$w"); then why="its ignored or untracked files cannot be archived: ${wf#not archived: }"
+    elif [ "${wf%% *}" != 0 ]; then why="the plan of this finish did not cover the ${wf%% *} ignored or untracked file(s) in it"; fi
+  fi
+  if [ -z "$why" ] && why=$(wt_archive "$1" "$w" "$wf" feature:finish-worktree); then
+    wt_drop "$1"
+    [ -e "$w" ] || return 0
+    why="it is still there"
+  fi
+  echo "qargi: warning: kept $1 and its worktree $w: $why. The merge into develop is done and needs neither. Next: look at the files in $w, then qargi branch prune --project $PROJ, which archives them and removes both" >&2
+  return 1
+}
 # join_land -> in the tail of finish (fresh or completed), once develop holds the merge: each member of the record (JMEMB) whose head now is the one the plan
 # named and is inside develop lands (its branch is deleted as finish deletes its own, unless --keep, its tip on origin too when the plan named it, and its lease is released); a member
 # that moved after the plan (to a head develop holds or not), or whose branch is not deleted because it is checked out outside the worktree root or in a worktree with
@@ -628,8 +668,9 @@ join_land() {
       # a branch that is not deleted stays open: it keeps its lease, as a member that moved does (only --keep keeps the branch and releases the lease)
       if [ -n "$w" ] && ! wt_in_root "$w"; then echo "note: member feature/$n is checked out in $w: it is not deleted, and so its lease is kept" >&2; continue
       elif [ -n "$w" ] && [ -n "$(git -C "$w" status --porcelain 2>/dev/null)" ]; then echo "note: member feature/$n is checked out in $w, which has uncommitted changes: it is not deleted, and so its lease is kept" >&2; continue
+      elif ! finish_worktree_go "feature/$n"; then echo "note: member feature/$n is not deleted, and so its lease is kept" >&2; continue
       else
-        wt_drop "feature/$n"; g update-ref -d "refs/heads/feature/$n" "$cur"
+        g update-ref -d "refs/heads/feature/$n" "$cur"
         journal_reach local "refs/heads/feature/$n" "$cur" feature:finish; journal_ref "$REPO" "refs/heads/feature/$n" "$cur" "" feature:finish; del=1
       fi
     fi
@@ -939,7 +980,8 @@ feature_finish_tail() {
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then
     # commits the lead made on the branch with git moved it without a journal line, so the journal is first brought up to the merged head (journal_reach):
     # a run prepared before such a commit then finds the deletion too
-    if [ "$(sha_of "$BR")" = "$h" ]; then wt_drop "$BR"; g update-ref -d "refs/heads/$BR" "$h"; journal_reach local "refs/heads/$BR" "$h" feature:finish; journal_ref "$REPO" "refs/heads/$BR" "$h" "" feature:finish
+    if [ "$(sha_of "$BR")" = "$h" ]; then
+      if finish_worktree_go "$BR"; then g update-ref -d "refs/heads/$BR" "$h"; journal_reach local "refs/heads/$BR" "$h" feature:finish; journal_ref "$REPO" "refs/heads/$BR" "$h" "" feature:finish; fi
     elif branch_exists "$BR"; then echo "note: $BR is at $(sha_of "$BR") now, not at the merged ${h:0:7}: it is not deleted" >&2; fi
     intent_mark "$key" branch
   fi
@@ -950,7 +992,7 @@ feature_finish_tail() {
   fi
   hold_end
   marshal_finish "$PROJ" "$NAME_ARG" || echo "qargi: warning: the marshal record of $NAME_ARG was not marked finished (see above); the merge is done" >&2
-  echo "merged $BR into develop ($(g rev-parse --short develop))$([ -n "$KEEP" ] || echo "; deleted $BR")$([ -n "$remote" ] || echo "; the whole-suite run carries over to develop")"
+  echo "merged $BR into develop ($(g rev-parse --short develop))$([ -n "$KEEP" ] || branch_exists "$BR" || echo "; deleted $BR")$([ -n "$remote" ] || echo "; the whole-suite run carries over to develop")"
   [ -z "$remote" ] || echo "develop keeps no whole-suite record from this finish (the run was on another host): before qargi release start, run qargi release verify VERSION here"
   parking_follow
   if g remote get-url origin >/dev/null 2>&1; then
@@ -1117,6 +1159,7 @@ feature_finish_resume() {
   RESUMING=1
   # a join: the members of the record, each asked of the marshal as at the finish
   JMEMB=$(jq -c '.ctx.members // empty' "$f")
+  WTS=$(jq -c '.ctx.worktrees // {}' "$f")   # not counted again: files that changed since the plan keep their worktree
   for n in $(jq -r '.[]?.name' <<<"${JMEMB:-[]}"); do if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi; done
   tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
          | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
@@ -1129,6 +1172,7 @@ feature_finish_resume() {
   [ -z "$EXPECT_TREE" ] || echo "  expect tree: $EXPECT_TREE (develop does not move to a merge of another tree)"
   [ -z "$RD_FRESH" ] || echo "  push addresses: $OD_SHOW (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them${rdel:+, and origin/$BR is not deleted})"
   [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"
+  [ -n "$KEEP" ] || finish_worktree_lines
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal
   [ -n "$KEEP" ] || intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
@@ -1433,11 +1477,15 @@ case $verb in
     # the push and the deletion. A finish that changes nothing on origin does not read them: its plan and token are what they were before they were bound
     # a join: each member's name, its head and its tip on origin that the finish deletes (JPLAN, one line each, under the token), and the record's members (JMEMB)
     join_plan
+    if [ -z "$KEEP" ]; then
+      wtb=("$BR"); for i in ${JN[@]+"${!JN[@]}"}; do [ -z "${JC[i]}" ] || wtb+=("feature/${JN[i]}"); done
+      finish_worktrees "${wtb[@]}"
+    fi
     pdest='' pfp='' plabel=''
     if [ -n "$pushd" ] || [ -n "$rdel" ] || [ -n "$JRDEL" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
     # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     trailer_plan_line "$BR" "$h"   # with the rule on, that no commit has a refused line; nothing with it off
@@ -1446,6 +1494,7 @@ case $verb in
     [ -z "$rnote" ] || echo "  note: $rnote"
     if [ -n "$PROOF_LINE" ]; then echo "proof line: $PROOF_LINE"; else echo "proof line: none ($PROOF_WHY)"; fi
     [ -z "$JPLAN" ] || join_plan_lines
+    finish_worktree_lines
     [ -z "$EXPECT_TREE" ] || echo "expect tree: $EXPECT_TREE (a merge into develop of another tree is refused and nothing moves)"
     # the commits the lead made with git on the branch, which the deletion takes into the journal (journal_reach): how many, and from where to where
     [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/$BR" "$h"
@@ -1461,7 +1510,7 @@ case $verb in
       echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"
@@ -1535,9 +1584,9 @@ case $verb in
     fi
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
-      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" \
+      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],
-        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp} + (if $members == [] then {} else {members:$members} end)), done:[]}')"
+        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp} + (if $members == [] then {} else {members:$members} end) + (if $wts == {} then {} else {worktrees:$wts} end)), done:[]}')"
     if [ -n "$pushd" ]; then
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the journal line names, read with the push addresses right before the push

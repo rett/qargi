@@ -639,7 +639,9 @@ COMMANDS = {
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
                            [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
-                                 "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. " + FINISH_AUTO_NOTE + "With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. "
+                                 "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. " + FINISH_AUTO_NOTE + "The worktree that qargi made for the feature goes with its branch: the ignored and untracked files in it are counted in the plan, covered by its token and archived in "
+                                "STATE/runs-archive first; when they cannot be archived, or changed since the plan, the worktree and the branch stay, the finish goes through and says so. "
+                                "With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. "
                                  "Origin's develop is asked live with git ls-remote and never fetched, in the plan, the apply and --dry-run alike: a tip this repository does not have, "
                                  "or one develop does not contain, is refused (exit 1, code finish-develop-behind-origin, nothing fetched or changed); fetch and reconcile develop first. With the answer branches.delete_merged "
                                  "local+remote (default local) it also deletes the feature branch on origin when origin has it (asked live) and holds nothing the feature lacks; the plan shows "

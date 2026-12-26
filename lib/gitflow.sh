@@ -512,6 +512,31 @@ wt_drop() {
   if g worktree remove "$w" 2>/dev/null; then echo "removed the worktree $w"; rmdir -p "$(dirname "$w")" 2>/dev/null || true
   else echo "qargi: warning: could not remove the worktree $w; remove it yourself: git worktree remove $w" >&2; fi
 }
+# wt_files WORKTREE -> the files the removal would drop unseen: untracked, ignored, assume-unchanged, skip-worktree. 1, with git's reason, when git says that it left something out: it
+# skips a directory it cannot open, and still exits 0
+wt_files() {
+  local said
+  { said=$({ LC_ALL=C git -C "$1" ls-files -z --others && LC_ALL=C git -C "$1" ls-files -z -v | sed -zn 's/^[a-zS] //p'; } 2>&1 >&3); } 3>&1 && [ -z "$said" ] && return 0
+  echo "not archived: git cannot list its files: ${said%%$'\n'*}" >&2; return 1
+}
+# wt_said TEXT -> the reason why not, of what wt_files and lib/run_archive.py said together
+wt_said() { local l; l=$(grep -m1 '^not archived: ' <<<"$1") || l="not archived: ${1%%$'\n'*}"; echo "$l"; }
+# wt_count WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when they cannot be archived
+wt_count() { local out; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { wt_said "$out"; return 1; }; echo "$out"; }
+# wt_archive BRANCH WORKTREE COUNTED AUDIT-VERB -> 0 when the worktree may go: the files wt_count counted for the plan are in an archive and are still the same. Else the reason, and 1
+wt_archive() {
+  local out n=${3%% *} name=worktree-${1//[!A-Za-z0-9._-]/-}
+  if [ "$n" != 0 ]; then
+    out=$(set -o pipefail; { wt_files "$2" | python3 -I "$QARGI_TOOL/lib/run_archive.py" files "$DA_STATE" "${name:0:120}" "$2"; } 2>&1) || { wt_said "$out"; return 1; }
+    if [[ $out = "archive "* ]]; then
+      out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}
+      audit_log "$4" "$PROJ $1: $n ignored or untracked file(s) of $2 archived to $out; removing it" || { echo "the audit log could not be written"; return 1; }
+      echo "archived the $n ignored or untracked file(s) of $2: $out (tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY unpacks them)" >&2
+    fi
+  fi
+  [ "$(wt_count "$2")" = "$3" ] || { echo "its ignored or untracked files changed since the plan"; return 1; }
+}
+wt_kept_line() { local n b; read -r n b _ <<<"$1"; [ "${n:-0}" = 0 ] || echo "$n ignored or untracked file(s) in it, $b bytes, are archived first"; }
 # wt_outside_report -> a line for each worktree of the project that is not under the root, with the git worktree move that fixes it. Not
 # reported: the main checkout, any worktree inside it (the agent runtime makes its own there; qargi never does, validate forbids a root
 # inside the repository) and qargi's temporary worktrees under the state directory.
