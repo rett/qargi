@@ -64,7 +64,7 @@ concurrency:
 # Running all steps in sequence at the slow threshold would take about seven hours before setup
 # (now 17447 s x 1.5 = 436 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
-# 1761 s, so 1.5 x 1761 s + 600 s = 3241.5 s = 54.025 min, rounded up to 55 min. Smoke keeps its 60 min limit.
+# 1888 s, so 1.5 x 1888 s + 600 s = 3432 s = 57.2 min, rounded up to 60 min. Smoke keeps its 60 min limit.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
 # Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
 # 1.5 x (9 + 37 + 4 + 76) s + 600 s = 789 s = 13.15 min, rounded up to 15 min.
