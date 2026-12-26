@@ -1595,6 +1595,7 @@ PY
       fi
     done < <(pymod provider skills-dirs $pv 2>/dev/null </dev/null)
     qs=$(jq -r --arg st "$stored" 'if $st == "" then .questions[] else empty end' <<<"$det")
+    [ -z "$APPROVED" ] || qs=$(grep -v '^branches\.develop_deploys: ' <<<"$qs") || true   # deploys_ask asks it at the end, with the commands
     if [ -n "$qs" ]; then echo; echo "questions:"; sed 's/^/  - /' <<<"$qs"; fi
     echo
     if [ -n "$stored" ] && [ -z "$force" ]; then

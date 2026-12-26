@@ -642,6 +642,54 @@ class Verbs(unittest.TestCase):
         r = attach({}, "--force", env=self.member)                  # nothing of them changes: a member is not refused for them
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_no_way_to_store_a_project_turns_develop_deploys_loose_and_the_question_comes_once(self):
+        """branches.develop_deploys: init, init --force, attach, attach --force, and init after a removal store no `no` without the owner's words, keep a stored
+        answer or ask more; each ends with the set-up question once while there is no answer, and without it when there is one."""
+        f, qt, repo = os.path.join(self.t, "w.json"), self.tool(), self.repo("repo")
+        subprocess.run(["git", "-C", repo, "branch", "develop"], check=True, env=self.env)
+        ask = "deploy or publish anything"
+
+        def init(value, *more):
+            self.write(f, dict(self.template, **({} if value is None else {"branches": {"develop_deploys": value}})))
+            return self.q("project", "init", "demo", "--answers", f, *more)
+
+        def attach(value, *more):
+            e = dict(self.env, PUSH_TEST_EXTRA=json.dumps({} if value is None else {"branches": {"develop_deploys": value}}))
+            args = ("project", "attach", repo, "--name", "afp", "--url", "https://github.com/example/afp") + more
+            r = self.q(*args, env=e, tool=qt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return self.q(*args, "--plan", self.token(r), "--approved", "go", env=e, tool=qt), r
+        for value in (None, True, False):
+            self.put(branches={} if value is None else {"develop_deploys": value})
+            for new in (None, True, False):
+                before, looser = self.raw(), {True: 0, None: 1, False: 2}[new] > {True: 0, None: 1, False: 2}[value]
+                r = init(new, "--force")
+                self.assertEqual(r.returncode, 1 if looser else 0, (value, new, r.stdout, r.stderr))
+                self.assertEqual(r.stdout.count(ask), 1 if new is None and not looser else 0, (value, new, r.stdout))
+                if looser:
+                    self.assertIn("push-answer-unapproved", r.stderr)
+                    self.assertEqual(self.raw(), before)
+                self.put(branches={} if value is None else {"develop_deploys": value})
+        afp = os.path.join(self.t, "c", "projects", "afp.json")
+        self.assertEqual(attach(False)[0].returncode, 1)
+        self.assertFalse(os.path.exists(afp))
+        done, plan = attach(None)
+        self.assertEqual((done.returncode, done.stdout.count(ask), plan.stdout.count(ask)), (0, 1, 1), done.stdout)
+        for value in (True, False):
+            doc = self.stored(afp)
+            doc["branches"] = {"develop_deploys": value}
+            self.write(afp, doc)
+            done, plan = attach(None, "--force")
+            self.assertEqual((done.returncode, done.stdout.count(ask), plan.stdout.count(ask), self.stored(afp)["branches"]["develop_deploys"]), (0, 0, 0, value), done.stdout + done.stderr)
+        self.put(branches={"develop_deploys": True})                       # removed and stored again
+        r = self.q("project", "remove", "demo")
+        r = self.q("project", "remove", "demo", "--plan", self.token(r), "--approved", "go")
+        self.assertEqual((r.returncode, os.path.exists(self.stored_path)), (0, False), r.stdout + r.stderr)
+        r = init(False)
+        self.assertEqual((r.returncode, os.path.exists(self.stored_path)), (1, False), r.stdout + r.stderr)
+        r = init(None)
+        self.assertEqual((r.returncode, r.stdout.count(ask), self.stored().get("branches", {})), (0, 1, {}), r.stdout + r.stderr)
+
     def test_new_stores_no_wider_file(self):
         qt = self.tool()
 
