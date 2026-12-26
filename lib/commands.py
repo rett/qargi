@@ -3481,7 +3481,7 @@ COMMANDS["medium"] = {
                             "brief holds the rubric, the prompt, the anchors and the candidate, shuffled under neutral ids (item-1, item-2 ...), "
                             "without labels, and the closed answer schema: per item its id, a score per criterion, the verdict pass or block and quotes from the "
                             "item. It holds nothing of how the spec was made. The run is prepared through qargi local prepare, role review (read-only), DONE "
-                            "qargi review check ../out, with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
+                            "qargi review check ../out (the qargi that prepares the run, by its path), with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
                             "works: the order comes from a seed that is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the "
                             "pending file (STATE/media/judge/pending, named by an HMAC of the run's path) keeps the pins, the nonce, the candidate's text and a "
                             "commitment to the key; judge-record rebuilds the key and records only when it matches. A process of the lead's user can still read "

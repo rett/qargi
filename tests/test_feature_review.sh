@@ -14,6 +14,8 @@ fail=0 rc=0
 # shellcheck source=feature_review_setup.sh
 . tests/feature_review_setup.sh
 
+[ -z "$(type -P qargi)" ] || no "(setup) a qargi is on PATH: $(type -P qargi)"   # tests/hermetic.sh hides the host's; the tool of this test is called by its path
+
 # --- 1. one command: a sign-off at the head and a closed run
 feature one "$CHANGE"
 says accept "$CIPART"
@@ -29,6 +31,7 @@ rep=$(sed -n 's/^report: //p' "$T/o"); { grep -q '^SECRET_SCAN=' "$rep" && [ "$(
 { grep -qF "The head is $H1" "$T/prompt" && grep -qF 'Changed CI definitions: 2' "$T/prompt" && grep -qF -- '- .github/workflows/old.yml' "$T/prompt" && grep -qF 'Changed test files: 2' "$T/prompt" \
     && grep -qF -- '- tests/test_x.sh' "$T/prompt" && grep -qF 'the whole suite has not run at this head' "$T/prompt" && grep -qF '3 insertions' "$T/prompt" || grep -qE '[0-9]+ insertions' "$T/prompt"; } \
   && ok "the brief names the head, the diff stat, the state of the suite and the changed files that define or run checks" || no "brief: $(grep -n 'Review the finished' -A40 "$T/prompt")"
+grep -qxF "DONE: $DA review check ../out --lead" "$T/prompt" && ok "without a qargi on PATH the reviewer's DONE is the one that asks, by its path" || no "DONE: $(grep '^DONE:' "$T/prompt")"
 ! grep -qF -- '--quick' "$T/prompt" && ok "the brief holds no line of the diff, so a copied line comes from the diff" || no "the brief holds a line of the diff"
 grep -q '^sign-off: accept at this head' <<<"$(note_of one)" && ok "feature status says so" || no "status: $(note_of one)"
 run "$DA" feature verify one --project app; saw '^sign-off: accept at this head' && ok "feature verify says so" || no "verify: rc=$rc $(out)"

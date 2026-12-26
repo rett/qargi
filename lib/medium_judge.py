@@ -37,6 +37,7 @@ import os
 import random
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -59,7 +60,7 @@ CRITERION = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")
 RUN_RE = re.compile(r"[A-Za-z0-9._-]{1,80}\Z")
 HEX_RE = re.compile(r"[0-9a-f]{4,64}\Z")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")       # the opening line of a fenced block of either style and any length (CommonMark)
-DONE = "qargi review check ../out"
+DONE = shlex.quote(os.path.join(os.path.dirname(HERE), "bin", "qargi")) + " review check ../out"   # this qargi, by its path: PATH may have none or another version
 RESULTS = ("pass", "block", "uncalibrated")
 
 
