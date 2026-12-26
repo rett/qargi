@@ -303,6 +303,7 @@ class ALead(Case):
                            (("set", "--person", "later=x"), "is no key"), (("unset", "--person", "later"), "is no key"), (("set", "--person", "always_ask=x"), "is a list"),
                            (("set", "--person", "always_ask+=no such"), "is no verb"), (("set", "--person", "always_ask+=feature finish"), "finish=ask"),
                            (("set", "--person", "ask_paths+=a b"), "is no path pattern"), (("set", "--person", "ask_paths+=!a"), "is no path pattern"),
+                           (("set", "--person", "ask_paths+=/"), "names no path"), (("set", "--project", "demo", "ask_paths+=./"), "names no path"), (("set", "--person", "ask_paths+="), "names no path"),
                            (("set", "--person", "note=x"), "prefs note"), (("away", "--until", "25:99"), "is no time"), (("away", "--until", "2020-01-01T10:00"), "in the past"),
                            (("set", "--person"), "name what to store"), (("bogus",), "usage")):
             r = self.run_(*argv)

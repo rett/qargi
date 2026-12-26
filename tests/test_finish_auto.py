@@ -13,7 +13,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
 sys.path[:0] = [HERE, LIB]
 import finish_auto as F  # noqa: E402
+import signoff as S  # noqa: E402
 import test_signoff  # noqa: E402
+
+TABLE = "lib/approvals.json"
 
 
 class Base(test_signoff.Base):
@@ -80,13 +83,13 @@ class Paths(Base):
         self.assertEqual(self.paths(), ("no", "it changes lib (a submodule)"))
 
     def test_the_class_table_of_qargis_own_repository(self):
-        self.feature("f", {F.TABLE: "{}\n"})
+        self.feature("f", {TABLE: "{}\n"})
         self.assertEqual(self.paths()[0], "ok")                      # another project may have a file of that name
         self.git("checkout", "-q", "develop")
-        self.commit("the tool", {"bin/qargi": "x\n", "lib/approvals.py": "x\n", F.TABLE: "{}\n"})
-        self.feature("g", {F.TABLE: '{"a": 1}\n'})
-        self.assertEqual(self.paths("g"), ("no", "it changes lib/approvals.json (the table of what qargi asks)"))
-        self.feature("h", {F.TABLE: None, "bin/qargi": None, "lib/approvals.py": None})
+        self.commit("the tool", {"bin/qargi": "x\n", "lib/approvals.py": "x\n", TABLE: "{}\n"})
+        self.feature("g", {TABLE: '{"a": 1}\n'})
+        self.assertEqual(self.paths("g"), ("no", "it changes lib/approvals.json (it decides what qargi asks)"))
+        self.feature("h", {TABLE: None, "bin/qargi": None, "lib/approvals.py": None})
         self.assertEqual(self.paths("h")[0], "no")                   # the files that show whose repository it is, removed with it
         self.feature("i", {"lib/approvals.py": "y\n"})
         self.assertEqual(self.paths("i")[0], "ok")
@@ -115,7 +118,8 @@ class Paths(Base):
     def test_the_patterns(self):
         for pattern, yes, no in (("infra/", ["infra/a", "infra/a/b"], ["infra", "x/infrared"]), ("infra/**", ["infra/a", "infra/a/b"], ["other/a"]), ("*.tf", ["a.tf", "x/y/b.tf"], ["a.tfx"]),
                                  ("**/secret.yml", ["secret.yml", "a/b/secret.yml"], ["secret.yaml"]), ("./deploy/*.sh", ["deploy/a.sh"], ["x/deploy/a.sh"]), ("/Makefile", ["Makefile"], ["makefile"]),
-                                 ("Makefile", ["sub/Makefile"], []), ("a/b", ["a/b", "a/b/c"], ["x/a/b", "a/bc"])):
+                                 ("Makefile", ["sub/Makefile"], []), ("app/[id]/page.tsx", ["app/[id]/page.tsx", "app/i/page.tsx"], ["app/x/page.tsx"]), ("[slug].md", ["docs/[slug].md"], ["docs/x.md"]),
+                                 ("app/[id]", ["app/[id]/a/b"], ["app/[ix]/a"]), ("a?c", ["abc", "x/abc"], ["ac"]), ("docs/**/x.md", ["docs/a/x.md"], ["docs/x.md"]), ("*", ["a", "a/b"], []), ("a/b", ["a/b", "a/b/c"], ["x/a/b", "a/bc"])):
             for path in yes:
                 self.assertTrue(F.touches(pattern, path), (pattern, path))
             for path in [p for p in no if (pattern, p) != ("infra/", "infra")]:

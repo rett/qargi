@@ -680,6 +680,14 @@ class Keep(Base):
         h = self.git("rev-parse", "HEAD")
         return S.brief("app", self.repo, h, S.base_of(self.repo, h), "feature/f", "", "", [])
 
+    def test_in_qargis_own_repository_the_brief_names_what_decides_what_is_asked(self):
+        self.feature("f", {"lib/feature.sh": "x\n", "lib/approvals.json": "{}\n", "lib/other.py": "x\n"})
+        self.assertNotIn("of qargi", self.brief())                       # another project may have files of these names
+        self.commit("the tool", {"bin/qargi": "x\n"})
+        self.assertIn("Changed files of qargi that decide what is asked or finished: 3\n- bin/qargi\n- lib/approvals.json\n- lib/feature.sh\nSay for each of these whether", self.brief())
+        for path in S.ASKS + S.FINISHES:
+            self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(LIB), path)), path)
+
     def test_a_short_line_of_a_ci_definition_hides_no_finding(self):
         self.keep({"out/report.md": "# Findings\n\nthe step `run: x` drops the data of every latest runner\n\nverdict: revise\n"})
         self.commit("settled", {WF: "run: x\nlate\n"})

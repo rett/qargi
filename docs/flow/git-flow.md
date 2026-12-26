@@ -746,7 +746,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 |---|---|
 | `review` | the head has a [sign-off](#the-sign-off-of-a-feature): `accept`, or `covered` for a clean join. Disputed, damaged, none and anything unknown do not count |
 | `suite` | the history holds a pass of exactly this head made on this host (one of [another host](../reference/suite-serve.md) takes your words), and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
-| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, not the class table (`lib/approvals.json`) |
+| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |
 | `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command` |

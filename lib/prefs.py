@@ -113,6 +113,8 @@ def item_problem(key, word):
         if word in OWN_KEY:
             return "%s has a key of its own: %s=ask" % (word, OWN_KEY[word])
         return None if word in table["verbs"] else "%s is no verb of the class table (qargi help approvals lists them)" % ascii(word)
+    if not word.strip("./"):
+        return "%s names no path (for everything there is finish=ask)" % ascii(word)[:140]
     return None if PATTERN.match(word) else \
         "%s is no path pattern (letters, digits and . _ / * ? [ ] @ + -, at most 120, no blank)" % ascii(word)[:140]
 

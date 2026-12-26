@@ -26,7 +26,9 @@ The project's value wins over the person's, and the person's over the built-in o
 
 `qargi feature finish` reads `finish`, `autonomy` and `ask_paths`, the strictest over the person and every stored project of the repository. With `finish` at `auto` and
 `autonomy` at `act` a finish goes without the owner's words when its other conditions hold ([Without your words](git-flow.md#without-your-words)); with either at `ask`, or when the
-feature changes a path that `ask_paths` names, it takes them. A pattern names a path, everything under a directory, or, without a slash, a file or directory of that name anywhere; `*` stands for any text, a slash included.
+feature changes a path that `ask_paths` names, it takes them. A pattern names a path, everything under a directory, or, without a slash, a file or directory of that name anywhere; `*` stands for any text, a slash included,
+`?` for one character and `[ab]` for one of those in it. A path as it is written always names itself, brackets included (`app/[id]/page.tsx`). `**` is no more than `*`, so `docs/**/x.md` does not name `docs/x.md`; `**/x.md` names every `x.md`.
+`/`, `./` and other patterns of dots and slashes name nothing and are refused: for every path there is `finish=ask`.
 
 `always_ask` holds for every verb, at the one place all of them pass (`lib/always_ask.py`, called by `bin/qargi`). A verb on the list that runs without the owner's words, in whole or in one
 form, is refused without them (`always-ask`, exit 1, nothing was run). A form that is a word of its own (`history repair`) is found wherever the word is. The verb is the one that was called: what it runs itself on the way is not judged again. With `--approved WORDS` it runs, and the words are a line `always-ask` of the audit log when the verb

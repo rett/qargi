@@ -2252,7 +2252,7 @@ COMMANDS = {
             "show": verb("Print the rules in effect, where each comes from, and what a rule does not prove", [], [RULES_OPT, PERSON_OPT],
                          desc="Without an option: the project in effect, else the person's rules."),
             "set": verb("Store values: KEY=VALUE for a choice, KEY+=WORD and KEY-=WORD for a list", [("KEY=VALUE", "none")], [PERSON_OPT, RULES_OPT],
-                        desc="Takes one or more. All of a call is stored or none of it. always_ask takes the verbs qargi help approvals names, ask_paths takes path patterns without blanks.",
+                        desc="Takes one or more. All of a call is stored or none of it. always_ask takes the verbs qargi help approvals names, ask_paths takes path patterns without blanks (* any text, ? one character, [ab] one of those, and a path as it is written).",
                         examples=["qargi prefs set --person autonomy=ask", "qargi prefs set --project notes finish=ask 'ask_paths+=deploy/*'", "qargi prefs set --person 'always_ask+=branch prune'"]),
             "unset": verb("Take a key back to not set", [("KEY", "none")], [PERSON_OPT, RULES_OPT],
                           desc="Takes one or more keys. It also takes away a key this version does not know (at the terminal), and works for the rules a removed project left."),

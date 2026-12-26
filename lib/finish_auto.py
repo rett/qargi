@@ -30,7 +30,6 @@ FAILED_RUNS = 1                                # the most runs of the head that 
 OWN_CHECKS = ("test_command", "gates", "release.test_command")          # what a pass of the whole suite means
 ELSEWHERE = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE",
              "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE")            # the gates of feature.sh ask git with these, this file without them
-TABLE, OWN_FILES = "lib/approvals.json", ("lib/approvals.py", "bin/qargi")
 
 
 def some(items):
@@ -45,12 +44,32 @@ def leaf(doc, path):
 
 
 def touches(pattern, path):
-    """Does the owner's pattern (ask_paths) name the path: it, a directory above it, or for a pattern without a slash its last part. * stands for any text, a slash too."""
+    """Does the owner's pattern (ask_paths) name the path: it, a directory above it, or for a pattern without a slash its last part. * stands for any text, a slash too,
+    ? for one character and [ab] for one of those in it; a pattern that is the path as it is written names it as well."""
     p = pattern.lstrip("/")
     p = (p[2:] if p.startswith("./") else p).rstrip("/")
     parts = path.split("/")
     names = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)] + ([] if "/" in p else parts)
-    return any(fnmatch.fnmatchcase(n, q) for n in names for q in {p, p[3:] if p.startswith("**/") else p})
+    return any(n == q or fnmatch.fnmatchcase(n, q) for n in names for q in {p, p[3:] if p.startswith("**/") else p})
+
+
+def shown(url):
+    """An address for the eye, with no credential: the user part of a URL and its query are left out (a token can be either), and what follows them."""
+    m = re.match(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*)([^?#]*)(.*)", url, re.S)
+    text = m[1] + m[2].rsplit("@", 1)[-1] + m[3] + ("?REDACTED" if m[4].startswith("?") else "") if m else url
+    return H.vis(text)[:200]
+
+
+def same_repository(url, to):
+    """Is the push address TO the repository that repo.url names? The ssh, the scp-like and the https form of one address are, with a port of its own only when both have
+    it. A directory is compared as it is written."""
+    if not isinstance(url, str) or not url or not to:
+        return False
+    if url == to:
+        return True
+    a, b = (prefs._url(x) if re.match(r"(?!file:)[A-Za-z][A-Za-z0-9+.-]*://|[^/:]+:(?!//)", x) else None for x in (url, to))
+    port = lambda x: (re.match(r"[^/]+//[^/]*:(\d+)(/|\Z)", x) or [None, ""])[1]                  # noqa: E731
+    return a is not None and a == b and (port(url) if port(url) not in PORTS else "") == (port(to) if port(to) not in PORTS else "")
 
 
 class Finish:
@@ -132,13 +151,13 @@ class Finish:
             raise ValueError("git diff --raw")
         rows = [(m.split(" "), p) for m, p in zip(raw[0::2], raw[1::2])]
         asked = [w for w, _, _ in self.rules()["lists"]["ask_paths"]]
-        own = any(S.held(a.repo, c, f) for c in (base, a.head) for f in OWN_FILES)
+        own = S.own_repo(a.repo, base, a.head)
         hit = []
         for modes, p in rows:
             if ":160000" == modes[0] or "160000" == modes[1] or p == ".gitmodules":
                 hit.append("%s (a submodule)" % S.name(p))
-            elif p == TABLE and own:
-                hit.append("%s (the table of what qargi asks)" % S.name(p))
+            elif p in S.ASKS and own:
+                hit.append("%s (it decides what qargi asks)" % S.name(p))
             else:
                 hit += ["%s (the owner's rule ask_paths %s)" % (S.name(p), ascii(w)) for w in asked if touches(w, p)][:1]
         return (False, "it changes " + some(hit)) if hit else (True, "none of the %d changed path(s) is one the owner is asked about" % len(rows))
