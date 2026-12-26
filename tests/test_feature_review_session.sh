@@ -54,6 +54,12 @@ srev; { [ "$rc" = 1 ] && [ "$(code)" = signoff-not-taken ] && saw 'the last line
 srev --again; { [ "$rc" = 1 ] && [ "$(code)" = signoff-disputed ] && saw 'no verdict that can be read' && [ "$(open_runs)" = 0 ] && grep -q 'the verdict of a review of this head cannot be read' <<<"$(note_of odd sess)"; } \
   && ok "--again keeps it, and it counts like a revise" || no "unknown: rc=$rc $(out)"
 
+SF=form; "$DA" feature start form --project sess >/dev/null 2>&1; commit_on "$T/sess" feature/form 'echo f > form.txt'; srev; SR=$(jq -r .run "$T/s/history/signoff/sess-form.json"); m=$(marks)
+says accept; sed 's/^verdict: accept$/**&**/' "$T/report" | "$DA" local report "$SR" >/dev/null 2>&1; srev
+{ [ "$rc" = 1 ] && [ "$(code)" = signoff-not-taken ] && saw 'the last line must be' && [ "$(marks)" = "$m" ]; } || no "(setup) a report of a wrong form: rc=$rc $(out)"
+"$DA" local report "$SR" --force < "$T/report" >/dev/null 2>&1; srev
+{ [ "$rc" = 0 ] && [ "$(marks)" = $((m + 1)) ] && [ "$(open_runs)" = 0 ]; } && ok "a report whose last line alone was wrong is taken in once it is corrected" || no "corrected: rc=$rc $(out)"
+
 # --- 4. a history that cannot be read whole
 printf '{"attempt":1,"command":"x","entry_kind":"suite","cut-off-line' >> "$HF"; run "$DA" history --project sess
 grep -q 'cannot be read' <<<"$(note_of two sess)" && no "a torn line of a suite run counts as a review: $(note_of two sess)" || ok "a torn line that says it is a suite run is none of a review"

@@ -653,7 +653,12 @@ refusal (`signoff-not-taken`) says why, and the same command goes on from there:
 commit. When it cannot be written there (a reviewer that died after its report, a report that breaks the form), its text and verdict are kept in
 `STATE/history/signoff/`, the verb says so, and a `revise` among them counts like one of the history. So does a report whose verdict cannot be read: the head
 is `disputed`, and what ends that is a new commit. When only the form of a report is wrong, have the member of your session correct it
-(`qargi local report RUN --force`) before you give up its run.
+(`qargi local report RUN --force`), then type `qargi feature review NAME` again. Do that before `qargi local verify` or `--again`: each of them takes the report as it stands.
+
+**A reviewer that failed.** A run that ended in failure, as its lifecycle record says (a runtime that broke off, a time limit), and left a text without
+a verdict has judged nothing. `--again` keeps the text and asks another reviewer, whose brief quotes it, and the accept of that later review counts.
+An accept from before the failure does not. The `sign-off:` lines go on naming the failed reviewer. The head stays `disputed` when any start of the run
+ended well, when you stopped the reviewer yourself, when no record says how it ended (a member of your own session) or when a file it left cannot be opened.
 
 `qargi local clean` keeps the same rule: a plain one, `--stale` and `--applied` refuse the run of a review that is not taken in (`clean-review-open`), and
 `--discard` keeps the report in `STATE/history/signoff/` before the run goes. `qargi local run --again` refuses such a run too.
@@ -668,7 +673,7 @@ more then, and a head that still needs one is reviewed again. A cut-off line tha
 
 **Who can write the mark.** Only `feature review`, for the run it recorded itself. `qargi review check` by hand writes an ordinary entry, a member run is
 refused, and an import of a lead-state bundle takes the mark off. For a runtime that `local run` starts, the report counts only as that run left it. For a
-member of the lead's own session qargi cannot tell who wrote the report. The history is a file of the lead's own user and the mark is no signature: a
+member of the lead's own session qargi cannot tell who wrote the report, and `qargi local report RUN --force` can replace it until it is taken in. The history is a file of the lead's own user and the mark is no signature: a
 process with the lead's rights can forge it.
 
 **Joins.** A clean join needs no sign-off of its own when each member has one at the head that was merged. It is clean when every commit on its
@@ -679,7 +684,7 @@ signed off: it needs a review at its own head, and the `sign-off:` line names th
 the file that each member's review of it read, because both changed it or develop did: nobody read what the merge made of it.
 
 **For a program.** `python3 -I lib/signoff.py state` prints the answer as JSON: `state` is `accept`, `covered`, `disputed`, `damaged` or `none`, `revise`
-lists the reviews that say so, `unread` those whose verdict cannot be read, `skipped` counts what could not be read, and `open` names a review of the head that nobody took in yet.
+lists the reviews that say so, `unread` those whose verdict cannot be read, `failed` those whose reviewer failed before it gave one, `skipped` counts what could not be read, and `open` names a review of the head that nobody took in yet.
 
 ## A join of two features
 

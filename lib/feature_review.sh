@@ -6,11 +6,13 @@
 # write. What the verb does next depends on it and on the run, so one command starts a review, takes it in, and goes on after a failure:
 #   no record              a review is started, unless the head has a sign-off, needs none (a clean join) or has a review that says revise
 #   a run with a report    it is taken in
+#   a run that failed      after it left a text: --again keeps the text and asks another reviewer
 #   a run without one      a runtime that `local run` starts: the run is dropped and a new one started; any other: the task block is named again
 #   a record of another head  the run is closed and a new review started
 # Whatever drops a run goes through signoff_drop: what its reviewer wrote is in the history first, or kept beside it (STATE/history/signoff/PROJECT-NAME.RUN.report.md
-# and .kept.json), and one that says revise, or whose verdict cannot be read, counts against its head from then on. Every `qargi local clean` keeps the same rule
-# (signoff_run_guard of lib/local.sh): a plain one refuses a run that a record names, and one with --discard keeps the report first.
+# and .kept.json), and one that says revise, or whose verdict cannot be read, counts against its head from then on; one whose reviewer failed before a verdict
+# only until a later accept. Every `qargi local clean` keeps the same rule (signoff_run_guard of
+# lib/local.sh): a plain one refuses a run that a record names, and one with --discard keeps the report first.
 SIGNOFF=$(dirname "${BASH_SOURCE[0]}")/signoff.py
 SO_LOCAL=$(dirname "${BASH_SOURCE[0]}")/local.sh
 SO_REC='' SO_RUN='' SO_HEAD=''
@@ -55,7 +57,8 @@ signoff_keep() {
   rh=$(jq -r .head "$SO_REC")
   if jq -e .recorded <<<"$res" >/dev/null; then echo "its report on ${rh:0:12} says $(jq -r .verdict <<<"$res") and is in the history without the mark; kept: $(jq -r '.report // "no copy"' <<<"$res")"
   else
-    [ "$(jq -r .verdict <<<"$res")" != unknown ] || echo "it has no verdict that can be read: that counts as a review that may say revise"
+    if jq -e .failed <<<"$res" >/dev/null; then echo "it has no verdict, and its reviewer failed: it judged nothing, and the next reviewer is shown what it wrote"
+    elif [ "$(jq -r .verdict <<<"$res")" = unknown ]; then echo "it has no verdict that can be read: that counts as a review that may say revise"; fi
     echo "its report on ${rh:0:12} could not be written to the history as a review; its verdict ($(jq -r .verdict <<<"$res")) and its text are kept: $(jq -r .report <<<"$res")"
     [ -z "$out" ] || sed 's/^/  /' <<<"$out"
   fi
@@ -100,11 +103,12 @@ signoff_unsettled() {
 # signoff_take -> reads the report of the open run at the head it was made for, writes the entry, closes the run and ends the verb: 0 for a sign-off only
 signoff_take() {
   local facts out res verdict dest rc=0 base_sha
-  out=$("$SO_LOCAL" verify "$SO_RUN" 2>&1 </dev/null) || signoff_stop run "$out"$'\n'"the run: $SO_RUN"
   facts=$(mktemp "$DA_STATE/.signoff-facts.XXXXXX") || fail "could not make a temporary file"
   SO_FILES+=("$facts")
   out=$(QARGI_REVIEW_FACTS=$facts QARGI_SCOPE_WIDENED='[]' python3 -I "$(dirname "$SIGNOFF")/review_check.py" "$SO_RUN/out" --lead 2>&1 </dev/null) || signoff_stop report "$out"$'\n'"the run: $SO_RUN"
   [ -s "$facts" ] || signoff_stop report "qargi review check left no verdict of the report"$'\n'"the run: $SO_RUN"
+  # after the check of the form: verify accepts OUT as it is for good, and a report whose form is wrong can still be corrected
+  out=$("$SO_LOCAL" verify "$SO_RUN" 2>&1 </dev/null) || signoff_stop run "$out"$'\n'"the run: $SO_RUN"
   base_sha=$(lc_base_sha "$SO_RUN" 2>/dev/null) || base_sha=''
   dest=$(dirname "$SO_REC")/$PROJ-$NAME_ARG.${SO_RUN##*/}.report.md
   res=$(python3 -I "$SIGNOFF" take --project "$PROJ" --repo "$REPO" --branch "$BR" --record "$SO_REC" --facts "$facts" --base-sha "$base_sha" --report "$dest" 2>&1 </dev/null) \
@@ -126,7 +130,7 @@ signoff_take() {
 
 # signoff_resume -> what an earlier call left open (SO_REC). Returns when a new review may be started; ends the verb when the open one is taken in or still waited for
 signoff_resume() {
-  local rh
+  local rh how but=''
   SO_RUN=$(jq -r '.run // ""' "$SO_REC" 2>/dev/null) && rh=$(jq -r '.head // ""' "$SO_REC") && [ -n "$SO_RUN" ] || fail "$SO_REC cannot be read: remove it, close its run (qargi local list) and run this again"
   reg_load
   if ! reg_has "$SO_RUN" || [ -n "$(reg_get "$SO_RUN" cleaned)" ]; then
@@ -141,6 +145,13 @@ signoff_resume() {
     signoff_drop; return 0
   fi
   if [ -n "$AGAIN" ]; then echo "the open review $SO_RUN is dropped (--again)"; signoff_drop; return 0; fi
+  if signoff_command_run; then
+    how=$(python3 -I "$SIGNOFF" ended --run "$SO_RUN" </dev/null) || fail "how the reviewer of $SO_RUN ended could not be read"
+    if jq -e '.text and (.ok | not)' <<<"$how" >/dev/null; then
+      jq -e .failed <<<"$how" >/dev/null || but=', or no verdict that can be read'
+      signoff_stop reviewer "the reviewer did not end well, so what it wrote is not taken in"$'\n'"qargi feature review $NAME_ARG --again keeps it and asks another reviewer, unless it says revise$but"$'\n'"the run: $SO_RUN"
+    fi
+  fi
   if signoff_has_report; then signoff_take; fi
   if signoff_command_run; then echo "the reviewer of $SO_RUN ended without a report; a new one is started"; signoff_drop; return 0; fi
   echo "the review of $BR at ${SO_HEAD:0:12} is still open and has no report that can be read"
@@ -205,7 +216,7 @@ feature_review() {
   signoff_state
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
   if [ "$(jq -r .skipped <<<"$ST")" != 0 ]; then REFUSE_MORE=$(signoff_note "$SO_HEAD"); refuse signoff-history-damaged verb="feature review" branch="$BR" head="$SO_HEAD"; fi
-  # with --again too: another review of a head that has a revise could only end in a revise or a dispute
+  # with --again too: another review of a head that has a revise could only end in a revise or a dispute. A reviewer that failed before its verdict is none of these
   signoff_unsettled
   if jq -e '.revise != []' <<<"$ST" >/dev/null; then refuse signoff-revised verb="feature review" branch="$BR" head="$SO_HEAD"; fi
   if [ -z "$AGAIN" ]; then

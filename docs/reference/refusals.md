@@ -637,7 +637,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha), `why` (enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry).
 - Message: `{verb}: {branch} at {head} has no sign-off ({why})`
-- Next, for a lead: clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise or has no verdict that can be read: the head needs a new commit then
+- Next, for a lead: clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise, or its reviewer ended without a verdict that can be read and did not fail: the head needs a new commit then
 
 ### feature-merge-unverified
 

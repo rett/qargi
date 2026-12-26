@@ -92,7 +92,17 @@ feature ca 'echo ca > shared.txt'; feature cb 'echo cb > shared.txt'
 "$DA" feature start cj --project app >/dev/null 2>&1; "$DA" feature merge cj feature/ca --project app >/dev/null 2>&1; run "$DA" feature merge cj feature/cb --project app
 W=$(find "$T/s/conflicts" -mindepth 1 -maxdepth 1 -type d | head -1); echo both > "$W/shared.txt"; git -C "$W" add -A; git -C "$W" commit -q --no-edit; "$DA" feature merge cj feature/cb --resolved --project app >/dev/null 2>&1
 grep -qE '^sign-off: none at this head \(the merge [0-9a-f]{12} was resolved by hand\)' <<<"$(note_of cj)" && ok "nor with a conflict resolved by hand" || no "resolved: $(note_of cj)"
-python3 -I "$TOOL/lib/signoff.py" brief --project app --repo "$R" --head "$(tip cj)" --base "$(git -C "$R" rev-parse develop)" --branch feature/cj --member "feature/ca:$(tip ca)" > "$T/o"
-grep -qF -- "- feature/ca, merged at $(tip ca)" "$T/o" && ok "the brief of its review says what it joins" || no "join brief: $(cat "$T/o")"
+echo 'exit 7' > "$T/reviewer"; review cj   # the brief is what counts here
+{ [ "$rc" = 1 ] && grep -qF -- "- feature/ca, merged at $(tip ca)" "$T/prompt" && grep -qF -- "- feature/cb, merged at $(tip cb)" "$T/prompt"; } && ok "the brief of its review says what it joins" || no "join brief: rc=$rc $(grep -n merged "$T/prompt")"
 sign cj; review cj; { [ "$rc" = 0 ] && saw '^sign-off: accept at this head'; } && ok "such a join is signed off at its own head" || no "join review: rc=$rc $(out)"
+
+# --- 5. what does not start: a feature behind develop, and a runtime that cannot be started
+feature behind 'echo b > b.txt'; commit_on "$R" develop 'echo d > d.txt'; n=$(wc -l < "$T/starts"); review behind
+{ [ "$rc" = 1 ] && [ "$(code)" = signoff-behind-develop ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "a feature behind develop is not reviewed" || no "behind: rc=$rc $(out)"
+jq '.models.provider.local = "claude-code"' "$T/c/projects/app.json" > "$T/p" && jq --slurpfile a "$T/c/projects/app.json" '.models.provider = $a[0].models.provider | del(.models.runtime_exec)' "$T/p" > "$T/c/projects/app.new"
+cp "$T/c/projects/app.json" "$T/app.keep"; mv "$T/c/projects/app.new" "$T/c/projects/app.json"
+"$DA" feature sync behind --project app >/dev/null 2>&1; m=$(marks); review behind
+{ [ "$rc" = 1 ] && code | grep -qx signoff-not-taken && [ "$(marks)" = "$m" ]; } && ok "a runtime that does not start: no mark" || no "no start: rc=$rc $(out)"
+MR=$(jq -r .run "$T/s/history/signoff/app-behind.json"); "$DA" local report "$MR" < "$T/report" >/dev/null 2>&1; review behind
+{ [ "$rc" = 1 ] && [ "$(marks)" = "$m" ] && [ -s "$MR/out/report.md" ]; } && ok "a report the lead put into a run that never started is no sign-off" || no "report of nobody: rc=$rc $(marks) $(out)"
 exit "$fail"

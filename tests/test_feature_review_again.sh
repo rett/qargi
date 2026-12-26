@@ -45,4 +45,11 @@ later pair
 review pair; { [ "$rc" = 1 ] && saw 'another review of feature/pair is running'; } && ok "a second review of the same feature waits for no one: it is refused" || no "two at once: rc=$rc $(out)"
 QARGI_LEAD=lead-two review pair; [ "$rc" = 1 ] && ok "and so is another lead's" || no "another lead: rc=$rc $(out)"
 echo go > "$T/gate"; wait "$BG"; rc=$?; [ "$rc" = 0 ] && ok "(control) the first one ends with its sign-off" || no "the first: rc=$rc $(cat "$T/bg.out")"
+
+# --- 3. a revise that comes in while the reviewer works
+feature meet 'echo m > meet.txt'; says accept; waits; later meet
+jq -c --arg h "$(tip meet)" 'select(.entry_kind == "review") | del(.signoff) | .id = "00000000000000fc" | .slug = "found-it" | .verdict = "revise" | .base = "feature/meet" | .base_sha = $h' "$HF" | head -1 >> "$HF"
+echo go > "$T/gate"; wait "$BG"; rc=$?
+{ [ "$rc" = 1 ] && grep -q '^verdict: accept' "$T/bg.out" && grep -q '"code":"signoff-disputed"' "$T/bg.out" && grep -q '^sign-off: disputed' <<<"$(note_of meet)"; } \
+  && ok "an accept taken in beside a revise ends with exit 1" || no "accept beside a revise: rc=$rc $(cat "$T/bg.out")"
 exit "$fail"

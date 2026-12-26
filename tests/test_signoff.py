@@ -271,7 +271,7 @@ class State(Base):
         os.makedirs(os.path.join(run, "out"))
         self.kept("app-f.json", {"run": run, "head": h, "tree": "x", "base": "y"})
         d = self.state("f")
-        self.assertEqual((d["state"], d["open"]), ("accept", {"run": run, "verdict": None}))
+        self.assertEqual((d["state"], d["open"]), ("accept", {"feature": "f", "run": run, "verdict": None, "failed": False}))
         with open(os.path.join(run, "out", "report.md"), "w") as f:
             f.write("# Findings\n\nbad\n\nverdict: revise\n")
         self.assertEqual((self.state("f")["state"], self.state("f")["open"]["verdict"]), ("disputed", "revise"))
@@ -541,7 +541,7 @@ class Keep(Base):
         first = self.keep({"out/report.md": self.REVISE})
         shutil.rmtree(os.path.join(self.dir, "qargi.k"))
         again = S.keep(argparse.Namespace(project="app", branch="feature/f", record=os.path.join(self.dir, "rec")))
-        self.assertEqual({k: again[k] for k in ("held", "recorded", "verdict", "report")}, first)
+        self.assertEqual(again, first)
         second = self.keep({"out/report.md": "verdict: accept\n"})
         self.assertNotEqual(first["report"], second["report"])
         with open(first["report"]) as f:
@@ -557,6 +557,86 @@ class Keep(Base):
         S.put(rec, json.dumps({"run": os.path.join(self.dir, "qargi.k"), "head": h}).encode())
         r = S.keep(argparse.Namespace(project="app", branch="feature/f", record=rec))
         self.assertEqual((r["held"], r["verdict"], self.state("f")["state"]), (True, "unknown", "disputed"))
+
+    CUT = "BLOCKER: data is lost\n"
+
+    def cut(self, *how, files=None):
+        """A review whose reviewer left no verdict, and whose starts ended so."""
+        with unittest.mock.patch.object(S, "ended", return_value=list(how)):
+            return self.keep(files or {"out/report.md": self.CUT})
+
+    def test_only_an_accept_later_than_a_failed_reviewer_counts(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.entry(h, "f")
+        self.assertTrue(self.cut("not-started", "failed")["failed"])
+        d = self.state("f")
+        self.assertEqual((d["state"], len(d["failed"]), d["unread"]), ("none", 1, []))
+        self.assertIn("older than a review whose reviewer failed", d["why"])
+        self.entry(h, "f", time=d["failed"][0]["time"])
+        self.assertEqual(self.state("f")["state"], "none", "an accept of the same second is not later")
+        self.entry(h, "f", time="2999-01-01T00:00:00Z")
+        d = self.state("f")
+        self.assertEqual((d["state"], len(d["failed"])), ("accept", 1))
+        self.assertIn("failed before it gave a verdict", "\n".join(S.lines_of(d, "feature/f", h)))
+        self.entry(h, "f", verdict="revise")
+        self.assertEqual(self.state("f")["state"], "disputed")
+
+    def test_a_reviewer_that_did_not_only_fail_is_not_replaced(self):
+        for how in ((), ("ok",), ("failed", "ok"), ("cancelled",), ("failed", "cancelled"), ("lost",), ("failed", None), ("not-started",)):
+            with self.subTest(how):
+                self.setUp()
+                self.assertFalse(self.cut(*how)["failed"])
+                self.assertEqual(self.state("f")["state"], "disputed")
+
+    def test_a_file_of_a_failed_reviewer_that_cannot_be_shown_to_the_next_is_not_replaced(self):
+        for make in (lambda p: os.symlink("report.md", p), lambda p: S.put(p, b"x" * (S.MAX_KEPT + 1))):
+            self.setUp()
+            os.makedirs(os.path.join(self.dir, "qargi.k", "out"))
+            make(os.path.join(self.dir, "qargi.k", "out", "b-report.md"))
+            self.assertFalse(self.cut("failed")["failed"])
+            self.assertEqual(self.state("f")["state"], "disputed")
+
+    def test_how_a_reviewer_ended_is_kept_once(self):
+        self.assertTrue(self.cut("failed")["failed"])
+        self.assertTrue(self.cut()["failed"])                    # the record of the run is half removed by now
+        self.assertEqual(self.state("f")["state"], "none")
+
+    def test_an_open_review_whose_reviewer_failed_ends_an_older_accept(self):
+        self.cut("failed")
+        for n in os.listdir(S.signoff_dir()):
+            os.unlink(os.path.join(S.signoff_dir(), n))
+        h = self.git("rev-parse", "HEAD")
+        self.entry(h, "f", time="2999-01-01T00:00:00Z")
+        self.kept("app-f.json", {"run": os.path.join(self.dir, "qargi.k"), "head": h})
+        for how, state, failed in ((["failed"], "none", 1), (["ok"], "disputed", 0)):
+            with unittest.mock.patch.object(S, "ended", return_value=how):
+                d = S.state("app", self.repo, "feature/f", h)
+            self.assertEqual((d["state"], len(d["failed"])), (state, failed), how)
+
+    def test_an_open_revise_is_seen_from_another_branch_at_the_same_commit(self):
+        self.keep({"out/report.md": self.REVISE})
+        h = self.git("rev-parse", "HEAD")
+        for n in os.listdir(S.signoff_dir()):
+            os.unlink(os.path.join(S.signoff_dir(), n))
+        self.git("branch", "-f", "feature/g", h)
+        self.kept("app-f.json", {"run": os.path.join(self.dir, "qargi.k"), "head": h})
+        self.entry(h, "g")
+        d = self.state("g")
+        self.assertEqual((d["state"], len(d["revise"]), d["open"]["feature"]), ("disputed", 1, "f"))
+
+    def test_the_brief_names_every_failed_review_of_this_head(self):
+        for i in range(S.EARLIER + 2):
+            self.cut("failed", files={"out/report.md": "BLOCKER: number %d\n" % i})
+        h = self.git("rev-parse", "HEAD")
+        for i in range(S.EARLIER):
+            self.entry(h, "f", verdict="revise", time="2999-01-01T00:00:00Z")
+        b = self.brief()
+        for i in range(S.EARLIER + 2):
+            self.assertIn("> BLOCKER: number %d" % i, b)
+        self.assertIn("because its reviewer failed", b)
+        self.assertNotIn("older ones are left out", b)
+        self.entry(h, "f", verdict="revise", time="2025-01-01T00:00:00Z")
+        self.assertIn("1 older ones are left out: qargi history --kind review --base feature/f, and %s/app-f.*.report.md" % S.signoff_dir(), self.brief())
 
     def test_the_guard_knows_the_run_of_an_open_review(self):
         self.keep({"out/report.md": self.REVISE})
