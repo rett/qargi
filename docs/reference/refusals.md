@@ -78,6 +78,11 @@ compares them with that page.
 | [`join-too-many`](#join-too-many) | feature | 1 | live | A join feature holds two features at most |
 | [`join-member-moved`](#join-member-moved) | feature | 1 | live | A join is finished only while the head of each member feature is inside it |
 | [`join-other-feature`](#join-other-feature) | feature | 1 | live | A join holds the work of its members and of no other feature, and no member is a join itself |
+| [`signoff-behind-develop`](#signoff-behind-develop) | feature | 1 | live | A feature is reviewed when it holds develop |
+| [`signoff-revised`](#signoff-revised) | feature | 1 | live | A review that says revise stands for its head |
+| [`signoff-disputed`](#signoff-disputed) | feature | 1 | live | An accept does not outweigh a review of the same head that says revise or may say it |
+| [`signoff-history-damaged`](#signoff-history-damaged) | feature | 1 | live | A sign-off counts only beside a history that can be read whole |
+| [`signoff-not-taken`](#signoff-not-taken) | feature | 1 | live | A sign-off is written only for a whole review of exactly this head |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
@@ -282,6 +287,7 @@ compares them with that page.
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
 | [`clean-report-patches`](#clean-report-patches) | state | 1 | live | A read-only run returns a report |
+| [`clean-review-open`](#clean-review-open) | state | 1 | live | An open review of a feature is ended by feature review |
 | [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
 | [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
@@ -623,6 +629,51 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `feature` (ref).
 - Message: `{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed`
 - Next, for a lead: merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work
+
+### signoff-behind-develop
+
+- Rule: A feature is reviewed when it holds develop.
+- Why: finish refuses a feature behind develop, and the sync makes another head: the review would be spent on a head that cannot be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: {branch} does not hold develop; no review was started`
+- Next, for a lead: qargi feature sync NAME, run the covering checks of the merged head, then review it
+
+### signoff-revised
+
+- Rule: A review that says revise stands for its head.
+- Why: no later accept of the same head outweighs it: asking again until a reviewer accepts would hide what the first one found.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise; no other was started`
+- Next, for a lead: settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again does not ask for another review of this head
+
+### signoff-disputed
+
+- Rule: An accept does not outweigh a review of the same head that says revise or may say it.
+- Why: asking again until a reviewer accepts would hide what the first one found, so a head with both has no sign-off; a kept report whose verdict cannot be read may be such a review.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise, or its verdict cannot be read, so an accept of that head is no sign-off`
+- Next, for a lead: read the reports that the more lines name, settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head
+
+### signoff-history-damaged
+
+- Rule: A sign-off counts only beside a history that can be read whole.
+- Why: a line that cannot be read may be the review that says revise.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: whether {branch} at {head} has a sign-off cannot be told: a part of the review history cannot be read`
+- Next, for a lead: look at what the more lines name, then qargi history repair, which moves it to a file that is kept; the sign-offs of before it count no more, so review the head again
+
+### signoff-not-taken
+
+- Rule: A sign-off is written only for a whole review of exactly this head.
+- Why: a review that did not run to its end, was of another commit, or left a changed CI definition out has not judged what would be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha), `why` (enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry).
+- Message: `{verb}: {branch} at {head} has no sign-off ({why})`
+- Next, for a lead: clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise, or its reviewer ended without a verdict that can be read and did not fail: the head needs a new commit then
 
 ### feature-merge-unverified
 
@@ -2589,6 +2640,15 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed`
 - Next, for a lead: preserve the patches outside the run and inspect the report before cleaning
+
+### clean-review-open
+
+- Rule: An open review of a feature is ended by feature review.
+- Why: its verdict is nowhere else yet: a revise that went with its run would leave the head open to a kinder review.
+- Exit 1, live.
+- Fields: `run` (path), `name` (name).
+- Message: `{run} is an open review of feature/{name} that is not taken in yet. The run is kept`
+- Next, for a lead: qargi feature review NAME takes the report in and closes the run (--again drops it and keeps what it says); qargi local clean RUN --discard keeps the report and removes the run
 
 ### clean-report-missing
 

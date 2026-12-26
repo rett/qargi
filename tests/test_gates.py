@@ -370,6 +370,16 @@ class ActorVerbTable(unittest.TestCase):
             for o in opts:
                 self.assertIn(o, flags, (area, verb, o))
 
+    def test_the_one_form_of_history_that_writes_is_the_leads(self):
+        for argv in (["history"], ["history", "--kind", "review"], ["history", "show", "0123"], ["history", "stats", "--json"]):
+            self.assertEqual(gate(argv), (0, ""), argv)
+        for argv in (["history", "repair"], ["history", "--project", "acme", "repair"]):
+            rc, err = gate(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("a coordinator does not run history repair;", err)
+        for (area, _), words in C.ACTOR_WORDS.items():
+            self.assertLessEqual(set(words), set(C.COMMANDS[area]["usage"][0][1]))
+
     def test_role_card_is_a_coordinator_verb_that_narrows_nothing(self):
         """`role card ROLE` only prints (nothing is written, no remote asked), so a coordinator may run it, with its options, and it names nothing the label narrows."""
         self.assertEqual(C.ACTOR_VERBS[("role", "card")], "")

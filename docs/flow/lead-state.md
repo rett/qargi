@@ -118,6 +118,9 @@ any kind. `not_copied` repeats this list in every manifest.
 | the handoff stamp and the env state, `state/handoff/`, `state/env/` | regenerated; the conversation does not transfer |
 | the runs and their registry | finished or verified first (`move-check`) |
 
+What `left_out` names is not in the bundle either. For the [sign-off](git-flow.md#the-sign-off-of-a-feature) of a feature that is the record of an open review and each
+report kept beside the history, with its commit and its verdict: a sign-off counts on the seat that made it, so the new seat reviews the head again.
+
 ## Taking it in
 
 The manifest is not signed: its digests prove only that the bundle agrees with itself. So an import is a planned verb, under the rules of
@@ -207,7 +210,8 @@ Before anything is written, the plan checks:
   this repository holds it before the bundle is fetched, and plan again. A file outside the layout of the ledger, and the lock of a key
   directory, are left out and named on their own;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
-  number;
+  number. An entry with the mark of a sign-off (`signoff`, [the sign-off of a feature](git-flow.md#the-sign-off-of-a-feature)) comes in
+  without the mark and is named too: a sign-off counts on the seat that made it, unless this seat holds the very line already;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
   absolute, and an absolute one that is not below `QARGI_HOME/memory` or the repository imported into, by its written form and by its real
   path (a link out of them does not count), are refused (`lead-state-entry-refused`, `answer-path`); a relative one names a place in the

@@ -21,6 +21,7 @@
 #                                        it is archived in STATE/runs-archive; the token and the words are for one that cannot be archived); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
 #                                        a file OUT holds beside the standard set (proposed-*.diff, say), or that the saved copy of verify or a retained copy of an earlier attempt holds, is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
+#                                        the run of an open feature review is refused, with --discard its report is kept in STATE/history/signoff first (signoff_run_guard)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
 #   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
@@ -1004,6 +1005,22 @@ remove_tree() { rm -rf --one-file-system -- "$1" && gone "$1"; }
 # guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
 guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
+# signoff_run_guard RUN [KEEP]: the run of an open `qargi feature review` (a record of history/signoff names it, and its report is not taken in) holds a verdict that is
+# nowhere else yet, so it is not dropped unseen, whether it is there, gone or half removed: refused, or with KEEP (--discard) what its reviewer wrote is kept in
+# history/signoff first, where a revise counts against its head, and the verb ends when that fails. Every way of clean that takes the directory of a run ends in clean RUN,
+# which asks it in removal_first; signoff_closed RUN is the question of the ways that handle many (clean_legacy before its archive, --orphans for what a save left of a run).
+signoff_run_guard() {
+  local res name
+  set -- "$1" "${2:-}" "$DA_STATE"/history/signoff/*.json
+  [ -e "$3" ] || [ -L "$3" ] || return 0
+  res=$(python3 -I "$QARGI_TOOL/lib/signoff.py" guard --run "$1" ${2:+--keep} </dev/null) || fail "whether $1 is an open review of a feature could not be told, or its report not kept: nothing was removed"
+  name=$(jq -r '.feature // ""' <<<"$res") && [ -n "$name" ] || return 0
+  [ -n "$2" ] || refuse clean-review-open run="$(refusal_text "$1")" name="$(refusal_text "$name")"
+  if jq -e .held <<<"$res" >/dev/null; then echo "$1 is an open review of feature/$name; its verdict ($(jq -r .verdict <<<"$res")) and its report are kept: $(jq -r '.report // "in the history"' <<<"$res")"
+  else echo "$1 is an open review of feature/$name, and its reviewer left no report"; fi
+}
+# signoff_closed RUN: 0 when RUN (a directory or an id) is no open review of a feature; 1 when it is one, or that cannot be told
+signoff_closed() { ( signoff_run_guard "$1" ) >/dev/null 2>&1; }
 legacy_remove_work() {
   if [ -n "${2:-}" ]; then remove_tree "$2" || return 1; fi
   remove_tree "$1"
@@ -1775,8 +1792,12 @@ legacy_kept_line() {
 
 # The one way out for a run: each of the three places of local clean that remove one (an interrupted cleanup that goes on, a run whose directory is gone, a run that is there) calls
 # removal_first LIVE before it keeps the side files, and removal_last directly before the first thing goes (the recorded intent, the renames, the deletion). LIVE is the run's
-# directory where cleanup has put it (empty: gone); RGENS (run_generations) names each further copy of its output. A check that keeps a run belongs in removal_first.
-removal_first() { [ -z "$DISCARD" ] && [ "${RDISCARD:-}" != true ] || archive_discard "$1"; }
+# directory where cleanup has put it (empty: gone); RGENS (run_generations) names each further copy of its output. A check that keeps a run belongs in removal_first. The order: the
+# open review of a feature (refused, or with --discard its report kept: signoff_run_guard, which ends the verb when it cannot), the archive, the comparison, the removal.
+removal_first() {
+  signoff_run_guard "$RUN" "$DISCARD"
+  [ -z "$DISCARD" ] && [ "${RDISCARD:-}" != true ] || archive_discard "$1"
+}
 removal_last() {
   archive_still && return 0
   audit_log "local:clean-discard" "$RUN kept: it changed after its archive was made" || :
@@ -1836,10 +1857,11 @@ archive_said() {
   echo "archived $1: $ARCH_PATH ($b bytes, $e entries)"
   sed -n 's/^left out: /&/p' <<<"$2"
 }
-# orphan_archive PATH NAME -> 0 when PATH may go now: it is archived as NAME, or holds nothing, and looks as it did before the archive was made. When it cannot be archived it
+# orphan_archive PATH NAME [ID] -> 0 when PATH may go now: the run ID it is a part of is no open review of a feature, and it is archived as NAME, or holds nothing, and looks as it did before the archive was made. When it cannot be archived it
 # stays (1), unless the owner's words came with the token
 orphan_archive() {
   local out
+  if [ -n "${3:-}" ] && ! signoff_closed "$3"; then echo "kept $1: its run $3 is an open review of a feature, or that cannot be told: qargi feature review ends one"; return 1; fi
   ARCH_OF=(--path "$1") ARCH_STAMP=''
   if out=$(python3 -I "$QARGI_TOOL/lib/run_archive.py" path "$DA_STATE" "$2" "$1" 2>&1); then
     ARCH_STAMP=${out##*stamp }
@@ -1948,6 +1970,7 @@ clean_legacy() {
     if out=$(
       lc_lock "$d" >/dev/null 2>&1 || { echo "kept $d: its lock is held by another verb, or cannot be opened"; exit 1; }
       if sva=$(saved_aside "${d##*/}"); then echo "kept $d: its saved copy is aside in $sva (a save cut off), so not archived: qargi local clean $d puts it back first"; exit 1; fi
+      signoff_closed "$d" || { echo "kept $d: it is an open review of a feature, or that cannot be told: qargi local clean $d says which"; exit 1; }
       ast=$(python3 -I "$QARGI_TOOL/lib/run_archive.py" stamp --gen out "$d/out" --gen saved "$DA_STATE/runs/${d##*/}") || { echo "kept $d: it could not be read"; exit 1; }
       if ! arch=$(printf '%s\n' "${LRUNS[$rr]}" | python3 -I "$(dirname "$0")/legacy_runs.py" archive "$DA_STATE" "$d" 2>"$err"); then
         echo "kept $d: not archived, so not removed: $(sed -n 1p "$err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; exit 1
@@ -2907,7 +2930,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         # checked again at the moment of removal: still a real directory directly under the state, and no live run of the registry accounts for it now
         live=$(apply_dir_run "$e") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
-        orphan_archive "$e" "${e##*/}" || { rk_n=$((rk_n + 1)); continue; }
+        orphan_archive "$e" "${e##*/}" "$(apply_dir_id "${e##*/}")" || { rk_n=$((rk_n + 1)); continue; }
         if apply_tmp_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${sorph[@]+"${sorph[@]}"}; do
@@ -2918,7 +2941,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ] || [ "$(stat -c %Y -- "$e" 2>/dev/null)" != "${ent##* }" ]; then
           echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue
         fi
-        ean=${e##*/}; orphan_archive "$e" "${ean#.}" || { rk_n=$((rk_n + 1)); continue; }
+        ean=${e##*/}; orphan_archive "$e" "${ean#.}" "$id" || { rk_n=$((rk_n + 1)); continue; }
         if guard_gone '' saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${porph[@]+"${porph[@]}"}; do
@@ -2928,7 +2951,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         id=${e%/*}; id=${id##*/}
         live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
         if [ -L "$e" ] || [ ! -f "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
-        orphan_archive "$e" "$id${e##*/}" || { rk_n=$((rk_n + 1)); continue; }
+        orphan_archive "$e" "$id${e##*/}" "$id" || { rk_n=$((rk_n + 1)); continue; }
         prc=0; pub_stray_rm "$e" "${ent##* }" || prc=$?
         case $prc in
           0) echo "removed $e"; rm_n=$((rm_n + 1));;
@@ -3051,6 +3074,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     RUN=$(readlink -m -- "${RUN%/*}")/${RUN##*/}   # resolve the parent, never a replacement at RUN itself
     actor_run_check "local clean" "$RUN" || exit $?   # a coordinator label: the run this clean removes (the path as resolved just above) is of its feature
     lc_ready "$RUN" ready-clean || exit 3
+    [ -n "$DISCARD" ] || signoff_run_guard "$RUN"   # with --discard: removal_first
     if [ -n "${QARGI_ARCHIVE_RUN:-}" ]; then
       [ "$QARGI_ARCHIVE_RUN" = "$RUN" ] && [ -d "$RUN" ] && [ "$LC_SCHEMA" != true ] \
         && [ -n "${QARGI_SNAP_CACHE:-}" ] && [ -f "$DA_STATE/runs-archive/${RUN##*/}.tar.gz" ] \
@@ -3614,6 +3638,8 @@ $vout}"
       fi
       [ "$drc" = 0 ] || exit "$drc"
     fi
+    # another run in an open review of a feature would take the place of the report that is there: feature review --again keeps that one and prepares a run of its own
+    for a in "$@"; do [ "$a" != --again ] || signoff_run_guard "$RUN"; done
     DRY=''
     for a in "$@"; do [ "$a" != --dry-run ] || DRY=1; done
     if [ -z "$DRY" ]; then

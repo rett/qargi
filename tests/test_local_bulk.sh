@@ -216,6 +216,13 @@ lst=$(tar tzf "$A1" 2>&1)
 jq -e 'select(.verb == "local:clean-legacy" and .approved == "the owner said archive and remove them")' "$S/audit.log" >/dev/null 2>&1 && ok "the removal is in the audit log with the words" || no "audit: $(tail -2 "$S/audit.log")"
 jq -s -e --arg r "$LM1" '[.[] | select(.verb == "local:clean-legacy")] | (map(.detail | startswith($r + " archived to")) | index(true)) as $i | ($i != null) and ($i < (length - 1)) and .[$i].approved == "the owner said archive and remove them"' "$S/audit.log" >/dev/null 2>&1 \
   && ok "each run has its own audit line (its archive, with the words) before the summary line, written before its removal" || no "audit per run: $(grep clean-legacy "$S/audit.log" | cut -c1-200)"
+# a run that an open review of a feature names is kept before anything of it is archived
+mkdir -p "$S/history/signoff"; jq -n --arg r "$LM2" '{run: $r, head: "x"}' > "$S/history/signoff/app-kept.json"; mv "$S/runs-archive/$(basename "$LM2").tar.gz" "$T/garbage.keep"
+out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok3=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
+out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok3" 2>&1); rcs=$?
+{ [ $rcs = 1 ] && [ -d "$LM2" ] && [ ! -e "$S/runs-archive/$(basename "$LM2").tar.gz" ] && grep -q "^kept $LM2: it is an open review of a feature" <<<"$out"; } \
+  && ok "a legacy run that an open review names is kept, and not archived" || no "open review (rc=$rcs): $out"
+rm -r "$S/history/signoff"; mv "$T/garbage.keep" "$S/runs-archive/$(basename "$LM2").tar.gz"
 # the archive is read back before the run goes: a run whose archive cannot be made is not removed
 rm -f "$S/runs-archive/$(basename "$LM2").tar.gz"; mv "$S/runs-archive" "$S/ra.keep"; ln -s "$T/log" "$S/runs-archive"   # the archive directory is a link, not a directory
 out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok3=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")

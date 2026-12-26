@@ -4,11 +4,12 @@
   $QARGI_STATE/history/PROJECT.jsonl    one JSON object per line (kind qargi-history-entry, lib/kinds/qargi-history-entry.json)
   $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS runs and the newest KEEP_LOGS checks of each project (and the latest pass of each branch)
 
-The file is evidence and no gate: no verb decides anything from it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
+The file is evidence and no gate: no verb decides anything from it. The mark `signoff` of a review entry says that `qargi feature review` took the review in as
+the sign-off of exactly that head (lib/signoff.py, its one writer and reader); it is shown, and nothing is accepted or refused because of it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
 evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
 verify means; an entry only says that a run happened, on which commit and tree, with which command, and how it ended. A line is written once, by
-one write(2) of one buffer on a descriptor opened with O_APPEND, under an flock on the file itself, and fsynced; it is never rewritten, and nothing
-else in the file is touched (a line a crash left without its newline gets the newline first, as the start of the next line). The reader skips a
+one write(2) of one buffer on a descriptor opened with O_APPEND, under an flock on the file itself, and fsynced; no entry is ever rewritten, and nothing
+else in the file is touched but by `qargi history repair`, which blanks out the lines that are no entry once they are kept elsewhere (a line a crash left without its newline gets the newline first, as the start of the next line). The reader skips a
 line it cannot read and says so on standard error; it never fails because of one. The directory has mode 700 and the file and the logs mode 600.
 
 As a library (import history; standard library and lib/jsonkind.py only, no recursion):
@@ -31,6 +32,7 @@ Command line: `qargi history` is lib/history.py (read: the list and show); lib/h
   history.py show ID [--project P] [--json]
   history.py stats [--project P] [--since DATE] [--json]
                                         the figures of the suite entries (read only: no record, cache, ref or lock file is written); see "the figures"
+  history.py repair [--project P]       moves the lines that cannot be read to STATE/history/repaired (repair()); the lead's, logged in the audit log
 Exit status: 0, 1 for an ID that no entry has or a history that cannot be read, 2 a wrong call, 70 a document that fails its registry file (a defect, nothing printed).
 """
 import argparse
@@ -174,23 +176,62 @@ def parse(data):
     return entries, skipped
 
 
-def read(project, state=None, warn=True):
-    """(entries, skipped) of the history of a project, in file order; no file is no entry. A line that cannot be read is skipped with a warning
-    on standard error (warn), never an error."""
+def other_kind(line):
+    """True when the readable start of a line says that it is no review: an object whose entry_kind is suite, check or hand, and no other one after it (two lines
+    that ran into each other)."""
+    if line.count(b'"entry_kind"') != 1:
+        return False
+    text, dec = line.decode("utf-8", "replace"), json.JSONDecoder()
+    at = re.match(r"\s*\{\s*", text)
+    pos = at.end() if at else -1
+    while pos >= 0:
+        try:
+            key, pos = dec.raw_decode(text, pos)
+            pos = re.compile(r"\s*:\s*").match(text, pos).end()
+            value, pos = dec.raw_decode(text, pos)
+            if key == "entry_kind":
+                return value in ("suite",) + EVIDENCE_KINDS
+            pos = re.compile(r"\s*,\s*").match(text, pos).end()
+        except (ValueError, AttributeError, RecursionError):
+            return False
+    return False
+
+
+def unreadable(data):
+    """[(number, offset, line, may be a review)] of the lines that are no entry, and of the review entries without a verdict."""
+    out, at = [], 0
+    for n, line in enumerate(data.split(b"\n"), 1):
+        entries, skipped = parse(line)
+        if skipped:
+            out.append((n, at, line, not other_kind(line)))
+        elif entries and entries[0]["entry_kind"] == "review" and entries[0].get("verdict") not in ("accept", "revise"):
+            out.append((n, at, line, True))
+        at += len(line) + 1
+    return out
+
+
+def data(project, state=None):
+    """The bytes of the history of a project; no file is none."""
     path = history_path(project, state)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        return [], 0
+        return b""
     except OSError as e:
         raise HistoryError("cannot read %s: %s" % (path, e.strerror or e))
     try:
-        data = read_all(fd)
+        return read_all(fd)
     finally:
         os.close(fd)
-    entries, skipped = parse(data)
+
+
+def read(project, state=None, warn=True):
+    """(entries, skipped) of the history of a project, in file order; no file is no entry. A line that cannot be read is skipped with a warning
+    on standard error (warn), never an error."""
+    entries, skipped = parse(data(project, state))
     if skipped and warn:
-        print("qargi: warning: history: skipped %d line(s) of %s that cannot be read (a line cut off by a crash is skipped)" % (skipped, path), file=sys.stderr)
+        print("qargi: warning: history: skipped %d line(s) of %s that cannot be read (a line cut off by a crash is skipped); qargi history repair moves them out"
+              % (skipped, history_path(project, state)), file=sys.stderr)
     return entries, skipped
 
 
@@ -255,6 +296,52 @@ def append(project, entry, state=None, prepare=None):
         except OSError:
             pass
     return entry
+
+
+def repaired_dir(state=None):
+    return os.path.join(history_dir(state), "repaired")
+
+
+def repair(project, state=None):
+    """Moves what cannot be read out of the history: the lines unreadable() names, and the records beside it (signoff.beside). Returns None when there is nothing,
+    else {path, lines: [(number, bytes, may be a review)], moved: [paths], void}. Under the file's lock the lines are first written to repaired/PROJECT-TIME-ID.lines, with a record
+    beside it, and only then overwritten with blanks of the same length, which no reader counts: the file is never replaced or cut, so an entry that another
+    verb appends meanwhile is not lost, and a repair that is cut off is done again. When one of them may have been a review, `void` of the record lists the
+    entries that hold the mark of a sign-off now: that review may have said revise of their head, so they count no more (lib/signoff.py known)."""
+    import signoff
+    path = history_path(project, state)
+    fd = None
+    try:
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)       # without O_APPEND, with which a write at an offset goes to the end
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            now_there = read_all(fd)
+        except FileNotFoundError:
+            now_there = b""
+        lines = unreadable(now_there)
+        files = [p for p, doc in signoff.beside(project) if doc is None]
+        if not lines and not files:
+            return None
+        review = bool(files) or any(r for _, _, _, r in lines)
+        void = [e["id"] for e in parse(now_there)[0] if "signoff" in e] if review else []
+        make_dir(history_dir(state))
+        stem = os.path.join(repaired_dir(state), "%s-%s-%s" % (project, re.sub(r"\W", "", now()), secrets.token_hex(4)))
+        signoff.put(stem + ".lines", b"".join(l + b"\n" for _, _, l, _ in lines))
+        signoff.put(stem + ".json", json.dumps({"project": project, "time": now(), "lines": [n for n, _, _, _ in lines], "files": files, "void": void}).encode())
+        for _, at, line, _ in lines:
+            os.pwrite(fd, b" " * len(line), at)
+        if fd is not None:
+            os.fsync(fd)
+        moved = []
+        for i, p in enumerate(files, 1):
+            os.rename(p, "%s.%d.%s" % (stem, i, os.path.basename(p) + ".unread"))
+            moved.append(p)
+    except OSError as e:
+        raise HistoryError("cannot repair %s: %s" % (path, e.strerror or e))
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return {"path": stem + ".lines", "lines": [(n, l, r) for n, _, l, r in lines], "moved": moved, "void": len(void)}
 
 
 def select(entries, kind=None, head=None, base=None):
@@ -431,9 +518,10 @@ UNKNOWN = "unknown"                                 # what an entry says of a pr
 REQUESTED = ("profile", "runtime", "model")
 
 
-def review_entry(project, a):
+def review_entry(project, a, signoff=None):
     """The entry of a review report from the facts review_check.py wrote (the verdict word, the sha256 of the report and tests_run) and what the lead's registry records of the run.
-    The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none."""
+    The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none. signoff is the mark of the sign-off of a
+    feature, which lib/signoff.py alone gives ({head, tree, base, ci_files}); an entry that does not accept exactly that head cannot carry it."""
     try:
         with open(a.facts) as f:
             facts = json.load(f)
@@ -446,6 +534,11 @@ def review_entry(project, a):
              "base": a.base or None, "base_sha": a.base_sha if a.base_sha and SHA_RE.match(a.base_sha) else None,
              "role": a.role or None, "class": a.cls or None, **{k: getattr(a, k) or UNKNOWN for k in REQUESTED},
              "vendor": vendor_of(a.runtime), "tests_run": tests_of(facts.get("tests_run"))}
+    if signoff is not None:
+        if entry["verdict"] != "accept" or entry["base_sha"] is None or signoff.get("head") != entry["base_sha"] or entry["class"] != "read-only" \
+                or not SHA_RE.match(str(signoff.get("base"))):
+            raise HistoryError("a sign-off is the accept of a read-only review at its own head, with the base it began at")
+        entry["signoff"] = signoff
     return entry
 
 
@@ -780,7 +873,7 @@ def table(entries):
         suite = e.get("entry_kind") in ("suite",) + EVIDENCE_KINDS     # a run: its name, head and result (a hand run has no head)
         rows.append((cell(e.get("time")), cell(e.get("entry_kind")), cell(e.get("name") if suite else e.get("slug")),
                      short(e.get("head") if suite else e.get("base_sha")), short(e.get("tree")),
-                     cell(e.get("result") if suite else e.get("verdict")), cell(e.get("seconds")), cell(e.get("attempt")), cell(e.get("id"))))
+                     cell(e.get("result") if suite else e.get("verdict")) + (" (sign-off)" if isinstance(e.get("signoff"), dict) else ""), cell(e.get("seconds")), cell(e.get("attempt")), cell(e.get("id"))))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(c.ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows) + "\n"
 
@@ -850,9 +943,26 @@ def project_in_effect(name):
     return infer_project()
 
 
+def repair_main(project):
+    import marshal_refs
+    import procenv
+    if marshal_refs.in_member_run():
+        raise HistoryError("history repair is not available in a member run: the history is the lead's; report what you need in your task output")
+    done = repair(project)
+    if done is None:
+        return emit("the history of %s can be read whole: nothing was changed\n" % project)
+    what = "%s: %d line(s) and %d file(s) moved to %s; %d sign-off(s) void" % (project, len(done["lines"]), len(done["moved"]), done["path"], done["void"])
+    procenv.audit("history:repair", what)
+    out = ["moved line %d%s: %s" % (n, "" if r else " (no review)", vis(l.decode("utf-8", "replace"))[:200]) for n, l, r in done["lines"]]
+    out += ["moved %s" % vis(p) for p in done["moved"]] + ["kept: %s" % done["path"]]
+    if done["void"]:
+        out.append("what was moved may hold a review that says revise, so the %d sign-off(s) of now count no more: review a head that still needs one again (qargi feature review NAME)" % done["void"])
+    return emit("\n".join(out) + "\n")
+
+
 def read_main(argv):
     p = argparse.ArgumentParser(prog="qargi history", allow_abbrev=False)
-    p.add_argument("action", nargs="?", choices=("show", "stats"))
+    p.add_argument("action", nargs="?", choices=("show", "stats", "repair"))
     p.add_argument("id", nargs="?")
     p.add_argument("--project")
     p.add_argument("--kind", choices=ENTRY_KINDS)
@@ -868,6 +978,8 @@ def read_main(argv):
         p.error("--kind, --head, --base and --limit belong to the list, not to show")
     if a.action == "stats" and (a.kind is not None or a.head is not None or a.base is not None or a.limit is not None):
         p.error("--kind, --head, --base and --limit belong to the list, not to stats")
+    if a.action == "repair" and (a.kind is not None or a.head is not None or a.base is not None or a.limit is not None or a.json):
+        p.error("usage: qargi history repair [--project P]")
     if a.since is not None and a.action != "stats":
         p.error("--since belongs to stats")
     since = None
@@ -885,6 +997,8 @@ def read_main(argv):
     if not project or not PROJECT_RE.match(project):
         p.error("name a project with --project P")
     try:
+        if a.action == "repair":
+            return repair_main(project)
         entries, skipped = read(project)
         if a.action == "stats":
             doc = dict(figures(entries, since), project=project, skipped=skipped)

@@ -1040,7 +1040,7 @@ def cloud_binding(words):
 
 # ---- the coordinator label (QARGI_ACTOR; qargi help coordinator) ----------------------------------------------------------
 # The label is attribution: unauthenticated, no identity, no authority. It only narrows. The decision is made here, once, from the data
-# of lib/commands.py (ACTOR_VERBS, ACTOR_SUBVERBS, ACTOR_OPTS, ACTOR_ANY_OPTS), before any verb runs, so a refused verb has changed nothing.
+# of lib/commands.py (ACTOR_VERBS, ACTOR_SUBVERBS, ACTOR_WORDS, ACTOR_OPTS, ACTOR_ANY_OPTS), before any verb runs, so a refused verb has changed nothing.
 ACTOR_FORM = "<lead-id>:coord:<feature>:<n>"
 ACTOR_MAX = 128          # the marshal's cap on an identity (marshal_store.ID_RE)
 ACTOR_FEATURE_MAX = 40   # the longest feature name qargi accepts (lib/feature.sh)
@@ -1178,6 +1178,9 @@ def actor_gate(argv):
         print(actor_refusal(label, "run %s %s" % (where, body[0] or '""')), file=sys.stderr)
         return 2
     for w in body:
+        if w in C.ACTOR_WORDS.get((area, verb), ()):
+            print(actor_refusal(label, "run %s %s" % (where, w)), file=sys.stderr)
+            return 2
         for o in C.ACTOR_ANY_OPTS:
             if w == o or w.startswith(o + "="):
                 print(actor_refusal(label, "run a command line with %s (%s)" % (o, where)), file=sys.stderr)
