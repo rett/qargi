@@ -32,6 +32,8 @@ class _AttemptCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+        self.enterContext(contextlib.chdir(self.root))
         self.enterContext(allocation_locks(self.root))
         self.state = self.root / "state"
         self.run = self.root / "qargi.Abc123"
@@ -1235,6 +1237,11 @@ class Cleanup(_AttemptCase):
         saved = self.state / "runs" / self.store.id
         result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
                                 cwd=self.run, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)   # from the directory of a run the call is a member's
+        self.assertIn("member-lead-verb", result.stderr)
+        self.assertTrue(self.run.exists() and saved.exists())
+        result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
+                                cwd=saved, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.run.exists())
         self.assertFalse(saved.exists())
@@ -1559,6 +1566,8 @@ class Cleanup(_AttemptCase):
         git("branch", "unexpected")
         archive = Path(legacy_runs.archive(str(self.state), str(self.run), json.dumps(row))[0])
         original = archive.read_bytes(), private.read_bytes()
+        stamp = subprocess.run([sys.executable, "-I", ROOT / "lib/run_archive.py", "stamp", "--gen", "out", self.run / "out",
+                                "--gen", "saved", self.state / "runs" / self.store.id], check=True, capture_output=True, text=True).stdout.strip()
         cache = self.state / "verify.cache"
         cache.mkdir()
         shim = self.root / "inject"
@@ -1596,7 +1605,7 @@ class Cleanup(_AttemptCase):
         """)
         for fault in ("matcher", "startup", "empty", "closed", "unreadable", "json", "schema",
                       "declaration", "write", "read", "accepted", "none"):
-            env = dict(os.environ, QARGI_ARCHIVE_RUN=str(self.run), QARGI_SNAP_CACHE=str(cache),
+            env = dict(os.environ, QARGI_ARCHIVE_RUN=str(self.run), QARGI_ARCHIVE_STAMP=stamp, QARGI_SNAP_CACHE=str(cache),
                        BASH_ENV=str(shim), FAULT=fault)
             result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
                                     env=env, capture_output=True, text=True, timeout=30)

@@ -20,8 +20,9 @@ looks like a token):
   hint in parentheses); TEXT is the output without it. A token printed anywhere else (inside a longer line, or followed by more output) is
   no token: the call is wrapped with a null token and its whole text in output.
 
-COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>" (left out for a plan of `qargi upgrade`
-or `qargi feature finish` that needs no words): the flag never supplies the approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
+COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
+approval, only the person's words do. A verb that has a form whose token is enough (token or go in its row of lib/approvals.json; the upgrade and the finish of a feature are two) prints a hint that names the token and no
+--approved; COMMAND LINE has none then either. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
 wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
 --target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH); a flag written before such a verb
 (`qargi packs --json manifest`) is moved after it, so the verb's script never takes it for its verb. The exit status is the verb's.
@@ -86,6 +87,15 @@ def token_line(out):
     _, line = last_line(out)
     m = TOKEN_LINE.match(line or "")
     return m.group(1) if m else None
+
+
+def needs_words(name, out, token):
+    """False when the verb NAME has a form that needs no words (lib/approvals.json) and the hint of the final token line has the token and no --approved."""
+    sys.path.insert(0, HERE)
+    import approvals
+    row = ((approvals.load() or {}).get("verbs") or {}).get(name) or {}
+    _, line = last_line(out)
+    return not ((row.get("token") or row.get("go")) and "--plan " + token in (line or "") and "--approved" not in line)
 
 
 def plan_text(out, token):
@@ -183,9 +193,8 @@ def main(argv):
             shutil.rmtree(work, ignore_errors=True)
     code = r.returncode if r.returncode >= 0 else 128 - r.returncode
     if token:
-        # the hint of these two ends after the token when the plan needs no words
-        words = [] if name in ("upgrade", "feature finish") and re.search(r"\(apply with: [^\n]*--plan %s[;)]" % token, last_line(out)[1] or "") else ["--approved", '"%s"' % GO_AHEAD]
-        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token] + words)
+        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token]
+                         + (["--approved", '"%s"' % GO_AHEAD] if needs_words(name, out, token) else []))
         doc = {"verb": name, "plan": plan_text(out, token), "token": token, "apply": apply, "exit": code}
     else:
         doc = {"verb": name, "plan": None, "token": None, "output": out, "exit": code}

@@ -5,6 +5,7 @@
 # (nothing real, nothing sent anywhere). Run: tests/test_signin_copy.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 umask 077
@@ -14,7 +15,8 @@ export QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T TMPDIR=$T/tmp
 mkdir -p "$T/tmp" "$T/bin" "$T/c/projects"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-copy_tool . "$T/tool"
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+copy_tool "$ROOT" "$T/tool"
 DA=$T/tool/bin/qargi
 LC="git -c user.name=t -c user.email=t@example.net"
 git init -q -b main "$T/r" && $LC -C "$T/r" commit -q --allow-empty -m one
@@ -88,7 +90,7 @@ SH
 chmod 755 "$T/bin/fakesi"; export PATH=$T/bin:$PATH
 
 LIB=$T/c/packs/providers
-mk() { mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I tests/handseal.py "$LIB/$1"; }
+mk() { mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I "$ROOT/tests/handseal.py" "$LIB/$1"; }
 M='{"pattern":"^fake-.+$","tiers":{"*":{"model":"fake-m-1","alias":null,"verified_on":null,"source":"test"}},"effort":{"low":"l","medium":"m","high":"h","xhigh":null,"max":null}}'
 PRIV='{"set":{"tokens.refresh_token":"qargi-no-refresh"},"expiry":{"path":"tokens.access_token","encoding":"jwt-exp"}}'
 def() { # NAME LINKS-JSON -> a sealed library runtime whose run home links the given entries
@@ -107,7 +109,7 @@ def fakeref "$(jq -n --argjson p "$(refr 20)" '[{from:"~/.fakesi-members/auth.js
 def fakereft "$(jq -n --argjson p "$(refr 2)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p}]')"
 def fakemixr "$(jq -n --argjson p "$(refr 20)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p},{from:"~/.fakesi-members/settings.json",to:"settings.json"}]')"
 # shellcheck source=fakeprov.sh
-. tests/fakeprov.sh
+. "$ROOT/tests/fakeprov.sh"
 native_copy "$T/pin/bash"
 setprov() { # RUNTIME: the project rproj of RUNTIME. A run passes over a script on PATH, so the owner's pin starts the fake's command (fakesi) with a native
   # bash, the sign-in refresh too; the fakes declare no member sandbox, so the owner accepts unboxed writes for RUNTIME
@@ -279,7 +281,7 @@ got=$(python3 -I - "$T/tool/lib" "$RUN" <<'PY' 2>&1
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 import local_run as L
-sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+sys.path.insert(0, os.path.join(os.environ["CHECKOUT"], "tests"))
 from attempt_fixture import as_run, wire
 wire(L)
 as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
@@ -866,7 +868,7 @@ wait_until '[ -s "$T/cb.rc" ] && [ -s "$T/cc.rc" ]' 600
 LISTED=$($DA local list 2>&1); $DA local list --json > "$T/ls.json" 2>&1
 { [ "$(jq -r '.lock_wait_s > 0 and (has("waiting_since") | not) and (.seconds < .lock_wait_s) and .outcome == "ok"' "$CB/dispatch.json")" = true ] && [ "$(jq -r '.lock_wait_s > 0' "$CC/dispatch.json")" = true ] \
   && [ "$(jq -r '.lock_wait_s == 0' "$CA/dispatch.json")" = true ] && [ "$(lstate "$CA")" = ended ] && [ "$(lstate "$CB")" = ended ] \
-  && python3 -I lib/jsonkind.py validate qargi-local-list "$T/ls.json" && [ "$(jq -r --arg d "$CB" '.runs[] | select(.run == $d) | (.lock_wait_s > 0 and .state == "ended")' "$T/ls.json")" = true ] \
+  && python3 -I "$ROOT/lib/jsonkind.py" validate qargi-local-list "$T/ls.json" && [ "$(jq -r --arg d "$CB" '.runs[] | select(.run == $d) | (.lock_wait_s > 0 and .state == "ended")' "$T/ls.json")" = true ] \
   && [ "$(jq -r --arg d "$CD" '.runs[] | select(.run == $d) | .state' "$T/ls.json")" = prepared ] && [ "$(lstate "$CD")" = prepared ]; } \
   && ok "a run that waited for the lane records lock_wait_s (more than 0, and more than its own seconds), has no waiting_since once it runs, and the list says ended (--json too: lock_wait_s, state)" || no "wait record: $(cat "$CB/dispatch.json") $(grep -e "$CA" -e "$CB" <<<"$LISTED")"
 rm -f "$T/ls.json"
@@ -906,11 +908,11 @@ grep -qE '^qargi: note: holder is lead lead-one, run cs1, holding it for [0-9]+s
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$LOCKF" "$LREC"; unset QARGI_LEAD
 
 # --- the shipped runtime that declares it ------------------------------------------------------------------------------------------------------
-{ [ "$(jq -c '.dispatch.home.link[0].private | del(.refresh)' lib/providers/codex.json)" = '{"set":{"tokens.refresh_token":"qargi-no-refresh"},"expiry":{"path":"tokens.access_token","encoding":"jwt-exp"}}' ] \
-  && [ "$(jq -r '.dispatch.home.link[0].from' lib/providers/codex.json)" = \~/.codex-members/auth.json ] && [ "$(jq '.dispatch.home.link | length' lib/providers/codex.json)" = 1 ]; } \
-  && ok "codex declares its members' sign-in as a private copy with the placeholder and the access token's expiry (the default margin)" || no "codex descriptor: $(jq -c .dispatch.home lib/providers/codex.json)"
-{ [ "$(jq -r '.dispatch.home.link[0].private.refresh | .argv[0] == "codex" and .argv[1] == "exec" and (.argv | index("{scratch}")) != null and (.argv | index("{model}")) != null and (.argv | index("read-only")) != null and (.prompt | length) > 0 and .timeout_seconds == 120' lib/providers/codex.json)" = true ] \
-  && [ "$(jq -r '.dispatch.argv[0]' lib/providers/codex.json)" = codex ] && ! jq -e '.dispatch.home.link[0].private.refresh | tostring | test("token|secret|key"; "i")' lib/providers/codex.json >/dev/null; } \
-  && ok "and its refresh: the runtime's own read-only exec in a scratch directory with the default model, a short prompt, 120 s, no secret in it" || no "codex refresh: $(jq -c .dispatch.home.link[0].private.refresh lib/providers/codex.json)"
+{ [ "$(jq -c '.dispatch.home.link[0].private | del(.refresh)' "$ROOT/lib/providers/codex.json")" = '{"set":{"tokens.refresh_token":"qargi-no-refresh"},"expiry":{"path":"tokens.access_token","encoding":"jwt-exp"}}' ] \
+  && [ "$(jq -r '.dispatch.home.link[0].from' "$ROOT/lib/providers/codex.json")" = \~/.codex-members/auth.json ] && [ "$(jq '.dispatch.home.link | length' "$ROOT/lib/providers/codex.json")" = 1 ]; } \
+  && ok "codex declares its members' sign-in as a private copy with the placeholder and the access token's expiry (the default margin)" || no "codex descriptor: $(jq -c .dispatch.home "$ROOT/lib/providers/codex.json")"
+{ [ "$(jq -r '.dispatch.home.link[0].private.refresh | .argv[0] == "codex" and .argv[1] == "exec" and (.argv | index("{scratch}")) != null and (.argv | index("{model}")) != null and (.argv | index("read-only")) != null and (.prompt | length) > 0 and .timeout_seconds == 120' "$ROOT/lib/providers/codex.json")" = true ] \
+  && [ "$(jq -r '.dispatch.argv[0]' "$ROOT/lib/providers/codex.json")" = codex ] && ! jq -e '.dispatch.home.link[0].private.refresh | tostring | test("token|secret|key"; "i")' "$ROOT/lib/providers/codex.json" >/dev/null; } \
+  && ok "and its refresh: the runtime's own read-only exec in a scratch directory with the default model, a short prompt, 120 s, no secret in it" || no "codex refresh: $(jq -c .dispatch.home.link[0].private.refresh "$ROOT/lib/providers/codex.json")"
 rm -rf "$T"
 exit $fail

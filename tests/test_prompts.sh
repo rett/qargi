@@ -72,7 +72,7 @@ bad=$(grep -rlE 'CONFIRMED|PLAUSIBLE|not ready|ready with changes|High, Medium|\
 # checkpoint.md, which step 4 of the flow skill loads: what each end of the command asks of the lead, and when a join needs a sign-off of its own
 FL=skills/qargi-flow/checkpoint.md FS=skills/qargi-flow/SKILL.md FR=lib/feature_review.sh
 has $FL '`qargi feature review NAME` writes the brief, gets an independent report on exactly this head' && has $FL 'Revise.{1,3} .exit 1.:' && has $FL 'Exit 4.{1,3}: the reviewer is a member of your own session' && has $FL '`signoff-not-taken`' \
-  && has $FL 'only when a conflict was resolved by hand or work was added' && has $FR '--role review --profile advisor' && has $FR "--done 'qargi review check ../out --lead'" \
+  && has $FL 'only when a conflict was resolved by hand or work was added' && has $FR '--role review --profile advisor' && has $FR "'%q review check \.\./out --lead' .[$]QARGI_TOOL/bin/qargi" && has $FR '--done "[$]check"' \
   && ok "the recipe of the sign-off is one command, says what each of its ends asks for and when a join needs one" || no "the sign-off recipe of qargi-flow"
 # the sign-off comes before the one whole-suite run: the step gives the order, the brief says that no suite verdict exists yet
 step4=$(grep '^4\. ' $FS)

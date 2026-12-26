@@ -11,6 +11,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 QARGI = os.path.join(ROOT, "bin", "qargi")
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 sys.path.insert(0, LIB)
 import refusal as R  # noqa: E402
 

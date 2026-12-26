@@ -11,6 +11,7 @@ BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
 import prefs as P  # noqa: E402
 import procenv  # noqa: E402
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 
 # the verb with no process above it: the person's own terminal, also when a session runs this test
 OWNER = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import prefs; prefs.ancestors = lambda pid=None: []; sys.exit(prefs.main(sys.argv[1:]))" % LIB]
@@ -509,7 +510,7 @@ class Delivery(Case):
         rows = table["verbs"]
         rows["a new go"] = dict(rows["feature start"])
         rows["a new form"] = dict(rows["feature verify"])
-        rows["a new ask"] = dict(rows["upstream sync"], say="something new that its verb asks for")
+        rows["a new ask"] = dict(rows["feature finish"], say="something new that its verb asks for")
         rows["a new lead"] = dict(rows["render launch"])
         old, A.load = A.load, lambda root=None: table
         try:
@@ -820,6 +821,20 @@ class ThePath(Case):
         self.assertEqual(self.q("set", "demo", "repo.path", link).returncode, 0)     # the same repository by another name
         self.assertEqual(self.q("set", "demo", "repo.path", self.t, "--plan", token, "--approved", "the owner agreed").returncode, 0)
         self.assertEqual(self.path(), self.t)
+
+    def test_onto_a_repository_with_other_checks_it_is_one_plan(self):
+        self.values("demo", autonomy="ask")
+        held = os.path.join(self.t, "held")
+        subprocess.run(["git", "init", "-q", held], check=True)
+        with open(os.path.join(os.path.dirname(self.file), "peer.json"), "w") as f:
+            json.dump(dict(self.doc, project="peer", repo=dict(self.doc["repo"], path=held), test_command="make other"), f)
+        r = self.kept(self.q("set", "demo", "repo.path", held))
+        for code in ("repo-path-unapproved: repo.path would change", "check-answer-unapproved: repo.path would bring demo onto a repository that is held with other checks (peer test_command"):
+            self.assertIn("qargi: " + code, r.stderr)
+        self.assertEqual(r.stdout.count("plan token: "), 1)
+        token = r.stdout.split("plan token: ")[1].split()[0]
+        self.assertEqual(self.q("set", "demo", "repo.path", held, "--plan", token, "--approved", "the owner agreed").returncode, 0)
+        self.assertEqual(self.path(), held)
 
     def test_init_with_force_keeps_it(self):
         self.values("demo", finish="ask")

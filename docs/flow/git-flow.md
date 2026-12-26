@@ -105,15 +105,20 @@ refusal changes nothing.
    - `qargi local clean --applied --scratch DIR` cleans the runs that are applied and merged and keeps the rest, one line for each kept run; over hundreds
      of run directories both verbs read the registry once and ask the repository's refs once for all the runs. A legacy run (made before
      the lifecycle) that is kept because its refs changed since it was prepared gets a line with the one command to run next: when its work
-     is merged, `qargi local clean RUN --discard` once its `out/` is archived. `qargi local clean --applied --legacy --scratch DIR` does both
-     for every such run: it prints a plan (the runs, their sizes) and a token; with `--plan TOKEN --approved WORDS` it archives each run's
+     is merged, `qargi local clean RUN --discard`, which archives it first. `qargi local clean --applied --legacy --scratch DIR` does both
+     for every such run: it prints a plan (the runs, their sizes) and a token; with `--plan TOKEN` it archives each run's
      `out/` (and its records, bundle and saved copy) to `<state>/runs-archive/NAME.tar.gz`, reads the archive back and checks its size and
      its list of files, and only then removes the run. A run that is open (not applied, not merged), has a member alive or has a lifecycle
      is not in the plan. `qargi local clean --stale DAYS --scratch DIR`
      lists the finished runs older than DAYS days, and `--yes` cleans them (a run whose work is not applied and merged is kept).
    - `qargi local clean --orphans [--days N]` lists the `qargi-run.XXXXXX` directories under `/dev/shm` (or `QARGI_RUN_TMP`) that
-     no run of your registry names, with their age; it prints a plan and a token and removes nothing until `--plan TOKEN --approved WORDS`,
-     and then only the unnamed directories older than N days (default 2).
+     no run of your registry names, with their age; it prints a plan and a token and removes nothing until `--plan TOKEN`,
+     and then only the unnamed directories older than N days (default 2), each archived first.
+   - `qargi local clean RUN --discard` drops a run whose work nobody merged. It first writes `<state>/runs-archive/ID-DIGEST.tar.gz`: what the run
+     returned, its clone with the commits and the uncommitted, untracked and ignored files, and the saved copies. The archive is read back and compared
+     before anything goes, and the output names it and the command that restores it. It does not hold the run's TMP, its bare copy of your repository or its home, which
+     holds copies of sign-ins. A run over 512 MiB, or one that cannot be read, archived or read back, stays: the verb prints a plan, and only `--plan TOKEN --approved
+     WORDS` with your words removes it without an archive (`clean-archive-failed`). qargi never removes an archive.
    - Every `qargi local clean RUN` (also by `--applied` and `--stale`) also removes the saved scrub record of the run that
      `qargi review check` keeps in the state, so a run that was checked and never applied leaves none behind.
 3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
@@ -152,7 +157,9 @@ refusal changes nothing.
    The command `verify` runs is the project's `test_command` (for a release, `release.test_command` when set). A project may instead declare
    **gates**, the answer `gates`: an ordered list of `{"name": "...", "command": "...", "tier": "feature" | "release"}` (the command is a
    command line or a list of words, as `test_command`; names are unique and non-empty; `qargi project set` and `project validate` check
-   the list). `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
+   the list). These three answers say what a pass means, so a change of one in `qargi project set` or `unset`, a first value included, takes a plan token and
+   the owner's words (`check-answer-unapproved`), and a member run is refused. No import and no `project init --force` changes a stored one, and `project attach
+   --force` shows a change in the plan it asks for. `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
    feature gates, then the release gates. Declare the gates of a tier cheapest first (a linter before the long tests): a run stops at
    the first failed gate, so a cheap failure then costs seconds and not the whole run. The order is part of what a run record is
    compared by, so a new order makes the earlier runs stale. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
@@ -668,7 +675,9 @@ An accept from before the failure does not. The `sign-off:` lines go on naming t
 ended well, when you stopped the reviewer yourself, when no record says how it ended (a member of your own session) or when a file it left cannot be opened.
 
 `qargi local clean` keeps the same rule: a plain one, `--stale` and `--applied` refuse the run of a review that is not taken in (`clean-review-open`), and
-`--discard` keeps the report in `STATE/history/signoff/` before the run goes. `qargi local run --again` refuses such a run too.
+`--discard` keeps the report in `STATE/history/signoff/` and then archives the run, as of any discard, before the run goes; when either fails, the run stays.
+`--orphans` and `--applied --legacy` keep what belongs to such a run. A run that `qargi feature review` drops itself is archived too: when no archive can be made,
+the verb stops with the plan of that discard, and goes on once the run is removed. `qargi local run --again` refuses such a run too.
 
 **A second review.** A `revise` stands for its head, whoever ran the review (`signoff-revised`). What ends it is a new commit that settles the finding (a
 fix, or a text that says why it is none) and the review of that new head, whose brief names the earlier revise and quotes its report. `--again` is refused on such a head, since another review could change nothing; it is for an
@@ -883,7 +892,7 @@ develop, master, a release, a hotfix or a feature branch, in either direction (`
 `release finish`), by name and by history: a branch cut from the detached branch cannot be merged into a feature, a branch cut from
 develop cannot be merged into the detached branch. `feature start` and the other feature verbs refuse its name. Tasks are cut
 from it as from any base (`local prepare --base docs-site`, `review apply`), and the finished `agent/<slug>` branch is merged
-into it with `qargi feature merge docs-site agent/<slug>`: a plan and token, local only, nothing is pushed.
+into it with `qargi feature merge docs-site agent/<slug>`: a plan, applied with its token alone, local only, nothing is pushed.
 
 When origin accepts the detached branch only through a pull request, the local branch is not where the change lands, so the
 lead works on a short-lived branch instead. The lead fetches, cuts `agent/pr-<slug>` from `origin/docs-site` in a worktree of its
@@ -945,22 +954,29 @@ the plans of `release finish` and `release push` carry the same two facts (`merg
 ## Pruning merged branches
 
 `qargi branch prune [--remote]` prints the merged `agent/*` and `feature/*` branches of the project (with `--remote`, the same
-branches on origin, asked live) and the worktrees qargi made for them, with a token; apply it with `--plan TOKEN --approved
-"<your words>"`. A branch is merged when it was merged with `--no-ff` into develop, into a detached branch or its remote-tracking
+branches on origin, asked live) and the worktrees qargi made for them, with a token; apply it with `--plan TOKEN`. The token is enough: no
+words are asked for, words given with `--approved` are written to the audit log, and a member run is refused. The audit line names each
+deleted branch with its tip, so `git branch NAME TIP` brings one back, and `git push origin TIP:refs/heads/NAME` one on origin. A branch is merged when it was merged with `--no-ff` into develop, into a detached branch or its remote-tracking
 branch `origin/BRANCH` (after a fetch; `--remote` fetches), or, for an agent branch, into an open
 feature; a branch that only sits at the tip of develop or of a feature was never merged and is kept. It never deletes master,
 develop, the branches of `repo.long_lived` or `repo.detached`, the parking branch, an unmerged branch, or a branch checked out in a
 worktree qargi did not make (the main checkout, the runtime's own worktrees) or in a dirty one; each kept branch is listed with
 the reason. A remote branch is deleted as a lease on the tip the plan showed.
 
-`qargi branch prune --agents [--dry-run]` is the exception to the gate: it deletes the merged `agent/*` branches of the repository at
+A worktree that goes with its branch can hold files git does not keep: ignored ones, or tracked ones that `assume-unchanged` or `skip-worktree` hides. The plan
+names their number and size, and the token covers them. They are archived in `<state>/runs-archive` first (`worktree-BRANCH-DIGEST.tar.gz`, private, read back,
+at most 512 MiB; the output and the audit line name it), and the worktree goes only when they are still as they were. When they cannot be archived (too large, a directory that cannot be read, a repository in it whose
+objects lie elsewhere), the plan lists the branch as kept, with the reason; when they changed since,
+the branch and its worktree are kept with the reason, and no words change that: move the files away, or remove the worktree yourself.
+
+`qargi branch prune --agents [--dry-run]` is the exception to the plan: it deletes the merged `agent/*` branches of the repository at
 once, with no plan token and no approval, because the tip of each stays reachable from the merge that took it in. It prints what it
 deletes (each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with
 git that the journal takes in, and the branches kept with the reason); for each branch it first journals the commits made with git on
 it, so a run prepared before them still verifies, deletes it only while it is at the tip it printed, journals the deletion and writes
 one audit line. It is the lead's (a member run, and a call nested in an approved apply, are refused, exit 2). It is local only:
 `--agents` with `--remote`, `--plan` or `--approved` is a usage error (exit 2), and the `feature/*` branches and the branches on origin
-stay behind the plan and the approval above. With `--dry-run` it prints the same lines and deletes nothing.
+stay behind the plan and the token above. With `--dry-run` it prints the same lines and deletes nothing.
 
 ## Following an upstream repository
 
@@ -970,7 +986,7 @@ else (`upstream.into`, default `upstream`; put it in `repo.long_lived`); `upstre
 that checks the overlay still applies or builds. `qargi upstream status` fetches that one branch of that remote and says how
 far the branch is behind and ahead; `qargi upstream review [--limit N]` lists the upstream commits not yet in it with the files
 each touches and marks the ones that touch a file develop changed since it parted from the upstream line; `qargi upstream sync`
-fast-forwards the branch to the fetched tip from a plan and a token, refuses a branch with commits of its own, pushes nothing and
+fast-forwards the branch to the fetched tip from a plan and its token alone (no words are asked for), refuses a branch with commits of its own, pushes nothing and
 never merges into develop: the upstream line meets develop only through a feature (`qargi feature start upstream-X`, then
 `qargi feature merge upstream-X upstream`), where the overlay is fixed and the feature lands as any other. With
 `upstream.overlay_check` set, sync then runs it on a trial merge of the branch into develop in a temporary worktree.
@@ -991,7 +1007,7 @@ path ending in `.md` for one archive file whatever the month. Without it the arc
 
 `qargi backlog list [--json]` shows the open items with their ids, an item without an id as unnumbered (`-`) and a duplicated id
 flagged. `qargi backlog done ID --evidence "<text>"` prints a plan with a token: the item as written and the archive file it goes
-to. With `--plan TOKEN --approved "<your words>"` it appends the item, the date and the evidence to `NAME-archive-YYYY-MM.md` in the
+to. With `--plan TOKEN` (the token is enough, no words are asked for) it appends the item, the date and the evidence to `NAME-archive-YYYY-MM.md` in the
 directory of the backlog file (`NAME` is the file's name without `.md`; the archive is created when absent), then removes the item
 from the backlog, and writes an audit log line. Nothing is deleted without the plan, and an id that is missing or used by more than
 one item is refused. `done` takes several ids (`qargi backlog done ID1 ID2 --evidence "<text>"`): one plan lists every item, one

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 import doctor as D  # noqa: E402
 import member_sandbox as MS  # noqa: E402
 import owner_sig as OS  # noqa: E402
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 
 BUSCTL = """#!/bin/sh
 echo "busctl $*" >> "$FAKE_LOG"

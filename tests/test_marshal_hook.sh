@@ -5,6 +5,7 @@
 # Run: tests/test_marshal_hook.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 [ -z "${TMP:-}" ] || export TMPDIR=$TMP
@@ -12,9 +13,10 @@ T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_CONF=$T/c QARGI_STATE=$T/s
 mkdir -p "$T/c/projects" "$T/s" "$T/root/bin"
-cp -r lib "$T/root/lib"
+cp -r "$ROOT/lib" "$T/root/lib"
 HOOK=$T/root/lib/hook.sh
 echo '{"project": "alpha", "repo": {"path": "'"$T"'/repo"}}' > "$T/c/projects/alpha.json"
 mkdir -p "$T/repo"

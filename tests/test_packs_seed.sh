@@ -12,11 +12,12 @@ T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 
 # The tool under test: a copy of bin, lib and VERSION, with fixture packs and their manifest.
 mkdir -p "$T/tool/packs/skills"
-cp -r bin lib VERSION "$T/tool/"
-cp packs/skill-rules.json "$T/tool/packs/"   # the review of a skill reads the cloud skills API rules from here
+cp -r "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$T/tool/"
+cp "$ROOT/packs/skill-rules.json" "$T/tool/packs/"   # the review of a skill reads the cloud skills API rules from here
 VER=$(cat "$T/tool/VERSION")
 DA=$T/tool/bin/qargi
 SK=$T/tool/packs/skills

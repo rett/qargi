@@ -1068,7 +1068,7 @@ def check_shm():
     detail = "%s; %d orphaned qargi-run.* director%s (older than %d days, named by no registry)" % (space, orphans, "y" if orphans == 1 else "ies", ORPHAN_DAYS)
     fix = []
     if orphans:
-        fix.append("fix: qargi local clean --orphans lists them and prints a plan; it removes nothing without your --approved")
+        fix.append("fix: qargi local clean --orphans lists them and prints a plan; it removes nothing without the token of that plan")
     if pct < low:
         fix.append("fix: less than %g%% is free; see what takes the space: du -sh %s/* | sort -h" % (low, root))
     return check(name, "warn" if fix else "ok", detail, fix)

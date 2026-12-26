@@ -131,12 +131,14 @@ class Walk(Base):
         self.assertEqual(self.q("history", "--project", "demo", "repair", "--approved", "yes, repair it").returncode, 0)
         self.assertEqual([(e["verb"], e["detail"]) for e in self.audit()][0], ("always-ask", "history --project demo repair"))
 
-    def test_a_verb_that_shows_a_plan_first_has_the_option_and_a_row_that_asks(self):
+    def test_a_verb_that_shows_a_plan_first_has_the_option_and_a_row_whose_token_is_enough(self):
         for verb, now in W.PLANS.items():
             opts = W.verb_of(verb.split())[1]
             self.assertTrue({"--plan", "--approved"} <= set(opts), verb)
             self.assertLessEqual(set(now), set(opts), verb)
-            self.assertEqual(TABLE["verbs"][verb]["class"], "ask", verb)
+            self.assertTrue(TABLE["verbs"][verb].get("token"), verb)
+        # the verbs whose token is enough all show a plan first; feature merge does so only into a detached branch and acts at once elsewhere, so its plan takes the words too
+        self.assertEqual({v for v, row in TABLE["verbs"].items() if row.get("token")} - set(W.PLANS), {"feature merge"})
 
     def test_the_areas_with_a_json_document_of_their_own_are_those_routed_before_the_wrapper(self):
         with open(BIN, encoding="utf-8") as f:

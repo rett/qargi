@@ -4,7 +4,7 @@
   "keys": {
     "questions": {"kind": "choice", "values": ["choices", "chat"], "default": "choices", "scopes": ["person", "project"],
       "title": "How questions are put",
-      "means": {"choices": "as multiple choice with the recommended answer first, collected and put at one time", "chat": "as text in the chat, collected and put at one time"}},
+      "means": {"choices": "as multiple choice with the recommended answer first, all at one time", "chat": "as text in the chat, all at one time"}},
     "wording": {"kind": "choice", "values": ["default", "plain"], "default": "default", "scopes": ["person", "project"],
       "title": "The wording of what the owner reads",
       "means": {"default": "no rule", "plain": "plain words and short sentences, with no internal names"}},

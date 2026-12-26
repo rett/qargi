@@ -895,6 +895,43 @@ class Import(Env):
             got, err = imported(theirs, {"branches": {"develop_deploys": True}}, "g%d.tar.gz" % n)
             self.assertEqual(got["branches"], {"develop_deploys": True})
 
+    def test_the_archive_cannot_change_the_checks_of_a_project_stored_here(self):
+        # test_command, gates and release.test_command are what a pass of the whole suite means: only project set and unset change them, with a plan token and the owner's words
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        base = jd(src)
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        mine = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        gate = [{"name": "lint", "command": "make lint", "tier": "feature"}]
+        theirs = {"test_command": "true", "gates": gate, "release": {"test_command": "true", "after_steps": ["publish"]}, "lint_command": "make lint"}
+        note = "the checks of the project (what a whole-suite run runs), which only qargi project set and unset change (a plan token and the owner's words)"
+        read = lambda d: (d.get("test_command"), d.get("gates"), (d.get("release") or {}).get("test_command"))
+
+        def imported(theirs, own, name):
+            self.write(src, json.dumps(dict(base, **theirs)))
+            if own is None:
+                os.unlink(stored)
+            else:
+                self.write(stored, json.dumps(dict(mine, **own)))
+            r = self.run_import(self.export(name), ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return jd(stored), r.stderr
+
+        own = {"test_command": "make check", "gates": gate * 1 + [dict(gate[0], name="unit")], "release": {"test_command": "make all"}}
+        got, err = imported(theirs, own, "a.tar.gz")                     # each changed
+        self.assertEqual(read(got), read(own))
+        self.assertEqual((got["lint_command"], got["release"]["after_steps"]), ("make lint", ["publish"]))
+        self.assertIn("would add, change or remove test_command, gates, release.test_command, " + note, err)
+        got, err = imported({}, own, "b.tar.gz")                         # each absent in the archive
+        self.assertEqual(read(got), read(own))
+        got, err = imported(theirs, {}, "c.tar.gz")                      # none stored in a project that is stored: none is added
+        self.assertEqual(read(got), (None, None, None))
+        got, err = imported(own, own, "d.tar.gz")
+        self.assertNotIn(note, err)
+        got, err = imported(theirs, None, "e.tar.gz")                    # a project not stored here: its first set-up
+        self.assertEqual(read(got), read(theirs))
+        self.assertNotIn(note, err)
+
     def test_the_archive_cannot_set_the_render_answers(self):
         # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them
         keys = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "keys.json"))

@@ -84,6 +84,17 @@ with what counts as a weakening (trailer_changed):
 
   gated_answers.py trailer-changed NEWFILE [STORED]  the four answers, NEWFILE against STORED (absent or empty: none stored, so no rule), in the
                                                  order above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND weakened, changed or unchanged
+
+The checks of a project (CHECK_ANSWERS): what the whole-suite run of a feature and of a release runs, and so what a pass means. They are not stored here either: every
+change of one takes a plan token and the owner's words in qargi project set and unset (lib/project.sh check_answer_gate), a first value given there included, since no
+rule can tell a weaker command from a stronger one. No whole answers file changes a stored one but the approved plan of project attach --force; the first set-up of a
+project stores them under its own approval. An empty value counts as none.
+
+  gated_answers.py check-peers NAME NEWFILE [STORED] the checks of the other stored projects that hold the repository of NEWFILE (repo.path: the same git common directory) and check
+                                                    otherwise, when NEWFILE brings the project NAME there (STORED, its stored answers, is absent or names another repository), one
+                                                    line each: PROJECT TAB PATH TAB its value TAB the value of NEWFILE. Exit 1 when that cannot be told
+  gated_answers.py check-changed NEWFILE [STORED]    the three answers, NEWFILE against STORED (absent or empty: none stored), one line each:
+                                                 PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND changed or unchanged
 A file that cannot be read exits 2."""
 import json
 import os
@@ -268,6 +279,18 @@ def push_flow(doc):
 
 # the answers the attribution rule is read from (lib/gitflow.sh trailer_load), in the order a plan shows them
 TRAILER_ANSWERS = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into")
+
+
+# what the whole-suite runs run (lib/gitflow.sh gates_load, lib/release.sh: release.test_command stands in for test_command in release verify)
+CHECK_ANSWERS = ("test_command", "gates", "release.test_command")
+
+
+def check_changed(new, old):
+    """The answers of CHECK_ANSWERS in the answers NEW against OLD (OLD None: nothing stored): a list of (path, old value, new value, kind), kind changed or unchanged."""
+    def held(doc, path):
+        present, v = _get(doc or {}, path)
+        return v if present and v not in (None, "", [], {}) else None
+    return [(p, held(old, p), held(new, p), "unchanged" if _json(held(new, p)) == _json(held(old, p)) else "changed") for p in CHECK_ANSWERS]
 
 
 def trailer_policy(doc):
@@ -657,7 +680,66 @@ def trailer_main(argv):
     return 0
 
 
+def check_main(argv):
+    """The verb check-changed (the module's header)."""
+    if len(argv) not in (2, 3):
+        print("usage: gated_answers.py check-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = check_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+    except ValueError as e:
+        print("qargi: the checks of the project cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    for path, old, new, kind in rows:
+        print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+    return 0
+
+
+def check_peers(name, new, old):
+    """[(project, path, its value, the value of NEW)]: see check-peers in the module's header. A path that is no repository yet is compared as a path."""
+    import prefs
+    def held(path):
+        got = prefs.git_dir(path) if path and os.path.isdir(path) else None
+        if path and not got and os.path.lexists(os.path.join(path, ".git")):
+            raise ValueError("%s: git does not say what repository it is of" % path)
+        return got or path
+    here = held(prefs._repo(new))
+    if not here or here == held(prefs._repo(old or {})):
+        return []
+    rows = []
+    for peer, (doc, path) in prefs.stored().items():
+        if peer == name:
+            continue
+        if not isinstance(doc, dict):
+            import help
+            where = next((f for f in help.project_files() if os.path.basename(f) == peer + ".json"), peer + ".json")
+            raise ValueError("the stored answers of %s cannot be read, so whether it holds this repository is not known: %s. Correct that file (qargi project validate "
+                             "FILE says what is wrong with it), then run this again" % (peer, where))
+        if held(path) == here:
+            rows += [(peer, p, theirs, mine) for p, theirs, mine, kind in check_changed(new, doc) if kind == "changed"]
+    return rows
+
+
+def peers_main(argv):
+    """The verb check-peers (the module's header)."""
+    if len(argv) not in (3, 4):
+        print("usage: gated_answers.py check-peers NAME NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = check_peers(argv[1], _read_answers(argv[2], False), _read_answers(argv[3], True) if len(argv) == 4 else {})
+    except (OSError, ValueError, RecursionError) as e:
+        print("qargi: the checks of the projects that hold the repository cannot be compared: %s" % e, file=sys.stderr)
+        return 1
+    for peer, path, theirs, mine in rows:
+        print("%s\t%s\t%s\t%s" % (peer, path, _json(theirs), _json(mine)))
+    return 0
+
+
 def main(argv):
+    if argv and argv[0] == "check-peers":
+        return peers_main(argv)
+    if argv and argv[0] == "check-changed":
+        return check_main(argv)
     if argv and argv[0] == "trailer-changed":
         return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):

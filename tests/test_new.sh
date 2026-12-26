@@ -3,11 +3,13 @@
 # Run: tests/test_new.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c"
@@ -29,7 +31,7 @@ out=$($DA project new acme --dir "$D" --param test_command="make check" --deploy
 grep -q 'run: make check' "$D/.github/workflows/test.yml" && grep -qx '0.1.0' "$D/VERSION" && ok "the parameters are filled in" || no "params"
 # the one mention: the two lines of the CI workflow that the release check of a GitHub repository reads
 grep -rhiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' "$D" --exclude-dir=.git | grep -vE '^(# qargi-release-checks: \["test"\]|run-name: .*qargi release PR \{0\} into \{1\} at \{2\})' | grep -q . && no "the project mentions qargi" || ok "nothing in the project mentions qargi but the two lines of the release check"
-[ "$(grep -c '^# qargi-release-checks: ' "$D/.github/workflows/test.yml")" = 1 ] && [ "$(grep -c '^run-name: ' "$D/.github/workflows/test.yml")" = 1 ] && grep -qxF "$(python3 -I lib/release_pr.py run-name)" "$D/.github/workflows/test.yml" \
+[ "$(grep -c '^# qargi-release-checks: ' "$D/.github/workflows/test.yml")" = 1 ] && [ "$(grep -c '^run-name: ' "$D/.github/workflows/test.yml")" = 1 ] && grep -qxF "$(python3 -I "$ROOT/lib/release_pr.py" run-name)" "$D/.github/workflows/test.yml" \
   && ok "the new project's workflow has the release-checks line and the run-name line that a release on GitHub reads" || no "release lines: $(grep -n 'qargi\|run-name' "$D/.github/workflows/test.yml")"
 [ "$(head -1 "$D/CLAUDE.md")" = "@AGENTS.md" ] && grep -qx '## Development environment' "$D/AGENTS.md" && grep -q '`make bootstrap`' "$D/AGENTS.md" && grep -q '`make -n bootstrap`' "$D/AGENTS.md" \
   && grep -q '`make doctor`' "$D/AGENTS.md" && grep -q '`make check`' "$D/AGENTS.md" && ok "CLAUDE.md imports AGENTS.md, which has the Development environment section with the project's commands" || no "AGENTS.md: $(cat "$D/AGENTS.md")"
@@ -83,10 +85,10 @@ GJ='[{"name":"lint","command":"make lint","tier":"feature"},{"name":"pack","comm
 out=$($DA project new gw --dir "$T/gw" --url https://github.com/acme/gw --param "gates=$GJ" 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA project new gw --dir "$T/gw" --url https://github.com/acme/gw --param "gates=$GJ" --plan "$tok" --approved go >/dev/null 2>&1 \
   && grep -qx '  gate2:' "$T/gw/.github/workflows/test.yml" \
-  && grep -qx '# qargi-release-checks: \["lint", "pack"\]' "$T/gw/.github/workflows/test.yml" && grep -qxF "$(python3 -I lib/release_pr.py run-name)" "$T/gw/.github/workflows/test.yml" \
+  && grep -qx '# qargi-release-checks: \["lint", "pack"\]' "$T/gw/.github/workflows/test.yml" && grep -qxF "$(python3 -I "$ROOT/lib/release_pr.py" run-name)" "$T/gw/.github/workflows/test.yml" \
   && jq -e --argjson g "$GJ" '.gates == $g' "$T/c/projects/gw.json" >/dev/null && $DA project validate gw >/dev/null 2>&1 \
   && ok "project new --param gates stores the gates in the answers, as the files name them" || no "gates not stored: $(jq -c .gates "$T/c/projects/gw.json" 2>&1)"
-[ -z "$(python3 lib/gates.py scan "$T/c/projects/gw.json" "$T/gw")" ] && ok "the CI scan reads the stored gates and finds every job of the new project matched" || no "scan: $(python3 lib/gates.py scan "$T/c/projects/gw.json" "$T/gw")"
+[ -z "$(python3 "$ROOT/lib/gates.py" scan "$T/c/projects/gw.json" "$T/gw")" ] && ok "the CI scan reads the stored gates and finds every job of the new project matched" || no "scan: $(python3 "$ROOT/lib/gates.py" scan "$T/c/projects/gw.json" "$T/gw")"
 $DA project new gx --dir "$T/gx" --url https://github.com/acme/gx --param 'gates=[{"name":"a"}]' >/dev/null 2>&1 && no "invalid gates were accepted by project new" || ok "invalid gates are refused by project new before anything is created"
 [ ! -e "$T/gx" ] && [ ! -e "$T/c/projects/gx.json" ] && ok "and nothing is created or stored" || no "gx created"
 rm -rf "$T"

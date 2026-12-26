@@ -8,6 +8,7 @@
 # Run: tests/test_runs_close.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
@@ -16,6 +17,7 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
@@ -267,7 +269,7 @@ git -C "$A" update-ref refs/heads/rt-base "$dv"
 out=$(verify "$R"); [ $? = 0 ] || no "(setup) base restored: $out"
 # the match itself refuses the git-flow branches, the tags and the harness's bridge branches, whatever pattern a hand-edited answer holds
 echo '{"runs":{"owned_refs":["refs/heads/rel*/0*","refs/heads/age*t/foo-*","refs/tags/v0.*","refs/heads/worktree-*","refs/heads/foo-*"]}}' > "$T/own.json"
-OM="python3 -I $PWD/lib/owned_refs.py match $T/own.json"
+OM="python3 -I $ROOT/lib/owned_refs.py match $T/own.json"
 for n in refs/heads/release/0.2 refs/heads/agent/foo-x refs/tags/v0.2 refs/heads/worktree-bridge-cse_1; do
   $OM "$n" >/dev/null 2>&1 && no "match accepted $n" || ok "match refuses $n whatever the answer holds"
 done
@@ -383,7 +385,7 @@ $DA local clean "$R" --discard >/dev/null 2>&1
 # The class must be supported registry metadata; a member's class file cannot supply it.
 R=$(mkrun ro-patch-evidence feature/ro review); echo '# report' > "$R/out/report.md"
 mkdir -p "$R/out/patches"; echo 'unexpected product' > "$R/out/patches/0001-evidence.patch"
-nc=$(python3 -I -c 'import sys; sys.path.insert(0, "lib"); from local_run import clone_commits; print(clone_commits(sys.argv[1]))' "$R/clone")
+nc=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[2]); from local_run import clone_commits; print(clone_commits(sys.argv[1]))' "$R/clone" "$ROOT/lib")
 [ "$nc" = 0 ] && ok "read-only product regression has zero extra commits" || no "read-only product setup: $nc"
 out=$($DA local clean "$R" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -q "read-only run's product is a report, never patches" <<<"$out" && [ -f "$R/out/patches/0001-evidence.patch" ]; } \
@@ -396,7 +398,7 @@ out=$($DA local clean "$R" --discard 2>&1); rc=$?
   && ok "invalid read-only product: explicit discard still reports actual refs" || no "read-only product discard: rc=$rc $out"
 R=$(mkrun oldrec feature/ro); echo "# report" > "$R/out/report.md"; rm -f "$R/class"
 echo read-only > "$R/class"
-python3 tests/class_cases.py "$R" "$T/s/local-runs.jsonl" "$DA" && ok "exact registry classes: PASS" || no "exact registry classes"
+(cd "$ROOT" && python3 tests/class_cases.py "$R" "$T/s/local-runs.jsonl" "$DA") && ok "exact registry classes: PASS" || no "exact registry classes"
 # Structural checks in the real member HOME have no lead registry and write no trusted state.
 printf '# Findings\n\nNone.\n\n# Checked\n\nStructural check.\n\nverdict: accept\n' > "$R/out/report.md"
 printf '{"status":"DONE","commits":[],"artifacts":[{"path":"report.md","kind":"report"}]}\n' > "$R/out/manifest.json"
@@ -414,7 +416,7 @@ out=$(env -u QARGI_CONF -u QARGI_STATE -u QARGI_HOME HOME="$R/home" QARGI_MEMBER
 { [ "$rc" = 3 ] && grep -q 'member marker does not match the inspected run' <<<"$out" && ! grep -q 'OK report-only run' <<<"$out" \
   && [ ! -e "$R/home/.qargi" ] && [ ! -e "$R/verified" ]; } \
   && ok "mismatched member marker refuses without borrowing lead state" || no "mismatched marker: rc=$rc $out"
-out=$(QARGI_MEMBER_RUN="$R-other" python3 -I lib/review_check.py "$R/out" 2>&1); rc=$?
+out=$(QARGI_MEMBER_RUN="$R-other" python3 -I "$ROOT/lib/review_check.py" "$R/out" 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q 'member marker does not match' <<<"$out" && ok "direct structural reader also rejects mismatched marker" || no "direct mismatched marker: rc=$rc $out"
 # Explicit discard can close only a KNOWN legacy record and intentionally drops its evidence.
 for form in existing changed gone; do
@@ -466,7 +468,7 @@ rtmp=$(cat "$R/tmpdir"); echo temporary-evidence > "$rtmp/keep"
 mkdir -p "$T/s/scrub_ok"
 echo scrub-evidence > "$T/s/scrub_ok/${R##*/}"
 printf 'corrupt-index-fixture\n' > "$R/clone/.git/index"
-nc=$(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; print(L.clone_commits(sys.argv[1]))' "$R/clone")
+nc=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[2]); import local_run as L; print(L.clone_commits(sys.argv[1]))' "$R/clone" "$ROOT/lib")
 [ "$nc" = 0 ] && ok "unknown worktree regression has known zero commits" || no "unknown worktree setup: $nc"
 artifacts_before=$(find "$R" "$T/s" "$rtmp" -type f -exec sha256sum {} + | sort)
 out=$($DA local clean "$R" 2>&1); rc=$?

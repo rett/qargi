@@ -11,8 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
 ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; the verb of a lead row asks nothing, the lead does
 KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
-SAID = ("say", "go", "lead", "tty_in", "group")
-ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "checks"}
+SAID = ("say", "go", "lead", "tty_in", "group", "token")
+ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks"}
 
 
 def load(root=None):
@@ -121,6 +121,7 @@ def topic(doc):
         return ["The class table (lib/approvals.json) could not be read: every verb that takes a plan is asked."]
     rows = doc["verbs"]
     out = ["Without the owner's words, when the checks pass: %s." % "; ".join(runs(doc)),
+           "Of these, %s print a plan first and apply with its token alone (--plan TOKEN): a changed plan and a member run are refused." % ", ".join(v for v, r in rows.items() if r.get("token")),
            "Asked each time, and no stored rule shortens this list (the verbs of an entry are those that take the owner's words for it):"]
     for g in doc["always"]:
         verbs = [v for v, r in rows.items() if r.get("group") == g["id"] and class_of(doc, v) == "ask"]

@@ -5,6 +5,7 @@
 # Run: tests/test_run_draft.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
@@ -13,6 +14,7 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
 A=$T/app; git init -q -b master "$A"; git -C "$A" config user.name lead; git -C "$A" config user.email lead@example.net
@@ -139,7 +141,7 @@ draft "$R4" && apply "$R4" || no "setup: the hostile run was not applied"
 # --- refusals before anything is read
 out=$(QARGI_MEMBER_RUN=1 IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc != 0 ] && grep -q '\[member-lead-verb\]' <<<"$out" && [ "$(plans)" = 0 ] && ok "a member's run is refused before any plan or read" || no "member: rc=$rc $out"
-out=$(QARGI_MEMBER_RUN=1 python3 -I lib/packs_run_draft.py import skill --from-run "$R1" --path .qargi-drafts/skills/demo --compat '["any"]' --packs "$T/c/packs" --state "$T/s" 2>&1); rc=$?
+out=$(QARGI_MEMBER_RUN=1 python3 -I "$ROOT/lib/packs_run_draft.py" import skill --from-run "$R1" --path .qargi-drafts/skills/demo --compat '["any"]' --packs "$T/c/packs" --state "$T/s" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q '\[member-lead-verb\]' <<<"$out" && ok "the module run directly refuses a member's run too" || no "member module: rc=$rc $out"
 for p in "skills/demo:outside-drafts" ".qargi-drafts/skills/../../src:parent" "/etc/passwd:absolute" ".qargi-drafts/skills/demo/SKILL.md:outside-drafts" ".qargi-drafts/tools/probe.json:outside-drafts"; do
   out=$(IMP skill "$T/no-such-run" "${p%:*}" 2>&1); rc=$?

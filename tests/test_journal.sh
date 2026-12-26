@@ -11,6 +11,7 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/bin"
@@ -959,6 +960,5 @@ for cmd in "cat $J" "grep -c agent $J" "jq . $J > $RG/out/copy.json"; do
   boxed_check allow "$cmd"
   QARGI_CONF=$unboxed shell_check allow "$cmd"
 done
-cd "$OLDPWD" || exit 1
 rm -rf "$T"
 exit $fail

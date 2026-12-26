@@ -19,6 +19,7 @@ import hashlib, json, locale, os, shutil, stat, subprocess, sys, tempfile, unitt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import packs_check as C  # noqa: E402
 

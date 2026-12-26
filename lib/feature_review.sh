@@ -68,6 +68,7 @@ signoff_drop() {
   local out
   signoff_keep
   out=$("$SO_LOCAL" clean "$SO_RUN" --discard 2>&1 </dev/null) || fail "the open review $SO_RUN could not be closed, so no new one was started:"$'\n'"$out"
+  sed -n '/^archived /p; /^restore it: /p' <<<"$out"
   rm -f -- "$SO_REC"
 }
 # signoff_close -> closes the run whose entry is written. A run that cannot be closed keeps its record, and the next call closes it.

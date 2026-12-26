@@ -24,6 +24,7 @@ DA=$TOOL/bin/qargi
 # Each is a family of two runtimes (NAME-local, NAME-cloud) built from the shipped claude-code and claude-platform (tests/fakeprov.sh).
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 NB='.capabilities.read_only_barrier |= (.value = "no" | .note = "nothing stops a write")'
 fake_family "$SRC" "$TOOL" nobarrier '.effort |= map_values(null)' "$NB" "$NB"
 fake_family "$SRC" "$TOOL" nomodel . '.capabilities.per_dispatch_model_override |= (.value = "no" | .note = "one model per agent")'

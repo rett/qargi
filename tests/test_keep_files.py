@@ -69,6 +69,24 @@ class Copy(unittest.TestCase):
         for d in (self.state, self.state / "runs-kept", kept):
             self.assertIn(self.ident(d), synced, "%s is synced although the copy did not make what is in it" % d)
 
+    def test_a_copy_under_another_name_changes_nothing_of_the_source(self):
+        # clean compares the ctime of each file of a run with that before its archive was made: a link to the source would change it
+        src = self.out / "sub" / "a.txt"
+        paths = src, src.parent, self.out
+        before = [os.lstat(p) for p in paths]
+        rc = K.main(["keep_files.py", "copy", str(1 << 20), str(self.state), RID, str(self.out), "sub/a.txt", "new/a.txt.saved"])
+        self.assertEqual(rc, 0)
+        kept = self.state / "runs-kept" / RID
+        self.assertEqual((kept / "new" / "a.txt.saved").read_bytes(), b"precious\n")
+        self.assertFalse((kept / "sub").exists())
+        for old, path in zip(before, paths):
+            now = os.lstat(path)
+            self.assertEqual((now.st_ctime_ns, now.st_mtime_ns, now.st_nlink), (old.st_ctime_ns, old.st_mtime_ns, old.st_nlink), str(path))
+        for bad in ("../x", "", "/x"):
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertEqual(K.main(["keep_files.py", "copy", str(1 << 20), str(self.state), RID, str(self.out), "b.txt", bad]), 1, bad)
+            self.assertIn("is not a name that can be kept", err.getvalue())
+
     def test_a_directory_sync_the_file_system_does_not_do_is_a_warning(self):
         import errno
         real = os.fsync

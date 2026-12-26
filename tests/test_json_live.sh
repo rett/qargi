@@ -14,10 +14,11 @@
 #      --assume-unreachable-ok exits 0 and says unchecked;
 #   5. a verb whose stdout is a closed pipe exits non-zero, with no traceback.
 # check --json is called as a user calls it (no QARGI_NO_JSON_WRAP): the command table must leave it alone. A marshal verb refuses inside a run
-# directory of qargi, so this runs from the checkout, or from a copy of the tree that is not inside one.
+# directory of qargi, so this runs from its own directory.
 # Run: tests/test_json_live.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 OUTER_TMP=${TMPDIR:-}      # the caller's: the scenario pads its scratch directory to a fixed length, so it must run under a short one
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -25,12 +26,13 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TOOL=$PWD
 trap 'jobs -p | xargs -r kill 2>/dev/null; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app
 unset GIT_TERMINAL_PROMPT
 export TMPDIR=$T/tmp; mkdir -p "$TMPDIR"
 JK="python3 -I $TOOL/lib/jsonkind.py"
-KINDS=$(ls lib/kinds | sed -e '/^MANIFEST\.json$/d' -e 's/\.json$//')      # the manifest is no kind
+KINDS=$(ls "$ROOT/lib/kinds" | sed -e '/^MANIFEST\.json$/d' -e 's/\.json$//')      # the manifest is no kind
 
 # the field of an output that its registry file does not name (drift), one per line; the prefix of a refusal line is taken off
 cat > "$T/drift.py" <<'PY'
@@ -84,22 +86,22 @@ lint() {
 }
 
 # ================================================================ (1) the page says what each form writes, in the words of the registry
-PAGE=docs/reference/json-output.md
+PAGE="$ROOT/docs/reference/json-output.md"
 for k in $KINDS; do
   grep -qF -e "\`$k\`" "$PAGE" && ok "the page names $k" || no "the page does not name $k"
   # a row | `KIND` | `FORM` | targets | for every form of the kind, and the registry's `forms` on the page for the kinds that have options
   while IFS=$'\t' read -r form cell; do
     grep -qxF -e "| \`$k\` | \`$form\` | $cell |" "$PAGE" && ok "the page has the row of $k: $form" || no "the page has no row '| \`$k\` | \`$form\` | $cell |'"
-  done < <(jq -r '.writes | to_entries[] | [.key, (if .value == "emitter" then "the document is printed by other verbs; what was written is theirs" elif (.value | length) == 0 then "nothing" else (.value | map("`" + .target + "`") | join(", ")) end)] | @tsv' "lib/kinds/$k.json")
+  done < <(jq -r '.writes | to_entries[] | [.key, (if .value == "emitter" then "the document is printed by other verbs; what was written is theirs" elif (.value | length) == 0 then "nothing" else (.value | map("`" + .target + "`") | join(", ")) end)] | @tsv' "$ROOT/lib/kinds/$k.json")
 done
 while IFS=$'\t' read -r target what; do
   grep -qxF -e "| \`$target\` | $what |" "$PAGE" && ok "the page has the row of the target $target" || no "the page has no row '| \`$target\` | $what |'"
-done < <(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import jsonkind; print("\n".join("%s\t%s" % kv for kv in jsonkind.WRITE_TARGETS.items()))')
+done < <(TOOL=$TOOL python3 -I -c 'import sys; sys.path.insert(0, __import__("os").environ["TOOL"] + "/lib"); import jsonkind; print("\n".join("%s\t%s" % kv for kv in jsonkind.WRITE_TARGETS.items()))')
 
 # ================================================================ (2) the scenario: real output, byte for byte the golden files, and valid
 # the scratch directory of the scenario is padded to a fixed length by the test it runs in, so TMPDIR must be short enough for that
 if [ -n "$OUTER_TMP" ]; then export TMPDIR=$OUTER_TMP; else unset TMPDIR; fi
-out=$(python3 tests/test_json_registry.py --regen --check --tool "$TOOL" --keep-raw "$T/raw" 2>&1); rc=$?
+out=$(python3 "$ROOT/tests/test_json_registry.py" --regen --check --tool "$TOOL" --keep-raw "$T/raw" 2>&1); rc=$?
 export TMPDIR=$T/tmp
 [ "$rc" = 0 ] && ok "the scenario's output is what the golden files hold ($(echo "$out" | tail -1))" || no "the scenario differs from the golden files: $(echo "$out" | tail -8)"
 n=0

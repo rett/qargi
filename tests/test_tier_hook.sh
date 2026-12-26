@@ -7,6 +7,7 @@
 # Run: tests/test_tier_hook.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 [ -z "${TMP:-}" ] || export TMPDIR=$TMP
@@ -14,9 +15,10 @@ T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_HOME=$T/qh QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_CANON_FIXTURE_DIR=$T/fix
 mkdir -p "$T/c/projects" "$T/s" "$T/root/bin"
-cp -r lib "$T/root/lib"
+cp -r "$ROOT/lib" "$T/root/lib"
 HOOK=$T/root/lib/hook.sh
 REPO=$T/repo
 cat > "$T/root/bin/qargi" <<EOS
@@ -98,7 +100,7 @@ z=$(printf '%s' "$ctx" | grep -o 'z\{100,\}' | tr -cd 'z' | wc -c)
 [ "$z" -le 4000 ] && [ "$z" -gt 3000 ] && ok "at most 4000 characters of the note are kept" || no "kept $z"
 # less room than the note needs: it is cut to what is left when 1000 characters of it fit, the notes after it are listed; below that it is listed too
 w "$REPOD/roles/lead/after.md" $'NOTE-AFTER\n'; w "$REPOD/roles/lead/INDEX.md" "ROLE-INDEX$(row big.md)$(row after.md)"$'\n'
-tierctx() { python3 -I lib/tiercontext.py hook --project alpha --role lead --cap "$1" | jq -r '"\(.files) \(.context)"'; }   # tierctx CAP: the number of files and the text
+tierctx() { python3 -I "$ROOT/lib/tiercontext.py" hook --project alpha --role lead --cap "$1" | jq -r '"\(.files) \(.context)"'; }   # tierctx CAP: the number of files and the text
 whole=$(tierctx 100000); whole=$((${#whole} - $(printf '%s' "${whole%% *} " | wc -c))); bare=$((whole - 4000))   # the text with the note at 4000 characters, and without a character of it
 bad=''
 for keep in 1000 1700 3900; do
