@@ -61,6 +61,7 @@ class Base(unittest.TestCase):
 
     def refused(self, r, verb=None):
         self.assertEqual((r.returncode, self.code(r), r.stdout), (1, "always-ask", ""), r.stderr)
+        self.assertNotRegex(r.stderr, r"qargi: line \d+:")                 # it ended there, and not over a list of words that is empty
         if verb:
             self.assertIn("names %s" % verb, r.stderr)
 
@@ -93,6 +94,14 @@ class Walk(Base):
                     self.refused(r, verb)
         self.assertEqual(self.audit(), [])
 
+    def test_a_verb_with_a_json_document_of_its_own_is_refused_with_json_too(self):
+        verbs = [v for v in GATED if v.split()[0] in W.OWN_JSON]
+        self.assertGreater(len(verbs), 4)
+        self.rules(always_ask=verbs)
+        for verb in verbs:
+            with self.subTest(verb):
+                self.refused(self.q(*verb.split(), "--json"), verb)
+
     def test_the_walk_misses_no_verb_that_the_list_may_hold(self):
         """What the list may hold and the walk leaves out asks for words in every form by itself."""
         for verb in TABLE["verbs"]:
@@ -124,6 +133,7 @@ class Walk(Base):
     def test_a_verb_that_the_table_does_not_name_counts_as_one_that_runs_without_words(self):
         self.assertTrue(W.gated(TABLE, "a new verb"))
         self.assertTrue(W.gated(None, "track"))
+        self.assertTrue(W.gated({"verbs": {"x": {"class": "lead"}}}, "x"))
         self.assertFalse([v for v in TABLE["reads"] if W.gated(TABLE, v)])
 
 
