@@ -383,7 +383,7 @@ pnote lead.context_window 200000 quiet
 pnote runs.owned_refs '["refs/heads/foo-*"]' quiet
 pnote release.after_steps '["publish"]' quiet
 pnote review.scrub scripts/scrub quiet
-pnote test_command true quiet
+pnote lint_command true quiet
 # repo.detached and site.* are read where they are used (the branch guards, the release), not by a provision: no provision note
 msg=$($DA project set demo repo.detached '["gh-pages"]' 2>&1); msg=${msg%%$'\n'*}; [ "$msg" = 'demo: repo.detached = ["gh-pages"]' ] && echo "ok   set repo.detached says only what was set" || { echo "FAIL set repo.detached: $msg"; fail=1; }
 msg=$($DA project set demo site.enabled true 2>&1); msg=${msg%%$'\n'*}; [ "$msg" = 'demo: site.enabled = true' ] && echo "ok   set site.enabled says only what was set" || { echo "FAIL set site.enabled: $msg"; fail=1; }

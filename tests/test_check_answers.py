@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""The checks of a project (lib/gated_answers.py CHECK_ANSWERS): test_command, gates and release.test_command, what a pass of the whole suite means.
+
+  changed    any other value is a change, stricter or not; null, "", [] and {} count as none; the other release answers are not among them
+  set        qargi project set and unset of one, or of release as a whole, is refused with the plan of the three rows and the token as the last line of standard
+             output (check-answer-unapproved, nothing stored), a first value included; it applies with that token and the owner's words, and the audit lines
+             project:set and project:checks-changed hold the words; a wrong token, another value, missing words and a stored value changed meanwhile are refused; the
+             same value again, an empty one where none is stored and the other answers are plain; a member run is refused (member-lead-verb, exit 2)
+  whole      project init --force stores them only as they are; a first init, new and attach store them under the approval of the set-up; attach --force shows
+             the change in its plan, and its token covers it; none of these in a member run
+The two imports are in tests/test_transfer.py and tests/test_lead_state.sh. Offline. Run: python3 tests/test_check_answers.py"""
+import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import json, os, sys, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [os.path.join(ROOT, "lib"), HERE]
+import gated_answers as G  # noqa: E402
+import test_push_answers as P  # noqa: E402
+
+PATHS = ["test_command", "gates", "release.test_command"]
+GATE = [{"name": "lint", "command": "make lint", "tier": "feature"}]
+WORDS = "yes, run make check from now on"
+
+
+def kinds(new, old):
+    return [k for _, _, _, k in G.check_changed(new, old)]
+
+
+class Changed(unittest.TestCase):
+    def test_the_three_answers(self):
+        self.assertEqual(list(G.CHECK_ANSWERS), PATHS)
+        same = ["unchanged"] * 3
+        a = {"test_command": "make check", "gates": GATE, "release": {"test_command": ["make", "all"]}}
+        self.assertEqual(kinds(a, a), same)
+        self.assertEqual(kinds(a, None), ["changed"] * 3)
+        self.assertEqual(kinds({}, a), ["changed"] * 3)
+        for none in (None, "", [], {}):
+            self.assertEqual(kinds({"test_command": none, "gates": none, "release": {"test_command": none}}, None), same, none)
+        self.assertEqual(kinds({"release": None}, None), same)
+        self.assertEqual(kinds(dict(a, release=dict(a["release"], tag_sign=True), lint_command="x", ci={"not_gates": ["b"]}), a), same)
+        self.assertEqual(kinds(dict(a, gates=GATE * 2), a), ["unchanged", "changed", "unchanged"])          # one more gate is a change too
+
+    def test_a_file_that_cannot_be_read_exits_2(self):
+        for args in ([], ["/nonexistent"], ["a", "b", "c"]):
+            self.assertEqual(G.main(["check-changed", *args]), 2, args)
+
+
+class Verbs(unittest.TestCase):
+    """The verbs on the scratch configuration of tests/test_push_answers.py."""
+    q, write, stored, raw, put, audit, token = P.Verbs.q, staticmethod(P.Verbs.write), P.Verbs.stored, P.Verbs.raw, P.Verbs.put, P.Verbs.audit, P.Verbs.token
+    tool, repo = P.Verbs.tool, P.Verbs.repo
+
+    def setUp(self):
+        P.Verbs.setUp(self)
+        self.put(test_command="make check", gates=[], release={"tag_sign": False})
+
+    def refused(self, verb, path, *args):
+        before, lines = self.raw(), len(self.audit())
+        r = self.q("project", verb, "demo", path, *args)
+        self.assertEqual(r.returncode, 1, (path, args, r.stdout, r.stderr))
+        self.assertTrue(r.stderr.startswith("qargi: check-answer-unapproved: %s would change the checks of demo (" % path), r.stderr)
+        out = r.stdout.splitlines()
+        self.assertEqual(out[0], "plan: project %s demo %s changes the checks of demo (what a whole-suite run of a feature or a release runs):" % (verb, path))
+        self.assertEqual([line.split(":")[0] for line in out[1:-1]], ["  " + p for p in PATHS])
+        self.assertTrue(P.TOKEN_RE.match(out[-1]), r.stdout)
+        self.assertEqual((self.raw(), len(self.audit())), (before, lines))
+        return r
+
+    def test_a_change_takes_the_token_and_the_words(self):
+        r = self.refused("set", "test_command", "make fast")
+        self.assertEqual(r.stdout.splitlines()[1:4], ['  test_command: "make check" -> "make fast"', "  gates: null (unchanged)", "  release.test_command: null (unchanged)"])
+        t = self.token(r)
+        for args in (("--plan", t), ("--approved", WORDS), ("--plan", "0" * 12, "--approved", WORDS), ("--plan", "", "--approved", WORDS)):
+            self.assertIn("does not cover this change", self.refused("set", "test_command", "make fast", *args).stderr)
+        self.refused("set", "test_command", "false", "--plan", t, "--approved", WORDS)                  # another value
+        self.put(gates=GATE)                                                                          # what the plan showed changed meanwhile
+        self.refused("set", "test_command", "make fast", "--plan", t, "--approved", WORDS)
+        self.put(gates=[])
+        r = self.q("project", "set", "demo", "test_command", "make fast", "--plan", t, "--approved", WORDS)
+        self.assertEqual((r.returncode, self.stored()["test_command"]), (0, "make fast"), r.stderr)
+        self.assertIn('checks of demo: changed with the owner\'s words (test_command "make check" -> "make fast"); audit line project:checks-changed', r.stdout)
+        a, b = self.audit()[-2:]
+        self.assertEqual((a["verb"], a["approved"], b["verb"], b["approved"]), ("project:set", WORDS, "project:checks-changed", WORDS))
+        self.assertEqual(b["detail"], 'demo test_command (test_command "make check" -> "make fast")')
+
+    def test_every_set_and_unset_that_changes_one(self):
+        rel = {"tag_sign": False, "test_command": "make all"}
+        for stored, verb, path, *args in (({}, "set", "gates", json.dumps(GATE)), ({"gates": GATE}, "set", "gates", "[]"), ({"gates": GATE}, "unset", "gates"),
+                                          ({}, "unset", "test_command"), ({}, "set", "test_command", '["make", "all"]'),
+                                          ({"test_command": ""}, "set", "test_command", "make check"),                                       # a first value is asked too
+                                          ({}, "set", "release.test_command", "make all"), ({}, "set", "release", json.dumps(rel)),
+                                          ({"release": rel}, "set", "release", '{"tag_sign": false}'), ({"release": rel}, "unset", "release"),
+                                          ({"release": rel}, "unset", "release.test_command")):
+            self.put(test_command="make check", gates=[], release={"tag_sign": False})
+            self.put(**stored)
+            before = self.raw()
+            r = self.q("project", verb, "demo", path, *args)
+            if r.returncode == 1 and "check-answer-unapproved" not in r.stderr:                         # no value the answer may have: refused before, nothing changed
+                self.assertEqual((path, self.raw()), ("test_command", before), r.stderr)
+                continue
+            r = self.refused(verb, path, *args)
+            r = self.q("project", verb, "demo", path, *args, "--plan", self.token(r), "--approved", WORDS)
+            self.assertEqual(r.returncode, 0, (verb, path, args, r.stderr))
+            self.assertNotEqual(self.raw(), before)
+            self.assertEqual(self.audit()[-1]["verb"], "project:checks-changed")
+
+    def test_what_changes_none_is_plain(self):
+        lines = len(self.audit())
+        for args in (("set", "demo", "test_command", "make check"), ("set", "demo", "gates", "[]"), ("unset", "demo", "gates"), ("set", "demo", "release.after_steps", '["publish"]'),
+                     ("set", "demo", "release", '{"after_steps": ["publish"]}'), ("unset", "demo", "release"), ("set", "demo", "lint_command", "make lint")):
+            r = self.q("project", *args)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args)
+            self.assertNotIn("checks of demo", r.stdout)
+        self.assertEqual({a["verb"] for a in self.audit()[lines:]}, {"project:set", "project:unset"})
+        self.assertEqual(self.q("project", "set", "demo", "lint_command", "x", "--plan", "0" * 12, "--approved", "x").returncode, 2)
+
+    def test_a_member_run_changes_none(self):
+        self.put(release={"test_command": "make all"})
+        before = self.raw()
+        for verb, path, *args in (("set", "test_command", "make fast"), ("set", "gates", json.dumps(GATE)), ("set", "release.test_command", "true"), ("set", "release", "{}"),
+                                  ("unset", "test_command"), ("unset", "gates"), ("unset", "release")):
+            for more in ((), ("--plan", "0" * 12, "--approved", WORDS)):
+                r = self.q("project", verb, "demo", path, *args, *more, env=self.member)
+                self.assertEqual(r.returncode, 2, (verb, path, r.stdout, r.stderr))
+                self.assertIn("is not available in a member run", r.stderr)
+                self.assertNotIn("plan token:", r.stdout)
+                self.assertEqual(self.raw(), before)
+
+    def test_init_force_stores_them_only_as_they_are(self):
+        f, doc, before = os.path.join(self.t, "w.json"), self.stored(), self.raw()
+        for change in ({"test_command": "true"}, {"gates": GATE}, {"release": {"test_command": "true"}}, {"test_command": None}):
+            self.write(f, dict(doc, **change))
+            for env in (self.env, self.member):
+                r = self.q("project", "init", "demo", "--answers", f, "--force", env=env)
+                self.assertNotEqual(r.returncode, 0, change)
+                self.assertEqual(self.raw(), before)
+            if change["test_command" if "test_command" in change else next(iter(change))] is not None:
+                r = self.q("project", "init", "demo", "--answers", f, "--force")
+                self.assertIn("qargi: check-answer-unapproved: the answers would change the checks of demo (", r.stderr)
+        self.write(f, dict(doc, notes="another"))
+        r = self.q("project", "init", "demo", "--answers", f, "--force")
+        self.assertEqual((r.returncode, self.stored()["notes"]), (0, "another"), r.stderr)
+
+    def test_the_first_set_up_stores_them_and_a_member_run_does_not(self):
+        f = os.path.join(self.t, "w.json")
+        for name, env, rc in (("first", self.env, 0), ("memb", self.member, 2)):
+            self.write(f, dict(self.template, project=name, test_command="make check", gates=GATE))
+            r = self.q("project", "init", name, "--answers", f, env=env)
+            self.assertEqual((r.returncode, os.path.exists(os.path.join(self.t, "c", "projects", name + ".json"))), (rc, rc == 0), r.stderr)
+
+    def test_new_and_attach(self):
+        qt, repo, there = self.tool(), self.repo("repo"), lambda n: os.path.join(self.t, "c", "projects", n + ".json")
+
+        def plan(args, extra, env=None):
+            e = dict(env or self.env, PUSH_TEST_EXTRA=json.dumps(extra))
+            r = self.q(*args, env=e, tool=qt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r, lambda *more: self.q(*args, *more, env=e, tool=qt)
+        for n, env, rc in (("fresh", self.env, 0), ("memb", self.member, 2)):
+            r, go = plan(("project", "new", n, "--dir", os.path.join(self.t, n), "--url", "https://github.com/example/" + n), {"test_command": "make check"}, env)
+            r = go("--plan", self.token(r), "--approved", "go")
+            self.assertEqual((r.returncode, os.path.exists(there(n))), (rc, rc == 0), r.stderr)
+        attach = ("project", "attach", repo, "--name", "afp", "--url", "https://github.com/example/afp")
+        r, go = plan(attach, {"test_command": "make check"}, self.member)
+        self.assertEqual((go("--plan", self.token(r), "--approved", "go").returncode, os.path.exists(there("afp"))), (2, False))
+        r, go = plan(attach, {"test_command": "make check"})
+        self.assertNotIn("this changes the checks", r.stdout)
+        r = go("--plan", self.token(r), "--approved", "go")
+        self.assertEqual((r.returncode, self.stored(there("afp"))["test_command"]), (0, "make check"), r.stderr)
+        r, go = plan(attach + ("--force",), {"test_command": "make all"})
+        self.assertIn('this changes the checks of afp, what a whole-suite run runs: test_command "make check" -> "make all"', r.stdout)
+        t = self.token(r)
+        self.assertEqual(self.stored(there("afp"))["test_command"], "make check")
+        doc = self.stored(there("afp"))
+        self.write(there("afp"), dict(doc, test_command="make other"))                                 # the plan showed another old value
+        self.assertNotEqual(go("--plan", t, "--approved", WORDS).returncode, 0)
+        self.assertEqual(self.stored(there("afp"))["test_command"], "make other")
+        self.write(there("afp"), doc)
+        go("--plan", t)
+        self.assertEqual(self.stored(there("afp")), doc)                                               # the token without the words
+        r = go("--plan", t, "--approved", WORDS)
+        self.assertEqual((r.returncode, self.stored(there("afp"))["test_command"]), (0, "make all"), r.stderr)
+        self.assertEqual([(a["verb"], a["approved"]) for a in self.audit()][-1], ("project:checks-changed", WORDS))
+        r, go = plan(attach + ("--force",), {"test_command": "make all"})
+        self.assertNotIn("this changes the checks", r.stdout)
+
+    def test_the_catalogue_names_the_code_and_the_verbs(self):
+        import refusal
+        e = refusal.load(ROOT)["codes"]["check-answer-unapproved"]
+        self.assertEqual((e["class"], e["exit"], e["status"], e["fields"]), ("project-rule", 1, "live", {}))
+        self.assertEqual({v for site in e["sites"] for v in site["verbs"]}, {"project set", "project unset", "project init"})
+
+
+if __name__ == "__main__":
+    unittest.main()

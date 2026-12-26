@@ -219,6 +219,7 @@ compares them with that page.
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
+| [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
@@ -1991,6 +1992,16 @@ compares them with that page.
 - Fields: none.
 - Message: `the widening of a push answer has no plan token and owner's words that cover it`
 - Next, for a lead: show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
+- Printed at 2 sites; the catalogue lists them.
+
+### check-answer-unapproved
+
+- Rule: Changing what a whole-suite run checks takes a plan token and the owner's words.
+- Why: test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of the checks has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval
 - Printed at 2 sites; the catalogue lists them.
 
 ### trailer-rule-unapproved

@@ -63,9 +63,11 @@ class Table(unittest.TestCase):
 
     def test_the_forms_the_verb_lets_through_are_the_leads_to_ask(self):
         text = "; ".join(A.lead_asks(DOC))
-        for need in ("test_command or gates", "gate merge", "render", "cloud account", "skill"):
+        for need in ("project init", "gate merge", "render", "cloud account", "skill"):
             self.assertIn(need, text)
-        self.assertNotIn("local clean", text)
+        for gone in ("test_command", "local clean"):            # the verb asks for these itself now: a change of the checks, and a discard that cannot be archived
+            self.assertNotIn(gone, text)
+        self.assertIn("test_command", DOC["verbs"]["project set"]["why"])
         self.assertIn("once it is archived", DOC["verbs"]["local clean"]["go"])
         self.assertIn("runs-archive", DOC["verbs"]["local clean"]["undo"])
 

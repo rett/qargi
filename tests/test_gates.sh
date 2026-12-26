@@ -45,9 +45,12 @@ for bad in '[{"name":"","command":"true","tier":"feature"}]@@gates\[0\].name' '[
   out=$($DA project set app gates "${bad%%@@*}" 2>&1); rc=$?
   [ $rc != 0 ] && grep -q "${bad#*@@}" <<<"$out" && ok "set refuses ${bad%%@@*}" || no "bad gates $bad rc=$rc: $out"
 done
-out=$($DA project set app gates '[{"name":"build","command":["make","build"],"tier":"feature"},{"name":"package","command":"make package","tier":"release"}]' 2>&1) \
+setwords() { # VALUE: gates = VALUE with the token of its plan and the owner's words
+  local t; t=$($DA project set app gates "$1" 2>/dev/null | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p'); $DA project set app gates "$1" --plan "$t" --approved "yes" 2>&1
+}
+out=$(setwords '[{"name":"build","command":["make","build"],"tier":"feature"},{"name":"package","command":"make package","tier":"release"}]') \
   && jq -e '.gates | length == 2' "$P" >/dev/null && ok "set stores a list of gates (a command as a string or as a list of words)" || no "valid set: $out"
-$DA project set app gates '[]' >/dev/null 2>&1 && jq -e '.gates == []' "$P" >/dev/null && ok "an empty list is valid: no gate declared" || no "empty list"
+setwords '[]' >/dev/null && jq -e '.gates == []' "$P" >/dev/null && ok "an empty list is valid: no gate declared" || no "empty list"
 $DA project validate app >/dev/null 2>&1 && ok "project validate accepts the file" || no "validate"
 jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
 

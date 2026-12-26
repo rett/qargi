@@ -31,6 +31,7 @@ The plans listed here keep it: the ones whose hashed input is plain lines or one
 | `skill accept`, `skill unaccept` | the skill | `accept`, `unaccept` |
 | `local clean --applied --legacy` | `legacy` | `scratch archive runs*` (a line for each run: its path, its size in bytes, its number of entries and a fingerprint of its tree, a sha256 over the sorted names with each entry's size and mtime, so a run whose files changed is another token even when its byte total did not) |
 | `local clean RUN --discard`, only when the run cannot be archived | `discard` | `run contents`: the run's path and a sha256 over the names, sizes and times of what would have been archived |
+| `project set`, `project unset` (a change of `test_command`, `gates` or `release.test_command`) | the path as given to the verb | `project path checks*`: the three answers, one to a line, each with its stored and its new value |
 | `marshal key`, `marshal enable`, `marshal signers`, `marshal resign`, `marshal forget`, `marshal disable` | `marshal key`: the principal (control characters removed, at most 200 characters), under the project `machine`; the others: the remote, the signer, the feature, the feature, `shared-refs` | `words` |
 
 The plans not listed keep nothing yet (see [Plans that keep no record yet](#plans-that-keep-no-record-yet)): `qargi plan show` of their tokens is `plan-unknown`. Nothing is kept in a dry run (`QARGI_DRY=1`).

@@ -899,8 +899,9 @@ n1_answers() { # the crafted answers of $T/cb: what never travels, executed answ
      "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
   rehash "$T/cb"
 }
-n1_plan() { # PLAN: every executed answer with its value, the dropped ones named, the 25 other keys all named
-  grep -qF '  guarded answer to add: gates = [{"command": "make lint", "name": "lint"}]' "$1" && grep -qF '  guarded answer to add: env.FOO = "bar\nstep marshal (withhold): forged"' "$1" \
+n1_plan() { # PLAN [HELD]: every executed answer with its value, the dropped ones named, the 25 other keys all named
+  if [ -n "${2:-}" ]; then grep -qF '  held: gates (a check of the project: ' "$1" && ! grep -q 'guarded answer to add: gates' "$1"
+  else grep -qF '  guarded answer to add: gates = [{"command": "make lint", "name": "lint"}]' "$1"; fi && grep -qF '  guarded answer to add: env.FOO = "bar\nstep marshal (withhold): forged"' "$1" \
     && grep -qF '  guarded answer to add: release.build = "make dist"' "$1" && grep -qF '  guarded answer to add: site.build = "make site"' "$1" \
     && grep -qF '  guarded answer to add: upstream.url = "https://example.net/up/x"' "$1" && ! grep -q '^step marshal (withhold): forged' "$1" \
     && grep -qF '  dropped: the answer lead.push (the push grant' "$1" && grep -qF '  dropped: the answer /api/password (its key names a secret' "$1" \
@@ -918,8 +919,8 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
 fresh_seat n1u; mkdir -p "$S_/c/projects"
 jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}, test_command:"make check"}' > "$S_/c/projects/app.json"
 imp SX "$T/cb" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && n1_plan "$T/plan" && ! grep -q 'guarded answer to add: test_command' "$T/plan" && n1_stored "$S_/c/projects/app.json" && [ "$(jq -r .test_command "$S_/c/projects/app.json")" = "make check" ] \
-  && ok "crafted (N1), used seat: the same drops, every executed answer it adds shown with its value, its own test_command kept and not shown" \
+[ "$rc" = 0 ] && n1_plan "$T/plan" held && ! grep -q 'guarded answer to add: test_command' "$T/plan" && jq -e 'has("gates") | not' "$S_/c/projects/app.json" >/dev/null && n1_stored "$S_/c/projects/app.json" && [ "$(jq -r .test_command "$S_/c/projects/app.json")" = "make check" ] \
+  && ok "crafted (N1), used seat: the same drops, every executed answer it adds shown with its value, its own test_command kept and not shown, and no gates added to a project that is stored" \
   || no "N1 used: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30)"
 # M1: the plan shows with its value every answer the guard keeps from a member (lib/guard.py member_kept_answer, the predicate of qargi project
 # set), not only the ones a lead executes, and every memory tier's path: the scrub command review check runs, a role's tools, the refs runs accepts

@@ -150,7 +150,9 @@ refusal changes nothing.
    The command `verify` runs is the project's `test_command` (for a release, `release.test_command` when set). A project may instead declare
    **gates**, the answer `gates`: an ordered list of `{"name": "...", "command": "...", "tier": "feature" | "release"}` (the command is a
    command line or a list of words, as `test_command`; names are unique and non-empty; `qargi project set` and `project validate` check
-   the list). `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
+   the list). These three answers say what a pass means, so a change of one in `qargi project set` or `unset`, a first value included, takes a plan token and
+   the owner's words (`check-answer-unapproved`), and a member run is refused. No import and no `project init --force` changes a stored one, and `project attach
+   --force` shows a change in the plan it asks for. `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
    feature gates, then the release gates. Declare the gates of a tier cheapest first (a linter before the long tests): a run stops at
    the first failed gate, so a cheap failure then costs seconds and not the whole run. The order is part of what a run record is
    compared by, so a new order makes the earlier runs stale. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
