@@ -5,7 +5,7 @@ file, through which the guard would read the session's real ones, its shell and 
 fresh directories under one temporary directory (ROOT,
 removed at exit; what tempfile makes goes into ROOT/tmp), and the first program on PATH named after a runtime's client (ant, claude, codex,
 grok, gemini and each runtime and command word of lib/providers/*.json) is a native stop in ROOT/stop (native_stop below), so a test that
-did not bring its own fake cannot reach the real tools, not even through a local run's ladder, which passes over scripts. The locale, time zone and umask are fixed, git reads no configuration of the
+did not bring its own fake cannot reach the real tools, not even through a local run's ladder, which passes over scripts. An installed qargi of the host is not on PATH (hide_tool). The locale, time zone and umask are fixed, git reads no configuration of the
 host or the user and has a default branch name (no identity: a test that commits sets its own), and python writes no bytecode (the first
 `python3` on PATH is a wrapper that adds -B, because PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts use). A test can still build its own
 environment from os.environ and override any of it.
@@ -28,7 +28,7 @@ import time
 # PATH after ROOT/bin: whatever starts it, the ladder of a run or a test by name, it prints STOP_MESSAGE on its standard error and exits
 # STOP_EXIT, and nothing further down PATH is reached. It is made here, byte by byte (a static program with no interpreter, no compiler
 # needed), for x86_64 Linux; on another machine it is a copy of the host's false (exit 1, silent), a native program all the same.
-# tests/hermetic.sh makes the same directory by running this file (`python3 -I tests/hermetic.py stop DIR`).
+# tests/hermetic.sh makes the same directory by running this file (`python3 -I tests/hermetic.py stop DIR LINKS`).
 STOP_CLIENTS = ("ant", "claude", "codex", "gemini", "grok")
 STOP_MESSAGE = "hermetic test: the real %s is not available; put a fake first on PATH (a native stop of tests/hermetic.py)\n"
 STOP_EXIT = 127
@@ -86,11 +86,28 @@ def native_stop(directory, names=None):
     return directory
 
 
+def hide_tool(directory, path):
+    """The search path PATH without a qargi of the host: a directory of it that has one is replaced by a directory below DIRECTORY that links everything else in it.
+    So a step that relies on an installed qargi fails on every host as it does on one without; a decoy that fails when it is called would still be found by a lookup."""
+    out = []
+    for i, d in enumerate(path.split(os.pathsep)):
+        if os.path.isabs(d) and os.path.lexists(os.path.join(d, "qargi")):
+            links = os.path.join(directory, str(i))
+            os.makedirs(links)
+            for name in os.listdir(d):
+                if name != "qargi":
+                    os.symlink(os.path.join(d, name), os.path.join(links, name))
+            d = links
+        out.append(d)
+    return os.pathsep.join(out)
+
+
 if __name__ == "__main__":
-    # python3 -I tests/hermetic.py stop DIR: the native stops of tests/hermetic.sh; nothing else of this file runs
-    if sys.argv[1:2] != ["stop"] or len(sys.argv) != 3:
-        raise SystemExit("usage: hermetic.py stop DIR")
+    # python3 -I tests/hermetic.py stop DIR LINKS: the native stops of tests/hermetic.sh, and PATH without the host's qargi on standard output; nothing else of this file runs
+    if sys.argv[1:2] != ["stop"] or len(sys.argv) != 4:
+        raise SystemExit("usage: hermetic.py stop DIR LINKS")
     native_stop(sys.argv[2])
+    print(hide_tool(sys.argv[3], os.environ.get("PATH", "")))
     raise SystemExit(0)
 
 _pyc = os.environ.get("QARGI_TEST_PYC", "")   # the bytecode cache of the suite run (tests/run.sh, tests/bytecode.py), or empty
@@ -155,7 +172,7 @@ if _py:
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)
 os.environ.update(HOME=os.path.join(ROOT, "home"), QARGI_CONF=os.path.join(ROOT, "conf"), QARGI_STATE=os.path.join(ROOT, "state"),
                   XDG_CONFIG_HOME=os.path.join(ROOT, "home", ".config"), XDG_STATE_HOME=os.path.join(ROOT, "home", ".local", "state"),
-                  PATH=os.pathsep.join((os.path.join(ROOT, "bin"), os.path.join(ROOT, "stop"), os.environ.get("PATH", ""))))
+                  PATH=os.pathsep.join((os.path.join(ROOT, "bin"), os.path.join(ROOT, "stop"), hide_tool(os.path.join(ROOT, "path"), os.environ.get("PATH", "")))))
 # the temporary files of the test and of what it runs go into ROOT: tempfile has cached the caller's directory by now
 os.environ["TMPDIR"] = tempfile.tempdir = os.path.join(ROOT, "tmp")
 for _k in ("LC_ALL", "LANGUAGE", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "SSH_AUTH_SOCK", "SSH_ASKPASS", "PYTHONPATH", "PYTHONSTARTUP"):
