@@ -64,8 +64,8 @@ full | par | 1700 | 59 | bash tests/test_conformance_selftest.sh codex | tests/c
 full | par | 1500 | 53 | bash tests/test_conformance_selftest.sh hidden | tests/conformance.sh lib/conformance/* lib/providers/* lib/local.sh lib/local_run.py tests/providers/*
 full | par | 1100 | 37 | bash tests/test_conformance_selftest.sh layouts | tests/conformance.sh lib/conformance/* lib/providers/* lib/local.sh lib/local_run.py tests/providers/*
 full | par | 300 | 43 | python3 tests/test_tierplan.py | lib/tierplan.py
-fast | par | 300 | 22 | bash tests/test_tier_hook.sh
-full | par | 300 | 17 | bash tests/test_tier_packet.sh | lib/tiercontext.py lib/local.sh
+fast | par | 300 | 22 | bash tests/test_tier_hook.sh | lib/hook.sh lib/tiercontext.py lib/tiers.py lib/canon.py lib/membackend.py lib/paths.py lib/prefs.py lib/preferences.json lib/approvals.json lib/approvals.py lib/rolecard.py lib/providers/*.json tests/test_tier_hook.sh
+full | par | 300 | 17 | bash tests/test_tier_packet.sh | lib/tiercontext.py lib/tiers.py lib/canon.py lib/membackend.py lib/local.sh
 fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md lib/release_layout.py
 # The class table of the verbs that ask the owner, against lib/commands.py and lib/rolecard.py: 10 tests measured under 1s on a development host (not the reference machine).
 fast | par | 300 | 1 | python3 tests/test_approvals.py | lib/approvals.json lib/approvals.py lib/commands.py lib/rolecard.py lib/*.sh tests/test_approvals.py
@@ -333,7 +333,7 @@ fast | par | 300 | 56 | python3 tests/test_push_answers.py | lib/gated_answers.p
 fast | par | 300 | 51 | python3 tests/test_trailer_rule.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/gitflow.sh lib/refusals.json tests/test_push_answers.py tests/hermetic.py
 full | par | 300 | 15 | bash tests/test_marshal_forget.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 18 | bash tests/test_marshal_suite_signers.sh | lib/marshal*.sh lib/marshal*.py
-fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/marshal*.py
+fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/marshal*.py lib/hook.sh lib/tiercontext.py lib/prefs.py lib/preferences.json lib/approvals.json lib/approvals.py lib/rolecard.py tests/test_marshal_hook.sh
 fast | par | 300 | 6 | python3 tests/test_marshal_batch.py | lib/marshal*.py
 full | par | 300 | 40 | bash tests/test_marshal_batch.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 17 | python3 tests/test_marshal_startup.py | lib/marshal*.sh lib/marshal*.py tests/startup-budget.txt
@@ -447,7 +447,7 @@ fast | par | 300 | 24 | bash tests/test_plan_record.sh | lib/refusal.py lib/plan
 # instances, credential setup, skill accept and unaccept, marshal): 53 cases measured 54s in a member run (not the reference machine); recorded 55s, budget ceil(55 * 1.10) = 61s.
 fast | par | 500 | 61 | bash tests/test_plan_record_sites.sh | lib/refusal.py lib/plan.py lib/lib.sh lib/feature.sh lib/upstream.sh lib/release.sh lib/gitflow.sh lib/project.sh lib/provider.sh lib/registry.sh lib/cred.sh lib/packs.sh lib/marshal.sh lib/release_layout.py
 # Role cards: 40 tests measured 14.5s in a member run (not the reference machine); recorded 15s, budget ceil(15 * 1.10) = 17s.
-fast | par | 300 | 17 | python3 tests/test_rolecard.py | lib/rolecard.py lib/role.py lib/commands.py lib/guard.py lib/refusals.json lib/local.sh lib/hook.sh lib/agent.sh roles/*/ROLE.md agents/member.body.md agents/member.md tests/golden/rolecard/*
+fast | par | 300 | 17 | python3 tests/test_rolecard.py | lib/rolecard.py lib/prefs.py lib/preferences.json lib/approvals.json lib/approvals.py lib/tiercontext.py lib/role.py lib/commands.py lib/guard.py lib/refusals.json lib/local.sh lib/hook.sh lib/agent.sh roles/*/ROLE.md agents/member.body.md agents/member.md tests/golden/rolecard/*
 # The run plan checker (lib/run_plan.py): 58 tests measured 5.5s alone in a member run (not the reference machine), most of it the checker and bin/qargi started as processes; recorded 6s, budget ceil(5.5 * 1.10) = 7s.
 fast | par | 300 | 7 | python3 tests/test_run_plan.py | bin/qargi lib/run_plan.py lib/scope_match.py lib/done_words.py lib/backlog_graph.py lib/role.py lib/paths.py lib/local.sh lib/jsonkind.py lib/commands.py lib/kinds/qargi-run-plan*.json docs/reference/run-plan.md tests/fixtures/run-plan/* tests/test_run_plan.py
 # The history of the whole-suite runs and review reports (lib/history.py and qargi history): 50 tests measured 5s alone in a member run (not the reference machine), most of it the verb started as a process; recorded 5s, budget ceil(5 * 1.10) = 6s.
