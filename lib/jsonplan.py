@@ -21,7 +21,8 @@ looks like a token):
   no token: the call is wrapped with a null token and its whole text in output.
 
 COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
-approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
+approval, only the person's words do. A verb whose token is enough (class go of lib/approvals.json) prints a hint that names the token and no
+--approved; COMMAND LINE has none then either. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
 wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
 --target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH); a flag written before such a verb
 (`qargi packs --json manifest`) is moved after it, so the verb's script never takes it for its verb. The exit status is the verb's.
@@ -86,6 +87,12 @@ def token_line(out):
     _, line = last_line(out)
     m = TOKEN_LINE.match(line or "")
     return m.group(1) if m else None
+
+
+def needs_words(out, token):
+    """False when the hint of the final token line gives the command with the token and without --approved: the verb asks for no words."""
+    _, line = last_line(out)
+    return not ("--plan " + token in (line or "") and "--approved" not in line)
 
 
 def plan_text(out, token):
@@ -183,7 +190,8 @@ def main(argv):
             shutil.rmtree(work, ignore_errors=True)
     code = r.returncode if r.returncode >= 0 else 128 - r.returncode
     if token:
-        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token, "--approved", '"%s"' % GO_AHEAD])
+        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token]
+                         + (["--approved", '"%s"' % GO_AHEAD] if needs_words(out, token) else []))
         doc = {"verb": name, "plan": plan_text(out, token), "token": token, "apply": apply, "exit": code}
     else:
         doc = {"verb": name, "plan": None, "token": None, "output": out, "exit": code}

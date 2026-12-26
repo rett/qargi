@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "What asks the owner, as the code does today. A row of verbs has a class: go (needs no words of the owner), ask (the verb takes the owner's words, --approved or --asked), terminal (the person's own act at a terminal), lead (the act is on the list of what is asked each time, but the verb does not ask yet: the lead asks first). group: the item of `always` it belongs to; null: not on that list. go: the form of an ask verb that needs no words. lead: the form that the verb lets through without words although it is on the list. tty_in: the verb reads its answer from the file QARGI_TTY_IN names, when that is set. say: how the start of a session names it. reads: the verbs that only print or check. unclassed: verbs nobody has classed: not declared free, and read as ask. A verb in none of the three, a class that is none of these or an unreadable file means ask too. tests/test_approvals.py compares the table with lib/commands.py: each verb is in exactly one place.",
+  "about": "What asks the owner, as the code does today. A row of verbs has a class: go (needs no words of the owner), ask (the verb takes the owner's words, --approved or --asked), terminal (the person's own act at a terminal), lead (the act is on the list of what is asked each time, but the verb does not ask yet: the lead asks first). group: the item of `always` it belongs to; null: not on that list. go: the form of an ask verb that needs no words. token: a go verb that prints a plan and applies with its token alone (feature merge: only into a detached branch). lead: the form that the verb lets through without words although it is on the list. tty_in: the verb reads its answer from the file QARGI_TTY_IN names, when that is set. say: how the start of a session names it. reads: the verbs that only print or check. unclassed: verbs nobody has classed: not declared free, and read as ask. A verb in none of the three, a class that is none of these or an unreadable file means ask too. tests/test_approvals.py compares the table with lib/commands.py: each verb is in exactly one place.",
   "always": [
     {"id": "release", "say": "a release, a tag and the production branch", "why": "other people install it, and a fetched tag cannot be taken back"},
     {"id": "rewrite", "say": "a forced push or a rewrite of a shared branch", "why": "other people's work disappears without a trace on their side"},
@@ -15,8 +15,8 @@
   "verbs": {
     "agent refresh": {"class": "go", "say": "refreshing the file of a local member", "why": "a generated file is written again", "undo": "refresh again"},
     "backlog add": {"class": "go", "say": "keeping the lead's records (marshal, campaign, backlog add, notes)", "why": "a record of the lead changes, no branch others use", "undo": "write the record again"},
-    "backlog done": {"class": "ask", "group": null, "why": "an item moves to the archive file", "undo": "move the line back", "say": "backlog done"},
-    "branch prune": {"class": "ask", "group": null, "why": "a merged branch name goes, on origin too with --remote", "undo": "the ref journal holds the tip", "say": "branch prune", "go": "branch prune --agents (merged task branches)"},
+    "backlog done": {"class": "go", "token": true, "say": "backlog done (the items move to the archive file)", "why": "an item moves to the archive file", "undo": "move the line back"},
+    "branch prune": {"class": "go", "token": true, "say": "branch prune (merged branches at their recorded tip, with --remote on origin too)", "why": "a merged branch name goes, on origin too with --remote; its commits stay in the branch it was merged into", "undo": "git branch NAME TIP: the audit line and the ref journal hold the tip"},
     "campaign commit": {"class": "go", "say": "keeping the lead's records (marshal, campaign, backlog add, notes)", "why": "a record of the lead changes, no branch others use", "undo": "write the record again"},
     "canon apply": {"class": "ask", "group": null, "why": "notes are rewritten or change place", "undo": "the archive in the store holds the originals", "say": "changing the memory stores"},
     "canon promote": {"class": "ask", "group": null, "why": "notes are rewritten or change place", "undo": "the archive in the store holds the originals", "say": "changing the memory stores"},
@@ -31,7 +31,7 @@
     "env apply": {"class": "ask", "group": "trust", "why": "it runs the project's set-up command", "undo": "none by qargi"},
     "env check": {"class": "go", "say": "running the project's checks", "why": "a check changes no branch", "undo": "none needed"},
     "feature finish": {"class": "ask", "group": null, "why": "the development branch is shared", "undo": "a revert; the history stays", "say": "feature finish with its push"},
-    "feature merge": {"class": "ask", "group": null, "why": "a merge into a detached branch moves a branch no feature owns", "undo": "move the branch back (the ref journal holds it)", "say": "a merge into a detached branch", "go": "merging a verified task into its open feature"},
+    "feature merge": {"class": "go", "token": true, "say": "merging a verified task into its open feature, or into a detached branch (local only)", "why": "a merge into a detached branch moves a branch no feature owns, here only", "undo": "move the branch back: the audit line and the ref journal hold the tip"},
     "feature park": {"class": "go", "say": "starting, syncing and parking a feature", "why": "the feature is the lead's own work", "undo": "drop the feature branch"},
     "feature start": {"class": "go", "say": "starting, syncing and parking a feature", "why": "the feature is the lead's own work", "undo": "drop the feature branch"},
     "feature sync": {"class": "go", "say": "starting, syncing and parking a feature", "why": "the feature is the lead's own work", "undo": "drop the feature branch"},
@@ -144,7 +144,7 @@
     "tool update": {"class": "ask", "group": "trust", "why": "foreign text or programs enter every session", "undo": "remove the pack; what it did stays done"},
     "track": {"class": "ask", "group": "money", "why": "a cloud session works and is paid for", "undo": "stop the session; what it cost stays"},
     "upgrade": {"class": "ask", "group": null, "why": "changed rules come into force for every project here", "undo": "install the old version again", "say": "upgrade"},
-    "upstream sync": {"class": "ask", "group": null, "why": "a local mirror branch moves", "undo": "the ref journal holds the old tip", "say": "upstream sync"}
+    "upstream sync": {"class": "go", "token": true, "say": "upstream sync (a fast-forward, nothing pushed)", "why": "a local branch moves forward and nothing is pushed", "undo": "move the branch back: the audit line and the ref journal hold the tip"}
   },
   "reads": [
     "agent for", "agent list", "agent models", "artifact check", "artifact list", "artifact show", "backlog graph", "backlog list", "campaign check", "campaign log",

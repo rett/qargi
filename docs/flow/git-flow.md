@@ -775,7 +775,7 @@ develop, master, a release, a hotfix or a feature branch, in either direction (`
 `release finish`), by name and by history: a branch cut from the detached branch cannot be merged into a feature, a branch cut from
 develop cannot be merged into the detached branch. `feature start` and the other feature verbs refuse its name. Tasks are cut
 from it as from any base (`local prepare --base docs-site`, `review apply`), and the finished `agent/<slug>` branch is merged
-into it with `qargi feature merge docs-site agent/<slug>`: a plan and token, local only, nothing is pushed.
+into it with `qargi feature merge docs-site agent/<slug>`: a plan, applied with its token alone, local only, nothing is pushed.
 
 When origin accepts the detached branch only through a pull request, the local branch is not where the change lands, so the
 lead works on a short-lived branch instead. The lead fetches, cuts `agent/pr-<slug>` from `origin/docs-site` in a worktree of its
@@ -837,22 +837,23 @@ the plans of `release finish` and `release push` carry the same two facts (`merg
 ## Pruning merged branches
 
 `qargi branch prune [--remote]` prints the merged `agent/*` and `feature/*` branches of the project (with `--remote`, the same
-branches on origin, asked live) and the worktrees qargi made for them, with a token; apply it with `--plan TOKEN --approved
-"<your words>"`. A branch is merged when it was merged with `--no-ff` into develop, into a detached branch or its remote-tracking
+branches on origin, asked live) and the worktrees qargi made for them, with a token; apply it with `--plan TOKEN`. The token is enough: no
+words are asked for, words given with `--approved` are written to the audit log, and a member run is refused. The audit line names each
+deleted branch with its tip, so `git branch NAME TIP` brings one back. A branch is merged when it was merged with `--no-ff` into develop, into a detached branch or its remote-tracking
 branch `origin/BRANCH` (after a fetch; `--remote` fetches), or, for an agent branch, into an open
 feature; a branch that only sits at the tip of develop or of a feature was never merged and is kept. It never deletes master,
 develop, the branches of `repo.long_lived` or `repo.detached`, the parking branch, an unmerged branch, or a branch checked out in a
 worktree qargi did not make (the main checkout, the runtime's own worktrees) or in a dirty one; each kept branch is listed with
 the reason. A remote branch is deleted as a lease on the tip the plan showed.
 
-`qargi branch prune --agents [--dry-run]` is the exception to the gate: it deletes the merged `agent/*` branches of the repository at
+`qargi branch prune --agents [--dry-run]` is the exception to the plan: it deletes the merged `agent/*` branches of the repository at
 once, with no plan token and no approval, because the tip of each stays reachable from the merge that took it in. It prints what it
 deletes (each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with
 git that the journal takes in, and the branches kept with the reason); for each branch it first journals the commits made with git on
 it, so a run prepared before them still verifies, deletes it only while it is at the tip it printed, journals the deletion and writes
 one audit line. It is the lead's (a member run, and a call nested in an approved apply, are refused, exit 2). It is local only:
 `--agents` with `--remote`, `--plan` or `--approved` is a usage error (exit 2), and the `feature/*` branches and the branches on origin
-stay behind the plan and the approval above. With `--dry-run` it prints the same lines and deletes nothing.
+stay behind the plan and the token above. With `--dry-run` it prints the same lines and deletes nothing.
 
 ## Following an upstream repository
 
@@ -862,7 +863,7 @@ else (`upstream.into`, default `upstream`; put it in `repo.long_lived`); `upstre
 that checks the overlay still applies or builds. `qargi upstream status` fetches that one branch of that remote and says how
 far the branch is behind and ahead; `qargi upstream review [--limit N]` lists the upstream commits not yet in it with the files
 each touches and marks the ones that touch a file develop changed since it parted from the upstream line; `qargi upstream sync`
-fast-forwards the branch to the fetched tip from a plan and a token, refuses a branch with commits of its own, pushes nothing and
+fast-forwards the branch to the fetched tip from a plan and its token alone (no words are asked for), refuses a branch with commits of its own, pushes nothing and
 never merges into develop: the upstream line meets develop only through a feature (`qargi feature start upstream-X`, then
 `qargi feature merge upstream-X upstream`), where the overlay is fixed and the feature lands as any other. With
 `upstream.overlay_check` set, sync then runs it on a trial merge of the branch into develop in a temporary worktree.
@@ -883,7 +884,7 @@ path ending in `.md` for one archive file whatever the month. Without it the arc
 
 `qargi backlog list [--json]` shows the open items with their ids, an item without an id as unnumbered (`-`) and a duplicated id
 flagged. `qargi backlog done ID --evidence "<text>"` prints a plan with a token: the item as written and the archive file it goes
-to. With `--plan TOKEN --approved "<your words>"` it appends the item, the date and the evidence to `NAME-archive-YYYY-MM.md` in the
+to. With `--plan TOKEN` (the token is enough, no words are asked for) it appends the item, the date and the evidence to `NAME-archive-YYYY-MM.md` in the
 directory of the backlog file (`NAME` is the file's name without `.md`; the archive is created when absent), then removes the item
 from the backlog, and writes an audit log line. Nothing is deleted without the plan, and an id that is missing or used by more than
 one item is refused. `done` takes several ids (`qargi backlog done ID1 ID2 --evidence "<text>"`): one plan lists every item, one

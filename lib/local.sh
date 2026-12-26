@@ -22,8 +22,8 @@
 #                                        a file OUT holds beside the standard set (proposed-*.diff, say), or that the saved copy of verify or a retained copy of an earlier attempt holds, is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
-#   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN --approved WORDS]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
-#                                        token and the words, each run's out/ is archived to STATE/runs-archive/NAME.tar.gz, read back and checked, and the run is removed (clean_legacy)
+#   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
+#                                        token, each run's out/ is archived to STATE/runs-archive/NAME.tar.gz, read back and checked, and the run is removed (clean_legacy)
 #   local.sh clean --stale DAYS --scratch DIR [--yes]   list the finished runs (verified or applied) under DIR older than DAYS; with --yes clean them
 #   local.sh clean --orphans [--days N] [--plan TOKEN --approved WORDS]   list the qargi-run.* directories of the run temporary parent (/dev/shm, or QARGI_RUN_TMP)
 #                                        that no run of the registry names, each with its age; a plan and token first, then only the ones older than N days (2) are removed
@@ -1750,12 +1750,12 @@ clean_legacy() {
   [ -n "$pj" ] || pj=local
   tok=$({ printf '%s\n' "$scr" "$DA_STATE/runs-archive"; for i in "${!elig[@]}"; do printf '%s %s %s %s\n' "${elig[i]}" "${szs[i]}" "${ents[i]}" "${fps[i]}"; done; } \
         | plan_token --basis "scratch:path archive:path runs:path" --verb "local clean" --target "$pj:legacy")
-  if [ -z "$APPROVED" ]; then
+  if [ -z "$PLAN_ARG$APPROVED" ]; then
     echo "plan: for each run above, archive its out/ (with its records, bundle, the lead's saved copy and its registry line) to $DA_STATE/runs-archive/NAME.tar.gz, read the archive back and check its size and its list of files, and only then remove the run if its worktree is clean and its commits can be inspected. The archive excludes the clone. Dirty or uninspectable runs are kept. So are runs with commits on HEAD or other local branches outside the collected history. ${#elig[@]} run(s), nothing changed"
-    echo "plan token: $tok   (apply with: qargi local clean --applied --legacy --scratch $SCR --plan $tok --approved \"...\")"
+    echo "plan token: $tok   (apply with: qargi local clean --applied --legacy --scratch $SCR --plan $tok)"
     exit 0
   fi
-  need_plan "$tok"   # the token is always needed
+  need_go_plan "$tok" "local clean"   # the token is always needed, and enough: each run is merged, and archived before it goes
   err=$BULK_DIR/err
   for d in "${elig[@]}"; do
     reg_rp rr "$d"

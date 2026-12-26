@@ -41,7 +41,9 @@ The rules. The token covers the plan the person saw, and an apply refuses when t
 .PP
 Words in the chat cover the acts they name, in this session. Nothing said passes a failed or missing check: that is something to get, not to ask for.
 .PP
-Without the owner's words, when the checks pass: reading and checking; refreshing the file of a local member; keeping the lead's records (marshal, campaign, backlog add, notes); branch prune \-\-agents (merged task branches); running members on this machine and taking their work in; running the project's checks; merging a verified task into its open feature; starting, syncing and parking a feature; the whole\-suite run of a feature; cleaning up merged runs.
+Without the owner's words, when the checks pass: reading and checking; refreshing the file of a local member; keeping the lead's records (marshal, campaign, backlog add, notes); backlog done (the items move to the archive file); branch prune (merged branches at their recorded tip, with \-\-remote on origin too); running members on this machine and taking their work in; running the project's checks; merging a verified task into its open feature, or into a detached branch (local only); starting, syncing and parking a feature; the whole\-suite run of a feature; cleaning up merged runs; upstream sync (a fast\-forward, nothing pushed).
+.PP
+Of these, backlog done, branch prune, feature merge, upstream sync print a plan first and apply with its token alone (\-\-plan TOKEN): a changed plan and a member run are refused.
 .PP
 Asked each time, and no stored rule shortens this list (the verbs of an entry are those that take the owner's words for it):
 .PP
@@ -63,7 +65,7 @@ Removing work that is not kept anywhere, because it is gone: local clean.
 .PP
 A push, or a merge into a long\-lived branch, by hand with git and not by a verb of qargi, unless the project's lead.push grant covers it, because others build on what is pushed, and no verb checked it.
 .PP
-Asked by the verb in this version, though not on that list: backlog done, branch prune, canon apply, canon promote, canon seed\-role, feature finish, feature merge, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, upgrade, upstream sync.
+Asked by the verb in this version, though not on that list: canon apply, canon promote, canon seed\-role, feature finish, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, upgrade.
 .PP
 On the list, but not asked by the verb yet, so the lead asks before it runs one: binding a project to a cloud account (cloud set, cloud unset); gate merge into a long\-lived branch (gate merge); local clean RUN \-\-discard (local clean); changing test_command or gates (project init, project set, project unset); sending a render (render launch, render retransmit); linking, switching or removing a skill or a tool (skill disable, skill enable, skill link, skill remove, skill unlink, tool disable, tool enable, tool link, tool remove, tool unlink).
 .PP
@@ -2966,7 +2968,7 @@ go on although the shared marshal cannot be asked because its remote cannot be r
 .BI "merge " "NAME BRANCH"
 Merge a verified task branch into feature/NAME with \-\-no\-ff.
 .br
-NAME may be a detached long\-lived branch of the answers (repo.detached) instead of a feature: BRANCH must then be an agent/* branch, and the merge, local only, prints a plan and token like a merge into develop (\-\-plan, \-\-approved). A detached branch never meets develop, master, release, hotfix or feature branches: a merge between them, in either direction and by name or by history, is refused here, in sync, in finish and in release finish. For a feature, \-\-plan and \-\-approved are not used. When the registry of local runs names a run of BRANCH (its slug) that still exists and has no passing local verify, the merge is refused (exit 1, code feature\-merge\-unverified, with the runs and the qargi local verify command for each) and nothing is changed; a run that is cleaned or whose directory is gone does not count. A BRANCH that adds or changes a path under .qargi\-drafts/ since it parted from the target is refused (exit 1, code draft\-not\-mergeable, the paths named) and nothing is changed: a member's draft enters the library through qargi skill|tool import \-\-from\-run, and a branch that deletes the draft again merges. The merge as built is held to the same rule before the target moves: a merge whose tree adds or changes such a path against the target (a conflict resolved by hand with \-\-resolved included) is refused the same way, nothing moved, and a kept resolution is named. With review.trailer_policy reject a merge resolved by hand whose message has an attribution line is refused at \-\-resolved (exit 1, code finish\-trailer\-rejected); its worktree is kept: git commit \-\-amend there, then run it again. BRANCH may be another feature (feature/A): NAME is then a join, which one whole\-suite run, one finish and one approval cover for two reviewed features. No other lead may hold the member (the marshal check, as for NAME itself: a member nobody leads passes, and its lease is released when the join lands it), and a join holds two features at most: a third, or a join whose own members would make more than two, is refused (exit 1, code join\-too\-many) and nothing moves; NAME counts as one feature itself when it holds work of its own from before its first member merge (a task merge or a commit on its first\-parent line since develop; a sync with develop is none), so it then takes one member only, and a task merged after the first member is free (the fix of a failed run of the join). A member that is a join itself, and the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join), are refused (exit 1, code join\-other\-feature). The members are read from the history of the join: each merge on its first\-parent line since develop whose subject is the one this verb writes (Merge branch 'feature/A' into feature/NAME), its second parent the member's head as merged. A conflict of a member resolved and committed by hand with another subject (\-\-resolved) is given that subject, with the same tree, parents, author and committer and its own message kept below, before the join moves, so the member is read; a note says so (a signature on that commit is lost: the commit is a new one). With \-\-expect\-tree TREE the merge, once built (a conflict resolved by hand with \-\-resolved included), is compared with TREE before any ref moves: a merge whose tree (read with git's replace objects off) is another is refused (exit 1, code merge\-tree\-unexpected) and the branches here and on origin stay where they were. A pass counts only for the exact tree it ran on: give the tree the gates passed. Where the verb prints a plan, the plan shows the tree and its token covers it, so another TREE is another token. It asks the marshal first. With the shared refs backend a remote that cannot be reached is a refusal (exit 3, nothing changed; the message says what could not be reached and why) unless \-\-assume\-unreachable\-ok is given: then it goes on and the audit log gets a marshal:unreachable\-ok line. A project whose marshal is local is not affected.
+NAME may be a detached long\-lived branch of the answers (repo.detached) instead of a feature: BRANCH must then be an agent/* branch, and the merge, local only, prints a plan first and applies with its token (\-\-plan; no words are asked for, and a member run is refused). A detached branch never meets develop, master, release, hotfix or feature branches: a merge between them, in either direction and by name or by history, is refused here, in sync, in finish and in release finish. For a feature, \-\-plan and \-\-approved are not used. When the registry of local runs names a run of BRANCH (its slug) that still exists and has no passing local verify, the merge is refused (exit 1, code feature\-merge\-unverified, with the runs and the qargi local verify command for each) and nothing is changed; a run that is cleaned or whose directory is gone does not count. A BRANCH that adds or changes a path under .qargi\-drafts/ since it parted from the target is refused (exit 1, code draft\-not\-mergeable, the paths named) and nothing is changed: a member's draft enters the library through qargi skill|tool import \-\-from\-run, and a branch that deletes the draft again merges. The merge as built is held to the same rule before the target moves: a merge whose tree adds or changes such a path against the target (a conflict resolved by hand with \-\-resolved included) is refused the same way, nothing moved, and a kept resolution is named. With review.trailer_policy reject a merge resolved by hand whose message has an attribution line is refused at \-\-resolved (exit 1, code finish\-trailer\-rejected); its worktree is kept: git commit \-\-amend there, then run it again. BRANCH may be another feature (feature/A): NAME is then a join, which one whole\-suite run, one finish and one approval cover for two reviewed features. No other lead may hold the member (the marshal check, as for NAME itself: a member nobody leads passes, and its lease is released when the join lands it), and a join holds two features at most: a third, or a join whose own members would make more than two, is refused (exit 1, code join\-too\-many) and nothing moves; NAME counts as one feature itself when it holds work of its own from before its first member merge (a task merge or a commit on its first\-parent line since develop; a sync with develop is none), so it then takes one member only, and a task merged after the first member is free (the fix of a failed run of the join). A member that is a join itself, and the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join), are refused (exit 1, code join\-other\-feature). The members are read from the history of the join: each merge on its first\-parent line since develop whose subject is the one this verb writes (Merge branch 'feature/A' into feature/NAME), its second parent the member's head as merged. A conflict of a member resolved and committed by hand with another subject (\-\-resolved) is given that subject, with the same tree, parents, author and committer and its own message kept below, before the join moves, so the member is read; a note says so (a signature on that commit is lost: the commit is a new one). With \-\-expect\-tree TREE the merge, once built (a conflict resolved by hand with \-\-resolved included), is compared with TREE before any ref moves: a merge whose tree (read with git's replace objects off) is another is refused (exit 1, code merge\-tree\-unexpected) and the branches here and on origin stay where they were. A pass counts only for the exact tree it ran on: give the tree the gates passed. Where the verb prints a plan, the plan shows the tree and its token covers it, so another TREE is another token. It asks the marshal first. With the shared refs backend a remote that cannot be reached is a refusal (exit 3, nothing changed; the message says what could not be reached and why) unless \-\-assume\-unreachable\-ok is given: then it goes on and the audit log gets a marshal:unreachable\-ok line. A project whose marshal is local is not affected.
 .RS
 .TP
 .BI "\-\-project " "PROJECT"
@@ -2975,12 +2977,12 @@ the project, instead of the one inferred from here.
 .RS
 .TP
 .BI "\-\-plan " "TOKEN"
-the plan token printed by the same command without \-\-approved.
+the plan token printed by the same command without it; the token is enough to apply.
 .RE
 .RS
 .TP
 .BI "\-\-approved " "WORDS"
-your go\-ahead for exactly that plan, in your words.
+not needed; words given with \-\-plan are written to the audit log.
 .RE
 .RS
 .TP
@@ -3965,9 +3967,9 @@ Prune prints the merged agent/* and feature/* branches of the project (and with 
 .RS
 .TP
 .B prune
-List, or with the token and an approval delete, the merged agent/* and feature/* branches and their worktrees; \-\-agents deletes the merged agent/* ones at once.
+List, or with the token delete, the merged agent/* and feature/* branches and their worktrees; \-\-agents deletes the merged agent/* ones at once.
 .br
-A branch is merged when it was merged with \-\-no\-ff into develop, into a branch of repo.long_lived or repo.detached or the remote\-tracking branch origin/BRANCH of a detached one (a detached branch that origin changes only through a pull request lags behind it locally; fetch first, \-\-remote does), or, for an agent branch, into an open feature. A branch that only sits at a tip was never merged and is kept. \-\-dry\-run changes nothing: no ref, no push, no pull request, no audit line, no lock and no file in the state directory (QARGI_DRY=1 inside the verb: a helper that writes, or a git or gh command that is not a read, stops it with exit 70, a defect of the verb). It prints the plan with the same token the plain plan has, and ends with 'invalidated by: ...', the labels of the plan (what changing any of them makes the token stale). Given \-\-plan TOKEN it also says what the apply would meet: the token is compared with the plan as it is now (plan\-stale names the labels that moved), and each other refusal is printed in the normal format of a refusal, with dry=1 first in the detail of the contract line; the first refusal stops it, as it would the apply, except a check that is independent of the others, which is listed and the run goes on, so several may be shown. Origin is asked with git ls\-remote and never fetched (the plan says 'not fetched'). The last line of standard output is 'dry\-run: N would refuse; nothing was changed', and the exit status is what the apply would exit with: 0, or 1 when N is not 0. Ask it just before asking the owner: a token dies when what it hashed changes. For prune it asks origin, with \-\-remote, with git ls\-remote: a branch of origin whose tip this repository does not have is kept ('its tip is not fetched') where the apply, which fetches first, might prune it. \-\-agents is local only and the exception to the gate: it takes no \-\-plan, \-\-approved or \-\-remote (a usage error, exit 2) and deletes only merged agent/* branches, never a feature branch. It prints what it deletes (the lines of the plan: each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with git that the journal takes in, and the branches kept with the reason), then for each branch brings the commits made with git on it into the ref journal first (so a run prepared before them still verifies), deletes it only if it is still at the tip the plan showed, and journals the deletion; one audit line records it. A member run, or a call nested in an approved apply, is refused (exit 2). With \-\-dry\-run it prints the plan and deletes nothing.
+The token of the plan is enough to apply: no words are asked for. A changed plan has another token, and a member run is refused. A branch is merged when it was merged with \-\-no\-ff into develop, into a branch of repo.long_lived or repo.detached or the remote\-tracking branch origin/BRANCH of a detached one (a detached branch that origin changes only through a pull request lags behind it locally; fetch first, \-\-remote does), or, for an agent branch, into an open feature. A branch that only sits at a tip was never merged and is kept. \-\-dry\-run changes nothing: no ref, no push, no pull request, no audit line, no lock and no file in the state directory (QARGI_DRY=1 inside the verb: a helper that writes, or a git or gh command that is not a read, stops it with exit 70, a defect of the verb). It prints the plan with the same token the plain plan has, and ends with 'invalidated by: ...', the labels of the plan (what changing any of them makes the token stale). Given \-\-plan TOKEN it also says what the apply would meet: the token is compared with the plan as it is now (plan\-stale names the labels that moved), and each other refusal is printed in the normal format of a refusal, with dry=1 first in the detail of the contract line; the first refusal stops it, as it would the apply, except a check that is independent of the others, which is listed and the run goes on, so several may be shown. Origin is asked with git ls\-remote and never fetched (the plan says 'not fetched'). The last line of standard output is 'dry\-run: N would refuse; nothing was changed', and the exit status is what the apply would exit with: 0, or 1 when N is not 0. Ask it just before asking the owner: a token dies when what it hashed changes. For prune it asks origin, with \-\-remote, with git ls\-remote: a branch of origin whose tip this repository does not have is kept ('its tip is not fetched') where the apply, which fetches first, might prune it. \-\-agents is local only and takes no token: it takes no \-\-plan, \-\-approved or \-\-remote (a usage error, exit 2) and deletes only merged agent/* branches, never a feature branch. It prints what it deletes (the lines of the plan: each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with git that the journal takes in, and the branches kept with the reason), then for each branch brings the commits made with git on it into the ref journal first (so a run prepared before them still verifies), deletes it only if it is still at the tip the plan showed, and journals the deletion; one audit line records it. A member run, or a call nested in an approved apply, is refused (exit 2). With \-\-dry\-run it prints the plan and deletes nothing.
 .RS
 .TP
 .BI "\-\-project " "PROJECT"
@@ -3986,12 +3988,12 @@ only the merged agent/* branches of this repository, deleted at once with no \-\
 .RS
 .TP
 .BI "\-\-plan " "TOKEN"
-the plan token printed by the same command without \-\-approved.
+the plan token printed by the same command without it; the token is enough to apply.
 .RE
 .RS
 .TP
 .BI "\-\-approved " "WORDS"
-your go\-ahead for exactly that plan, in your words.
+not needed; words given with \-\-plan are written to the audit log.
 .RE
 .RS
 .TP
@@ -4058,9 +4060,9 @@ show at most N commits, newest first (default 30).
 .RS
 .TP
 .B sync
-Fast\-forward the local branch to the fetched upstream branch (\-\-ff\-only), with the token and an approval.
+Fast\-forward the local branch to the fetched upstream branch (\-\-ff\-only), with the token.
 .br
-Refused when the branch has commits of its own (not a fast\-forward): it carries the upstream line only. Creates the branch at the upstream tip when it does not exist yet. The move is journaled; nothing is pushed and nothing is merged into develop: the next step is printed. With upstream.overlay_check set, the command then runs on a trial merge of the branch into develop in a temporary worktree (the fast\-forward stands either way; a failure or a merge conflict exits 1). An upstream line that adds or changes a path under .qargi\-drafts/ against the branch (every path when the branch is made anew) is refused (exit 1, code draft\-not\-mergeable), before the plan and again with a token, and the branch does not move.
+The token of the plan is enough to apply: no words are asked for. A changed plan has another token, and a member run is refused. Refused when the branch has commits of its own (not a fast\-forward): it carries the upstream line only. Creates the branch at the upstream tip when it does not exist yet. The move is journaled; nothing is pushed and nothing is merged into develop: the next step is printed. With upstream.overlay_check set, the command then runs on a trial merge of the branch into develop in a temporary worktree (the fast\-forward stands either way; a failure or a merge conflict exits 1). An upstream line that adds or changes a path under .qargi\-drafts/ against the branch (every path when the branch is made anew) is refused (exit 1, code draft\-not\-mergeable), before the plan and again with a token, and the branch does not move.
 .RS
 .TP
 .BI "\-\-project " "PROJECT"
@@ -4069,12 +4071,12 @@ the project, instead of the one inferred from here.
 .RS
 .TP
 .BI "\-\-plan " "TOKEN"
-the plan token printed by the same command without \-\-approved.
+the plan token printed by the same command without it; the token is enough to apply.
 .RE
 .RS
 .TP
 .BI "\-\-approved " "WORDS"
-your go\-ahead for exactly that plan, in your words.
+not needed; words given with \-\-plan are written to the audit log.
 .RE
 .RE
 .TP
@@ -4146,9 +4148,9 @@ more words for the item, written as indented lines under it (one line of the opt
 .RS
 .TP
 .BI "done " "ID [ID...]"
-Move items, with the evidence and the date, to the archive file beside the backlog and remove them from the backlog, with the token and an approval.
+Move items, with the evidence and the date, to the archive file beside the backlog and remove them from the backlog, with the token.
 .br
-Several ids make one batch: one plan listing every item, one token for the whole batch, and the same evidence archived with each id; the batch applies together (the archive is written once, then the backlog), and an id that is not there, is used by more than one item, or is named twice refuses the whole batch with no plan. The plan shows the items and the file they go to. Applied, each item (as written, with its indented lines), the date and the evidence are appended to NAME\-archive\-YYYY\-MM.md in the directory of the backlog file, or where backlog.archive says (NAME is the backlog file's name without .md; the archive is created when absent), and then the items are removed from the backlog. Nothing is deleted without the plan. Refused when the id is not there, or is used by more than one item (make the ids unique first). Not available in a member run.
+The token of the plan is enough to apply: no words are asked for. A changed plan has another token, and a member run is refused. Several ids make one batch: one plan listing every item, one token for the whole batch, and the same evidence archived with each id; the batch applies together (the archive is written once, then the backlog), and an id that is not there, is used by more than one item, or is named twice refuses the whole batch with no plan. The plan shows the items and the file they go to. Applied, each item (as written, with its indented lines), the date and the evidence are appended to NAME\-archive\-YYYY\-MM.md in the directory of the backlog file, or where backlog.archive says (NAME is the backlog file's name without .md; the archive is created when absent), and then the items are removed from the backlog. Nothing is deleted without the plan. Refused when the id is not there, or is used by more than one item (make the ids unique first). Not available in a member run.
 .RS
 .TP
 .BI "\-\-project " "PROJECT"
@@ -4162,12 +4164,12 @@ the words that show the items are done (they are archived with each item and the
 .RS
 .TP
 .BI "\-\-plan " "TOKEN"
-the plan token printed by the same command without \-\-approved.
+the plan token printed by the same command without it; the token is enough to apply.
 .RE
 .RS
 .TP
 .BI "\-\-approved " "WORDS"
-your go\-ahead for exactly that plan, in your words.
+not needed; words given with \-\-plan are written to the audit log.
 .RE
 .RE
 .TP

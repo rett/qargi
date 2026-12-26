@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The class table of the verbs that ask the owner (lib/approvals.json, lib/approvals.py) against the code: every verb of the command
 description is in exactly one place of the table (a row, reads or unclassed), so a new verb fails here until somebody classes it; the ask rows are the verbs that take the owner's words; the verbs only a terminal runs have a row of class terminal; a shell script that checks a plan token, and every plan that is
-kept, belong to a verb with a row; what the table says runs by itself is a verb that takes no words, or names the form; a missing row, an unknown class and an
+kept, belong to a verb with a row; what the table says runs by itself is a verb that takes no words or applies with its token alone, or names the form; a missing row, an unknown class and an
 unreadable table mean ask; the help topic names every verb of the table. Offline. Run: python3 tests/test_approvals.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json, os, re, shutil, sys, tempfile, unittest
@@ -31,12 +31,16 @@ def of_class(cls):
     return {v for v, r in DOC["verbs"].items() if r["class"] == cls}
 
 
+def with_token():
+    return {v for v, r in DOC["verbs"].items() if r.get("token")}
+
+
 class Table(unittest.TestCase):
     def test_the_form(self):
         self.assertIsNotNone(DOC)
         for verb, r in DOC["verbs"].items():
             self.assertIn(r["class"], A.CLASSES, verb)
-            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in"}, verb)
+            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token"}, verb)
             self.assertTrue(r["why"] and r["undo"], verb)
             if r["class"] == "go" or r["class"] == "ask" and not r["group"]:
                 self.assertTrue(r.get("say"), "%s: the start of a session has no words for it" % verb)
@@ -72,13 +76,28 @@ class Table(unittest.TestCase):
         self.assertEqual({v for v, r in DOC["verbs"].items() if r.get("tty_in")}, found)
 
     def test_the_ask_rows_are_the_verbs_that_take_the_owners_words(self):
-        self.assertEqual(of_class("ask"), {v for v, flags in described().items() if flags & {"--approved", "--asked"}})
+        self.assertEqual(of_class("ask") | with_token(), {v for v, flags in described().items() if flags & {"--approved", "--asked"}})
+
+    def test_a_row_with_a_token_is_a_verb_whose_token_is_enough(self):
+        found = set()
+        for f in sorted(os.listdir(LIB)):
+            if f.endswith(".sh"):
+                with open(os.path.join(LIB, f), encoding="utf-8") as h:
+                    found |= set(re.findall(r'(?m)^[^#\n]*\bneed_go_plan "\$\w+" "([a-z -]+)"', h.read()))
+        self.assertEqual({v for v in found if A.class_of(DOC, v) == "go"}, with_token())
+        self.assertEqual({v for v in found if A.class_of(DOC, v) != "go"}, {"local clean"})     # one form of it still takes the words
+        self.assertLessEqual(with_token(), of_class("go"))
+        for v in with_token():
+            helps = {o["flag"]: o["help"] for o in C.COMMANDS[v.split()[0]]["verbs"][v.split()[1]]["opts"]}
+            self.assertIn("the token is enough", helps["--plan"], v)
+            self.assertIn("not needed", helps["--approved"], v)
 
     def test_a_go_row_is_a_verb_that_takes_no_words(self):
         have = described()
         for v in of_class("go"):
             self.assertIn(v, have)
-            self.assertFalse(have[v] & {"--approved", "--asked"}, v)
+            if v not in with_token():
+                self.assertFalse(have[v] & {"--approved", "--asked"}, v)
 
     def test_the_terminal_rows_are_the_verbs_only_a_terminal_runs(self):
         self.assertEqual(of_class("terminal"), set(RC.TERMINAL) | AT_A_TERMINAL)
@@ -88,18 +107,18 @@ class Table(unittest.TestCase):
         for area, spec in C.COMMANDS.items():
             for s in spec.get("scripts", []):
                 areas.setdefault(s, set()).add(area)
-        with_row = {v.split()[0] for v in of_class("ask")}
+        with_row = {v.split()[0] for v in of_class("ask") | with_token()}
         names = set()
         for f in sorted(os.listdir(LIB)):
             if not f.endswith(".sh") or f == "lib.sh":
                 continue
             with open(os.path.join(LIB, f), encoding="utf-8") as h:
                 code = "\n".join(l for l in h.read().splitlines() if not l.lstrip().startswith("#"))
-            if re.search(r"\bneed_(?:plan|plan_nested|token) \"", code):
+            if re.search(r"\bneed_(?:plan|plan_nested|go_plan|token) \"", code):
                 self.assertTrue(areas.get(f, set()) & with_row, "%s checks a plan token and no verb of it has a row" % f)
             names |= set(re.findall(r"--verb \"?([a-z-]+(?: [a-z-]+)?)\"?(?= --target)", code))
         self.assertIn("feature finish", names)
-        self.assertEqual({n for n in names if A.class_of(DOC, n) != "ask" or n not in DOC["verbs"]}, set())
+        self.assertEqual({n for n in names if n not in of_class("ask") | with_token()}, set())
 
     def test_what_the_owner_is_always_asked_leaves_out_ci_definitions(self):
         text = " ".join(A.always(DOC))
@@ -109,10 +128,13 @@ class Table(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
-    def test_today_the_finish_the_prune_and_the_upgrade_still_ask(self):
+    def test_today_the_finish_and_the_upgrade_still_ask_and_the_go_steps_do_not(self):
         self.assertIn("feature finish with its push", A.still_asked(DOC))
-        for verb in ("feature finish", "branch prune", "upgrade", "upstream sync", "backlog done"):
+        for verb in ("feature finish", "upgrade"):
             self.assertEqual(A.class_of(DOC, verb), "ask")
+        for verb in ("branch prune", "upstream sync", "backlog done", "feature merge"):
+            self.assertEqual(A.class_of(DOC, verb), "go")
+            self.assertFalse([x for x in A.still_asked(DOC) if verb in x])
         self.assertFalse([x for x in A.runs(DOC) if "finish" in x or "upgrade" in x])
 
     def test_no_row_an_unknown_class_and_no_table_mean_ask(self):

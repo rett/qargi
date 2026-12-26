@@ -91,16 +91,18 @@ out=$(QARGI_NESTED=1 $UP sync --approved go 2>&1); rc=$?
 out=$(QARGI_NESTED=1 $UP sync --plan 000000000000 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(sha upstream)" = "$base" ] && ok "and a wrong token is refused under QARGI_NESTED too" || no "nested sync, wrong token: rc=$rc $out"
 [ "$(sha upstream)" = "$base" ] && ok "and the branch did not move" || no "moved on a wrong token"
+out=$(QARGI_MEMBER_RUN=$T/some-run $UP sync --plan "$t" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q "member-lead-verb" <<<"$out" && [ "$(sha upstream)" = "$base" ] && ok "a member run is refused the apply, the branch did not move" || no "member sync: rc=$rc $out"
 git -C "$R" checkout -q upstream
-$UP sync --plan "$t" --approved go >/dev/null 2>&1 && no "the branch was moved under the main checkout" || ok "a branch checked out in the main checkout is not moved"
+$UP sync --plan "$t" >/dev/null 2>&1 && no "the branch was moved under the main checkout" || ok "a branch checked out in the main checkout is not moved"
 git -C "$R" checkout -q parked
-out=$($UP sync --plan "$t" --approved "take them" 2>&1); rc=$?
+out=$($UP sync --plan "$t" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(sha upstream)" = "$tip" ] && ok "sync fast-forwards the branch to the upstream tip" || no "sync: rc=$rc $out"
 [ "$(sha develop)" = "$dev0" ] && [ "$(sha master)" = "$m0" ] && ok "develop and master are untouched" || no "develop or master moved"
 jhas upstream "$base" "$tip" upstream:sync && ok "the move is in the lead's ref journal" || no "journal: $(cat "$J" 2>&1)"
 grep -q "next: qargi feature start upstream-${tip:0:7}" <<<"$out" && grep -q "qargi feature merge upstream-${tip:0:7} upstream" <<<"$out" && ok "the next step is a feature that merges the branch, never develop directly" || no "next step: $out"
 [ "$(git -C "$T/up.git" rev-parse main)" = "$tip" ] && [ -z "$(git -C "$R" remote | grep -v upstream)" ] && ok "nothing was pushed" || no "pushed"
-grep -q "upstream:sync" "$T/s/audit.log" && ok "the audit log has the sync" || no "audit"
+[ "$(jq -rs '[.[] | select(.verb == "upstream:sync")] | map(.detail + "|" + .approved) | join(",")' "$T/s/audit.log")" = "$QARGI_PROJECT upstream $base..$tip|" ] && ok "the token alone applied it: the audit line has no words, and names the old and the new tip" || no "audit: $(tail -1 "$T/s/audit.log")"
 out=$($UP sync 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "upstream is at upstream/main already" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "a branch at the tip has nothing to sync (no plan)" || no "already: rc=$rc $out"
 out=$($UP status 2>&1)
@@ -109,7 +111,7 @@ grep -q "0 behind, 0 ahead" <<<"$out" && grep -q "nothing new upstream" <<<"$out
 # --- a token is for one plan: after upstream moved on, the old token no longer applies
 echo y >> "$U/lib.txt"; uc "upstream: lib again"; tip2=$(git -C "$U" rev-parse main)
 $UP status >/dev/null 2>&1
-out=$($UP sync --plan "$t" --approved go 2>&1); rc=$?
+out=$($UP sync --plan "$t" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "plan changed" <<<"$out" && [ "$(sha upstream)" = "$tip" ] && ok "a token from an earlier plan is refused once upstream moved on" || no "token reuse: rc=$rc $out"
 t=$($UP sync | tok); $UP sync --plan "$t" --approved go >/dev/null 2>&1
 [ "$(sha upstream)" = "$tip2" ] && ok "a fresh plan and token apply" || no "fresh token"

@@ -72,6 +72,7 @@ def topic(doc):
         return ["The class table (lib/approvals.json) could not be read: every verb that takes a plan is asked."]
     rows = doc["verbs"]
     out = ["Without the owner's words, when the checks pass: %s." % "; ".join(runs(doc)),
+           "Of these, %s print a plan first and apply with its token alone (--plan TOKEN): a changed plan and a member run are refused." % ", ".join(v for v, r in rows.items() if r.get("token")),
            "Asked each time, and no stored rule shortens this list (the verbs of an entry are those that take the owner's words for it):"]
     for g in doc["always"]:
         verbs = [v for v, r in rows.items() if r.get("group") == g["id"] and class_of(doc, v) == "ask"]

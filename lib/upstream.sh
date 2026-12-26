@@ -9,7 +9,7 @@
 #                                                `into` is behind and ahead of it, with the newest upstream commits
 #   upstream.sh review [--limit N] [--project P] the upstream commits not yet in `into` (from the last fetch), the files each touches, and a
 #                                                mark on the ones that touch a file the overlay changed (develop since it parted from `into`)
-#   upstream.sh sync [--project P] [--plan T --approved W]
+#   upstream.sh sync [--project P] [--plan T] [--approved W]
 #                                                fast-forward `into` to the fetched upstream branch, only as a fast-forward: a plan and a token
 #                                                first, the move journaled, nothing pushed, nothing merged into develop. Refused when `into`
 #                                                has commits of its own. With upstream.overlay_check, the command then runs on a trial merge
@@ -111,12 +111,12 @@ case $verb in
       echo "create $INTO at $UREM/$UBR (${U:0:7}), $n commit(s) of upstream history, local only (nothing is pushed, nothing is merged into develop)"
     fi
     [ "${#OVERLAY_CHECK[@]}" = 0 ] || echo "  then the overlay check runs on a trial merge of $INTO into develop: ${OVERLAY_CHECK[*]}"
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi upstream sync --plan $tok --approved \"...\")"; exit 0; fi
-    need_plan "$tok"
+    if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi upstream sync --plan $tok)"; exit 0; fi
+    need_go_plan "$tok" "upstream sync"
     g update-ref "refs/heads/$INTO" "$U" "${H:-0000000000000000000000000000000000000000}" || die "could not move $INTO (it changed meanwhile)"
     [ -z "$H" ] || wt_follow "$INTO" "$U"
     journal_ref "$REPO" "refs/heads/$INTO" "$H" "$U" upstream:sync
-    audit_log "upstream:sync" "$PROJ $INTO ${H:0:7}..${U:0:7}"
+    audit_log "upstream:sync" "$PROJ $INTO ${H:-none}..$U"
     x=${U:0:7}
     echo "$INTO is at $UREM/$UBR ($x)$([ -n "$H" ] || echo "; created $INTO")"
     echo "next: qargi feature start upstream-$x --purpose \"upstream $UBR at $x\", then qargi feature merge upstream-$x $INTO: review and fix the overlay in that feature; $INTO itself is never merged into develop"

@@ -634,16 +634,23 @@ grep -q "kept agent/tb: checked out in .*/.claude/worktrees/rt, which qargi did 
 [ "$(git -C "$R8" for-each-ref --format='%(refname)' refs/heads | sort | md5sum)" = "$heads8" ] && [ -d "$WT8" ] && ok "the plan changes nothing" || no "plan changed something"
 $B prune --plan 000000000000 --approved go >/dev/null 2>&1 && no "a wrong token was accepted" || ok "a wrong plan token is refused"
 $B prune --remote --plan "$t" --approved go >/dev/null 2>&1 && no "a token of the local plan applied the remote one" || ok "the token covers --remote"
-out=$($B prune --plan "$t" --approved "prune them" 2>&1); rc=$?
-[ $rc = 0 ] && ! git -C "$R8" rev-parse -q --verify refs/heads/feature/f1 >/dev/null && ! git -C "$R8" rev-parse -q --verify refs/heads/agent/ta >/dev/null && ! git -C "$R8" rev-parse -q --verify refs/heads/agent/tc >/dev/null && [ ! -e "$WT8" ] && ok "with the token it deletes the branches and removes the worktree" || no "apply rc=$rc: $out"
+out=$($B prune --plan 000000000000 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan changed" <<<"$out" && git -C "$R8" rev-parse -q --verify refs/heads/agent/ta >/dev/null && ok "a wrong token with no words is refused, not planned again" || no "wrong token, no words: rc=$rc $out"
+out=$(QARGI_MEMBER_RUN=$T/some-run $B prune --plan "$t" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q "member-lead-verb" <<<"$out" && [ "$(git -C "$R8" for-each-ref --format='%(refname)' refs/heads | sort | md5sum)" = "$heads8" ] && ok "a member run is refused the apply" || no "member prune: rc=$rc $out"
+ta8=$(git -C "$R8" rev-parse agent/ta)
+out=$($B prune --plan "$t" 2>&1); rc=$?
+[ $rc = 0 ] && ! git -C "$R8" rev-parse -q --verify refs/heads/feature/f1 >/dev/null && ! git -C "$R8" rev-parse -q --verify refs/heads/agent/ta >/dev/null && ! git -C "$R8" rev-parse -q --verify refs/heads/agent/tc >/dev/null && [ ! -e "$WT8" ] && ok "with the token alone it deletes the branches and removes the worktree" || no "apply rc=$rc: $out"
+jq -se --arg b " agent/ta=$ta8" '[.[] | select(.verb == "branch:prune")] | last | (.detail | contains($b)) and .approved == ""' "$T/s/audit.log" >/dev/null && ok "the audit line has no words, and names each branch with its tip" || no "audit: $(tail -1 "$T/s/audit.log")"
 ! git -C "$R8" rev-parse -q --verify refs/heads/agent/site >/dev/null && ok "and the apply deleted the branch merged into docs" || no "agent/site is still there"
 for b in agent/sitex agent/open agent/fresh agent/tb feature/f2 feature/f3 scratch docs master develop; do git -C "$R8" rev-parse -q --verify "refs/heads/$b" >/dev/null || no "$b was deleted"; done; ok "every other branch is still there"
 [ -n "$(git -C "$O8" for-each-ref refs/heads/agent/ta)" ] && ok "without --remote origin is not touched" || no "origin changed"
 git -C "$R8" worktree remove --force "$R8/.claude/worktrees/rt"
 out=$($B prune --remote 2>&1); t=$(tok <<<"$out")
 grep -q "delete origin/feature/f1" <<<"$out" && grep -q "delete origin/agent/ta" <<<"$out" && ! grep -q "origin/agent/open" <<<"$out" && grep -q "delete local agent/tb" <<<"$out" && ok "--remote plans the merged branches on origin, not the unmerged one, and the local branch whose runtime worktree is gone" || no "remote plan: $out"
-out=$($B prune --remote --plan "$t" --approved "and origin" 2>&1); rc=$?
+out=$($B prune --remote --plan "$t" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$(git -C "$O8" for-each-ref refs/heads/agent/ta refs/heads/feature/f1)" ] && [ -n "$(git -C "$O8" for-each-ref refs/heads/agent/open)" ] && [ -n "$(git -C "$O8" for-each-ref refs/heads/develop)" ] && ok "and deletes them there, leaving the unmerged branch and develop" || no "remote apply rc=$rc: $out"
+jq -se --arg b " origin/agent/ta=$ta8" '[.[] | select(.verb == "branch:prune")] | last | (.detail | contains($b)) and .approved == ""' "$T/s/audit.log" >/dev/null && ok "the audit line names the branches of origin with their tips, and has no words" || no "remote audit: $(tail -1 "$T/s/audit.log")"
 
 # --- CHANGELOG.md merge=union: the rule of this checkout's .gitattributes, copied into a project, where qargi merges (the temporary worktree of feature merge,
 # feature sync and release finish). Two branches that add an entry at the same place merge with both entries; an entry both sides edit is kept twice.

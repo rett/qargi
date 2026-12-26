@@ -42,8 +42,11 @@ out=$(QARGI_NESTED=1 $F merge docs-site agent/d1 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(git -C "$R" rev-parse docs-site)" = "$d0" ] && ok "merge into a detached branch with no token under QARGI_NESTED is refused, the branch did not move" || no "nested merge, no token: rc=$rc $out"
 out=$(QARGI_NESTED=1 $F merge docs-site agent/d1 --plan 000000000000 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(git -C "$R" rev-parse docs-site)" = "$d0" ] && ok "and a wrong token is refused under QARGI_NESTED too" || no "nested merge, wrong token: rc=$rc $out"
-out=$($F merge docs-site agent/d1 --plan "$t" --approved "go ahead" 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(git -C "$R" rev-list --parents -n1 docs-site | wc -w)" = 3 ] && git -C "$R" show docs-site:page.md >/dev/null && ok "with the token it merges the task with --no-ff" || no "apply rc=$rc: $out"
+out=$(QARGI_MEMBER_RUN=$T/some-run $F merge docs-site agent/d1 --plan "$t" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q "member-lead-verb" <<<"$out" && [ "$(git -C "$R" rev-parse docs-site)" = "$d0" ] && ok "a member run is refused the merge" || no "member merge: rc=$rc $out"
+out=$($F merge docs-site agent/d1 --plan "$t" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$R" rev-list --parents -n1 docs-site | wc -w)" = 3 ] && git -C "$R" show docs-site:page.md >/dev/null && ok "with the token alone it merges the task with --no-ff" || no "apply rc=$rc: $out"
+jq -se --arg d "$QARGI_PROJECT docs-site agent/d1 $d0..$(git -C "$R" rev-parse docs-site)" '[.[] | select(.verb == "feature:merge")] | last | .detail == $d and .approved == ""' "$T/s/audit.log" >/dev/null && ok "the audit line has no words, and names the old and the new tip" || no "audit: $(tail -1 "$T/s/audit.log")"
 [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && [ "$(git -C "$T/origin.git" rev-parse docs-site)" = "$o0" ] && [ "$(git -C "$R" branch --show-current)" = parked ] && ok "develop, origin and the main checkout are untouched" || no "touched"
 $F merge docs-site agent/d1 >/dev/null 2>&1 && no "a merged task was offered again" || ok "a task already in the branch is refused"
 

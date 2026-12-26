@@ -172,6 +172,8 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" --plan 000000000000 --
 { [ $rcs != 0 ] && [ -d "$LM1" ] && [ ! -e "$S/runs-archive" ]; } && ok "a wrong token removes nothing and archives nothing" || no "wrong token (rc=$rcs): $out"
 out=$(QARGI_NESTED=1 $DA local clean --applied --legacy --scratch "$SCR" --approved "go" 2>&1); rcs=$?
 { [ $rcs != 0 ] && [ -d "$LM1" ]; } && ok "QARGI_NESTED does not stand in for the token" || no "nested (rc=$rcs): $out"
+out=$(QARGI_MEMBER_RUN=$T/some-run $DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" 2>&1); rcs=$?
+{ [ $rcs = 2 ] && grep -q "member-lead-verb" <<<"$out" && [ -d "$LM1" ] && [ ! -e "$S/runs-archive" ]; } && ok "a member run is refused the apply: nothing is archived or removed" || no "member legacy clean (rc=$rcs): $out"
 # a changed fixture changes the token
 touch "$LM2/out/another-file"
 out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok2=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
@@ -215,7 +217,7 @@ jq -s -e --arg r "$LM1" '[.[] | select(.verb == "local:clean-legacy")] | (map(.d
 # the archive is read back before the run goes: a run whose archive cannot be made is not removed
 rm -f "$S/runs-archive/$(basename "$LM2").tar.gz"; mv "$S/runs-archive" "$S/ra.keep"; ln -s "$T/log" "$S/runs-archive"   # the archive directory is a link, not a directory
 out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok3=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
-out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok3" --approved "go on" 2>&1); rcs=$?
+out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok3" 2>&1); rcs=$?
 rm -f "$S/runs-archive"; mv "$S/ra.keep" "$S/runs-archive"
 { [ $rcs = 1 ] && [ -d "$LM2" ] && grep -q "^kept $LM2: not archived, so not removed" <<<"$out"; } && ok "when the archive cannot be written (its directory is a link) the run is kept: nothing is removed before its archive exists" || no "no archive (rc=$rcs): $out"
 # the unit: legacy_runs.py archive checks the list it wrote against the files, and an existing archive that matches is reused
