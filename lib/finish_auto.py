@@ -23,6 +23,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gated_answers  # noqa: E402
 import history as H  # noqa: E402
 import paths  # noqa: E402
 import prefs  # noqa: E402
@@ -31,7 +32,6 @@ import signoff as S  # noqa: E402
 CHECKS = ("review", "suite", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
 SHOWN = 5                                      # the most paths, runs or projects that one text names
 FAILED_RUNS = 1                                # the most runs of the head that did not pass
-OWN_CHECKS = ("test_command", "gates", "release.test_command")          # what a pass of the whole suite means
 PORTS = ("", "22", "80", "443")
 ELSEWHERE = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE",
              "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE")            # the gates of feature.sh ask git with these, this file without them
@@ -185,8 +185,8 @@ class Finish:
     def checks(self):
         if self.unread:
             return False, "the answers of a stored project cannot be read, so whether it holds this repository cannot be told (%s)" % some(self.unread)
-        mine = [json.dumps(leaf(self.answers(self.a.project), p), sort_keys=True) for p in OWN_CHECKS]
-        other = ["%s (%s)" % (n, ", ".join(p for p, m in zip(OWN_CHECKS, mine) if json.dumps(leaf(self.answers(n), p), sort_keys=True) != m)) for n in self.here[1:]]
+        mine = self.answers(self.a.project)
+        other = ["%s (%s)" % (n, ", ".join(p for p, _, _, kind in gated_answers.check_changed(mine, self.answers(n)) if kind == "changed")) for n in self.here[1:]]
         other = [t for t in other if not t.endswith("()")]
         return (False, "another stored project of this repository has other checks: %s" % some(other)) if other else \
             (True, "no other stored project of this repository has other checks")

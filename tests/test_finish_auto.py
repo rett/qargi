@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
 sys.path[:0] = [HERE, LIB]
 import finish_auto as F  # noqa: E402
+import gated_answers as G  # noqa: E402
 import signoff as S  # noqa: E402
 import test_signoff  # noqa: E402
 
@@ -243,6 +244,11 @@ class Told(Base):
         for path, want in ((os.path.join(self.repo, "part"), "no"), (clone, "ok"), (os.path.join(self.dir, "gone"), "ok")):
             self.answers("two", path, test_command="false")
             self.assertEqual(self.rows()["checks"][0], want, path)
+        for key in G.CHECK_ANSWERS:                                       # what counts as another check is said in one place
+            head, _, leaf = key.rpartition(".")
+            value = [{"name": "g", "command": "true"}] if key == "gates" else "false"
+            self.answers("two", self.repo, **({head: {leaf: value}} if head else {key: value}))
+            self.assertEqual(self.rows()["checks"], ("no", "another stored project of this repository has other checks: two (%s)" % key))
 
 
 if __name__ == "__main__":
