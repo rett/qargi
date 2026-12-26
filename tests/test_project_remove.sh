@@ -322,17 +322,26 @@ rm -f "$GS"; mkdir "$GS"; run "$DA" project remove gamma; rc=$?
 rmdir "$GS"; cp "$T/s/marshal/gamma.signers" "$GS"; run "$DA" project remove gamma; rc=$?
 { [ $rc = 0 ] && grep -qxF "  the signers accepted for whole-suite runs on another host, removed: $GS" "$T/o" && ! grep -F "stays:" "$T/o" | grep -qF suite-signers && grep -qF "stays: $T/s/marshal/gamma.signers" "$T/o" && [ -f "$GS" ]; } \
   && ok "the plan names the suite signers as removed and the marshal's allowed signers as staying" || no "plan with suite signers: rc=$rc $(out)"
-# the owner's rules for the project (qargi prefs) go with it too, and a rule stored after the plan makes the plan stale
+# the owner's rules for the project (qargi prefs): a rule stored after the plan makes the plan stale; rules whose removal could make qargi ask less stay, and the plan says so
 GR=$T/c/preferences/projects/gamma.json; tokg=$(tokof)
 run "$DA" prefs set --project gamma finish=ask; run "$DA" project remove gamma --plan "$tokg" --approved "retire gamma"; rc=$?
 { [ $rc != 0 ] && grep -q plan-stale "$T/e" && [ -f "$GR" ]; } && ok "a rule stored after the plan makes the plan stale" || no "stale by the rules: rc=$rc $(out)"
 run "$DA" project remove gamma
-grep -qxF "  the owner's rules for the project, removed: $GR" "$T/o" && ok "the plan names the owner's rules as removed" || no "plan with rules: $(out)"
+{ grep -qF "the owner's rules for the project stay: $GR (taking finish away could make qargi ask less)" "$T/o" && grep -qF "qargi prefs unset --project gamma 'finish'" "$T/o"; } && ok "the plan says that the owner's rules stay, why, and how the owner drops them" || no "plan with rules: $(out)"
 run "$DA" project remove gamma --plan "$(tokof)" --approved "retire gamma"; rc=$?
-[ ! -e "$GR" ] && ok "the apply removes the owner's rules for the project" || no "rules left: rc=$rc $(out)"
 { [ $rc = 0 ] && [ ! -e "$GS" ] && [ -f "$T/s/marshal/gamma.signers" ]; } && ok "the apply removes the suite signers and leaves the marshal's" || no "suite signers left: rc=$rc $(ls "$T/s/marshal") $(out)"
 { [ $rc = 0 ] && [ ! -e "$T/c/projects/gamma.json" ] && grep -q "removed project gamma: its stored answers and 0 member(s)" "$T/o"; } && ok "a project with no member is removed (members: none in its plan)" || no "gamma apply: rc=$rc $(out)"
 jq -e 'select(.verb == "project:remove") | .approved == "retire gamma" and (.detail | startswith("gamma"))' "$T/s/audit.log" >/dev/null && ok "the audit line project:remove carries the owner's words" || no "audit: $(tail -2 "$T/s/audit.log")"
+grep -q '"ask"' "$GR" && ok "the apply leaves rules that ask more" || no "rules gone: rc=$rc $(out)"
+jq -e 'select(.verb == "prefs:kept") | .detail == "project=gamma finish"' "$T/s/audit.log" >/dev/null && ok "the audit line names the key that stayed, not its value" || no "audit of the rules: $(tail -3 "$T/s/audit.log")"
+run "$DA" prefs show --project gamma; grep -q 'finish *ask *project' "$T/o" && ok "prefs show reads the rules of a removed project" || no "show after removal: $(out)"
+run "$DA" prefs unset --project gamma finish; rc=$?; { [ $rc = 2 ] && grep -q 'prefs-terminal' "$T/e" && [ -f "$GR" ]; } && ok "a session cannot drop them: the owner does, at a terminal" || no "unset after removal: rc=$rc $(out)"
+run "$DA" prefs set --project gamma questions=chat; rc=$?; { [ $rc = 2 ] && grep -q 'no project gamma' "$T/e"; } && ok "nothing new is stored for a removed project" || no "set after removal: rc=$rc $(out)"
+lproj gamma "$T/ralpha"; run "$DA" prefs show --project gamma; grep -q 'finish *ask *project' "$T/o" && ok "a project stored again under the name has its rules" || no "show after a new project: $(out)"
+printf '{"schema": 1, "values": {"questions": {"value": "chat", "since": "2026-01-02T03:04:05Z"}}}\n' > "$GR"; run "$DA" project remove gamma
+grep -qxF "  the owner's rules for the project, removed: $GR" "$T/o" && ok "rules that ask no more than the built-in ones are named as removed" || no "plan with style rules: $(out)"
+run "$DA" project remove gamma --plan "$(tokof)" --approved "retire gamma"
+{ [ ! -e "$GR" ] && jq -e 'select(.verb == "prefs:remove") | .detail == "project=gamma questions"' "$T/s/audit.log" >/dev/null; } && ok "and removed, with an audit line that names the key" || no "rules left: $(out)"
 
 # --- the apply reads again before it changes anything, writes its audit line first, and says in the audit log where it stopped
 make_repo "$T/rdelta"; lproj delta "$T/rdelta"

@@ -1877,7 +1877,9 @@ PY
     fi
     jq -r 'if .approved == null then empty else "  the approved verify.environment declaration of the project" + (if .approved == "" then " (it declares none)" else " (id " + .approved + ")" end) + " is forgotten with it (verify-env.json)" end' <<<"$scan"
     jq -r '.suite_signers | if . == null then empty else "  the signers accepted for whole-suite runs on another host, removed: \(.path)" end' <<<"$scan"
-    jq -r 'if .rules == null then empty else "  the owner'"'"'s rules for the project, removed: \(.rules)" end' <<<"$scan"
+    jq -r 'if .rules == null then empty elif .rules.keep | not then "  the owner'"'"'s rules for the project, removed: \(.rules.file)"
+      else "  the owner'"'"'s rules for the project stay: \(.rules.file) (" + (if .rules.keys == [] then "the file cannot be read" else "taking \(.rules.keys | join(", ")) away could make qargi ask less" end) + "); a project stored again under this name has them; to drop them the owner runs, in a terminal: "
+        + (if .rules.keys == [] then "rm \(.rules.file | @sh)" else "qargi prefs unset --project \(.project) \(.rules.keys | @sh)" end) end' <<<"$scan"
     jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository'"'"'s exclude file (a runtime that keeps its member files there)" end' <<<"$scan"
     echo "  not touched: the repository's branches, history and files except the member files above (no git operation changes anything); the marshal records, the audit log, the project's memory, the rendered packs and member render, the stored plans"
     jq -r '.stays[] | "  stays: \(.) (a file of the marshal of \($n); the removal leaves it)"' --arg n "$n" <<<"$scan"
@@ -1949,7 +1951,7 @@ PY
     if [ "$(jq -r '.approved == null' <<<"$scan")" = true ]; then ok_rc="0 1"; else ok_rc=0; fi
     case " $ok_rc " in *" $frc "*) ;; *) remove_stopped "the approved declaration could not be forgotten (verify-env.json: the write failed or the entry was not there), so it was not";; esac
     rm -f "$DA_STATE/marshal/$n.suite-signers" || remove_stopped "the suite signers $DA_STATE/marshal/$n.suite-signers could not be removed"
-    rm -f "$DA_CONF/preferences/projects/$n.json" "$DA_STATE/rules-delivered/$n.json" || remove_stopped "the owner's rules for the project could not be removed"
+    { python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _removed "$n" "$APPROVED" && rm -f "$DA_STATE/rules-delivered/$n.json"; } || remove_stopped "the owner's rules for the project could not be removed"
     rm -f "$PROJ_DIR/$n.json" || remove_stopped "the stored answers $PROJ_DIR/$n.json could not be removed"
     audit_log "project:remove" "$n ($nm member(s)) removed"
     echo "removed project $n: its stored answers and $nm member(s)"

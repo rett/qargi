@@ -470,6 +470,39 @@ def user():
         return "uid %d" % os.getuid()
 
 
+# ---- a project that is removed ---------------------------------------------------------------------------------------
+
+def leftover(project):
+    """What `qargi project remove` does with the rules of PROJECT: None without a file, else (keep, [keys]). They are kept when taking them away could make qargi
+    ask less (the keys that say so), or when the file cannot be read (no keys)."""
+    path = file_of(project)
+    if not os.path.lexists(path):
+        return None
+    doc, _ = load(path)
+    if doc is None:
+        return True, []
+    _, changes = apply_edits(doc, "project", [("unset", k, None) for k in doc["values"]])
+    strict = [k for k, _, _, d in changes if d == "less"]
+    return bool(strict), [ascii(k)[1:-1][:60] for k in strict or list(doc["values"])]
+
+
+def cmd_removed(argv):
+    """For lib/project.sh, once the project's removal is approved: `_removed NAME WORDS` takes the rules file away unless leftover() keeps it, with an audit line."""
+    project, approved = argv[1], argv[2]
+    with locked():
+        got = leftover(project)
+        if got is None:
+            return 0
+        keep, names = got
+        if keep:
+            procenv.audit("prefs:kept", "project=%s %s" % (project, " ".join(names) or "unreadable"), approved=approved)
+            print("the owner's rules for %s stay: %s" % (project, file_of(project)))
+        else:
+            procenv.audit("prefs:remove", "project=%s %s" % (project, " ".join(names)), approved=approved)
+            os.unlink(file_of(project))
+    return 0
+
+
 # ---- an archive -------------------------------------------------------------------------------------------------------
 
 def incoming(project, data, keep):
@@ -692,8 +725,8 @@ def delivery(project):
 
 # ---- the verbs --------------------------------------------------------------------------------------------------------
 
-def scope_of(argv, need=True):
-    """(project or None, the other words). A write names its scope: --person or --project P."""
+def scope_of(argv, need=True, gone=False):
+    """(project or None, the other words). A write names its scope: --person or --project P. gone: a removed project whose rules are still kept will do."""
     rest, project, person = [], None, False
     it = iter(argv)
     for a in it:
@@ -709,7 +742,7 @@ def scope_of(argv, need=True):
         raise Usage("say for whom: --person (every project) or --project NAME")
     if project:
         file_of(project)
-        if not os.path.isfile(os.path.join(paths.conf(), "projects", project + ".json")):
+        if not os.path.isfile(os.path.join(paths.conf(), "projects", project + ".json")) and not (gone and os.path.lexists(file_of(project))):
             raise Usage("no project %s is stored (qargi project list)" % project)
     return project, rest
 
@@ -763,7 +796,7 @@ def cmd_set(argv):
 
 
 def cmd_unset(argv):
-    project, words = scope_of(argv[1:])
+    project, words = scope_of(argv[1:], gone=True)
     if not words:
         raise Usage("name the key to take back")
     return change(project, [("unset", w, None) for w in words], command_of(argv))
@@ -852,7 +885,7 @@ def cmd_away(argv):
 
 
 def cmd_show(argv):
-    project, words = scope_of(argv[1:], need=False)
+    project, words = scope_of(argv[1:], need=False, gone=True)
     if words:
         raise Usage("show takes only --project NAME")
     project = project if project else None if "--person" in argv else here()
@@ -889,6 +922,9 @@ def main(argv):
         if argv == ["_project"]:                                     # for lib/hook.sh: the project in effect
             print(here() or "")
             return 0
+        if verb == "_removed" and len(argv) == 3:                    # for lib/project.sh
+            refuse_member()
+            return cmd_removed(argv)
         if verb == "_start":                                         # for lib/hook.sh
             return start(argv)
         if verb not in VERBS:

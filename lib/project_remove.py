@@ -391,8 +391,10 @@ def scan(name):
         pass
     except OSError as e:
         sys.exit("qargi: the owner's rules for the project cannot be read (%s): %s" % (e.strerror, rules))
+    import prefs                                                                # only here: the rest of the scan needs none of it
+    left = prefs.leftover(name)
     return {"project": name, "answers": ap, "answers_sha": hashlib.sha256(raw).hexdigest(), "members": members, "members_sha": members_sha,
-            "approved": approved(state, name), "suite_signers": runs_signers, "rules": rules if os.path.lexists(rules) else None, "stays": [text(p) for p in marshal_files(state, name)], "held": held}
+            "approved": approved(state, name), "suite_signers": runs_signers, "rules": None if left is None else {"file": rules, "keep": left[0], "keys": left[1]}, "stays": [text(p) for p in marshal_files(state, name)], "held": held}
 
 
 def main(argv):

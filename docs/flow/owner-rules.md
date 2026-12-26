@@ -80,7 +80,15 @@ changes something others use.
 `qargi export` puts the rules of the person and of the exported projects into the `config` part. `qargi import` takes them key by key against what is stored
 there: what asks more or is about style comes in (mode `merge` keeps a choice that is stored there), a list gets the words it lacks, and what can ask less, and
 every note, is left out with the command that stores it at the owner's terminal. An archive proves nobody's consent. A rule the archive lacks stays in every mode,
-`replace` too. A lead's bundle (`qargi lead state export`) does not carry them. `qargi project remove` removes the rules of the project.
+`replace` too. A lead's bundle (`qargi lead state export`) does not carry them. A time of `away` more than 60 days ahead
+is left out.
+
+## A project that is removed
+
+`qargi project remove` takes the rules of the project away with it only when nothing in them asks more than the built-in rules do. Otherwise the file stays: a
+session could else remove a project and store it again to be asked less. The plan says so and why, and a project stored again under the name has its rules. The
+owner drops them at a terminal with `qargi prefs unset --project NAME KEY`, which works for a removed project too, as `qargi prefs show --project NAME` does.
+The audit log names the keys that went (`prefs:remove`) or stayed (`prefs:kept`), never the values.
 
 ## The files
 
