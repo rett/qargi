@@ -934,6 +934,11 @@ class Export:
         hist = os.path.join(state, "history", P + ".jsonl")
         if os.path.lexists(hist):
             self.add("checks", "state/history/%s.jsonl" % P, hist)
+        import signoff
+        kept = os.path.join(state, "history", "signoff")
+        for n in sorted(os.listdir(kept)) if os.path.isdir(kept) else []:
+            if n.startswith(P + "-") and n.endswith(".json"):
+                self.left_out("state/history/signoff/" + n, signoff.not_carried(os.path.join(kept, n)))
         ledger = os.environ.get("GATE_LEDGER")
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
             self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead move-check names it)")

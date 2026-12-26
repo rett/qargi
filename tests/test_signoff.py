@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
@@ -186,13 +187,82 @@ class State(Base):
         h = self.feature("f", {"x": "1\n"})
         self.entry(h, "f")
         doc = {"entry_kind": "review", "recorded": False, "project": "app", "base": "feature/f", "base_sha": h, "run": "qargi.k", "slug": "signoff-f", "verdict": "revise", "time": "t", "report": "/x"}
-        self.kept("app-f.qargi.k.kept.json", dict(doc, verdict="unknown"))
-        self.assertEqual(self.state("f")["state"], "accept")
         self.kept("app-f.qargi.k.kept.json", doc)
         d = self.state("f")
         self.assertEqual((d["state"], d["revise"][0]["recorded"]), ("disputed", False))
         self.kept("app-f.qargi.k.kept.json", "{")
         self.assertEqual((self.state("f")["state"], self.state("f")["skipped"]), ("damaged", 1))
+
+    def test_a_kept_report_whose_verdict_cannot_be_read_is_never_an_accept(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.kept("app-f.qargi.k.kept.json", {"project": "app", "entry_kind": "review", "recorded": False, "base": "feature/f", "base_sha": h, "run": "qargi.k", "slug": "signoff-f",
+                                              "verdict": "unknown", "time": "t", "report": "/x"})
+        self.assertEqual((self.state("f")["state"], self.state("f")["why"]), ("disputed", ""))
+        self.entry(h, "f")
+        d = self.state("f")
+        self.assertEqual((d["state"], len(d["unread"]), d["revise"]), ("disputed", 1, []))
+        self.assertIn("the verdict of a review of this head cannot be read (signoff-f, t): /x", "\n".join(S.lines_of(d, "feature/f", h)))
+        self.entry(self.commit("settled", {"x": "2\n"}), "f")
+        self.assertEqual(self.state("f")["state"], "accept")
+
+    def test_a_mark_of_another_head_tree_or_list_or_whose_base_is_not_in_the_head_does_not_count(self):
+        one = self.git("rev-parse", "develop")
+        h = self.feature("f", {WF: "name: a\n"})
+        good = self.entry(h, "f", verdict="accept", sign=True)
+        self.assertEqual(self.state("f")["state"], "accept")
+        self.git("checkout", "-q", "develop")
+        later = self.commit("develop moved on", {"m": "m\n"})
+        s = good["signoff"]
+        for over in ({"signoff": dict(s, head=one)}, {"signoff": dict(s, tree=one)}, {"signoff": dict(s, ci_files=[])}, {"signoff": dict(s, base=later)}, {"base_sha": one}, {"verdict": "maybe"}):
+            with self.subTest(sorted(over)):
+                os.unlink(H.history_path("app"))
+                self.raw(json.dumps(dict(good, **over)))
+                self.assertEqual(self.state("f")["state"], "none")
+
+    SUITE = '{"attempt":1,"branch":"b","command":"say \\"entry_kind\\":\\"review\\"","ended":"t","entry_kind":"suite","env'
+
+    def test_a_torn_line_that_says_it_is_no_review_is_no_damage(self):
+        self.entry(self.feature("f", {"x": "1\n"}), "f")
+        self.raw(self.SUITE)
+        self.raw(json.dumps({"entry_kind": "hand", "x": 1}))
+        self.assertEqual((self.state("f")["state"], self.state("f")["skipped"]), ("accept", 0))
+        for line in (self.SUITE + '{"base":"x","entry_kind":"review","verdict":"revi', '{"x":{"entry_kind":"suite"},"ba', '["entry_kind","suite"', '{"entry_kind":"suitable"}', '{"attempt":1,"bra',
+                     'x{"entry_kind":"suite"', '{"command":"\\"entry_kind\\":\\"suite\\"","x'):
+            self.assertFalse(H.other_kind(line.encode()), line)
+
+    def test_a_repair_moves_what_cannot_be_read_and_voids_the_marks_of_before(self):
+        path = os.path.join(self.dir, "s", "history", "app.jsonl")
+        h = self.feature("f", {"x": "1\n"})
+        self.entry(h, "f")
+        self.raw(self.SUITE)
+        self.assertEqual(H.repair("app")["void"], 0)
+        self.assertEqual(self.state("f")["state"], "accept")
+        self.assertIsNone(H.repair("app"))
+        self.raw('{"base":"feature/f","verdict":"rev')
+        self.entry(h, "f", verdict="rev")
+        self.kept("app-f.qargi.k.kept.json", "{")
+        self.assertEqual((self.state("f")["state"], self.state("f")["skipped"]), ("damaged", 3))
+        size, held = os.path.getsize(path), os.open(path, os.O_WRONLY | os.O_APPEND)     # a verb that has the file open already
+        done = H.repair("app")
+        os.write(held, b'{"kind":"qargi-history-entry","entry_kind":"suite","id":"0"}\n')
+        os.close(held)
+        self.assertEqual((os.path.getsize(path) - size, len(done["lines"]), len(done["moved"]), done["void"]), (61, 2, 1, 1))
+        self.assertEqual([e["entry_kind"] for e in H.read("app")[0]], ["review", "suite"])
+        with open(done["path"]) as f:
+            self.assertIn('{"base":"feature/f","verdict":"rev\n', f.read())
+        d = self.state("f")
+        self.assertEqual((d["state"], d["skipped"]), ("none", 0))
+        self.assertIn("older than a qargi history repair", d["why"])
+        self.entry(h, "f")
+        self.assertEqual(self.state("f")["state"], "accept")
+
+    def test_a_repair_that_was_cut_off_is_done_again(self):
+        self.entry(self.feature("f", {"x": "1\n"}), "f")
+        self.raw("{")
+        with unittest.mock.patch("os.pwrite", side_effect=OSError(28, "no room")):
+            self.assertRaises(H.HistoryError, H.repair, "app")
+        self.assertEqual(self.state("f")["skipped"], 1)
+        self.assertEqual((len(H.repair("app")["lines"]), self.state("f")["skipped"], self.state("f")["state"]), (1, 0, "none"))
 
     def test_the_report_of_an_open_review_that_says_revise_counts_before_it_is_taken_in(self):
         h = self.feature("f", {"x": "1\n"})
@@ -241,6 +311,10 @@ class Joins(Base):
         self.assertIn("feature/a and feature/b changed " + WF, d["why"])
         self.entry(self.git("rev-parse", "feature/j"), "j")
         self.assertEqual(self.state("j", m)["state"], "accept")
+
+    def test_a_ci_definition_both_members_have_byte_for_byte_was_read(self):
+        x, _ = self.two()
+        self.assertEqual(self.state("j", self.join(a={WF: x}, b={WF: x, "y": "y\n"}))["state"], "covered")
 
     def test_a_ci_definition_one_member_changed_is_covered(self):
         x, _ = self.two()
@@ -330,6 +404,47 @@ class Hidden(Base):
         self.assertEqual(d["state"], "none")
         self.assertIn("was resolved by hand", d["why"])
 
+    def test_the_attributes_of_the_merge_count_and_not_those_of_the_checkout(self):
+        self.git("checkout", "-q", "develop")
+        plain = self.git("rev-parse", "HEAD")
+        self.commit("attr", {".gitattributes": "log.txt merge=union\n", "log.txt": "0\n"})
+        m = self.join(a={"log.txt": "0\na\n"}, b={"log.txt": "0\nb\n"})
+        self.assertEqual(self.state("j", m)["state"], "covered")
+        self.git("checkout", "-q", "-f", plain)
+        self.assertEqual(self.state("j", m)["state"], "covered")
+
+    def test_no_attribute_from_outside_the_merge_hides_a_conflict_resolved_by_hand(self):
+        self.git("checkout", "-q", "develop")
+        self.commit("log", {"log.txt": "0\n"})
+        self.at = {"a": self.feature("a", {"log.txt": "0\na\n"}), "b": self.feature("b", {"log.txt": "0\nb\n"})}
+        for n in "ab":
+            self.entry(self.at[n], n)
+        self.git("checkout", "-q", "-f", "-B", "feature/j", "develop")
+        self.git("merge", "-q", "--no-ff", "-m", "a", "feature/a")
+        subprocess.run(["git", "-C", self.repo, "merge", "-q", "--no-ff", "-m", "b", "feature/b"], capture_output=True)
+        self.commit("b", {"log.txt": "0\na\nb\n"})
+        self.assertIn("was resolved by hand", self.state("j", ("a", "b"))["why"])
+        union, info = "log.txt merge=union\n", os.path.join(self.repo, ".git", "info", "attributes")
+        for where in (os.path.join(self.repo, ".gitattributes"), os.path.join(self.dir, "attrs"), info):
+            with self.subTest(where):
+                with open(where, "w") as f:
+                    f.write(union)
+                self.git("config", "core.attributesFile", os.path.join(self.dir, "attrs"))
+                self.assertEqual(self.state("j", ("a", "b"))["state"], "none")
+                os.unlink(where)
+        for text, bad in (("*.txt text diff=x -crlf\n# merge=union\n", False), ('"a b" -merge\n', True), ("[attr]x diff\n", True), ("*.bin binary\n", True), ("*.x odd\n", True)):
+            with open(info, "w") as f:
+                f.write(text)
+            self.assertEqual(S.merge_attributes(self.repo), bad, text)
+
+    def test_no_hint_of_git_is_printed_or_takes_the_place_of_a_reason(self):
+        h = self.feature("f", {"x": "1\n"})
+        r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "signoff.py"), "base", "--repo", self.repo, "--head", h], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        with self.assertRaises(S.Problem) as e:
+            S.base_of(self.repo, self.git("commit-tree", "-m", "a root of its own", h + "^{tree}"))
+        self.assertEqual(str(e.exception), "git merge-base failed: no reason given")
+
     def test_a_setting_of_git_log_does_not_make_a_clean_join_look_changed(self):
         self.git("config", "log.showSignature", "true")
         self.git("config", "log.diffMerges", "first-parent")
@@ -415,6 +530,57 @@ class Keep(Base):
         r = self.keep({"out/report.md": "# Findings\n\n> verdict: revise\n\nis settled\n\nverdict: accept\n"})
         self.assertEqual((r["verdict"], self.state("f")["state"], self.state("f")["revise"]), ("accept", "none", []))
 
+    def test_a_verdict_in_other_words_is_not_lost(self):
+        for line in ("My verdict: revise", "Verdict is revise", "1. verdict: revise", "Verdict: request changes", "**Final verdict:** Revise.", "verdict: changes requested"):
+            self.assertEqual(S.verdict_in([("# Findings\n\n%s\n" % line).encode()]), "revise", line)
+        for text in ("BLOCKER: data is lost\n", "", "verdict: accept, once this is fixed\n"):
+            self.assertEqual(S.verdict_in([text.encode()]), "unknown", text)
+
+    def test_what_was_kept_is_known_when_the_run_is_gone_and_is_never_written_over(self):
+        import shutil
+        first = self.keep({"out/report.md": self.REVISE})
+        shutil.rmtree(os.path.join(self.dir, "qargi.k"))
+        again = S.keep(argparse.Namespace(project="app", branch="feature/f", record=os.path.join(self.dir, "rec")))
+        self.assertEqual({k: again[k] for k in ("held", "recorded", "verdict", "report")}, first)
+        second = self.keep({"out/report.md": "verdict: accept\n"})
+        self.assertNotEqual(first["report"], second["report"])
+        with open(first["report"]) as f:
+            self.assertEqual(f.read(), self.REVISE)
+        self.assertEqual(len(self.state("f")["revise"]), 1)
+
+    def test_a_report_that_cannot_be_opened_counts_as_one_that_cannot_be_read(self):
+        os.makedirs(os.path.join(self.dir, "qargi.k"))
+        with open(os.path.join(self.dir, "qargi.k", "out.x"), "w") as f:
+            f.write("x")
+        os.symlink("out.x", os.path.join(self.dir, "qargi.k", "out"))
+        rec, h = os.path.join(self.dir, "rec"), self.feature("f", {"x": "1\n"})
+        S.put(rec, json.dumps({"run": os.path.join(self.dir, "qargi.k"), "head": h}).encode())
+        r = S.keep(argparse.Namespace(project="app", branch="feature/f", record=rec))
+        self.assertEqual((r["held"], r["verdict"], self.state("f")["state"]), (True, "unknown", "disputed"))
+
+    def test_the_guard_knows_the_run_of_an_open_review(self):
+        self.keep({"out/report.md": self.REVISE})
+        run = os.path.join(self.dir, "qargi.k")
+        ask = lambda r=run, keep=False: S.guard(argparse.Namespace(run=r, keep=keep))     # noqa: E731
+        self.assertIsNone(ask())
+        rec = {"run": run, "head": self.git("rev-parse", "HEAD")}
+        self.kept("app-f-g.json", dict(rec, taken=True))
+        self.assertIsNone(ask())
+        for doc in (rec, json.dumps(rec)[:-3]):
+            self.kept("app-f-g.json", doc)
+            self.assertEqual(ask(), {"project": "app", "feature": "f-g"})
+            self.assertIsNone(ask("/x/qargi.other1"))
+        self.assertRaises(ValueError, ask, run, True)            # a record that cannot be read: nothing is kept, so nothing may go
+        self.kept("app-f-g.json", rec)
+        self.assertEqual(ask(run, True)["verdict"], "revise")
+
+    def test_a_bundle_says_what_it_leaves_out(self):
+        self.keep({"out/report.md": self.REVISE})
+        n = [n for n in os.listdir(S.signoff_dir()) if n.endswith(S.KEPT)][0]
+        self.assertIn("verdict revise", S.not_carried(os.path.join(S.signoff_dir(), n)))
+        self.assertIn("open review", S.not_carried(os.path.join(self.dir, "rec")))
+        self.assertIn("cannot be told", S.not_carried("/none"))
+
     def test_a_run_without_a_report_leaves_nothing(self):
         self.assertFalse(self.keep({"out/transcript": "x"})["held"])
         self.assertFalse(os.path.exists(S.signoff_dir()))
@@ -427,6 +593,68 @@ class Keep(Base):
         for want in (r["report"], "> the name is wrong", "says revise", "run no tests while a feature verify is running", "git diff --text "):
             self.assertIn(want, b)
         self.assertNotIn("name: a workflow", b)
+
+    def brief(self):
+        h = self.git("rev-parse", "HEAD")
+        return S.brief("app", self.repo, h, S.base_of(self.repo, h), "feature/f", "", "", [])
+
+    def test_a_short_line_of_a_ci_definition_hides_no_finding(self):
+        self.keep({"out/report.md": "# Findings\n\nthe step `run: x` drops the data of every latest runner\n\nverdict: revise\n"})
+        self.commit("settled", {WF: "run: x\nlate\n"})
+        self.assertIn("> the step `(a line of a changed CI definition)` drops the data of every latest runner", self.brief())
+
+    def test_the_brief_names_a_report_whose_verdict_cannot_be_read_beside_a_revise(self):
+        self.entry(self.feature("f", {"x": "1\n"}), "f", verdict="revise", run="qargi.first1", time="2025-01-01T00:00:00Z")
+        self.keep({"out/report.md": "BLOCKER: data is lost\n"})
+        b = self.brief()
+        for want in ("has a verdict that cannot be read", "> BLOCKER: data is lost", "says revise (s1", "Its report was not kept."):
+            self.assertIn(want, b)
+
+    def test_a_review_of_an_earlier_branch_of_the_name_is_not_brought_up(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.entry(h, "f", verdict="revise")
+        self.git("branch", "-f", "develop", h)
+        self.feature("f", {"y": "1\n"})
+        self.assertNotIn("An earlier review", self.brief())
+        gone = self.commit("rewritten", {"y": "2\n"})
+        self.entry(gone, "f", verdict="revise")
+        self.git("reset", "-q", "--hard", "HEAD^")
+        self.assertIn("That commit is no longer in the branch", self.brief())
+
+
+class Take(Base):
+    """take(), with the registry and the report given."""
+    REPORT = "# Findings\n\nnone\n\nverdict: accept\n"
+
+    def take(self, between=lambda: None):
+        import hashlib
+        import reports
+        h = self.feature("f", {"x": "1\n"})
+        rec, facts = os.path.join(self.dir, "rec"), os.path.join(self.dir, "facts")
+        S.put(rec, json.dumps({"run": os.path.join(self.dir, "qargi.t"), "head": h, "tree": S.tree_of(self.repo, h), "base": S.base_of(self.repo, h)}).encode())
+        S.put(facts, json.dumps({"verdict": "accept", "report_sha256": hashlib.sha256(self.REPORT.encode()).hexdigest()}).encode())
+        row = {"project": "app", "base": "feature/f", "class": "read-only", "ability": "review", "profile": "advisor", "slug": "signoff-f"}
+        between()
+        with unittest.mock.patch.object(reports, "registry_line", return_value=row), unittest.mock.patch.object(reports, "discover", return_value=("report.md", self.REPORT)), \
+                unittest.mock.patch.object(reports, "document", return_value={"status": "DONE"}):
+            return S.take(argparse.Namespace(project="app", repo=self.repo, branch="feature/f", record=rec, facts=facts, base_sha=h, report=os.path.join(self.dir, "s", "app-f.qargi.t.report.md")))
+
+    def test_a_whole_review_is_a_sign_off(self):
+        self.assertTrue(self.take()["signoff"])
+        self.assertEqual(self.state("f")["state"], "accept")
+
+    def refused(self, why, between):
+        with self.assertRaises(S.Problem) as e:
+            self.take(between)
+        self.assertIn(why, str(e.exception))
+        self.assertFalse(os.path.exists(H.history_path("app")))
+
+    def test_a_head_that_moved_gets_none(self):
+        self.refused("moved while its review ran", lambda: self.commit("more", {"y": "1\n"}))
+
+    def test_develop_that_no_longer_holds_the_base_gets_none(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "two")
+        self.refused("develop no longer holds", lambda: self.git("branch", "-f", "develop", "develop^"))
 
 
 if __name__ == "__main__":

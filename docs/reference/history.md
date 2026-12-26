@@ -15,7 +15,7 @@ The state directory is `~/.qargi/state` unless `QARGI_STATE` says otherwise. The
 ## How it is written
 
 - **Append only.** An entry is written once, by one write on a descriptor opened with `O_APPEND`, under an `flock` on the file itself, and is fsynced. Nothing in the file is ever rewritten, renamed or removed by qargi: the bytes before an append are the bytes after it. A line that a crash left without its newline keeps its bytes, and the next entry starts on a line of its own.
-- **Tolerant to read.** A line that cannot be read (a torn last line is the one to expect) is skipped, with one warning on standard error and the number of lines skipped (`skipped` in the document); it is never an error.
+- **Tolerant to read.** A line that cannot be read (a torn last line is the one to expect) is skipped, with one warning on standard error and the number of lines skipped (`skipped` in the document); it is never an error. [`qargi history repair`](#the-repair) moves such lines out.
 - **Never a failure of a verb.** If an entry cannot be written (a full disk, a file that is a link), the verb says so on standard error and goes on with the verdict it has.
 - **Attempt.** The `attempt` of a suite entry is 1 plus the number of earlier suite entries of the project with the same head, tree, command and `verify.environment` id. It is worked out under the same lock as the append, so two runs at once get two numbers.
 - **Logs.** Each run's log is kept as `suite-logs/runs/ID.log`, besides the last-run file, and so is the log of each check. A project keeps the logs of its newest 20 runs and, apart, of its newest 20 checks, so that checks never push out the log of a failed run; the oldest are removed as a new entry is appended, except the log of the latest pass of each branch. An entry whose log was removed keeps its `log` path, and `qargi history show` says so after the path (`(the file is gone)`).
@@ -78,6 +78,16 @@ Lead only under the current member guard, as `qargi backlog graph` is.
 ```
 
 At most the newest ten are listed (`the newest 10 of 14`). A run of another host says `on HOST`, and a run of another command or `verify.environment` than the current one says `another command or environment`. A single pass or fail of this host gets no line. The line is for the reader: a pass after a fail of the same commit counts as before, and nothing is refused because of it.
+
+## The repair
+
+```
+qargi history repair [--project P]
+```
+
+A line that cannot be read may be a review that says `revise`, so while one is there no head has a [sign-off](../flow/git-flow.md#the-sign-off-of-a-feature). `repair` moves to a kept file below `STATE/history/repaired/` each line that is no entry, each review entry without a verdict and each unreadable record beside the history (`STATE/history/signoff/*.kept.json`, `STATE/history/repaired/*.json`). It prints what it moved, writes a line to the audit log, and says so when there is nothing to do. It needs no token and no words of yours: nothing is lost. It is the lead's, so a member and a coordinator are refused.
+
+It holds the lock of the file, copies the lines first and then writes blanks of the same length over them. The file is not replaced, so an entry that another verb appends meanwhile stays, and a repair that was cut off is simply run again. **When a moved line may have been a review, the sign-offs the history holds at that moment count no more** (they are listed in the record of the repair): that review may have been a `revise` of the same head. A line whose readable start says that it is a suite, check or hand entry is moved too and voids nothing.
 
 ## The figures
 

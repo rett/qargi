@@ -118,6 +118,9 @@ any kind. `not_copied` repeats this list in every manifest.
 | the handoff stamp and the env state, `state/handoff/`, `state/env/` | regenerated; the conversation does not transfer |
 | the runs and their registry | finished or verified first (`move-check`) |
 
+What `left_out` names is not in the bundle either. For the [sign-off](git-flow.md#the-sign-off-of-a-feature) of a feature that is the record of an open review and each
+report kept beside the history, with its commit and its verdict: a sign-off counts on the seat that made it, so the new seat reviews the head again.
+
 ## Taking it in
 
 The manifest is not signed: its digests prove only that the bundle agrees with itself. So an import is a planned verb, under the rules of

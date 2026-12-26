@@ -559,17 +559,17 @@
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
       "message": "{verb}: a review of {branch} at {head} says revise; no other was started",
-      "next": {"lead": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again asks for a second opinion on this head and never clears the revise", "host": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again asks for a second opinion on this head and never clears the revise"}
+      "next": {"lead": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again does not ask for another review of this head", "host": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again does not ask for another review of this head"}
     },
     "signoff-disputed": {
-      "rule": "An accept does not outweigh a revise of the same head",
-      "why": "asking again until a reviewer accepts would hide what the first one found, so a head with both has no sign-off",
+      "rule": "An accept does not outweigh a review of the same head that says revise or may say it",
+      "why": "asking again until a reviewer accepts would hide what the first one found, so a head with both has no sign-off; a kept report whose verdict cannot be read may be such a review",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
-      "message": "{verb}: {branch} at {head} has an accept and a review that says revise, which is no sign-off",
-      "next": {"lead": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head", "host": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head"}
+      "message": "{verb}: a review of {branch} at {head} says revise, or its verdict cannot be read, so an accept of that head is no sign-off",
+      "next": {"lead": "read the reports that the more lines name, settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head", "host": "read the reports that the more lines name, settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head"}
     },
     "signoff-history-damaged": {
       "rule": "A sign-off counts only beside a history that can be read whole",
@@ -579,7 +579,7 @@
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
       "message": "{verb}: whether {branch} at {head} has a sign-off cannot be told: a part of the review history cannot be read",
-      "next": {"lead": "look at what the more lines name; when it is no review of a head that still counts (a line that a crash cut off), move it out of the file, keep a copy, and run this again", "host": "look at what the more lines name; when it is no review of a head that still counts (a line that a crash cut off), move it out of the file, keep a copy, and run this again"}
+      "next": {"lead": "look at what the more lines name, then qargi history repair, which moves it to a file that is kept; the sign-offs of before it count no more, so review the head again", "host": "look at what the more lines name, then qargi history repair, which moves it to a file that is kept; the sign-offs of before it count no more, so review the head again"}
     },
     "signoff-not-taken": {
       "rule": "A sign-off is written only for a whole review of exactly this head",
@@ -589,7 +589,7 @@
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "head": "sha", "why": "enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry"},
       "message": "{verb}: {branch} at {head} has no sign-off ({why})",
-      "next": {"lead": "clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer", "host": "clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer"}
+      "next": {"lead": "clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise or has no verdict that can be read: the head needs a new commit then", "host": "clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise or has no verdict that can be read: the head needs a new commit then"}
     },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",
@@ -1020,6 +1020,16 @@
       "fields": {"run": "path"},
       "message": "{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed",
       "next": {"lead": "preserve the patches outside the run and inspect the report before cleaning", "host": "preserve the patches outside the run and inspect the report before cleaning"}
+    },
+    "clean-review-open": {
+      "rule": "An open review of a feature is ended by feature review",
+      "why": "its verdict is nowhere else yet: a revise that went with its run would leave the head open to a kinder review",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "name": "name"},
+      "message": "{run} is an open review of feature/{name} that is not taken in yet. The run is kept",
+      "next": {"lead": "qargi feature review NAME takes the report in and closes the run (--again drops it and keeps what it says); qargi local clean RUN --discard keeps the report and removes the run", "host": "qargi feature review NAME takes the report in and closes the run (--again drops it and keeps what it says); qargi local clean RUN --discard keeps the report and removes the run"}
     },
     "clean-report-missing": {
       "rule": "A read-only run needs a usable report",

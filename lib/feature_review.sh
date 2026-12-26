@@ -9,10 +9,11 @@
 #   a run without one      a runtime that `local run` starts: the run is dropped and a new one started; any other: the task block is named again
 #   a record of another head  the run is closed and a new review started
 # Whatever drops a run goes through signoff_drop: what its reviewer wrote is in the history first, or kept beside it (STATE/history/signoff/PROJECT-NAME.RUN.report.md
-# and .kept.json), and one that says revise counts as a review of its head from then on.
+# and .kept.json), and one that says revise, or whose verdict cannot be read, counts against its head from then on. Every `qargi local clean` keeps the same rule
+# (signoff_run_guard of lib/local.sh): a plain one refuses a run that a record names, and one with --discard keeps the report first.
 SIGNOFF=$(dirname "${BASH_SOURCE[0]}")/signoff.py
 SO_LOCAL=$(dirname "${BASH_SOURCE[0]}")/local.sh
-SO_REC='' SO_RUN='' SO_HEAD='' SO_REVISED=''
+SO_REC='' SO_RUN='' SO_HEAD=''
 SO_FILES=()
 
 # signoff_args HEAD -> SOA: the arguments of signoff.py state and note for $BR at HEAD, a join's members and why it holds more than them included
@@ -39,8 +40,8 @@ signoff_clean() { [ "${#SO_FILES[@]}" = 0 ] || rm -f -- "${SO_FILES[@]}"; }   # 
 # signoff_stop WHY MORE -> the review left no sign-off: why (a word of the catalogue) and what to look at
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 signoff_stop() { REFUSE_MORE=$2; refuse signoff-not-taken verb="feature review" branch="$BR" head="$SO_HEAD" why="$1"; }
-# signoff_keep -> what the reviewer of the open run wrote is in the history, or kept beside it when it cannot be; it says which. SO_REVISED is set when it says revise of
-# the head under review. Nothing of the run may be removed when this fails, and it ends the verb then.
+# signoff_keep -> what the reviewer of the open run wrote is in the history, or kept beside it when it cannot be; it says which. Nothing of the
+# run may be removed when this fails, and it ends the verb then.
 signoff_keep() {
   local res out='' rh
   # an ordinary entry, as of any report-only run: without the mark
@@ -51,13 +52,13 @@ signoff_keep() {
     [ -d "$SO_RUN" ] || echo "nothing its reviewer wrote is left, so what it said is not known"
     return 0
   fi
-  rh=$(jq -r '.head' "$SO_REC")
-  if jq -e .recorded <<<"$res" >/dev/null; then echo "its report on ${rh:0:12} says $(jq -r .verdict <<<"$res") and is in the history without the mark; kept: $(jq -r .report <<<"$res")"
+  rh=$(jq -r .head "$SO_REC")
+  if jq -e .recorded <<<"$res" >/dev/null; then echo "its report on ${rh:0:12} says $(jq -r .verdict <<<"$res") and is in the history without the mark; kept: $(jq -r '.report // "no copy"' <<<"$res")"
   else
+    [ "$(jq -r .verdict <<<"$res")" != unknown ] || echo "it has no verdict that can be read: that counts as a review that may say revise"
     echo "its report on ${rh:0:12} could not be written to the history as a review; its verdict ($(jq -r .verdict <<<"$res")) and its text are kept: $(jq -r .report <<<"$res")"
     [ -z "$out" ] || sed 's/^/  /' <<<"$out"
   fi
-  [ "$(jq -r .verdict <<<"$res")" != revise ] || [ "$rh" != "$SO_HEAD" ] || SO_REVISED=1
 }
 # signoff_drop -> closes the open run on purpose and forgets it, after what its reviewer wrote is safe
 signoff_drop() {
@@ -88,7 +89,7 @@ signoff_state() {
   signoff_args "$SO_HEAD"
   ST=$(python3 -I "$SIGNOFF" state "${SOA[@]}" </dev/null) || fail "whether $BR has a sign-off could not be read; no review was started"
 }
-# signoff_unsettled -> refuses a head whose accept does not count (ST): a review of the same head says revise, or what cannot be read may be one
+# signoff_unsettled -> refuses a head whose accept does not count (ST): a review of the same head says revise or may say it, or what cannot be read may be one
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 signoff_unsettled() {
   case $(jq -r .state <<<"$ST") in
@@ -108,7 +109,7 @@ signoff_take() {
   dest=$(dirname "$SO_REC")/$PROJ-$NAME_ARG.${SO_RUN##*/}.report.md
   res=$(python3 -I "$SIGNOFF" take --project "$PROJ" --repo "$REPO" --branch "$BR" --record "$SO_REC" --facts "$facts" --base-sha "$base_sha" --report "$dest" 2>&1 </dev/null) \
     || signoff_stop entry "$res"$'\n'"the run: $SO_RUN"
-  verdict=$(jq -r .verdict <<<"$res")
+  verdict=$(jq -r .verdict <<<"$res"); dest=$(jq -r .report <<<"$res")
   echo "verdict: $verdict at ${SO_HEAD:0:12}"
   echo "report: $dest"
   signoff_close || rc=1
@@ -129,8 +130,8 @@ signoff_resume() {
   SO_RUN=$(jq -r '.run // ""' "$SO_REC" 2>/dev/null) && rh=$(jq -r '.head // ""' "$SO_REC") && [ -n "$SO_RUN" ] || fail "$SO_REC cannot be read: remove it, close its run (qargi local list) and run this again"
   reg_load
   if ! reg_has "$SO_RUN" || [ -n "$(reg_get "$SO_RUN" cleaned)" ]; then
-    # closed by another verb: the lead's saved copy may hold what the reviewer wrote
-    if ! jq -e '.taken == true' "$SO_REC" >/dev/null; then echo "the open review $SO_RUN was closed by another command"; signoff_keep; fi
+    # closed by another verb, or by a call that was cut off here: what the reviewer wrote was kept before
+    if ! jq -e '.taken == true' "$SO_REC" >/dev/null; then echo "the open review $SO_RUN is closed already"; signoff_keep; fi
     rm -f -- "$SO_REC"; return 0
   fi
   if jq -e '.taken == true' "$SO_REC" >/dev/null; then signoff_close || exit 1; return 0; fi
@@ -201,16 +202,16 @@ feature_review() {
   SO_REC=$DA_STATE/history/signoff/$PROJ-$NAME_ARG.json
   pid_lock "${SO_REC%.json}.run" "review of $BR"
   [ ! -e "$SO_REC" ] || signoff_resume
-  [ -z "$SO_REVISED" ] || refuse signoff-revised verb="feature review" branch="$BR" head="$SO_HEAD"
   signoff_state
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
   if [ "$(jq -r .skipped <<<"$ST")" != 0 ]; then REFUSE_MORE=$(signoff_note "$SO_HEAD"); refuse signoff-history-damaged verb="feature review" branch="$BR" head="$SO_HEAD"; fi
+  # with --again too: another review of a head that has a revise could only end in a revise or a dispute
+  signoff_unsettled
+  if jq -e '.revise != []' <<<"$ST" >/dev/null; then refuse signoff-revised verb="feature review" branch="$BR" head="$SO_HEAD"; fi
   if [ -z "$AGAIN" ]; then
-    signoff_unsettled
     case $(jq -r .state <<<"$ST") in accept|covered) signoff_note "$SO_HEAD"; return 0;; esac
-    if jq -e '.revise != []' <<<"$ST" >/dev/null; then refuse signoff-revised verb="feature review" branch="$BR" head="$SO_HEAD"; fi
   fi
   # a head that finish would refuse needs a sync, and a sync makes another head: the review would be spent on one that cannot be merged
-  GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null g merge-base --is-ancestor "$(sha_of develop)" "$SO_HEAD" || refuse signoff-behind-develop verb="feature review" branch="$BR"
+  GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null g -c advice.graftFileDeprecated=false merge-base --is-ancestor "$(sha_of develop)" "$SO_HEAD" || refuse signoff-behind-develop verb="feature review" branch="$BR"
   signoff_start
 }
