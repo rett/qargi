@@ -66,7 +66,7 @@ grep -q 'unset QARGI_NO_JSON_WRAP' bin/qargi && ok "bin/qargi takes the marker o
 
 # --- 8. the shapes no cheap verb prints, with a stand-in bin/qargi beside a copy of lib/jsonplan.py: arguments with spaces, a token inside a line, stderr, a failing exit
 mkdir -p "$T/mini/bin" "$T/mini/lib"
-cp lib/jsonplan.py lib/commands.py "$T/mini/lib/"
+cp lib/jsonplan.py lib/commands.py lib/approvals.py lib/approvals.json lib/preferences.json "$T/mini/lib/"
 cat > "$T/mini/bin/qargi" <<'F'
 #!/usr/bin/env bash
 printf 'args:'; printf ' [%s]' "$@"; echo

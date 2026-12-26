@@ -640,7 +640,7 @@ def check(a, conf, state):
         restart.append("  1. read the handoff note: %s (written %s)" % (clean(str(h["file"])), stamp(h["epoch"])))
     else:
         restart.append("  1. no handoff note is recorded: write one first (qargi marshal handoff%s --write FILE)" % (" " + feats[0] if len(feats) == 1 else ""))
-    restart.append("  2. qargi marshal status --all --brief   (who leads what; your lease)")
+    restart.append("  2. qargi marshal status --all --brief   (who leads what; your lease); the owner's rules come with the start text (no start hook: qargi role card lead)")
     for f in feats:
         restart.append("  3. qargi feature status %s" % f)
     if not feats:

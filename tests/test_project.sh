@@ -368,7 +368,7 @@ $DA project set demo budget_cents 2500 >/dev/null 2>&1 && [ "$(jq .budget_cents 
 # the message follows the key: the provision note belongs to the answers a provision reads (provision_reads in lib/project.sh) and to no
 # other; `deployment` (a methodology option, or the id of a cloud deployment) is read by no provision
 pnote() { # KEY VALUE: ok when `project set` shows the provision note, FAIL when it should not have
-  local msg; msg=$($DA project set demo "$1" "$2" 2>&1)
+  local msg da; da=$(realpath "$DA"); msg=$(cd / && "$da" project set demo "$1" "$2" 2>&1)   # from outside a run: some answers are refused in a member's directory, and a member runs these tests in its clone
   case $msg in *"applies to the next provision"*) [ "$3" = note ] && echo "ok   set $1 (a provision reads it) shows the provision note" || { echo "FAIL set $1 shows the provision note: $msg"; fail=1; };;
     "demo: $1 = "*) [ "$3" = quiet ] && echo "ok   set $1 (no provision reads it) says only what was set" || { echo "FAIL set $1 has no provision note: $msg"; fail=1; };;
     *) echo "FAIL set $1: $msg"; fail=1;; esac
@@ -921,6 +921,12 @@ msg=$($DA project new vnew --dir "$T/vnew" --url https://github.com/example/vnew
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 # new with no entry stores as before and writes no state
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+# a damaged store of the approved copies of runs.owned_refs stops project new before it makes anything
+AS=$T/s/approved/owned-refs.json; mkdir -p "${AS%/*}"; [ ! -e "$AS" ] || cp "$AS" "$T/as.keep"
+out=$($DA project new vnewd --dir "$T/vnewd" --url https://github.com/example/vnewd 2>&1); tok=$(vtok <<<"$out"); echo '{' > "$AS"
+msg=$($DA project new vnewd --dir "$T/vnewd" --url https://github.com/example/vnewd --plan "$tok" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "cannot be read as the approved copies of runs.owned_refs" <<<"$msg" && grep -q "cannot be read; nothing was made" <<<"$msg" && [ ! -e "$T/vnewd" ] && vok "project new with a damaged store of approvals makes nothing" || vno "new with a damaged store of approvals (rc=$rc)" "$msg"
+rm -f "$AS"; [ ! -e "$T/as.keep" ] || mv "$T/as.keep" "$AS"
 out=$($DA project new vnew2 --dir "$T/vnew2" --url https://github.com/example/vnew2 2>&1); tok=$(vtok <<<"$out")
 $DA project new vnew2 --dir "$T/vnew2" --url https://github.com/example/vnew2 --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL

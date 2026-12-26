@@ -259,12 +259,13 @@ journal_reach_plan() {
 # URL as url_key writes it. REACH_NONE: empty, or why no step can lead to TIP (the cases above, a journal with a line that is not JSON, and a TIP that is not in the repository).
 # All three are empty when there is nothing to say: no state directory, a TIP that is no object name, SIDE remote without an origin.
 journal_reach_scan() {
-  local side=$1 ref=$2 tip=$3 f=${DA_STATE:-}/ref-journal.jsonl zero=0000000000000000000000000000000000000000 rp o n i=-1 j
+  local side=$1 ref=$2 tip=$3 f=${DA_STATE:-}/ref-journal.jsonl zero=0000000000000000000000000000000000000000 rp rs o n i=-1 j
   local -A step=() known=()
   local chain=()
   REACH_STEPS=() REACH_URL='' REACH_NONE=''
   [ -n "${DA_STATE:-}" ] && [[ $tip =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
   rp=$(git_common "$REPO") || { REACH_NONE="cannot resolve the common git directory"; return 0; }
+  rs=$(journal_old_keys "$REPO") || rs='[]'   # the lines of the older form of this repository count as its own: steps they hold are not written again
   if [ "$side" = remote ]; then o=$(g remote get-url origin 2>/dev/null) || return 0; REACH_URL=$(url_key "$o"); [ -n "$REACH_URL" ] || return 0; fi
   # the lines of this branch on this side since it was last created (that line included) or deleted: OLD and NEW of each
   if [ -f "$f" ]; then
@@ -281,9 +282,9 @@ journal_reach_scan() {
       [ "$o" = "$zero" ] || known[$o]=1
       [ "$n" = "$zero" ] || known[$n]=1
       step["$o $n"]=1
-    done < <(jq -nRr --arg r "$rp" --arg u "$REACH_URL" --arg side "$side" --arg ref "$ref" --arg z "$zero" '
+    done < <(jq -nRr --arg r "$rp" --argjson rs "$rs" --arg u "$REACH_URL" --arg side "$side" --arg ref "$ref" --arg z "$zero" "$JOURNAL_REPO_JQ"'
       [ inputs | fromjson? | select(type == "object" and .ref == $ref and (.old | type) == "string" and (.new | type) == "string"
-          and (if $side == "remote" then .remote == "origin" and (.repo == $r or .url == $u) else (has("remote") | not) and .repo == $r end)) ] as $e
+          and (if $side == "remote" then .remote == "origin" and (repo_here($r; $rs) or .url == $u) else (has("remote") | not) and repo_here($r; $rs) end)) ] as $e
       | ([ range(0; $e | length) | select($e[.].old == $z or $e[.].new == $z) | if $e[.].old == $z then . else . + 1 end ] | last // 0) as $s
       | $e[$s:][] | select((.old + .new) | test("^[0-9a-f]+$")) | .old + " " + .new' "$f" 2>/dev/null)
   fi

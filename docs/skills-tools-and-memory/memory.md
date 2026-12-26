@@ -49,11 +49,11 @@ inside it; the plan then says to commit it on the branch checked out in `DIR`, f
 integration branch. `DIR` must be the top of a work tree of the project's repository, and the
 option is refused for any other tier.
 
-The session-start hook shows the tiers, highest first, then the README of the highest tier
+The session-start hook prints the owner's rules first ([The owner's rules](../flow/owner-rules.md)), then the tiers, highest first, then the README of the highest tier
 that has one, each tier's indexes and the notes marked `always`, with size caps and a list of
-what was not loaded; after the tiers and the marshal block it adds the lead card, the rules that refuse late (`qargi role card lead`,
+what was not loaded (the whole text stays within the limit of the runtime, so the tiers get what the rest leaves); after the tiers and the marshal block it adds the lead card, the rules that refuse late (`qargi role card lead`,
 at most 1600 characters, left out when it cannot be made in two seconds), with the members that are STALE or DRIFT as of the last
-`qargi agent list`. A runtime with no session-start hook has no card in its context: run `qargi role card lead` at the start. The card
+`qargi agent list`. A runtime with no session-start hook has neither the rules nor the card in its context: run `qargi role card lead` at the start, which prints both. The card
 of a member is the `CARD:` block of its task block, before the run's paths (`qargi role card ROLE --run RUN` prints it for a prepared run). When you dispatch a member, `qargi local prepare` prints a
 `TASK-BLOCK MEMORY` block with the tiers that exist and the always-load notes (the task block carries it as `MEMORY:`, before `TASK:`), and warns
 when the repo tier has uncommitted changes, because the member's clone has only the

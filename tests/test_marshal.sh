@@ -341,6 +341,9 @@ for _ in $(seq 1 50); do grep -q stopped "$T/holder.log" 2>/dev/null && break; s
 alive=''; for k in $kids; do kill -0 "$k" 2>/dev/null && alive="$alive $k"; done
 [ -z "$alive" ] && ok "api: marshal_hold_stop stops the renewer" || no "SPEC hold_stop: renewer still alive:$alive"
 echo fin >&9; wait $hp 2>/dev/null
+# between two renewals the renewer waits without a child: a sleep started just before the stop could outlive the verb
+QARGI_MARSHAL_RENEW_SEC=600 api 'marshal_hold_start app f9; for _ in $(seq 1 30); do pgrep -x -P "$MARSHAL_HOLD_PID" sleep; sleep 0.05; done; kill -0 "$MARSHAL_HOLD_PID" && echo runs; marshal_hold_stop' >"$T/o" 2>"$T/e"
+[ "$(cat "$T/o")" = runs ] && ok "renewer: it waits without a child that a stop could leave behind" || no "renewer: a child while it waits, or it ended: $(out)"
 # a killed holder (kill -9) leaves no renewer behind
 bash "$T/holder.sh" >"$T/holder.log" 2>&1 & hp=$!
 for _ in $(seq 1 50); do grep -q ready "$T/holder.log" 2>/dev/null && break; sleep 0.1; done

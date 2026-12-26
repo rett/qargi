@@ -1,6 +1,6 @@
 ---
 name: qargi-verify
-description: "Take in the patches a member or cloud agent returned: verify every open run, scrub, apply on a scratch branch, re-run the gates and the DONE check yourself, report, and merge only with the user's approval. Use when a dispatched run has finished or the user asks to review, apply or merge returned work."
+description: "Take in the patches a member or cloud agent returned: verify every open run, scrub, apply on a scratch branch, re-run the gates and the DONE check yourself, report, and merge what the approval rules allow. Use when a dispatched run has finished or the user asks to review, apply or merge returned work."
 argument-hint: <run directory with patches/ and manifest.json>
 ---
 
@@ -26,11 +26,9 @@ For each run:
 
 ## 3. Report, then merge
 
-Report DONE or BLOCKED, evidence, deviations and the agent's `noticed_not_acted_on` notes (`qargi noticed list`, `resolve`). Ask before any push; merge to a long-lived branch only when told.
+Report DONE or BLOCKED, evidence, deviations and the agent's `noticed_not_acted_on` notes (`qargi noticed list`, `resolve`). Pushes by hand, and merges to a long-lived branch, follow `qargi help approvals`.
 
-A verified task's `feature merge` into its open feature takes no token: do not ask. Only `feature finish`, releases and pushes need the owner's words.
-
-On approval, for each run of an open feature: `qargi feature merge NAME agent/<slug>`. For a cloud collect or a project with no open feature, apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send back one that mixes changes.
+Once verified, a run of an open feature needs no token and no approval: `qargi feature merge NAME agent/<slug>`. A cloud collect, or a project with no open feature, still needs the user's approval: then apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send back one that mixes changes.
 
 ## 4. Clean up, after the merge
 

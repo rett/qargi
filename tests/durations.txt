@@ -3,10 +3,10 @@
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
 622 bash tests/test_flow.sh
-97 bash tests/test_feature_review.sh
-102 bash tests/test_feature_review_again.sh
-114 bash tests/test_feature_review_session.sh
-142 bash tests/test_feature_review_fail.sh
+134 bash tests/test_feature_review.sh
+145 bash tests/test_feature_review_again.sh
+135 bash tests/test_feature_review_session.sh
+170 bash tests/test_feature_review_fail.sh
 13 python3 tests/test_signoff.py
 695 bash tests/test_signin_copy.sh
 822 bash tests/test_review.sh apply
@@ -281,9 +281,11 @@
 41 python3 tests/test_review_check_red.py
 72 bash tests/conformance.sh codex
 267 python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths
-34 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts SubprocessContract McpTools
+34 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts PrefsScript SubprocessContract McpTools
 399 bash tests/test_agent.sh
 367 bash tests/test_journal.sh
+118 bash tests/test_journal_keys.sh
+335 bash tests/test_clean_refs.sh
 2 bash tests/test_tool_copy.sh
 13 python3 tests/test_provider.py CasesPackHook
 13 python3 tests/test_provider.py CasesShippedHook
@@ -306,3 +308,5 @@
 16 bash tests/test_marshal_suite_signers.sh
 7 bash tests/test_runner_skips.sh
 71 bash tests/test_suite_quiet.sh
+1 python3 tests/test_approvals.py
+50 python3 tests/test_prefs.py

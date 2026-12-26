@@ -165,6 +165,7 @@ case $area in
   report) exec python3 -I "$lib/report.py" "$@";;
   noticed) exec python3 -I "$lib/noticed.py" "$@";;
   provider) exec python3 -I -c "$PYMOD_SRC" "$lib" provider "$@";;
+  prefs) exec python3 -I -c "$PYMOD_SRC" "$lib" prefs "$@";;
   env) exec python3 -I "$lib/env.py" "$@";;
   doctor) exec python3 -I "$lib/doctor.py" "$@";;
   paths) exec python3 -I "$lib/paths_doc.py" "$@";;

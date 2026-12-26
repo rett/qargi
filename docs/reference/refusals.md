@@ -139,6 +139,7 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`prefs-terminal`](#prefs-terminal) | owner-context | 2 | live | A rule that makes qargi ask less is stored at the owner's own terminal |
 | [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
 | [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
 | [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
@@ -222,6 +223,7 @@ compares them with that page.
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
+| [`repo-path-unapproved`](#repo-path-unapproved) | project-rule | 1 | live | A change of the repository of a project whose rules ask more takes a plan token and the owner's words |
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
@@ -319,6 +321,7 @@ compares them with that page.
 | [`apply-checkout-dirty`](#apply-checkout-dirty) | state | 1 | live | Only a proven clean interrupted checkout may be removed |
 | [`apply-branch-raced`](#apply-branch-raced) | state | 1 | live | The branch must still match its base at deletion |
 | [`apply-branch-absence`](#apply-branch-absence) | state | 1 | live | A missing branch must have no remaining checkout registration |
+| [`apply-lead-only`](#apply-lead-only) | state | 1 | live | Only the lead applies the patches of a run |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
@@ -1200,6 +1203,16 @@ compares them with that page.
 
 ## Class owner-context
 
+### prefs-terminal
+
+- Rule: A rule that makes qargi ask less is stored at the owner's own terminal.
+- Why: a session that could store it would decide itself what it is asked for; qargi prefs looks for a terminal and for a session among the processes above it, and what it cannot tell counts as a session.
+- Exit 2, live.
+- Fields: `cause` (enum:no-terminal,session,unknown).
+- Message: `this change can make qargi ask less, or puts questions to the owner, and this is not the owner's own terminal ({cause})`
+- Next, for a lead: the owner runs the command below in a terminal that no session started; a change that asks more, or is about style, needs none
+- Printed at 1 site; the catalogue lists them.
+
 ### sign-context
 
 - Rule: The owner signs at their own terminal, never in a member run, a nested call or a coordinator session.
@@ -2020,6 +2033,16 @@ compares them with that page.
 - Fields: none.
 - Message: `the change of an owner answer has no plan token and owner's words that cover it`
 - Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored
+- Printed at 2 sites; the catalogue lists them.
+
+### repo-path-unapproved
+
+- Rule: A change of the repository of a project whose rules ask more takes a plan token and the owner's words.
+- Why: a session reads the owner's rules of the projects that hold its repository (qargi prefs): with another repo.path the sessions in the old repository no longer read the ones that ask more.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of repo.path takes rules of the owner that ask more from a repository and has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored
 - Printed at 2 sites; the catalogue lists them.
 
 ### push-answer-unapproved
@@ -2916,6 +2939,15 @@ compares them with that page.
 - Fields: `branch` (ref), `record` (path).
 - Message: `cannot establish that the interrupted branch is absent`
 - Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-lead-only
+
+- Rule: Only the lead applies the patches of a run.
+- Why: review apply has local verify record the refs and the output the run is held to from then on; a member that could start it would set the record its own work is compared with.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `qargi review apply is the lead's, and this call carries the member mark (QARGI_MEMBER_RUN); nothing was applied`
+- Next, for a lead: run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it
 
 ### apply-not-done
 

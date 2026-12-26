@@ -486,9 +486,10 @@ run member-out --project oncodex --lead-runtime claude-code
 
 # the name selects which definition is read and nothing else: no other code of qargi reads it (the schema and the texts only describe it),
 # so no approval, identity or authority can depend on it. lib/lib.sh names the variable once, to unset it for cloud_note's question.
+# lib/prefs.py reads it for one number, the limit of the start text (session.lead.context_chars), and lib/hook.sh says so in a comment.
 lead_pattern='QARGI_LEAD_RUNTIME|LEAD_RUNTIME_ENV|lead-runtime|lead_notes_of'
 readers=$(grep -rlE --exclude='*.pyc' --exclude='*.json' --exclude='*.md' "$lead_pattern" lib bin install.sh | LC_ALL=C sort | tr '\n' ' ')
-[ "$readers" = "lib/commands.py lib/doctor.py lib/lib.sh lib/provider.py " ] && ok "only the notes verb, its help, doctor and cloud_note know the lead runtime" || no "the lead runtime is known to: $readers"
+[ "$readers" = "lib/commands.py lib/doctor.py lib/hook.sh lib/lib.sh lib/prefs.py lib/provider.py " ] && ok "only the notes verb, its help, doctor, cloud_note and the length of the start text know the lead runtime" || no "the lead runtime is known to: $readers"
 # Include the format string so the only permitted use in doctor is the diagnostic naming the variable.
 uses=$(grep -B1 -E "$lead_pattern" lib/doctor.py)
 [ "$uses" = '    lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"

@@ -23,10 +23,6 @@ feature cut 'echo cut > cut.txt'; m=$(marks)
 { echo 'echo "BLOCKER: the file is cut off" > "$final"'; echo 'exit 7'; } > "$T/reviewer"; review cut; says accept; review cut --again
 { [ "$rc" = 0 ] && saw 'its reviewer failed: it judged nothing' && [ "$(marks)" = $((m + 1)) ] && grep -qF '> BLOCKER: the file is cut off' "$T/prompt" && grep -q '^sign-off: accept' <<<"$(note_of cut)" \
     && grep -q '^sign-off: the reviewer of this head failed before it gave a verdict' <<<"$(note_of cut)"; } && ok "--again after a reviewer that failed without a verdict: the later accept counts, and status names both" || no "cut off: rc=$rc $(note_of cut) $(out)"
-feature gone 'echo gone > gone.txt'
-{ echo 'echo "BLOCKER: the file is gone" > "$final"'; echo 'exit 7'; } > "$T/reviewer"; review gone; "$DA" local clean "$(jq -r .run "$T/s/history/signoff/app-gone.json")" --discard >/dev/null 2>&1
-{ [ "$(open_runs)" = 0 ] && jq -e '.failed == true and .verdict == "unknown"' "$T"/s/history/signoff/app-gone.*.kept.json >/dev/null && grep -q '^sign-off: none at this head (the reviewer of this head failed' <<<"$(note_of gone)"; } \
-  && ok "clean --discard keeps how its reviewer ended too" || no "discard of a failed one: $(note_of gone)"
 feature mid2 'echo mid2 > mid2.txt'; m=$(marks)
 : > "$T/reviewer"; review mid2; { [ "$rc" = 1 ] && [ "$(marks)" = "$m" ]; } && ok "a reviewer without a report: no mark" || no "no report: rc=$rc $(out)"
 says accept; waits

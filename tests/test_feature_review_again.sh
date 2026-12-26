@@ -38,6 +38,10 @@ wait_until '[ "$(wc -l < "$T/starts")" -gt '"$n"' ]' 60
 kill -TERM "$BG"; wait "$BG"; rc=$?   # the reviewer still waits: the verb ends without it
 { [ "$rc" = 143 ] && grep -qF 'interrupted: no sign-off was written' "$T/bg.out" && grep -q '^sign-off: a review of this head is open' <<<"$(note_of hurry)"; } && ok "a signal stops the reviewer and the verb at once" || no "signal: rc=$rc $(cat "$T/bg.out")"
 "$DA" local clean "$(jq -r .run "$T/s/history/signoff/app-hurry.json")" --discard >/dev/null 2>&1
+feature gone 'echo gone > gone.txt'
+{ echo 'echo "BLOCKER: the file is gone" > "$final"'; echo 'exit 7'; } > "$T/reviewer"; review gone; "$DA" local clean "$(jq -r .run "$T/s/history/signoff/app-gone.json")" --discard >/dev/null 2>&1
+{ [ "$(open_runs)" = 0 ] && jq -e '.failed == true and .verdict == "unknown"' "$T"/s/history/signoff/app-gone.*.kept.json >/dev/null && grep -q '^sign-off: none at this head (the reviewer of this head failed' <<<"$(note_of gone)"; } \
+  && ok "clean --discard keeps how its reviewer ended too" || no "discard of a failed one: $(note_of gone)"
 
 # --- 2. two leads
 feature pair 'echo p > p.txt'; says accept; waits

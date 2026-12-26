@@ -6,7 +6,7 @@ argument-hint: feature NAME | release VERSION | hotfix VERSION | status
 
 # qargi-flow (the lead's process, by git-flow)
 
-The model: master holds tagged releases, develop integrates; every merge `--no-ff`. qargi runs the commands in temporary worktrees: your checkout is never touched, a branch moves only after every merge succeeded, and a refusal changes nothing. Merging into develop or master, pushing, tagging and starting a release need a plan token and the user's words: never invent an approval; show the plan, apply exactly it (`qargi help approvals`). `qargi project adopt PROJECT` creates missing long-lived branches locally and missing methodology files on a branch to review; `qargi methodology show gitflow` prints the model.
+The model: master holds tagged releases, develop integrates; every merge `--no-ff`. qargi runs the commands in temporary worktrees: your checkout is never touched, a branch moves only after every merge succeeded, and a refusal changes nothing. What asks the user is in `qargi help approvals`: never invent an approval; show the plan, apply exactly it. When the user says a rule that is to last, store it (`qargi help prefs`). `qargi project adopt PROJECT` creates missing long-lived branches locally and missing methodology files on a branch to review; `qargi methodology show gitflow` prints the model.
 
 With no start hook, run `qargi role card lead` first.
 
