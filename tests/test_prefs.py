@@ -142,7 +142,7 @@ class Direction(unittest.TestCase):
         for key, old, new, want in (("questions", None, "chat", "style"), ("questions", "chat", None, "style"), ("wording", "plain", "default", "style"),
                                     ("away", None, "2026-01-01T00:00:00Z", "style"), ("away", "2026-01-01T00:00:00Z", None, "style"),
                                     ("always_ask", None, ["a"], "more"), ("always_ask", ["a"], ["a", "b"], "more"), ("always_ask", ["a", "b"], ["b"], "less"),
-                                    ("ask_paths", ["a"], None, "less"), ("ask_paths", ["a"], ["b"], "less"), ("ask_paths", "a", ["a"], "less"),
+                                    ("ask_paths", ["a"], None, "less"), ("ask_paths", ["a"], ["b"], "less"), ("ask_paths", "a", ["a"], "less"), ("ask_paths", ["a", "b", "a"], ["a", "b"], "less"),
                                     ("note", None, ["x"], "less"), ("note", ["x"], None, "less"), ("later", "x", None, "less"), ("later", None, "x", "less")):
             self.assertEqual(self.d(key, old, new), want, (key, old, new))
 
@@ -214,19 +214,45 @@ class ALead(Case):
         self.assertEqual((P.start_cap(), P.start_cap("other")), (10000, 7500))
         self.assertTrue(P.block_or_line("demo").startswith("The owner's rules for demo"))
         marks, programs = P.session_marks()
-        self.assertTrue({"OTHER_SESSION", "CLAUDECODE"} <= marks and {"othertool", "claude", "codex"} <= programs)
+        self.assertTrue({"OTHER_SESSION", "CLAUDECODE"} <= set(marks) and {"othertool", "claude", "codex"} <= set(programs))
         self.values(finish="ask")
         self.assertEqual(self.owner("set", "--person", "finish=auto")[0], 0)
         status, shown = self.owner("set", "--person", "upgrade=auto", env={"OTHER_SESSION": "1"})
         self.assertEqual(status, 2, shown)
         self.assertIn("OTHER_SESSION is set", shown)
+        self.assertIn("a mark of the runtime definition %s" % os.path.join(self.home, "config", "packs", "providers", "other", "definition.json"), shown)
+
+    def test_a_pack_with_the_name_of_a_shipped_runtime_locks_no_terminal_and_its_directory_is_named(self):
+        self.pack("codex", self.LEAD)
+        marks, programs = P.session_marks()
+        self.assertTrue({"OTHER_SESSION", "CLAUDECODE"} <= set(marks) and {"othertool", "claude", "codex"} <= set(programs))
+        self.values(finish="ask")
+        status, shown = self.owner("set", "--person", "finish=auto")
+        self.assertEqual(status, 0, shown)
+        d = os.path.join(self.home, "config", "packs", "providers", "codex")
+        self.assertIn("defined twice: remove the directory %s" % d, self.ok("show", "--project", "demo"))
+        with open(os.path.join(d, "definition.json"), "w") as f:
+            f.write("{")
+        self.assertRaisesRegex(P.Untold, "remove the directory %s$" % d, P.session_marks)
+
+    def test_no_underscore_verb_is_public(self):
+        self.values("demo", wording="plain")
+        before = self.files()
+        for argv in (("_removed", "demo", "words"), ("_moves", "demo", "/dev/null"), ("_start", "--project", "demo"), ("_project",)):
+            r = self.run_(*argv)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), argv)
+        self.assertEqual(self.files(), before)
 
     def test_the_marks_of_every_surface_of_a_runtime_count(self):
         import provider
-        old = provider.definitions_unsealed
-        self.addCleanup(setattr, provider, "definitions_unsealed", old)
-        provider.definitions_unsealed = lambda name: {"local": {"session": None}, "cloud": {"session": {"lead": {"programs": ["second"], "shell_markers": []}}}}
+        old = provider.every_definition
+        self.addCleanup(setattr, provider, "every_definition", old)
+        provider.every_definition = lambda: [("x", "/x.json", False, self.two)]
         self.assertIn("second", P.session_marks()[1])
+
+    @staticmethod
+    def two():
+        return {"local": {"session": None}, "cloud": {"session": {"lead": {"programs": ["second"], "shell_markers": []}}}}
 
     def test_a_definition_that_cannot_be_read_is_a_session_and_the_refusal_names_it(self):
         self.pack("broken", None, text="{")

@@ -907,6 +907,13 @@ def definitions_unsealed(name, root=None, library=None):
     return copy.deepcopy(_docs(e))
 
 
+def every_definition(root=None, library=None):
+    """[(name, file, twice, reader)] of every provider file there is, also of a name that is defined shipped and in the library, which definitions_unsealed
+    refuses: twice is true for the library's file of such a name. The reader gives {surface: definition} without a look at the seal; the same warning holds."""
+    return [(name, e["file"], e["origin"] == "library" and any(o["origin"] == "shipped" for o in es), lambda e=e: copy.deepcopy(_docs(e)))
+            for name, es in sorted(_scan(root, library).items()) for e in es if _kind(e) == "provider"]
+
+
 def catalog(family, root=None, library=None):
     """The catalog (schema 2 document) of a family. ProviderError when there is none or the file is not one; Clash when it is defined
     in both places."""

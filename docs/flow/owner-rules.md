@@ -43,7 +43,7 @@ is stored only after a yes at the owner's own terminal. Anywhere else it is refu
 The owner's own terminal is a terminal with no session above it: none of the processes above the call is a program of a runtime
 (`session.lead.programs` of the definitions in `lib/providers/`), and none has a variable set that a runtime gives the commands of a session
 (`session.lead.shell_markers`, and `QARGI_LEAD`, `QARGI_MEMBER_RUN`, `QARGI_NESTED`, `QARGI_ACTOR`). So a pseudo-terminal that a session makes is
-refused. A terminal server that a session started is refused too: open another terminal. A runtime pack that is not sealed or was changed is not used, but its
+refused. A terminal server that a session started is refused too: open another terminal. The refusal names the definition a mark comes from. A runtime pack that is not sealed or was changed is not used, but its
 programs and variables still show a session. When a definition cannot be read at all, nothing can be told: the refusal names it and how to take it out.
 
 ## What reads as asked

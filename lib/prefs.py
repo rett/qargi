@@ -213,7 +213,7 @@ def direction(key, old, new):
     a, b = ([] if e is None else e["value"] for e in (old, new))
     if not isinstance(a, list) or not isinstance(b, list):
         return "less"
-    return "less" if any(w not in b for w in a) else "more"
+    return "less" if any(a.count(w) > b.count(w) for w in a) else "more"         # counted, so an entry that is there twice is gone when one of the two is
 
 
 def show_value(entry):
@@ -332,22 +332,25 @@ class Untold(Exception):
 
 
 def session_marks():
-    """(variables, programs) that show a session of a runtime: qargi's own, and those of every runtime definition and surface. A pack that is not sealed or was
-    changed counts too: its marks can only refuse. Untold when a definition cannot be read: a session of that runtime could not be told from the owner."""
+    """(variables, programs) that show a session of a runtime, each with the definition it comes from: qargi's own, and those of every runtime definition and
+    surface, both when a name is defined twice. A pack that is not sealed or was changed counts too: its marks can only refuse. Untold when a definition cannot be
+    read: a session of that runtime could not be told from the owner."""
     import provider
-    marks, programs = {"QARGI_LEAD", "QARGI_MEMBER_RUN", "QARGI_NESTED", "QARGI_ACTOR"}, set()
-    for name in provider.names():
+    marks, programs = dict.fromkeys(("QARGI_LEAD", "QARGI_MEMBER_RUN", "QARGI_NESTED", "QARGI_ACTOR"), "qargi"), {}
+    for name, file, twice, read in provider.every_definition():
         try:
-            for doc in provider.definitions_unsealed(name).values():
+            for doc in read().values():
                 lead = (doc.get("session") or {}).get("lead") or {}
                 for into, key in ((marks, "shell_markers"), (programs, "programs")):
                     words = lead.get(key, [])
                     if not isinstance(words, list) or not all(isinstance(w, str) and w for w in words):
                         raise ValueError("session.lead.%s is no list of names" % key)
-                    into.update(words)
+                    for w in words:
+                        into.setdefault(w, "the runtime definition %s" % file)
         except Exception as e:  # noqa: BLE001  whatever is wrong with one definition is said of that one
-            raise Untold("the runtime definition %s cannot be read, so a session of it could not be told from you (%s). Repair it, or take it out: qargi provider remove %s"
-                         % (name, " ".join(ascii(str(e))[1:-1].split())[:200], name))
+            raise Untold("the runtime definition %s cannot be read, so a session of it could not be told from you (%s). Repair it, or take it out: %s"
+                         % (name, " ".join(ascii(str(e))[1:-1].split())[:200],
+                            "remove the directory %s" % os.path.dirname(file) if twice else "qargi provider remove %s" % name))
     return marks, programs
 
 
@@ -385,15 +388,16 @@ def not_the_owner():
     """None when this process runs at the person's own terminal, else (cause, text)."""
     try:
         marks, programs = session_marks()
-        found = sorted(marks & set(os.environ))
+        found = sorted(set(marks) & set(os.environ))
         if found:
-            return "session", "%s is set: this is the shell of a session" % found[0]
+            return "session", "%s is set: this is the shell of a session (a mark of %s)" % (found[0], marks[found[0]])
         for pid, names, env in ancestors():
-            hit = sorted(n for n in names if any(procenv.program_named(n, p) for p in programs))
+            hit = sorted((n, programs[p]) for n in names for p in programs if procenv.program_named(n, p))
             if hit:
-                return "session", "process %d above this one is %s: a session started it" % (pid, hit[0])
-            if marks & env:
-                return "session", "process %d above this one has %s set: a session started it" % (pid, sorted(marks & env)[0])
+                return "session", "process %d above this one is %s: a session started it (a mark of %s)" % ((pid,) + hit[0])
+            shown = sorted(set(marks) & env)
+            if shown:
+                return "session", "process %d above this one has %s set: a session started it (a mark of %s)" % (pid, shown[0], marks[shown[0]])
     except Untold as e:
         return "unknown", str(e)
     except Exception as e:  # noqa: BLE001  what cannot be told is not the owner
@@ -702,6 +706,7 @@ def start(argv):
 
 def delivery(project):
     """The lines of the view on who gets the rules, and when one last did."""
+    import provider
     out = []
     if project:
         try:
@@ -719,7 +724,9 @@ def delivery(project):
             out.append("  %s: at a start, a resume and after a compaction, when the start hook is set up (%s)" % (name, seen))
         else:
             out.append("  %s: no start hook is known to work; the session reads them with qargi role card lead" % name)
-    out += ["  %s: its definition cannot be used (qargi provider check %s); a session of it reads them with qargi role card lead" % (n, n) for n in skipped]
+    twice = {name: os.path.dirname(file) for name, file, two, _ in provider.every_definition() if two}
+    out += ["  %s: its definition cannot be used (%s); a session of it reads them with qargi role card lead"
+            % (n, "it is defined twice: remove the directory %s" % twice[n] if n in twice else "qargi provider check %s" % n) for n in skipped]
     return out + ["  not reached: cloud sessions, members, and a session outside the repository of a stored project"]
 
 
@@ -916,21 +923,34 @@ def cmd_show(argv):
 VERBS = {"show": cmd_show, "set": cmd_set, "unset": cmd_unset, "note": cmd_note, "setup": cmd_setup, "away": cmd_away}
 
 
+def in_effect(argv):
+    """For lib/hook.sh, `_project`: the name of the project in effect, or nothing."""
+    print(here() or "")
+    return 0
+
+
+def removed(argv):
+    refuse_member()
+    return cmd_removed(argv)
+
+
+INTERNAL = {"_project": (1, in_effect), "_start": (3, start), "_removed": (3, removed)}     # for lib/hook.sh and lib/project.sh: the words, the verb
+
+
 def main(argv):
+    """The public verbs: qargi prefs."""
+    return _run(argv, VERBS)
+
+
+def _run(argv, verbs):
     verb = argv[0] if argv else ""
     try:
-        if argv == ["_project"]:                                     # for lib/hook.sh: the project in effect
-            print(here() or "")
-            return 0
-        if verb == "_removed" and len(argv) == 3:                    # for lib/project.sh
-            refuse_member()
-            return cmd_removed(argv)
-        if verb == "_start":                                         # for lib/hook.sh
-            return start(argv)
-        if verb not in VERBS:
+        if verbs is INTERNAL:
+            return INTERNAL[verb][1](argv)
+        if verb not in verbs:
             raise Usage("usage: qargi prefs show|set|unset|note|setup|away (qargi help prefs)")
         refuse_member()
-        return VERBS[verb](argv)
+        return verbs[verb](argv)
     except Refused as e:
         rc = refusal.refuse(e.code, e.pairs, verb="prefs " + verb)
         for line in e.after:
@@ -944,5 +964,6 @@ def main(argv):
         return 1
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == "__main__":                                           # run as a script by qargi's own shell code only; bin/qargi calls main()
+    words = sys.argv[1:]
+    sys.exit(_run(words, INTERNAL if words and len(words) == INTERNAL.get(words[0], (0,))[0] else VERBS))
