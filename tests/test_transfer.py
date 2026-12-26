@@ -416,6 +416,32 @@ class Import(Env):
         backups = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(state, "backups")) for f in fs]
         self.assertTrue(any(rd(b) == "my own profile" for b in backups), backups)
 
+    def test_the_plan_names_a_change_of_owned_refs(self):
+        """Which changed refs verify and clean accept is an answer of the lead's: the plan says so in every mode that changes it, and the state gets no approval."""
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        doc = jd(src)
+        doc["runs"] = {"owned_refs": ["refs/tool/check-*"]}
+        self.write(src, json.dumps(doc))
+        a = self.export()
+        t, conf, state, fake = self.target()
+        dst = os.path.join(conf, "projects", "alpha.json")
+        if os.path.exists(dst):
+            os.remove(dst)
+        line = 'runs.owned_refs of project alpha: %s -> ["refs/tool/check-*"]'
+        r = self.qargi(["import", a, "--dry-run"], env=t)
+        self.assertIn(line % "none", r.stdout, r.stderr)
+        self.write(dst, json.dumps(dict(doc, runs={"owned_refs": ["refs/other/abc*"]})))
+        r = self.qargi(["import", a, "--only", "config", "--dry-run"], env=t)   # merge keeps the stored answers
+        self.assertNotIn("runs.owned_refs of project", r.stdout, r.stderr)
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(line % '["refs/other/abc*"]', r.stdout)
+        self.assertIn("an import approves none, and one that changes the answer removes the approved copy", r.stdout)
+        self.assertEqual(jd(dst)["runs"], doc["runs"])
+        self.assertFalse(os.path.exists(os.path.join(state, "approved")))
+        r = self.qargi(["import", a, "--only", "config", "--mode", "overwrite", "--dry-run"], env=t)   # the same answer: nothing to name
+        self.assertNotIn("runs.owned_refs of project", r.stdout, r.stderr)
+
     def test_the_archive_cannot_add_or_change_the_gated_answers(self):
         # Provider answers need approval on this machine. An archive may only keep or drop entries.
         src = os.path.join(self.conf, "projects", "alpha.json")

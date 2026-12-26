@@ -8,7 +8,8 @@
   merged.py --batch-runs --state DIR   NUL-ended pairs of registry JSON and compatibility marker path. Private tips have no branch override.
 
 For marker-only legacy runs, TIP is the commit a run's applied file records (qargi review apply: the second word), which a member can write; NAME is the first word of that file, the
-branch review apply made. When the lead's ref journal ($STATE/ref-journal.jsonl) has a review:apply line for that branch in this repository, its tip is
+branch review apply made. When the lead's ref journal ($STATE/ref-journal.jsonl) has a review:apply line for that branch in this repository (a line
+whose repo is its common Git directory, or a key of the older form of the same repository: lib/journal_keys.py decides), its tip is
 the one tested and the file's is ignored (the journal is the lead's, the file the member's). The tip counts as merged when it (or the commit the lead
 rewrote it to) is on a local branch other than agent/*, other than a worktree-bridge-* branch and other than a ref the run's answers declare the runtime's
 own (JSON, the copy of the answers in the lead's registry: runs.owned_refs, matched as lib/owned_refs.py matches): a member can create such a branch at
@@ -56,25 +57,32 @@ def journal_records(state):
               file=sys.stderr)
 
 
+def keys_module():
+    spec = importlib.util.spec_from_file_location("journal_keys", os.path.join(os.path.dirname(os.path.abspath(__file__)), "journal_keys.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+JK = keys_module()
+
+
 def git_common(repo):
-    """The ref journal's repo key, as git_common in lib/lib.sh resolves it for all worktrees."""
-    if not repo:
-        return None
-    try:
-        r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
-        if r.returncode or not os.path.isabs(r.stdout):
-            return None
-        return os.path.realpath(os.fsdecode(r.stdout).removesuffix("\n"), strict=True)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    """The ref journal's repo key, as git_common in lib/lib.sh resolves it for all worktrees (lib/journal_keys.py)."""
+    return JK.git_common(repo)
 
 
-def rewrites(state, common, recs=None):
-    """{old: new} of the rewrites the lead recorded for this repository (the last line wins). RECS: the records of the journal, when the caller read it already."""
+def journal_keys(repo):
+    """The repo values of the journal lines that belong to REPO's repository: its common directory and the keys of the older form (lib/journal_keys.py decides), or None."""
+    return JK.keys(repo)
+
+
+def rewrites(state, keys, recs=None):
+    """{old: new} of the rewrites the lead recorded for this repository (the last line wins): KEYS, the repo values of its lines (journal_keys).
+    RECS: the records of the journal, when the caller read it already."""
     out = {}
     for r in (journal_records(state) if recs is None else recs):
-        if (isinstance(r, dict) and r.get("verb") == "ref:rewrite" and r.get("repo") == common
+        if (isinstance(r, dict) and r.get("verb") == "ref:rewrite" and r.get("repo") in keys
                 and valid_tip(r.get("old")) and valid_tip(r.get("new"))):
             out[r["old"]] = r["new"]
     return out
@@ -104,13 +112,14 @@ def excluder(answers):
     return skip
 
 
-def journal_tip(state, common, branch, recs=None):
-    """The tip the lead's ref journal records for the last review:apply of BRANCH in this repository, or ''. RECS: the records of the journal, when the caller read it already."""
+def journal_tip(state, keys, branch, recs=None):
+    """The tip the lead's ref journal records for the last review:apply of BRANCH in this repository (KEYS, the repo values of its lines: journal_keys), or ''.
+    RECS: the records of the journal, when the caller read it already."""
     best = ""
     if not branch:
         return best
     for r in (journal_records(state) if recs is None else recs):
-        if (isinstance(r, dict) and r.get("verb") == "review:apply" and r.get("repo") == common and r.get("ref") == "refs/heads/" + branch
+        if (isinstance(r, dict) and r.get("verb") == "review:apply" and r.get("repo") in keys and r.get("ref") == "refs/heads/" + branch
                 and "remote" not in r and valid_tip(r.get("new"))):
             best = r["new"]
     return best
@@ -134,15 +143,15 @@ def merged_tip(repo, tip, state, branch=None, answers=None, recs=None, skip=None
     if repo_keys is None:
         repo_keys = {}
     if state and repo not in repo_keys:
-        repo_keys[repo] = git_common(repo)
-    common = repo_keys.get(repo)
-    if state and not common:  # Without the key we cannot tell whether the lead's tip overrides the member's.
+        repo_keys[repo] = journal_keys(repo)
+    keys = repo_keys.get(repo)
+    if state and not keys:  # Without the key we cannot tell whether the lead's tip overrides the member's.
         return 1 if valid_tip(tip) else 2
-    jt = journal_tip(state, common, branch, recs) if state else ""
+    jt = journal_tip(state, keys, branch, recs) if state else ""
     tip = jt or tip
     if not valid_tip(tip):
         return 2
-    rw, n = rewrites(state, common, recs) if state else {}, 0
+    rw, n = rewrites(state, keys, recs) if state else {}, 0
     skip = skip or excluder(answers)
     while True:
         if on_branch(repo, tip, skip):

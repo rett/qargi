@@ -92,7 +92,7 @@ fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_ch
 # The ladder of the program a runtime's command starts (lib/runtime_exec.py): the launcher pattern, PATH, the answer and its drift, and the client version probe of lib/codex_version.py through it. Measured 0.6s.
 fast | par | 300 | 1 | python3 tests/test_runtime_exec.py | lib/runtime_exec.py lib/procenv.py lib/member-sandbox.json lib/codex_version.py
 # The launcher of a whole-suite run (verify.environment): 68 cases measured 19.2 to 19.5s on four runs on the reference machine; budget ceil(19.5 * 1.1) = 22s; the timeout is the 300s of its neighbours (the real-scope cases wait on systemd).
-fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/procenv.py lib/paths.py lib/lib.sh
+fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/approved_store.py lib/procenv.py lib/paths.py lib/lib.sh
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
 full | par | 900 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
 fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
@@ -121,7 +121,7 @@ fast | par | 300 | 6 | bash tests/test_new.sh
 full | par | 300 | 62 | bash tests/test_adopt.sh | lib/project.sh lib/methodology.py methodologies/* lib/release_pr.py lib/gates.py lib/attach.py
 # Measured by a member on this host (not the reference machine), from a git worktree with a scratch HOME: 286 s alone (207 checks, load average 4 to 7, other members
 # working); beside other work 523 to 638 s once the feature of 0.3.15 added cases, past the 480 s timeout it had. Timeout 1200 s; budget ceil(286 * 1.1) = 315 s.
-full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/owned_refs.py lib/release_layout.py
+full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/owned_refs.py lib/release_layout.py
 # NOT a measurement on the reference machine, an estimate to be re-recorded there at the next whole run: the queue checks (ten more verifies, waits of four seconds by the queue's own clock, two verifies of one name) roughly doubled this step. On the development host the step before the queue took 69s and with it 135s (alone, one after the other); the recorded 65s of the reference machine scaled by 135/69 gives 127s, recorded as 128s in tests/durations.txt, and the budget is that plus a tenth; the timeout is raised to keep the margin.
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
 # Not a measurement on the reference machine: 79 s alone on a second host of 8 CPUs at a load under 2; re-recorded at the next whole run. Budget ceil(79 * 1.10) = 87 s.
@@ -163,7 +163,7 @@ full | par | 300 | 92 | bash tests/test_release_tag_line.sh | lib/release*.sh li
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 2700 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1200 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 800 | 116 | bash tests/test_dry_run.sh | lib/feature.sh lib/branch.sh lib/release*.sh lib/gitflow.sh lib/refusal.py lib/refusals.json lib/marshal_store.py lib/lead_usage.py lib/merged.py lib/release_layout.py
+full | par | 800 | 116 | bash tests/test_dry_run.sh | lib/feature.sh lib/branch.sh lib/release*.sh lib/gitflow.sh lib/refusal.py lib/refusals.json lib/marshal_store.py lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/release_layout.py
 full | par | 300 | 24 | bash tests/test_release_after_steps.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/release*.py
 # The whole-suite run at 66b0c75e stopped it at its 300s limit after the site cases of release 0.3.14 were added; alone on an idle machine it passed in 318s (122s in a whole run before them): budget ceil(318 * 1.1) = 350s, the timeout 900s for the contention of a whole run.
@@ -181,17 +181,17 @@ fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.
 # scratch HOME, while another member ran tests on it (load average 4 to 9): clean 198 s, refs 203 s, list 256 s, saved 254 s. Timeouts 3x the measures, rounded up
 # to the next 100 s. The budgets share the 281 s the step had, in proportion to the measures: ceil(x * 1.1) would ask the CI jobs for more than the time limit of
 # .github/workflows/test.yml has room for (tests/test_ci.py), so they follow when the limit is raised.
-full | par | 600 | 61 | bash tests/test_local.sh clean | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
-full | par | 700 | 63 | bash tests/test_local.sh refs | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
-full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
-full | par | 1250 | 78 | bash tests/test_local.sh saved | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
+full | par | 600 | 61 | bash tests/test_local.sh clean | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
+full | par | 700 | 63 | bash tests/test_local.sh refs | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
+full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
+full | par | 1250 | 78 | bash tests/test_local.sh saved | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
 full | par | 550 | 24 | bash tests/test_local_concurrency.sh | lib/local.sh lib/lib.sh
 # journal_steps (lib/local.sh) against the function it replaced, over 801 changes of generated journals. Measured 25s beside other work (load 9), not on the reference machine; budget ceil(25 * 1.1).
-full | par | 300 | 28 | bash tests/test_journal_steps.sh | lib/local.sh
+full | par | 300 | 28 | bash tests/test_journal_steps.sh | lib/local.sh lib/lib.sh
 fast | par | 300 | 2 | bash tests/test_keep_inventory.sh | lib/local.sh lib/lib.sh lib/keep_files.py
 fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 # Local list and clean over many runs (the work done once for all of them, the legacy run's one line, clean --applied --legacy): 50 checks over eight synthetic runs measured 24 s in a member run (not the reference machine); recorded 24 s, budget ceil(24 * 1.10) = 27 s.
-full | par | 600 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
+full | par | 600 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/journal_keys.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
 # Member sandbox measured with -j 1 on this host. Budgets are ceil(seconds x 1.1). Bubblewrap could not create the network namespace,
 # so the 8 s sandbox run skipped the live per-call test. The live process test passed.
 fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/* tests/test_gate_sandbox.py
@@ -210,7 +210,7 @@ full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi 
 # three runs, so the budget is 11 s, the measured 9.6 s rounded up by a tenth, and the timeout is raised from 40 to 60 s: in a whole run the step takes about twice as long.
 fast | par | 60 | 11 | python3 tests/test_attempts.py Attempts | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/review_check.py lib/secret_scan.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 190 | 40 | python3 tests/test_attempts.py Publication PublicationRecovery | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/local.sh lib/review_check.py lib/lead_usage.py lib/secret_scan.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
-full | par | 360 | 143 | python3 tests/test_attempts.py Recovery Cleanup | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/local.sh lib/review.sh lib/merged.py lib/owned_refs.py lib/legacy_runs.py lib/refusal.py lib/refusals.json lib/keep_files.py lib/local_list.py lib/medium_task.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
+full | par | 360 | 143 | python3 tests/test_attempts.py Recovery Cleanup | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/local.sh lib/review.sh lib/merged.py lib/journal_keys.py lib/owned_refs.py lib/legacy_runs.py lib/refusal.py lib/refusals.json lib/keep_files.py lib/local_list.py lib/medium_task.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 240 | 14 | python3 tests/test_attempts.py StateRecovery RegistryAndLocks | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh bin/qargi lib/local.sh lib/review.sh lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 470 | 9 | python3 tests/test_attempts.py Receipts CleanupOutputs | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 fast | par | 60 | 1 | python3 tests/test_local_run_kill.py | lib/local_run.py tests/test_local_run_kill.py
@@ -282,10 +282,10 @@ full | par | 612 | 108 | bash tests/test_packs_claude_hostile.sh | lib/packs*.sh
 # host, one part at a time with a scratch HOME, while another member ran long tests (load average 4 to 7): apply 144 s, author 124 s, scrub 186 s, project 164 s. Timeouts
 # three times the measures; the budgets share the 226 s the step had, in proportion to the measures.
 # Raised after the parts grew (apply from 100 to 184 checks) and apply was stopped at 432 s: alone it took 339 s, beside another copy 422 s. Apply: budget ceil(339 * 1.10) = 373 s, timeout 3 x 422 = 1266 s. Author, scrub, project measured alone once each (136, 311, 184 s; load average 1.5 to 10), each above a third of its timeout: timeouts 3 x the measure = 408, 933, 552 s; their budgets share 511 s in proportion to the measures, since ceil(x * 1.10) = 696 s would plan 2815 s per shard, over what the limit of the CI jobs allows (2800 s) and over the 5 % the comment of .github/workflows/test.yml (2643 s) may be off, until the workflow follows.
-full | par | 2500 | 373 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/scope_match.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
-full | par | 700 | 110 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
-full | par | 1500 | 252 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
-full | par | 552 | 149 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/scope_match.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/*.md
+full | par | 2500 | 373 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/scope_match.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py contract/*.md
+full | par | 700 | 110 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py contract/*.md
+full | par | 1500 | 252 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py contract/*.md
+full | par | 552 | 149 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/scope_match.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py contract/*.md
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh
@@ -339,13 +339,17 @@ full | par | 400 | 80 | bash tests/test_marshal_shape.sh | lib/marshal*.sh lib/m
 full | par | 300 | 39 | bash tests/test_marshal_remote.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/refusals.json
 # Isolate this long workflow test from the parallel pool.
 # Measured by a member on this host (not the reference machine): 286 s alone; beside other work 331 to 344 s (two more copies of the test running) and 381 to 409 s (a whole run, as the lead saw it), so the timeout is raised from 300 to 600 s. The budget stays at 108 s: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for a larger one until the workflow follows.
-full | serial | 1150 | 108 | bash tests/test_journal.sh | lib/merged.py lib/local.sh lib/ref.sh lib/release_layout.py
-full | par | 2000 | 185 | bash tests/test_runs_close.sh | lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/ref.sh lib/feature.sh lib/review.sh lib/review_check.py lib/lead_usage.py lib/merged.py lib/owned_refs.py tests/class_cases.py tests/fixtures/run-classes.json
+full | serial | 1150 | 108 | bash tests/test_journal.sh | lib/merged.py lib/journal_keys.py lib/local.sh lib/ref.sh lib/release_layout.py
+# The lines of the ref journal of the older key form, read by every reader and never for another repository (lib/journal_keys.py): measured 118s with no other step beside it, on a host with other work (load average 6; not the reference machine); budget ceil(118 * 1.10) = 130s.
+full | par | 600 | 130 | bash tests/test_journal_keys.sh | lib/journal_keys.py lib/merged.py lib/local.sh lib/gitflow.sh lib/ref.sh lib/lib.sh lib/feature.sh lib/branch.sh
+# Which changed refs clean accepts by the approved answer of today, and the caller's Git variables: measured 335s beside one other step on a host with other work (load average 4; not the reference machine); budget ceil(335 * 1.10) = 369s.
+full | par | 1200 | 369 | bash tests/test_clean_refs.sh | lib/local.sh lib/attempts.py lib/owned_approval.py lib/approved_store.py lib/owned_refs.py lib/journal_keys.py lib/project.sh lib/transfer.py lib/lib.sh
+full | par | 2000 | 185 | bash tests/test_runs_close.sh | lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/ref.sh lib/feature.sh lib/review.sh lib/review_check.py lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/owned_refs.py tests/class_cases.py tests/fixtures/run-classes.json
 fast | par | 300 | 19 | bash tests/test_upstream.sh | lib/upstream.sh
 fast | par | 300 | 21 | bash tests/test_team.sh | lib/team.sh
 fast | par | 300 | 5 | bash tests/test_leadcred.sh
 fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh lib/gated_answers.py
-full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead*.py lib/merged.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/feature.sh
+full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead*.py lib/merged.py lib/journal_keys.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/feature.sh
 # The bundle of the lead's state (qargi lead state export|import, qargi lead move-check: lib/lead_state.py): 78 checks measured 19.4s in a member run
 # on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s. The second fix round's
 # checks (185 in all) took 100.9s where the 158 before it took 68.3s, back to back on one host at load 10: 1.48x, so 20s * 1.48 = 29.6s,

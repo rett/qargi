@@ -315,6 +315,7 @@ compares them with that page.
 | [`apply-checkout-dirty`](#apply-checkout-dirty) | state | 1 | live | Only a proven clean interrupted checkout may be removed |
 | [`apply-branch-raced`](#apply-branch-raced) | state | 1 | live | The branch must still match its base at deletion |
 | [`apply-branch-absence`](#apply-branch-absence) | state | 1 | live | A missing branch must have no remaining checkout registration |
+| [`apply-lead-only`](#apply-lead-only) | state | 1 | live | Only the lead applies the patches of a run |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
@@ -2878,6 +2879,15 @@ compares them with that page.
 - Fields: `branch` (ref), `record` (path).
 - Message: `cannot establish that the interrupted branch is absent`
 - Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
+
+### apply-lead-only
+
+- Rule: Only the lead applies the patches of a run.
+- Why: review apply has local verify record the refs and the output the run is held to from then on; a member that could start it would set the record its own work is compared with.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `qargi review apply is the lead's, and this call carries the member mark (QARGI_MEMBER_RUN); nothing was applied`
+- Next, for a lead: run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it
 
 ### apply-not-done
 
