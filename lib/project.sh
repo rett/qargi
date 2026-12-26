@@ -37,9 +37,9 @@
 #                                         what they mean (owner-answer-unapproved), at the leaf and at the object that holds it, also for a
 #                                         first value and for turning release.tag_sign off, and are refused in a member run; init, new and
 #                                         attach store no file whose owner answers mean something else than the stored ones. The push answers
-#                                         (lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop;
+#                                         (lead.push.local, cloud, branch_pattern, merge and release, branches.push_features, push_develop and develop_deploys;
 #                                         lib/gated_answers.py PUSH_ANSWERS) say what is pushed to origin without the owner being asked each
-#                                         time: a change that widens one, at the leaf or at lead, lead.push or branches, prints a plan of all seven
+#                                         time: a change that widens one, at the leaf or at lead, lead.push or branches, prints a plan of all eight
 #                                         and is refused (push-answer-unapproved) unless --plan names its token and --approved holds the owner's
 #                                         words, and then writes a second audit line, project:push-grant; a narrowing is plain and says what
 #                                         narrowed; a member run sets none of them, in either direction (member-lead-verb, exit 2); init, new and
@@ -398,13 +398,15 @@ if branch_name(pk):
     if pk in FLOW_NAMES or pk.startswith(FLOW_PREFIXES): bad.append("repo.parking_branch: %s is a git-flow branch; use a branch of its own such as scratch" % pk)
     if isinstance(ll, list) and pk in ll: bad.append("repo.parking_branch: %s is also in repo.long_lived; the parking branch is reset to develop, so it is not long-lived" % pk)
     if isinstance(det, list) and pk in det: bad.append("repo.parking_branch: %s is also in repo.detached" % pk)
-# branches.delete_merged, branches.push_features and branches.push_develop: what the flow does on origin (lib/feature.sh)
+# branches.delete_merged, branches.push_features and branches.push_develop: what the flow does on origin (lib/feature.sh); branches.develop_deploys: whether a push of develop
+# deploys or publishes something, the set-up answer a finish without the owner's words needs (lib/finish_auto.py)
 brs = c.get("branches", {})
-need(isinstance(brs, dict), "branches: an object like {delete_merged: local, push_features: never, push_develop: true}")
+need(isinstance(brs, dict), "branches: an object like {delete_merged: local, push_features: never, push_develop: true, develop_deploys: true}")
 if isinstance(brs, dict):
     for k in brs:
-        if k not in ("delete_merged", "push_features", "push_develop"): bad.append("branches.%s: unknown key (delete_merged, push_features, push_develop)" % k)
+        if k not in ("delete_merged", "push_features", "push_develop", "develop_deploys"): bad.append("branches.%s: unknown key (delete_merged, push_features, push_develop, develop_deploys)" % k)
     need(isinstance(brs.get("push_develop", True), bool), "branches.push_develop: true (default: feature finish pushes develop when the repository has an origin) or false (develop stays local)")
+    need(isinstance(brs.get("develop_deploys", True), bool), "branches.develop_deploys: true (a push of develop deploys or publishes something: every feature finish asks the owner) or false (it does not); no value: not answered, which asks too")
     need(brs.get("delete_merged", "local") in ("local", "local+remote"), "branches.delete_merged: local (default) or local+remote (feature finish also deletes the branch on origin)")
     need(brs.get("push_features", "never") in ("never", "when-shared", "always"), "branches.push_features: never (default), when-shared (only a branch origin already has) or always")
 # git.author: the identity qargi review apply gives the applied commits (a string 'Name <email>'; unset: the repository's user.name and user.email)
@@ -1108,13 +1110,13 @@ owner_answer_gate() {
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-# The push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop)
-# say what is pushed to origin without the owner being asked each time. A change that widens one takes a plan token over the seven rows the plan shows and
+# The push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features, push_develop and develop_deploys)
+# say what is pushed to origin without the owner being asked each time. A change that widens one takes a plan token over the eight rows the plan shows and
 # the owner's words, in set and unset alike, at the leaf and at the object that holds it (lead, lead.push, branches), judged key by key on the effective
 # value (an absent answer counts as its default); a change that widens nothing is plain for the lead; a member run changes none of them, in either
 # direction; a whole answers file (init, new, attach) holds them as stored or narrower
-push_path() { case $1 in lead|lead.push|lead.push.*|branches|branches.push_features|branches.push_develop) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a push answer
-push_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 7) }'; }   # the seven rows of push-changed on standard input, each of four fields
+push_path() { case $1 in lead|lead.push|lead.push.*|branches|branches.push_features|branches.push_develop|branches.develop_deploys) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a push answer
+push_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 8) }'; }   # the eight rows of push-changed on standard input, each of four fields
 push_rows_changes() { # [KIND]: the rows of KIND (none given: every row that changes) on standard input as "PATH OLD -> NEW, ..."
   awk -F'\t' -v k="${1:-}" '(k == "" ? $4 != "unchanged" : $4 == k) { printf "%s%s %s -> %s", (n++ ? ", " : ""), $1, $2, $3 }'
 }
@@ -1132,7 +1134,7 @@ push_member_refuse() {
   esac
 }
 # push_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH push_path names, after validate. A change that widens no push answer
-# passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the seven rows ($PLAN_ARG) and
+# passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the eight rows ($PLAN_ARG) and
 # the owner's words are given ($APPROVED); it sets PUSH_WIDE (the widened rows), PUSH_CHANGES (every changed row) and PUSH_SHA (the first 12 hex of the
 # sha256 of the push-policy line of NEWFILE, the bytes answers_put stores) for the audit line project:push-grant. Otherwise it prints the plan and the
 # token (the last line of standard output) and the refusal on standard error, and returns 1
@@ -1167,6 +1169,14 @@ push_record() { # NAME PATH: after the answers are stored, the audit line of a w
   elif [ -n "$PUSH_NARROW" ]; then
     echo "push answers of $1: narrower ($PUSH_NARROW); a narrowing takes no plan token"
   fi
+}
+# deploys_ask NAME: the set-up question about branches.develop_deploys, printed once the answers of NAME are stored without a value for it, with the command of
+# each answer. A project without a develop branch has no feature finish, so it is not asked
+deploys_ask() {
+  jq -e '((.branches // {}) | has("develop_deploys") | not) and ((.repo.long_lived // ["master", "develop"]) | index("develop") != null)' "$PROJ_DIR/$1.json" >/dev/null 2>&1 || return 0
+  echo "question for the owner, once: does a push to the develop branch of $1 deploy or publish anything? Until it is answered every feature finish asks for the owner's words."
+  echo "  yes: qargi project set $1 branches.develop_deploys true"
+  echo "  no:  qargi project set $1 branches.develop_deploys false   (prints a plan, which the owner's words apply)"
 }
 # push_refuse NEWFILE [STOREDFILE]: the check of the push answers on the routes that store a whole answers file (init, new, attach, beside owner_refuse): the
 # file holds them as stored or narrower (none stored: the defaults). A widening is refused (push-answer-unapproved, return 1); in a member run any change of
@@ -1379,20 +1389,23 @@ PY
     verify_env_commit "$n" init
     echo "project $n stored in $PROJ_DIR/$n.json"
     [ -z "$PUSH_NOTE" ] || echo "$PUSH_NOTE"
+    deploys_ask "$n"
     no_provider "$PROJ_DIR/$n.json" || true
     jq -r '"lead context window: " + (if (.lead.context_window // null) == null then "derived from the model of the session (qargi project set \($n) lead.context_window TOKENS to fix it)" else "\(.lead.context_window) tokens" end)' --arg n "$n" "$PROJ_DIR/$n.json"
     jq -r '.roles | to_entries[] | "  role \(.key): base \(.value.base), push \(.value.push.mode)" + (if .value.push.branch_pattern then " (\(.value.push.branch_pattern))" else "" end) + ", \(.value.model // "provider tier")/\(.value.effort)"' "$PROJ_DIR/$n.json";;
   new)
     # a new project: its directory, a git repository on the methodology's branches and the generic files; the plan first
     n=${1:-}; shift || true; valid_project "$n" || usage_die "new needs a project name (lower-case letters and digits)"
-    meth=gitflow dir='' url='' dep='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED='' PARAMS=()
+    meth=gitflow dir='' url='' dep='' deploys='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED='' PARAMS=()
     while [ $# -gt 0 ]; do
-      case $1 in --methodology) need_val "$1" $#; meth=$2; shift 2;; --dir) need_val "$1" $#; dir=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --deployment) need_val "$1" $#; dep=$2; shift 2;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
+      case $1 in --methodology) need_val "$1" $#; meth=$2; shift 2;; --dir) need_val "$1" $#; dir=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --deployment) need_val "$1" $#; dep=$2; shift 2;; --develop-deploys) need_val "$1" $#; deploys=$2; shift 2;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --param) need_val "$1" $#; PARAMS+=(--param "$2"); shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
     export PLAN_ARG   # need_plan reads it
     lib=$(dirname "$0")
+    case $deploys in ''|yes|no) ;; *) usage_die "--develop-deploys takes yes (a push to develop deploys or publishes something) or no";; esac
+    [ -z "$deploys" ] || [ -n "$url" ] || usage_die "--develop-deploys is stored with the answers, which needs --url too (without it: answer it after qargi project attach)"
     [ -n "$dir" ] || dir=$PWD/$n
     dir=${dir/#\~/$HOME}; case $dir in /*) ;; *) dir=$PWD/$dir;; esac
     [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") does not exist: create it first, or give --dir"
@@ -1413,13 +1426,19 @@ print(M.flow(sys.argv[2]))
 PY
     ) || exit 1
     flow=${long#*$'\n'}; long=${long%%$'\n'*}
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$dir" "$meth" "$url" "$dep" "$prov" "$provl" "$provc" "$(jq -S -c . <<<"$files")" \
-          | plan_token --basis "directory:path methodology:name url:name deployment:name provider:name provider-local:name provider-cloud:name files:name" --verb "project new" --target "$n:$(printf '%s' "${dir//[[:cntrl:]]/?}" | cut -c1-200)")
+    [ -z "$deploys" ] || [[ " $long " == *" develop "* ]] || usage_die "--develop-deploys: the $meth methodology has no develop branch"
+    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$dir" "$meth" "$url" "$dep" "$prov" "$provl" "$provc" "$(jq -S -c . <<<"$files")" ${deploys:+"$deploys"} \
+          | plan_token --basis "directory:path methodology:name url:name deployment:name provider:name provider-local:name provider-cloud:name files:name${deploys:+ develop-deploys:name}" --verb "project new" --target "$n:$(printf '%s' "${dir//[[:cntrl:]]/?}" | cut -c1-200)")
     echo "new project $n with the $meth methodology at $dir"
     echo "  git repository with the branches: $long (the first is the initial one; work starts on the last)"
     echo "  files:"; jq -r '.[].dest | "    " + .' <<<"$files"
     if [ -n "$url" ]; then echo "  qargi answers stored for $url (outside the repository)"; else echo "  no --url: the answers are stored later, when the remote exists: qargi project attach $dir --url URL"; fi
     echo "  deployment: ${dep:-not chosen (see below)}"
+    case $deploys in
+      yes) echo "  a push to develop deploys or publishes something: every feature finish asks for the owner's words";;
+      no) echo "  a push to develop deploys and publishes nothing: a feature finish whose conditions hold pushes it without asking";;
+      *) [ -z "$url" ] || [[ " $long " != *" develop "* ]] || echo "  question for the owner, once: does a push to develop deploy or publish anything? answer it with --develop-deploys yes|no (not answered: every feature finish asks)";;
+    esac
     echo "  provider: $ptxt"
     reads_warn "${provl:-$prov}" "  " "$n"
     echo
@@ -1459,6 +1478,10 @@ PY
       owner_refuse "$f" || { rm -f "$f"; exit 1; }    # nor an owner answer
       push_refuse "$f" || { rm -f "$f"; exit 1; }     # nor a push answer wider than the defaults
       trailer_refuse "$f" || { rm -f "$f"; exit 1; }  # nothing is stored, so there is no rule to weaken; a member run is refused
+      # the set-up answer comes after push_refuse: this plan shows it, its token covers it and the words of this call are for it
+      if [ -n "$deploys" ]; then
+        jq --arg d "$deploys" '.branches = ((.branches // {}) + {develop_deploys: ($d == "yes")})' "$f" > "$f.d" && mv -f "$f.d" "$f" || { rm -f "$f" "$f.d"; fail "the answer about develop could not be added; nothing stored"; }
+      fi
       answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
@@ -1471,6 +1494,10 @@ PY
       verify_env_commit "$n" new
       echo "project $n stored in $PROJ_DIR/$n.json"
       [ -z "$PUSH_NOTE" ] || echo "$PUSH_NOTE"
+      if [ "$deploys" = no ]; then
+        pol=$(python3 -I "$OWNER_PY" push-policy "$PROJ_DIR/$n.json") && audit_log "project:push-grant" "$n branches.develop_deploys (policy $(printf '%s' "$pol" | sha256sum | cut -c1-12): branches.develop_deploys null -> false)"
+      fi
+      deploys_ask "$n"
       no_provider "$PROJ_DIR/$n.json" || true
     fi
     if [ -n "$dep" ]; then echo; python3 -I "$lib/methodology.py" deployment "$meth" "$dep"; fi
@@ -1603,6 +1630,7 @@ PY
     audit_log "project:attach" "$n"
     echo "project $n stored in $sf (approved: $APPROVED)"
     [ -z "$PUSH_NOTE" ] || echo "$PUSH_NOTE"
+    deploys_ask "$n"
     no_provider "$sf" || true;;
   adopt)
     # an attached repository: create what the methodology has and the repository lacks, only where nothing exists yet; the plan first

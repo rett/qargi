@@ -93,11 +93,12 @@ rows='push answers of alpha (what is pushed to origin without the owner being as
   lead.push.merge: "ask" (unchanged)
   lead.push.release: "ask" (unchanged)
   branches.push_features: "never" (unchanged)
-  branches.push_develop: true (unchanged)'
-# the plan line, the seven rows right after it (under the one that changes what it grants), and the token line last
-[ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | sed -n '2,10p')" = "$rows" ] && [ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | grep -c .)" = 11 ] \
+  branches.push_develop: true (unchanged)
+  branches.develop_deploys: null (unchanged)'
+# the plan line, the eight rows right after it (under the one that changes what it grants), and the token line last
+[ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | sed -n '2,11p')" = "$rows" ] && [ "$(sed -n '/^plan: store the token/,$p' <<<"$out" | grep -c .)" = 12 ] \
   && [ "$(tail -1 <<<"$out")" = "plan token: $tok   (apply with: --plan $tok --approved \"<the owner's words>\" --asked \"...\"; nothing was changed)" ] \
-  && ok "the plan shows the seven push answers after its own line, the grant's one widened, and the token line asks for the owner's words" || no "seven rows: $out"
+  && ok "the plan shows the eight push answers after its own line, the grant's one widened, and the token line asks for the owner's words" || no "eight rows: $out"
 # a push answer changed between the plan and the apply: plan-stale, and nothing is made (no token file, no call to the vault)
 cp "$T/c/projects/alpha.json" "$T/alpha.saved"; v0=$(vaults)
 jq '.lead.push = {merge: "never"}' "$T/alpha.saved" > "$T/c/projects/alpha.json"
@@ -127,9 +128,9 @@ grep -q "$TOK" "$FAKE/ant.log" && no "the token appeared in an ant argument" || 
 grep -rq "$TOK" "$T/s" 2>/dev/null && no "the token is in the state directory" || ok "the token is in no log or tracker"
 jq -e '.lead.push.cloud == "branches" and .lead.push.vault_id == "vlt_NEW" and .lead.push.merge == "ask" and .lead.push.release == "ask" and .lead.push.branch_pattern == "agent/*"' "$T/c/projects/alpha.json" >/dev/null && ok "the grant is recorded in the project answers with merges and releases asked" || no "answers"
 $DA project validate alpha >/dev/null 2>&1 && ok "the project still validates" || no "validate: $($DA project validate alpha 2>&1)"
-# a rotation: the grant is already as wide, so the seven rows are unchanged and the set widens nothing
+# a rotation: the grant is already as wide, so the eight rows are unchanged and the set widens nothing
 out=$($S --from-file "$T/tokfile" 2>&1); tok=$(echo "$out" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
-[ "$(grep -c '^  [a-z_.]*: .* (unchanged)$' <<<"$out")" = 7 ] && ! grep -q '(widened)\|(narrowed)' <<<"$out" && ok "the plan of a rotation shows seven unchanged push answers" || no "rotation plan: $out"
+[ "$(grep -c '^  [a-z_.]*: .* (unchanged)$' <<<"$out")" = 8 ] && ! grep -q '(widened)\|(narrowed)' <<<"$out" && ok "the plan of a rotation shows eight unchanged push answers" || no "rotation plan: $out"
 out=$($S --from-file "$T/tokfile" --asked "user: yes" --approved "rotate the token" --plan "$tok" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grants)" = 1 ] && jq -e '.lead.push.cloud == "branches" and .lead.push.vault_id == "vlt_NEW"' "$T/c/projects/alpha.json" >/dev/null && ok "a rotation is recorded with no widening (no second project:push-grant line)" || no "rotation: rc=$rc $out"
 

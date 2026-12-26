@@ -64,10 +64,10 @@ such a file never equals that of a valid one. A value outside its order (lead.pu
 one counts as a widening.
 
   gated_answers.py push-policy FILE              the effective push answers of the answers FILE as one line of JSON
-  gated_answers.py push-changed NEWFILE [STORED]  the seven push answers, NEWFILE against STORED (absent or empty: none stored), in the order
+  gated_answers.py push-changed NEWFILE [STORED]  the eight push answers, NEWFILE against STORED (absent or empty: none stored), in the order
                                                  above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, the values as JSON and KIND widened,
                                                  narrowed or unchanged
-  gated_answers.py push-text < ROWS              the lines a plan shows for those seven rows, with what the new value grants under each that
+  gated_answers.py push-text < ROWS              the lines a plan shows for those eight rows, with what the new value grants under each that
                                                  changes (the texts of PUSH_ANSWERS); no token covers them
   gated_answers.py push-flow FILE                what the flow pushes by itself under the answers FILE, one line in the same words (qargi lead status)
 
@@ -167,7 +167,11 @@ PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading",
                     "pushed by start, merge and sync")),
                 "branches.push_develop": (True, (False, True), "develop", (
                     "not pushed by feature finish",
-                    "pushed by feature finish, under its plan and your words"))}
+                    "pushed by feature finish, under its plan and your rules for a finish (qargi help approvals)")),
+                "branches.develop_deploys": (None, (True, None, False), "a push of develop", (
+                    "deploys or publishes something, so every feature finish asks you",
+                    "is not known to deploy or publish nothing, so every feature finish asks you",
+                    "deploys and publishes nothing, so feature finish pushes develop without asking you while its other conditions hold"))}
 PUSH_HOLDERS = ("lead", "lead.push", "branches")
 WIDEST_PATTERN = "agent/*"
 PATTERN_RE = re.compile(r"agent/[A-Za-z0-9._*-]*")     # what project validate takes for lead.push.branch_pattern
@@ -220,7 +224,7 @@ def push_kind(path, old, new):
 
 
 def push_changed(new, old):
-    """The seven push answers of the answers NEW against OLD (OLD None: nothing stored), in the order of PUSH_ANSWERS: a list of
+    """The eight push answers of the answers NEW against OLD (OLD None: nothing stored), in the order of PUSH_ANSWERS: a list of
     (path, old value, new value, kind), kind widened, narrowed or unchanged."""
     a, b = push_policy(new), push_policy(old or {})
     return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
@@ -236,11 +240,11 @@ def push_meaning(path, value):
 
 
 def push_text(lines):
-    """The lines a plan shows for the seven rows LINES of push-changed: each answer, and under one that changes what its new value grants. The
+    """The lines a plan shows for the eight rows LINES of push-changed: each answer, and under one that changes what its new value grants. The
     token of a plan covers the rows and never this text. ValueError when LINES are not those rows."""
     rows = [line.split("\t") for line in lines]
     if [r[0] for r in rows] != list(PUSH_ANSWERS) or any(len(r) != 4 or r[3] not in ("widened", "narrowed", "unchanged") for r in rows):
-        raise ValueError("the seven rows of push-changed are expected")
+        raise ValueError("the eight rows of push-changed are expected")
     out = []
     for path, old, new, kind in rows:
         if kind == "unchanged":

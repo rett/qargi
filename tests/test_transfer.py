@@ -887,6 +887,13 @@ class Import(Env):
         got, err = imported(wide, {"lead": {"push": grant}, "branches": {"push_features": "always"}}, "e.tar.gz")
         self.assertEqual((got["lead"], got["branches"]), (wide["lead"], wide["branches"]))
         self.assertNotIn("the push answers", err)
+        # the set-up answer branches.develop_deploys: no archive brings a no, and none takes the yes of this machine away
+        got, err = imported({"branches": {"develop_deploys": False}}, {}, "f.tar.gz")
+        self.assertNotIn("branches", got)
+        self.assertIn("would add, change or remove branches.develop_deploys, " + note, err)
+        for n, theirs in enumerate(({"branches": {"develop_deploys": False}}, {})):
+            got, err = imported(theirs, {"branches": {"develop_deploys": True}}, "g%d.tar.gz" % n)
+            self.assertEqual(got["branches"], {"develop_deploys": True})
 
     def test_the_archive_cannot_set_the_render_answers(self):
         # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them

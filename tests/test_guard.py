@@ -11527,9 +11527,9 @@ class LeadStateIsTheLeads(HookCase):
         self.assertIn(words, r.stderr, c)
 
     def test_the_push_answers_and_the_verbs_of_the_cloud_grant_are_the_leads(self):
-        push = "changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report"
+        push = "changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop, branches.develop_deploys: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report"
         for path, c in (("lead.push.local", "qargi project set demo lead.push.local true"), ("lead", "qargi project set demo lead '{\"push\": {\"local\": true}}'"),
-                        ("branches", "qargi project set demo branches '{\"push_features\": \"always\"}'"), ("branches.push_develop", "qargi project set demo branches.push_develop false"),
+                        ("branches", "qargi project set demo branches '{\"push_features\": \"always\"}'"), ("branches.push_develop", "qargi project set demo branches.push_develop false"), ("branches.develop_deploys", "qargi project set demo branches.develop_deploys false"),
                         ("lead.push", "qargi project set demo lead.push '{\"cloud\": \"none\"}'"), ("lead.push.credential_file", "qargi project set demo lead.push.credential_file /x/f"),
                         ("branches.push_features", "bash lib/project.sh set demo branches.push_features never"), ("lead.push.cloud", "bash -c 'qargi project set demo lead.push.cloud branches'")):
             self.refused(c, "qargi project set of %s %s" % (path, push))

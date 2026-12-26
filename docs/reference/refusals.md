@@ -2078,11 +2078,11 @@ compares them with that page.
 ### push-answer-unapproved
 
 - Rule: A widening of a push answer takes a plan token and the owner's words.
-- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
+- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
 - Exit 1, live.
 - Fields: none.
 - Message: `the widening of a push answer has no plan token and owner's words that cover it`
-- Next, for a lead: show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
+- Next, for a lead: show the plan of the eight push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
 - Printed at 2 sites; the catalogue lists them.
 
 ### trailer-rule-unapproved

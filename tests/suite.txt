@@ -330,9 +330,9 @@ fast | par | 300 | 16 | python3 tests/test_sign_check.py | bin/qargi-sign-check 
 # validated, and every change of their meaning gated at leaf, parent and whole-file writes, also when nothing was stored: 87s as its builder
 # measured; budget 90s.
 full | par | 300 | 90 | python3 tests/test_owner_answers.py | lib/gated_answers.py lib/project.sh lib/release_sign.py lib/owner_sig.py lib/commands.py tests/hermetic.py
-# Push answers (lib/gated_answers.py PUSH_ANSWERS): the seven paths with their defaults and orders, push_policy, push_changed (widened, narrowed,
+# Push answers (lib/gated_answers.py PUSH_ANSWERS): the eight paths with their defaults and orders, push_policy, push_changed (widened, narrowed,
 # unchanged; the branch pattern; a value outside its order) and the verbs push-policy and push-changed: 2.0s on the test host at load 8.7
-# (not the reference machine). With the gate of project set, unset, init, new and attach (the plan of the seven rows and its token, the owner's
+# (not the reference machine). With the gate of project set, unset, init, new and attach (the plan of the eight rows and its token, the owner's
 # words, the audit line project:push-grant, a member run refused both ways): 50.3s on the test host at load 12 beside one other step (not the
 # reference machine); budget ceil(50.3 * 1.10) = 56s.
 fast | par | 300 | 56 | python3 tests/test_push_answers.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/refusals.json tests/hermetic.py
