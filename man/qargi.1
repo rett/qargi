@@ -27,6 +27,8 @@ You decide: the coordinator re\-verifies everything an agent returns (qargi revi
 .SH APPROVALS
 A command that requires a plan token prints a plan first. The plan ends with a plan token, a hash of what would be done.
 .PP
+qargi report approvals counts, from the audit log, how often each verb had your words, repeated ones or none.
+.PP
 To apply, run the same command with \-\-plan TOKEN, and with \-\-approved "your words" where the verb asks for them (below: which do). If the plan changed in between, the token no longer matches and nothing happens.
 .PP
 Add \-\-json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command line to run once the person has agreed (the call as given, without \-\-json, plus \-\-plan TOKEN, and \-\-approved with a placeholder for the person's own words where the verb asks for them). The token is never searched for in the text: skill|tool import, seal and update write it to a structured result (\-\-plan\-out, in a private directory \-\-json makes, or the FILE the call gives), read only when the call succeeded and wrote it then, and any other verb gives one only when its last line is the token line in full. A verb that gave no token (it ran, or refused, or printed the token elsewhere) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error messages stay on stderr. \-\-json never supplies \-\-plan or \-\-approved, and a call that carries them runs as it would without \-\-json, wrapped the same way with a null token. A verb that describes a \-\-json option of its own keeps it.
@@ -4778,7 +4780,12 @@ qargi status [SID|NAME]
 .B qargi report
 Cost per applied change, what waits for review, what looks stuck.
 .PP
-Read\-only. From the session tracker: per instance and in total, the sessions by review state and status, the spend (list_cost, in the units of the budget flags: cents, per the docs) and the spend per applied session, how long each session pending review has waited (oldest first), the sessions that look stale (running, or idle and pending review, with no refresh for \-\-stale\-after), the idle sessions split by why they stopped when that is recorded, and the time from creation to close. A second section lists local runs from the run directories qargi local prepare made: finished (manifest DONE or BLOCKED), no manifest and still changing, or no manifest and quiet for \-\-local\-stale\-after (possibly stalled). The output says what it cannot tell you; it never prints a session's note or request.
+Read\-only. From the session tracker: per instance and in total, the sessions by review state and status, the spend (list_cost, in the units of the budget flags: cents, per the docs) and the spend per applied session, how long each session pending review has waited (oldest first), the sessions that look stale (running, or idle and pending review, with no refresh for \-\-stale\-after), the idle sessions split by why they stopped when that is recorded, and the time from creation to close. A second section lists local runs from the run directories qargi local prepare made: finished (manifest DONE or BLOCKED), no manifest and still changing, or no manifest and quiet for \-\-local\-stale\-after (possibly stalled). The output says what it cannot tell you; it never prints a session's note or request. approvals reads the audit log instead and counts, for each verb and project, the lines with the owner's words, how many of those repeat words used before (a count: no word is printed, nor a hash of one) and the lines without words. For feature finish it gives the finishes without and with words, those begun and not completed, and the time from the passing suite run to the finish, called at most this long waiting, since the reviews are in it. A verb whose words mostly repeat is named as a candidate for a change of class (qargi help approvals); nothing is changed. A line that cannot be read is counted and named by its number, a rotated log beside the file is named and not read, and the output says what is not measured. It exits 1 when the log cannot be read. docs/flow/owner\-rules.md says what each count means.
+.RS
+.nf
+qargi report [WHAT]
+.fi
+.RE
 .RS
 .TP
 .BI "\-\-since " "DATE"
@@ -4806,8 +4813,18 @@ also scan DIR/qargi.* for local runs the registry does not list (or set QARGI_RU
 .RE
 .RS
 .TP
+.BI "\-\-days " "N"
+with approvals: the lines of the last N days, 1 to 3650 (default 30).
+.RE
+.RS
+.TP
+.BI "\-\-project " "PROJECT"
+with approvals: only the lines that name this project.
+.RE
+.RS
+.TP
 .B \-\-json
-print the figures as JSON.
+print the figures as JSON; with approvals one document of the kind qargi\-report\-approvals (qargi help json qargi\-report\-approvals).
 .RE
 .TP
 .B qargi noticed
@@ -6028,7 +6045,7 @@ read the token from a file instead of asking.
 .BI "status " "[PROJECT]"
 Show what is in place and what is missing.
 .br
-It lists who may push: the members; this session (lead.push.local); flow, what feature start, merge and sync and feature finish push by themselves (branches.push_features, branches.push_develop); words, only for push answers wider than the defaults, what the newest project:push\-grant line of the audit log says of them: the words it recorded when it stored the grant that is stored now, that the stored grant is not the one it recorded, or that no such line is recorded. That line is a record to read, never an approval: whoever writes the log, or imports an archive, can add one. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push rules, deployment and members. Only those cloud lines ask the cloud: a project with no cloud grant needs no login.
+It lists who may push: the members; this session (lead.push.local); flow, what feature start, merge and sync and feature finish push by themselves (branches.push_features, branches.push_develop); words, only for push answers wider than the defaults, what the newest project:push\-grant line of the audit log says of them: the words it recorded when it stored the grant that is stored now, that the stored grant is not the one it recorded, or that no such line is recorded. That line is a record to read, never an approval: whoever writes the log, or imports an archive, can add one; rules, the owner's rules in effect in short (qargi prefs show has them all); no words, the finishes and the pushes of the project and the upgrades of qargi made without the owner's words since the last recorded start, resume or compaction of a session of the project, or in the last 7 days when none is recorded (the line says which). It reads the last 4 MiB of the audit log and of the ref journal and says when there was more. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push rules, deployment and members. Only those cloud lines ask the cloud: a project with no cloud grant needs no login.
 .RE
 .RS
 .TP

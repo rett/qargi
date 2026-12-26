@@ -99,6 +99,7 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-local-list` | `local list --json` | `qargi-setup` |
 | `qargi-local-list` | `local list --lanes --json` | `qargi-setup` |
 | `qargi-suite-queue` | `suite status --json` | `qargi-setup` |
+| `qargi-report-approvals` | `report approvals --json` | nothing |
 | `qargi-capability` | `capability show CAP --json` | nothing |
 | `qargi-capability-list` | `capability list --json` | nothing |
 | `qargi-research-report` | `discover research ID --json` | nothing |
@@ -192,6 +193,7 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-history-stats` | 1 | `history stats --json` | standard output |
 | `qargi-local-list` | 1 | `local list --json`, `local list --lanes --json` | standard output |
 | `qargi-suite-queue` | 1 | `suite status --json` | standard output |
+| `qargi-report-approvals` | 1 | `report approvals --json` | standard output |
 | `qargi-capability` | 1 | `capability show CAP --json` | standard output |
 | `qargi-capability-list` | 1 | `capability list --json` | standard output |
 | `qargi-research-report` | 1 | `discover research ID --json` | standard output |

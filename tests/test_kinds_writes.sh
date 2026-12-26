@@ -343,6 +343,7 @@ call qargi-history-stats "history stats --json" lo normal "" "0,1" -- history st
 call qargi-local-list "local list --json" lo normal "qargi-setup" "0,1" -- local list --json
 call qargi-local-list "local list --lanes --json" lo normal "qargi-setup" "0,1" -- local list --lanes --json
 call qargi-suite-queue "suite status --json" lo normal "qargi-setup" "0,1" -- suite status --json
+call qargi-report-approvals "report approvals --json" lo normal "" "0" -- report approvals --json
 
 # ---------------------------------------------------------------- (3) a call maps to its key by `forms`, and what it writes is judged against that key's list
 # sample KIND WORLD TOKENS...: the key of the call, found by the forms of the registry, and the call run and judged against it

@@ -1988,15 +1988,23 @@ COMMANDS = {
                  "with no refresh for --stale-after), the idle sessions split by why they stopped when that is recorded, and the time "
                  "from creation to close. A second section lists local runs from the run directories qargi local prepare made: finished "
                  "(manifest DONE or BLOCKED), no manifest and still changing, or no manifest and quiet for --local-stale-after "
-                 "(possibly stalled). The output says what it cannot tell you; it never prints a session's note or request."),
-        "scripts": ["report.py"],
+                 "(possibly stalled). The output says what it cannot tell you; it never prints a session's note or request. "
+                 "approvals reads the audit log instead and counts, for each verb and project, the lines with the owner's words, how many of those repeat words used before (a count: no word is printed, nor a "
+                 "hash of one) and the lines without words. For feature finish it gives the finishes without and with words, those begun and not completed, and the time from the passing suite run to the "
+                 "finish, called at most this long waiting, since the reviews are in it. A verb whose words mostly repeat is named as a candidate for a change of class (qargi help approvals); nothing is "
+                 "changed. A line that cannot be read is counted and named by its number, a rotated log beside the file is named and not read, and the output says what is not measured. It exits 1 when the "
+                 "log cannot be read. docs/flow/owner-rules.md says what each count means."),
+        "scripts": ["report.py", "approvals_report.py"],
+        "usage": [("WHAT", ("approvals",), True)],
         "opts": [opt("--since", "only sessions and runs started on or after this date (2026-10-01)", "DATE"),
                  opt("--instance", "only this instance's sessions (leaves the local runs out)", "NAME", "instance"),
                  opt("--stale-after", "a running or idle-pending cloud session unseen for this long looks stale (default 2h)", "DURATION"),
                  opt("--local-stale-after", "a local run without a manifest and without file changes for this long is possibly stalled (default 30m)", "DURATION"),
                  opt("--runs-root", "also scan DIR/qargi.* for local runs the registry does not list (or set QARGI_RUNS_ROOT)", "DIR", "dir"),
-                 opt("--json", "print the figures as JSON")],
-        "examples": ["qargi report", "qargi report --since 2026-10-01 --instance acme-build --json"],
+                 opt("--days", "with approvals: the lines of the last N days, 1 to 3650 (default 30)", "N"),
+                 opt("--project", "with approvals: only the lines that name this project", "PROJECT", "project"),
+                 opt("--json", "print the figures as JSON; with approvals one document of the kind qargi-report-approvals (qargi help json qargi-report-approvals)")],
+        "examples": ["qargi report", "qargi report --since 2026-10-01 --instance acme-build --json", "qargi report approvals --days 14", "qargi report approvals --project acme --json"],
     },
     "watch": {
         "summary": "Wait for a cloud session to stop; prints one line when it does",
@@ -3193,7 +3201,10 @@ COMMANDS = {
                                  "by themselves (branches.push_features, branches.push_develop); words, only for push answers wider than the defaults, what the newest "
                                  "project:push-grant line of the audit log says of them: the words it recorded when it stored the grant that is stored now, that the "
                                  "stored grant is not the one it recorded, or that no such line is recorded. That line is a record to read, never an approval: whoever "
-                                 "writes the log, or imports an archive, can add one. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push "
+                                 "writes the log, or imports an archive, can add one; "
+                                "rules, the owner's rules in effect in short (qargi prefs show has them all); no words, the finishes and the pushes of the project and the upgrades of qargi made without the "
+                                "owner's words since the last recorded start, resume or compaction of a session of the project, or in the last 7 days when none is recorded (the line says which). It reads "
+                                "the last 4 MiB of the audit log and of the ref journal and says when there was more. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push "
                                  "rules, deployment and members. Only those cloud lines ask the cloud: a project with no cloud grant needs no login.")),
             "revoke": verb("Take the grant away", [("PROJECT", "project:teams")],
                            desc=("Removes the tool and the Push rules, detaches and archives the credential, deletes the token file. Revoke the token on GitHub yourself. "
@@ -3865,6 +3876,7 @@ TOPICS = {
         ]),
     "approvals": ("Plans, tokens and your go-ahead", [
         "A command that requires a plan token prints a plan first. The plan ends with a plan token, a hash of what would be done.",
+        "qargi report approvals counts, from the audit log, how often each verb had your words, repeated ones or none.",
         "To apply, run the same command with --plan TOKEN, and with --approved \"your words\" where the verb asks for them (below: which do). If the plan changed in between, the token no longer "
         "matches and nothing happens.",
         "Add --json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command "
