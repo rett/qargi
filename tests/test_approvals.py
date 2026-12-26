@@ -68,7 +68,7 @@ class Table(unittest.TestCase):
         for gone in ("test_command", "local clean"):            # the verb asks for these itself now: a change of the checks, and a discard that cannot be archived
             self.assertNotIn(gone, text)
         self.assertIn("test_command", DOC["verbs"]["project set"]["why"])
-        self.assertIn("once it is archived", DOC["verbs"]["local clean"]["go"])
+        self.assertIn("once archived", DOC["verbs"]["local clean"]["go"])
         self.assertIn("runs-archive", DOC["verbs"]["local clean"]["undo"])
 
     def test_the_verbs_that_read_their_answer_from_a_file_are_marked(self):
