@@ -302,4 +302,4 @@
 7 bash tests/test_runner_skips.sh
 71 bash tests/test_suite_quiet.sh
 1 python3 tests/test_approvals.py
-28 python3 tests/test_prefs.py
+50 python3 tests/test_prefs.py
