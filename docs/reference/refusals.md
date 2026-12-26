@@ -54,6 +54,7 @@ compares them with that page.
 | [`import-path-form`](#import-path-form) | acquisition | 1 | live | The path of a pack in its source is relative and stays inside the source |
 | [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
+| [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
 | [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges |
@@ -391,6 +392,15 @@ compares them with that page.
 - Printed at 1 site; the catalogue lists them.
 
 ## Class approval
+
+### always-ask
+
+- Rule: A verb of the owner's rule always_ask runs only with the owner's words.
+- Why: the owner put it on the list of what is asked in addition; the start of a session says so, and the verb keeps to it whoever runs it.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `the owner's rule always_ask names {verb}, and this call has no words of the owner; nothing was run`
+- Next, for a lead: say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)
 
 ### approval-missing
 

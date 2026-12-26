@@ -1,6 +1,16 @@
 {
   "schema": 1,
   "codes": {
+    "always-ask": {
+      "rule": "A verb of the owner's rule always_ask runs only with the owner's words",
+      "why": "the owner put it on the list of what is asked in addition; the start of a session says so, and the verb keeps to it whoever runs it",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "the owner's rule always_ask names {verb}, and this call has no words of the owner; nothing was run",
+      "next": {"lead": "say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)", "host": "say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)"}
+    },
     "verify-env-invalid": {
       "rule": "The verify.environment answer is a valid declaration",
       "why": "the launcher judges the declaration, so one list says what is valid; a declaration with a problem would start the suite under something other than what was written",
