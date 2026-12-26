@@ -50,6 +50,8 @@
 #                                         branch into repo.long_lived or upstream.into that a finish read until now; the audit line is
 #                                         project:trailer-rule-weakened; switching it on and a stricter rule are plain; a member run changes the
 #                                         review answers of the rule in neither direction; init, new and attach store no file that weakens it
+#                                         repo.path: a change of it takes a plan token and the owner's words while the owner's rules of the
+#                                         project ask more (repo-path-unapproved, lib/prefs.py); init keeps it then
 #   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
 #                                         that take a plan token; the options are for verify.environment, the owner answers, the push answers and the attribution rule only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
 #                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
@@ -1185,6 +1187,41 @@ push_refuse() {
   fi
   PUSH_NOTE="note: the answers narrow the push answers of $n ($changes)"
 }
+# The repository of a project whose rules ask more (lib/prefs.py leftover): a session reads the rules of the projects that hold its repository, so a change of
+# repo.path takes them from the sessions in the old one. While there is such a rule, set and unset take a plan token and the owner's words for it and a whole
+# answers file (init) keeps the path; without one a moved checkout is a plain command. A member run is refused (member-lead-verb, exit 2).
+# repo_path_move NAME NEWFILE: sets MOVE_OLD, MOVE_NEW and MOVE_KEYS when NEWFILE makes such a change (all empty: none); 1 when it cannot be told
+repo_path_move() {
+  local row rc=0
+  MOVE_OLD='' MOVE_NEW='' MOVE_KEYS=''
+  [ -f "$PROJ_DIR/$1.json" ] || return 0
+  row=$(python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _moves "$1" "$2") || rc=$?
+  [ "$rc" != 2 ] || exit 2
+  [ "$rc" = 0 ] || { echo "qargi: whether the change takes the owner's rules of $1 from its repository could not be told; nothing changed" >&2; return 1; }
+  [ -z "$row" ] || IFS=$'\t' read -r MOVE_OLD MOVE_NEW MOVE_KEYS <<<"$row"
+}
+# repo_path_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of repo or repo.path, after validate
+repo_path_gate() {
+  local tok
+  repo_path_move "$1" "$3" || return 1
+  [ -n "$MOVE_OLD" ] || return 0
+  tok=$(printf '%s\n%s\n%s\n%s\n%s\n' "$1" "$2" "$MOVE_OLD" "$MOVE_NEW" "$MOVE_KEYS" \
+        | plan_token --basis "project:name path:name old-repository:path new-repository:path rules:name" --verb "project $4" --target "$1:$2")
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi
+  echo "plan: project $4 $1 $2 takes the owner's rules of $1 that ask more ($MOVE_KEYS) from the sessions in $MOVE_OLD; the repository would be: $MOVE_NEW"
+  echo "qargi: repo-path-unapproved: $2 would change the repository of $1, whose rules ask more ($MOVE_KEYS); it takes a plan token and the owner's words; nothing changed" >&2
+  if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
+  if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
+  else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
+  return 1
+}
+# repo_path_refuse NAME NEWFILE: the check of init, beside owner_refuse; attach shows the change in its own plan, which takes the owner's words
+repo_path_refuse() {
+  repo_path_move "$1" "$2" || return 1
+  [ -n "$MOVE_OLD" ] || return 0
+  echo "qargi: repo-path-unapproved: the answers would change the repository of $1 from $MOVE_OLD to $MOVE_NEW, and its rules ask more ($MOVE_KEYS), which no whole answers file does: leave repo.path as it is stored, and change it with qargi project set $1 repo.path DIR, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
 # The attribution rule (review.trailer_policy reject; lib/gated_answers.py TRAILER_ANSWERS has the four answers it is read from and what weakens it). A
 # change that weakens it while it is on takes a plan token over the four rows the plan shows and the owner's words, in set and unset alike; switching it
 # on, a stricter rule and every change while it is off are plain for the lead. A member run changes neither review.trailer_policy nor
@@ -1332,6 +1369,7 @@ PY
     owner_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     push_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     trailer_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    repo_path_refuse "$n" "$ans" || exit 1
     id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
     ans_stage
@@ -1492,7 +1530,11 @@ PY
         ans=$(jq -c --argjson v "$(jq -c .ok <<<"$pm")" '.models = ((.models // {}) | if type == "object" then . else {} end) + {provider: $v}' <<<"$ans")
       fi
     fi
-    tok=$(jq -S -c . <<<"$ans" | plan_token)
+    # the plan is the answers and, when they take rules that ask more from the sessions of the old repository, the line that says so: the token is of both
+    MOVE_OLD='' moved=''
+    if [ -n "$stored" ] && [ -n "$force" ]; then repo_path_move "$n" /dev/stdin <<<"$ans" || exit 1; fi
+    [ -z "$MOVE_OLD" ] || moved="the rules of $n that ask more ($MOVE_KEYS) would no longer be read by the sessions in $MOVE_OLD: the owner's words are for that too"
+    tok=$({ jq -S -c . <<<"$ans"; [ -z "$moved" ] || printf '%s\n' "$moved"; } | plan_token)
     jq -r '"project \(.answers.project) from \(.found.path)\nread from: \(.found.ref | if . == "" then "no commit" else . end) (\(.found.ref_why); the checked-out branch is \(.found.current_branch | if . == "" then "none" else . end), the working tree is not read)\nmethodology: \(.methodology)\nremote (origin as read): \(.found.remote // "none")" + (if (.found.remote // "") != "" and .found.url != .found.remote then "\nrepo.url (normalised to https, no .git, no credentials): \(.found.url)" else "" end) + "\nlong-lived branches: \(.answers.repo.long_lived | join(", "))\nversion: \(.found.version.file // "not found") \(.found.version.value // "")\ntags: \(.found.tags.count) (\(.found.tags.pattern | if . == "" then "no semantic pattern" else . end))\nchangelog: \(.found.changelog.file // "none")\ntest command: \(.found.test_command | if . == "" then "not found" else . end)\nCI workflows: \(.found.ci_workflows | if length == 0 then "none" else join(", ") end)"' <<<"$det"
     [ -z "$stored" ] || gates_lines "$sf"   # the stored answers' gates: they replace the detected test command in the verify verbs
     if [ -n "$stored" ]; then
@@ -1535,6 +1577,7 @@ PY
     fi
     if [ -z "$APPROVED" ]; then
       echo "stored answers would be:"; jq . <<<"$ans"
+      [ -z "$moved" ] || echo "$moved"
       reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")" "" "$n"
       no_provider /dev/stdin "$n" <<<"$ans" || true   # attach does not guess a provider and stores none
       echo "plan token: $tok   (store with: qargi project attach $dir --plan $tok --approved \"...\"${force:+ --force})"
@@ -1661,7 +1704,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does); $path takes neither";; esac
+    case $path in verify|verify.*|repo.path|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
     # the id of the project is made once by qargi and no verb changes it
@@ -1764,6 +1807,7 @@ PY
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" set || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
+    case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" set || exit 1;; esac
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"
@@ -1785,7 +1829,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does); $path takes neither";; esac
+    case $path in verify|verify.*|repo.path|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     # the check answers 0 (a member run) or 3 (not one); any other status (python missing, the module unreadable, a traceback) is a failure to tell,
     # and an unknown caller is refused (fail closed), with python's own message left on stderr
@@ -1813,6 +1857,7 @@ PY
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" unset || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
+    case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" unset || exit 1;; esac
     if owned_path "$path"; then owned_drop "$n"; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac
@@ -1923,6 +1968,9 @@ PY
     orc=0; owned_py has "$n" || orc=$?
     case $orc in 0) echo "  the approved copy of runs.owned_refs is forgotten with it (approved/owned-refs.json)";; 1) ;; *) fail "the approved copy of runs.owned_refs of $n could not be read; nothing was removed";; esac
     jq -r '.suite_signers | if . == null then empty else "  the signers accepted for whole-suite runs on another host, removed: \(.path)" end' <<<"$scan"
+    jq -r 'if .rules == null then empty elif .rules.keep | not then "  the owner'"'"'s rules for the project, removed: \(.rules.file)"
+      else "  the owner'"'"'s rules for the project stay: \(.rules.file) (" + (if .rules.keys == [] then "the file cannot be read" else "taking \(.rules.keys | join(", ")) away could make qargi ask less" end) + "); a project stored again under this name has them; to drop them the owner runs, in a terminal: "
+        + (if .rules.keys == [] then "rm \(.rules.file | @sh)" else "qargi prefs unset --project \(.project) \(.rules.keys | @sh)" end) end' <<<"$scan"
     jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository'"'"'s exclude file (a runtime that keeps its member files there)" end' <<<"$scan"
     echo "  not touched: the repository's branches, history and files except the member files above (no git operation changes anything); the marshal records, the audit log, the project's memory, the rendered packs and member render, the stored plans"
     jq -r '.stays[] | "  stays: \(.) (a file of the marshal of \($n); the removal leaves it)"' --arg n "$n" <<<"$scan"
@@ -1996,6 +2044,7 @@ PY
     orc=0; owned_py forget "$n" || orc=$?
     case $orc in 0|1) ;; *) remove_stopped "the approved copy of runs.owned_refs could not be forgotten (approved/owned-refs.json)";; esac
     rm -f "$DA_STATE/marshal/$n.suite-signers" || remove_stopped "the suite signers $DA_STATE/marshal/$n.suite-signers could not be removed"
+    { python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _removed "$n" "$APPROVED" && rm -f "$DA_STATE/rules-delivered/$n.json"; } || remove_stopped "the owner's rules for the project could not be removed"
     rm -f "$PROJ_DIR/$n.json" || remove_stopped "the stored answers $PROJ_DIR/$n.json could not be removed"
     audit_log "project:remove" "$n ($nm member(s)) removed"
     echo "removed project $n: its stored answers and $nm member(s)"

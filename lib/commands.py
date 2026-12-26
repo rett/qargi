@@ -7,6 +7,16 @@ Argument and option value types drive completion: project (left out inside the p
 the verbs that remove a project take it), instance, team, role, session, pack-skill,
 pack-tool, member, file, dir, none, or a tuple of fixed words."""
 
+import os
+import sys
+
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import approvals as _APPROVALS  # noqa: E402  the class table of the verbs that ask the owner (lib/approvals.json), for the topic `approvals`
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferences.json"), encoding="utf-8") as _f:
+    _PREFERENCES = __import__("json").load(_f)["keys"]                   # the keys of the owner's rules, for qargi help prefs
+
 TAGLINE = "A gathering place for agent work: dispatch, review, remember."
 
 INTRO = (
@@ -26,8 +36,6 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 def _provider_models():
     """The model ids and aliases of the shipped runtimes (lib/provider.py, their catalogs followed), for completion."""
-    import os, sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import provider as P
     out = []
     for n in P.names(P.PROVIDERS):
@@ -92,6 +100,8 @@ GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb,
                              "any other verb only as its last line, the token line in full, so a --dry-run, which ends with its own report, gives none); never supplies --plan or --approved")]
 
 PROJECT_OPT = opt("--project", "the project, instead of the one inferred from here", "PROJECT", "project")
+PERSON_OPT = opt("--person", "the person's rules, which hold in every project")
+RULES_OPT = opt("--project", "the rules of one stored project", "NAME", "project")
 MEMBER_PROJECT_OPT = opt("--project", "the project the member belongs to (default: the one in effect when it has the member, else the only project that has it)", "PROJECT", "project")
 AS_OPT = opt("--as", "act as this lead identity (default: the identity in QARGI_LEAD, else the anonymous one: the instance id of this qargi state)", "ID")
 FLOW_UNREACHABLE_OPT = opt("--assume-unreachable-ok", "go on although the shared marshal cannot be asked because its remote cannot be reached (without it that is a refusal, exit 3, nothing changed); recorded as marshal:unreachable-ok in the audit log")
@@ -158,6 +168,8 @@ OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what 
                       "holds it (owner, grants, release), also a first value and turning release.tag_sign off, is refused with a plan token (owner-answer-unapproved, exit 1, nothing "
                       "changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2); one that changes nothing of what they mean (an absent "
                       "answer counts as its default, so release.tag_sign false where it is absent) is plain.")
+REPO_PATH_NOTE = ("While the owner's rules of the project (qargi prefs) ask more than the built-in ones do, a change of repo.path takes a plan token and the owner's words (repo-path-unapproved, "
+                  "exit 1, nothing changed): a session in the old repository would no longer read them. Without such a rule it is plain.")
 PUSH_ANSWERS_NOTE = ("The push answers say what is pushed to origin without the owner being asked each time: lead.push.local, lead.push.cloud, lead.push.branch_pattern, "
                      "lead.push.merge, lead.push.release, branches.push_features and branches.push_develop. One gets wider only with the owner's words: a set or unset that "
                      "widens one, at the leaf or as a whole lead, lead.push or branches object (judged key by key; an absent answer counts as its default), prints a plan of "
@@ -231,7 +243,7 @@ GROUPS = [
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
-    ("Lead and credentials", ["lead", "credential", "owner", "hook"]),
+    ("Lead and credentials", ["lead", "prefs", "credential", "owner", "hook"]),
     ("Export and import", ["export", "import"]),
     ("Other", ["upgrade", "help", "version"]),
 ]
@@ -257,6 +269,7 @@ COMMANDS = {
                                "a file that changes either is refused (render-answer-unapproved, exit 1, nothing stored); change them with qargi project set NAME render.owner|render.broker VALUE, which takes a plan token and the owner's words. "
                                "The owner answers (owner.*, release.tag_sign, grants.*; see project set) must mean in the file what they mean as stored (an absent answer counts as its default; none stored: "
                                "every one at its default): a file that changes one is refused (owner-answer-unapproved, exit 1, nothing stored); change them with qargi project set|unset, which takes a plan token and the owner's words. "
+                               "With --force, repo.path stays as stored while the owner's rules of the project (qargi prefs) ask more (repo-path-unapproved, exit 1, nothing stored); change it with qargi project set. "
                                + PUSH_FILE_NOTE + " " + TRAILER_FILE_NOTE + " The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
@@ -349,7 +362,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " " + PUSH_ANSWERS_NOTE + " " + TRAILER_RULE_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them), to the push answers (lead, lead.push or a key below it, branches, branches.push_features and branches.push_develop), to the answers of the attribution rule (review, review.trailer_policy, review.reject_trailers, repo, repo.long_lived, and upstream or a key below it) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " " + PUSH_ANSWERS_NOTE + " " + TRAILER_RULE_NOTE + " " + REPO_PATH_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them), to the push answers (lead, lead.push or a key below it, branches, branches.push_features and branches.push_develop), to the answers of the attribution rule (review, review.trailer_policy, review.reject_trailers, repo, repo.long_lived, and upstream or a key below it), to repo.path and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -361,7 +374,7 @@ COMMANDS = {
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
                                 + VERIFY_ENV_UNSET + " The owner answers (owner.*, release.tag_sign, grants.*) are removed as project set changes them: a removal of one, or of the object that holds it, "
-                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1)."),
+                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1). " + REPO_PATH_NOTE),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
                          desc=("The answers go to standard output as JSON (so they can be piped). When the project declares gates, which replace the test command in feature verify and release verify, "
@@ -394,6 +407,8 @@ COMMANDS = {
                                  "the approved verify.environment declaration the state keeps for the project (verify-env.json), so that a project made again under the name is not compared with it, "
                                  "the approved copy of runs.owned_refs (approved/owned-refs.json), "
                                  "and the signers the owner accepted for its whole-suite runs on another host (qargi marshal signers add --suite), so that the acceptance does not pass to a project made again under the name. "
+                                 "The owner's rules for the project (qargi prefs) go too, but only when that makes qargi ask no less: otherwise they stay, the plan says which and why and how the owner drops them, "
+                                 "and a project stored again under the name has them. "
                                  "With --plan TOKEN and --approved WORDS it reads what could hold the removal back once more (a hold that appeared since the plan refuses the apply as the plan does, and so does a change of what the token covers) and the approved declarations, writes the audit line project:remove with the words (begun) and only then removes the members one by one, the approved declaration and copy, the suite signers and the stored answers, and ends with a second line (removed). A step that fails part way leaves what was removed removed and the stored answers in place, writes a line that says after how many members it stopped, and exits 1; a new plan then lists what is left. It touches the repository only through the member files the plan lists (a runtime that keeps them in the checkout, link none, for example a member file in the runtime's agents directory: the apply deletes those files "
                                  "and takes out the exact line qargi wrote for each in the repository's exclude file, through lib/checkout_exclude.py; a member file the repository tracks is "
                                  "neither deleted nor its line touched, and refuses the plan and the apply with checkout-tracked-conflict, exit 1, before anything changes) and runs no git command that changes anything: no branch, no commit, no other file of the work tree. The marshal records, the audit log, the project's memory, the rendered packs and member render, and the stored plans stay (the plan lists the marshal's own files that are there, the switch file and the allowed signers, as stays lines). "
@@ -513,7 +528,8 @@ COMMANDS = {
                                "it may write (OUT and TMP), how to write its report, how to test patches in a copy, and what is refused. The lead's card lists the gated verbs by area, the verbs only a terminal runs, "
                                "that a token dies when what it hashed changes (qargi release fix VERSION --record and the dry run before asking), whose words --approved is, and the line 'members STALE or DRIFT as of TIME', "
                                "read from STATE/agent-states.json, which qargi agent list writes (no stored reading, no line); a line that names a rule whose code is not live in the catalogue is left out. "
-                               "The task block carries the member card, and the lead's session-start hook loads the lead card; a runtime with no start hook runs qargi role card lead. "
+                               "The task block carries the member card, and the lead's session-start hook loads the lead card; a runtime with no start hook runs qargi role card lead, which prints the owner's rules (qargi prefs) before the card, "
+                               "for --project or the project in effect; the JSON object holds the card alone, and a member's run gets the card alone. "
                                "--project is where the lead card reads the stored member states. Exit status: 0; 1 for a role or a run that is not there; 2 for a usage error."),
                          examples=["qargi role card lead", "qargi role card review --run RUN", "qargi role card build --json"]),
         },
@@ -2177,6 +2193,36 @@ COMMANDS = {
                            desc="Asked each time: without the facts it prints what it needs and why. A failed result removes the earlier record."),
         },
     },
+    "prefs": {
+        "summary": "The owner's lasting rules, read by every lead session at its start",
+        "desc": ("A rule is stored once, for the person (every project) or for one project, and stays until it is changed. The project's value wins over the person's, the person's over the "
+                 "built-in one; lists and notes add up. Where several stored projects hold the repository, a session reads the strictest value over all of them. The keys: " + "; ".join(
+                     "%s (%s%s)" % (k, "%s; built in %s" % (" or ".join(s["values"]), s["default"]) if s["kind"] == "choice" else s["title"][0].lower() + s["title"][1:],
+                                    "" if s.get("read", True) else "; no verb reads it yet") for k, s in _PREFERENCES.items()) + ". "
+                 "A lead stores a rule after the owner says it in the chat, when it makes qargi ask more or is about style. What makes qargi ask less is stored only after a yes at the owner's own terminal "
+                 "(prefs-terminal, exit 2, with the command to run there): the strict value of a choice taken back, its loose value written down, a word taken off a list, every change of a note (it can say anything) and "
+                 "every key this version does not know. For a project the change is judged on the project's own rules, so its loose value needs the terminal also where the person has none. "
+                 "A value that is not known reads as the one that asks most, and a file that cannot be read makes every normal operation read as asked. "
+                 "No rule passes a failed or missing check, none is an approval of an act, and none shortens what is asked each time (qargi help approvals). It does not prove who stored it: a lead runs as your user, so it "
+                 "could write the file by hand or start a process that looks like your terminal; a change made here has a line in the audit log (the keys and which way they went, never the values). "
+                 "A member's run is refused every one of these verbs (member-lead-verb, exit 2)."),
+        "scripts": ["prefs.py"],
+        "verbs": {
+            "show": verb("Print the rules in effect, where each comes from, and what a rule does not prove", [], [RULES_OPT, PERSON_OPT],
+                         desc="Without an option: the project in effect, else the person's rules."),
+            "set": verb("Store values: KEY=VALUE for a choice, KEY+=WORD and KEY-=WORD for a list", [("KEY=VALUE", "none")], [PERSON_OPT, RULES_OPT],
+                        desc="Takes one or more. All of a call is stored or none of it. always_ask takes the verbs qargi help approvals names, ask_paths takes path patterns without blanks.",
+                        examples=["qargi prefs set --person autonomy=ask", "qargi prefs set --project notes finish=ask 'ask_paths+=deploy/*'", "qargi prefs set --person 'always_ask+=branch prune'"]),
+            "unset": verb("Take a key back to not set", [("KEY", "none")], [PERSON_OPT, RULES_OPT],
+                          desc="Takes one or more keys. It also takes away a key this version does not know (at the terminal), and works for the rules a removed project left."),
+            "note": verb("Keep up to two lines of your own that every session reads (at your terminal)", [],
+                         [PERSON_OPT, RULES_OPT, opt("--add", "add a line of at most 100 characters", "LINE"), opt("--remove", "take away note number N", "N"), opt("--clear", "take away every note")],
+                         desc="A note adds to the rules and never takes a question away; sessions are told so. It is kept at the terminal only, because qargi cannot tell what a sentence permits."),
+            "setup": verb("Go through the choices one by one (at your terminal)", [], [PERSON_OPT, RULES_OPT], desc="Enter keeps a value; nothing is stored before the last answer. No project needs it: the built-in rules hold without it."),
+            "away": verb("Say until when you are away; sessions then collect their questions", [], [opt("--until", "HH:MM (its next time) or YYYY-MM-DDTHH:MM, local time, at most 60 days ahead", "TIME"), opt("--back", "you are back")],
+                         desc="Without an option it prints the time. A question waits; none goes away."),
+        },
+    },
     "noticed": {
         "summary": "What members noticed and did not act on, and what became of it",
         "desc": ("Collecting a session's outputs records each noticed_not_acted_on note of its manifest (stored short, secret-looking strings "
@@ -2909,7 +2955,7 @@ COMMANDS = {
     },
     "export": {
         "summary": "Save a project's setup, definitions and memories to one file",
-        "desc": ("Writes one archive of the parts you select: config (project answers, instances, profiles, the skill and tool library), "
+        "desc": ("Writes one archive of the parts you select: config (project answers, the owner's rules for the person and the projects, instances, profiles, the skill and tool library), "
                  "definitions (the cloud agents, deployments and environment as they are now, secrets removed), memories (every note of the "
                  "memory and reference stores), state (session tracker, audit log) and credentials (token files; only in an encrypted "
                  "archive). It asks what to include and for an optional password; with one, the whole archive is encrypted by gpg (AES-256) and "
@@ -2950,7 +2996,10 @@ COMMANDS = {
                  "written under its lock, and its transaction (the lock, the intents and staged records of .txn/, a record's temporary file) is never restored: a note "
                  "names what is left out. Nor is a medium or generator pack (packs/media/, packs/generators/) restored, changed or removed, "
                  "whatever its record approves: a note names what is left out, and qargi packs seed brings in the ones qargi ships. Memory "
-                 "notes go to the stores named in the project's answers. The plan names each change of runs.owned_refs with the old and the new list; an import approves none and removes the approved copy of a project whose answer, id or repo.path it changes "
+                 "notes go to the stores named in the project's answers. The owner's rules (qargi prefs) come in key by key: what asks more or is about style is taken (merge keeps a choice stored here), what "
+                 "can ask less, and every note, is left out with the command for the owner's terminal, and no mode removes a rule stored here. "
+                 "The answers come from the terminal, or from the file QARGI_TTY_IN names when that is set: so a confirmation does not show that a person typed it, and a lead asks the owner before it runs this. "
+                 "The plan names each change of runs.owned_refs with the old and the new list; an import approves none and removes the approved copy of a project whose answer, id or repo.path it changes "
                  "(it stores nothing when it cannot), so a plain local clean of a finished run uses "
                  "a changed one only after qargi project set (see local clean). An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox or models.reads_ack (they take a plan token and an approval: qargi provider enable, disable, accept, including qargi provider accept NAME --surface local --no-sandbox), nor "
@@ -3106,8 +3155,9 @@ COMMANDS = {
     },
     "hook": {
         "summary": "Hooks that a runtime's session calls",
-        "desc": ("session-start loads the lead role's READMEs and indexes from both stores (about 4 KB) for the project whose repository the "
-                 "session is in, and the push grant. Register it as a SessionStart hook; it prints nothing outside a registered project. "
+        "desc": ("session-start prints the owner's rules first (qargi prefs; at a start, a resume and after a compaction alike), then the lead role's READMEs and indexes of the memory tiers for the project whose repository the "
+                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (session.lead.context_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
+                 "the open features and the tiers get what the rest leaves, and what does not fit is listed. Register it as a SessionStart hook; it prints nothing outside a registered project, but for one strict line in a repository that could be that of a project whose rules ask more and whose own repository is gone. "
                  "Whether the project's runtime has such a hook, and how a session gets its lead identity from it, is in the runtime's notes: qargi provider notes identity."),
         "scripts": ["hook.sh"],
         "verbs": {
@@ -3787,15 +3837,17 @@ TOPICS = {
         "The rules. The token covers the plan the person saw, and an apply refuses when the plan is no longer that one. The --approved text is "
         "recorded, not verified: it is not proof that a person agreed. Never allow-list a gated verb in the runtime's settings: the permission "
         "prompt is the person's real control. A member never applies: it reports the plan and its token, and the lead shows them to the person "
-        "(what the member's guard refuses: qargi help guard)."]),
+        "(what the member's guard refuses: qargi help guard).",
+        "Words in the chat cover the acts they name, in this session. Nothing said passes a failed or missing check: that is something to get, not to ask for."]
+        + _APPROVALS.topic(_APPROVALS.load())),
     "guard": ("What a member's guard refuses", [
-        "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user. qargi local verify compares snapshots.",
+        "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user; local verify compares snapshots.",
         "It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "
         "discover install; import; packs apply, seed, link, unlink, member-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, repo.long_lived, roles, lead.push, branches.push_features, branches.push_develop), init, new, remove, link and unlink; "
         "provider new, import, seal, remove, enable, disable, attest, accept, check and adapter-run (the rest "
         "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
-        "upstream status, sync; backlog done; ref record; memory init, "
+        "upstream status, sync; backlog done; prefs; ref record; memory init, "
         "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
@@ -3947,6 +3999,7 @@ ENVIRONMENT = [
 
 FILES = [
     ("~/.qargi/config/projects/NAME.json", "the answers about a project"),
+    ("~/.qargi/config/preferences/", "the owner's lasting rules: person.json and projects/NAME.json, mode 600 (qargi prefs)"),
     ("~/.qargi/config/instances.json", "the registry of instances"),
     ("~/.qargi/config/profiles/NAME.md", "a repository's gates and review rules, given to agents with a task"),
     ("~/.qargi/config/packs/", "the library of skills and tools, and their links"),

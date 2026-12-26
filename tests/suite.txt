@@ -42,7 +42,7 @@ full | par | 850 | 147 | bash tests/test_live_harness.sh | tests/live/* lib/run_
 fast | par | 300 | 8 | python3 tests/test_render.py | lib/render.py
 full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.sh lib/provider*.py lib/providers/* lib/member_policy.py lib/guard.py lib/agent.sh
 full | par | 650 | 59 | bash tests/test_provider_degrade.sh | lib/provider*.sh lib/provider*.py
-fast | par | 500 | 19 | bash tests/test_provider_notes.sh | lib/provider*.sh lib/provider*.py
+fast | par | 500 | 19 | bash tests/test_provider_notes.sh | lib/provider*.sh lib/provider*.py lib/prefs.py lib/hook.sh
 fast | par | 300 | 38 | bash tests/test_runtime_enable.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/gated_answers.py lib/project.sh lib/lib.sh lib/guard.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/*
 fast | par | 300 | 19 | bash tests/test_runtime_resolve.sh | lib/agent.sh lib/prepared_request.py lib/refusals.json tests/prepared_request_cases.py tests/fixtures/runtime-no-extras/*
 # Run options of a command runtime (dispatch.run_config.options): the gate, the profile key, validate, prepare, the run file and drift (the shell test), and the request without options against a golden of the head before them (the python one). Measured 65s and 43s on a loaded machine; budgets +10%.
@@ -67,13 +67,17 @@ full | par | 300 | 43 | python3 tests/test_tierplan.py | lib/tierplan.py
 fast | par | 300 | 22 | bash tests/test_tier_hook.sh
 full | par | 300 | 17 | bash tests/test_tier_packet.sh | lib/tiercontext.py lib/local.sh
 fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md lib/release_layout.py
+# The class table of the verbs that ask the owner, against lib/commands.py and lib/rolecard.py: 10 tests measured under 1s on a development host (not the reference machine).
+fast | par | 300 | 1 | python3 tests/test_approvals.py | lib/approvals.json lib/approvals.py lib/commands.py lib/rolecard.py lib/*.sh tests/test_approvals.py
+# The owner's lasting rules: the store, the direction of each change, the terminal, the reading, the start text and its delivery (not the reference machine).
+fast | par | 300 | 50 | python3 tests/test_prefs.py | lib/prefs.py lib/preferences.json lib/approvals.json lib/approvals.py lib/procenv.py lib/paths.py lib/marshal_refs.py lib/hook.sh lib/project.sh lib/provider.py lib/tiercontext.py lib/rolecard.py lib/providers/*.json bin/qargi tests/test_prefs.py
 fast | par | 300 | 3 | python3 tests/test_completions.py | bin/qargi lib/commands.py lib/help.py completions/*
 full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py lib/guard.py lib/packs_mcp.py lib/member_policy.py lib/providers/*
 full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/lib.sh lib/provider.py lib/marshal_store.py lib/help.py lib/gates.py lib/lead_usage.py
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
 full | par | 300 | 42 | python3 tests/test_membackend.py | lib/membackend.py
-full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py lib/project_profile.py
+full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py lib/prefs.py lib/preferences.json lib/project_profile.py
 full | par | 300 | 19 | python3 tests/test_discover.py | lib/discover.py lib/procenv.py lib/release_layout.py
 full | par | 366 | 6 | bash tests/test_watch.sh | lib/watch.sh
 full | par | 300 | 35 | bash tests/test_session.sh | lib/session.sh
@@ -100,7 +104,7 @@ full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh l
 # Two parts, each class in one of them (tests/test_ci.py checks it): a class added to the file is named here. The full tier's part has the budget and the duration
 # of the whole file less those of the fast tier's part, which it used to run again; both to be recorded at the next whole run.
 full | serial | 900 | 112 | python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths | lib/guard.py lib/packs_mcp.py lib/member_sandbox.py lib/member-sandbox.json lib/member_policy.py lib/providers/*
-fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts SubprocessContract McpTools | lib/guard.py lib/packs_mcp.py lib/packs_check.py
+fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts PrefsScript SubprocessContract McpTools | lib/guard.py lib/packs_mcp.py lib/packs_check.py
 fast | par | 300 | 8 | python3 tests/test_guard_grant.py | lib/guard.py tests/test_guard.py tests/hermetic.py
 # Checkpoint2 8a7a675: agent alone timed out at 678s without assertion failures (137 steps passed);
 # its agent code/test match 408b8ae's passing lead DONE (440.82s). Serial scheduling mitigates

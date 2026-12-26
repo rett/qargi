@@ -14,6 +14,7 @@ import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subproc
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gated_answers as GA  # noqa: E402  the answers of the attribution rule and what weakens it
 import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
+import prefs  # noqa: E402  the owner's lasting rules: what of them an archive may bring
 import paths as P  # noqa: E402  where the data lives
 import project_profile  # noqa: E402  repo_name: the one name of a project's profile
 import procenv as PE  # noqa: E402  the locked append to the audit log
@@ -340,6 +341,10 @@ def gather_local(comp, projects, lock=False):
             raw = read(os.path.join(CONF, "projects", p + ".json"))
             if raw is not None:
                 out["config/projects/%s.json" % p] = (raw, p)
+        for p in [None] + list(projects) if lock else []:       # the owner's rules: only the export gathers them, the import has a way of its own (RULES_PATH)
+            raw = read(prefs.file_of(p))
+            if raw is not None:
+                out["config/preferences/projects/%s.json" % p if p else "config/preferences/person.json"] = (raw, p)
         inst = jload(os.path.join(CONF, "instances.json"), {})
         for name, v in sorted(inst.items()):
             if name.split("-")[0] in projects:
@@ -639,6 +644,9 @@ def comp_of(path):
     return next(c for c, v in COMPONENTS.items() if v[0] == folder)
 
 
+RULES_PATH = re.compile(r"config/preferences/(?:person|projects/([a-z][a-z0-9]{0,23}))\.json")   # the owner's rules (lib/prefs.py), which no mode writes as a file
+
+
 def valid_item(path):
     rest = path.split("/", 1)[1] if "/" in path else ""
     comp = comp_of(path)
@@ -648,6 +656,7 @@ def valid_item(path):
             return False
     if comp == "config":
         if parts[0] == "projects": return len(parts) == 2 and parts[1].endswith(".json") and bool(PROJECT.match(parts[1][:-5]))
+        if parts[0] == "preferences": return bool(RULES_PATH.fullmatch(path))
         if parts[0] == "instances": return len(parts) == 2 and parts[1].endswith(".json")
         return parts[0] in ("profiles", "packs") and len(parts) >= 2
     if comp == "definitions": return len(parts) == 2 and parts[1].split(".")[0] in ("agent", "deployment", "environment")
@@ -987,6 +996,16 @@ def _trailer_hold(doc, stored):
     return hit
 
 
+REPO_PATH = "repo.path"
+
+
+def rules_hold(project, stored):
+    """Whether an import leaves the repository of PROJECT and its stored answers alone: the owner's rules of the project ask more (lib/prefs.py leftover), and a
+    session in that repository would no longer read them."""
+    got = prefs.leftover(project) if prefs.PROJECT.match(project) and isinstance(stored, dict) and isinstance(stored.get("repo"), dict) and isinstance(stored["repo"].get("path"), str) else None
+    return bool(got and got[0])
+
+
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
     and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
@@ -1034,6 +1053,8 @@ def gate_answers(archive):
                 else:
                     del node[names[-1]]
                 hit.append(key)
+        if rules_hold(m.group(1), stored) and _held_exact(doc, ["repo", "path"], stored["repo"]):
+            hit.append(REPO_PATH)
         if hit:
             archive[path] = (jdump(doc), archive[path][1])
             changed.append((path, hit))
@@ -1106,7 +1127,7 @@ def _gated_values(data):
     if not isinstance(doc, dict):
         return {}
     values = {}
-    for key in GATED_KEYS:
+    for key in GATED_KEYS + (REPO_PATH,):
         node = doc
         for n in key.split("."):
             node = node.get(n, _ABSENT) if isinstance(node, dict) else _ABSENT
@@ -1124,7 +1145,7 @@ def regate_moved(raw, planned, paths):
     moved = []
     for p in sorted(regated):
         now, then = _gated_values(regated[p][0]), _gated_values(planned[p][0])
-        keys = [k for k in GATED_KEYS if now.get(k) != then.get(k)]
+        keys = [k for k in GATED_KEYS + (REPO_PATH,) if now.get(k) != then.get(k)]
         if keys:
             moved.append((p, keys))
     return moved
@@ -1306,6 +1327,7 @@ def cmd_import(args):
     bad = [k for k in archive if not valid_item(k)]
     if bad:
         die("the archive holds a name that is not valid for its folder (%r): refusing it" % bad[0][:80])
+    rules = {RULES_PATH.fullmatch(k).group(1): archive.pop(k)[0] for k in list(archive) if RULES_PATH.fullmatch(k)}   # project or None (the person) -> the file
     internal = sorted(k for k in archive if k.startswith("config/packs/") and pack_internal(k[len("config/packs/"):]))
     for k in internal:   # the pack library's transaction (its lock, intents and staged generations) is never restored: only published packs, marked restored
         del archive[k]
@@ -1321,11 +1343,14 @@ def cmd_import(args):
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
+        lead = [k for k in keys if k != REPO_PATH and k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
         pushed = [k for k in keys if k in PUSH_HELD]
         ruled = [k for k in keys if k in TRAILER_HELD and k not in lead]
+        if REPO_PATH in keys:
+            print("note: %s would change or remove repo.path, the repository whose sessions read the owner's rules of the project, which ask more: only qargi project set "
+                  "changes it then (a plan token and the owner's words); the stored value stays" % path, file=sys.stderr)
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1407,6 +1432,10 @@ def cmd_import(args):
                 tout.write("  %d) %-9s %s\n" % (n, m, MODE_TEXT[m]))
             modes[c] = pick(list(MODES), "Mode for %s?" % c, ["merge"])[0]
     plan = build_plan(planned, comps, projects, modes)
+    kept = [p for p, a, c in plan if a == "delete" and ANSWERS_PATH.fullmatch(p) and rules_hold(ANSWERS_PATH.fullmatch(p).group(1), project_answers(ANSWERS_PATH.fullmatch(p).group(1)))]
+    plan = [x for x in plan if x[0] not in kept]
+    for p in kept:
+        print("note: %s is not in the archive and stays: the owner's rules of the project ask more, and only qargi project remove takes the project away" % p, file=sys.stderr)
     counts = {}
     for p, a, c in plan:
         counts.setdefault(c, {}).setdefault(a, []).append(p)
@@ -1422,6 +1451,18 @@ def cmd_import(args):
                 print("      %-6s %s" % (a, n))
             if len(names) > 10:
                 print("      ... and %d more %s" % (len(names) - 10, a))
+    rules = {p: d for p, d in rules.items() if "config" in comps and (p is None or p in projects)}
+    keep_rules, brought = modes.get("config") == "merge", False
+    for p, d in sorted(rules.items(), key=lambda x: x[0] or ""):
+        edits, commands, notes = prefs.incoming(p, d, keep_rules)
+        brought = brought or bool(edits)
+        for op, key, word in edits:
+            print("  rule for %s: %s%s%s" % (prefs.label(p), key, "+=" if op == "add" else "=", word))
+        for n in notes:
+            print("  note: " + n)
+        if commands:
+            print("  left out of the rules for %s, as it can make qargi ask less; to have it, run in a terminal of your own:" % prefs.label(p))
+            print("\n".join("      " + c for c in commands))
     owned = owned_refs_changes(planned, plan)
     if owned:
         print("  the refs that verify and clean accept as a tool's own change:")
@@ -1433,7 +1474,7 @@ def cmd_import(args):
     if dry:
         print("\n(dry run: nothing changed)")
         return 0
-    if not todo:
+    if not todo and not brought:
         print("\nNothing to do.")
         return 0
     if any(a == "delete" for _, a, _ in plan):
@@ -1473,6 +1514,10 @@ def cmd_import(args):
         applied.update(ids)
         withdraw_owned_refs(applied, plan)
         done, bdir = apply_plan(plan, applied, projects)
+        for p, d in rules.items():
+            old = prefs.take_in(p, d, keep_rules, approval)
+            if old is not None:
+                write_file(os.path.join(bdir, "config", "preferences", *(["projects", p + ".json"] if p else ["person.json"])), old)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:

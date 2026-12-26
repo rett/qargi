@@ -218,6 +218,9 @@ lib/commands.py:"subagent-start": verb
 lib/commands.py:the memory tiers, ~/\.config/anthropic
 lib/commands.py:"subagent-stop": verb
 lib/commands.py:cannot message a local subagent
+
+# lib/approvals.json: the class table names every verb, the verbs of qargi hook among them
+lib/approvals.json:"hook subagent-start", "hook subagent-stop"
 lib/commands.py:your Claude Code settings\.json
 
 # lib/lead.sh, lib/project.sh, lib/transfer.py, lib/discover.py: "from Claude Code run it with !" and the like

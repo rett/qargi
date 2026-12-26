@@ -9,6 +9,7 @@ How the work is named, who does it, how a project is developed and released, and
 - [The plain methodology](plain.md): a project whose output is documents, with one branch and no releases
 - [Git-flow](git-flow.md): features, tasks, releases, hotfixes, detached branches, feature branches on origin, pruning, following an upstream repository, the worktree root, the parking branch
 - [Feature marshal](marshal.md): who leads which open feature, the lead's context, sharing the records, signing
+- [The owner's rules](owner-rules.md): `qargi prefs`, the rules that last: the keys, which change asks less and who may store it, how a session gets them
 - [Owner keys](owner-keys.md): the owner's hardware and software keys, the root-owned signers file, the principal and application, the signing of a release tag by request on the owner's laptop, or with a key on the host, the `OWNER_SIGNERS` variable the workflows need, the drill for losing both keys and the limits; [the first sitting with the keys](owner-keys-sitting.md) is its checklist, and [signing on the owner's laptop](owner-signing-laptop.md) is the laptop's side: prerequisites, the checker that tests a request against the public remote, the same check by hand and the notes per system
 - [Moving the lead's state](lead-state.md): `qargi lead move-check`, the bundle `qargi.lead-state/1` that `qargi lead state export` writes (its roots, what is never copied) and how `qargi lead state import` verifies it and takes it in step by step
 - [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how a second implementation runs the conformance suite
@@ -154,7 +155,7 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   it, and so does the verb in a member's run directory), and a coordinator session (`QARGI_ACTOR`) may not.
 
 Each prints a plan and a token; they write only when you apply it with `--plan TOKEN --approved "<your
-words>"` (`qargi help approvals`). With `--json` on any of these (or any other gated verb) the plan comes as one JSON object,
+words>"` (`qargi help approvals`, which also lists what is asked each time and why, from `lib/approvals.json`). With `--json` on any of these (or any other gated verb) the plan comes as one JSON object,
 `{"verb", "plan", "token", "apply", "exit"}`, so a lead reads the token and the command that applies it instead of scraping the text; `apply`
 holds the call without `--json` plus `--plan TOKEN --approved "<the user's go-ahead>"`, and the words are the person's to fill in. A call with
 no plan token (it ran, or refused) gives `plan` and `token` as `null` and the text in `output`; the exit status is the verb's. `--json` never

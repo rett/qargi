@@ -282,7 +282,13 @@
   },
   "session": {
     "launch": "claude --add-dir {render}[ --mcp-config {render}/mcp.json][ --settings {render}/settings.json]",
-    "render_target": "claude-code"
+    "render_target": "claude-code",
+    "lead": {
+      "start_hook": true, "context_chars": 10000,
+      "shell_markers": ["CLAUDECODE"], "programs": ["claude"],
+      "verified_on": null,
+      "note": "the documentation gives the limit for the additionalContext of one hook; a longer text is cut to a preview and a file path"
+    }
   },
   "notes": {
     "spawn": "Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both.",

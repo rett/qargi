@@ -1,0 +1,115 @@
+# The owner's rules
+
+What the owner of the projects decided once and for good is kept by qargi, outside every repository and every session, so that it need not be said
+again when a session starts. `qargi prefs show` prints the rules in effect and where each comes from; `qargi help prefs` describes the verbs. Without
+any rule stored the built-in ones hold, and a new project needs no set-up talk: questions are mainly about design, put as multiple choice and
+collected; what its verb needs no words for runs by itself once its checks pass.
+
+## The keys
+
+The keys, their values and their order are data: `lib/preferences.json`.
+
+| Key | Values | Built in | For | Asks less, not set, asks more |
+|---|---|---|---|---|
+| `questions` | `choices`, `chat` | `choices` | person, project | style |
+| `wording` | `default`, `plain` | `default` | person, project | style |
+| `autonomy` | `act`, `ask` | `act` | person, project | `act`, not set, `ask` |
+| `finish` | `auto`, `ask` | `auto` | person, project | `auto`, not set, `ask` |
+| `upgrade` | `auto`, `ask` | `auto` | person | `auto`, not set, `ask` |
+| `always_ask` | verbs that `qargi help approvals` names, at most 40 | none | person, project | a word added asks more, a word gone asks less |
+| `ask_paths` | path patterns without blanks, at most 20 | none | person, project | a word added asks more, a word gone asks less |
+| `note` | two lines of 100 characters | none | person, project | no order: every change counts as less |
+| `away` | a time, at most 60 days ahead | none | person | style: a question waits, none goes away |
+
+The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up. No verb reads `finish`, `upgrade`,
+`always_ask` and `ask_paths` yet, and the view says so: `qargi feature finish` and `qargi upgrade` still ask, whatever is stored. The start text of a
+session names them, so that the lead keeps to them.
+
+## Who stores what
+
+A lead stores a rule after the owner said it in the chat, when the rule makes qargi ask more or is about style. A change that can make qargi ask less
+is stored only after a yes at the owner's own terminal. Anywhere else it is refused (`prefs-terminal`, exit 2) with the command the owner runs.
+
+- A choice has three steps: the loose value, not set, the strict value. A step down asks less, a step up asks more. "Not set" is in the middle because
+  a loose value that is written down also wins over a strict one stored for the person later. So `unset` of a strict value asks less, and `finish=auto`
+  for a project needs the terminal also when nothing changes on that day.
+- What has no order counts as asking less: every change of a note, and the removal of a key that this version does not know. A sentence can permit
+  anything ("releases are approved"), and qargi cannot tell what it permits, so only the owner writes one, and the sessions are told that a note adds
+  to the rules and takes no question away.
+- A call stores all of its changes or none.
+- A member's run is refused every verb of `qargi prefs` by the store itself (`member-lead-verb`, exit 2), whatever its guard does. A run that cannot
+  be told from a member's counts as one.
+
+The owner's own terminal is a terminal with no session above it: none of the processes above the call is a program of a runtime
+(`session.lead.programs` of the definitions in `lib/providers/`), and none has a variable set that a runtime gives the commands of a session
+(`session.lead.shell_markers`, and `QARGI_LEAD`, `QARGI_MEMBER_RUN`, `QARGI_NESTED`, `QARGI_ACTOR`). So a pseudo-terminal that a session makes is
+refused. A terminal server that a session started is refused too: open another terminal. The refusal names the definition a mark comes from. A runtime pack that is not sealed or was changed is not used, but its
+programs and variables still show a session. When a definition cannot be read at all, nothing can be told: the refusal names it and how to take it out.
+
+## What reads as asked
+
+A value of `autonomy`, `finish` or `upgrade` that this version does not know reads as `ask`. A file that cannot be read, an unknown key or an entry of a
+list that is not understood could have held something that asks more, so all three then read as `ask`. `qargi prefs show` names the defect. A write
+to a file that cannot be read is refused; the file is left as it is.
+
+## What a rule does not prove
+
+- A rule is no approval of any one act. None passes a failed or missing check, and none shortens what is asked each time (`qargi help approvals`).
+- It does not prove who stored it. A lead runs as the same user. It can write the file by hand, or start a process that is cut loose from its session.
+  Each change made with `qargi prefs` has a line in the audit log (`prefs:set`) with the keys and which way they went, never the values, and a line
+  for a change that asks less says that it was confirmed at the terminal. A change without a line was made another way.
+
+## How a session gets them
+
+A runtime that runs qargi's start hook (`qargi hook session-start`) puts the rules before the session at a start, at a resume and after a compaction,
+as the first thing of the start text. A runtime for which no start hook is known to work reads them with `qargi role card lead`, which prints the rules
+and then the lead card; the lead skills tell the session to run it first. Which runtime is which is data: `session.lead` of its definition.
+`qargi prefs show` prints that for each runtime, and when the rules were last given in the project and whether they have changed since. Cloud sessions,
+members, and a session outside the repository of a stored project do not get them.
+Real paths are compared, so a symbolic link to the repository counts as the repository, and a work tree of it counts as inside it when `repo.path` is the root of a
+work tree. A second clone of the repository is another path: the start hook gives a session there nothing, and `qargi role card lead` gives it the rules for
+every project alone. Store the clone as a project of its own, or work in a work tree.
+
+When several stored projects hold the repository (the same path, or one inside the other), a session reads the strictest value of `autonomy`, `finish` and
+`upgrade` over all of them, their lists and notes together, and of a key about style the value of the nearest project that stores one. The text names the
+projects. So a second project stored for a repository takes no rule away.
+
+When no stored project holds the repository, a session is usually given nothing. It is given the one strict line below when a stored project whose rules ask more has
+lost its own repository: `repo.path` is gone, or is no repository any more. The line names that project. A repository whose remotes all have other URLs than the
+project's `repo.url` is left alone, and so is a directory that is in no repository. When another stored project holds the repository, the line is given in place of
+the rules of that project only when a remote has the `repo.url` of the lost one: a checkout moved by hand keeps the line, whatever is stored for its new place,
+until the path of the lost project is corrected or the project is removed.
+
+What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
+does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:
+a change of `test_command`, `gates` or `budget_cents`, `qargi local clean RUN --discard`, and any push, and a merge into a long-lived branch, made by hand
+with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. The rules take at
+most 4200 characters; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
+the open features and the memory tiers get what is left. When the rules cannot be put together, one line tells the session to ask before every operation that
+changes something others use.
+
+## Another machine
+
+`qargi export` puts the rules of the person and of the exported projects into the `config` part. `qargi import` takes them key by key against what is stored
+there: what asks more or is about style comes in (mode `merge` keeps a choice that is stored there), a list gets the words it lacks, and what can ask less, and
+every note, is left out with the command that stores it at the owner's terminal. An archive proves nobody's consent. A rule the archive lacks stays in every mode,
+`replace` too. While the rules of a stored project ask more, an import neither changes its `repo.path` nor takes its answers away. A lead's bundle (`qargi lead state export`) does not carry them. A time of `away` more than 60 days ahead
+is left out.
+
+## A repository that moves
+
+`repo.path` says whose sessions read the rules of a project. While the project has a rule whose loss makes qargi ask less, a change of it with `qargi project set`
+or `unset` is refused with a plan token and takes the owner's words (`repo-path-unapproved`, exit 1); `qargi project init --force` keeps the stored path, and the
+plan of `qargi project attach --force` says that the rules leave the old repository. Without such a rule a moved checkout is a plain command.
+
+## A project that is removed
+
+`qargi project remove` takes the rules of the project away with it only when nothing in them asks more than the built-in rules do. Otherwise the file stays: a
+session could else remove a project and store it again to be asked less. The plan says so and why, and a project stored again under the name has its rules. The
+owner drops them at a terminal with `qargi prefs unset --project NAME KEY`, which works for a removed project too, as `qargi prefs show --project NAME` does.
+The audit log names the keys that went (`prefs:remove`) or stayed (`prefs:kept`), never the values.
+
+## The files
+
+`~/.qargi/config/preferences/person.json` and `~/.qargi/config/preferences/projects/NAME.json` (mode 600, directories 700):
+`{"schema": 1, "values": {KEY: {"value": V, "since": UTC}}}`. They are written under a lock and replaced whole.
