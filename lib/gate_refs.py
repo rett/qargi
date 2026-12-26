@@ -528,6 +528,6 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
         finally:
             if priv:
                 _drop_ref(repo, priv, tip)
-    detail = 'refused %d times because of another writer, who kept moving it or held its lock (%s)' % (n, last)
+    detail = 'refused %d times: another writer kept moving it, or its lock stays held (%s)' % (n, last)
     report('%s not pushed to %s: %s' % (ref, remote, detail))
     return PushResult('failed', n, None, detail=detail)

@@ -655,6 +655,7 @@ class Race(unittest.TestCase):
                 t.join(120)
         for p in (A, B):
             self.assertEqual([r.status for r in results[p]], ['pushed'] * 3, results[p])
+            self.assertTrue(all(r.attempts <= 3 for r in results[p]), results[p])      # one round lost to the lock, one to the moved ref
         tip = w.remote_tip()
         self.assertEqual(w.tree_files(tip), dict(w.ledger_files(A), **w.ledger_files(B)))
         for line in git(w.rem, 'rev-list', '--parents', tip).splitlines():
