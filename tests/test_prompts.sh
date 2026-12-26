@@ -68,11 +68,20 @@ has provision/role-seeds/review/reference/workflow/workflow.md 'last line `verdi
 bad=$(grep -rlE 'CONFIRMED|PLAUSIBLE|not ready|ready with changes|High, Medium|\*\*High' roles packs/skills provision/role-seeds contract agents skills || true)
 [ -z "$bad" ] && ok "no review text keeps another vocabulary (CONFIRMED, PLAUSIBLE, not ready, ready with changes, capitalised severities)" || no "another review vocabulary in: $bad"
 
-# P6: the advisor sign-off is a run: prepared, given a full task block, taken in with review check, closed with local clean
-FL=skills/qargi-flow/SKILL.md
-has $FL 'qargi local prepare --role review --profile advisor' && has $FL 'full task block' && has $FL "--done 'qargi review check ../out --lead'" && has $FL 'qargi review check OUT' && has $FL 'qargi local clean' && ok "the advisor sign-off prepares a review run, gives it a full task block, checks and closes it" || no "the advisor sign-off step of qargi-flow"
+# P6: the advisor sign-off is a run: prepared, given a full task block, taken in with review check, closed with local clean. Its recipe is
+# checkpoint.md, which step 4 of the flow skill loads
+FL=skills/qargi-flow/checkpoint.md FS=skills/qargi-flow/SKILL.md
+has $FL 'qargi local prepare --role review --profile advisor' && has $FL 'full task block' && has $FL "--done 'qargi review check ../out --lead'" && has $FL 'qargi review check OUT' && has $FL 'qargi local clean' && ok "the advisor sign-off prepares a review run, gives it a full task block, checks and closes it" || no "the advisor sign-off recipe of qargi-flow"
+# the sign-off comes before the one whole-suite run: the step gives the order, the brief says that no suite verdict exists yet
+step4=$(grep '^4\. ' $FS)
+grep -qE 'load `checkpoint\.md`.*`qargi feature sync NAME`.*advisor sign-off of exactly that head.*`qargi feature verify NAME`.*`qargi feature finish NAME` at once' <<<"$step4" \
+  && ok "step 4 of qargi-flow loads checkpoint.md and orders sync, sign-off, verify, finish" || no "step 4 of qargi-flow does not give the order sync, sign-off, verify, finish: $step4"
+has $FL 'the whole suite runs after your verdict' && has $FL 'The verdict is advice only: it neither passes a failed check nor fails a passing one' && has $FL 'Quote it verbatim' \
+  && ok "the brief of the sign-off says that the whole suite runs after the verdict, and the verdict stays advice, quoted verbatim" || no "the sign-off recipe: the suite runs after the verdict, advice only, quoted verbatim"
+has $FS 'Never start a whole run on a head that was not reviewed, and never rehearse the whole suite' \
+  && ok "no whole run on an unreviewed head, no rehearsal" || no "the rules on whole runs in qargi-flow"
 # after a failed whole-suite run the lead may run the same head again: no text of the flow asks for a new commit first
-for f in $FL docs/flow/git-flow.md; do
+for f in $FS $FL docs/flow/git-flow.md; do
   has $f 'look at the failure first' && has $f 'may run (the suite again on )?the same head' && has $f 'affected checks and a review of the new head' && has $f 'needs? a passing run at the current head' \
     && ok "$f says what follows a failed whole-suite run: look first, the same head may run again, the finish needs a pass at the current head" || no "$f does not say what follows a failed whole-suite run"
 done
@@ -82,7 +91,7 @@ bad=$(grep -rliE 'never run a failed head|failed head is not run again' skills d
 bad=$(grep -rlE 'audited `--approved`' skills docs || true)
 has $FL 'Quote it verbatim in the message that asks the owner for the finish, never in `--approved`' && [ -z "$bad" ] \
   && ok "the advisor's verdict goes into the message that asks the owner, never into --approved" || no "the place of the advisor's verdict: $bad"
-! has $FL 'spawn it on that file' && ok "the advisor is not spawned on a bare file" || no "qargi-flow still spawns the advisor on a file with no run"
+! has $FL 'spawn it on that file' && ! has $FS 'spawn it on that file' && ok "the advisor is not spawned on a bare file" || no "qargi-flow still spawns the advisor on a file with no run"
 # a reviewer's DONE is the check with --lead (a revise verdict is a good report, exit 1 without it), and a verdict is never changed to pass a check
 for f in contract/read-only.md skills/qargi-task/SKILL.md; do
   has $f 'qargi review check \.\./out --lead' && has $f 'revise' && ok "$f gives a reviewer's DONE as qargi review check ../out --lead and a revise verdict as a good report" || no "$f does not give the reviewer's DONE with --lead"

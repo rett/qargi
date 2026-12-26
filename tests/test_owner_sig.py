@@ -827,6 +827,7 @@ class Distinct(Base):
         ed = KEYS["ed-owner"]["public"]
         sources = {os.path.join(cdir, "marshal_ed25519.pub"): ed + " marshal\n",
                    os.path.join(mdir, "proj.signers"): 'lead-1 namespaces="qargi-marshal" %s\n' % ed,
+                   os.path.join(mdir, "proj.suite-signers"): 'hostb namespaces="qargi-suite-run/1" %s\n' % ed,
                    os.path.join(gdir, "allowed_signers"): 'gate namespaces="check-record/1" %s\n' % ed}
         self.write_home(standard_lines())
         for path, text in sources.items():

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the tests and the linter listed in tests/suite.txt. No API access, no private data.
 #
-#   bash tests/run.sh [-j N] [--tier fast|all] [--only PATTERN] [--shard i/K] [--shuffle SEED] [--repeat N] [--enforce-budgets]
+#   bash tests/run.sh [-j N] [--tier fast|all] [--only PATTERN] [--shard i/K] [--shuffle SEED] [--repeat N] [--enforce-budgets] [--keep-going]
 #                     [--changed-from REF | --changed-files FILE] [--plan] [--durations FILE] [--save-durations FILE] [--manifest FILE]
 #
 #   -j N             run N steps at a time (default: the number of CPUs, at most the cgroup CPU quota when there is one;
-#                     -j 1 runs the steps one after the other in the manifest's order)
+#                     -j 1 runs the steps one after the other, phase by phase, in the manifest's order)
 #   --tier T          fast: the steps marked fast (about a minute); all: every step (default)
 #   --only PAT        only the steps whose command matches the extended regular expression PAT
 #   --changed-from REF   with --tier fast: also the steps whose `covers` globs match a file changed since REF (git diff REF...HEAD),
@@ -15,10 +15,11 @@
 #   --shard i/K       the i-th of K parts (1 <= i <= K) of the selected steps. The steps are dealt longest first, each to the
 #                     least loaded part, by their recorded duration (--durations) or else their budget; the plan of all K parts
 #                     is printed, and the inventory check runs in every part
-#   --shuffle SEED    run the parallel steps in a random order, the same for the same SEED (a number, or auto); the seed is
+#   --shuffle SEED    run the parallel steps of each phase in a random order, the same for the same SEED (a number, or auto); the seed is
 #                     printed in the summary. The serial steps run last in every mode
 #   --repeat N        run every selected step N times (to find a test that fails now and then)
 #   --enforce-budgets a step that takes more than 1.5x its budget fails (without it the step is only reported)
+#   --keep-going      run every phase, also after a failed one (for a run by hand; see the phases below)
 #   --durations FILE  read the durations of a former run (lines of `seconds command`) for --shard
 #   --save-durations FILE  write this run's durations in that format
 #   --manifest FILE   read FILE instead of tests/suite.txt
@@ -32,10 +33,24 @@
 # TMPDIR unset that place is /tmp, shared with every other process on the host).
 # The python3 of the tests reads the compiled form of lib/ from a cache the run makes for itself, outside the checkout (tests/bytecode.py): read-only, checked by
 # hash against the source at every import, and a step during which it changed fails.
+# The phases: the selected steps run in three phases, one after the other. Phase 1 is the parallel steps budgeted at 30 s or less; phase 2 the
+# other parallel steps that cover the change: a `covers` glob of the step matches a changed file, or its command names one. The changed files are
+# those of --changed-from or --changed-files when one is given, else the files of the tested tree that differ from its merge base with develop
+# (refs/heads/develop, else refs/remotes/origin/develop; `git diff --name-only BASE` and the files git does not track nor ignore). With
+# neither ref (or no git repository) phase 2 is empty, as it is when nothing changed, and its steps run in phase 3. Phase 3 is the rest, the
+# serial steps last. The phases only order the steps: which steps a run selects is the same with them. A phase that has a failed step still
+# runs every one of its steps, and the run stops at the end of that phase: the later phases are not started. It exits 1 and names those phases
+# and their steps. A failed inventory counts as a failure of the first phase that has steps (phase 2 when phase 1 is empty), and the stop line
+# says so. --keep-going runs on.
 # Output: one block per step, printed when it ends (so in completion order, never interleaved), then a summary. The log of a
 # failed step is kept in a directory the block names. `FAILED: <command>` marks a failed step and the last line is
 # `total: Ns (passed|FAILED)`; the exit status is 1 on any failure, and on a selection of no step (`no step selected`: an --only that
 # matches nothing, a shard that holds no step; --plan only prints and is exempt), and 2 on a usage error or a failed `git diff` of --changed-from.
+# The skip report: with SUITE_SKIPS naming a file (`qargi` gives each suite command an empty one), the run appends one line per case that did not run,
+# `STEP COMMAND<TAB>TEXT`, and a last line `end` after the last step. TEXT is `TEST ID<TAB>REASON` for a skip of unittest (tests/hermetic.py) and, for every
+# line of the step's log that holds the word skip in any letter case, that line. A step of a phase the run did not start (a failed phase stopped it) is one
+# line (one for each step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
+# never changes the result, and no step sees the file: each has one of its own.
 set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests, and HOME is a fresh directory
 # (each test also scrubs itself, see tests/hermetic.sh and tests/hermetic.py)
@@ -43,6 +58,8 @@ for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac;
 # python writes no bytecode into the checkout from the steps: tests/hermetic.py is imported before it can say so itself
 # (python3 -I ignores this variable; the python3 of tests/hermetic.sh and tests/hermetic.py adds -B)
 export PYTHONDONTWRITEBYTECODE=1
+SKIPS=${SUITE_SKIPS:-}; unset SUITE_SKIPS   # the skip report of this run, or empty: a step gets a file of its own (run_one), so a run.sh a test starts never writes here
+case $SKIPS in ''|/*) ;; *) SKIPS=$PWD/$SKIPS;; esac
 SUITE_TMP=${TMPDIR:-/tmp}   # the caller's temporary directory: WORK is made in it, and its top level is watched (dirset below)
 WORK=$(mktemp -d) || exit 1
 HOME=$WORK/home; export HOME; mkdir -p "$HOME" "$WORK/out"
@@ -54,7 +71,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 usage_die() {
   echo "tests/run.sh: $*" >&2
-  echo "usage: bash tests/run.sh [-j N] [--tier fast|all] [--only PATTERN] [--shard i/K] [--shuffle SEED] [--repeat N] [--enforce-budgets] [--changed-from REF | --changed-files FILE] [--plan] [--durations FILE] [--save-durations FILE] [--manifest FILE]" >&2
+  echo "usage: bash tests/run.sh [-j N] [--tier fast|all] [--only PATTERN] [--shard i/K] [--shuffle SEED] [--repeat N] [--enforce-budgets] [--keep-going] [--changed-from REF | --changed-files FILE] [--plan] [--durations FILE] [--save-durations FILE] [--manifest FILE]" >&2
   exit 2
 }
 need_val() { [ "$2" -ge 2 ] || usage_die "$1 needs a value"; }
@@ -67,7 +84,7 @@ if [ -r /sys/fs/cgroup/cpu.max ]; then
     [ "$_c" -ge "$cpus" ] || cpus=$_c
   fi
 fi
-jobs=$cpus; tier=all; only=; shard=; manifest=tests/suite.txt; shuffle=; repeat=1; enforce=0; durfile=; savefile=; changed_from=; changed_files=; plan_only=0
+jobs=$cpus; tier=all; only=; shard=; manifest=tests/suite.txt; shuffle=; repeat=1; enforce=0; durfile=; savefile=; changed_from=; changed_files=; plan_only=0; keep_going=0
 while [ $# -gt 0 ]; do
   case $1 in
     -j) need_val "$1" $#; jobs=$2; shift 2;;
@@ -78,6 +95,7 @@ while [ $# -gt 0 ]; do
     --shuffle) need_val "$1" $#; shuffle=$2; shift 2;;
     --repeat) need_val "$1" $#; repeat=$2; shift 2;;
     --enforce-budgets) enforce=1; shift;;
+    --keep-going) keep_going=1; shift;;
     --changed-from) need_val "$1" $#; changed_from=$2; shift 2;;
     --changed-files) need_val "$1" $#; changed_files=$2; shift 2;;
     --plan) plan_only=1; shift;;
@@ -166,12 +184,13 @@ load_changed() {
     mapfile -t changed < "$changed_files"
   fi
 }
-changed_covers() {   # changed_covers STEP: 0 when a changed file matches a covers glob of the step or is a word of its command
-  local f g w
+covers_any() {   # covers_any STEP FILE...: 0 when one of the files matches a covers glob of the step or is a word of its command
+  local i=$1 f g w
   local -a gs ws
-  [ ${#changed[@]} -gt 0 ] || return 1
-  read -ra gs <<<"${s_cov[$1]}"; read -ra ws <<<"${s_cmd[$1]}"
-  for f in "${changed[@]}"; do
+  shift
+  [ $# -gt 0 ] || return 1
+  read -ra gs <<<"${s_cov[i]}"; read -ra ws <<<"${s_cmd[i]}"
+  for f in "$@"; do
     [ -n "$f" ] || continue
     for w in "${ws[@]}"; do [ "$w" = "$f" ] && return 0; done
     for g in "${gs[@]}"; do
@@ -181,6 +200,7 @@ changed_covers() {   # changed_covers STEP: 0 when a changed file matches a cove
   done
   return 1
 }
+changed_covers() { covers_any "$1" "${changed[@]+"${changed[@]}"}"; }   # changed_covers STEP: covers_any of the changed files
 load_changed
 
 # ---- the selection
@@ -214,25 +234,71 @@ if [ "$plan_only" = 1 ]; then   # the selection and the plan, nothing run
   exit 0
 fi
 
-# the work list: the parallel steps (longest first, or shuffled), each repeated, then the serial ones
-pool=(); ser=()
+# ---- the phases (see the head of this file): phase_files are the changed files phase 2 is chosen by, phase_from says what they are; with no
+# file given and neither develop nor origin/develop to compare with, phase_from is empty and phase 2 has no step
+CHEAP=30
+phase_files=(); phase_from=
+nfiles() { if [ "$1" = 1 ]; then echo "1 file"; else echo "$1 files"; fi; }
+if [ -n "$changed_from$changed_files" ]; then
+  phase_files=("${changed[@]+"${changed[@]}"}")
+  phase_from="the $(nfiles "${#phase_files[@]}") of ${changed_from:+--changed-from $changed_from}${changed_files:+--changed-files}"
+else
+  for _r in refs/heads/develop refs/remotes/origin/develop; do
+    _b=$(git rev-parse -q --verify "$_r^{commit}" 2>/dev/null) && _b=$(git merge-base "$_b" HEAD 2>/dev/null) || continue
+    _d=$({ git -c core.quotePath=false diff --name-only "$_b" -- && git -c core.quotePath=false ls-files --others --exclude-standard; } 2>/dev/null) || continue
+    [ -z "$_d" ] || mapfile -t phase_files <<<"$_d"
+    phase_from="the $(nfiles "${#phase_files[@]}") changed since ${_r#refs/*/} (merge base ${_b:0:12})"
+    break
+  done
+fi
+s_phase=()
 for i in "${sel[@]+"${sel[@]}"}"; do
-  if [ "${s_mode[i]}" = serial ]; then ser+=("$i"); else pool+=("$i"); fi
+  if [ "${s_mode[i]}" = serial ]; then s_phase[i]=3
+  elif [ "${s_bud[i]}" -le "$CHEAP" ]; then s_phase[i]=1
+  elif covers_any "$i" "${phase_files[@]+"${phase_files[@]}"}"; then s_phase[i]=2
+  else s_phase[i]=3; fi
 done
-if [ "$jobs" -gt 1 ] && [ ${#pool[@]} -gt 0 ]; then
-  # shellcheck disable=SC2207
-  pool=($(by_weight "${pool[@]}"))
+# the work list, phase by phase: the parallel steps of the phase (longest first, or shuffled), each repeated, then its serial ones (phase 3 only).
+# ph_from[P], ph_ser[P] and ph_to[P] are where the items of phase P, its serial ones and the next phase start in it_step.
+it_step=(); it_rep=(); ph_from=(); ph_ser=(); ph_to=(); ph_steps=()
+for p in 1 2 3; do
+  pool=(); ser=()
+  for i in "${sel[@]+"${sel[@]}"}"; do
+    [ "${s_phase[i]}" = "$p" ] || continue
+    if [ "${s_mode[i]}" = serial ]; then ser+=("$i"); else pool+=("$i"); fi
+  done
+  ph_steps[p]=$((${#pool[@]} + ${#ser[@]}))
+  if [ "$jobs" -gt 1 ] && [ ${#pool[@]} -gt 0 ]; then
+    # shellcheck disable=SC2207
+    pool=($(by_weight "${pool[@]}"))
+  fi
+  ps=(); pr=()
+  for ((r = 1; r <= repeat; r++)); do for i in "${pool[@]+"${pool[@]}"}"; do ps+=("$i"); pr+=("$r"); done; done
+  if [ -n "$shuffle" ] && [ ${#ps[@]} -gt 0 ]; then
+    order=$(for ((k = 0; k < ${#ps[@]}; k++)); do echo "$k"; done | awk -v seed="$shuffle" 'BEGIN { srand(seed) } { printf "%.12f %s\n", rand(), $0 }' | sort -n -k1,1 | awk '{print $2}')
+    ns=(); nr=()
+    for k in $order; do ns+=("${ps[k]}"); nr+=("${pr[k]}"); done
+    ps=("${ns[@]}"); pr=("${nr[@]}")
+  fi
+  ph_from[p]=${#it_step[@]}
+  it_step+=("${ps[@]+"${ps[@]}"}"); it_rep+=("${pr[@]+"${pr[@]}"}")
+  ph_ser[p]=${#it_step[@]}
+  for ((r = 1; r <= repeat; r++)); do for i in "${ser[@]+"${ser[@]}"}"; do it_step+=("$i"); it_rep+=("$r"); done; done
+  ph_to[p]=${#it_step[@]}
+done
+# the phases hold the selection, each step once: a work list that does not is the runner's fault, and the run fails on it
+if [ "$((ph_steps[1] + ph_steps[2] + ph_steps[3]))" != "${#sel[@]}" ] || [ "${#it_step[@]}" != "$((${#sel[@]} * repeat))" ]; then
+  echo "tests/run.sh: the phases hold ${#it_step[@]} items for ${#sel[@]} selected steps: a fault of the runner" >&2; exit 2
 fi
-it_step=(); it_rep=()
-for ((r = 1; r <= repeat; r++)); do for i in "${pool[@]+"${pool[@]}"}"; do it_step+=("$i"); it_rep+=("$r"); done; done
-if [ -n "$shuffle" ] && [ ${#it_step[@]} -gt 0 ]; then
-  order=$(for ((k = 0; k < ${#it_step[@]}; k++)); do echo "$k"; done | awk -v seed="$shuffle" 'BEGIN { srand(seed) } { printf "%.12f %s\n", rand(), $0 }' | sort -n -k1,1 | awk '{print $2}')
-  ns=(); nr=()
-  for k in $order; do ns+=("${it_step[k]}"); nr+=("${it_rep[k]}"); done
-  it_step=("${ns[@]}"); it_rep=("${nr[@]}")
-fi
-npool=${#it_step[@]}
-for ((r = 1; r <= repeat; r++)); do for i in "${ser[@]+"${ser[@]}"}"; do it_step+=("$i"); it_rep+=("$r"); done; done
+nsteps() { if [ "$1" = 1 ]; then echo "1 ${2:+$2 }step"; else echo "$1 ${2:+$2 }steps"; fi; }   # nsteps N [WORD]: "1 step", "2 parallel steps"
+phase_text() {   # phase_text P: what phase P runs
+  case $1 in
+    1) echo "$(nsteps "${ph_steps[1]}" parallel) budgeted at ${CHEAP} s or less";;
+    2) if [ -n "$phase_from" ]; then echo "$(nsteps "${ph_steps[2]}" other) that cover$([ "${ph_steps[2]}" != 1 ] || echo s) $phase_from"
+       else echo "none: no develop or origin/develop to compare the tree with, so the steps that cover the change run in phase 3"; fi;;
+    3) echo "$(nsteps "${ph_steps[3]}" other), the serial ones last";;
+  esac
+}
 
 # ---- the bytecode cache of the run: the compiled lib/ and the modules of python it uses (tests/bytecode.py), so that a python3 a test starts does not
 # compile them again. Every file is checked by hash against its source at each import, so an edited source is never run from an old file. That says
@@ -329,8 +395,9 @@ run_one() {
   esac
   [ -z "$pyc" ] || [ "$(pyc_state)" = "$PYC_STATE" ] || pyc=
   dirset > "$WORK/out/$k.dirs0"
+  : > "$WORK/out/$k.skips"
   local s=$SECONDS
-  QARGI_TEST_PYC=$pyc HOME=$h TMPDIR=$t SC_JOBS=$jobs SC_DIR=$WORK/sc-$k setsid -w bash -c "$(declare -f step_exec); step_exec \"\$@\"" _ "$WORK/out/$k.pgid" "${s_tmo[i]}" "${words[@]}" \
+  SUITE_SKIPS=${SKIPS:+$WORK/out/$k.skips} QARGI_TEST_PYC=$pyc HOME=$h TMPDIR=$t SC_JOBS=$jobs SC_DIR=$WORK/sc-$k setsid -w bash -c "$(declare -f step_exec); step_exec \"\$@\"" _ "$WORK/out/$k.pgid" "${s_tmo[i]}" "${words[@]}" \
     </dev/null >"$WORK/out/$k.log" 2>&1
   r=$?
   echo $((SECONDS - s)) > "$WORK/out/$k.sec"
@@ -350,10 +417,31 @@ run_one() {
   echo $r > "$WORK/out/$k.rc"
 }
 
-rc=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
+rc=0; inv_failed=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
 keep_log() {   # keep_log K: copies the log of a failed step where it stays after the run, and prints where
   cp "$WORK/out/$1.log" "$KEEP/$1-$(tr -c 'A-Za-z0-9._' '_' <<<"${s_cmd[${it_step[$1]}]}" | cut -c1-80).log"
   ls -d "$KEEP/$1-"*
+}
+# merge_skips K: the skips of a finished step go to the report of the run: the step's own report (unittest's skips), then the lines of its log that hold the
+# word skip. The count unittest prints, `OK (skipped=N)`, is left out when the N cases are in the step's own report: it names no case, and a host that
+# skips fewer cases would print a line that no other run has. The counts of the conformance runners (SKIP_COUNTS), which print a line of its own for every
+# case they skip, stay out for the same reason, and so does the name of the run's own directory, new in every run: a path below it is written as TMP. Control
+# characters are dropped, so that a line stays one line.
+# SKIP_COUNTS: `# 25 ok, 1 skipped, 0 not ok` and `# sandbox skips (1): Z01` (tests/conformance/check-record/run.sh), `conformance: codex: 5 ok, 0 FAIL, 2 skip` (lib/conformance/run.sh)
+SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
+skips_cut=0
+merge_skips() {
+  [ -n "$SKIPS" ] || return 0
+  local own=$WORK/out/$1.skips n
+  n=$(wc -l < "$own") && {
+    cat "$own"
+    LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)|$SKIP_COUNTS"
+  } | LC_ALL=C tr -d '\000-\010\013-\037\177' | STEP=${s_cmd[${it_step[$1]}]} DIR=$WORK awk '{
+    line = ""
+    while ((at = index($0, ENVIRON["DIR"])) > 0) {
+      line = line substr($0, 1, at - 1) "TMP"; $0 = substr($0, at + length(ENVIRON["DIR"])); sub(/^[^][:space:]"\047(),:;]*/, "")
+    }
+    print ENVIRON["STEP"] "\t" line $0 }' >> "$SKIPS" || skips_cut=1
 }
 report() {   # the block of one finished step, printed in one piece
   local k=$1 i=${it_step[$1]} r sec text label over=0 fail=0
@@ -385,6 +473,7 @@ report() {   # the block of one finished step, printed in one piece
     dirs+=("${s_cmd[i]}: $(paste -sd, "$WORK/out/$k.dirs" | sed 's/,/, /g')")
   fi
   times+=("$sec ${s_cmd[i]}"); done_cmd+=("${s_cmd[i]}"); done_sec+=("$sec")
+  merge_skips "$k"
   printf '%s\n' "$text"
 }
 
@@ -393,7 +482,7 @@ t0=$SECONDS
 if [ ${#bad[@]} -gt 0 ]; then
   echo "== inventory ($manifest, tests/test_*)"
   printf '%s\n' "${bad[@]}"
-  echo "FAILED: inventory"; rc=1; failed+=("inventory")
+  echo "FAILED: inventory"; rc=1; failed+=("inventory"); inv_failed=1
 fi
 if [ ${#sel[@]} -eq 0 ]; then   # a run that checked nothing is no pass (--plan, which only prints, is exempt)
   echo "tests/run.sh: no step selected (tier $tier, only ${only:-none}, shard ${shard:-none}): nothing was checked"
@@ -409,19 +498,43 @@ reap() {   # prints the finished steps not printed yet
   done
   running=("${running[@]+"${running[@]}"}")
 }
-for ((k = 0; k < npool; k++)); do
-  while [ ${#running[@]} -ge "$jobs" ]; do wait -n 2>/dev/null; reap; done
-  run_one "$k" & running+=("$k")
+[ ${#sel[@]} -eq 0 ] || echo "phases: 1 $(phase_text 1); 2 $(phase_text 2); 3 $(phase_text 3)"
+stopped=0; notrun=(); first=0   # first: the first phase that has steps, which a failed inventory counts in
+for p in 1 2 3; do
+  [ "${ph_from[p]}" -lt "${ph_to[p]}" ] || continue
+  [ "$first" != 0 ] || first=$p
+  if [ "$stopped" != 0 ]; then notrun+=("phase $p ($(nsteps "${ph_steps[p]}"))"); continue; fi
+  echo "-- phase $p of 3: $(phase_text "$p")"
+  for ((k = ph_from[p]; k < ph_ser[p]; k++)); do
+    while [ ${#running[@]} -ge "$jobs" ]; do wait -n 2>/dev/null; reap; done
+    run_one "$k" & running+=("$k")
+  done
+  while [ ${#running[@]} -gt 0 ]; do wait -n 2>/dev/null; reap; done
+  wait
+  # the steps that run alone (the linter, which uses every CPU itself)
+  for ((k = ph_ser[p]; k < ph_to[p]; k++)); do run_one "$k"; report "$k"; done
+  [ "$rc" = 0 ] || [ "$keep_going" = 1 ] || stopped=$p
 done
-while [ ${#running[@]} -gt 0 ]; do wait -n 2>/dev/null; reap; done
-wait
-# the steps that run alone (the linter, which uses every CPU itself)
-for ((k = npool; k < ${#it_step[@]}; k++)); do run_one "$k"; report "$k"; done
+if [ ${#notrun[@]} -gt 0 ]; then
+  why=; [ "$inv_failed" = 0 ] || [ "$stopped" != "$first" ] || why=" (the failed inventory counts in it, the first phase that has steps)"
+  echo "-- phase $stopped failed$why, so the run stops: not run $(printf '%s, ' "${notrun[@]}" | sed 's/, $//'); --keep-going runs every phase"
+  if [ -n "$SKIPS" ]; then   # a step that was not started is a line of the report
+    for ((k = ph_to[stopped]; k < ${#it_step[@]}; k++)); do
+      [ "${it_rep[k]}" = 1 ] || continue   # one line for each step: with --repeat N a step has N items
+      for p in 1 2 3; do [ "$k" -ge "${ph_from[p]}" ] && [ "$k" -lt "${ph_to[p]}" ] && break; done
+      printf '%s\tnot run: phase %s was not started (phase %s failed)\n' "${s_cmd[${it_step[k]}]}" "$p" "$stopped"
+    done >> "$SKIPS" || skips_cut=1
+  fi
+fi
+if [ -n "$SKIPS" ]; then   # the last line says that the report is whole
+  { [ "$skips_cut" = 0 ] && echo end >> "$SKIPS"; } || echo "tests/run.sh: the skip report $SKIPS could not be written: it has no last line 'end'" >&2
+fi
 
 # ---- the summary
 read -r l1 l5 l15 _ < /proc/loadavg 2>/dev/null || { l1='?'; l5='?'; l15='?'; }
 echo "== summary: ${#sel[@]} of $total_steps steps$([ ${#changed[@]} -eq 0 ] || echo ", ${#changed[@]} changed files"); -j $jobs (nproc $(nproc 2>/dev/null || echo ?), load $l1 $l5 $l15), tier $tier, only ${only:-none}, shard ${shard:-none}, shuffle seed ${shuffle:-none}, repeat $repeat"
 if [ ${#failed[@]} -gt 0 ]; then echo "failed steps (${#failed[@]}):"; printf '  %s\n' "${failed[@]}"; else echo "failed steps: none"; fi
+[ ${#notrun[@]} -eq 0 ] || echo "not run, after phase $stopped failed: $(printf '%s, ' "${notrun[@]}" | sed 's/, $//')"
 if [ ${#times[@]} -gt 0 ]; then
   echo "slowest:"
   printf '%s\n' "${times[@]}" | sort -rn -k1,1 | head -10 | awk '{t = $1; $1 = ""; printf "  %5ss %s\n", t, substr($0, 2)}'

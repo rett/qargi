@@ -21,7 +21,8 @@ refusal changes nothing.
    - The scrub is set by two answers. `review.scrub` names a command (one command line, or a list of words), run with the lead's
      rights in a throw-away checkout of the applied series (`BASE..tip`, the commit the run's base branch had when it was prepared,
      then the patches with `git am --keep-cr`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
-     (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer.
+     (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer. Under
+     `reject` the finishing verbs hold the lead's own commits to the same rule ([Attribution lines](#attribution-lines)).
      `review.reject_trailers` adds trailer keys to those two under `reject` (a list such as `["Signed-off-by", "Change-Id", "X-*"]`:
      letters, digits and hyphens, `*` for any run of them; a list while the policy is not `reject` is refused when it is set). A
      failing verdict names the commit, the line of its message and what matched, for example
@@ -70,7 +71,14 @@ refusal changes nothing.
      (glob patterns such as `refs/heads/foo-*`; verify and clean name the pattern).
    - The answers a run is checked and applied by (`runs.owned_refs`, `repo.long_lived`, `repo.parking_branch`, `git.author`,
      `review.keep_author`) are the copy `local prepare` took into your registry: change one and the runs prepared after it follow,
-     not the ones already out.
+     not the ones already out. One exception: a plain `qargi local clean` also accepts changed refs outside `refs/heads`, `refs/tags`
+     and `refs/remotes` that today's `runs.owned_refs` names, for a finished run that `qargi local run` started and that passed verify,
+     while the answer equals the approved copy `qargi project set` recorded in your state (`qargi help local clean` has the exact rule).
+     An answer set before that copy existed, or changed by an import (which removes the copy), counts only once you set it again.
+     An edit of the answers file by hand counts for the runs prepared after it, as `local prepare` freezes what the file says; clean of
+     an older finished run needs the approved copy as well, because a member without the sandbox, or an import, can change the file too.
+     For clean such an edit only suspends the approval until the file says again what you approved: withdraw an approval
+     with `qargi project unset PROJECT runs.owned_refs` or replace it with `project set`.
    - `feature finish` is refused while a run of the feature is open. The message names each open run and the exact command that
      closes it; a read-only run, an advisor or a review that returned a `report.md` and no patches, closes with a plain
      `qargi local clean RUN`. A run whose patches you applied by hand (`git am`) is closed with
@@ -108,10 +116,27 @@ refusal changes nothing.
      and then only the unnamed directories older than N days (default 2).
    - Every `qargi local clean RUN` (also by `--applied` and `--stale`) also removes the saved scrub record of the run that
      `qargi review check` keeps in the state, so a run that was checked and never applied leaves none behind.
-3. When the feature is complete: `qargi feature sync NAME` (merges develop in), `qargi feature verify
-   NAME` (the one whole-suite run per feature), then `qargi feature finish NAME`, the only merge into
-   develop. `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
-   current (when it is not, it says which merge or sync moved the head). `verify` warns when another suite may be running, and a
+3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
+   sign-off of exactly that head (a review run; its verdict is advice), `qargi feature verify NAME` (the one whole-suite run per
+   feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
+   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
+   this order: `feature finish` asks for the passing run and not for a sign-off.
+   Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
+   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no draft (a diff that cannot be
+   listed fails the check, as it stops finish), no duplicate changelog numbers, develop inside the head (read with replace objects
+   off), origin's develop inside develop (asked with `ls-remote`; an origin that cannot be asked is a note), no history of a
+   detached branch, and no replace ref of the head. While a finish that was cut off waits to be completed, only the graft file and
+   the replace ref, as its completion makes; the record of a finish that stopped before anything reached origin is stale (finish
+   removes it and makes all of its checks), and all the checks are made. A check that fails refuses the run
+   (`verify-not-finishable`, exit 1), each one named with what clears it, and nothing is run, queued or recorded, no lock is
+   taken and no waiver is spent. `--checkpoint` makes it a deliberate checkpoint: the same lines are a note and the run goes on;
+   its pass is an ordinary pass, and `feature finish` makes all of its checks again.
+   `verify`, `status` and the plan of `finish` also print the newest review entry of the history whose base is the feature
+   (`review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)`, or that there is none). It is a note: a review entry is evidence, not
+   a sign-off.
+   `qargi feature status NAME` shows commits ahead and whether the whole-suite run is
+   current (when it is not, it says which merge or sync moved the head), and for each open feature that holds a pass at its head
+   whether develop is still inside that head (when it is not, a sync and a new run are due). `verify` warns when another suite may be running, and a
    failed one ends with the failing tests and the path of the log. After a failed run, look at the failure first. The lead may run
    the suite again on the same head: qargi does not refuse it and asks for no new commit. A changed head needs its affected checks
    and a review of the new head. `feature finish` needs a passing run at the current head, and so does a release that needs a run of
@@ -119,14 +144,25 @@ refusal changes nothing.
    starts `verify` (and `release verify`) waits its turn in a first-in, first-out queue, prints one line naming the holder and its place when
    they change, and records the wait as `queue_wait_s` in the history (it is not in the seconds of the suite); `--queue-wait SECONDS` bounds
    the wait and refuses at the bound with `suite-queue-busy` (see the [queue reference](../reference/suite-queue.md); `qargi suite run -- COMMAND` puts a suite run by hand in the same queue).
+   The run can be made on another host that has the project and the same qargi: `qargi feature verify NAME --on DEST` asks it over `ssh`, sends
+   the exact head as a git bundle and pushes nothing. The pass comes back signed by a key the owner accepted, counts for exactly that commit and
+   tree, and only when it left out nothing that this host runs. It counts for `feature finish` and never for a release: finish gives no proof line
+   and develop keeps no record, so `qargi release verify VERSION` runs here before `release start`
+   ([setup, rules and refusals](../reference/suite-serve.md)).
    The command `verify` runs is the project's `test_command` (for a release, `release.test_command` when set). A project may instead declare
    **gates**, the answer `gates`: an ordered list of `{"name": "...", "command": "...", "tier": "feature" | "release"}` (the command is a
    command line or a list of words, as `test_command`; names are unique and non-empty; `qargi project set` and `project validate` check
    the list). `feature verify` then runs the gates of tier `feature` in order and stops at the first failure; `release verify` runs the
-   feature gates, then the release gates. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
+   feature gates, then the release gates. Declare the gates of a tier cheapest first (a linter before the long tests): a run stops at
+   the first failed gate, so a cheap failure then costs seconds and not the whole run. The order is part of what a run record is
+   compared by, so a new order makes the earlier runs stale. Declared gates replace `test_command` and `release.test_command` (a gate with the same command runs
    it; otherwise `verify` notes that it is not run). The verdict line is the same, `full suite: pass|fail at SHA`, so `feature finish`
    and the release steps work as before; the run record lists each gate with its result (`pass`, `fail`, or `not run` after a failure) and
-   `feature status` and `release status` show a `gates:` line. A failed run names the failing gate. Absent, nothing changes.
+   `feature status` and `release status` show a `gates:` line. A failed run names the failing gate, and when a gate of the same tier that
+   ran before it took at least 2 s more and at least twice as long (whole seconds: the margin keeps a gate of milliseconds that reads
+   1 s from giving advice), one more line says so: `advice: gate unit (3s) failed after gate e2e (612s) of tier feature, which took
+   longer: declare the gates cheapest first, since a run stops at the first failed gate`. The advice changes nothing: the verdict, the
+   record and what `feature finish` accepts are those of any failed run. Absent, nothing changes.
    `verify` runs the gates in order; the CI workflow of the scaffold makes each gate its own job and the jobs run in parallel. A feature-tier
    gate's job runs on every pull request; a release-tier gate's job runs only on a pull request from a `release/` or `hotfix/` branch (and
    when the workflow is started by hand), as only `release verify` runs that gate.
@@ -143,6 +179,11 @@ refusal changes nothing.
    controller on, and an environment built from an allowlist. This is stricter than CI and than your shell, a part that cannot be
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
+   A suite may name the cases it did not run, in the file that `SUITE_SKIPS` names; the record of the run then holds them as `skips`. See
+   [Skip report](../reference/skip-report.md). `feature status` and the plan of `feature finish` print how many they are, and the earlier runs of
+   the head from the [history](../reference/history.md) (a fail before the pass, say); neither refuses anything.
+   A verify whose record cannot be written (a full disk, say) exits 1 and says so. After a pass the record of an earlier run stays; after a
+   fail that record is removed, or emptied where it cannot be removed, so an older pass of the same commit no longer counts.
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
    the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, which the `verify.environment` launcher sets in every environment it builds,
    after the declaration, and lists in its readback; a `verify.environment` that sets it to another value or passes it is overridden, and the
@@ -178,15 +219,17 @@ refusal changes nothing.
    the same head is never carried. A feature head with a replace ref is refused (`finish-head-replaced`, exit 1), and whether the feature
    holds develop is read with replace objects off. `feature finish` refuses a merge whose tree (read with replace objects off) is not
    the tree the whole-suite run tested: the tree of the feature head and the tree the record holds must agree (`finish-tree-unverified`,
-   exit 1, before any ref moves). A record with no tree was written before records held one, and is held to its head alone; a new
-   `feature verify` never writes one, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
+   exit 1, before any ref moves). A record with no tree was written before records held one; it shows no tree the suite ran on, so it
+   is refused too (`finish-suite-unproven`): run `qargi feature verify NAME` again. A new `feature verify` never writes such a
+   record, since it refuses a checkout whose tree it cannot establish. A finish that was cut off is completed
    by the same command, which runs these gates again, whatever steps the finish had done, before any step that is left (develop moving,
    its record, the deletion of the branch here and on origin). Origin's develop is asked with `git ls-remote` and never fetched, so no ref
    changes before the token and the gates. `--expect-tree TREE` on `feature merge` and `feature finish` (the full id, 40 or 64 hex
    digits, `git rev-parse COMMIT^{tree}`) holds the merge to the tree you name: another tree is refused (`merge-tree-unexpected`, exit 1) and
    nothing moves. The plan shows the tree and the token covers it, so another TREE is another token.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
-   suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
+   suite: the pass of the finished feature counts, unless the project declares a release-tier gate or, with no gates, a
+   `release.test_command` that is not its `test_command`; `qargi release verify VERSION` then runs on develop first) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
    audit log line. `qargi release push VERSION` opens the pull
    request into master so CI runs on the commit to be released. For a GitHub.com project, the repository comes from
@@ -587,6 +630,48 @@ worktree and a run with `--resolved` uses it only when it is a merge of exactly 
 (any other file is removed and the merge made anew). A finish that fails otherwise (the second merge fails without a conflict, or its
 changelog check refuses) removes the file it wrote; one an earlier run wrote stays.
 
+## A join of two features
+
+Two features that are both reviewed and waiting may share one whole-suite run, one finish and one approval, never more than two.
+Start a join feature and merge each into it, then sync, verify and finish the join:
+
+```
+qargi feature start pair --purpose "login and audit, one run"
+qargi feature merge pair feature/login
+qargi feature merge pair feature/audit
+qargi feature sync pair && qargi feature verify pair && qargi feature finish pair
+```
+
+- The members are read from the history of the join: each merge on its first-parent line since develop whose subject is the one
+  `feature merge` writes (`Merge branch 'feature/login' into feature/pair`), its second parent the member's head as merged. No record
+  is kept beside the repository, so a join reads the same on every machine. A feature that merged only task branches has no member,
+  and every verb behaves for it as before.
+- `feature merge` asks the marshal for the member as for the join: no other lead may hold either (a member nobody leads passes,
+  and its lease is released when the join lands it). A member's conflict resolved by hand and committed with another subject
+  (`--resolved`) is rewritten to the subject `feature merge` writes, its tree, parents, author, committer and message kept, so that
+  the join names the member; a signature on that commit is lost, as the rewritten commit is a new one. A third feature, or a join whose own
+  members would make more than two, is refused (`join-too-many`, exit 1) and nothing moves. A join that holds work of its own from before
+  its first member merge (a task merge or a commit on its first-parent line; a sync with develop is none) counts as one feature itself,
+  so it takes one member only; a task merged after the first member is free, as the fix of a failed run of the join. A member that is a join itself, and
+  the work of another open feature that would reach the join other than as a member (a task branch based on it, merged into a join),
+  are refused (`join-other-feature`, exit 1): finish would neither check nor land that feature. A feature that merged only task
+  branches is not a join, and its merges are not checked so.
+- `feature status` lists each member with its head (inside the join, moved since it was merged, or without a branch), and
+  `feature list` ends the join's line with `[join of feature/audit, feature/login]` and reports no overlap of a join with its member.
+- `feature finish` asks the marshal for each member, after the graft file (`finish-graft-file`) so that no ancestry is read through
+  a graft, refuses more than two features (`join-too-many`), a member that is a join
+  itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
+  (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
+  (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,
+  before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so the one
+  approval covers exactly those heads.
+- Once develop holds the merge, a member lands only when its current head is the one the plan named and develop holds it: its
+  branch is deleted as finish deletes its own (here, and on origin under `branches.delete_merged` `local+remote` when the plan named
+  its tip there) and its lease is released. A member that moved meanwhile, for example before a finish that was cut off is
+  completed, to a head develop holds or not, is kept with its lease and named on standard error.
+- Never hold a ready feature back for a join, and never finish a member on the join's run. A failed run of a join is followed as any
+  failed run: a fix is a new commit on the join (or a member merged again) with its affected checks and a review, then verify.
+
 ## A dry run before asking the owner
 
 A token dies when what it hashed changes, and a refusal found after the owner approved costs a second approval. So the verbs that
@@ -606,6 +691,88 @@ inside the verb; do not set it yourself.
   `finish-develop-behind-origin` (exit 1; fetch and reconcile develop first).
 - The last line of standard output is `dry-run: N would refuse; nothing was changed`, and the exit status is what the apply would
   exit with: 0, or 1 when N is not 0.
+
+## Attribution lines
+
+With `review.trailer_policy reject` no commit with an attribution line reaches develop or master through a finish. `qargi review check` has always
+read the series members return; the finishing verbs read every commit they would land, the lead's own and the merges they make included, with the
+same matcher. A hit is `finish-trailer-rejected` (exit 1): it names each commit, the line of its message, what matched and how to clear it, and
+nothing was run, merged, moved or pushed.
+
+| Verb | What it reads, and when |
+| --- | --- |
+| `feature verify` | the feature's commits, before the suite runs, among the checks of `verify-not-finishable` (a note with `--checkpoint`) |
+| `feature finish` | the same, in the plan, the apply and a dry run; then the merge it made and every commit that merge brings, before any ref moves |
+| a merge taken with `--resolved` (`feature merge`, `feature sync`, a finish) | the message of the merge you committed, while its worktree is still there to amend it |
+| `release verify`, `release push`, `release finish` (`--hotfix` too) | the commits of the release or hotfix branch: before the suite, before the push, before anything is merged; finish then reads both its merges before a file, a tag or a ref is made |
+
+The commits read are those of the branch that no long-lived branch (`repo.long_lived`) holds and, in a fork, not the upstream line
+(`upstream.into`) either; the release verbs count master and develop as long-lived whatever the answer says. A clean plan has one more line,
+`attribution lines (review.trailer_policy reject): none in the 12 commit(s) of feature/x that no long-lived branch holds`. The token of
+`feature finish`, and the own token of `release push` and `release finish`, covers the rule and its keys: a rule changed after the plan is
+`plan-stale`. The token of a release cut does not cover it, since the cut is approved before the branch exists: each step under the cut reads the
+rule as the answers hold it then, and its plan says so.
+
+**Clearing a refusal.** Only a short-lived branch is ever reworded, never one that is on origin already:
+
+- A feature: clean its runs (`qargi local clean RUN`), `git commit --amend` for the tip or `git rebase -i --rebase-merges develop` with `reword`
+  for an older commit (`merge -c` for a merge), then `feature verify` at the new head and finish. A commit that came from a member of a join is
+  reworded in the member's own feature, and the join is built again.
+- A merge above the reworded commit that was resolved by hand conflicts again. Resolve it to the same content and run `git commit --no-edit`
+  before `git rebase --continue`: when the resolution is the branch's own content, `--continue` alone drops the merge, and with it the commits it
+  brought, without a word.
+- A release or hotfix branch that origin does not have: in the worktree of `qargi release fix VERSION`, with HEAD detached, reword as above, then
+  `qargi ref record --rewrite BRANCH OLD NEW --why TEXT`. A cut that stood at a rewritten commit no longer covers the branch: the next step takes
+  its own plan and the owner's words. With no origin at all, `release verify` has to pass again at the new head first.
+- A release or hotfix branch that origin has: only the commits above the one origin holds can be reworded, on the branch, and pushed plainly. For
+  a commit origin already holds (a branch pushed before the rule was switched on, say) qargi offers nothing, since it never force-pushes: the owner
+  replaces origin's branch by hand, or the version is abandoned.
+- A line you did not write: a `commit-msg` or `prepare-commit-msg` hook, a commit template or a runtime's attribution text added it to the merge
+  qargi made. Remove it there (`core.hooksPath`, `.git/hooks`, `commit.template`) and run the verb again.
+- A kept merge: a merge from an earlier run (a `.master` or `.done` file of the state directory) is held to the rule too. The refusal names the
+  file and the `rm` that lets the next run merge anew.
+- Rewording an outside contributor's commit drops their co-author line: name them in the text or the changelog instead.
+
+**A hotfix with a release open** goes into the open release branch and pushes that branch too. `release finish --hotfix` is therefore refused, before
+its plan, when a commit of that release branch that origin's copy does not have yet carries a refused line: once pushed it could not be reworded any
+more. The refusal names the release branch and how to reword there. A line origin already has there does not stop the hotfix (the finish of the
+release itself will be refused for it), and a finish that pushes nothing is not held to it.
+
+**A check that cannot be made is a refusal, never a pass**: a commit that is missing or damaged, no room for temporary files, an answer that cannot be
+read, or a message with a NUL byte, which git does not show past. Every verb names the cause and what clears it.
+
+**Never read**, so never refused:
+
+- a commit a long-lived branch holds already, however it got there: made on develop by hand, merged or squashed on the forge and fetched (a
+  forge's squash can add a co-author line itself), landed with `qargi gate merge --into`, or older than the rule. Pushed history is never asked to change.
+- the upstream line of a fork.
+- a finish that is resumed after its push, and a signed release finish that was prepared before the rule was switched on.
+- the site commit of `qargi release site`, and the pushes of a feature branch under `branches.push_features`.
+- a project of the plain methodology, which has no finish: there only the series of members are read (`project set` says so).
+
+**What the matcher finds.** A line that starts with `Co-Authored-By:` or with the words `Generated with` or `Generated by` (letter case does not
+count, and marks before the first word are skipped), and a line that starts with a key of `review.reject_trailers` and a colon. It reads lines, not
+meaning. A line of prose that starts with "Generated with" or "Generated by" is refused, so wrap the text another way. `Co-authored by` with a
+space, a Unicode hyphen in either form and a tab inside `Generated with` are not found. `Co-developed-by`, `Assisted-by`, `Signed-off-by` and others
+are found only when listed.
+
+**Switching the rule off.** Switching it on, or adding a key, is a plain `qargi project set`. Weakening it takes a plan and the owner's own words,
+as a wider push answer does: any other value of `review.trailer_policy`, a key out of `review.reject_trailers`, or a branch new in `repo.long_lived`
+or `upstream.into`, whose commits would no longer be read. `project set` and `unset` print the four answers and a token and refuse
+(`trailer-rule-unapproved`); `project init --force` and `attach --force` refuse such a file; an import keeps the rule that is on here; a member can do
+neither direction. The change is audited as `project:trailer-rule-weakened`.
+
+While `review.reject_trailers` holds keys, `project set NAME review.trailer_policy none` is refused before any plan, since keys without the policy are not
+valid. The way off with one approval is `review` as a whole, the policy none, the keys left out and its other keys as they are stored, for example
+`qargi project set NAME review '{"scrub":"scripts/scrub","trailer_policy":"none"}'`. The refusal prints that command with the project's own values.
+
+Not held, so the owner has to know of them:
+
+- a hand edit of the answers file, and `qargi project remove` (a plan of its own).
+- a second project name for the same repository: the rule belongs to a project's answers, not to the repository. After `qargi project init OTHER`
+  with the same `repo.path` and without the rule, `qargi feature finish NAME --project OTHER` lands the line.
+- another configuration directory (`QARGI_CONF`), which holds answers of its own.
+- the lead relaying words that are not the owner's, which qargi cannot tell.
 
 ## Detached branches
 

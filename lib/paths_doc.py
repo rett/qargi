@@ -416,7 +416,7 @@ def _cleaned_tmp(row):
         if not _parents_without_links(run) or not _parents_without_links(tmp):
             return False
         extra |= {"lifecycle", "in_session_runtime", "actor", "feature", "medium", "medium_content",
-                  "command_request", "runtime", "model_confirmed", "model"}
+                  "command_request", "runtime", "model_confirmed", "model", "effort", "repo_profile"}
     return _absent_historical_run(row, extra) and _absent(tmp)
 
 
@@ -655,7 +655,7 @@ def _paths(ctx):
     s("saved-runs", "runs", "dir", note="the copies a passing verify saves of a run's output")
     s("ref-journal", "ref-journal.jsonl", "file")
     s("sessions", "sessions.json", "file", must=True, note="made by qargi's setup together with instances.json and agents.json of the configuration: provide it with them")
-    for role, rel in (("history", "history"), ("suite-logs", "suite-logs"), ("suite-queue", "suite-queue"), ("busy", "busy"), ("apply", "apply"),
+    for role, rel in (("history", "history"), ("suite-logs", "suite-logs"), ("suite-queue", "suite-queue"), ("suite-remote", "suite-remote"), ("busy", "busy"), ("apply", "apply"),
                       ("finish-intent", "finish-intent"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
                       ("capabilities", "capabilities"), ("research", "research"), ("media", "media"), ("artifacts", "artifacts"),
                       ("packs-state", "packs"), ("providers-state", "providers"), ("backups", "backups")):
@@ -967,7 +967,7 @@ def forbidden(ctx, sysroot="/", *, login_config_dirs=None):
          "key lies below the state root", [], [],
          "each private key the lead can read below its ssh directory, the credentials of its state and its configuration and CHECK_RECORD_KEY is compared, "
          "by its public half, with .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there; none is "
-         "a marshal key (named marshal_*, or with its public half in a marshal signers file of the state); a grantee key (named grantee_*) lies below the "
+         "a marshal key (named marshal_*, or with its public half in a marshal signers file of the state, *.signers or *.suite-signers); a grantee key (named grantee_*) lies below the "
          "credentials of the state root; a readable key with no public half NAME.pub beside it cannot be compared and fails; whether a grantee key is of "
          "an earlier epoch is not shown here", no_trust or no_home),
         ("owner-signers-writable", "signers-file", "the owner signers file is readable and no one the lead can act as can rewrite it", [signers], [],

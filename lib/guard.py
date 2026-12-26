@@ -57,7 +57,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     installer: run with the live HOME, `bash install.sh --user` moves every recorded runtime of the lead's install to the clone (a bare
     --user from another tool moves them all). The guard does not refuse it; the lead's verify of the patches is the backstop);
   - qargi project init (it stores a whole answers file, so it is a way to models.extensions, models.accept_no_barrier, models.accept_no_sandbox and models.reads_ack, which have gated verbs;
-    found like the skill verbs), and qargi project set of any models answer, of release.*, of test_command, of gates, of env.*, of site.* (the commands, environment and site the lead later runs or builds), of packs.* (the opt-out of the render check), of git.* and review.* (the identity and the author rule qargi review apply gives the commits it applies, and the scrub command and trailer policy qargi review check runs), of ci.* and methodology_accepted (the CI jobs left out of the gate comparison, the deviations the lead accepts), of runs.* (the refs that verify and clean accept as a runtime's own) and of
+    found like the skill verbs), and qargi project set of any models answer, of release.*, of test_command, of gates, of env.*, of site.* (the commands, environment and site the lead later runs or builds), of packs.* (the opt-out of the render check), of git.* and review.* (the identity and the author rule qargi review apply gives the commits it applies, and the scrub command and trailer policy qargi review check runs), of ci.* and methodology_accepted (the CI jobs left out of the gate comparison, the deviations the lead accepts), of runs.* (the refs that verify and clean accept as a runtime's own), of lead, lead.push and every key below it, branches, branches.push_features and branches.push_develop (the push answers, what is pushed to origin without the owner being asked: a widening takes a plan token and the owner's words, and a member changes none; lead.model, lead.effort, lead.context_window and branches.delete_merged stay open) and of
     roles.<role>.tools, a whole role or roles (the tools env apply installs and local prepare checks out; the other answers stay open), and of profiles.<name>.runtime, a whole profile or profiles (the runtime a profile's members run on; the other answers of a profile stay open). A project verb the guard cannot read is
     refused: set with a path that is missing or built by xargs, a variable, a substitution, a brace or a glob; and any command with the word project,
     link, unlink, set, unset or init after it and a shell expansion or xargs in the segment (found again inside `sh -c` and `eval` strings with the quotes
@@ -127,6 +127,10 @@ Every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke,
 through lib/grant.sh, lib/grant.py (only its verify reads), lib/grant_ledger.py and lib/grant_cond.py (any use) when they are the tool's, and as a verb a variable or a
 substitution builds or xargs brings; `--grant` (with a value, or abbreviated down to --gr) uses a grant in place of the owner's words and is refused in any qargi verb. A
 member holds no grant; the verbs refuse it too, and the device is the owner's authentication: the guard only keeps a mistake from reaching it (docs: owner keys and their limits).
+The cloud lead's push grant: `qargi credential setup` (it stores the lead's write token and records the grant, lead.push.cloud), `qargi lead grant` (it creates or rotates
+the grant, with the owner's words typed at the terminal) and `qargi lead revoke` (it takes the grant away) are refused, found like the skill verbs, also through lib/cred.sh
+and lib/lead.sh, as a verb a variable builds (credential and lead are areas whose built verb is refused) and through xargs with no verb written out; the verbs refuse a
+member's run themselves too. `qargi credential check` (it probes a token) and `qargi lead status` only read and stay allowed.
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
 Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close|supersede` (they record or decide a need in the lead's records, with an audit
@@ -169,8 +173,9 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     the pure reader, python3 lib/run_plan.py, stays open as lib/backlog_graph.py does);
     `qargi history` (it reads the history of the whole-suite runs and the review reports of the lead and writes nothing, but the command is the lead's under the current policy,
     as backlog graph is; also through lib/history.py and lib/history_write.py, which append to the history);
-    `qargi suite` (run takes the slot of the queue of the whole-suite runs and runs a command in it, status reads the queue; both are the lead's under the current policy,
-    as backlog graph is; also through lib/suite.sh and lib/suite_queue.py, which take and read the slot);
+    `qargi suite` (run takes the slot of the queue of the whole-suite runs and runs a command in it, status reads the queue, serve runs the suite for another host and signs
+    the result with the lead's key; all are the lead's under the current policy, as backlog graph is; also through lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and
+    lib/suite_remote.py, the scripts behind them);
   - a write under the features/ directory of the state ($QARGI_STATE, else <root>/state, and ~/.qargi/state), where the
     marshal keeps one record per open feature (and, beside them, the `.observed-<project>.json` clock cache of the shared-refs
     backend): decided like the other protected roots, reading stays allowed;
@@ -180,10 +185,15 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     record) that `qargi review apply --from-saved` applies: decided like features/, reading stays allowed;
   - a write under the scrub_ok/ directory of the state, where `qargi review check` records the series whose declared take-in scrub passed and
     `qargi review apply` skips the scrub for a series recorded there: found and decided like features/, reading stays allowed;
+  - a write under the attempts/ directory of the state, where qargi keeps the lifecycle record of each run with the snapshots its refs are compared with, and under
+    approved/, where `qargi project set` of runs.owned_refs keeps the copy that `qargi local clean` compares the stored answer with (also through
+    lib/owned_approval.py): found and decided like scrub_ok/, reading stays allowed; so are the commands of lib/attempts.py that change a lifecycle record and
+    a shell that sources the tool's lib/lib.sh, whose functions run them; the commands that only read stay allowed;
   - a write under the finish-intent/ and apply/ directories of the state, where the finishing verbs of a feature and a release keep the record a re-run
     completes from after a death, and `qargi review apply` keeps the record of the apply it is making: found and decided like scrub_ok/, reading stays allowed;
-  - a write under the history/, suite-logs/ and suite-queue/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
-    runs and the review reports and the logs of the runs that history cites, and where the queue of the whole-suite runs keeps its lock, its holder and its waiters:
+  - a write under the history/, suite-logs/, suite-queue/ and suite-remote/ directories of the state, where feature verify, release verify and review check keep the history of the whole-suite
+    runs and the review reports and the logs of the runs that history cites, where the queue of the whole-suite runs keeps its lock, its holder and its waiters and
+    `qargi suite quiet` the quiet start of the lead's host (quiet.json), and where `qargi suite serve` keeps the runs it makes for other hosts and their signed results:
     found and decided like scrub_ok/, reading stays allowed;
   - a write under the handoff/ and busy/ directories of the state, where `marshal handoff --write` records when the note was written and
     feature verify and release verify record the whole-suite run in progress: `qargi lead compact-check` reads them. Found and decided
@@ -191,12 +201,13 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
   - a write to the ref journal of the state ($QARGI_STATE/ref-journal.jsonl, its lock and any rotated or temporary file next to
     it, e.g. ref-journal.jsonl.lock, .1, .tmp): the lead's record of the branch moves its own verbs made, which `qargi local verify`
     accepts as lead-side changes; and the same for the registry of local runs ($QARGI_STATE/local-runs.jsonl and the files like it), which names the
-    temporary directory `qargi local clean` removes for each run. Decided like features/; reading stays allowed. The journal is trusted only as far as the state
+    temporary directory `qargi local clean` removes for each run, the declaration of verify.environment the lead last accepted (verify-env.json, also through
+    lib/suite_env.py approved set and forget) and the audit log (audit.log; a qargi verb open to a member still adds its line, as the guard reads commands). Decided like features/; reading stays allowed. The journal is trusted only as far as the state
     directory is: an executor running as the same OS user could still edit the file by code the guard cannot see (HMAC-signed
     records are a later feature);
   - the verbs of the signed records: qargi marshal key|signers|resign (the lead's signing key, the allowed signers, a record signed
-    with the key), refused with their own reason; and a write to the allowed signers ($QARGI_STATE/marshal/<project>.signers, under
-    the marshal/ root above) or to the acceptance marks ($QARGI_STATE/features/.accepted-r2-<project>.json, under features/), which the
+    with the key), refused with their own reason; and a write to the allowed signers ($QARGI_STATE/marshal/<project>.signers), to the
+    signers of the whole-suite runs on another host (<project>.suite-signers beside it), both under the marshal/ root above, or to the acceptance marks ($QARGI_STATE/features/.accepted-r2-<project>.json, under features/), which the
     refusal names;
   - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
     an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
@@ -450,6 +461,8 @@ UNREADABLE = "$`{}*?[]"                                     # in a word: a varia
 EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site", "backlog", "ci", "methodology_accepted", "verify", "render")   # the answers the lead later runs, passes to a process, fetches from or builds from (release site), or decides with (ci.not_gates takes a CI job out of the gate comparison, methodology_accepted a deviation out of the open ones, verify.environment is the environment the lead's whole-suite runs start under and a loosening of it takes the owner's words, render the owner's pinned key the render gate trusts and the broker's key and command it runs): a member may not set them (project set)
 PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.runtime(?:\..*)?")   # profiles.<name>.runtime: which runtime a profile's member runs on (it selects among the runtimes the owner approved); a whole profile, or all of them, holds it
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
+PUSH_ANSWER_PATH = re.compile(r"lead|lead\.push(?:\..*)?|branches|branches\.push_features|branches\.push_develop")   # the push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop) and the objects that hold them: what is pushed to origin without the owner being asked; a widening takes a plan token and the owner's words (lib/project.sh), a member changes none in either direction. lead.model, lead.effort, lead.context_window and branches.delete_merged stay open
+TRAILER_BRANCH_PATH = re.compile(r"repo|repo\.long_lived(?:\..*)?")   # the branches whose commits no finish reads for an attribution line (lib/gated_answers.py TRAILER_ANSWERS; review and upstream, the others of the rule, are kept whole above and below), and the object that holds them. repo.url and repo.path stay open
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
 XARGS_VALUE_OPTS = {"-I", "-J", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
@@ -577,7 +590,7 @@ SKILL_VERBS = {"new", "import", "seal", "remove", "unlink", "link", "enable", "d
 SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marshal.sh", "feature.sh", "provider.py", "provider.sh",
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
-           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py",
+           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "review.sh", "transfer.py",
            "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py",
            "medium.py", "generator.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
@@ -589,12 +602,19 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
 # qargi review, transfer.py is qargi export and import and medium.py is qargi medium (its judge verbs are the lead's), read as AREA VERB)
-OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
+OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
 # artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 # render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
 # the other helpers behind a refused verb
 SCRIPTS = SCRIPTS + ("render_verbs.py", "render_adapter.py")
+# owned_approval.py records and forgets the approved copy of runs.owned_refs for qargi project set, unset and remove
+SCRIPTS = SCRIPTS + ("owned_approval.py",)
+# attempts.py changes the lifecycle records of the runs for the verbs of qargi local (its reading commands stay open: ATTEMPTS_READ), and lib.sh, sourced, gives a shell the
+# functions by which those verbs call it (lc) and write the registry; a project may have files of those names too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("attempts.py", "lib.sh"), OWN_ONLY + ("attempts.py", "lib.sh")
+# suite_env.py approved set and forget change the accepted declaration of verify.environment for qargi project; its other commands stay open
+SCRIPTS, OWN_ONLY = SCRIPTS + ("suite_env.py",), OWN_ONLY + ("suite_env.py",)
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
 # or not; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("gate.py", "gate_merge.py"), OWN_ONLY + ("gate.py", "gate_merge.py")
@@ -605,7 +625,11 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant
 # lead.sh is qargi lead and lead_state.py the script behind lead state export|import and lead move-check (read as AREA VERB: state is the lead's, usage,
 # compact-check and move-check only read); refused by name whether the file exists yet or not
 SCRIPTS = SCRIPTS + ("lead.sh", "lead_state.py")
+# cred.sh is qargi credential (read as AREA VERB: setup stores the lead's write token and records the cloud lead's push grant, check only probes a token);
+# refused by name whether the file exists yet or not
+SCRIPTS = SCRIPTS + ("cred.sh",)
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
+# `python3 -m NAME` runs the same file when NAME.py is found in the tool's lib: from the directory the command runs in, or a PYTHONPATH set in front of it (module_calls).
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
 # resolved path would catch only a link that already exists when the call is judged, not one made earlier in the same command line
@@ -628,6 +652,7 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 #   - a plain variable as an option's value (`python3 -X $V dev FILE`): read as one word, while word splitting may make it none or several;
 #   - a program on python's standard input (`python3 < .../install_record.py`, `python3 - < FILE`), and names that xargs brings from a file it reads
 #     itself (`xargs -a LIST bash`);
+#   - a module of the tool found another way (a PYTHONPATH that an earlier command exports or a variable builds, a name the shell builds after -m, `python3 -m pdb FILE`);
 #   - a name looked up in PATH (`PATH=TOOL:$PATH . install.sh`: only the directory the shell is in is asked);
 #   - interpreters the guard does not know: ash, rbash, busybox sh, pypy3, python3.13t, and a shell named by a variable ($SHELL);
 #   - the bodies of a function defined in an earlier call and of an alias;
@@ -679,7 +704,7 @@ MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
 GATE_READ = ("", "check")                                     # the gate verb open to a member (lib/gate.py check reads a ledger key and writes nothing); run, merge, gc-subjects, key and any verb added later are the lead's
-BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant", "lead"}
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact", "grant", "lead", "credential"}
 GRANT_READ = ("", "list", "show", "verify")                   # the grant verbs open to a member (they read a grant or the record file given them and write nothing); issue, sub, revoke, review, export, import, uses, key init and draft, and any verb added later, are the lead's
 GRANT_FLAG = "--grant"                                        # the option that uses a grant in place of the owner's words: refused in any qargi verb, also abbreviated (--gra) or with a value
 ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
@@ -687,6 +712,8 @@ ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
 LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
+ATTEMPTS_READ = ("check-tmp", "lock-match", "lock-check", "base-sha", "applied", "current", "clean-legacy-report", "clean-product", "product-matches", "verify-product",
+                 "clean-check", "clean-check-discard", "clean-pending", "clean-outputs", "legacy-check", "saved-copy", "compare-input", "show", "gate")   # lib/attempts.py READ_COMMANDS: any command added later changes a run's record
 MEMORY_NOTE = "propose it in your report"
 MARSHAL_READ = ("status", "check", "handoff")                # handoff only reads; with --write it makes a file and is refused (skill_verb)
 MARSHAL_SIGNING = {"key": "manages the marshal's signing key", "signers": "manages the marshal's allowed signers",
@@ -767,7 +794,8 @@ class TooDeep(TooSlow):
 
 def member_kept_answer(path):
     """Why a member may not set the answer at the dotted PATH with qargi project set (the models answers, EXECUTED_ANSWERS, runs, packs,
-    IDENTITY_ANSWERS, profiles.<name>.runtime and roles.<role>.tools, whole or below it), or None when it may. The one predicate of the answers the
+    IDENTITY_ANSWERS, profiles.<name>.runtime and roles.<role>.tools, whole or below it, and the push answers with the objects that hold them,
+    PUSH_ANSWER_PATH, and repo.long_lived with repo, TRAILER_BRANCH_PATH), or None when it may. The one predicate of the answers the
     guard keeps from a member: the plan of qargi lead state import (lib/lead_state.py answer_changes) shows the value of each such answer an import
     adds or changes."""
     if path == "models.reads_ack" or path.startswith("models.reads_ack."):
@@ -783,11 +811,15 @@ def member_kept_answer(path):
     if path == "packs" or path.startswith("packs."):
         return "qargi project set of %s opts the project out of the packs render check (packs.none) and is not available to an agent: propose the value in your report" % path
     if path in IDENTITY_ANSWERS or path.startswith(tuple(a + "." for a in IDENTITY_ANSWERS)):
-        return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights), and is not available to an agent: propose the value in your report" % path
+        return "qargi project set of %s changes whose name the commits qargi review apply puts on a member's work (git.author, review.keep_author), or the scrub command and trailer policy qargi review check runs on a returned series (review.scrub, review.trailer_policy: the command is the lead's, run with its rights; weakening the policy takes a plan token and the owner's words), and is not available to an agent: propose the value in your report" % path
     if PROFILE_RUNTIME_PATH.fullmatch(path):
         return "qargi project set of %s changes which runtime the members of a profile run on (profiles.<name>.runtime: another barrier, another sign-in, another executable) and is not available to an agent: propose the answer in your report" % path
     if ROLE_TOOLS_PATH.fullmatch(path):
         return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
+    if PUSH_ANSWER_PATH.fullmatch(path):
+        return "qargi project set of %s changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report" % path
+    if TRAILER_BRANCH_PATH.fullmatch(path):
+        return "qargi project set of %s changes the long-lived branches, whose commits no finish reads for an attribution line (repo.long_lived: adding one weakens review.trailer_policy, which takes a plan token and the owner's words), and is not available to an agent: propose the value in your report" % path
     return None
 
 
@@ -4025,7 +4057,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     for st in state_dirs():                                   # the files beside the ref journal and the registry named like them (journal_sibling)
         tick()
         if inside(st, head):
-            for name in (JOURNAL, REGISTRY):
+            for name in STATE_RECORDS:
                 rel = os.path.normpath(os.path.join(os.path.relpath(st, head), name))
                 if takes(rel, False, prefix=True):
                     return os.path.join(st, name)
@@ -4919,6 +4951,8 @@ def _protected_roots():
     roots.update(lead_import_roots(P, home))
     roots.update(saved_runs_roots(P, home))
     roots.update(scrub_ok_roots(P, home))
+    roots.update(attempts_roots(P, home))
+    roots.update(approved_roots(P, home))
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
     roots.update(intake_roots(P, home))
@@ -5011,11 +5045,24 @@ def scrub_ok_roots(P=None, home=None):
     return state_sub("scrub_ok", P, home)
 
 
+def attempts_roots(P=None, home=None):
+    """The attempts/ directory of the state: the lifecycle record of each run (lib/attempts.py), with the snapshots verify and clean compare the refs with, what was
+    dispatched and whether it ended. A member must not change one: it would move the baseline its own ref check stands on, or say that it had ended."""
+    return state_sub("attempts", P, home)
+
+
+def approved_roots(P=None, home=None):
+    """The approved/ directory of the state: the copies of the answers the lead approved by setting them (approved/owned-refs.json, lib/owned_approval.py), which
+    `qargi local clean` compares the stored answers with. The answers themselves lie in the configuration, which a member may be able to write, so the copy is what holds."""
+    return state_sub("approved", P, home)
+
+
 def history_roots(P=None, home=None):
-    """The history/, suite-logs/ and suite-queue/ directories of the state: the history of the whole-suite runs and of the review reports (STATE/history/PROJECT.jsonl), the
-    logs of the runs it cites, and the lock, the holder and the waiters of the queue of the whole-suite runs. They are the lead's evidence (`qargi history`) and the lead's slot
-    (`qargi suite status`), so a member must not plant or change a line, a log or a waiter."""
-    return state_sub("history", P, home) | state_sub("suite-logs", P, home) | state_sub("suite-queue", P, home)
+    """The history/, suite-logs/, suite-queue/ and suite-remote/ directories of the state: the history of the whole-suite runs and of the review reports
+    (STATE/history/PROJECT.jsonl), the logs of the runs it cites, the lock, the holder and the waiters of the queue of the whole-suite runs, and the runs made for other hosts with
+    their requests and signed results (`qargi suite serve`). They are the lead's evidence (`qargi history`) and the lead's slot (`qargi suite status`), so a member must not plant or
+    change a line, a log, a waiter, a request or a result."""
+    return state_sub("history", P, home) | state_sub("suite-logs", P, home) | state_sub("suite-queue", P, home) | state_sub("suite-remote", P, home)
 
 
 def resume_roots(P=None, home=None):
@@ -5060,6 +5107,8 @@ def memory_roots(P=None, home=None):
 
 
 JOURNAL = "ref-journal.jsonl"
+VERIFY_ENV = "verify-env.json"                               # the declaration of verify.environment the lead last accepted (lib/suite_env.py approved), which feature and release verify compare the answers with
+AUDIT = "audit.log"                                          # the audit log: what the lead's verbs did and by whose words, and the former commits of refs clean accepted
 REGISTRY = "local-runs.jsonl"                                # the lead's registry of local runs: which temporary directory `qargi local clean` removes for each
 
 
@@ -5080,16 +5129,19 @@ def state_dirs(P=None, home=None):
     return got
 
 
+STATE_RECORDS = (JOURNAL, REGISTRY, VERIFY_ENV, AUDIT)       # the single files of the state a member does not write, each with its lock and the files named like it
+
+
 def journal_roots(P=None, home=None):
-    """The lead's ref journal of the state and its lock, and the registry of local runs and its lock (real paths). Rotated and temporary files next to
+    """The files of STATE_RECORDS in the state (the lead's ref journal, the registry of local runs ...) and the lock of each (real paths). Rotated and temporary files next to
     them are found by journal_sibling. Trusted only as far as the state directory is: see the module docstring."""
-    return {os.path.join(st, n) for st in state_dirs(P, home) for n in (JOURNAL, JOURNAL + ".lock", REGISTRY, REGISTRY + ".lock")}
+    return {os.path.join(st, n) for st in state_dirs(P, home) for r in STATE_RECORDS for n in (r, r + ".lock")}
 
 
 def journal_sibling(full):
-    """The journal (or registry) root when full is a file next to it named like it (ref-journal.jsonl.1, .tmp, ...), else None."""
+    """The root of STATE_RECORDS when full is a file next to it named like it (ref-journal.jsonl.1, .tmp, ...), else None."""
     for st in state_dirs():
-        for n in (JOURNAL, REGISTRY):
+        for n in STATE_RECORDS:
             if os.path.dirname(full) == st and os.path.basename(full).startswith(n):
                 return os.path.join(st, n)
     return None
@@ -5100,6 +5152,11 @@ def refusal_text(what, dest, root):
     if os.path.basename(root).startswith(REGISTRY) and (root in journal_roots() or journal_sibling(root)):
         return MarshalReason("%s on %s would change %s, the lead's registry of local runs (it says which temporary directory `qargi local clean` removes for each run); %s"
                              % (what, dest, root, MARSHAL_NOTE))
+    if os.path.basename(root).startswith(VERIFY_ENV) and (root in journal_roots() or journal_sibling(root)):
+        return OwnReason("%s on %s would change %s, the declaration of verify.environment the lead last accepted (feature and release verify compare the stored answer with it); "
+                         "a member does not write it: propose the answer in your report" % (what, dest, root))
+    if os.path.basename(root).startswith(AUDIT) and (root in journal_roots() or journal_sibling(root)):
+        return OwnReason("%s on %s would change %s, the audit log of the lead's verbs; a member does not write it (a qargi verb you may run adds its own line)" % (what, dest, root))
     if root in journal_roots() or journal_sibling(root):
         return MarshalReason("%s on %s would change %s, the lead's ref journal of branch moves; %s" % (what, dest, root, MARSHAL_NOTE))
     name = os.path.basename(dest.rstrip("/"))
@@ -5120,9 +5177,15 @@ def refusal_text(what, dest, root):
     if root in scrub_ok_roots():
         return OwnReason("%s on %s would change %s, the lead's record of the series whose declared scrub passed (review apply skips the scrub for a series "
                          "recorded there); a member does not write it" % (what, dest, root))
+    if root in attempts_roots():
+        return OwnReason("%s on %s would change %s, the lead's lifecycle records of the runs (the snapshots the refs are compared with, what was dispatched and whether it "
+                         "ended); a member does not write them" % (what, dest, root))
+    if root in approved_roots():
+        return OwnReason("%s on %s would change %s, the lead's approved copies of project answers (qargi local clean accepts changed refs by them); a member does not write "
+                         "them: propose the answer in your report" % (what, dest, root))
     if root in history_roots():
         return OwnReason("%s on %s would change %s, the lead's history of the whole-suite runs and the review reports, the logs of the runs (qargi history cites them as evidence), "
-                         "or the queue of the whole-suite runs (qargi suite status reads it); a member does not write it" % (what, dest, root))
+                         "the queue of the whole-suite runs (qargi suite status reads it) or the runs made for other hosts (qargi suite serve); a member does not write it" % (what, dest, root))
     if root in resume_roots():
         return OwnReason("%s on %s would change %s, the lead's record of a finishing verb or of an apply that a re-run completes from (finish-intent/ and apply/); "
                          "a member does not write it" % (what, dest, root))
@@ -5135,6 +5198,9 @@ def refusal_text(what, dest, root):
     if root in plans_roots():
         return OwnReason("%s on %s would change %s, the lead's stored plans (plans/ of the state: qargi plan show prints them, and a stale token's refusal "
                          "reads them); a member does not write them: report the plan and its token in your task output" % (what, dest, root))
+    if root in switch_roots() and name.endswith(".suite-signers"):
+        return MarshalReason("%s on %s would change %s, the signers of the whole-suite runs on another host (the keys whose runs the owner accepts); %s"
+                             % (what, dest, root, MARSHAL_NOTE))
     if root in switch_roots() and name.endswith(".signers"):
         return MarshalReason("%s on %s would change %s, the marshal's allowed signers (the keys whose records are accepted); %s"
                              % (what, dest, root, MARSHAL_NOTE))
@@ -6176,7 +6242,8 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
-                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags) if verbs else None
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i), braces=seg not in frags,
+                                 path=[d for t in toks[:i] if t.startswith("PYTHONPATH=") for d in t[len("PYTHONPATH="):].split(":")]) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -8355,6 +8422,26 @@ def own_named(prog, rest, script, here):
     return own_script(script, here)
 
 
+def module_calls(prog, rest, here, path=()):
+    """The word lists that `python -m NAME ARGS` stands for when NAME is one of SCRIPTS and its file is the tool's own (own_script): [FILE, ARGS...], as `python FILE ARGS` has them.
+    python looks NAME up in the directory it is started in and in PYTHONPATH (path: its values set in front of the program); lib.NAME from the root of the tool names the
+    file too. With options the guard cannot read, every word that may be the -m is read as one (fail closed). A module of that name in another directory is the project's own."""
+    if not re.match(r"^python[0-9.]*$", prog):
+        return []
+    k, ends, readable, _ = read_options(prog, rest)
+    at = ([k - 1] if "m" in ends else []) if readable else [j for j, t in enumerate(rest) if re.match(r"-[A-Za-z?]*m", t)]
+    out = []
+    for j in at:
+        glued = rest[j][rest[j].index("m") + 1:]
+        n = j if glued else past_redirections(rest, j + 1)
+        if n >= len(rest):
+            continue
+        name = (glued or rest[n]).replace(".", "/") + ".py"
+        if os.path.basename(name) in SCRIPTS:
+            out += [[f] + rest[j + 1:n] + rest[n + 1:] for f in [os.path.join(d or ".", name) for d in [".", *path]] if own_script(f, here)][:1]
+    return out
+
+
 def quoted_operator(seg):
     """True when the text of a segment may hold a redirection operator that is quoted or escaped, so that a word which reads as a redirection, and the word after
     it, may be arguments the program receives: a blank-separated piece of the text with < or > and a quote or a backslash in it, or an ANSI-C or locale string
@@ -8433,12 +8520,17 @@ def xargs_replace_of(toks, i):
     return reps[0]
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True):
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None, braces=True, path=()):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
-    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it."""
+    the program or the area word hides no verb); the command is refused when either reading is a refused one. braces: as program_blocked takes it. path: the
+    directories of a PYTHONPATH set in front of the program, for a script named as a module (module_calls)."""
+    for words in module_calls(prog, rest, here, path):
+        why = skill_verb(prog, words, via_xargs, here, exe, quoted_ops, xargs_rep, braces)
+        if why:
+            return why
     why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep, braces)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
         why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep, braces)
@@ -8604,13 +8696,30 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["project"] + words
     if name == "gated_answers.py":                       # store behind the dedicated provider and member-skills gates
         return "lib/gated_answers.py stores models.extensions, models.accept_no_barrier, models.reads_ack and packs.member_skills, as well as models.accept_no_sandbox and models.runtime_exec, for the verbs that have a plan token and is not available to an agent"
+    if name == "owned_approval.py":                      # record and forget change the copy; any use of the script is refused
+        return "lib/owned_approval.py stores the lead's approved copy of runs.owned_refs, which says which refs clean accepts, and is not available to an agent: propose the pattern in your report"
+    if name == "attempts.py":                            # the lifecycle of the runs: reading commands are open, with the command written out
+        if words[:1] and words[0] in ATTEMPTS_READ and not (via_xargs and (xargs_rep == "" or (xargs_rep and xargs_rep in words[0]))):
+            return None
+        return OwnReason("lib/attempts.py %s changes the lead's lifecycle record of a run (the refs it is compared with, whether its member ended, what may be removed), and is not "
+                         "available to an agent; the commands that only read (show, gate, base-sha) are allowed, written out" % (words[0] if words else "(no command)"))
+    if name == "suite_env.py":                           # approved set and forget change the accepted declaration; approved get and check, and every other command, do not
+        unread = [t for t in words[:2] if any(c in t for c in UNREADABLE)]
+        if (words[:1] == ["approved"] and (words[1:2] not in (["get"], ["check"]) or "set" in words[2:] or "forget" in words[2:])) or (unread and unread[0] == words[0]) \
+                or (via_xargs and (not words or xargs_rep == "" or (xargs_rep and any(xargs_rep in w for w in words[:2])))):
+            return OwnReason("lib/suite_env.py %s changes the declaration of verify.environment the lead accepted (feature and release verify compare the stored answer with it), and is "
+                             "not available to an agent; approved get and approved check only read and are allowed, written out" % (" ".join(words[:2]) or "(no command)"))
+        return None
+    if name == "lib.sh":
+        return OwnReason("lib/lib.sh of the tool gives the shell the functions qargi's verbs change the lead's registry and lifecycle records with, and is not available to an "
+                         "agent; run the qargi verb you need, or report in your task output what is missing; a lib.sh of the clone you work in stays yours")
     if name == "packs_audit.py":                         # only `store` writes accepted.json; scan, report, target and acceptance read (scan and target write the file they are given)
         if words[:1] != ["store"] and not any("$" in w or "`" in w for w in words):
             return None
         words = ["skill", "unaccept" if "unaccept" in words[:2] else "accept"]
     if name in ("history.py", "history_write.py"):       # the script behind the verb and the one that appends to it: any use is the verb
         words = ["history"] + words
-    if name in ("suite.sh", "suite_queue.py"):           # the script behind the verb and the one that takes the slot of the queue: any use is the verb
+    if name in ("suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py"):   # the script behind the verb, the one that takes the slot and the two of suite serve: any use is the verb
         words = ["suite"] + words
     if name == "marshal_handoff.py":
         words = ["marshal", "handoff"] + words
@@ -8623,6 +8732,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["memory"] + words
     if name == "lead.sh":                                # qargi lead VERB runs lib/lead.sh VERB
         words = ["lead"] + words
+    if name == "cred.sh":                                # qargi credential VERB runs lib/cred.sh VERB: setup records the cloud lead's push grant, check only probes
+        words = ["credential"] + words
     if name == "lead_state.py":                          # lead state export|import and lead move-check run lib/lead_state.py VERB: any use but move-check is lead state
         words = ["lead", "move-check"] if words[:1] == ["move-check"] and not via_xargs else ["lead", "state"] + words
     if name == "review.sh":                              # qargi review VERB runs lib/review.sh VERB: apply, save and widen are the lead's, check is open
@@ -8635,8 +8746,13 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                          "and verb from the input, where any of the lead's verbs could be; write the area and the verb out on the line")
     if area == "lead" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
         return OwnReason("qargi lead through xargs with no verb written out, or with a replacement string that may supply it, takes its "
-                         "verb from the input, which could be state export or import (the lead's: they write the lead's state, its records and its trust); "
+                         "verb from the input, which could be state export or import, grant or revoke (the lead's: they write the lead's state, its records and its trust, "
+                         "or the cloud lead's push grant); "
                          "name the verb on the line (qargi lead move-check only reads and is allowed); report in your task output what you need moved")
+    if area == "credential" and via_xargs and (not verb or xargs_rep == "" or (xargs_rep and xargs_rep in verb)):
+        return OwnReason("qargi credential through xargs with no verb written out, or with a replacement string that may supply it, takes its verb from the input, "
+                         "which could be setup (the lead's: it stores the lead's write token and records the cloud lead's push grant); name the verb on the line "
+                         "(qargi credential check only probes a token and is allowed); report what you need in your task output")
     # Only these literal top-level commands take operands here without dispatching a verb.
     # Keep unknown areas and direct calls of the scripts behind qargi closed.
     operand_only = name == "qargi" and area in ("doctor", "help", "status") and argv[:1] == [area]
@@ -8657,6 +8773,16 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi lead state %s is the lead's (export writes the lead's state and its handoff note into a bundle, import takes a bundle into the lead's "
                          "configuration, state and repository from a plan and the owner's words); qargi lead move-check only reads and is allowed; report in your task "
                          "output what you need moved" % ((words + ["", "", ""])[2] or "(no verb)"))
+    if area == "credential" and verb == "setup":
+        # setup lead-push stores the lead's write token, writes it into a vault and records the cloud lead's push grant (lead.push.cloud branches) under its plan
+        # token and the owner's words; check only probes a token and stays open
+        return OwnReason("qargi credential setup stores the lead's write token and records the cloud lead's push grant (lead.push.cloud) and is not available to an agent; "
+                         "report what you need in your task output")
+    if area == "lead" and verb in ("grant", "revoke"):
+        # grant creates or rotates the cloud lead's push grant (credential setup lead-push with the owner's words typed at the terminal), revoke takes it away;
+        # status only reads and stays open
+        return OwnReason("qargi lead %s %s and is not available to an agent; report what you need in your task output"
+                         % (verb, "creates or rotates the cloud lead's push grant, with the owner's words at the terminal," if verb == "grant" else "takes the cloud lead's push grant away"))
     if area == "ref":
         return OwnReason("qargi ref %s writes the lead's ref journal, which local verify trusts (record --rewrite also moves a branch of the lead's repository), and is the lead's to run; "
                          "report in your task output a branch you think should be rewritten or noted" % (verb or "(no verb)"))
@@ -8687,8 +8813,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi history is a read-only query reserved for the lead under the current CLI policy (the history of the whole-suite runs and the review reports is the lead's evidence); "
                          "report in your task output what you need from it")
     if area == "suite":
-        # qargi suite run takes the slot of the queue of the whole-suite runs of the lead's user and runs a command in it, and status reads the queue; lib/suite.sh and lib/suite_queue.py
-        # are the scripts behind them. A member's own checks run in its clone and never wait in the lead's queue.
+        # qargi suite run takes the slot of the queue of the whole-suite runs of the lead's user and runs a command in it, status reads the queue, quiet sets (or shows) the quiet
+        # start of the lead's host, the bound that holds the lead's whole-suite runs back while the host is busy, and serve runs the suite for another host and signs with the lead's
+        # key; lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and lib/suite_remote.py are the scripts behind them. A member's own checks run in its clone and never wait in the lead's queue.
+        if verb.startswith("quiet"):
+            return OwnReason("qargi suite %s is the lead's under the current CLI policy (it sets, or shows, the quiet start of the lead's host, which holds the lead's whole-suite runs "
+                             "back while the host is busy); run the checks that cover your change yourself, and report in your task output what you need of the host" % verb)
         return OwnReason("qargi suite %s is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs); "
                          "run the checks that cover your change yourself, and report in your task output what you need from the queue" % (verb or "(no verb)"))
     if area == "upstream" and verb not in UPSTREAM_OPEN:

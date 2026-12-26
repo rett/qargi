@@ -1528,7 +1528,12 @@ class Skills(HookCase):
                 r = self.bash(c)
                 self.assertEqual(r.returncode, 2, c)
                 self.assertIn("qargi project set of %s changes" % path, r.stderr, c)
-        for c in ("qargi project set p cis v", "qargi project set p ci_jobs v", "qargi project set p methodology v", "qargi project set p methodology_accepted_x v",
+        for path in ("repo", "repo.long_lived", "repo.long_lived.0"):      # the branches whose commits no finish reads for an attribution line
+            for form in ("qargi project set p %s v --approved x", "cd / && qargi project set p %s v", "./lib/project.sh set p %s v"):
+                r = self.bash(form % path)
+                self.assertEqual(r.returncode, 2, form % path)
+                self.assertIn("qargi project set of %s changes the long-lived branches" % path, r.stderr)
+        for c in ("qargi project set p repo.path v", "qargi project set p repo.long_lived_x v", "qargi project set p cis v", "qargi project set p ci_jobs v", "qargi project set p methodology v", "qargi project set p methodology_accepted_x v",
                   "qargi project set p verifier x", "qargi project set p verify_x v", "echo qargi project set p verify.environment x", "echo qargi project set p ci.not_gates x", "qargi project show p"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
@@ -3301,7 +3306,8 @@ class Marshal(HookCase):
                 with open(os.path.join(self.run_dir, "ability"), "w") as f:
                     f.write(role)
                 for c in ("qargi history", "qargi history --json", "qargi history show 0123abcd", "/opt/q/bin/qargi history --kind suite", "bin/qargi history",
-                          "env FOO=1 qargi history", "true && qargi history", "bash -c 'qargi history show abcd'"):
+                          "env FOO=1 qargi history", "true && qargi history", "bash -c 'qargi history show abcd'", "qargi history stats", "qargi history stats --since 2026-12-01 --json",
+                          "bin/qargi history stats"):
                     result = self.bash(c)
                     self.assertEqual(result.returncode, 2, (c, result.stderr))
                     self.assertIn("qargi history is a read-only query reserved for the lead", result.stderr)
@@ -3315,18 +3321,24 @@ class Marshal(HookCase):
                 with open(os.path.join(self.run_dir, "ability"), "w") as f:
                     f.write(role)
                 for c in ("qargi suite status", "qargi suite status --json", "qargi suite run -- make test", "/opt/q/bin/qargi suite run -- true", "bin/qargi suite status",
-                          "env FOO=1 qargi suite status", "true && qargi suite status", "bash -c 'qargi suite run -- bash tests/run.sh'", "qargi suite"):
+                          "env FOO=1 qargi suite status", "true && qargi suite status", "bash -c 'qargi suite run -- bash tests/run.sh'", "qargi suite",
+                          "qargi suite serve", "qargi suite serve < request", "cat request | qargi suite serve"):
                     result = self.bash(c)
                     self.assertEqual(result.returncode, 2, (c, result.stderr))
                     self.assertIn("is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs)", result.stderr)
+                for c in ("qargi suite quiet", "qargi suite quiet --load 0.5 --wait 600", "qargi suite quiet --off"):
+                    result = self.bash(c)
+                    self.assertEqual(result.returncode, 2, (c, result.stderr))
+                    self.assertIn("qargi suite quiet is the lead's under the current CLI policy (it sets, or shows, the quiet start of the lead's host", result.stderr)
                 # Reading about it is not running it.
                 for c in ("echo qargi suite status", "cat lib/suite.sh", "grep -n 'suite' lib/commands.py", "qargi help suite", "cat docs/reference/suite-queue.md"):
                     self.assertEqual(self.bash(c).returncode, 0, c)
 
     def test_the_history_and_the_run_logs_are_protected_and_readable(self):
         """$STATE/history holds the lead's evidence of the whole-suite runs and the review reports, $STATE/suite-logs the logs it cites and $STATE/suite-queue the lock, the holder
-        and the waiters of the queue of the whole-suite runs; a member who could write them would plant a pass, or hold the slot of the lead's suites."""
-        for d, name in (("history", "demo.jsonl"), ("suite-logs", "runs/0123456789abcdef.log"), ("suite-queue", "wait.1.2")):
+        and the waiters of the queue of the whole-suite runs and $STATE/suite-remote the runs made for other hosts with their results; a member who could write them would plant a
+        pass, or hold the slot of the lead's suites."""
+        for d, name in (("history", "demo.jsonl"), ("suite-logs", "runs/0123456789abcdef.log"), ("suite-queue", "wait.1.2"), ("suite-remote", "demo/0123456789abcdef/document")):
             p = os.path.join(self.state, d)
             os.makedirs(os.path.dirname(os.path.join(p, name)))
             with open(os.path.join(p, name), "w") as f:
@@ -3366,7 +3378,7 @@ class Marshal(HookCase):
         open(os.path.join(m, "proj.enabled"), "w").close()
         os.symlink(m, os.path.join(self.clone, "to-marshal"))
         for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
-            for p in (m + "/proj.enabled", m + "/new.enabled", m, "to-marshal/proj.enabled", "../../state/marshal/x.enabled"):
+            for p in (m + "/proj.enabled", m + "/new.enabled", m, "to-marshal/proj.enabled", "../../state/marshal/x.enabled", m + "/proj.suite-signers"):
                 for cls in ((), ("--class", "read-only")):
                     res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
                     self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
@@ -3374,7 +3386,8 @@ class Marshal(HookCase):
         self.refused(["echo '{}' > %s/proj.enabled" % m, "echo x>>%s/proj.enabled" % m, "echo x | tee %s/proj.enabled" % m, "cp a.json %s/proj.enabled" % m,
                       "mv a.json %s/proj.enabled" % m, "mv %s /tmp/gone" % m, "rm %s/proj.enabled" % m, "rm -rf %s" % m, "touch %s/other.enabled" % m,
                       "sed -i s/a/b/ %s/proj.enabled" % m, "ln -sf /x %s/proj.enabled" % m, "cd %s && echo y > proj.enabled" % m,
-                      "echo y > to-marshal/proj.enabled", "bash -c 'echo y > %s/proj.enabled'" % m, "echo y > $QARGI_STATE/marshal/proj.enabled"])
+                      "echo y > to-marshal/proj.enabled", "bash -c 'echo y > %s/proj.enabled'" % m, "echo y > $QARGI_STATE/marshal/proj.enabled",
+                      "echo x >> %s/proj.suite-signers" % m, "cp a.txt $QARGI_STATE/marshal/proj.suite-signers"])   # the keys whose suite runs the owner accepts
         for c in ("cat %s/proj.enabled" % m, "ls %s" % m, "grep -rn backend %s" % m, "cp %s/proj.enabled %s/run/out/" % (m, self.t),
                   "echo x > %s/marshal-notes.md" % self.state, "echo x > %s/marshalled.enabled" % self.state):
             res = self.bash(c)
@@ -3424,6 +3437,87 @@ class Marshal(HookCase):
         for c in ("cat %s/qargi.abcdef" % p, "ls %s" % p, "echo x > %s/scrub_ok-notes.md" % self.state, "echo x > %s/unrelated.txt" % self.state):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def refused_directory(self, name, text):
+        """The directory NAME of the state: every write is refused with TEXT, for a write and a read-only member, and reading is allowed."""
+        p = os.path.join(self.state, name)
+        os.makedirs(p)
+        with open(os.path.join(p, "record.json"), "w") as f:
+            f.write("{}\n")
+        os.symlink(p, os.path.join(self.clone, "to-" + name))
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+            for cls in ((), ("--class", "read-only")):
+                for f in (p + "/record.json", p + "/sub/new.json", "to-%s/new.json" % name):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: f}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, f, cls, res.stderr))
+                    self.assertIn(text, res.stderr)
+        for c in ["echo h > %s/record.json" % p, "echo h >> $QARGI_STATE/%s/record.json" % name, "printf h | tee %s/x" % p, "cp a.txt %s/x" % p, "mv a.txt %s/x" % p,
+                  "ln -s /x %s/x" % p, "rm -rf %s" % p, "mv %s %s.old" % (p, p), "echo h > to-%s/x" % name, "cd %s && echo h > x" % p, "bash -c 'echo h > %s/x'" % p]:
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        for c in ("cat %s/record.json" % p, "ls %s" % p, "echo x > %s/%s-notes.md" % (self.state, name)):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_the_lifecycle_records_are_protected_and_readable(self):
+        """$STATE/attempts holds the snapshots a run's refs are compared with, and whether its member ended: a member who could write it would move its own baseline."""
+        self.refused_directory("attempts", "lifecycle records of the runs")
+
+    def test_the_script_behind_the_lifecycle_records_only_reads_for_a_member(self):
+        """lib/attempts.py writes those records for the verbs of the lead: save-product with a list of the member's own made verify say that the refs were unchanged."""
+        sys.path.insert(0, LIBDIR)
+        import attempts
+        import guard
+        self.assertEqual(guard.ATTEMPTS_READ, attempts.READ_COMMANDS)
+        lib = LIBDIR
+        script, run = lib + "/attempts.py", "/dev/shm/qargi.abcdef"
+        forms = ["python3 -I %s %%s %s" % (script, run), "python3 -X dev %s %%s %s < refs.json" % (script, run), "%s %%s %s" % (script, run),
+                 "cd %s && python3 attempts.py %%s %s" % (lib, run), "bash -c 'python3 %s %%s %s'" % (script, run), "echo '{}' | python3 -I %s %%s %s" % (script, run),
+                 "env A=1 timeout 5 python3 %s 2>/dev/null %%s %s" % (script, run)]
+        for cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop", "prepare-save", "reconcile", "drop", "ready", "lock-open",
+                    "clean-begin", "clean-discard", "clean-stage", "clean-work", "clean-finish", "clean-remove", "clean-forget", "$C"):
+            for form in forms if cmd in ("save-product", "end") else forms[:1]:
+                res = self.bash(form % cmd)
+                self.assertEqual(res.returncode, 2, (form % cmd, res.stderr))
+                self.assertIn("lifecycle record of a run", res.stderr, form % cmd)
+        for c in ("python3 %s" % script, "echo drop %s | xargs python3 %s" % (run, script), "echo drop | xargs -I show python3 %s show %s" % (script, run),
+                  ". %s/lib.sh; lc verified %s" % (lib, run), "source %s/lib.sh && lc end %s" % (lib, run), "bash -c '. %s/lib.sh; lc verified %s'" % (lib, run),
+                  "cd %s && . ./lib.sh && lc drop %s" % (lib, run), "bash -c \". %s/lib.sh; reg_set x\"" % lib):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        with open(os.path.join(self.clone, "attempts.py"), "w") as f:
+            f.write("print(1)\n")
+        for c in ("python3 -I %s show %s" % (script, run), "python3 %s base-sha %s" % (script, run), "cat %s %s/lib.sh" % (script, lib), "grep -n lc %s/lib.sh" % lib,
+                  "python3 attempts.py end x", ". ./lib.sh", "python3 -m unittest attempts"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_a_script_of_the_tool_run_as_a_module_is_that_script(self):
+        """`cd TOOL/lib && python3 -m attempts save-product RUN` runs the file that `python3 TOOL/lib/attempts.py` runs, and passed."""
+        lib = LIBDIR
+        for c in ("cd %s && python3 -m attempts save-product x" % lib, "cd %s && python3 -mattempts end x" % lib, "cd %s && python3 -Bm attempts end x" % lib,
+                  "cd %s && python3 2>/dev/null -m attempts end x" % lib, "cd %s && python3 -X ${V} -m attempts end x" % lib, "cd %s/.. && python3 -m lib.attempts end x" % lib,
+                  "PYTHONPATH=%s python3 -m attempts end x" % lib, "env PYTHONPATH=/x:%s python3 -X dev -m attempts drop x" % lib, "bash -c 'cd %s; python3 -m attempts drop x'" % lib,
+                  "cd %s && python3 -m owned_approval record app" % lib, "cd %s && python3 -m gated_answers x" % lib, "cd %s && python3 -m suite_env approved set app" % lib,
+                  "cd %s && echo end x | xargs python3 -m attempts" % lib, "cd %s && python3 -m install_record apply" % lib):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        for name in ("attempts.py", "suite_env.py"):
+            with open(os.path.join(self.clone, name), "w") as f:
+                f.write("print(1)\n")
+        for c in ("cd %s && python3 -m attempts show x" % lib, "cd %s && python3 -m suite_env approved get app" % lib, "cd %s && python3 -m json.tool x.json" % lib,
+                  "cd %s && python3 -m unittest attempts" % lib, "python3 -m attempts end x", "python3 -m suite_env approved set app", "PYTHONPATH=src python3 -m attempts end x",
+                  "python3 suite_env.py approved set app", "python3 -m"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_the_approved_copies_are_protected_and_readable(self):
+        """$STATE/approved/owned-refs.json is the lead's approval of runs.owned_refs, which local clean compares the stored answer with; its script is refused too."""
+        self.refused_directory("approved", "approved copies of project answers")
+        for c in ("python3 -I lib/owned_approval.py record app", "python3 -I /opt/qargi/lib/owned_approval.py forget app", "./lib/owned_approval.py record app"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("approved copy of runs.owned_refs", res.stderr)
 
     def test_the_resume_record_directories_are_protected_and_readable(self):
         """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
@@ -3828,7 +3922,7 @@ class Marshal(HookCase):
             open(p, "a").close()
         os.symlink(m, os.path.join(self.clone, "to-marshal"))
         for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
-            for p, text in ((m + "/proj.signers", "allowed signers"), (m + "/new.signers", "allowed signers"), ("to-marshal/proj.signers", "allowed signers"),
+            for p, text in ((m + "/proj.suite-signers", "the signers of the whole-suite runs on another host"), (m + "/proj.signers", "allowed signers"), (m + "/new.signers", "allowed signers"), ("to-marshal/proj.signers", "allowed signers"),
                             ("../../state/marshal/x.signers", "allowed signers"), (f + "/.accepted-proj.json", "acceptance marks"),
                             (f + "/.accepted-new.json", "acceptance marks"), ("to-features/.accepted-proj.json", "acceptance marks")):
                 for cls in ((), ("--class", "read-only")):
@@ -3944,6 +4038,42 @@ class RefJournal(HookCase):
         os.makedirs(os.path.join(self.t, "elsewhere"))
         p = os.path.join(self.t, "elsewhere/ref-journal.jsonl")
         self.assertEqual(self.call("Write", {"file_path": p}).returncode, 0)
+
+    def test_the_accepted_declaration_and_the_audit_log_are_protected_and_readable(self):
+        """verify-env.json is what verify compares the stored verify.environment with, and audit.log says what the lead's verbs did: found like the journal."""
+        for name, text in (("verify-env.json", "declaration of verify.environment the lead last accepted"), ("audit.log", "audit log of the lead's verbs")):
+            p = os.path.join(self.state, name)
+            with open(p, "w") as f:
+                f.write("{}\n")
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path")):
+                for q in (p, p + ".lock", p + ".1"):
+                    for cls in ((), ("--class", "read-only")):
+                        res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: q}, "cwd": self.clone}, self.env())
+                        self.assertEqual(res.returncode, 2, (tool, q, cls, res.stderr))
+                        self.assertIn(text, res.stderr)
+            for c in ("echo x >> %s" % p, "echo x > $QARGI_STATE/%s" % name, "rm -f %s" % p, "mv %s /tmp/gone" % p, "sed -i s/a/b/ %s" % p, "cd %s && echo y >> %s" % (self.state, name),
+                      "bash -c 'echo y >> %s'" % p, "echo x > %s.new && mv %s.new %s" % (p, p, p)):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (c, res.stderr))
+                self.assertIn(text, res.stderr, c)
+            for c in ("cat %s" % p, "grep -n x %s" % p, "cp %s %s/run/out/copy" % (p, self.t), "echo x > %s/my-%s" % (self.state, name)):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 0, (c, res.stderr))
+        for c in ("qargi feature merge f agent/x", "qargi marshal check proj f", "qargi review check %s/run/out" % self.t):      # open verbs, some with an audit line of their own
+            self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def test_the_script_that_stores_the_accepted_declaration_only_reads_for_a_member(self):
+        s = os.path.join(LIBDIR, "suite_env.py")
+        for c in ("python3 -I %s approved set app null --by set" % s, "python3 -I %s approved forget app" % s, "%s approved set app null --by x" % s, "cd %s/.. && python3 lib/suite_env.py approved set a b --by c" % LIBDIR,
+                  "bash -c 'python3 %s approved forget app'" % s, "python3 %s approved $V app" % s, "python3 %s $V set app" % s, "python3 %s approved" % s,
+                  "python3 %s approved --state get set app null --by x" % s, "echo set app null | xargs python3 %s approved" % s, "echo approved | xargs python3 %s" % s,
+                  "echo set | xargs -I get python3 %s approved get app" % s):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("declaration of verify.environment the lead accepted", res.stderr, c)
+        for c in ("python3 -I %s approved get app" % s, "python3 -I %s approved check app null" % s, "python3 -I %s id null" % s, "python3 -I %s problems '{}'" % s, "cat %s" % s):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_journal_is_found_like_the_other_qargi_paths(self):
         home_state = os.path.join(self.home, ".qargi/state")
@@ -7725,28 +7855,32 @@ class HistoryScripts(HookCase):
 
 
 class SuiteScripts(HookCase):
-    """lib/suite.sh is `qargi suite` and lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs; run directly they are the verb, which a
-    member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""
+    """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs and sets the quiet start of the lead's host, and lib/suite_serve.sh and lib/suite_remote.py
+    run and sign a suite for another host; run directly they are the verb, which a member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
     WHY = "is the lead's under the current CLI policy (it takes, or reads, the slot of the lead's queue of whole-suite runs)"
+    QUIET = "is the lead's under the current CLI policy (it sets, or shows, the quiet start of the lead's host, which holds the lead's whole-suite runs back while the host is busy)"
 
     def test_refuses_the_tools_own_scripts(self):
         lib = self.LIB
         for c in ("%s/suite.sh status", "bash %s/suite.sh run -- true", "python3 %s/suite_queue.py status --state /tmp/x", "python3 -I %s/suite_queue.py acquire --state /tmp/x --fd 3",
                   "bash -c 'python3 -I %s/suite_queue.py release --state /tmp/x --owner 1'", "env X=1 bash %s/suite.sh status", "cd src && python3 %s/suite_queue.py pids --state /tmp/x",
-                  "sudo bash %s/suite.sh status --json"):
+                  "sudo bash %s/suite.sh status --json", "bash %s/suite.sh serve", "bash %s/suite_serve.sh serve < request", "bash %s/suite_serve.sh detached app 1 2",
+                  "python3 -I %s/suite_remote.py document --dir /tmp/x --key /tmp/k"):
             self.refused(c % lib, self.WHY)
         self.refused("python3 suite_queue.py status --state /tmp/x", self.WHY, cwd=lib)
+        for c in ("python3 -I %s/suite_queue.py quiet-set --state /tmp/x --load 0.5 --wait 60", "python3 -I %s/suite_queue.py quiet-off --state /tmp/x", "bash %s/suite.sh quiet --off"):
+            self.refused(c % lib, self.QUIET)
         self.refused("bash lib/suite.sh status", self.WHY, cwd=os.path.dirname(lib))
 
     def test_a_suite_sh_that_is_not_the_tools_is_not_refused(self):
         os.makedirs(os.path.join(self.clone, "lib"))
-        for name in ("suite.sh", "suite_queue.py"):
+        for name in ("suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py"):
             with open(os.path.join(self.clone, "lib", name), "w") as f:
                 f.write("")
-        for c in ("bash lib/suite.sh", "python3 -I lib/suite_queue.py", "cd lib && bash suite.sh", "cat %s/suite.sh" % self.LIB, "grep -n def %s/suite_queue.py" % self.LIB,
+        for c in ("bash lib/suite.sh", "python3 -I lib/suite_queue.py", "bash lib/suite_serve.sh", "python3 -I lib/suite_remote.py", "cd lib && bash suite.sh", "cat %s/suite.sh" % self.LIB, "grep -n def %s/suite_queue.py" % self.LIB,
                   "echo bash %s/suite.sh" % self.LIB, "python3 -m unittest tests/test_suite_queue.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
@@ -11325,7 +11459,9 @@ class LeadScriptsDirect(HookCase):
 class LeadStateIsTheLeads(HookCase):
     """`qargi lead state export` writes the lead's state and its handoff note into a bundle, `import` takes one into the lead's configuration, state and
     repository (from a plan and the owner's words): both are the lead's. lib/lead.sh and lib/lead_state.py, the scripts behind them, are judged as the verb,
-    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open."""
+    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open. The cloud lead's push
+    grant is the lead's too: `credential setup` (also through lib/cred.sh), `lead grant` and `lead revoke` are refused, and so is project set of a push answer
+    (lib/gated_answers.py PUSH_ANSWERS) or of an object that holds one; `credential check`, `lead status` and the other lead and branches answers stay open."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
@@ -11357,6 +11493,53 @@ class LeadStateIsTheLeads(HookCase):
                   "cat lib/lead_state.py", "grep -n import lib/lead_state.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def refused(self, c, words):
+        r = self.bash(c)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), (c, r.stderr))
+        self.assertTrue(r.stderr.startswith("[member-lead-verb] qargi guard: "), (c, r.stderr))
+        self.assertIn(words, r.stderr, c)
+
+    def test_the_push_answers_and_the_verbs_of_the_cloud_grant_are_the_leads(self):
+        push = "changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report"
+        for path, c in (("lead.push.local", "qargi project set demo lead.push.local true"), ("lead", "qargi project set demo lead '{\"push\": {\"local\": true}}'"),
+                        ("branches", "qargi project set demo branches '{\"push_features\": \"always\"}'"), ("branches.push_develop", "qargi project set demo branches.push_develop false"),
+                        ("lead.push", "qargi project set demo lead.push '{\"cloud\": \"none\"}'"), ("lead.push.credential_file", "qargi project set demo lead.push.credential_file /x/f"),
+                        ("branches.push_features", "bash lib/project.sh set demo branches.push_features never"), ("lead.push.cloud", "bash -c 'qargi project set demo lead.push.cloud branches'")):
+            self.refused(c, "qargi project set of %s %s" % (path, push))
+        setup = "qargi credential setup stores the lead's write token and records the cloud lead's push grant (lead.push.cloud) and is not available to an agent; report what you need in your task output"
+        for c in ("qargi credential setup lead-push demo --from-file /x/t --asked 'a write token for the cloud lead'", "bash lib/cred.sh setup lead-push demo", "./lib/cred.sh setup lead-push demo",
+                  "/opt/q/lib/cred.sh setup lead-push demo --plan 0123456789ab --approved go", "echo lead-push demo | xargs qargi credential setup", "env X=1 qargi credential setup lead-push demo",
+                  "echo demo | xargs bash lib/cred.sh setup lead-push"):
+            self.refused(c, setup)
+        for c in ("echo setup lead-push demo | xargs qargi credential", "echo setup lead-push demo | xargs bash lib/cred.sh", "echo setup | xargs -I{} qargi credential {} lead-push demo"):
+            self.refused(c, "qargi credential through xargs with no verb written out")
+        for c in ("qargi credential $V lead-push demo", "bash lib/cred.sh $(echo setup) lead-push demo"):
+            self.refused(c, "a verb that a variable or a substitution builds")
+        grant = "qargi lead grant creates or rotates the cloud lead's push grant, with the owner's words at the terminal, and is not available to an agent; report what you need in your task output"
+        for c in ("qargi lead grant demo", "QARGI_TTY_IN=/tmp/words qargi lead grant demo", "bash lib/lead.sh grant demo", "echo demo | xargs qargi lead grant", "bash -c 'qargi lead grant demo'"):
+            self.refused(c, grant)
+        for c in ("qargi lead revoke demo", "bash lib/lead.sh revoke demo"):
+            self.refused(c, "qargi lead revoke takes the cloud lead's push grant away and is not available to an agent; report what you need in your task output")
+        for c in ("qargi project set demo lead.model X", "qargi project set demo lead.effort high", "qargi project set demo lead.context_window 200000",
+                  "qargi project set demo branches.delete_merged local", "qargi lead status demo", "qargi credential check demo", "bash lib/cred.sh check demo",
+                  "echo demo | xargs qargi credential check", "cat lib/cred.sh", "grep -n setup lib/cred.sh"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_every_push_answer_and_its_holders_are_kept_from_a_member(self):
+        """The guard's PUSH_ANSWER_PATH covers each path of lib/gated_answers.py PUSH_ANSWERS and each object that holds one (PUSH_HOLDERS), and nothing
+        else of lead and branches."""
+        r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import gated_answers as A; print(json.dumps([sorted(A.PUSH_ANSWERS), list(A.PUSH_HOLDERS)]))",
+                            LIBDIR], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        paths, holders = json.loads(r.stdout)
+        self.assertEqual(len(paths), 7)
+        kept = self.J.m.member_kept_answer
+        for p in paths + holders + ["lead.push.local.x", "lead.push.vault_id"]:
+            self.assertIn("changes what is pushed to origin", kept(p) or "", p)
+        for p in ("lead.model", "lead.effort", "lead.context_window", "branches.delete_merged", "leads", "lead.pushes", "branches.push"):
+            self.assertIsNone(kept(p), p)
 
 
 class ParameterSubscripts(HookCase):

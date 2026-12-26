@@ -12,8 +12,10 @@ memory, hashes must match, and nothing is written before the plan has been shown
 import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, termios, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gated_answers as GA  # noqa: E402  the answers of the attribution rule and what weakens it
 import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
 import paths as P  # noqa: E402  where the data lives
+import project_profile  # noqa: E402  repo_name: the one name of a project's profile
 import procenv as PE  # noqa: E402  the locked append to the audit log
 import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
 
@@ -251,10 +253,12 @@ def stores_of(answers):
 
 
 def profile_owner(fname, projects):
+    """The project whose profile the file CONF/profiles/FNAME is: the one whose repository name (lib/project_profile.py repo_name, the name
+    qargi local prepare looks a run's profile up by) is the file's stem; None when no project of the list has it."""
     stem = fname.rsplit(".", 1)[0]
     for p in projects:
-        base = os.path.basename((project_answers(p).get("repo") or {}).get("path") or "").lower()
-        if stem == p or (base and stem == base):
+        name = project_profile.repo_name(project_answers(p))
+        if name and stem == name:
             return p
     return None
 
@@ -902,16 +906,27 @@ GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no
               "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
               "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
               "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
-              "owner", "grants", "release.tag_sign")   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
+              "owner", "grants", "release.tag_sign",   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
+              "lead.push", "branches.push_features", "branches.push_develop",   # the push answers (lib/gated_answers.py PUSH_ANSWERS): a widening in project set or unset takes a plan token and the owner's words
+              "review.trailer_policy", "repo.long_lived", "upstream")   # with review.reject_trailers the attribution rule (TRAILER_HELD, below)
 OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
 PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
-HELD_WHOLE = OWNER_HELD + PIN_HELD
+# the push answers, held whole the same way: what is pushed to origin without the owner being asked each time (lead.push.local, cloud, branch_pattern, merge and
+# release, branches.push_features and push_develop). The stored value stays in both directions, also where the archive lacks the key (an absent push_develop is
+# true, wider than a stored false), and none stored means none is taken: a new machine gets no grant from an archive, the owner sets it again with words
+PUSH_HELD = ("lead.push", "branches.push_features", "branches.push_develop")
+HELD_WHOLE = OWNER_HELD + PIN_HELD + PUSH_HELD
+# The attribution rule (lib/gated_answers.py TRAILER_ANSWERS): while the stored rule is on, weakening it takes a plan token and the owner's words in project set
+# and unset, so an archive never does. The stored review.trailer_policy and review.reject_trailers stay as they are, also where the archive lacks them; the
+# stored repo.long_lived and upstream stay where the archive's would keep commits out of a finish's reading that are read now. While the stored rule is off, or
+# nothing is stored, the archive's review.trailer_policy, repo.long_lived and upstream are taken, and review.reject_trailers is held as before (kept or narrowed)
+TRAILER_HELD = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream")
 PROVIDER_KEYS = tuple(k for k in GATED_KEYS if k.startswith("models."))   # only the provider verbs store these
 OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
 # Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
 # which lies in the state (lib/suite_env.py approved, STATE/verify-env.json) and never travels, so an imported one that differs is refused by every verify
 # (lib/gitflow.sh suite_env_check, verify-env-change-unapproved); test_command, gates, release (but release.tag_sign, an owner answer, held above), env,
-# upstream and site are the project's own setup, which the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive
+# upstream (but see TRAILER_HELD) and site are the project's own setup, which the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive
 # brings no approval with them that it could fake.
 
 
@@ -958,6 +973,20 @@ def _held_exact(doc, names, held):
     return True
 
 
+def _trailer_hold(doc, stored):
+    """The attribution rule over an import: the keys of TRAILER_HELD whose stored value stays in the archive's answers DOC, which get it back, against
+    the answers STORED, whose rule is on."""
+    weakened = {p for p, _, _, kind in GA.trailer_changed(doc, stored) if kind == "weakened"}
+    hit = []
+    for key in TRAILER_HELD:
+        if key.startswith("review.") or (key if key != "upstream" else "upstream.into") in weakened:
+            names = key.split(".")
+            held = stored if len(names) == 1 else stored.get(names[0])
+            if _held_exact(doc, names, held if isinstance(held, dict) else {}):
+                hit.append(key)
+    return hit
+
+
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
     and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
@@ -966,6 +995,9 @@ def gate_answers(archive):
     safe direction (an absent release.tag_sign is an unsigned release tag): they keep the stored value whatever the archive holds, also where it lacks the key or
     the object that holds it (_held_exact). models.runtime_exec (PIN_HELD: the program, and script, the owner pinned for a runtime's members, stored by provider
     accept --executable or removed by --clear) is held whole the same way: a dropped pin sends the launch back to PATH, which is wider than the approved file.
+    So are the push answers (PUSH_HELD: lead.push, branches.push_features, branches.push_develop), which only qargi project set and unset change, a widening
+    with a plan token and the owner's words: an archive brings no grant, and drops none either.
+    The attribution rule (TRAILER_HELD) is not weakened by an archive while the stored one is on (_trailer_hold).
     Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):
@@ -979,8 +1011,11 @@ def gate_answers(archive):
         if not isinstance(doc, dict):
             continue
         stored = project_answers(m.group(1))
-        hit = []
+        rule = isinstance(stored, dict) and GA.trailer_on(stored)
+        hit = _trailer_hold(doc, stored) if rule else []
         for key in GATED_KEYS:
+            if key in TRAILER_HELD and (rule or key != "review.reject_trailers"):
+                continue
             names = key.split(".")
             node, held = doc, stored if isinstance(stored, dict) else {}
             for n in names[:-1]:                     # the object that holds the key, in the archive and in the stored file
@@ -1006,7 +1041,59 @@ def gate_answers(archive):
 
 
 ANSWERS_PATH = re.compile(r"config/projects/([^/]+)\.json")
+
+
+def trailer_rule_on(path):
+    """Is the attribution rule on in the answers stored for the project of the archive's answers file PATH?"""
+    m = ANSWERS_PATH.fullmatch(path)
+    return m is not None and GA.trailer_on(project_answers(m.group(1)))
+
+
 _ABSENT = object()
+
+
+def owned_refs_changes(planned, plan):
+    """The lines of the plan that name a change of runs.owned_refs: which changed refs verify and clean accept is the lead's answer, and a file named as changed does
+    not say so. Nothing is held back for it: local clean uses an answer of today only while it equals the copy project set recorded (lib/owned_approval.py), and an
+    import records none and removes the one there is (withdraw_owned_refs)."""
+    def of(doc):
+        runs = doc.get("runs") if isinstance(doc, dict) else None
+        return runs.get("owned_refs") if isinstance(runs, dict) else None
+    lines = []
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        try:
+            new = of(json.loads(planned[p][0])) if a != "delete" else None
+        except ValueError:
+            continue
+        old = of(project_answers(m.group(1)))
+        if (old or None) != (new or None):
+            lines.append("runs.owned_refs of project %s: %s -> %s" % (m.group(1), json.dumps(old) if old else "none", json.dumps(new) if new else "none"))
+    return lines
+
+
+def withdraw_owned_refs(applied, plan):
+    """Before the answers are stored: removes the approved copy of runs.owned_refs of each project whose answers the plan adds, deletes or changes in what the copy
+    stands on (lib/owned_approval.py withdraw), and prints a line for each. When one cannot be removed the import stops with nothing stored."""
+    import owned_approval
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        raw, new = read(os.path.join(CONF, "projects", m.group(1) + ".json")), None
+        try:
+            old = json.loads(raw) if raw is not None else None
+            new = json.loads(applied[p][0]) if a != "delete" else None
+        except ValueError:
+            old = None                      # answers that cannot be compared: the copy goes
+        try:
+            line = owned_approval.withdraw(m.group(1), old, new, STATE)
+        except (owned_approval.approved_store.Damaged, OSError) as e:
+            die("the approved copy of runs.owned_refs of %s could not be removed (%s); nothing was imported" % (m.group(1), e))
+        if line:
+            print(line)
 
 
 def _gated_values(data):
@@ -1234,9 +1321,11 @@ def cmd_import(args):
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD]
+        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
+        pushed = [k for k in keys if k in PUSH_HELD]
+        ruled = [k for k in keys if k in TRAILER_HELD and k not in lead]
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1250,6 +1339,14 @@ def cmd_import(args):
             print("note: %s would add, change or remove %s, the programs the owner pinned for the members of a runtime, which only qargi provider accept "
                   "NAME --surface local --executable PATH or --clear changes (a plan token and an approval); the stored value stays, also where the archive "
                   "lacks it, and none is added" % (path, ", ".join(pinned)), file=sys.stderr)
+        if pushed:
+            print("note: %s would add, change or remove %s, the push answers (what is pushed to origin without the owner being asked each time), which only qargi "
+                  "project set and unset change, a widening with a plan token and the owner's words; the stored value stays, also where the archive lacks it, and "
+                  "none is added" % (path, ", ".join(pushed)), file=sys.stderr)
+        if ruled:
+            print("note: %s would change %s, the answers of the attribution rule (which commits a finish refuses for an attribution line), which is on here: only "
+                  "qargi project set and unset change it, a weakening with a plan token and the owner's words; the stored value stays, also where the archive "
+                  "lacks it" % (path, ", ".join(ruled)), file=sys.stderr)
     out = tty()[1] or sys.stdout
     present = [c for c in ORDER if manifest["components"].get(c)]
     aprojects = manifest.get("projects") or []
@@ -1325,6 +1422,13 @@ def cmd_import(args):
                 print("      %-6s %s" % (a, n))
             if len(names) > 10:
                 print("      ... and %d more %s" % (len(names) - 10, a))
+    owned = owned_refs_changes(planned, plan)
+    if owned:
+        print("  the refs that verify and clean accept as a tool's own change:")
+        for line in owned:
+            print("      " + line)
+        print("      an import approves none, and one that changes the answer removes the approved copy: a plain local clean of a finished run uses the answer only after "
+              "qargi project set NAME runs.owned_refs")
     todo = [x for x in plan if x[1] in ("add", "change", "delete", "append")]
     if dry:
         print("\n(dry run: nothing changed)")
@@ -1367,6 +1471,7 @@ def cmd_import(args):
         applied, withheld = withhold_approvals(mark_restored(archive)[0])
         applied, unaccepted = withhold_acceptances(applied)
         applied.update(ids)
+        withdraw_owned_refs(applied, plan)
         done, bdir = apply_plan(plan, applied, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))

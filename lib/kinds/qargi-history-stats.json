@@ -1,0 +1,202 @@
+{
+  "registry": 2,
+  "kind": "qargi-history-stats",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.24",
+  "stream": "stdout",
+  "verbs": ["history stats --json"],
+  "about": "The figures of the whole-suite runs of one project that `qargi history stats --json` prints: how many hours the runs cost and how many of them were of use. They are worked out from the suite entries of the history file (kind qargi-history-entry) and nothing else (the check and hand entries of qargi suite run are counted apart, in `evidence`), each id counted once, over the entries whose `started` is at or after `since` (all of them when `since` is null). The figures are evidence and no gate: no verb decides from them, and they do not say what was merged. An entry that lacks the field a figure needs (an entry of an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that figure and counted in `without`; nothing is guessed. Seconds are whole seconds; a percentile is the nearest-rank percentile, a value of the list. The verb exits 0 after it printed a complete document, also when the history holds no suite entry (every count is then 0), and 70 when the document fails the check of this registry file (nothing is printed). A history file that cannot be read exits 1 with one line on standard error.",
+  "writes": {
+    "history stats --json": []
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "project", "since", "skipped", "suite_entries", "duplicate_ids", "results", "queue_wait", "names", "superseded_passes", "reruns", "interrupted_heads", "commands", "gates", "late_gate_fails", "without", "evidence"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-history-stats"},
+      "project": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$"},
+      "since": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "The lower bound of `started`, UTC, as the call gave it (a date is its midnight); null when the call gave none."},
+      "skipped": {"type": "integer", "description": "How many lines of the history file could not be read and were skipped (a line cut off by a crash is one)."},
+      "suite_entries": {"type": "integer", "description": "How many suite entries the figures are worked out from: each id once, from `since` on."},
+      "duplicate_ids": {"type": "integer", "description": "How many suite lines were left out because an earlier line has the same id (the first one counts)."},
+      "results": {
+        "type": "object",
+        "required": ["total", "pass", "fail", "interrupted"],
+        "properties": {
+          "total": {"$ref": "#/$defs/summary", "description": "Every suite entry, a result of another word included."},
+          "pass": {"$ref": "#/$defs/summary"},
+          "fail": {"$ref": "#/$defs/summary"},
+          "interrupted": {"$ref": "#/$defs/summary"}
+        }
+      },
+      "queue_wait": {
+        "type": "object",
+        "required": ["seconds", "runs"],
+        "properties": {
+          "seconds": {"type": "integer", "description": "The queue_wait_s of the entries that have the field, added."},
+          "runs": {"type": "integer", "description": "How many entries have the field."}
+        }
+      },
+      "names": {
+        "type": "array",
+        "items": {"$ref": "#/$defs/name"},
+        "x-ordered": true,
+        "description": "Each verb and name (a feature or a release) with its runs, most seconds first, then most runs, then verb and name."
+      },
+      "superseded_passes": {
+        "type": "object",
+        "required": ["passes", "seconds"],
+        "properties": {
+          "passes": {"type": "integer", "description": "The passes of a verb and name that a later pass of the same verb and name follows on another head: a pass that cannot have been the last one of its name. The history does not know whether a pass was merged, so the last pass is not called used."},
+          "seconds": {"type": "integer", "description": "The whole seconds of those passes."}
+        }
+      },
+      "reruns": {
+        "type": "object",
+        "required": ["by_head", "by_tree"],
+        "properties": {
+          "by_head": {"$ref": "#/$defs/rerun", "description": "Runs of a key (head, tree, command and environment id) after a run of the same key that failed."},
+          "by_tree": {"$ref": "#/$defs/rerun", "description": "The same with the key (tree, command and environment id): two heads of one tree are one content."}
+        }
+      },
+      "interrupted_heads": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["head", "interruptions"],
+          "properties": {
+            "head": {"type": "string", "x-text": true},
+            "interruptions": {"type": "integer"}
+          }
+        },
+        "x-ordered": true,
+        "description": "The heads with more than one interrupted run, most interruptions first, then by head."
+      },
+      "commands": {
+        "type": "array",
+        "items": {"$ref": "#/$defs/command"},
+        "x-ordered": true,
+        "description": "Each command identity and environment id of the passes, most passes first, then by command and environment id."
+      },
+      "gates": {
+        "type": "array",
+        "items": {"$ref": "#/$defs/gate"},
+        "x-ordered": true,
+        "description": "Each declared gate that ran in a counted entry, by name."
+      },
+      "late_gate_fails": {
+        "type": "object",
+        "required": ["fails", "seconds_before"],
+        "properties": {
+          "fails": {"type": "integer", "description": "The fails of a gate that ran after a slower gate had already ended in the same run (a gate that is cheaper than one before it in the declared order)."},
+          "seconds_before": {"type": "integer", "description": "The whole seconds that the gates before each of those fails had taken, added."}
+        }
+      },
+      "without": {
+        "type": "object",
+        "required": ["started", "seconds", "queue_wait_s", "result", "names", "superseded", "reruns_head", "reruns_tree", "interruptions", "commands", "gates", "gate_rows", "gate_seconds"],
+        "properties": {
+          "started": {"type": "integer", "description": "Entries with no readable `started`, left out because `since` was given."},
+          "seconds": {"type": "integer", "description": "Entries without whole seconds: counted in the runs, left out of every sum and percentile of seconds."},
+          "queue_wait_s": {"type": "integer", "description": "Entries without queue_wait_s, left out of the queue wait."},
+          "result": {"type": "integer", "description": "Entries whose result is none of pass, fail and interrupted: counted in the total only."},
+          "names": {"type": "integer", "description": "Entries without a verb or a name, left out of `names`."},
+          "superseded": {"type": "integer", "description": "Passes without a verb, a name or a head, left out of `superseded_passes`."},
+          "reruns_head": {"type": "integer", "description": "Entries without a head, a tree, a command or an environment_id, left out of `reruns.by_head`."},
+          "reruns_tree": {"type": "integer", "description": "Entries without a tree, a command or an environment_id, left out of `reruns.by_tree`."},
+          "interruptions": {"type": "integer", "description": "Interrupted entries without a head, left out of `interrupted_heads`."},
+          "commands": {"type": "integer", "description": "Passes without a command, an environment_id or whole seconds, left out of `commands`."},
+          "gates": {"type": "integer", "description": "Entries without a list of gates, left out of `gates`."},
+          "gate_rows": {"type": "integer", "description": "Rows of a list of gates that have no name or no result, left out of `gates`."},
+          "gate_seconds": {"type": "integer", "description": "Gates that passed or failed and have no whole seconds: counted as a pass or a fail, left out of the median and of the late fails."}
+        }
+      },
+      "evidence": {
+        "type": "object",
+        "required": ["check", "hand", "unplaced"],
+        "description": "The runs of qargi suite run, counted apart and in no other figure: entries of kind check and hand are evidence; no verb accepts them as a verdict. Each id once, from `since` on.",
+        "properties": {
+          "check": {"$ref": "#/$defs/by_result", "description": "The entries of kind check: runs of qargi suite run --at REV on the tree of a commit. Pass is an exit status of 0."},
+          "hand": {"$ref": "#/$defs/by_result", "description": "The entries of kind hand: runs of a plain qargi suite run, a rehearsal of the whole suite among them."},
+          "unplaced": {"type": "integer", "description": "Check and hand entries with no readable `started`, left out because `since` was given."}
+        }
+      }
+    },
+    "$defs": {
+      "by_result": {
+        "type": "object",
+        "required": ["total", "pass", "fail", "interrupted"],
+        "properties": {
+          "total": {"$ref": "#/$defs/summary"},
+          "pass": {"$ref": "#/$defs/summary"},
+          "fail": {"$ref": "#/$defs/summary"},
+          "interrupted": {"$ref": "#/$defs/summary"}
+        }
+      },
+      "summary": {
+        "type": "object",
+        "required": ["runs", "seconds", "median_seconds"],
+        "properties": {
+          "runs": {"type": "integer"},
+          "seconds": {"type": "integer", "description": "The whole seconds of the runs that have them, added."},
+          "median_seconds": {"type": ["integer", "null"], "description": "The nearest-rank 50th percentile of the seconds (the lower of the middle two for an even number); null for no run with seconds."}
+        }
+      },
+      "name": {
+        "type": "object",
+        "required": ["verb", "name", "runs", "passes", "fails", "interruptions", "seconds"],
+        "properties": {
+          "verb": {"enum": ["feature verify", "release verify"], "x-open": true},
+          "name": {"type": "string", "x-text": true},
+          "runs": {"type": "integer"},
+          "passes": {"type": "integer"},
+          "fails": {"type": "integer"},
+          "interruptions": {"type": "integer"},
+          "seconds": {"type": "integer"}
+        }
+      },
+      "rerun": {
+        "type": "object",
+        "required": ["runs", "passed"],
+        "properties": {
+          "runs": {"type": "integer", "description": "How many runs followed a fail of their key (any result)."},
+          "passed": {"type": "integer", "description": "How many of those runs passed."}
+        }
+      },
+      "command": {
+        "type": "object",
+        "required": ["command", "environment_id", "passes", "median_seconds", "p90_seconds", "last_seconds"],
+        "properties": {
+          "command": {"type": "string", "x-text": true, "description": "The whole command identity, as the entry has it."},
+          "environment_id": {"type": ["string", "null"], "description": "The id of verify.environment; null when the setting was off."},
+          "passes": {"type": "integer", "description": "The passes of the identity that have whole seconds."},
+          "median_seconds": {"type": "integer", "description": "The nearest-rank 50th percentile of their seconds."},
+          "p90_seconds": {"type": "integer", "description": "The nearest-rank 90th percentile of their seconds."},
+          "last_seconds": {"type": "array", "items": {"type": "integer"}, "x-ordered": true, "x-bound": true, "description": "The seconds of the last three of those passes, in file order, the newest last."}
+        }
+      },
+      "gate": {
+        "type": "object",
+        "required": ["name", "passes", "fails", "median_seconds", "late_fails", "late_seconds_before"],
+        "properties": {
+          "name": {"type": "string", "x-text": true},
+          "passes": {"type": "integer"},
+          "fails": {"type": "integer"},
+          "median_seconds": {"type": ["integer", "null"], "description": "The nearest-rank 50th percentile of the seconds of its passes and fails that have whole seconds; null when none has."},
+          "late_fails": {"type": "integer", "description": "Its fails that ran after a slower gate had ended in the same run."},
+          "late_seconds_before": {"type": "integer", "description": "The whole seconds that the gates before those fails had taken, added."}
+        }
+      }
+    }
+  },
+  "history": [
+    {
+      "schema": 1,
+      "since": "0.3.24",
+      "change": "first draft"
+    }
+  ]
+}

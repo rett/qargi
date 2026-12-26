@@ -34,6 +34,7 @@ golden() { # NAME FILE: compare the normalised task block with tests/golden/NAME
 prep --slug gold --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' --scope lib/ --scope ./docs/guide.md || no "prepare with a task block failed"
 [ -f "$RUN/task.md" ] && ok "prepare writes RUN/task.md when given --task-file" || no "no RUN/task.md"
 golden taskblock-build.md "$RUN/task.md"
+PREP_GOLD=$PREP
 grep -qx "TASK_FILE=$RUN/task.md" <<<"$PREP" && ok "prepare prints TASK_FILE=RUN/task.md, the path the lead hands the member" || no "no TASK_FILE line"
 grep -q "^BASE_SHA: $(git -C "$R" rev-parse main)$" "$RUN/task.md" && ok "the block names the base SHA" || no "base sha"
 grep -q '^SCOPE: lib/, docs/guide.md$' "$RUN/task.md" && ok "SCOPE is one line, the paths comma separated" || no "scope line: $(grep SCOPE: "$RUN/task.md")"
@@ -94,6 +95,62 @@ guard_card build
 # --- a run without the flags is as before: no task.md
 prep --slug plain || no "plain prepare failed"
 [ ! -e "$RUN/task.md" ] && ok "without --task-file there is no task.md (as before)" || no "task.md without the flag"
+
+# --- the repository profile a run gets (lib/project_profile.py resolve, the one resolver): prepare prints REPO_PROFILE= after the blank line, and the registry
+# row keeps repo_profile, which the outcome receipt copies. In a project the name is the project's (repo.path's directory, else repo.url's last part); a
+# repository in no project keeps the name of its --repo directory
+row() { jq -c --arg r "$1" "select(.run == \$r) | $2" "$T/s/local-runs.jsonl"; }
+fsum=$(sha256sum < "$T/c/profiles/fixrepo.md" | cut -c1-64)
+{ grep -qxF "REPO_PROFILE=$T/c/profiles/fixrepo.md (sha256 ${fsum:0:12}), in the task block" <<<"$(sed '1,/^$/d' <<<"$PREP_GOLD")" \
+  && [ "$(row "$G1" .repo_profile)" = "{\"file\":\"fixrepo.md\",\"sha256\":\"$fsum\"}" ]; } \
+  && ok "a run whose block carries the profile prints REPO_PROFILE= with its file and sha256, and the registry row keeps {file, sha256}" || no "REPO_PROFILE of the golden run: $PREP_GOLD $(row "$G1" .repo_profile)"
+{ grep -qxF 'REPO_PROFILE=none: no task block is written (no --task-file), so no profile is given to the member' <<<"$PREP" \
+  && [ "$(row "$RUN" .repo_profile)" = '{"file":null,"why":"no-task-block"}' ]; } \
+  && ok "a run with no task block says none is given, and its row keeps the reason" || no "REPO_PROFILE without a task block: $PREP $(row "$RUN" .repo_profile)"
+[ "$(row "$RUN" 'has("effort")')" = false ] && ok "a run that asked for no effort level has no effort key in its row" || no "effort without a level: $(row "$RUN" .effort)"
+# a run prepared with --repo-url of a project whose repo.path directory has another name gets the profile of that name, not of the URL's last part (the URL is
+# rewritten to the fixture repository by git's own configuration, so nothing is fetched)
+W=$T/Widget; git clone -q "$R" "$W"
+jq -n --arg p "$W" '{schema:1,project:"wproj",repo:{url:"https://example.invalid/o/wurl.git",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/wproj.json"
+printf 'Rule: the Widget profile.\n' > "$T/c/profiles/Widget.md"; printf 'Rule: the profile of the URL name.\n' > "$T/c/profiles/wurl.md"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$W.insteadOf" GIT_CONFIG_VALUE_0=https://example.invalid/o/wurl.git \
+  $Q local prepare --repo-url https://example.invalid/o/wurl.git --base main --scratch "$T" --slug purl --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && grep -qx 'Rule: the Widget profile.' "$RUN/task.md" && ! grep -q 'URL name' "$RUN/task.md" && grep -qF "REPO_PROFILE=$T/c/profiles/Widget.md (sha256 " <<<"$out" \
+  && [ "$(row "$RUN" .repo_profile.file)" = '"Widget.md"' ]; } \
+  && ok "a run prepared with --repo-url in a project whose repo.path is .../Widget gets Widget.md, not the URL's name" || no "--repo-url in a project: rc=$rc $out"
+# a project whose repo.path is a link to a directory of another name: prepare records the real path, and the profile is the one named after repo.path
+L=$T/lreal; git clone -q "$R" "$L"; ln -s "$L" "$T/Lnk"
+jq -n --arg p "$T/Lnk" '{schema:1,project:"lproj",repo:{url:"https://example.invalid/o/lproj",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/lproj.json"
+printf 'Rule: the profile of the link.\n' > "$T/c/profiles/Lnk.md"; printf 'Rule: the profile of the real directory.\n' > "$T/c/profiles/lreal.md"
+out=$($Q local prepare --repo "$L" --base main --scratch "$T" --slug plink --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && grep -qx 'Rule: the profile of the link.' "$RUN/task.md" && ! grep -q 'real directory' "$RUN/task.md" && grep -qx 'PROJECT: lproj' "$RUN/task.md"; } \
+  && ok "a run of a project whose repo.path is a link gets the profile named after repo.path, not after the directory it points to" || no "repo.path link: rc=$rc $out"
+# a worktree at another path is in no project: it keeps the name of its own directory, and with no such profile says so
+git -C "$R" worktree add -q "$T/fix-wt" -b wt-branch main
+out=$($Q local prepare --repo "$T/fix-wt" --base main --scratch "$T" --slug pwt --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && ! grep -q '^PROFILE:' "$RUN/task.md" && grep -qx 'PROJECT: fix-wt' "$RUN/task.md" \
+  && grep -qxF "REPO_PROFILE=none: no $T/c/profiles/fix-wt.md (named after the directory of --repo; the repository is in no project)" <<<"$out" \
+  && [ "$(row "$RUN" .repo_profile)" = '{"file":null,"why":"absent"}' ]; } \
+  && ok "a worktree outside any project keeps the name of its directory: no fix-wt.md, said, and the row keeps why absent" || no "worktree: rc=$rc $out"
+printf 'Rule: the worktree profile.\n' > "$T/c/profiles/fix-wt.md"
+out=$($Q local prepare --repo "$T/fix-wt" --base main --scratch "$T" --slug pwt2 --task-file "$T/task.txt" --done 'true' 2>&1); RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+grep -qx 'Rule: the worktree profile.' "$RUN/task.md" && ok "and with fix-wt.md it gets that one" || no "worktree profile: $out"
+git -C "$R" worktree remove --force "$T/fix-wt"
+# a repository directory whose name is not UTF-8 (one byte 0xff): the block's PROJECT: line holds its bytes, and a profile of that name goes in
+B=$T/$'od\xffd'; git clone -q "$R" "$B"
+out=$($Q local prepare --repo "$B" --base main --scratch "$T" --slug pbytes --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(LC_ALL=C sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && LC_ALL=C grep -qxF $'PROJECT: od\xffd' "$RUN/task.md" && [ "$(row "$RUN" .repo_profile)" = '{"file":null,"why":"absent"}' ]; } \
+  && ok "a directory whose name is not UTF-8 is named by its bytes in the PROJECT: line" || no "a name that is not UTF-8: rc=$rc $out"
+printf 'Rule: the profile of the bytes.\n' > "$T/c/profiles/"$'od\xffd.md'; fsum=$(sha256sum < "$T/c/profiles/"$'od\xffd.md' | cut -c1-64)
+out=$($Q local prepare --repo "$B" --base main --scratch "$T" --slug pbytes2 --task-file "$T/task.txt" --done 'true' 2>&1); rc=$?
+RUN=$(LC_ALL=C sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+{ [ "$rc" = 0 ] && LC_ALL=C grep -qx 'Rule: the profile of the bytes.' "$RUN/task.md" && LC_ALL=C grep -qxF $'PROJECT: od\xffd' "$RUN/task.md" \
+  && [ "$(row "$RUN" .repo_profile)" = "{\"file\":null,\"sha256\":\"$fsum\"}" ]; } \
+  && ok "and the profile of that name goes into the block; the row keeps its sha256, not the name" || no "the profile of a name that is not UTF-8: rc=$rc $out"
 
 # --- the refusals: each makes no run
 refuse() { # LABEL EXPECTED-TEXT ARGS...
@@ -237,8 +294,8 @@ out=$($Q review check "$RUN/out" 2>&1); rc=$?
 grep -q -- '--task-file' skills/qargi-task/SKILL.md && grep -q -- '--done' skills/qargi-task/SKILL.md && ok "qargi-task has the lead call prepare with --task-file and --done" || no "qargi-task does not name the flags"
 grep -q 'RUN/task.md' skills/qargi-task/SKILL.md && ! grep -q 'ROLE_TEXT\|paste them into the task block' skills/qargi-task/SKILL.md && ok "qargi-task hands the member RUN/task.md; the hand assembly text is gone" || no "qargi-task still describes a hand-assembled block"
 grep -q 'RUN_DIR/task.md' skills/qargi-verify/SKILL.md && ok "qargi-verify compares the manifest and the DONE check with RUN_DIR/task.md" || no "qargi-verify does not name task.md"
-# the DONE the qargi-flow skill gives the advisor is a command prepare accepts (it was a sentence, which prepare refuses)
-fd=$(sed -n "s/.*--done '\([^']*\)'.*/\1/p" skills/qargi-flow/SKILL.md | head -1)
+# the DONE the qargi-flow skill (its checkpoint.md) gives the advisor is a command prepare accepts (it was a sentence, which prepare refuses)
+fd=$(sed -n "s/.*--done '\([^']*\)'.*/\1/p" skills/qargi-flow/checkpoint.md | head -1)
 [ -n "$fd" ] && PATH=$PWD/bin:$PATH prep --slug flowdone --task-file "$T/task.txt" --done "$fd" >/dev/null 2>&1 && grep -qxF "DONE: $fd" "$RUN/task.md" && ok "the DONE of the advisor sign-off in qargi-flow ('$fd') is accepted by prepare" || no "the advisor DONE of qargi-flow ('$fd') is not a command prepare accepts"
 
 # --- the contract texts are read once, before anything is made: a core or a class part that cannot be read (a directory in its place: no read of it

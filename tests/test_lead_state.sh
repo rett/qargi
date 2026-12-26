@@ -884,6 +884,12 @@ q() { python3 -I -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$1"; }
   && sh -n -c "$(sed -n 's/.*(trust it here: \(.*\))$/\1/p' "$T/o")" && [ "$(sed -n 's/.*(trust it here: \(.*\))$/\1/p' "$T/o" | python3 -I -c 'import shlex, sys; print(shlex.split(sys.stdin.read())[-1])')" = "$SIGL" ] \
   && ok "crafted (L2): a withheld signer line and switch are quoted in the commands to paste, each value one word of the shell" \
   || no "L2: rc=$rc $(grep -n 'withheld' "$T/o")"
+# a signer's line ends at a line feed only, as OpenSSH reads the file: what stands behind another line separator in a comment is no signer of its own
+fresh_seat l2b; copy_bundle
+{ cat "$A/s/marshal/app.signers"; printf 'carol namespaces="qargi-marshal" ssh-ed25519 AAAA note\xe2\x80\xa8evil namespaces="qargi-marshal" ssh-ed25519 BBBB\n'; } > "$T/cb/records/marshal/app.signers"; rehash "$T/cb"
+run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(grep -c 'signer withheld: ' "$T/o")" = 2 ] && grep -q 'signer withheld: carol .*BBBB' "$T/o" && ! grep -q 'signer withheld: evil' "$T/o" \
+  && ok "crafted: a withheld signer line with a line separator in its comment is shown as the one line it is" || no "signer line separator: rc=$rc $(grep -n 'signer withheld' "$T/o")"
 # N1: the answers of a bundle lose on import what an export takes out (the push grant, a secret-named value, a URL's user information), and the
 # plan shows every answer a lead executes with its value and every other added answer by name, with no cap, on a fresh seat and a used one
 n1_answers() { # the crafted answers of $T/cb: what never travels, executed answers (one with a newline) and 25 other keys
@@ -941,6 +947,55 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && m1_plan "$T/plan" && ! grep -q 'review.trailer_policy' "$T/plan" \
   && ok "crafted (M1), used seat: every guarded answer it adds shown with its value, this seat's own not shown" \
   || no "M1 used: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30)"
+# the approved copy of runs.owned_refs (state/approved): an import that stores the answer takes it away first, and stores no answers when it cannot
+approved_seat() { # NAME: a used seat without the answer, whose state still holds the approval of what the bundle brings
+  fresh_seat "$1"; mkdir -p "$S_/c/projects" "$S_/s/approved"
+  jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}}' > "$S_/c/projects/app.json"
+  jq -n --arg id "$PID" '{version:1, projects:{app:{id:$id, patterns:["refs/heads/*"]}, zed:{patterns:[]}}}' > "$S_/s/approved/owned-refs.json"
+}
+copy_bundle; m1_answers; approved_seat ap   # with a push answer too, which is held (PUSH_HELD) while the other comes in and loses its approval
+jq '.branches = {push_features: "always"}' "$T/cb/config/projects/app.json" > "$T/cb.p" && cp "$T/cb.p" "$T/cb/config/projects/app.json"; rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c .runs.owned_refs "$S_/c/projects/app.json")" = '["refs/heads/*"]' ] && [ "$(jq -c '.projects | keys' "$S_/s/approved/owned-refs.json")" = '["zed"]' ] \
+  && [ "$(jq -c .branches.push_features "$S_/c/projects/app.json")" = null ] && grep -q "held: branches.push_features" "$T/plan" \
+  && grep -q "the approved copy of runs.owned_refs of app is removed" "$T/o" && ok "import: the approved copy of runs.owned_refs goes when the import adds the answer, and is named" || no "approved copy: rc=$rc $(out)"
+approved_seat ap2; echo '{' > "$S_/s/approved/owned-refs.json"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(jq -c .runs "$S_/c/projects/app.json")" = null ] && grep -q "its answers were not stored" "$T/e" && ok "import: an approved copy that cannot be removed keeps the answers as they are" || no "approved copy, damaged: rc=$rc $(out)"
+# The push answers branches.push_features and branches.push_develop (lib/gated_answers.py PUSH_ANSWERS) keep this seat's value whatever the bundle holds: a
+# bundle's push_features is not taken where the seat has none (none stored is the default, never), and the plan says why in a held line; lead.push never travels
+PUSH_HELD_LINE='  held: branches.push_features (a push answer: only qargi project set changes it, a widening with a plan token and the owner'"'"'s words): this seat'"'"'s value stays, the bundle'"'"'s is not taken'
+fresh_seat ph; copy_bundle
+jq '.branches = {push_features: "always", delete_merged: "local"}' "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
+rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qxF "$PUSH_HELD_LINE" "$T/plan" && ! grep -q 'branches.push_features =' "$T/plan" && [ "$(jq -c .branches "$S_/c/projects/app.json")" = '{"delete_merged":"local"}' ] \
+  && ok "crafted, fresh seat: the bundle's branches.push_features is held (a push answer), branches.delete_merged comes in" \
+  || no "push held fresh: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30) $(jq -c .branches "$S_/c/projects/app.json" 2>&1)"
+fresh_seat phu; mkdir -p "$S_/c/projects"
+jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}, branches:{push_develop:false}}' > "$S_/c/projects/app.json"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && grep -qxF "$PUSH_HELD_LINE" "$T/plan" && ! grep -q 'held: branches.push_develop' "$T/plan" && [ "$(jq -cS .branches "$S_/c/projects/app.json")" = '{"delete_merged":"local","push_develop":false}' ] \
+  && ok "crafted, used seat: this seat's branches.push_develop false stays, the bundle's push_features is held" \
+  || no "push held used: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30) $(jq -c .branches "$S_/c/projects/app.json" 2>&1)"
+# The attribution rule (lib/gated_answers.py TRAILER_ANSWERS): on a seat where it is on, a bundle neither adds an upstream line whose commits no finish would read
+# nor changes the list of refused keys; where it is off the bundle's upstream comes in
+RULE_HELD="(the attribution rule is on here: only qargi project set changes it, a weakening with a plan token and the owner's words): this seat's value stays, the bundle's is not taken"
+for pol in reject none; do
+  fresh_seat "tr$pol"; copy_bundle; mkdir -p "$S_/c/projects"
+  jq '.upstream = {remote: "up", branch: "main"} | .review = {trailer_policy: "reject", reject_trailers: ["Change-Id"]}' "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
+  rehash "$T/cb"
+  jq -n --arg r "$R_" --arg id "$PID" --arg p "$pol" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}, review:{trailer_policy:$p}}' > "$S_/c/projects/app.json"
+  imp SX "$T/cb" --repo "$R_"; rc=$?
+  got=$(jq -cS '[.upstream, .review]' "$S_/c/projects/app.json")
+  if [ "$pol" = reject ]; then
+    [ "$rc" = 0 ] && grep -qxF "  held: upstream $RULE_HELD" "$T/plan" && grep -qxF "  held: review.reject_trailers $RULE_HELD" "$T/plan" && [ "$got" = '[null,{"trailer_policy":"reject"}]' ] \
+      && ok "crafted, used seat with the attribution rule on: the bundle's upstream and refused keys are held, and the plan says why" || no "rule held: rc=$rc $got $(grep held "$T/plan")"
+  else
+    [ "$rc" = 0 ] && ! grep -q 'the attribution rule is on' "$T/plan" && [ "$got" = '[{"branch":"main","remote":"up"},{"trailer_policy":"none"}]' ] \
+      && ok "crafted, used seat with the attribution rule off: the bundle's upstream comes in, this seat's policy stays" || no "rule off: rc=$rc $got $(grep held "$T/plan")"
+  fi
+done
 # L3: a note of another project's memory, or of a dot directory, is refused
 fresh_seat l3; copy_bundle
 add_entry memory/projects/other/note.md memory memory/projects/other/note.md 'not app'

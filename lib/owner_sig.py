@@ -47,6 +47,42 @@ own parsers, which refuse sk types.
       the key tool and git may not lie inside the subject repository or its work tree (object-trust). The receipt is verify()'s with
       object_id (OID, the id every consumer then uses: ref creation, push, publication), object_type, object_format, tag_name and target
       (tags), tree and parents (commits).
+  tag_state(git_dir, oid, tag_name, target, *, signers, signers_refusal=None, principal=None, application=None, now=None, keygen=None,
+            git=None) -> {state, code, why, oid, object_type, receipt, signers_path, unprotected, application_checked, principal_from}
+      What the signature of a release tag is on this host, for the lines that show it (release status and plans, the upgrade plan); it is
+      shown and refuses nothing. It never raises. It is verify_object()'s path: the same argument and trust checks and one read of OID by its
+      id (_load_object()), then, for a signature, the same receipt (_object_receipt()). TAG_NAME and TARGET as for verify_object() (a name
+      outside its rule is usage). SIGNERS is a snapshot of read_signers(), or None with SIGNERS_REFUSAL, the OwnerSigError read_signers()
+      raised. STATE (TAG_STATES gives the words the lines print) and CODE, decided in this order (the object, then the signers file, then
+      the signer, then verify()):
+        not-checked   "not checked": the helper could not answer; CODE usage (the call, or a tag name outside the rule), object-read (git
+                      refused the repository or has no such object), object-trust, git-missing, git-unsafe, keygen-missing, keygen-unsafe,
+                      or error (an exception of the helper itself). It is never read as one of the four states below.
+        unsigned      "unsigned": CODE lightweight, OID is the commit TARGET itself (a lightweight tag: no tag object, so no signature); or
+                      annotated, a tag object of exactly TAG_NAME on exactly TARGET, of the shape verify_object() reads, whose message holds
+                      no signature block
+        not-verified  "does not verify": a signature block is there and fails, or the object is not the tag asked for; CODE is
+                      verify_object()'s refusal: object-target (a commit that is not TARGET among them), object-tag-name, object-type,
+                      object-shape, object-sig, object-id, object-grafts, sig-armor and the parser's codes, sig-namespace, sig-key (the
+                      signature's key is not listed for git, or not for PRINCIPAL), sig-expired, sig-application, sig-invalid, sig-tool-key,
+                      sig-flags
+        no-key        "no key in use": a signature is there and nothing can check it on this host; CODE signers-missing, signers-unsafe,
+                      signers-grammar or signers-not-distinct (the signers file is refused: SIGNERS_REFUSAL), no-git-key (no line lists
+                      namespace git; with PRINCIPAL, no line lists git for it). Never unsigned and never signed. verify()'s
+                      sig-principal (no line names the principal) is not reached: a given PRINCIPAL has passed the no-git-key check,
+                      and without one the principal is a line's own; it would read does not verify.
+                      no-git-key counts every line that names namespace git (for PRINCIPAL), whatever its state: where the only such lines
+                      have expired or have a key type git does not admit, an existing tag reads does not verify with the exact code
+                      (sig-expired, sig-type, sig-key), which says more. lib/release_sign.py signing-state, for a tag still to be made,
+                      counts both (LISTED, those lines; KEYS, those accepted now) and says no-key-accepted there ('N listed, none
+                      accepted now'); its no-git-key, LISTED 0, is the same as this one
+        signed        "signed": the tag object OID verifies by its id, in namespace git, by a key the signers file lists now; RECEIPT is
+                      verify_object()'s, which names the principal and the line
+      Whose key: with PRINCIPAL and APPLICATION (a project's owner.principal and owner.application) verify() checks both, as verify-tag does
+      (PRINCIPAL_FROM given). Without them (the installed tool, which no project owns) the principal is that of the one line that lists the
+      signature's key for git (the grammar refuses a key given on two lines), and an sk key's application is its own, so it is not compared
+      (PRINCIPAL_FROM line). APPLICATION_CHECKED: true when an sk key's application was compared with APPLICATION, false when it was not,
+      null for a software key or without a receipt. SIGNERS_PATH and UNPROTECTED: the snapshot's, null when the file was refused.
   system_git(candidates=SYSTEM_GIT, root_uid=0) -> path    git for verify_object(), under the rules of system_keygen(); git-missing,
       git-unsafe
   check_distinct(entries, automated)      refuses (signers-not-distinct) an owner key that is also an automated signer's key
@@ -775,6 +811,7 @@ def read_signers(*, automated, root="/", home=None, root_uid=0):
 
 # ---- the automated signers' keys ----------------------------------------------------------------------------------
 
+MARSHAL_SIGNERS = (".signers", ".suite-signers")   # the ends of the file names in STATE/marshal that list the keys of automated signers (lib/marshal.sh signers, --suite)
 _ANY_KEY_TYPE = re.compile(r"(ssh-|sk-|ecdsa-|webauthn-)[A-Za-z0-9@.-]+\Z")
 
 
@@ -810,7 +847,8 @@ def _small_file(path):
 
 def automated_keys(conf=None, state=None, repo=None, extra=()):
     """[(source, key)] of the automated signers qargi knows on this host: the public keys under CONF/credentials (the marshal's key, a
-    grantee's key), every marshal allowed signers file STATE/marshal/*.signers, the gate's REPO/.check-record/allowed_signers when REPO is
+    grantee's key), every signers file of the marshal (MARSHAL_SIGNERS below STATE/marshal: the marshal keys whose records, and whose
+    whole-suite runs on another host, are accepted here), the gate's REPO/.check-record/allowed_signers when REPO is
     given, and EXTRA (source, key) pairs (a render pin's fingerprint, a grant's grantee key). CONF and STATE default to lib/paths.py's."""
     if conf is None or state is None:
         import paths
@@ -818,7 +856,7 @@ def automated_keys(conf=None, state=None, repo=None, extra=()):
         state = paths.state() if state is None else state
     files = []
     for d, pred in ((os.path.join(conf, "credentials"), lambda n: n.endswith(".pub")),
-                    (os.path.join(state, "marshal"), lambda n: n.endswith(".signers"))):
+                    (os.path.join(state, "marshal"), lambda n: n.endswith(MARSHAL_SIGNERS))):
         try:
             files += [os.path.join(d, n) for n in sorted(os.listdir(d)) if pred(n)]
         except OSError:
@@ -1253,12 +1291,11 @@ def _inside(path, roots):
     return any(real == r or real.startswith(r.rstrip("/") + "/") for r in roots)
 
 
-def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
-    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
-    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
-    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
-    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
-    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+def _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git, signers_optional=False):
+    """(keygen, git, object format, type, raw bytes) of the object OID of GIT_DIR: verify_object()'s checks of its arguments (usage), of where the
+    signers file, the key tool and git are (object-trust) and the read of the object (_read_object()), in that order and once. KEYGEN and GIT are
+    returned with their defaults filled in. SIGNERS_OPTIONAL (tag_state() only) lets SIGNERS be None, for a signers file that was refused; there
+    is then no signers file to check against the repository."""
     if not isinstance(git_dir, str) or not os.path.isabs(git_dir) or os.path.normpath(git_dir) != git_dir:
         raise OwnerSigError("usage", "the git directory is an absolute normal path, not %r" % (git_dir,))
     if not isinstance(oid, str) or not _OID_TEXT.match(oid):
@@ -1273,7 +1310,7 @@ def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_na
             raise OwnerSigError("usage", "a tag is verified with the full id of the commit it must point at (target=), not %r" % (target,))
     elif tag_name is not None or target is not None:
         raise OwnerSigError("usage", "tag_name and target are for a tag, not for a commit")
-    if not isinstance(signers, Signers):
+    if not isinstance(signers, Signers) and not (signers_optional and signers is None):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
     keygen = KEYGEN if keygen is None else keygen
     git = system_git() if git is None else git
@@ -1282,7 +1319,8 @@ def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_na
     subject = [os.path.realpath(git_dir)]
     if os.path.basename(subject[0]) == ".git":
         subject.append(os.path.dirname(subject[0]))            # the work tree of a repository's .git directory
-    for what, path in (("the owner signers file", signers.path), ("the key tool", keygen), ("the git tool", git)):
+    paths = (("the owner signers file", signers.path if signers is not None else None), ("the key tool", keygen), ("the git tool", git))
+    for what, path in paths:
         if isinstance(path, str) and os.path.isabs(path) and _inside(path, subject):
             raise OwnerSigError("object-trust", "%s %s is inside the repository being verified: signers, principal, application and "
                                 "executables never come from it" % (what, path))
@@ -1293,6 +1331,12 @@ def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_na
         fmt, otype, content = _read_object(git, git_dir, oid, home)
     finally:
         shutil.rmtree(home, ignore_errors=True)
+    return keygen, git, fmt, otype, content
+
+
+def _object_receipt(oid, kind, fmt, otype, content, *, signers, principal, application, tag_name, target, now, keygen):
+    """verify_object()'s receipt of the object _load_object() read (its FMT, OTYPE and CONTENT): the type is KIND, the tag's or the commit's
+    parts, then verify() in namespace git with git_object=True; OwnerSigError otherwise."""
     if otype != kind:
         _object_error("object-type", oid, "a %s object, not a %s%s" % (otype, kind, " (an annotated tag is required)" if kind == "tag" else ""))
     if kind == "tag":
@@ -1306,6 +1350,114 @@ def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_na
                      keygen=keygen, git_object=True)
     receipt.update(object_id=oid, object_type=otype, object_format=fmt, tag_name=tag_name, target=target, tree=tree, parents=parents)
     return receipt
+
+
+def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
+    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
+    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
+    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
+    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
+    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+    keygen, git, fmt, otype, content = _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git)
+    return _object_receipt(oid, kind, fmt, otype, content, signers=signers, principal=principal, application=application, tag_name=tag_name,
+                           target=target, now=now, keygen=keygen)
+
+
+# ---- the state of a release tag's signature (shown at release and upgrade; it refuses nothing) ----------------------------------------------
+
+TAG_STATES = {"signed": "signed", "unsigned": "unsigned", "no-key": "no key in use", "not-verified": "does not verify", "not-checked": "not checked"}
+NO_GIT_KEY = "no-git-key"          # tag_state()'s code: the signers file lists no key for git (for the principal given)
+_NOT_CHECKED = ("usage", "object-read", "object-trust", "git-missing", "git-unsafe", "keygen-missing", "keygen-unsafe")
+_SIGNERS_REFUSED = ("signers-missing", "signers-unsafe", "signers-grammar", "signers-not-distinct")
+
+
+def _state(out, state, code, why):
+    out.update(state=state, code=code, why=why)
+    if state != "signed":
+        out.update(receipt=None, application_checked=None)
+    return out
+
+
+def _unsigned_block(content):
+    """True when the message of the tag object CONTENT holds no line that starts a signature block (the test of _tag_parts())."""
+    return not any(ln.startswith(_SIG_BEGIN) for ln in content.partition(b"\n\n")[2].split(b"\n"))
+
+
+def tag_state(git_dir, oid, tag_name, target, *, signers, signers_refusal=None, principal=None, application=None, now=None, keygen=None,
+              git=None):
+    """What the signature of the release tag TAG_NAME, the object OID of GIT_DIR that must name the commit TARGET, is on this host, as the
+    module's header says: a dict {state, code, why, oid, object_type, receipt, signers_path, unprotected, application_checked, principal_from}.
+    It never raises: a failure of its own is the state not-checked. SIGNERS is a snapshot of read_signers(), or None with SIGNERS_REFUSAL, the
+    OwnerSigError that read_signers() raised. PRINCIPAL and APPLICATION: a project's owner answers, or None (the principal of the signers line)."""
+    out = {"state": None, "code": None, "why": "", "oid": oid if isinstance(oid, str) and _OID_TEXT.match(oid) else None, "object_type": None,
+           "receipt": None, "signers_path": None, "unprotected": None, "application_checked": None, "principal_from": None}
+    try:
+        return _tag_state(out, git_dir, oid, tag_name, target, signers, signers_refusal, principal, application, now, keygen, git)
+    except OwnerSigError as e:
+        why = str(e)[len(e.code) + 2:]
+        if e.code in _NOT_CHECKED:
+            return _state(out, "not-checked", e.code, why)
+        if e.code in _SIGNERS_REFUSED:
+            return _state(out, "no-key", e.code, why)
+        return _state(out, "not-verified", e.code, why)
+    except Exception as e:                                     # the helper itself failed: never one of the four states
+        return _state(out, "not-checked", "error", "%s: %s" % (type(e).__name__, "".join(c for c in str(e) if " " <= c <= "~")[:200]))
+
+
+def _tag_state(out, git_dir, oid, tag_name, target, signers, refusal, principal, application, now, keygen, git):
+    if signers is None and not isinstance(refusal, OwnerSigError):
+        raise OwnerSigError("usage", "the signers snapshot, or the refusal of the signers file (signers_refusal=), is given")
+    if signers is not None and refusal is not None:
+        raise OwnerSigError("usage", "either the signers snapshot or the refusal of the signers file is given, not both")
+    if principal is not None and (not isinstance(principal, str) or set(principal) & _PATTERN_CHARS or not _PRINCIPAL.match(principal)):
+        raise OwnerSigError("usage", "the principal %r is not a literal principal" % (principal,))
+    if principal is None and application is not None:
+        raise OwnerSigError("usage", "an application is given with its principal")
+    keygen, git, fmt, otype, content = _load_object(git_dir, oid, "tag", signers, tag_name, target, keygen, git, signers_optional=True)
+    out["object_type"] = otype
+    if signers is not None:
+        out.update(signers_path=signers.path, unprotected=signers.unprotected)
+    if otype == "commit":                                      # a lightweight tag names its commit: no tag object, no signature
+        if oid != target:
+            _object_error("object-target", oid, "a lightweight tag of the commit %s, not of %s" % (oid, target))
+        return _state(out, "unsigned", "lightweight", "a lightweight tag (no tag object, so no signature)")
+    if otype != "tag":
+        _object_error("object-type", oid, "a %s object, not a tag or a commit" % otype)
+    if len(target) != _HASHES[fmt]:
+        raise OwnerSigError("usage", "the target %s is not a full %s object id" % (target, fmt))
+    try:
+        _, armored = _tag_parts(content, oid, fmt, tag_name, target)
+    except OwnerSigError as e:
+        if e.code == "object-sig" and _unsigned_block(content):
+            return _state(out, "unsigned", "annotated", "an annotated tag with no signature")
+        raise
+    key = parse_signature(armored).key
+    if signers is None:                                        # the refusal of the signers file: no key in use (any other code: not checked)
+        why = str(refusal)[len(refusal.code) + 2:]
+        return _state(out, "no-key" if refusal.code in _SIGNERS_REFUSED else "not-checked", refusal.code, why)
+    git_lines = [e for e in signers.entries if NS_GIT in e.namespaces]
+    if principal is not None:
+        if not [e for e in git_lines if e.principal == principal]:
+            return _state(out, "no-key", NO_GIT_KEY, "the owner signers file %s lists no key for git for %s" % (signers.path, principal))
+        out["principal_from"] = "given"
+    else:
+        if not git_lines:
+            return _state(out, "no-key", NO_GIT_KEY, "the owner signers file %s lists no key for git" % signers.path)
+        mine = [e for e in git_lines if e.key.blob == key.blob]   # at most one: the grammar refuses a key given on two lines
+        if not mine:
+            raise OwnerSigError("sig-key", "the key %s is not listed for git in %s (currently unlisted)" % (key.fingerprint, signers.path))
+        principal, application = mine[0].principal, key.application
+        out["principal_from"] = "line"
+    receipt = _object_receipt(oid, "tag", fmt, otype, content, signers=signers, principal=principal, application=application,
+                              tag_name=tag_name, target=target, now=now, keygen=keygen)
+    checked = None if key.software else out["principal_from"] == "given"
+    why = "signed by %s %s, listed for git as %s (line %d of %s%s)" % (
+        receipt["key_type"], receipt["key_fingerprint"], receipt["principal"], receipt["line"], signers.path,
+        "; not protected: this user can rewrite it" if signers.unprotected else "")
+    if checked is False:
+        why += "; application %s, not compared: no principal and application were given" % key.application
+    out.update(receipt=receipt, application_checked=checked)
+    return _state(out, "signed", None, why)
 
 
 # ---- signing ------------------------------------------------------------------------------------------------------

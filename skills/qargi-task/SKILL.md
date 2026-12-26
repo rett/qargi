@@ -26,7 +26,7 @@ If the first argument is not a session verb (`send`, `start`, `status`, `watch`,
 
 ## Profiles
 
-A profile holds a repository's gates, rules and coordinator review steps, in `~/.qargi/config/profiles/<name>.md` (`<name>` is the repository directory's name), never in the project. `prepare` inlines its text as PROFILE (`qargi project profile check` lints it). `--profile` on `send` and `local prepare` is the role's model profile, not this file. No profile is fine; nothing qargi related is added to a project's committed files.
+A profile holds a repository's gates, rules and coordinator review steps, in `~/.qargi/config/profiles/<name>.md` (`<name>`: the project's repository directory, else its URL's last part; outside a project, that of `--repo` or `--repo-url`), never in the project. `prepare` inlines it as PROFILE, printing `REPO_PROFILE=` (`qargi project profile check` lints it). `--profile` on `send` and `local prepare` is the role's model profile, not this file. No profile is fine; nothing qargi related is added to a project's committed files.
 
 ## Local flow
 
@@ -34,9 +34,9 @@ A profile holds a repository's gates, rules and coordinator review steps, in `~/
 2. Start the member as the run's runtime says (`qargi provider notes spawn --run RUN`), handing it the path of `RUN/task.md`: read it and follow it.
    - **In-session runtime.** Take MEMBER, MODEL and EFFORT from step 1 (or `qargi agent for <role> [--profile NAME]`). Spawn it as `qargi provider notes spawn` says, with that brief alone: paths are inside. No member serves the role: ask the user to add one (`qargi agent add NAME --roles <role> --project P`), never use another agent type. A member `qargi agent list` shows `STALE` or `DRIFT` is out of date: tell the user, and `qargi agent refresh NAME` only with their go-ahead.
    - **Command runtime** (`dispatch.mode` is command: a headless CLI): load `local-run.md`.
-3. When it reports, run `qargi local verify <RUN>` first: a failed ref comparison means stop and report the observed evidence to the user.
-4. Then `qargi-verify` on `OUT`: it takes the work in.
+3. When it reports, run `qargi local verify <RUN>` first: a failed ref comparison means stop and report the evidence to the user.
+4. Then `qargi-verify` on `OUT`.
 
 ## Parallel tasks
 
-Split a change into tasks whose paths do not overlap and dispatch them together (one `prepare` and one member launch each, every task with its own `--slug`, `SCOPE` and `TMP`). Give each task the narrowest executable `DONE` (a test file or a script, not the suite); you run the full suite once, after the tasks of a collection are merged. Tasks that touch the same file go one after the other, the second based on the first's merge.
+Split a change into tasks whose paths do not overlap and dispatch them together (each with its own `prepare`, member, `--slug`, `SCOPE` and `TMP`). Give each task the narrowest executable `DONE` (a test file or a script, not the suite) with bounded parallel jobs: a check that takes every CPU can fail a whole run beside it. You run the whole suite once, after the merges and the advisor sign-off (`qargi-flow`). Tasks on one file run in turn, each based on the last merge.

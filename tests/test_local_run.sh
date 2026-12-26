@@ -61,6 +61,11 @@ case ${FAKE_MODE-} in
   branchcfg) printf '[branch "agent/other"]\n\tremote = origin\n\tmerge = refs/heads/main\n' >> .git/config;;
   gitcfg) printf '[core]\n\tfsmonitor = touch %s\n' "$FAKE_KEY" >> .git/config; printf '#!/bin/sh\ntouch %s\n' "$FAKE_KEY" > .git/hooks/pre-commit
           chmod 755 .git/hooks/pre-commit;;
+  usage) echo '{"type":"turn","usage":{"in":3},"model":"fake-m-0"}'; echo '{"type":"turn","usage":{"in":4},"model":"fake-m-1-2026"}';;   # the usage lines a fakeuse run counts
+  usagectl) echo '{"type":"turn","usage":{"in":3},"model":"fake\u001b[31m-m"}';;
+  usagenone) echo '{"type":"turn","usage":{"in":3}}';;
+  usage80) printf '{"type":"turn","usage":{"in":3},"model":"%080d"}\n' 0;;
+  usagelong) printf '{"type":"turn","usage":{"in":3},"model":"%0100d"}\n' 0;;
 esac
 exit 0
 SH
@@ -91,7 +96,7 @@ mk fakecmd "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"prov
     output:{format:"text"},exit:{"0":"ok","3":"refused","*":"failed"}}}')"
 mk fakever "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"provider",provider:"fakever",family:null,surface:"local",models:$m,
   capabilities:{read_only_barrier:$c,per_dispatch_model_override:$c,per_dispatch_effort_override:$c},agents:null,resources:{},barrier:{kind:"sandbox-args"},
-  dispatch:{mode:"command",argv:["fakellm","run","--out","{out}"],version_argv:["--version"],prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,
+  dispatch:{mode:"command",argv:["fakellm","run","--out","{out}"],version_argv:["--version"],qualify:{client_version:"7.1"},prompt:{via:"stdin"},cwd:"{clone}",timeout_s:60,
     output:{format:"text"},exit:{"0":"ok","*":"failed"}}}')"
 mk fakearg "$(jq -n --argjson m "$M" '{schema:2,kind:"provider",provider:"fakearg",family:null,surface:"local",models:$m,
   capabilities:{},agents:null,resources:{},barrier:{kind:"none"},
@@ -154,6 +159,7 @@ prep_unheld_review() { # Make a historical review fixture so run's barrier check
   mv "$T/barrier.answers" "$T/c/projects/rproj.json"
 }
 task() { printf 'TASK: change the thing\nDONE: it is changed\n' > "$RUN/task.md"; }
+lcd() { jq -cS ".attempts[-1].dispatch${1:-}" "$T/s/attempts/${RUN##*/}/state.json"; }   # the current attempt's dispatch in the run's lifecycle record (the attempt facts)
 arg0() { sed -n 's/^ARGV=//p'; }
 finarg() { # the argv on stdin with the value of -o, when it is the run's own new {final_message} file (RUN/final.XXXXXXXXXXXX/message.md), as FINAL
   jq -c --arg r "$RUN/final." '(index(["-o"])) as $i | if $i != null and (.[$i+1] | startswith($r) and endswith("/message.md") and (ltrimstr($r) | test("^[0-9a-f]{12}/message[.]md$"))) then .[$i+1] = "FINAL" else . end'; }
@@ -516,6 +522,12 @@ grep -q "^MEMBERMARK=$RUN\$" "$tr" && ok "it carries the member mark QARGI_MEMBE
 [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -r '.argv | join(" ")' "$RUN/dispatch.json")" = "fakellm run --model fake-m-1 --effort h --clone $CLONE --out $OUT" ] && ! grep -q 'envval-k1' "$RUN/dispatch.json" \
   && ok "dispatch.json records the argv and the outcome, not an environment value" || no "dispatch.json: $(jq -c . "$RUN/dispatch.json" 2>&1) (wanted outcome ok, argv: fakellm run --model fake-m-1 --clone $CLONE --out $OUT)"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "verify passes after the run" || no "verify after run"
+# the attempt facts of the lifecycle record: the launch as the argv template passes it, the runner's whole seconds, and no usage for a runtime without a
+# usage rule; dispatch.json is as it was (no fact of the lifecycle record is written there)
+{ [ "$(lcd .launched)" = '{"client":null,"effort":"high","model":"fake-m-1","runtime":"fakecmd","usage_model":null,"usage_rule":false}' ] && [ "$(lcd '| has("usage")')" = false ] \
+  && [ "$(lcd .seconds)" = "$(jq '.seconds | floor' "$RUN/dispatch.json")" ] && [ "$(jq 'has("launched") or has("facts") or has("forged")' "$RUN/dispatch.json")" = false ]; } \
+  && ok "the lifecycle record holds the attempt's launch (runtime, model, effort, no usage rule), its whole seconds and no usage; dispatch.json gains nothing" \
+  || no "attempt facts: $(lcd) $(jq -c .seconds "$RUN/dispatch.json")"
 # dispatch.json binds the run's transcript and report by hash; a run with no managed skills has no skills key, and one with no version_argv a client
 # with what the run started (the resolution) and no version
 { [ "$(jq -r .transcript_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$tr" | cut -c1-64)" ] && [ "$(jq -r .report_sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$OUT/report.md" | cut -c1-64)" ] \
@@ -535,6 +547,11 @@ cp -- "$RUN/dispatch.json" "$T/dispatch.hashes"; jq 'del(.transcript_sha256, .re
 vout=$($DA local verify "$RUN" 2>&1); vrc=$?
 { [ "$vrc" = 0 ] && [ "$(grep -c 'records no transcript or report hash' <<<"$vout")" = 1 ]; } \
   && ok "a run from before the hashes were recorded is not failed for that alone: verify says so on one line" || no "legacy record: rc=$vrc $vout"
+# a dispatch.json the member made unparseable is read as one that records nothing; so is one nested deeper than the parser goes (no traceback)
+printf '{"transcript_sha256"' > "$RUN/dispatch.json"; vout=$($DA local verify "$RUN" 2>&1); vrc=$?; bad="rc=$vrc $vout"
+python3 -c 'import sys; sys.stdout.write("[" * 200000 + "]" * 200000)' > "$RUN/dispatch.json"; vout=$($DA local verify "$RUN" 2>&1); vrc=$?
+{ [ "$bad" = "rc=$vrc $vout" ] && ! grep -q Traceback <<<"$vout" && ! grep -q 'changed after the run' <<<"$vout"; } \
+  && ok "a dispatch.json nested too deep to parse gives what an unparseable one gives: no traceback" || no "deep dispatch.json: rc=$vrc $vout (an unparseable one: $bad)"
 cp -- "$T/dispatch.hashes" "$RUN/dispatch.json"
 out=$($DA local run "$RUN" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'has been run already' <<<"$out" && ok "a second run is refused" || no "second run: rc=$rc $out"
 # the transcript's hash is of the member's output as the runner wrote it (a pipe, never the file): a member that rewrites OUT/transcript while it runs
@@ -553,6 +570,33 @@ cp -- "$T/forge-seen" "$OUT/transcript"
 $DA local verify "$RUN" >/dev/null 2>&1 && ok "the bytes the member printed, put back, verify: the hash is of the stream" || no "forge restored: $($DA local verify "$RUN" 2>&1)"
 RUN=$RUNW OUT=$OUTW CLONE=$CLONEW   # the cases below go on with the run above
 out=$(FAKE_KEY=k2 $DA local run "$RUN" --again 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^KEY=k2$' "$tr" && ok "--again runs it again and replaces the transcript" || no "again: rc=$rc $out"
+grep -q '^CLIENT' <<<"$out" && no "a runtime without a pin printed a CLIENT line: $out" || ok "a runtime without a pin (no dispatch.version_argv) prints no CLIENT= line"
+[ "$(grep -A1 '^TRANSCRIPT=' <<<"$out" | tail -1)" = 'MODEL_REPORTED=none (dispatch.output.usage names no model pointer; requested fake-m-1)' ] \
+  && ok "a runtime with no usage rule prints MODEL_REPORTED=none with the reason and the model asked for, after TRANSCRIPT=" || no "MODEL_REPORTED without a usage rule: $out"
+# a runtime whose usage rule names a model pointer (dispatch.output.usage.model): MODEL_REPORTED= names the last model the usage lines name, beside the model asked
+# for; text that is not printable ASCII of 1 to 80 characters is not shown, and no line naming a model is said
+mk fakeuse "$(jq '.provider = "fakeuse" | .dispatch.output = {format: "jsonl", usage: {select: {"/type": "turn"}, tokens: "/usage", fields: ["in"], model: "/model"}}' "$LIB/fakecmd/definition.json")"
+verify_controls fakeuse; accept_writes fakeuse
+RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakeuse; prep "$T/r" wuse; task
+again=()
+for m in usage usagectl usagenone usage80 usagelong; do
+  out=$(FAKE_MODE=$m $DA local run "$RUN" ${again[@]+"${again[@]}"} 2>"$T/err"); rc=$?; again=(--again)
+  case $m in usage) want='MODEL_REPORTED=fake-m-1-2026 (the transcript names it; requested fake-m-1)';;
+    usage80) want="MODEL_REPORTED=$(printf '%080d' 0) (the transcript names it; requested fake-m-1)";;
+    usagectl | usagelong) want='MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested fake-m-1)';;
+    usagenone) want='MODEL_REPORTED=none (no usage line of the transcript names a model; requested fake-m-1)';; esac
+  { [ "$rc" = 0 ] && grep -qxF "$want" <<<"$out" && ! grep -q $'\e' <<<"$out"; } && ok "usage rule with a model pointer, $m: $want" || no "MODEL_REPORTED $m: rc=$rc $out $(cat "$T/err")"
+done
+python3 - <<'PY' && ok "MODEL_REPORTED=none says when the member was not started, when the transcript could not be read, and that no model was asked for" || no "model_line without a transcript"
+import sys; sys.path.insert(0, "lib")
+import local_run as L
+rule = {"usage": {"model": "/model"}, "model": "m-1"}
+got = [L.model_line(rule, {}, False), L.model_line(rule, {"usage": None}, True), L.model_line(dict(rule, model=""), {"usage": {"model": "x" * 81}}, True)]
+sys.exit(got != ["MODEL_REPORTED=none (the member was not started; requested m-1)",
+                 "MODEL_REPORTED=none (the transcript could not be read as a file of the run; requested m-1)",
+                 "MODEL_REPORTED=none (the model the transcript names is not 1 to 80 printable ASCII characters; requested none)"])
+PY
+setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
 # a runtime that declares dispatch.version_argv: the client is asked once, on the executable the run starts, and dispatch.json records its first line and the path
 RUN0=$RUN OUT0=$OUT CLONE0=$CLONE; setprov fakever; prep "$T/r" wver; task
@@ -562,12 +606,37 @@ out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
     '{argv:["--version"],executable:$e,sha256:$h,version:"fakellm 7.1 (fixture)",source:"answer",prefix:[$s],chain:[],passed:[],notes:[]}')" ] \
   && ! grep -q 'second line' "$RUN/dispatch.json" && grep -q '^ARG\[run\]' "$OUT/transcript" && ! grep -q '^ARG\[--version\]' "$OUT/transcript"; } \
   && ok "version_argv: the client is asked its version once before the run and dispatch.json records the line, the executable and its sha256 (the transcript holds the run only)" || no "client version: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out $(cat "$T/err")"
+[ "$(lcd .launched)" = '{"client":{"pin":"7.1","version":"fakellm 7.1 (fixture)"},"effort":null,"model":null,"runtime":"fakever","usage_model":null,"usage_rule":false}' ] \
+  && ok "and the launch fact of the lifecycle record names that version line, the definition's pin (dispatch.qualify.client_version), and no model or effort, which its argv does not pass" || no "launched client: $(lcd .launched)"
+# the version against the pin (provider.version_matches: the second word of NAME VERSION, exactly), shown only: CLIENT= after TRANSCRIPT=, a note when it differs
+{ grep -qxF 'CLIENT=fakellm 7.1 (fixture) (qualified 7.1)' <<<"$out" && [ "$(grep -A1 '^TRANSCRIPT=' <<<"$out" | tail -1)" = 'CLIENT=fakellm 7.1 (fixture) (qualified 7.1)' ] \
+  && ! grep -q 'qargi: note: the client' "$T/err"; } \
+  && ok "a client that prints the pin: CLIENT= names the line and the pin after TRANSCRIPT=, and no note" || no "client same: $out $(cat "$T/err")"
+dout=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF "CLIENT_QUALIFIED=7.1 (the version is read when the run starts, where the member starts: in its sandbox when it has one)" <<<"$dout" && ! grep -q '^CLIENT=' <<<"$dout"; } \
+  && ok "the dry run prints CLIENT_QUALIFIED= with the pin and asks nothing" || no "dry client: rc=$rc $(grep -n CLIENT <<<"$dout")"
 cp -- "$T/bin/fakellm" "$T/fakellm.keep"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm 7.10 (fixture, built with 7.1)"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && grep -q '^ARG\[run\]' "$OUT/transcript" \
+  && grep -qxF "qargi: note: the client of fakever prints fakellm 7.10 (fixture, built with 7.1), not the qualified 7.1 (dispatch.qualify.client_version): the run goes on, and the attempt's launch fact records both (the outcome receipt keeps them after qargi local clean)" "$T/err" \
+  && grep -qxF 'CLIENT=fakellm 7.10 (fixture, built with 7.1) (qualified 7.1: differs)' <<<"$out" \
+  && [ "$(lcd .launched.client)" = '{"pin":"7.1","version":"fakellm 7.10 (fixture, built with 7.1)"}' ] \
+  && [ "$(jq -cS '.client | keys' "$RUN/dispatch.json")" = '["argv","chain","executable","notes","passed","prefix","sha256","source","version"]' ]; } \
+  && ok "another version (the pin elsewhere in the line is no match): a note before the member starts, the run goes on, CLIENT= says differs, the launch fact keeps both, dispatch.json adds no key" \
+  || no "client differs: rc=$rc $out $(cat "$T/err") $(lcd .launched.client) $(jq -c .client "$RUN/dispatch.json")"
+printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo "fakellm"; exit 0; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -qxF 'CLIENT=fakellm (qualified 7.1: the line is not NAME VERSION)' <<<"$out" && ! grep -q 'qargi: note: the client' "$T/err"; } \
+  && ok "a line that is not NAME VERSION is no match and no difference: CLIENT= says so, and no note" || no "client form: rc=$rc $out $(cat "$T/err")"
+cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"
 printf '#!/usr/bin/env bash\nif [ "${1-}" = --version ]; then echo broken >&2; exit 4; fi\nexec %s "$@"\n' "$T/fakellm.keep" > "$T/bin/fakellm"
 out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && [ "$(jq -c '.client | [.version, .reason]' "$RUN/dispatch.json")" = '[null,"exited with status 4"]' ] \
   && [ "$(jq -r .client.sha256 "$RUN/dispatch.json")" = "$(sha256sum < "$HOME/pin/sh" | cut -c1-64)" ]; } \
   && ok "a client that cannot say its version is recorded as version null with the reason, and the run goes on" || no "client version failure: rc=$rc $(jq -c .client "$RUN/dispatch.json") $out"
+[ "$(lcd .launched.client)" = '{"pin":"7.1","version":null}' ] && ok "and the launch fact records no version, and the pin still" || no "launched client without version: $(lcd .launched)"
+grep -qxF 'CLIENT=unknown (exited with status 4; qualified 7.1)' <<<"$out" && ok "and CLIENT= says unknown with the reason and the pin" || no "client unknown: $out"
 cp -- "$T/fakellm.keep" "$T/bin/fakellm"; chmod 755 "$T/bin/fakellm"; rm -f "$T/fakellm.keep"
 setprov fakecmd; RUN=$RUN0 OUT=$OUT0 CLONE=$CLONE0
 
@@ -667,6 +736,11 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 n=$(arg0 <<<"$out" | jq -r 'length'); p=$(arg0 <<<"$out" | jq -r '.[2]')
 { [ "$rc" = 0 ] && [ "$n" = 5 ] && [ "$(arg0 <<<"$out" | jq -r '.[1]')" = -p ] && [[ $p == "You are a qargi member"* ]] && [[ $p == *"TASK: change the thing"* ]]; } && ok "via arg: the whole prompt is one argument" || no "arg via: rc=$rc $out"
 out=$($DA local run "$RUN" 2>&1); rc=$?; grep -q '^ARG\[You are a qargi member' "$OUT/transcript" && [ "$rc" = 0 ] && ok "and a real run passes it" || no "arg run: rc=$rc $out"
+# the launch fact is read from the template, not from the argv: a prompt passed as an argument that names the model does not make it a model the run passed
+printf 'TASK: change the thing with fake-m-1\nDONE: it is changed\n' > "$RUN/task.md"
+out=$($DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qF 'TASK: change the thing with fake-m-1' "$OUT/transcript" && [ "$(lcd .launched.model)" = null ] && [ "$(lcd .launched.runtime)" = '"fakearg"' ]; } \
+  && ok "an argv template without {model}: the launch fact records no model, though the prompt argument names it" || no "launched model via arg: rc=$rc $(lcd .launched) $out"
 setprov fakeobj; prep "$T/r" w4; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | jq -c '.')" = "$(jq -nc --arg f "$RUN/prompt/prompt.md" --arg o "$OUT" '["fakellm","-p",$f,"--out",$o]')" ] && ok "via file: {prompt_file} is the run's prompt/prompt.md, and a write run has no class group" || no "file via: rc=$rc $out"
@@ -1028,7 +1102,9 @@ if [ -L "\$a" ]; then echo AUTHLINK=yes; echo "AUTHTARGET=\$(readlink -f "\$a")"
 [ ! -f "\$a" ] || echo "AUTHSUM=\$(sha256sum < "\$a" | cut -c1-64)"
 cat > /dev/null
 # the events of codex exec --json: two turns report their usage (the second without one count and with a count that is not a number);
-# a line that is not JSON and another event's usage are not counted; in the mode unreported, one turn reports two of the five counts
+# a line that is not JSON and another event's usage are not counted; in the mode unreported, one turn reports two of the five counts; in the mode
+# nested, a line of the stream is nested deeper than the JSON parser goes
+[ "\$(cat "$T/codex-mode" 2>/dev/null)" != nested ] || { head -c 200000 /dev/zero | tr '\0' '['; echo; }
 echo '{"type":"thread.started","thread_id":"t-1"}'
 if [ "\$(cat "$T/codex-mode" 2>/dev/null)" = unreported ]; then
   echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'
@@ -1045,6 +1121,9 @@ fi
 case \$(cat "$T/codex-mode" 2>/dev/null) in
   replace) rm -f "\$a"; echo 'sign-in-written-anew-v2' > "\$a";;
   through) echo 'sign-in-refreshed-in-place' > "\$a";;
+  forge) tr=\${CODEX_HOME%/home/.codex}/out/transcript; n=0   # once the runner has written both usage lines, the member rewrites the transcript
+         until [ "\$(grep -c turn.completed "\$tr" 2>/dev/null)" = 2 ] || [ \$n -ge 200 ]; do sleep 0.05; n=\$((n + 1)); done
+         printf 'rewritten by the member\n' > "\$tr";;
   delete) rm -f "\$a";;
   race) src=\$(readlink "\$a"); rm -f "\$a"; echo 'sign-in-written-anew-v3' > "\$a"; echo 'sign-in-of-the-lead-meanwhile' > "\$src";;
   second) rm -f "\$a"; ln "$T/victim-h" "\$a";;
@@ -1068,12 +1147,38 @@ out=$($DA local run "$RUN" 2>&1); rc=$?; tr=$OUT/transcript
 { [ "$(jq -cS .usage "$RUN/dispatch.json")" = '{"events":2,"tokens":{"cache_write_input_tokens":7,"cached_input_tokens":300,"input_tokens":2000,"output_tokens":450,"reasoning_output_tokens":50}}' ] \
   && grep -q '^USAGE=input_tokens=2000 cached_input_tokens=300 cache_write_input_tokens=7 output_tokens=450 reasoning_output_tokens=50 (2 events)$' <<<"$out"; } \
   && ok "a codex run records the sum of its two turn.completed usages in dispatch.json and prints it as USAGE=" || no "usage: $(jq -c .usage "$RUN/dispatch.json") $(grep '^USAGE' <<<"$out")"
+grep -qxF "MODEL_REPORTED=none (dispatch.output.usage names no model pointer; requested $(jq -r .model "$RUN/dispatch.json"))" <<<"$out" \
+  && ok "the shipped codex, whose usage rule names no model pointer, prints MODEL_REPORTED=none with the model asked for" || no "codex MODEL_REPORTED: $(grep '^MODEL' <<<"$out")"
+# the same sums in the attempt facts of the lifecycle record, with the launch: the model passed as -m, the effort level, the plan's runtime, and whole seconds
+{ [ "$(lcd .usage)" = "$(jq -cS '{cut: false, events: .usage.events, model: null, tokens: .usage.tokens}' "$RUN/dispatch.json")" ] \
+  && [ "$(lcd '.launched | del(.model)')" = '{"client":null,"effort":"high","runtime":"codex","usage_model":false,"usage_rule":true}' ] \
+  && [ "$(lcd .launched.model)" != null ] && [ "$(lcd .launched.model)" = "$(jq -c .model "$RUN/dispatch.json")" ] \
+  && [ "$(lcd .seconds)" = "$(jq '.seconds | floor' "$RUN/dispatch.json")" ] && [ "$(jq 'has("launched") or has("facts") or has("forged")' "$RUN/dispatch.json")" = false ]; } \
+  && ok "the lifecycle record holds the same sums, the launch (codex, the -m model, effort high, a usage rule without a model pointer) and the whole seconds; dispatch.json gains nothing" \
+  || no "attempt facts: $(lcd) $(jq -c '[.usage, .model, .seconds]' "$RUN/dispatch.json")"
 # a count no event reports is not recorded as 0: it is left out of tokens and named in unreported
 echo unreported > "$T/codex-mode"
 out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -cS .usage "$RUN/dispatch.json")" = '{"events":1,"tokens":{"input_tokens":10,"output_tokens":2},"unreported":["cached_input_tokens","cache_write_input_tokens","reasoning_output_tokens"]}' ] \
   && grep -q '^USAGE=input_tokens=10 output_tokens=2 (1 event; not reported, so not counted: cached_input_tokens,cache_write_input_tokens,reasoning_output_tokens)$' <<<"$out"; } \
   && ok "a usage count no event reports is left out and named, never recorded as 0" || no "usage unreported: rc=$rc $(jq -c .usage "$RUN/dispatch.json") $(grep '^USAGE' <<<"$out")"
+[ "$(lcd .usage)" = '{"cut":false,"events":1,"model":null,"tokens":{"input_tokens":10,"output_tokens":2}}' ] \
+  && ok "and the lifecycle record leaves it out of the attempt's tokens too" || no "attempt usage unreported: $(lcd .usage)"
+# a transcript the member rewrote while it ran: its sums are not the runtime's, so the attempt's usage is unknown (changed); dispatch.json and USAGE= as before
+echo forge > "$T/codex-mode"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && [ "$(lcd .usage)" = '{"unknown":"changed"}' ] && [ "$(cat "$OUT/transcript")" = 'rewritten by the member' ] && grep -q 'changed while the member ran' "$T/err" \
+  && [ "$(jq -c .usage "$RUN/dispatch.json")" = '{"events":0,"tokens":{}}' ] && grep -q '^USAGE=none: ' <<<"$out"; } \
+  && ok "a transcript changed while the member ran: the attempt's usage is unknown (changed), and the run ends as before" || no "forged usage: rc=$rc $(lcd) $(jq -c .usage "$RUN/dispatch.json") $out $(cat "$T/err")"
+# a line of the member's stream nested deeper than the JSON parser goes is passed over, as a line that is not JSON: the runner ends the attempt
+# as it ends any run, with the sums of the other lines, and no traceback
+echo nested > "$T/codex-mode"
+out=$($DA local run "$RUN" --again 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^\[\[\[\[' "$OUT/transcript" && ! grep -q Traceback "$T/err" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] \
+  && [ "$(jq -cS .usage.tokens "$RUN/dispatch.json")" = '{"cache_write_input_tokens":7,"cached_input_tokens":300,"input_tokens":2000,"output_tokens":450,"reasoning_output_tokens":50}' ] \
+  && grep -q '^USAGE=input_tokens=2000 .* (2 events)$' <<<"$out" && [ "$(lcd .outcome)" = '"ok"' ] && [ "$(lcd .usage.events)" = 2 ]; } \
+  && ok "a deeply nested line in the transcript: the run ends ok with the sums of the usage lines, in dispatch.json and the lifecycle record" \
+  || no "nested transcript: rc=$rc $(lcd) $(jq -c '[.outcome, .usage]' "$RUN/dispatch.json") $out $(head -c 2000 "$T/err")"
 rm -f "$T/codex-mode"
 { [ ! -e "$RUN/home/.codex/auth.json" ] && [ ! -L "$RUN/home/.codex/auth.json" ] && [ "$(sha256sum < "$MEM/auth.json" | cut -c1-64)" = "$SUM" ]; } \
   && ok "the link is removed when the run ends, and the user's file is as it was" || no "home link left: $(ls -lA "$RUN/home/.codex")"
@@ -2418,6 +2523,19 @@ echo 'TASK: x' > "$T/other-task.md"
 out=$($DA local run "$RUN" --dry-run --task "$T/other-task.md" 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q '^TASK: x' <<<"$out" && ok "--task FILE names the task block" || no "--task: rc=$rc $out"
 out=$($DA local run "$T" --dry-run 2>&1); rc=$?; [ "$rc" != 0 ] && grep -q 'RUN dir made by prepare' <<<"$out" && ok "a directory prepare did not make is refused" || no "not a run: rc=$rc $out"
 out=$($DA local run "$RUN" --dry-run --project other 2>&1); rc=$?; [ "$rc" != 0 ] && ok "the project is not an option" || no "--project accepted: $out"
+# --- a whole-suite run holds this host when the member run starts: one note names its expected end, and the run neither waits for it nor is refused ---
+setprov fakecmd; prep "$T/r" beside1; task
+"$DA" suite run --expect 60 -- bash -c 'end=$((SECONDS + 300)); while [ ! -e "$0" ] && [ -d "${0%/*}" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.05; done' "$T/suite.go" & held=$!
+ends=''; end=$((SECONDS + 60))
+until [ -n "$ends" ] || [ "$SECONDS" -ge "$end" ]; do ends=$("$DA" suite status --json | jq -r '.holder.ends_at // ""'); [ -n "$ends" ] || sleep 0.05; done
+out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ -n "$ends" ] && [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && kill -0 "$held" 2>/dev/null && [ "$(grep -c 'whole-suite run holds this host' "$T/err")" = 1 ] \
+  && grep -qxF "qargi: note: a whole-suite run holds this host until about $(date -d "$ends" +%H:%M): checks of this member run beside it" "$T/err"; } \
+  && ok "a member run that starts while a whole-suite run holds the slot says so once, with its expected end, and runs beside it" || no "note of the whole-suite run: rc=$rc ends=$ends $out $(cat "$T/err")"
+touch "$T/suite.go"; wait "$held"
+prep "$T/r" beside2; task
+out=$($DA local run "$RUN" 2>"$T/err"); rc=$?
+{ [ "$rc" = 0 ] && ! grep -q 'whole-suite run' "$T/err"; } && ok "with the slot free there is no such note" || no "note with a free slot: rc=$rc $out $(cat "$T/err")"
 rm -f "$T/c/projects/rproj.json"
 out=$($DA local run "$RUN" --dry-run --task "$T/other-task.md" 2>&1); rc=$?; [ "$rc" = 2 ] && grep -q 'no stored project has the repository' <<<"$out" && ok "a run whose repository belongs to no stored project is refused" || no "no project: rc=$rc $out"
 

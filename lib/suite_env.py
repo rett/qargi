@@ -7,11 +7,13 @@ an allowlist. A part that cannot be applied refuses the run with a code; nothing
 
 Subcommands (every JSON argument is the text of a JSON value; `null` means the setting is off):
 
-  run --decl DECL --waive PARTS --report FILE [--cpu-route no-scope --cpu-code CODE] -- COMMAND...
+  run --decl DECL --waive PARTS --report FILE [--cpu-route no-scope --cpu-code CODE] [--skips FILE] -- COMMAND...
         stage 1, in the caller's environment. Writes the job (declaration, argv, waived parts, report path) to an anonymous file on
         descriptor 3 and replaces itself with `systemd-run --user --scope ...` (the scope route) or with stage 2 (the no-scope route).
         The route is chosen before the exec and never after it. A refusal it can see itself (no systemd-run, one below
         MIN_SYSTEMD, an invalid declaration) is written to the report as {"refused": [...]} and the exit status is 125.
+        --skips names the file of the skip report of this command (docs/reference/skip-report.md): the command gets its absolute path as
+        SUITE_SKIPS, whatever the declaration says, and the readback lists it.
         PARTS is a comma-separated list of signals, fds, tty, cpu (empty: none). The exit status of a complete run is the command's
         (128+N for a signal); the verdict is read from the report (its `complete` key), never from the status alone.
   stage2 --job-fd N [--no-scope]
@@ -42,6 +44,7 @@ sig_clean(ign, blk), and the refusal codes (CODES, and one constant for each).
 """
 import argparse
 import errno
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -57,6 +60,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import approved_store  # noqa: E402
 import procenv  # noqa: E402
 
 LAUNCHER_VERSION = 1            # raised whenever what the launcher applies changes: it is part of the id, so earlier runs go stale
@@ -103,7 +107,9 @@ CODES = {CODE_INVALID: None, CODE_CHANGE_UNAPPROVED: None, CODE_NO_SYSTEMD_RUN: 
 RESERVED_NAMES = ("PATH", "HOME")
 # What the launcher sets in every environment it builds, after the declaration: the suite and the gates test the canonical files, so git's replace objects are off.
 # It is not a declared name: a declaration that sets it to another value, or passes it through, is overridden, and the report says so.
+# A run with --skips forces one name more, SKIPS_ENV, which holds the path of the skip report of that command.
 FORCED_ENV = {"GIT_NO_REPLACE_OBJECTS": "1"}
+SKIPS_ENV = "SUITE_SKIPS"
 
 
 class Invalid(ValueError):
@@ -285,97 +291,43 @@ def _state_dir():
     return paths.state()
 
 
-def _read_state(path):
+STORE_WHAT = "the approved declarations"
+
+
+@contextlib.contextmanager
+def _store_read():
+    """A state file that cannot be read ends the verb with STATE_DAMAGED and the reason (lib/approved_store.py Damaged)."""
     try:
-        with open(path) as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return {"version": 1, "projects": {}}
-    except Exception as e:      # not only OSError and ValueError: a deeply nested file raises RecursionError, and any load failure is a damaged file, never "no entry"
-        _say("%s cannot be read as the approved declarations (%s); restore it or remove it by hand" % (path, e))
-        raise SystemExit(STATE_DAMAGED)
-    if not isinstance(data, dict) or not isinstance(data.get("projects"), dict):
-        _say("%s cannot be read as the approved declarations (it has no \"projects\" object); restore it or remove it by hand" % path)
-        raise SystemExit(STATE_DAMAGED)
-    return data
+        yield
+    except approved_store.Damaged as e:
+        _say(str(e))
+        raise SystemExit(STATE_DAMAGED) from None
+
+
+def _read_state(path):
+    with _store_read():
+        return approved_store.load(path, STORE_WHAT)
 
 
 def approved_get(name, state=None):
     """The entry of a project, or None when it has none. An entry that is not an object (null included) is a damaged file, never "no entry"."""
-    projects = _read_state(state_file(state))["projects"]
-    if name not in projects:
-        return None
-    entry = projects[name]
-    if not isinstance(entry, dict):
-        _say("%s cannot be read as the approved declarations (the entry of %s is not an object); restore it or remove it by hand" % (state_file(state), name))
-        raise SystemExit(STATE_DAMAGED)
-    return entry
+    with _store_read():
+        return approved_store.get(state_file(state), name, STORE_WHAT)
 
 
 def approved_set(name, decl, by, state=None, now=None):
-    """Store the declaration (None: off) as the one accepted for a project, by the verb BY; returns the entry. Written to a temporary file
-    in the same directory (mode 600) and renamed, under an exclusive lock, so two writers do not lose each other's entry."""
+    """Store the declaration (None: off) as the one accepted for a project, by the verb BY; returns the entry (lib/approved_store.py update: whole, under a lock)."""
     n = normalise(decl)
     entry = {"declared": n, "decl": decl_hash(n), "at": now or procenv.now(), "by": by}
-    path = state_file(state)
-    d = os.path.dirname(path)
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    lock = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = _read_state(path)
-        data["projects"][name] = entry
-        fd, tmp = tempfile.mkstemp(prefix=STATE_NAME + ".", dir=d)
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=1, sort_keys=True)
-                f.write("\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    finally:
-        os.close(lock)
+    with _store_read():
+        approved_store.update(state_file(state), name, entry, STORE_WHAT)
     return entry
 
 
 def approved_forget(name, state=None):
-    """Remove the entry of a project (qargi project remove: the project's answers are gone, so is what vouched for them); True when there was one.
-    The file is replaced atomically under the lock approved_set takes; a project with no entry leaves it untouched."""
-    path = state_file(state)
-    if not os.path.exists(path):
-        return False
-    lock = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = _read_state(path)
-        if name not in data["projects"]:
-            return False
-        del data["projects"][name]
-        fd, tmp = tempfile.mkstemp(prefix=STATE_NAME + ".", dir=os.path.dirname(path))
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=1, sort_keys=True)
-                f.write("\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    finally:
-        os.close(lock)
-    return True
+    """Remove the entry of a project (qargi project remove: the project's answers are gone, so is what vouched for them); True when there was one."""
+    with _store_read():
+        return approved_store.update(state_file(state), name, None, STORE_WHAT)
 
 
 def approved_check(name, decl, state=None):
@@ -587,7 +539,8 @@ def cmd_run(args, command):
             args.cpu_code, ", ".join(c for c, p in CODES.items() if p == "cpu")))
     os.environ["PATH"] = procenv.clean_path()
     job = {"decl": norm, "argv": command, "waive": waive, "report": os.path.abspath(args.report),
-           "cpu_code": args.cpu_code if (no_scope and norm["cpu_quota"] is not None) else None, "systemd": None}
+           "cpu_code": args.cpu_code if (no_scope and norm["cpu_quota"] is not None) else None, "systemd": None,
+           "skips": os.path.abspath(args.skips) if args.skips else None}
     here = os.path.abspath(__file__)
     if no_scope:
         _job_to_fd3(job)
@@ -862,15 +815,16 @@ def _child(job, ends, route, no_scope):
     if "HOME" in caller:
         env["HOME"] = caller["HOME"]
     unset = []
+    forced = dict(FORCED_ENV, **({SKIPS_ENV: job["skips"]} if job.get("skips") else {}))
     for n in decl["env_pass"]:
         if n in caller:
             env[n] = caller[n]
-        elif n not in FORCED_ENV:   # a forced name is set below whatever the caller has: it is in env_names, so it is not unset
+        elif n not in forced:   # a forced name is set below whatever the caller has: it is in env_names, so it is not unset
             unset.append(n)
     env.update(decl["env_set"])
-    overridden = sorted(n for n, v in FORCED_ENV.items()
+    overridden = sorted(n for n, v in forced.items()
                         if (n in decl["env_set"] and decl["env_set"][n] != v) or n in decl["env_pass"])
-    env.update(FORCED_ENV)
+    env.update(forced)
     report_fd = os.open(job["report"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
     rep = _base_report(decl, waive)
     rb = rep["readback"] = {}
@@ -891,9 +845,9 @@ def _child(job, ends, route, no_scope):
         if res:
             fails["cpu"] = res
     rb["env_names"] = sorted(env)
-    rb["env_forced"] = dict(FORCED_ENV)
+    rb["env_forced"] = forced
     for n in overridden:
-        warn.append("verify.environment sets or passes %s: the suite runs with %s=%s all the same" % (n, n, FORCED_ENV[n]))
+        warn.append("verify.environment sets or passes %s: the suite runs with %s=%s all the same" % (n, n, forced[n]))
     rb["env_pass_unset"] = unset
     if job.get("systemd") is not None:
         rb["systemd"] = job["systemd"]
@@ -1199,6 +1153,7 @@ def build_parser():
     p.add_argument("--report", required=True)
     p.add_argument("--cpu-route", choices=("no-scope",))
     p.add_argument("--cpu-code")
+    p.add_argument("--skips")
     p = sub.add_parser("stage2")
     p.add_argument("--job-fd", type=int, required=True)
     p.add_argument("--no-scope", action="store_true")

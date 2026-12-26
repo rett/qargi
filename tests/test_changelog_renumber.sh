@@ -150,7 +150,7 @@ DW=$T/dw; git -C "$R" worktree add -q --detach "$DW" develop; cp "$T/dev.md" "$D
 git -C "$R" update-ref refs/heads/develop "$(git -C "$DW" rev-parse HEAD)"; git -C "$R" worktree remove --force "$DW"
 out=$($F sync cl 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "warning: feature/cl has duplicate changelog item numbers" <<<"$out" && grep -q "^  *3: lines 8, 16$" <<<"$out" && ok "sync merges, then warns (exit 0) about the duplicate item numbers the merge produced" || no "sync rc=$rc: $out"
-$F verify cl >/dev/null 2>&1
+$F verify cl --checkpoint >/dev/null 2>&1
 h0=$(git -C "$R" rev-parse feature/cl); d0=$(git -C "$R" rev-parse develop)
 out=$($F finish cl 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature/cl has duplicate changelog item numbers" <<<"$out" && grep -q "3: lines 8, 16" <<<"$out" && grep -q "Nothing was changed" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(git -C "$R" rev-parse feature/cl)" = "$h0" ] && [ "$(git -C "$R" rev-parse develop)" = "$d0" ] && ok "finish refuses (exit 1) before it makes a plan, names the numbers, and changes nothing" || no "finish rc=$rc: $out"

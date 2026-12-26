@@ -102,11 +102,11 @@ ctx = H.context(keygen=standin.path, out=sys.stderr)
 trust = {"root": os.path.join(T, "root"), "home": os.path.join(T, "root", "qargi-home"), "root_uid": os.geteuid()}
 sys.exit(release_sign.main(sys.argv[3:], trust=trust, sign_context=ctx))
 PY
-# the python3 of the verbs: release_sign.py sign-tag, verify-tag and tag-accept go to the driver unless $T/live exists (then the live owner context answers)
+# the python3 of the verbs: release_sign.py sign-tag, verify-tag, tag-state, signing-state and tag-accept go to the driver unless $T/live exists (then the live owner context answers)
 cat > "$T/bin/python3" <<P
 #!/bin/sh
 if [ ! -e "$T/live" ] && [ "\$1" = -I ] && [ "\${2##*/}" = release_sign.py ]; then
-  case "\${3:-}" in sign-tag|verify-tag|tag-accept) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac
+  case "\${3:-}" in sign-tag|verify-tag|tag-state|signing-state|tag-accept) exec "$PYREAL" -I "$T/driver.py" "\$@";; esac
 fi
 exec "$PYREAL" "\$@"
 P
@@ -842,6 +842,14 @@ out=$(sign 0.7.0 2>&1); rc=$?
 out=$(REL status 0.7.0 2>&1)
 grep -q 'finish 0.7.0 to review the local moves' <<<"$out" && ! grep -q 'plan of the push' <<<"$out" &&
   ok "a signed local release needs only local moves" || no "local signed: $out"
+# a pass of release/0.7.0 made on another host (the member `remote`, placed by hand) does not stand in for CI: the finish refuses it and changes nothing
+lp=$T/s/releases/app-release_0.7.0.json; cp "$lp" "$T/lp.json" && jq '. + {remote: {principal: "qargi-b"}}' "$T/lp.json" > "$lp" || no "(setup) a remote record"
+was=$(git -C "$R" for-each-ref --format='%(refname) %(objectname)'); st=$(cat "$(rec release-0.7.0)")
+out=$(REL finish 0.7.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -Fq "the repository has no origin, so no CI, and the passing run of the whole suite at $(rev "$R" release/0.7.0 | cut -c1-12) was made on another host (qargi-b, by qargi feature verify --on), and such a run serves feature finish only, never a release: run the whole suite on this host (qargi release verify 0.7.0); nothing was moved" <<<"$out" \
+  && [ "$(git -C "$R" for-each-ref --format='%(refname) %(objectname)')" = "$was" ] && [ "$(cat "$(rec release-0.7.0)")" = "$st" ] && [ -z "$(tok <<<"$out")" ] \
+  && ok "a signed local release refuses a pass made on another host, names release verify and changes nothing" || no "signed local on a remote record: rc=$rc $out"
+cp "$T/lp.json" "$lp"
 out=$(REL finish 0.7.0 2>&1); grep -q "push: no, master and develop move here" <<<"$out" || no "no origin resume plan: $out"
 nm=$(jq -r '.refs[0].new' "$(rec release-0.7.0)")
 out=$(resume 0.7.0 2>&1); rc=$?

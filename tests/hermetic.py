@@ -8,7 +8,8 @@ grok, gemini and each runtime and command word of lib/providers/*.json) is a nat
 did not bring its own fake cannot reach the real tools, not even through a local run's ladder, which passes over scripts. The locale, time zone and umask are fixed, git reads no configuration of the
 host or the user and has a default branch name (no identity: a test that commits sets its own), and python writes no bytecode (the first
 `python3` on PATH is a wrapper that adds -B, because PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts use). A test can still build its own
-environment from os.environ and override any of it."""
+environment from os.environ and override any of it.
+In a run that keeps a skip report (SUITE_SKIPS names the step's file, tests/run.sh) every skip of unittest is also a line `TEST ID<TAB>REASON` of that file."""
 import atexit
 import glob
 import json
@@ -93,11 +94,25 @@ if __name__ == "__main__":
     raise SystemExit(0)
 
 _pyc = os.environ.get("QARGI_TEST_PYC", "")   # the bytecode cache of the suite run (tests/run.sh, tests/bytecode.py), or empty
-for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_"))]:
+for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TEST_"))]:
     del os.environ[_k]
-# the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one
-for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX"):
+# the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one;
+# and the variables the release tests' stubs read (tests/fixtures/release/gh, tests/test_release_tag_sign.sh), as in tests/hermetic.sh
+for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
+           "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE"):
     os.environ.pop(_k, None)
+# the skip report of the step: the variable is taken out of the environment, so that nothing the test starts writes there, and each skip unittest counts is a line
+_skips = os.environ.pop("SUITE_SKIPS", "")
+if _skips:
+    import unittest
+
+    def _reported(add_skip, path):
+        def addSkip(self, test, reason):
+            with open(path, "a", encoding="utf-8", errors="backslashreplace") as f:
+                f.write("%s\t%s\n" % (" ".join(test.id().split()), " ".join(str(reason).split())))
+            return add_skip(self, test, reason)
+        return addSkip
+    unittest.TestResult.addSkip = _reported(unittest.TestResult.addSkip, _skips)
 # A TMPDIR that is gone (removed under the test) is not replaced by another directory: tempfile would quietly fall back to /tmp,
 # outside the temporary root the caller gave the test. The test does not run (the same rule as tests/hermetic.sh).
 if os.environ.get("TMPDIR") and not (os.path.isdir(os.environ["TMPDIR"]) and os.access(os.environ["TMPDIR"], os.W_OK)):
@@ -167,11 +182,13 @@ def lock_table_waiters(lines, st_dev, st_ino):
     of the table with this device and inode (a holder's or a waiter's) are the file's. Only when no line of the table has this device exactly is
     the inode alone taken, and only for a line with an anonymous device (major number 0), or when stat reports one: btrfs and an overlay report
     one device to stat and another to /proc/locks, as lib/lane.py match_flock reads it. With an exact match, the file of another filesystem that
-    has the same inode number (a tmpfs, a btrfs subvolume) is not counted. The same rule as lock_table_waiters of tests/hermetic.sh."""
-    exact, exact_n, loose_n = False, 0, 0
+    has the same inode number (a tmpfs, a btrfs subvolume) is not counted. A process counts once: the kernel hands out a long table in parts, and a
+    lock taken elsewhere between two parts can show the same waiter again. A line without a process (0 or -1, one the reader cannot see) counts as it
+    is. The same rule as lock_table_waiters of tests/hermetic.sh."""
+    exact, exact_n, loose_n, seen = False, 0, 0, set()
     for line in lines:
         parts = line.split()
-        for part in parts[2:]:
+        for i, part in enumerate(parts[2:], 2):
             q = part.split(":")
             if len(q) != 3 or not q[2].isdigit() or int(q[2]) != st_ino:
                 continue
@@ -179,11 +196,13 @@ def lock_table_waiters(lines, st_dev, st_ino):
                 dev = os.makedev(int(q[0], 16), int(q[1], 16))
             except ValueError:
                 continue
-            if dev == st_dev:
-                exact = True
-                exact_n += parts[1:2] == ["->"]
-            elif parts[1:2] == ["->"] and (os.major(dev) == 0 or os.major(st_dev) == 0):
-                loose_n += 1
+            kind = "exact" if dev == st_dev else "loose" if os.major(dev) == 0 or os.major(st_dev) == 0 else None
+            exact = exact or kind == "exact"
+            if kind and parts[1] == "->" and (kind, parts[i - 1]) not in seen:
+                if parts[i - 1] not in ("0", "-1"):
+                    seen.add((kind, parts[i - 1]))
+                exact_n += kind == "exact"
+                loose_n += kind == "loose"
             break
     return exact_n if exact else loose_n
 
