@@ -117,7 +117,7 @@ class Reading(unittest.TestCase):
         for verb in ("feature finish", "branch prune", "upgrade", "upstream sync", "backlog done"):
             self.assertEqual(A.class_of(DOC, verb), "ask")
         self.assertFalse([x for x in A.runs(DOC) if "finish" in x])
-        self.assertIn("an upgrade whose conditions all hold (qargi help upgrade)", A.runs(DOC))
+        self.assertIn("an upgrade whose conditions all hold", A.runs(DOC))
         self.assertIn("an upgrade when a condition fails", A.still_asked(DOC))
 
     def test_what_a_table_asks_less_than_another(self):

@@ -51,7 +51,7 @@ option is refused for any other tier.
 
 The session-start hook prints the owner's rules first ([The owner's rules](../flow/owner-rules.md)), then the tiers, highest first, then the README of the highest tier
 that has one, each tier's indexes and the notes marked `always`, with size caps and a list of
-what was not loaded (the whole text stays within the limit of the runtime, so the tiers get what the rest leaves); after the tiers and the marshal block it adds the lead card, the rules that refuse late (`qargi role card lead`,
+what was not loaded (the whole text stays within the limit of the runtime, so the tiers get what the rest leaves, and the first file that does not fit is cut to that room when 1000 characters of it fit); after the tiers and the marshal block it adds the lead card, the rules that refuse late (`qargi role card lead`,
 at most 1600 characters, left out when it cannot be made in two seconds), with the members that are STALE or DRIFT as of the last
 `qargi agent list`. A runtime with no session-start hook has neither the rules nor the card in its context: run `qargi role card lead` at the start, which prints both. The card
 of a member is the `CARD:` block of its task block, before the run's paths (`qargi role card ROLE --run RUN` prints it for a prepared run). When you dispatch a member, `qargi local prepare` prints a

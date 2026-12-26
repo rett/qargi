@@ -484,7 +484,7 @@ class Delivery(Case):
         import approvals as A
         table = A.load()
         text = P.block("demo")
-        for say in A.runs(table) + A.still_asked(table) + A.always(table) + A.lead_asks(table):
+        for say in A.runs(table) + A.always(table) + A.lead_asks(table):
             self.assertIn(say, text)
         self.assertNotIn("neither --approved", text)
         for want in ("What no line names is not declared free", "Asked each time, whatever another line says", "sending a render"):
@@ -499,8 +499,26 @@ class Delivery(Case):
         self.assertNotIn("Do by yourself", text)
         self.assertIn("Asked each time, whatever another line says: everything", text)
 
+    def test_the_block_leaves_the_notes_their_room_and_does_not_grow_with_a_row(self):
+        """2050: of the 10000 characters of a start text the usual card takes 1217, the open features (six) 704 and the head of the memory tiers 1510, so the notes keep more than 4500.
+        A block over it needs a shorter sentence, not a higher number: give a new row of lib/approvals.json the text of its kind."""
+        import approvals as A
+        text = P.block("demo")
+        self.assertLessEqual(max(len(text), len(P.block())), 2050)
+        table = A.load()
+        rows = table["verbs"]
+        rows["a new go"] = dict(rows["feature start"])
+        rows["a new form"] = dict(rows["feature verify"])
+        rows["a new ask"] = dict(rows["upstream sync"], say="something new that its verb asks for")
+        rows["a new lead"] = dict(rows["render launch"])
+        old, A.load = A.load, lambda root=None: table
+        try:
+            self.assertEqual(P.block("demo"), text)
+        finally:
+            A.load = old
+
     def test_the_rules_of_the_upgrade_are_said_as_the_verbs_own(self):
-        self.assertIn("an upgrade whose conditions all hold", P.block().split("Still asked by the verb")[0])
+        self.assertIn("an upgrade whose conditions all hold", P.block().split("Other verbs that need")[0])
         self.assertNotIn("by the owner's rule", P.block())
         self.ok("set", "--person", "upgrade=ask", "upgrade_signed=required")
         text = P.block()
@@ -568,7 +586,7 @@ class Delivery(Case):
 
     def test_a_push_by_hand_is_said_without_a_memory_tier_and_without_a_start_hook(self):
         for text in (self.hook(), self.card("--project", "demo")):
-            self.assertIn("any push, and a merge into a long-lived branch, by hand with git and not by a verb of qargi; the project's lead.push grant covers only pushes of its branch pattern", text)
+            self.assertIn("by hand with git: any push (the lead.push grant covers only its branch pattern) and a merge into a long-lived branch", text)
             self.assertIn("Plain git: any push, and any merge into a long-lived branch, is asked; lead.push covers only its pattern's pushes", text.split("Lead card")[1])
 
     def test_only_a_members_run_is_given_no_rules(self):
