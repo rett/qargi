@@ -28,9 +28,7 @@ For each run:
 
 Report DONE or BLOCKED, evidence, deviations and the agent's `noticed_not_acted_on` notes (`qargi noticed list`, `resolve`). Pushes by hand, and merges to a long-lived branch, follow `qargi help approvals`.
 
-A verified task's `feature merge` into its open feature takes no token: do not ask. What asks the owner is in `qargi help approvals`.
-
-On approval, for each run of an open feature: `qargi feature merge NAME agent/<slug>`. For a cloud collect or a project with no open feature, apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send back one that mixes changes.
+Once verified, a run of an open feature needs no token and no approval: `qargi feature merge NAME agent/<slug>`. A cloud collect, or a project with no open feature, still needs the user's approval: then apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send back one that mixes changes.
 
 ## 4. Clean up, after the merge
 
