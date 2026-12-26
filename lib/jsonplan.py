@@ -20,8 +20,8 @@ looks like a token):
   hint in parentheses); TEXT is the output without it. A token printed anywhere else (inside a longer line, or followed by more output) is
   no token: the call is wrapped with a null token and its whole text in output.
 
-COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
-approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
+COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>" (left out for a plan of `qargi upgrade`
+that needs no words): the flag never supplies the approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
 wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
 --target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH); a flag written before such a verb
 (`qargi packs --json manifest`) is moved after it, so the verb's script never takes it for its verb. The exit status is the verb's.
@@ -183,7 +183,9 @@ def main(argv):
             shutil.rmtree(work, ignore_errors=True)
     code = r.returncode if r.returncode >= 0 else 128 - r.returncode
     if token:
-        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token, "--approved", '"%s"' % GO_AHEAD])
+        # the hint of `qargi upgrade` ends after the token when the plan needs no words
+        words = [] if name == "upgrade" and "(apply with: --plan %s;" % token in (last_line(out)[1] or "") else ["--approved", '"%s"' % GO_AHEAD]
+        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token] + words)
         doc = {"verb": name, "plan": plan_text(out, token), "token": token, "apply": apply, "exit": code}
     else:
         doc = {"verb": name, "plan": None, "token": None, "output": out, "exit": code}

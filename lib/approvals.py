@@ -9,18 +9,31 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
+ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; the verb of a lead row asks nothing, the lead does
+KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
+SAID = ("say", "go", "lead", "tty_in", "group")
+ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "checks"}
 
 
 def load(root=None):
     """The table, or None when it cannot be read or is not of its form."""
     try:
-        with open(os.path.join(root or HERE, "approvals.json"), encoding="utf-8") as f:
-            doc = json.load(f)
+        with open(os.path.join(root or HERE, "approvals.json"), "rb") as f:
+            return parse(f.read())
+    except OSError:
+        return None
+
+
+def parse(data):
+    """The table in the bytes DATA, or None when they are not of its form."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
         ids = [g["id"] for g in doc["always"]]
         ok = doc["schema"] == 1 and all(isinstance(g["say"], str) and isinstance(g["why"], str) for g in doc["always"])
         ok = ok and all(isinstance(r, dict) and r.get("group") in [None] + ids for r in doc["verbs"].values())
         ok = ok and all(isinstance(doc[k], list) and all(isinstance(v, str) for v in doc[k]) for k in ("reads", "unclassed"))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        ok = ok and all(isinstance(c, str) for r in doc["verbs"].values() for c in r.get("checks", []))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
     return doc if ok else None
 
@@ -31,6 +44,42 @@ def class_of(doc, verb):
         return "go"
     c = ((doc or {}).get("verbs", {}).get(verb) or {}).get("class")
     return c if c in CLASSES else "ask"
+
+
+def looser(old, new):
+    """What the table NEW asks less than the table OLD, one text each; for qargi upgrade, which reads NEW as data. In a row that both have, every difference of what
+    qargi says or does with it (SAID) counts, but a move to a stricter class and an added check. What cannot be compared counts too: a class or a key this version
+    does not know, another text of what is always asked."""
+    if set(new) - KEYS or any(set(r) - ROW_KEYS or r.get("class") not in CLASSES for r in new["verbs"].values()):
+        return ["it has a class or a key that this version does not know"]
+    rows, places = new["verbs"], set(new["verbs"]) | set(new["reads"]) | set(new["unclassed"])
+    say = {g["id"]: g["say"] for g in new["always"]}
+    out = ["the entry %s of what is always asked is %s" % (g["id"], "worded otherwise" if g["id"] in say else "gone") for g in old["always"] if say.get(g["id"]) != g["say"]]
+
+    def rank(doc, verb):
+        return ORDER.index(class_of(doc, verb))
+    for verb in list(old["verbs"]) + old["reads"] + old["unclassed"]:
+        a, b = old["verbs"].get(verb), rows.get(verb)
+        if verb not in places or a and not b and rank(new, verb) <= rank(old, verb) < ORDER.index("go"):
+            out.append("%s left the table" % verb)
+        elif rank(new, verb) > rank(old, verb) or not a and b and b.get("go") and class_of(old, verb) != "go":
+            out.append("%s asks less" % verb)
+        elif a and b:
+            other = [k for k in SAID if a.get(k) != b.get(k)] + ["checks"] * bool(set(a.get("checks", [])) - set(b.get("checks", [])))
+            if other:
+                out.append("%s differs in %s" % (verb, ", ".join(other)))
+    return out
+
+
+def added(old, new):
+    """The verbs that only NEW has and that run without words, in whole or in a form, each with what it says of itself."""
+    have = set(old["verbs"]) | set(old["reads"]) | set(old["unclassed"])
+    out = []
+    for v, r in new["verbs"].items():
+        said = r.get("say") if class_of(new, v) == "go" else r.get("go")
+        if v not in have and (class_of(new, v) == "go" or said):
+            out.append("%s (%s)" % (v, said or "it says nothing of itself"))
+    return out + ["%s (reading and checking)" % v for v in new["reads"] if v not in have]
 
 
 def _says(doc, pick):
