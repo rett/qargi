@@ -1044,6 +1044,8 @@ class Words(Box):
         before = self.ready()
         found, tok = self.needs()
         self.assertEqual(found, [])
+        doc = json.loads(self.q("--json").stdout)
+        self.assertEqual((doc["token"], doc["apply"]), (tok, "qargi upgrade --plan " + tok))
         r = self.q("--plan", tok)
         self.assertEqual(r.returncode, 0, r.stderr)
         now = git(self.origin, "rev-parse", "HEAD")
@@ -1132,6 +1134,7 @@ class Words(Box):
         self.assertEqual([c for c, _ in self.needs()[0]], ["suite", "member", "rule"])
         self.assertEqual(self.needs()[1], tok)                         # what runs here is no part of the plan
         self.needs_words(self.q("--plan", tok, "--approved", ""), "suite", "member", "rule")
+        self.assertIn(" --approved ", json.loads(self.q("--json").stdout)["apply"])
         r = self.q("--plan", tok, "--approved", "go")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertRegex(r.stdout, r"(?m)^upgraded .* to branch develop [0-9a-f]+ \(approved: go\)$")
