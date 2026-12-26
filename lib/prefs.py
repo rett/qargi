@@ -879,10 +879,12 @@ def lost(held=()):
 
 
 def _url(text):
-    """A URL as two of them are compared: https form, no user information and no .git."""
-    import attach
-    import lead_state
-    return attach.https_url(lead_state.norm_url(text))
+    """A remote as two of them are compared: host/path. The scheme, user information, a port, .git and slashes at the ends do not count, so the ssh://, the
+    https:// and the scp-like form (git@host:path) of one repository are equal. Any other text, such as a directory, is compared as it is."""
+    text = text.strip()
+    m = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^/]*@)?(\[[^]/]+\]|[^/:]+)(?::\d*)?/(.*)\Z", text) or "://" not in text and re.match(r"(?:[^/:]*@)?(\[[^]/]+\]|[^/:]+):(.*)\Z", text)
+    host, path = (m.group(1).lower() + "/", m.group(2).strip("/")) if m else ("", text.rstrip("/"))
+    return host + (path[:-4] if path.endswith(".git") else path).rstrip("/")
 
 
 def parse_edits(words):

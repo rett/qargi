@@ -650,6 +650,18 @@ class Delivery(Case):
         self.project("demo", under, url)                                             # corrected: the rules again
         self.assertTrue(self.hook(args=(), cwd=under).startswith("The owner's rules for demo and up"))
 
+    def test_the_forms_of_one_remote_are_equal(self):
+        for text in ("https://example.net/o/demo", "https://example.net/o/demo.git/", "https://me:word@example.net:8443/o/demo/", "ssh://git@example.net/o/demo.git", "ssh://example.net:2222/o/demo",
+                     "ssh://git@Example.net:22/o/demo.git/", "git@example.net:o/demo.git", "me@example.net:/o/demo", "example.net:o/demo"):
+            self.assertEqual(P._url(text), "example.net/o/demo", text)
+        for text in ("https://example.net/o/demo2", "https://example.org/o/demo", "ssh://git@example.net/demo", "/o/demo", "../demo.git", "file:///o/demo", ""):
+            self.assertNotEqual(P._url(text), "example.net/o/demo", text)
+        self.assertEqual((P._url("/o/demo.git/"), P._url("")), ("/o/demo", ""))
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "ssh://git@example.net:22/o/demo.git")
+        self.project("demo", os.path.join(self.t, "gone"), "https://example.net/o/demo", autonomy="ask")
+        self.assertTrue(self.hook(args=(), cwd=self.repo).startswith(P.UNREADABLE))
+
     def test_a_project_beside_a_strict_one_gets_no_strict_line(self):
         side = os.path.join(self.t, "side")
         os.makedirs(side)
