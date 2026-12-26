@@ -507,6 +507,13 @@ class Delivery(Case):
         self.assertRegex(text, r"Asked by the verb, by the owner's rule: upgrading qargi \(person \d{4}-\d\d-\d\d\)\.\nAn upgrade goes only to a signed tag, by the owner's rule \(person ")
         self.assertNotIn("Asked in addition", text)
 
+    def test_the_persons_autonomy_asks_for_the_upgrade_and_a_projects_does_not(self):
+        line = "Asked by the verb, by the owner's rule: upgrading qargi"
+        self.ok("set", "--project", "demo", "autonomy=ask")
+        self.assertNotIn(line, P.block("demo"))
+        self.ok("set", "--person", "autonomy=ask")
+        self.assertEqual(P.block("demo").count(line + " (person "), 1)
+
     def test_a_note_away_and_a_defect_are_said(self):
         self.values(note=["mind the tone"], away="2099-01-01T00:00:00Z", finish="sometimes", later="x")
         text = P.block()

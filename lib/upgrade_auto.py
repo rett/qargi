@@ -113,8 +113,8 @@ class Call:
 
     def rule(self):
         import prefs
-        value, source, _ = prefs.effective()["values"]["upgrade"]
-        return None if value == "auto" else "the owner's rule upgrade is %s (%s)" % (value, source)
+        values = prefs.effective()["values"]            # the person's: the tool is one for every project, so the rules of a project do not count
+        return "; ".join("the owner's rule %s is %s (%s)" % ((k,) + values[k][:2]) for k, free in (("upgrade", "auto"), ("autonomy", "act")) if values[k][0] != free) or None
 
 
 def signed():

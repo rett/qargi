@@ -26,8 +26,9 @@ The project's value wins over the person's, and the person's over the built-in o
 `always_ask` and `ask_paths` yet, and the view says so: `qargi feature finish` still asks, whatever is stored. The start text of a
 session names them, so that the lead keeps to them.
 
-`qargi upgrade` reads `upgrade` and `upgrade_signed`. With `upgrade` at `auto` an upgrade goes without the owner's words when its other conditions hold
-([Without your words](../install-and-upgrade/README.md#without-your-words)); with `ask` each one takes them. With `upgrade_signed` at `required` an upgrade goes
+`qargi upgrade` reads `upgrade`, `upgrade_signed` and the `autonomy` of the person. With `upgrade` at `auto` and `autonomy` at `act` an upgrade goes without the
+owner's words when its other conditions hold ([Without your words](../install-and-upgrade/README.md#without-your-words)); with either at `ask` each one takes them.
+The `autonomy` of a project does not count there, since the tool is one for every project. With `upgrade_signed` at `required` an upgrade goes
 only to a tag with a valid signature of a key of the [owner signers file](../reference/owner-signers.md); anything else is refused, with words too, and the way out is
 to change the rule.
 

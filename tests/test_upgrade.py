@@ -1090,7 +1090,8 @@ class Words(Box):
                 self.owner_rule(**values)
                 return lambda: os.remove(os.path.join(self.conf, "preferences", "person.json"))
             return store
-        for change, check, why in ((held, "suite", "its holder is not recorded"), (runs, "member", "its runner is alive"), (rule(upgrade="ask"), "rule", "upgrade is ask (person)")):
+        for change, check, why in ((held, "suite", "its holder is not recorded"), (runs, "member", "its runner is alive"), (rule(upgrade="ask"), "rule", "upgrade is ask (person)"),
+                                   (rule(autonomy="ask"), "rule", "autonomy is ask (person)")):
             with self.subTest(why):
                 back = change()
                 self.assertIn(why, self.needs_words(self.q("--plan", tok), check))
@@ -1319,12 +1320,32 @@ class Conditions(Box):
     def test_the_owners_rules_that_ask(self):
         self.owner_rule(upgrade="ask")
         self.only("rule", "the owner's rule upgrade is ask (person)")
-        self.owner_rule(upgrade_signed="required")
+        self.owner_rule(autonomy="ask")
+        self.only("rule", "the owner's rule autonomy is ask (person)")
+        self.owner_rule(upgrade="ask", autonomy="ask", upgrade_signed="required")
+        self.only("rule", "upgrade is ask (person); the owner's rule autonomy is ask (person)")
         self.assertEqual(self.asks()[0], "required")
         with open(os.path.join(self.conf, "preferences", "person.json"), "w") as f:
             f.write("{")
         self.only("rule", "upgrade is ask (not understood)")
         self.assertEqual(self.asks()[0], "required")
+
+    def test_the_autonomy_of_a_project_does_not_count(self):
+        d = os.path.join(self.conf, "preferences")
+        os.makedirs(os.path.join(d, "projects"))
+        import prefs
+        old, os.environ["QARGI_CONF"] = os.environ.get("QARGI_CONF"), self.conf
+        try:
+            path = prefs.file_of("alpha")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump({"schema": 1, "values": {"autonomy": {"value": "ask", "since": "2026-01-02T03:04:05Z"}}}, f)
+            self.assertEqual(prefs.effective("alpha")["values"]["autonomy"][:2], ("ask", "project"))
+        finally:
+            os.environ.pop("QARGI_CONF")
+            if old is not None:
+                os.environ["QARGI_CONF"] = old
+        self.assertEqual(self.asks()[1], [])
 
     def test_the_conditions_are_those_of_the_class_table(self):
         import approvals

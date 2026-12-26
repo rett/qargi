@@ -128,7 +128,7 @@ These three rows say `ok` only when the command they ask has answered and its an
 | `suite` | no whole-suite run holds the slot of this machine or waits for it, of any project (`qargi suite status`) |
 | `member` | no member runs on this machine, of any project: no live runner or member, and no attempt that has started and has no end |
 | `table` | the class table of the target (`lib/approvals.json`) asks for no verb less than the installed one, and both can be read |
-| `rule` | your rule `upgrade` is `auto`, as it is built in ([the owner's rules](../flow/owner-rules.md)) |
+| `rule` | your rule `upgrade` is `auto` and your rule `autonomy` for the person is `act`, as both are built in ([the owner's rules](../flow/owner-rules.md)); the `autonomy` of a project does not count, since the tool is one for every project |
 
 - The install record names no branch. The install follows the branch that is checked out there, when it tracks the branch of its name on origin. On a detached checkout, for example after an upgrade to a tag, only a release tag goes without words.
 - A run that is only prepared, or that ended and was not cleaned, does not count, and neither does one whose runner and member are proven gone. A member that works inside the lead's own session leaves no process and no attempt, so it is not seen: the lead waits for it.

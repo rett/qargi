@@ -666,8 +666,10 @@ def _block(project, rules, table, most):
     extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish",) if values[k][0] == "ask"]
     extra += ["qargi %s (%s)" % (w, since(f, at)) for w, f, at in lists["always_ask"]]
     extra += ["a change under %s (%s)" % (w, since(f, at)) for w, f, at in lists["ask_paths"]]
-    if values["upgrade"][0] == "ask":
-        out.append("Asked by the verb, by the owner's rule: upgrading qargi (%s)." % since(*values["upgrade"][1:]))
+    for value, frm, at in (values["upgrade"], effective()["values"]["autonomy"]):         # what the upgrade reads: the person's autonomy, whatever a project stores
+        if value == "ask":
+            out.append("Asked by the verb, by the owner's rule: upgrading qargi (%s)." % since(frm, at))
+            break
     if values["upgrade_signed"][0] == "required":
         out.append("An upgrade goes only to a signed tag, by the owner's rule (%s)." % since(*values["upgrade_signed"][1:]))
     if extra:
