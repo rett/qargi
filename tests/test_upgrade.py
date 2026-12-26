@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi upgrade against a local origin and a stub install.sh. Offline; temporary state. Run: python3 tests/test_upgrade.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, subprocess, sys, tempfile, unittest
+import fcntl, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -10,6 +10,7 @@ INSTALL = '#!/bin/sh\necho "$@" >> "$QARGI_TEST_MARK"\n'
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import install_record as IR  # noqa: E402
 import packs_check as PC  # noqa: E402
+import owner_sig_harness as H  # noqa: E402
 
 
 def git(cwd, *a):
@@ -77,8 +78,124 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
         self.assertEqual(self.marked(), "--user\n")                   # install.sh --user ran: it relinks every recorded runtime itself
-        for cmd in ("qargi agent refresh forge --project alpha", "qargi agent refresh forge --project beta", "qargi agent refresh scribe --project beta"):
-            self.assertIn(cmd, r.stdout)          # a name two projects hold is refreshed once for each
+        self.assertNotIn("qargi agent refresh", r.stdout)             # no list of every member
+        self.assertRegex(r.stderr, re.escape(self.NOT_CHECKED).replace("%s", "exit 127: [^\n]*No such file or directory"))               # this checkout has no bin/qargi, so its check cannot run
+
+    # ---- the end of an apply: every stored project, checked by the version now installed
+
+    HEADING = "stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):"
+    NOT_CHECKED = "qargi: note: the stored projects were not checked (qargi doctor --stored: %s); run qargi doctor PROJECT for each"
+    CHECKING = "checking every stored project with the version now installed (qargi doctor --stored, offline; at most 5 minutes)"
+
+    def with_qargi(self, body, version="0.2.0"):
+        """The next commit of the origin ships a bin/qargi that notes its arguments and runs the shell text BODY."""
+        os.makedirs(os.path.join(self.origin, "bin"), exist_ok=True)
+        path = os.path.join(self.origin, "bin", "qargi")
+        with open(path, "w") as f:
+            f.write('#!/bin/bash\necho "$*" >> "%s"\n%s\n' % (os.path.join(self.t, "doctor.log"), body))
+        os.chmod(path, 0o755)
+        self.commit(version, "ships qargi " + version)
+
+    def test_the_plan_says_what_approving_runs_and_that_the_stored_projects_are_checked(self):
+        self.commit("0.2.0", "next")
+        lines = self.q("--branch", "develop").stdout.splitlines()
+        self.assertEqual(lines[-3], "what approving runs: install.sh --user of the target commit, as you (it relinks the recorded runtimes and adds missing baseline packs to your library, unlinked); "
+                                    "where you cannot write to the installed checkout, the git commands that move it and the compile of its lib/ to bytecode run with sudo (QARGI_SUDO names another command)")
+        self.assertEqual(lines[-2], "after the apply, the version installed checks every stored project (qargi doctor --stored, offline); that check changes nothing")
+        self.assertTrue(lines[-1].startswith("plan token: "), lines)
+
+    def test_the_end_runs_the_check_of_the_new_checkout_once_with_the_lock_released(self):
+        lock = os.path.join(self.state, "upgrade.lock")
+        self.with_qargi('flock -n %s true && echo "ok  answers: alpha: valid"; echo "warn  members: beta: forge STALE"; echo "    fix: qargi agent refresh forge --project beta"; exit 1' % shlex.quote(lock))
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)                   # a finding is no failure of the upgrade
+        lines = r.stdout.splitlines()
+        i = lines.index(self.HEADING)
+        self.assertTrue(lines[i - 2].startswith("upgraded "), lines)
+        self.assertEqual(lines[i - 1], self.CHECKING)
+        self.assertEqual(lines[i + 1:], ["ok  answers: alpha: valid", "warn  members: beta: forge STALE", "    fix: qargi agent refresh forge --project beta"])
+        self.assertNotIn("were not checked", r.stderr)
+        with open(os.path.join(self.t, "doctor.log")) as f:
+            self.assertEqual(f.read(), "doctor --stored\n")
+
+    def test_a_check_that_cannot_run_is_a_note_and_the_upgrade_has_succeeded(self):
+        for n, (body, code) in enumerate((("echo 'qargi doctor: unknown option --stored' >&2; exit 2", "exit 2: qargi doctor: unknown option --stored"), ("echo half; exit 3", "exit 3"),
+                                          ("echo 'timeout: failed to run command \u2018/a/qargi\u2019: \u00e9' >&2; exit 126", "exit 126: timeout: failed to run command '/a/qargi': ??"),
+                                          ("printf 'Traceback\\nKeyError: \\033[31mx\\n' >&2; exit 1", "exit 1: KeyError: ?[31mx"))):
+            self.with_qargi(body, "0.%d.0" % (n + 2))
+            r = self.apply_upgrade()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("upgraded ", r.stdout)
+            self.assertNotIn(self.HEADING, r.stdout)
+            self.assertEqual([ln for ln in r.stderr.splitlines() if "stored projects" in ln], [self.NOT_CHECKED % code])
+
+    def test_the_check_at_the_end_has_one_limit_and_leaves_no_verb_behind(self):
+        """The real timeout runs with 1 second in the place of the 300 it is given; what the check started is ended with it."""
+        self.with_qargi("echo half; sleep 60 & echo $! > %s; wait" % shlex.quote(os.path.join(self.t, "pid")))
+        self.shim()
+        with open(os.path.join(self.t, "bin", "timeout"), "w") as f:
+            f.write('#!/bin/bash\n[ "$1 $2 $3" = "-k 10 300" ] || exit 99\nshift 3\nexec %s -k 10 1 "$@"\n' % shlex.quote(shutil.which("timeout")))
+        os.chmod(f.name, 0o755)
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.NOT_CHECKED % "stopped at the limit of 5 minutes", r.stderr)
+        self.assertIn(self.CHECKING, r.stdout.splitlines())
+        self.assertNotIn("half", r.stdout)
+        with open(os.path.join(self.t, "pid")) as f:
+            pid = int(f.read())
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        self.assertTrue(state in ("", "Z"), state)
+
+    def test_an_interrupt_during_the_check_at_the_end_stops_it_at_once(self):
+        """The interrupt key signals the process group of the upgrade, which the check is not in: the upgrade ends at once, by the signal, and what the check
+        started ends with it. The signal is put back to its default first: a test run in the background would hand on an ignored one."""
+        note, tmp = os.path.join(self.t, "pid"), os.path.join(self.t, "tmp")
+        os.mkdir(tmp)
+        self.with_qargi("sleep 60 & echo $$ $! > %s.new; mv %s.new %s; wait" % ((shlex.quote(note),) * 3))
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, env=dict(self.env, TMPDIR=tmp), start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        pids = []
+
+        def running():
+            r = subprocess.run(["ps", "-o", "pid=,stat=", "-p", ",".join(pids)], capture_output=True, text=True)
+            return [ln.split()[0] for ln in r.stdout.splitlines() if not ln.split()[1].startswith("Z")]
+
+        def end():
+            for pid in running() if pids else ():
+                os.kill(int(pid), signal.SIGKILL)
+            if p.poll() is None:
+                p.kill()
+            p.communicate()
+        self.addCleanup(end)
+        until = time.monotonic() + 60
+        while not os.path.exists(note) and p.poll() is None and time.monotonic() < until:
+            time.sleep(0.05)
+        with open(note) as f:
+            pids += f.read().split()
+        self.assertEqual(len(running()), 2)
+        os.killpg(p.pid, signal.SIGINT)
+        try:
+            out, err = p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.fail("the upgrade did not end within 15 seconds of the interrupt")
+        until = time.monotonic() + 5
+        while running() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual(running(), [], "what the check started still runs")
+        self.assertIn(p.returncode, (-signal.SIGINT, 128 + signal.SIGINT), err)
+        self.assertEqual((out.splitlines()[-1], "were not checked" in err), (self.CHECKING, False))
+        self.assertEqual(os.listdir(tmp), [])
+
+    def test_the_real_check_at_the_end_names_the_project_and_the_command(self):
+        os.makedirs(os.path.join(self.conf, "projects"))
+        with open(os.path.join(self.conf, "projects", "beta.json"), "w") as f:
+            json.dump({"schema": 1, "project": "beta", "budget_cents": "many"}, f)
+        self.with_qargi('exec %s "$@"' % shlex.quote(BIN))
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.HEADING + "\nwarn  answers: beta: not valid (", r.stdout)
+        self.assertIn("    fix: qargi project validate beta; change an answer with", r.stdout)
 
     def old_home(self, body):
         """A hermetic home (QARGI_HOME, nothing else named) whose config holds the installed-tool record and an agents.json of the given text."""
@@ -213,19 +330,474 @@ class T(unittest.TestCase):
         r = self.q("--branch", "develop")
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = r.stdout.splitlines()
-        i = lines.index("runtimes (install.sh --user relinks each):")
+        i = lines.index("runtimes recorded for the install (install.sh --user of the new checkout refreshes each):")
         self.assertEqual(lines[i + 1:i + 3], ["  claude-code in " + claude, "  codex in " + codex])
-        self.assertTrue(lines[i + 3].startswith("plan token"), lines)
+        self.assertTrue(lines[i + 5].startswith("plan token"), lines)
 
-    def test_the_token_does_not_bind_the_runtimes(self):
-        """The runtimes are shown, not bound: one recorded between the plan and the apply leaves the token as it was (install.sh decides)."""
+    def test_the_token_covers_the_runtimes(self):
+        """A runtime recorded between the plan and the apply makes the plan stale: refused as plan-stale, naming what moved, and nothing is moved."""
+        before = self.head()
         self.commit("0.2.0", "next")
         tok = self.plan_token(self.q("--branch", "develop").stdout)
         self.runtime(self.conf, "codex")
-        self.assertEqual(self.plan_token(self.q("--branch", "develop").stdout), tok)
         r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.stale(r, "runtime")
+        self.assertEqual(self.head(), before)
+        new = self.plan_token(self.q("--branch", "develop").stdout)
+        self.assertNotEqual(new, tok)
+        r = self.q("--branch", "develop", "--plan", new, "--approved", "go")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.marked(), "--user\n")
+
+    def stale(self, r, moved):
+        """R is an apply refused as plan-stale (exit 1) by the verb upgrade, with the labels MOVED (the first three and how many more); install.sh did not run, no words are recorded."""
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("refused [plan-stale]", r.stderr)
+        self.assertEqual(json.loads(r.stderr.splitlines()[0].split(" ", 1)[1])["verb"], "upgrade")
+        self.assertIn("is no longer the one shown (moved: %s)" % moved, r.stderr)
+        self.assertFalse(os.path.exists(self.mark))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+
+    # ---- the plan of a tag: its object, its signature, the note, and what the token covers
+
+    def lines(self, out, *starts):
+        return [ln for ln in out.splitlines() if ln.startswith(starts)]
+
+    def tagged(self, *args, version="0.2.0"):
+        """A new commit of the origin with the tag v1 made by `git ARGS v1`; the id refs/tags/v1 holds."""
+        self.commit(version, "release " + version)
+        git(self.origin, *args, "v1")
+        return git(self.origin, "rev-parse", "refs/tags/v1")
+
+    def shim(self, python="", git_=""):
+        """A python3 and a git first on PATH that run the shell text PYTHON and GIT_ before the real ones (REAL names the real program there)."""
+        d = os.path.join(self.t, "bin")
+        os.makedirs(d, exist_ok=True)
+        for name, body in (("python3", python), ("git", git_)):
+            path = os.path.join(d, name)
+            if not body:
+                if os.path.exists(path):
+                    os.remove(path)
+                continue
+            real = shutil.which(name)
+            with open(path, "w") as f:
+                f.write('#!/bin/bash\nREAL=%s\n%s\nexec "$REAL" "$@"\n' % (shlex.quote(real), body))
+            os.chmod(path, 0o755)
+        self.env["PATH"] = d + os.pathsep + os.environ["PATH"]
+
+    TAG_STATE = '[ "${2##*/}:${3:-}" = release_sign.py:tag-state ]'
+
+    def signed_host(self):
+        """An owner key listed for git in a scratch signers file that the helper reads through its function argument (no variable of qargi moves it); the
+        signed tag v1 on a new commit. -> (tag object, the signers file, the public key, its fingerprint)."""
+        keys = os.path.join(self.t, "keys")
+        os.makedirs(keys, mode=0o700)
+        priv, pub = H.software_key(keys)
+        plain = H.decrypted_copy(priv, os.path.join(keys, "owner.plain")) or os.path.join(keys, "owner.plain")
+        root = os.path.join(self.t, "root")
+        H.signers(root, ['owner@test.invalid namespaces="git" ' + pub])
+        path = os.path.join(root, "qargi-home", "owner_signers")
+        drv = os.path.join(self.t, "driver.py")
+        with open(drv, "w") as f:
+            f.write("import os, sys\nsys.path[:0] = [%r]\nimport release_sign\nr = %r\n"
+                    "sys.exit(release_sign.main(sys.argv[3:], trust={'root': r, 'home': os.path.join(r, 'qargi-home'), 'root_uid': os.geteuid()}))\n"
+                    % (os.path.join(ROOT, "lib"), root))
+        self.shim(python='if %s; then exec "$REAL" -I %s "$@"; fi' % (self.TAG_STATE, shlex.quote(drv)))
+        oid = self.tagged("-c", "gpg.format=ssh", "-c", "user.signingkey=" + plain, "tag", "-s", "-m", "v1")
+        with open(os.path.join(keys, "pub"), "w") as f:
+            f.write(pub + "\n")
+        fp = subprocess.run(["ssh-keygen", "-lf", os.path.join(keys, "pub")], capture_output=True, text=True, check=True).stdout.split()[1]
+        return oid, path, pub, fp
+
+    def shown(self, tok):
+        """[(label, value)] of the plan record of the token TOK, and its verb and target, as qargi plan show reads them."""
+        r = subprocess.run([BIN, "plan", "show", tok, "--json"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        return [(x["label"], x["value"]) for x in d["lines"]], d["verb"], d["target"]
+
+    SHOWN = "; shown only, the apply does not refuse it"
+
+    def test_the_plan_of_a_tag_says_what_its_signature_is(self):
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        r = self.q("--tag", "v1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"),
+                         ["tag v1: tag object " + oid[:12], "signature: unsigned: an annotated tag with no signature" + self.SHOWN])
+        commit = git(self.origin, "rev-parse", "HEAD")
+        git(self.origin, "tag", "-f", "v1", commit)
+        r = self.q("--tag", "v1")
+        self.assertEqual(self.lines(r.stdout, "tag ", "signature:"),
+                         ["tag v1: no tag object (a lightweight tag on %s)" % commit[:12], "signature: unsigned: a lightweight tag (no tag object, so no signature)" + self.SHOWN])
+        r = self.q("--branch", "develop")                              # a branch has neither line
+        self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"), [])
+
+    def test_the_signature_line_with_and_without_a_key_of_this_host(self):
+        oid, signers, pub, fp = self.signed_host()
+        line = lambda: self.lines(self.q("--tag", "v1").stdout, "signature:")  # noqa: E731
+        good = ("signature: signed by ssh-ed25519 %s, listed for git as owner@test.invalid (line 1 of %s; not protected: this user can rewrite it)" % (fp, signers)) + self.SHOWN
+        self.assertEqual(line(), [good])
+        tok = self.plan_token(self.q("--tag", "v1").stdout)
+        rows = dict(self.shown(tok)[0])
+        with open(signers, "rb") as f:
+            self.assertEqual(rows["signature"], "signed %s line 1 signers %s" % (fp, hashlib.sha256(f.read()).hexdigest()[:12]))
+        self.assertNotIn("owner@test.invalid", json.dumps(rows))       # the record names no person
+        with open(signers, "a") as f:                                  # the file edited between the plan and the apply: the plan is stale
+            f.write("# edited\n")
+        self.assertEqual(line(), [good])
+        before = self.head()
+        self.stale(self.q("--tag", "v1", "--plan", tok, "--approved", "go"), "signature")
+        self.assertEqual(self.head(), before)
+        with open(signers, "w") as f:
+            f.write('owner@test.invalid namespaces="qargi-release-file/1" %s\n' % pub)
+        self.assertEqual(line(), ["signature: cannot be checked here: no key in use on this host ([no-git-key] the owner signers file %s lists no key for git)" % signers + self.SHOWN])
+        os.makedirs(os.path.join(self.t, "keys2"), mode=0o700)
+        with open(signers, "w") as f:
+            f.write('owner@test.invalid namespaces="git" %s\n' % H.software_key(os.path.join(self.t, "keys2"))[1])
+        self.assertEqual(line(), ["signature: does not verify: [sig-key] the key %s is not listed for git in %s (currently unlisted)" % (fp, signers) + self.SHOWN])
+        os.remove(signers)
+        got = line()
+        self.assertEqual(len(got), 1)
+        self.assertRegex(got[0], r"^signature: cannot be checked here: no key in use on this host \(\[signers-missing\] no owner signers file: .*\)%s$" % self.SHOWN)
+        tok = self.plan_token(self.q("--tag", "v1").stdout)            # shown, never enforced: a tag nobody can check here is applied
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.head(), git(self.origin, "rev-parse", oid + "^{commit}"))
+
+    def test_a_helper_that_fails_is_not_checked_and_the_plan_applies(self):
+        self.tagged("tag", "-a", "-m", "v1")
+        for body, why in (('if %s; then exit 1; fi', "not checked: the helper gave no answer"),
+                          ('if %s; then echo "Traceback"; exit 0; fi', "not checked: the helper gave no answer"),
+                          ("""if %s; then echo '{"state": "not-checked", "code": "object-read", "why": "git refuses\\nsignature: signed"}'; exit 0; fi""",
+                           "not checked: [object-read] git refuses?signature: signed")):
+            self.shim(python=body % self.TAG_STATE)
+            r = self.q("--tag", "v1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.lines(r.stdout, "signature:"), ["signature: " + why + self.SHOWN])
+            self.assertEqual(dict(self.shown(self.plan_token(r.stdout))[0])["signature"], "not-checked")
+        r = self.q("--tag", "v1", "--plan", self.plan_token(r.stdout), "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_key_tool_that_cannot_verify_security_keys_is_named_as_a_possible_cause(self):
+        self.tagged("tag", "-a", "-m", "v1")
+        doc = '{"state": "not-verified", "code": "sig-invalid", "why": "ssh-keygen does not verify the signature"}'
+        for answer in ("yes", "no"):
+            self.shim(python="if %s; then echo '%s'; exit 0; fi\ncase \"$*\" in *sk_probe*) echo %s; exit 0;; esac" % (self.TAG_STATE, doc, answer))
+            line = self.lines(self.q("--tag", "v1").stdout, "signature:")[0]
+            self.assertTrue(line.startswith("signature: does not verify: [sig-invalid] ssh-keygen does not verify the signature"), line)
+            self.assertEqual("the key tool can be the cause, not the tag" in line, answer == "no", line)
+            self.assertTrue(line.endswith(self.SHOWN), line)
+
+    def test_an_apply_whose_fetch_replaced_the_tag_says_so_before_the_refusal(self):
+        old, before = self.tagged("tag", "-a", "-m", "v1"), self.head()
+        tok = self.plan_token(self.q("--tag", "v1").stdout)
+        git(self.origin, "tag", "-f", "-a", "-m", "again", "v1", "HEAD")
+        new = git(self.origin, "rev-parse", "refs/tags/v1")
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        self.stale(r, "tag-object")
+        note = "note: the tag v1 here was %s before this fetch; origin's is %s, and the fetch replaced it\n" % (old[:12], new[:12])
+        self.assertEqual(r.stdout, note)
+        self.assertEqual(self.head(), before)
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")   # this fetch replaced nothing
+        self.stale(r, "tag-object")
+        self.assertEqual(r.stdout, "")
+
+    def test_a_tag_moved_on_origin_is_a_note_outside_the_token(self):
+        old = self.tagged("tag", "-a", "-m", "v1")
+        first = self.q("--tag", "v1")
+        self.assertEqual(self.lines(first.stdout, "note:"), [])        # the tag was not here before
+        self.assertEqual(self.lines(self.q("--tag", "v1").stdout, "note:"), [])
+        git(self.origin, "tag", "-f", "-a", "-m", "again", "v1", "HEAD")    # another tag object on the same commit
+        new = git(self.origin, "rev-parse", "refs/tags/v1")
+        r = self.q("--tag", "v1")
+        self.assertEqual(self.lines(r.stdout, "note:"),
+                         ["note: the tag v1 here was %s before this fetch; origin's is %s, and the fetch replaced it" % (old[:12], new[:12])])
+        tok = self.plan_token(r.stdout)
+        self.assertNotEqual(tok, self.plan_token(first.stdout))        # the tag object is covered
+        again = self.q("--tag", "v1")
+        self.assertEqual((self.lines(again.stdout, "note:"), self.plan_token(again.stdout)), ([], tok))    # the note is not
+        self.stale(self.q("--tag", "v1", "--plan", self.plan_token(first.stdout), "--approved", "go"), "tag-object")
+
+    def test_plan_show_lists_what_the_token_covers(self):
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        cur, new = self.head(), git(self.origin, "rev-parse", "HEAD")
+        r = self.q("--tag", "v1")
+        tok = self.plan_token(r.stdout)
+        self.assertIn('plan token: %s   (apply with: --plan %s --approved "..."; qargi plan show %s lists what it covers)' % (tok, tok, tok), r.stdout.splitlines())
+        rt = "claude-code in " + os.path.join(self.t, ".claude-code", "skills")
+        self.assertEqual(self.shown(tok), ([("root", self.tool), ("current", cur), ("from", "branch develop"), ("kind", "tag"), ("target", "v1"), ("commit", new),
+                                            ("tag-object", oid), ("mode", "checkout"), ("signature", "unsigned annotated"), ("runtime", rt)],
+                                           "upgrade", {"project": "machine", "object": self.tool}))
+        b = self.plan_token(self.q("--branch", "develop").stdout)      # the branch at the same commit is another plan
+        self.assertNotEqual(b, tok)
+        self.assertEqual(self.shown(b)[0][2:9], [("from", "branch develop"), ("kind", "branch"), ("target", "develop"), ("commit", new), ("tag-object", "none"),
+                                                 ("mode", "fast-forward"), ("signature", "none")])
+        self.stale(self.q("--branch", "develop", "--plan", tok, "--approved", "go"), "kind, target, tag-object +2")
+
+    def test_a_file_of_the_target_prints_no_second_line_of_the_plan(self):
+        self.commit("0.2.0\nsignature: signed by nobody\x1b[2J", "next")
+        r = self.q("--branch", "develop")
+        self.assertIn("version: 0.1.0 -> 0.2.0", r.stdout.splitlines())
+        self.assertNotIn("signature:", r.stdout)
+        with open(os.path.join(self.tool, "VERSION"), "w") as f:       # the installed version is the one of its commit, not of the file on disk
+            f.write("9.9.9\n")
+        self.assertIn("version: 0.1.0 -> 0.2.0", self.q("--branch", "develop").stdout.splitlines())
+
+    # ---- the apply: the planned commit, a checkout that moved, the lock
+
+    def test_the_apply_moves_to_the_planned_commit_when_the_ref_moved_after_the_check(self):
+        """The ref of the target moves in the checkout right before the move: the commit that was approved is checked out all the same."""
+        base = self.head()
+        for args, ref, move in ((("--branch", "develop"), "refs/remotes/origin/develop", "merge"), (("--tag", "v1"), "refs/tags/v1", "checkout"),
+                                (("--branch", "side"), "refs/remotes/origin/side", "checkout")):
+            git(self.tool, "checkout", "-q", "-B", "develop", base)
+            git(self.origin, "checkout", "-q", "-B", "develop", base)
+            self.commit("0.2.0", "planned %s" % ref)
+            git(self.origin, "tag", "-f", "v1")
+            git(self.origin, "branch", "-f", "side")
+            planned = git(self.origin, "rev-parse", "HEAD")
+            self.shim()
+            tok = self.plan_token(self.q(*args).stdout)
+            other = git(self.tool, "commit-tree", "-m", "other", "-p", planned, planned + "^{tree}")
+            self.shim(git_='for a; do [ "$a" = %s ] && { "$REAL" -C %s update-ref %s %s; break; }; done' % (move, shlex.quote(self.tool), ref, other))
+            r = self.q(*args, "--plan", tok, "--approved", "go")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(git(self.tool, "rev-parse", ref), other)  # the hook ran
+            self.assertEqual(self.head(), planned, ref)
+
+    def test_another_branch_keeps_its_upstream(self):
+        git(self.origin, "checkout", "-q", "-b", "side")
+        self.commit("0.2.0", "next")
+        tok = self.plan_token(self.q("--branch", "side").stdout)
+        r = self.q("--branch", "side", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(git(self.tool, "rev-parse", "--abbrev-ref", "side@{upstream}"), "origin/side")
+
+    def test_the_apply_stops_when_the_checkout_moved(self):
+        """The installed checkout moves after the plan of the apply was read (here at the fetch, which can wait at a password prompt): nothing is moved."""
+        self.commit("0.2.0", "next")
+        planned = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        other = git(self.tool, "commit-tree", "-m", "by hand", "-p", planned, planned + "^{tree}")
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" -C %s update-ref HEAD %s; break; }; done' % (shlex.quote(self.tool), other))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the installed checkout moved during the apply (now develop %s, planned develop %s); nothing was changed; plan again" % (other[:7], planned[:7]), r.stderr)
+        self.assertEqual(self.head(), other)
+        self.assertFalse(os.path.exists(self.mark))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+
+    def test_a_second_apply_waits_for_the_first_one(self):
+        self.commit("0.2.0", "next")
+        before = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        with open(os.path.join(self.state, "upgrade.lock"), "a") as lock:
+            os.chmod(lock.name, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=self.env, stdin=subprocess.DEVNULL)
+            first = p.stderr.readline()
+            self.assertIn("another qargi upgrade is applying (it holds %s); waiting for it to end" % lock.name, first)
+            self.assertEqual(self.head(), before)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            out, err = p.communicate(timeout=120)
+        self.assertEqual(p.returncode, 0, out + err)
+        self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
+
+    # ---- after the move: exactly the planned commit, or nothing of it runs
+
+    def child(self, of):
+        """A commit of the installed checkout on top of OF, with its tree."""
+        return git(self.tool, "commit-tree", "-m", "by another user", "-p", of, of + "^{tree}")
+
+    def test_nothing_runs_when_the_checkout_is_not_at_the_planned_commit_after_the_move(self):
+        """Something else moves the installed checkout between the re-check and the move, or right after it: git merge --ff-only succeeds and does nothing when HEAD is
+        already past the planned commit. The apply fails, says where the checkout is, and runs no install.sh."""
+        base, tool = self.head(), shlex.quote(self.tool)
+        before = 'for a; do [ "$a" = %s ] && { "$REAL" -C ' + tool + ' %s; break; }; done'
+        after = 'for a; do [ "$a" = %s ] && { "$REAL" "$@"; rc=$?; "$REAL" -C ' + tool + ' %s; exit $rc; }; done'
+        for n, (args, body, now, want) in enumerate((
+                (("--branch", "develop"), before % ("merge", "reset -q --hard {child}"), "develop {child}", "develop {planned}"),
+                (("--tag", "v1"), after % ("checkout", "update-ref HEAD {child}"), "detached HEAD at {child}", "detached HEAD at {planned}"),
+                (("--tag", "v1"), after % ("checkout", "checkout -q -B aside"), "aside {planned}", "detached HEAD at {planned}"),
+                (("--branch", "side"), after % ("checkout", "update-ref HEAD {child}"), "side {child}", "side {planned}"))):
+            self.shim()
+            git(self.tool, "checkout", "-q", "-B", "develop", base)
+            git(self.origin, "checkout", "-q", "-B", "develop", base)
+            self.commit("0.2.0", "planned %d" % n)
+            git(self.origin, "tag", "-f", "v1")
+            git(self.origin, "branch", "-f", "side")
+            planned = git(self.origin, "rev-parse", "HEAD")
+            tok = self.plan_token(self.q(*args).stdout)
+            child = self.child(planned)
+            self.shim(git_=body.replace("{child}", child))
+            r = self.q(*args, "--plan", tok, "--approved", "go")
+            self.assertEqual(r.returncode, 1, (n, r.stdout + r.stderr))
+            short = {"child": child[:7], "planned": planned[:7]}
+            self.assertIn("qargi: the installed checkout is not where the plan moves it: %s is now at %s, planned %s. Something else moved it during the apply. "
+                          "Nothing of it was run and install.sh was not: look at it (git -c safe.directory=%s -C %s log), then plan again with qargi upgrade"
+                          % (self.tool, now.format(**short), want.format(**short), self.tool, self.tool), r.stderr)
+            self.assertNotIn("upgraded ", r.stdout)
+            self.assertFalse(os.path.exists(self.mark), n)
+
+    def test_the_apply_stops_when_the_checkout_changed_its_branch(self):
+        """The other half of the look before the move: the same commit, on another branch."""
+        self.commit("0.2.0", "next")
+        at = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" -C %s checkout -q -b aside; break; }; done' % shlex.quote(self.tool))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the installed checkout moved during the apply (now aside %s, planned develop %s); nothing was changed; plan again" % (at[:7], at[:7]), r.stderr)
+        self.assertEqual((self.head(), os.path.exists(self.mark)), (at, False))
+
+    def test_an_apply_that_waited_reads_everything_after_the_wait(self):
+        """A runtime recorded while a second apply waits for the lock: the plan it was approved for is stale."""
+        self.commit("0.2.0", "next")
+        before = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        with open(os.path.join(self.state, "upgrade.lock"), "a") as lock:
+            os.chmod(lock.name, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=self.env, stdin=subprocess.DEVNULL)
+            self.assertIn("waiting for it to end", p.stderr.readline())
+            self.runtime(self.conf, "codex")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            out, err = p.communicate(timeout=120)
+        self.stale(subprocess.CompletedProcess([], p.returncode, out, err), "runtime")
+        self.assertEqual(self.head(), before)
+
+    def test_replace_refs_of_the_installed_checkout_change_nothing(self):
+        """Neither the commit a tag names, nor what the plan shows of it, nor what is checked out follows a replace ref."""
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        real = git(self.origin, "rev-parse", "HEAD")
+        git(self.tool, "fetch", "-q", "origin", "refs/tags/v1:refs/tags/v1")
+        with open(os.path.join(self.tool, "VERSION"), "w") as f:
+            f.write("6.6.6\n")
+        git(self.tool, "commit", "-q", "-a", "-m", "a stand-in")
+        other = self.head()
+        git(self.tool, "tag", "-a", "-m", "v1", "other", other)
+        git(self.tool, "reset", "-q", "--hard", "HEAD~1")
+        for name, stand_in in ((oid, "refs/tags/other"), (real, other)):
+            git(self.tool, "update-ref", "refs/replace/" + name, git(self.tool, "rev-parse", stand_in))
+            r = self.q("--tag", "v1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("version: 0.1.0 -> 0.2.0", r.stdout.splitlines())
+            tok = self.plan_token(r.stdout)
+            self.assertEqual(dict(self.shown(tok)[0])["commit"], real)
+        log = os.path.join(self.t, "sudo.log")
+        stub = os.path.join(self.t, "sudo")
+        with open(stub, "w") as f:                                     # as sudo does: nothing of the environment that names git goes through
+            f.write('#!/bin/sh\nunset GIT_NO_REPLACE_OBJECTS\necho "$*" >> "%s"\nchmod u+w "%s/.git"\n"$@"; rc=$?\nchmod a-w "%s/.git"\nexit $rc\n' % (log, self.tool, self.tool))
+        os.chmod(stub, 0o755)
+        self.env["QARGI_SUDO"] = stub
+        os.chmod(os.path.join(self.tool, ".git"), 0o555)
+        try:
+            r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        finally:
+            os.chmod(os.path.join(self.tool, ".git"), 0o755)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(log) as f:
+            self.assertIn("checkout", f.read())
+        with open(os.path.join(self.tool, "VERSION")) as f:
+            self.assertEqual(f.read(), "0.2.0\n")
+
+    def test_already_there_names_the_command_that_finishes_an_install(self):
+        """An apply killed after the move and before install.sh leaves the new commit with the old links; the next run has nothing to move."""
+        self.commit("0.2.0", "next")
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        self.env["QARGI_TEST_MARK"] = os.path.join(self.t, "none", "mark")    # the install of this apply fails
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        r = self.q("--branch", "develop")
+        self.assertEqual((r.returncode, r.stdout), (0, "the installed tool at %s is already at branch develop (%s); if an earlier upgrade stopped before its install, "
+                                                       "finish it with: %s/install.sh --user\n" % (self.tool, self.head()[:7], self.tool)))
+
+    # ---- the text of the plan: how many commits, what was edited by hand, where the checkout is
+
+    def test_the_commits_that_come_and_the_ones_left_behind_are_counted(self):
+        git(self.origin, "tag", "v0")
+        base = self.head()
+        for i in range(32):
+            git(self.origin, "commit", "-q", "--allow-empty", "-m", "step %d" % i)
+        out = self.q("--branch", "develop").stdout.splitlines()
+        i = out.index("commits: 32 new (the newest 30 are listed)")
+        self.assertRegex(out[i + 1], r"^  [0-9a-f]{7} step 31$")
+        self.assertRegex(out[i + 30], r"^  [0-9a-f]{7} step 2$")
+        self.assertFalse(out[i + 31].startswith("  "), out)
+        self.assertFalse([ln for ln in out if "left behind" in ln], out)
+        git(self.tool, "fetch", "-q", "origin")
+        git(self.tool, "merge", "-q", "--ff-only", "origin/develop")
+        out = self.q("--tag", "v0").stdout.splitlines()                # back to the older tag
+        i = out.index("commits: 0 new")
+        self.assertEqual(out[i + 1], "commits left behind: 32 that the installed checkout has and the target does not")
+        self.assertEqual(git(self.tool, "rev-parse", "v0"), base)
+
+    def test_a_commit_subject_is_printed_as_printable_ascii(self):
+        self.commit("0.2.0", "one\x1b[2J two\u009b31m three\u202e four\u2028signature: signed\x7f")
+        r = subprocess.run([BIN, "upgrade", "--branch", "develop"], capture_output=True, env=self.env, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = [ln for ln in r.stdout.split(b"\n") if b" one" in ln]
+        self.assertEqual([re.sub(rb"^  [0-9a-f]+ ", b"", ln) for ln in line], [b"one?[2J two??31m three??? four???signature: signed?"])
+
+    def test_files_edited_by_hand_are_a_note_outside_the_token(self):
+        self.commit("0.2.0", "next")
+        first = self.q("--branch", "develop")
+        self.assertEqual(self.lines(first.stdout, "note:"), [])
+        with open(os.path.join(self.tool, "install.sh"), "a") as f:
+            f.write("# mine\n")
+        with open(os.path.join(self.tool, "untracked"), "w") as f:
+            f.write("x")
+        r = self.q("--branch", "develop")
+        self.assertEqual(self.lines(r.stdout, "note:"),
+                         ["note: tracked files of the installed checkout differ from its commit: 1 (git -c safe.directory=%s -C %s status names them); the plan does not cover local "
+                          "edits and the apply does not remove them, and git refuses the move when the target changes the same file" % (self.tool, self.tool)])
+        tok = self.plan_token(r.stdout)
+        self.assertEqual(tok, self.plan_token(first.stdout))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)                    # reminded, never refused
+        with open(os.path.join(self.tool, "install.sh")) as f:
+            self.assertTrue(f.read().endswith("# mine\n"))
+
+    def test_a_branch_named_detached_does_not_read_as_no_branch(self):
+        self.commit("0.2.0", "next")
+        at = self.head()
+        git(self.tool, "checkout", "-q", "-b", "detached")
+        self.assertIn("upgrade %s: detached %s -> branch develop " % (self.tool, at[:7]), self.q("--branch", "develop").stdout)
+        git(self.tool, "checkout", "-q", "--detach")
+        self.assertIn("upgrade %s: detached HEAD at %s -> branch develop " % (self.tool, at[:7]), self.q("--branch", "develop").stdout)
+
+    def test_the_help_says_that_the_upgrade_keeps_its_plan_and_leaves_local_edits(self):
+        def text(*a):
+            return " ".join(subprocess.run([BIN, "help", *a], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL).stdout.split())
+        self.assertIn("Local edits of tracked files in the installed checkout are neither covered nor removed", text("upgrade"))
+        for topic in ("plan", "approvals"):
+            t = text(topic)
+            self.assertIn("link verbs", t, topic)
+            self.assertNotIn("qargi upgrade and", t, topic)
+
+    def test_a_target_that_cannot_be_read_is_not_said_to_be_no_commit(self):
+        """git cannot read the tag object that was fetched: that, with git's reason. A tag of a blob is read, and points at no commit."""
+        oid = self.tagged("tag", "-a", "-m", "v1")
+        obj = shlex.quote(os.path.join(self.tool, ".git", "objects", oid[:2], oid[2:]))
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" "$@"; rc=$?; chmod u+w %s; echo garbage > %s; exit $rc; }; done' % (obj, obj))
+        r = self.q("--tag", "v1")
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertRegex(r.stderr, r"^qargi: tag v1 of origin \(%s\) cannot be read: loose object %s \(stored in [^)]*\) is corrupt; the installed checkout is not changed\n$" % (oid[:12], oid))
+        self.shim()
+        git(self.tool, "update-ref", "-d", "refs/tags/v1")
+        os.remove(os.path.join(self.tool, ".git", "objects", oid[:2], oid[2:]))
+        git(self.origin, "tag", "-a", "-m", "v2", "v2", git(self.origin, "rev-parse", "HEAD:VERSION"))
+        r = self.q("--tag", "v2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("tag v2 of origin (%s) points at no commit; the installed checkout is not changed" % git(self.origin, "rev-parse", "v2")[:12], r.stderr)
+
+    def test_the_help_names_the_notes_and_makes_no_claim_about_the_members_file(self):
+        r = subprocess.run([BIN, "help", "upgrade"], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
+        text = " ".join(r.stdout.split())
+        self.assertIn("Lines that start with note: are reminders and are not under the token.", text)
+        self.assertNotIn("agents.json", text)
 
     def test_the_apply_refuses_without_a_runtime_before_anything_is_fetched_or_moved(self):
         before, fetched = self.head(), git(self.tool, "rev-parse", "origin/develop")

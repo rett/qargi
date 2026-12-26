@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gated_answers as GA  # noqa: E402  the answers of the attribution rule and what weakens it
 import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
 import paths as P  # noqa: E402  where the data lives
+import project_profile  # noqa: E402  repo_name: the one name of a project's profile
 import procenv as PE  # noqa: E402  the locked append to the audit log
 import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
 
@@ -252,10 +253,12 @@ def stores_of(answers):
 
 
 def profile_owner(fname, projects):
+    """The project whose profile the file CONF/profiles/FNAME is: the one whose repository name (lib/project_profile.py repo_name, the name
+    qargi local prepare looks a run's profile up by) is the file's stem; None when no project of the list has it."""
     stem = fname.rsplit(".", 1)[0]
     for p in projects:
-        base = os.path.basename((project_answers(p).get("repo") or {}).get("path") or "").lower()
-        if stem == p or (base and stem == base):
+        name = project_profile.repo_name(project_answers(p))
+        if name and stem == name:
             return p
     return None
 
@@ -1049,6 +1052,50 @@ def trailer_rule_on(path):
 _ABSENT = object()
 
 
+def owned_refs_changes(planned, plan):
+    """The lines of the plan that name a change of runs.owned_refs: which changed refs verify and clean accept is the lead's answer, and a file named as changed does
+    not say so. Nothing is held back for it: local clean uses an answer of today only while it equals the copy project set recorded (lib/owned_approval.py), and an
+    import records none and removes the one there is (withdraw_owned_refs)."""
+    def of(doc):
+        runs = doc.get("runs") if isinstance(doc, dict) else None
+        return runs.get("owned_refs") if isinstance(runs, dict) else None
+    lines = []
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        try:
+            new = of(json.loads(planned[p][0])) if a != "delete" else None
+        except ValueError:
+            continue
+        old = of(project_answers(m.group(1)))
+        if (old or None) != (new or None):
+            lines.append("runs.owned_refs of project %s: %s -> %s" % (m.group(1), json.dumps(old) if old else "none", json.dumps(new) if new else "none"))
+    return lines
+
+
+def withdraw_owned_refs(applied, plan):
+    """Before the answers are stored: removes the approved copy of runs.owned_refs of each project whose answers the plan adds, deletes or changes in what the copy
+    stands on (lib/owned_approval.py withdraw), and prints a line for each. When one cannot be removed the import stops with nothing stored."""
+    import owned_approval
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        raw, new = read(os.path.join(CONF, "projects", m.group(1) + ".json")), None
+        try:
+            old = json.loads(raw) if raw is not None else None
+            new = json.loads(applied[p][0]) if a != "delete" else None
+        except ValueError:
+            old = None                      # answers that cannot be compared: the copy goes
+        try:
+            line = owned_approval.withdraw(m.group(1), old, new, STATE)
+        except (owned_approval.approved_store.Damaged, OSError) as e:
+            die("the approved copy of runs.owned_refs of %s could not be removed (%s); nothing was imported" % (m.group(1), e))
+        if line:
+            print(line)
+
+
 def _gated_values(data):
     """The value of each key of GATED_KEYS in the project answers DATA (bytes) as canonical JSON text (so true and 1 differ), None where the key
     is not there; {} when DATA is not one JSON object."""
@@ -1375,6 +1422,13 @@ def cmd_import(args):
                 print("      %-6s %s" % (a, n))
             if len(names) > 10:
                 print("      ... and %d more %s" % (len(names) - 10, a))
+    owned = owned_refs_changes(planned, plan)
+    if owned:
+        print("  the refs that verify and clean accept as a tool's own change:")
+        for line in owned:
+            print("      " + line)
+        print("      an import approves none, and one that changes the answer removes the approved copy: a plain local clean of a finished run uses the answer only after "
+              "qargi project set NAME runs.owned_refs")
     todo = [x for x in plan if x[1] in ("add", "change", "delete", "append")]
     if dry:
         print("\n(dry run: nothing changed)")
@@ -1417,6 +1471,7 @@ def cmd_import(args):
         applied, withheld = withhold_approvals(mark_restored(archive)[0])
         applied, unaccepted = withhold_acceptances(applied)
         applied.update(ids)
+        withdraw_owned_refs(applied, plan)
         done, bdir = apply_plan(plan, applied, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))

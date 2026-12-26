@@ -14,6 +14,9 @@ T=$(mktemp -d); fail=0
 ok() { echo "ok   $*"; }
 no() { echo "FAIL $*"; fail=1; }
 
+sed -n '/^JOURNAL_REPO_JQ=/p' "$SRC/lib/lib.sh" > "$T/fn"; grep -q . "$T/fn" || { no "lib/lib.sh has no JOURNAL_REPO_JQ"; exit 1; }
+# shellcheck source=/dev/null
+. "$T/fn"
 for f in jq_exact journal_steps; do
   case $f in jq_exact) sed -n '/^jq_exact() {.*}$/p' "$SRC/lib/local.sh";; *) sed -n "/^declare -gA JSTEPS=()\$/p; /^$f() {/,/^}/p" "$SRC/lib/local.sh";; esac > "$T/fn"
   grep -q "^$f() {" "$T/fn" || { no "lib/local.sh has no function $f to test"; exit 1; }

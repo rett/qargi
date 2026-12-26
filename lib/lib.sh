@@ -817,6 +817,22 @@ die() { echo "qargi: $*" >&2; exit 1; }
 # fail MESSAGE...: a failure that is not a rule (a tool that did not run, a file that cannot be written): the output and the exit status of die. tests/refusal-sites.txt
 # counts the die calls that are not yet either this or a refusal, and the count may only go down.
 fail() { echo "qargi: $*" >&2; exit 1; }
+# no_commit_why GIT OID -> for a caller that could not get the commit OID leads to (GIT is its function that runs git in the repository): `points at no commit`
+# only when git reads every object on the way and the last one, a tree or a blob; else `cannot be read: REASON`, git's own reason in printable ASCII. An object that is
+# corrupt or missing is thus never said to be of another kind, or a tag that is not there
+no_commit_why() {
+  local run=$1 oid=$2 end='' t='' why=''
+  if end=$("$run" rev-parse -q --verify "$oid^{}" 2>/dev/null) && [ -n "$end" ]; then
+    t=$("$run" cat-file -t "$end" 2>/dev/null) || t=''
+    case $t in tree|blob) if "$run" cat-file "$t" "$end" >/dev/null 2>&1; then echo "points at no commit"; return 0; fi;; esac
+    why=$(LC_ALL=C "$run" cat-file -p "$end" 2>&1 >/dev/null) || :
+  fi
+  [ -n "$why" ] || why=$(LC_ALL=C "$run" rev-parse -q --verify "$oid^{}" 2>&1 >/dev/null) || :
+  [ -n "$why" ] || why=$(LC_ALL=C "$run" cat-file -p "$oid" 2>&1 >/dev/null) || :
+  printf 'cannot be read: %s\n' "$(git_why "${why:-git gives no reason}")"
+}
+# git_why TEXT -> the last line of what git said, without its prefix, in printable ASCII and at most 300 characters (the reason comes last)
+git_why() { printf '%s\n' "$1" | LC_ALL=C tr -c ' -~\n' '?' | sed -n '/[^ ]/h; ${g;s/^\(fatal\|error\|warning\): //;p;}' | cut -c1-300; }
 # refuse CODE key=value...: a rule refused the verb. lib/refusals.json holds the rule, why it exists and the next step; lib/refusal.py prints the contract line
 # (qargi-refusal/1 and a JSON object) and the human lines on standard error, and answers with the code's exit status (70 for a caller that is wrong: an unknown
 # code or field, a value of the wrong type, a code that is not live). The verb, the project and the role of the line are the script's `verb` (or QARGI_VERB),
@@ -1141,6 +1157,19 @@ git_common() {
   [ -n "$1" ] && c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   readlink -f -- "$c"
 }
+# journal_old_keys DIR -> a JSON array (for jq --argjson rs) of the keys of the older form that belong to the repository of DIR: the resolved paths of its
+# work trees, each proven one of this repository now, which the writers wrote as repo before the journal was keyed by
+# git_common; [] when there is none, and when DIR's common directory cannot be resolved (1). lib/journal_keys.py decides; every reader of the journal
+# passes the array with the common directory to JOURNAL_REPO_JQ. A path that is gone or cannot be proven a work tree of this repository is not in it.
+journal_old_keys() {
+  local k
+  [ -n "${1:-}" ] && k=$(python3 -I "$QARGI_TOOL/lib/journal_keys.py" old "$1" 2>/dev/null) && [ -n "$k" ] || { echo '[]'; return 1; }
+  printf '%s\n' "$k"
+}
+# the jq function every reader of the ref journal tests a line with: repo_here($r; $rs) holds when the line's repo is $r, the common directory (git_common,
+# "" for none: then no line holds), or one of $rs, the keys of the older form (journal_old_keys)
+# shellcheck disable=SC2034  # read by the scripts that source this file (local.sh, gitflow.sh, ref.sh)
+JOURNAL_REPO_JQ='def repo_here($r; $rs): .repo as $x | $r != "" and ($x == $r or any($rs[]; . == $x));'
 # url_key URL -> the one spelling of a repository URL that the ref journal records and `local verify` compares: https://HOST/PATH with
 # no user or password, no trailing / and no .git (git@HOST:PATH and ssh://git@HOST/PATH give the same); a local path stays a path
 url_key() {
@@ -1228,9 +1257,10 @@ prompt_stamp() { # role project
   jq -nc --arg s "$sha" --arg k "$k" '{sha: $s, skill: $k}'
 }
 
-# prompt_state INSTANCE: current | stale skill | stale prompt | unknown | none. Compares the prompt rendered now with the
-# hash recorded when the agent was provisioned or last refreshed. A registry entry with no hash is
-# unknown, never stale; a local instance has no cloud prompt (none).
+# prompt_state INSTANCE: current | stale skill | stale prompt | unknown | unrendered | none. Compares the prompt rendered now with the
+# hash recorded when the agent was provisioned or last refreshed. A registry entry with no hash is unknown, never stale; one whose prompt
+# cannot be rendered now (stored answers that cannot be read) is unrendered; a local instance has no cloud prompt, and a name whose role is
+# gone has none to render (none).
 prompt_state() {
   local n=$1 rec old oldk cur
   rec=$(jq -c --arg n "$n" '.[$n] // empty' "$REG" 2>/dev/null)
@@ -1238,7 +1268,7 @@ prompt_state() {
   valid_project "${n%%-*}" && valid_role "${n#*-}" || { echo none; return 0; }
   old=$(jq -r '.prompt.sha // empty' <<<"$rec"); oldk=$(jq -r '.prompt.skill // empty' <<<"$rec")
   [ -n "$old" ] || { echo unknown; return 0; }
-  cur=$(prompt_stamp "${n#*-}" "${n%%-*}") || { echo unknown; return 0; }
+  cur=$(prompt_stamp "${n#*-}" "${n%%-*}") || { echo unrendered; return 0; }
   if [ "$(jq -r .sha <<<"$cur")" = "$old" ]; then echo current
   elif [ -n "$oldk" ] && [ "$(jq -r .skill <<<"$cur")" != "$oldk" ]; then echo "stale skill"
   else echo "stale prompt"; fi

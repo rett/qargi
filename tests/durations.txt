@@ -48,7 +48,7 @@
 164 bash tests/test_open_providers.sh
 227 bash tests/test_release_push_dest.sh
 992 bash tests/test_release_cut.sh
-129 python3 tests/test_doctor.py
+160 python3 tests/test_doctor.py
 109 bash tests/test_json_live.sh
 166 bash tests/test_marshal_shape.sh
 66 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
@@ -215,7 +215,7 @@
 8 python3 tests/test_checkout_exclude.py
 12 bash tests/test_new.sh
 6 bash tests/test_canon_reach.sh
-23 python3 tests/test_upgrade.py
+118 python3 tests/test_upgrade.py
 8 python3 tests/test_history.py
 9 bash tests/test_check_record_conformance.sh P
 17 python3 tests/test_refusals.py
@@ -279,6 +279,8 @@
 34 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts SubprocessContract McpTools
 399 bash tests/test_agent.sh
 367 bash tests/test_journal.sh
+118 bash tests/test_journal_keys.sh
+335 bash tests/test_clean_refs.sh
 2 bash tests/test_tool_copy.sh
 13 python3 tests/test_provider.py CasesPackHook
 13 python3 tests/test_provider.py CasesShippedHook
@@ -293,6 +295,7 @@
 14 bash tests/test_release_ci.sh finish
 243 bash tests/test_release_tag_sign.sh recovery
 234 bash tests/test_release_tag_sign.sh requests
+83 bash tests/test_release_tag_line.sh
 1 python3 tests/test_release_pr.py
 18 python3 tests/test_bytecode.py
 25 bash tests/test_journal_steps.sh

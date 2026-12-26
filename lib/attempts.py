@@ -118,9 +118,8 @@ never guessed:
   asked_model   the row's model (the alias or id asked at prepare, for an
                 in-session run too), [A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}
   asked_effort  the row's effort, the effort asked at prepare, [a-z]{1,16};
-                prepare does not write that key into the row yet (adding it
-                means admitting the key in lib/paths_doc.py too), so this
-                is null until a later part records it
+                prepare writes it when it resolved an effort level, and a
+                row without it gives null
   prepared      the row's started, the prepare time (a UTC timestamp)
   repo_profile  {file, sha256, why} from the row's repo_profile, where file
                 is required (a name or null) and sha256 and why are null when
@@ -129,8 +128,9 @@ never guessed:
                 file null with a sha256 is a profile whose name is not kept,
                 while no profile at all has sha256 null and a why); a row
                 value with another key, a file that is not text, or a sha256
-                or why out of its form gives null as a whole. The part that
-                writes the row writes these forms: file
+                or why out of its form gives null as a whole. Prepare
+                writes the row's value (lib/project_profile.py resolve) in
+                these forms: file
                 [A-Za-z0-9][A-Za-z0-9._-]{0,63}.md or null, sha256 64 hex
                 digits, why a reason word [a-z][a-z0-9-]{0,39}
   medium        {name, content}: the row's medium and medium_content, which
@@ -1311,6 +1311,7 @@ class Store:
         return dict(baseline=v["snapshot"] if v else a["baseline"],
                     sha256=v["sha256"] if v else a["baseline_sha256"], epoch=a["epoch"],
                     phase="after-verify" if v else "strict",
+                    member_ended=a["dispatch"] is not None and a["dispatch"]["ended"] is not None,   # False too when no dispatch was recorded
                     opens_new=v is not None or a["dispatch"] is not None)
 
     def begin(self, pending, refs, *, report_scan_required=None, launched=None):
@@ -3036,8 +3037,33 @@ def save_product(store, refs, source_head=None):
         store.recover_stage()
 
 
-def main(argv=None):
+# The commands that change nothing of a run. Every other one, and one added later, is refused in a member's run and by a member's guard (lib/guard.py ATTEMPTS_READ, the
+# same names): the records say what the refs of a run were, whether its member ended and what may be removed. ready and ready-clean end a dispatch whose process is gone,
+# and lock-open holds the run's lock, so they are the lead's too.
+READ_COMMANDS = ("check-tmp", "lock-match", "lock-check", "base-sha", "applied", "current", "clean-legacy-report", "clean-product", "product-matches", "verify-product",
+                 "clean-check", "clean-check-discard", "clean-pending", "clean-outputs", "legacy-check", "saved-copy", "compare-input", "show", "gate")
+
+
+def member_call(script):
+    """True in a member's run: the mark of a started member and, when this file is run as a SCRIPT, also a current directory in a run (a member of the lead's own session has
+    no mark). qargi's own verbs import the module, and the lead may start them from a directory of the run. A directory that cannot be read counts as one."""
+    if os.environ.get("QARGI_MEMBER_RUN"):
+        return True
+    if not script:
+        return False
+    import marshal_refs
+    try:
+        return marshal_refs.in_member_run()
+    except OSError:
+        return True
+
+
+def main(argv=None, script=False):
     argv = sys.argv[1:] if argv is None else argv
+    if len(argv) > 1 and argv[0] not in READ_COMMANDS and member_call(script):
+        print("qargi: lifecycle: %s is not available in a member run: it changes the lead's record of a run; report in your task output what you need"
+              % "".join(c if c.isprintable() else "?" for c in argv[0][:40]), file=sys.stderr)
+        return 2
     try:
         # clean-begin and clean-discard read what local clean kept from standard input only when --kept-stdin asks them to: a call without it never waits on a terminal
         need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
@@ -3166,4 +3192,4 @@ def main(argv=None):
 if __name__ == "__main__":
     # Helpers importing attempts must share this module's Refuse type.
     sys.modules["attempts"] = sys.modules[__name__]
-    sys.exit(main())
+    sys.exit(main(script=True))

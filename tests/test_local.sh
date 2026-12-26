@@ -1584,7 +1584,7 @@ fi
 if part list; then
 # the readers of the ref journal compare a repository path byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so the journal line of a repository whose name
 # holds U+FFFD matched the repository whose name holds the byte ff in its place. rewrite_hint and journal_steps, taken from lib/local.sh, on two such repositories
-sed -n '/^git_common() {/,/^}/p' lib/lib.sh > "$T/jfns.sh"
+sed -n '/^git_common() {/,/^}/p; /^journal_old_keys() {/,/^}/p; /^JOURNAL_REPO_JQ=/p' lib/lib.sh > "$T/jfns.sh"
 sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^declare -gA JSTEPS=()$/p; /^journal_steps() {/,/^}/p' lib/local.sh >> "$T/jfns.sh"
 # shellcheck disable=SC2016  # the text of a function for the shell of jrun: the answer to one change, 1 when no line explains it, 3 when the journal or jq could not be read
 echo 'one_step() { journal_steps "$@" || return; [ -n "${JSTEPS["$1 $2"]:-}" ] && printf "%s\n" "${JSTEPS["$1 $2"]}"; }' >> "$T/jfns.sh"
@@ -1597,7 +1597,7 @@ done
 JT=$(git -C "$JU" rev-parse main); JN=$(git -C "$JU" rev-parse agent/x)
 jq -nc --arg r "$JU/.git" --arg t "$JT" '{epoch: 1, verb: "review:apply", repo: $r, ref: "refs/heads/agent/x", old: ("0" * 40), new: $t}' > "$T/js/ref-journal.jsonl"
 jq -nc --arg r "$JU/.git" --arg t "$JT" --arg n "$JN" '{epoch: 1, verb: "feature:finish", repo: $r, ref: "refs/heads/agent/x", old: $t, new: $n}' >> "$T/js/ref-journal.jsonl"
-jrun() { CODE=$1 DA_STATE=$T/js bash -c '. "$1"; shift; eval "$CODE"' _ "$T/jfns.sh" "${@:2}"; }
+jrun() { CODE=$1 DA_STATE=$T/js QARGI_TOOL=$PWD bash -c '. "$1"; shift; eval "$CODE"' _ "$T/jfns.sh" "${@:2}"; }
 hb=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JB" "$JT"); rhb=$?
 hu=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JT"); rhu=$?
 hw=$(jrun 'rewrite_hint "$1" agent/x "$2"' "$JU" "$JN"); rhw=$?

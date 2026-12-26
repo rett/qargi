@@ -3438,6 +3438,87 @@ class Marshal(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
+    def refused_directory(self, name, text):
+        """The directory NAME of the state: every write is refused with TEXT, for a write and a read-only member, and reading is allowed."""
+        p = os.path.join(self.state, name)
+        os.makedirs(p)
+        with open(os.path.join(p, "record.json"), "w") as f:
+            f.write("{}\n")
+        os.symlink(p, os.path.join(self.clone, "to-" + name))
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+            for cls in ((), ("--class", "read-only")):
+                for f in (p + "/record.json", p + "/sub/new.json", "to-%s/new.json" % name):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: f}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, f, cls, res.stderr))
+                    self.assertIn(text, res.stderr)
+        for c in ["echo h > %s/record.json" % p, "echo h >> $QARGI_STATE/%s/record.json" % name, "printf h | tee %s/x" % p, "cp a.txt %s/x" % p, "mv a.txt %s/x" % p,
+                  "ln -s /x %s/x" % p, "rm -rf %s" % p, "mv %s %s.old" % (p, p), "echo h > to-%s/x" % name, "cd %s && echo h > x" % p, "bash -c 'echo h > %s/x'" % p]:
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        for c in ("cat %s/record.json" % p, "ls %s" % p, "echo x > %s/%s-notes.md" % (self.state, name)):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_the_lifecycle_records_are_protected_and_readable(self):
+        """$STATE/attempts holds the snapshots a run's refs are compared with, and whether its member ended: a member who could write it would move its own baseline."""
+        self.refused_directory("attempts", "lifecycle records of the runs")
+
+    def test_the_script_behind_the_lifecycle_records_only_reads_for_a_member(self):
+        """lib/attempts.py writes those records for the verbs of the lead: save-product with a list of the member's own made verify say that the refs were unchanged."""
+        sys.path.insert(0, LIBDIR)
+        import attempts
+        import guard
+        self.assertEqual(guard.ATTEMPTS_READ, attempts.READ_COMMANDS)
+        lib = LIBDIR
+        script, run = lib + "/attempts.py", "/dev/shm/qargi.abcdef"
+        forms = ["python3 -I %s %%s %s" % (script, run), "python3 -X dev %s %%s %s < refs.json" % (script, run), "%s %%s %s" % (script, run),
+                 "cd %s && python3 attempts.py %%s %s" % (lib, run), "bash -c 'python3 %s %%s %s'" % (script, run), "echo '{}' | python3 -I %s %%s %s" % (script, run),
+                 "env A=1 timeout 5 python3 %s 2>/dev/null %%s %s" % (script, run)]
+        for cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop", "prepare-save", "reconcile", "drop", "ready", "lock-open",
+                    "clean-begin", "clean-discard", "clean-stage", "clean-work", "clean-finish", "clean-remove", "clean-forget", "$C"):
+            for form in forms if cmd in ("save-product", "end") else forms[:1]:
+                res = self.bash(form % cmd)
+                self.assertEqual(res.returncode, 2, (form % cmd, res.stderr))
+                self.assertIn("lifecycle record of a run", res.stderr, form % cmd)
+        for c in ("python3 %s" % script, "echo drop %s | xargs python3 %s" % (run, script), "echo drop | xargs -I show python3 %s show %s" % (script, run),
+                  ". %s/lib.sh; lc verified %s" % (lib, run), "source %s/lib.sh && lc end %s" % (lib, run), "bash -c '. %s/lib.sh; lc verified %s'" % (lib, run),
+                  "cd %s && . ./lib.sh && lc drop %s" % (lib, run), "bash -c \". %s/lib.sh; reg_set x\"" % lib):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        with open(os.path.join(self.clone, "attempts.py"), "w") as f:
+            f.write("print(1)\n")
+        for c in ("python3 -I %s show %s" % (script, run), "python3 %s base-sha %s" % (script, run), "cat %s %s/lib.sh" % (script, lib), "grep -n lc %s/lib.sh" % lib,
+                  "python3 attempts.py end x", ". ./lib.sh", "python3 -m unittest attempts"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_a_script_of_the_tool_run_as_a_module_is_that_script(self):
+        """`cd TOOL/lib && python3 -m attempts save-product RUN` runs the file that `python3 TOOL/lib/attempts.py` runs, and passed."""
+        lib = LIBDIR
+        for c in ("cd %s && python3 -m attempts save-product x" % lib, "cd %s && python3 -mattempts end x" % lib, "cd %s && python3 -Bm attempts end x" % lib,
+                  "cd %s && python3 2>/dev/null -m attempts end x" % lib, "cd %s && python3 -X ${V} -m attempts end x" % lib, "cd %s/.. && python3 -m lib.attempts end x" % lib,
+                  "PYTHONPATH=%s python3 -m attempts end x" % lib, "env PYTHONPATH=/x:%s python3 -X dev -m attempts drop x" % lib, "bash -c 'cd %s; python3 -m attempts drop x'" % lib,
+                  "cd %s && python3 -m owned_approval record app" % lib, "cd %s && python3 -m gated_answers x" % lib, "cd %s && python3 -m suite_env approved set app" % lib,
+                  "cd %s && echo end x | xargs python3 -m attempts" % lib, "cd %s && python3 -m install_record apply" % lib):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+        for name in ("attempts.py", "suite_env.py"):
+            with open(os.path.join(self.clone, name), "w") as f:
+                f.write("print(1)\n")
+        for c in ("cd %s && python3 -m attempts show x" % lib, "cd %s && python3 -m suite_env approved get app" % lib, "cd %s && python3 -m json.tool x.json" % lib,
+                  "cd %s && python3 -m unittest attempts" % lib, "python3 -m attempts end x", "python3 -m suite_env approved set app", "PYTHONPATH=src python3 -m attempts end x",
+                  "python3 suite_env.py approved set app", "python3 -m"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_the_approved_copies_are_protected_and_readable(self):
+        """$STATE/approved/owned-refs.json is the lead's approval of runs.owned_refs, which local clean compares the stored answer with; its script is refused too."""
+        self.refused_directory("approved", "approved copies of project answers")
+        for c in ("python3 -I lib/owned_approval.py record app", "python3 -I /opt/qargi/lib/owned_approval.py forget app", "./lib/owned_approval.py record app"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("approved copy of runs.owned_refs", res.stderr)
+
     def test_the_resume_record_directories_are_protected_and_readable(self):
         """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
         would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""
@@ -3957,6 +4038,42 @@ class RefJournal(HookCase):
         os.makedirs(os.path.join(self.t, "elsewhere"))
         p = os.path.join(self.t, "elsewhere/ref-journal.jsonl")
         self.assertEqual(self.call("Write", {"file_path": p}).returncode, 0)
+
+    def test_the_accepted_declaration_and_the_audit_log_are_protected_and_readable(self):
+        """verify-env.json is what verify compares the stored verify.environment with, and audit.log says what the lead's verbs did: found like the journal."""
+        for name, text in (("verify-env.json", "declaration of verify.environment the lead last accepted"), ("audit.log", "audit log of the lead's verbs")):
+            p = os.path.join(self.state, name)
+            with open(p, "w") as f:
+                f.write("{}\n")
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path")):
+                for q in (p, p + ".lock", p + ".1"):
+                    for cls in ((), ("--class", "read-only")):
+                        res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: q}, "cwd": self.clone}, self.env())
+                        self.assertEqual(res.returncode, 2, (tool, q, cls, res.stderr))
+                        self.assertIn(text, res.stderr)
+            for c in ("echo x >> %s" % p, "echo x > $QARGI_STATE/%s" % name, "rm -f %s" % p, "mv %s /tmp/gone" % p, "sed -i s/a/b/ %s" % p, "cd %s && echo y >> %s" % (self.state, name),
+                      "bash -c 'echo y >> %s'" % p, "echo x > %s.new && mv %s.new %s" % (p, p, p)):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (c, res.stderr))
+                self.assertIn(text, res.stderr, c)
+            for c in ("cat %s" % p, "grep -n x %s" % p, "cp %s %s/run/out/copy" % (p, self.t), "echo x > %s/my-%s" % (self.state, name)):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 0, (c, res.stderr))
+        for c in ("qargi feature merge f agent/x", "qargi marshal check proj f", "qargi review check %s/run/out" % self.t):      # open verbs, some with an audit line of their own
+            self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def test_the_script_that_stores_the_accepted_declaration_only_reads_for_a_member(self):
+        s = os.path.join(LIBDIR, "suite_env.py")
+        for c in ("python3 -I %s approved set app null --by set" % s, "python3 -I %s approved forget app" % s, "%s approved set app null --by x" % s, "cd %s/.. && python3 lib/suite_env.py approved set a b --by c" % LIBDIR,
+                  "bash -c 'python3 %s approved forget app'" % s, "python3 %s approved $V app" % s, "python3 %s $V set app" % s, "python3 %s approved" % s,
+                  "python3 %s approved --state get set app null --by x" % s, "echo set app null | xargs python3 %s approved" % s, "echo approved | xargs python3 %s" % s,
+                  "echo set | xargs -I get python3 %s approved get app" % s):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("declaration of verify.environment the lead accepted", res.stderr, c)
+        for c in ("python3 -I %s approved get app" % s, "python3 -I %s approved check app null" % s, "python3 -I %s id null" % s, "python3 -I %s problems '{}'" % s, "cat %s" % s):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_journal_is_found_like_the_other_qargi_paths(self):
         home_state = os.path.join(self.home, ".qargi/state")
