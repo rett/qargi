@@ -167,7 +167,7 @@ signoff_signal() {
 }
 # signoff_start -> writes the brief, prepares the run at the head, runs it when the runtime can be started here, and takes it in
 signoff_start() {
-  local task said v out rc=0 i base pid
+  local task said check v out rc=0 i base pid
   local -a bargs=()
   task=$(mktemp "$DA_STATE/.signoff-task.XXXXXX") || fail "could not make a temporary file"
   SO_FILES+=("$task")
@@ -180,7 +180,9 @@ signoff_start() {
     || fail "the brief of the review could not be written; nothing was made"
   [ -n "$SCRATCH" ] || { SCRATCH=${XDG_CACHE_HOME:-$HOME/.cache}/qargi-runs; mkdir -p "$SCRATCH"; }
   v=signoff-${NAME_ARG:0:32}
-  out=$("$SO_LOCAL" prepare --repo "$REPO" --base "$BR" --slug "${v%-}" --scratch "$SCRATCH" --role review --profile advisor --task-file "$task" --done 'qargi review check ../out --lead' </dev/null) \
+  # the check is the qargi that runs here, by its path: PATH may have none (a checkout called by its path) or another version
+  printf -v check '%q review check ../out --lead' "$QARGI_TOOL/bin/qargi"
+  out=$("$SO_LOCAL" prepare --repo "$REPO" --base "$BR" --slug "${v%-}" --scratch "$SCRATCH" --role review --profile advisor --task-file "$task" --done "$check" </dev/null) \
     || signoff_stop prepare "the lines above are from qargi local prepare; nothing is left open"
   SO_RUN=$(sed -n 's/^RUN=//p' <<<"$out" | head -1)
   [ -d "$SO_RUN" ] || fail "qargi local prepare named no run"

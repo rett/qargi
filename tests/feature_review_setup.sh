@@ -79,11 +79,13 @@ while IFS= read -r l; do printf '%s\n' "\$l"; [ "\$l" != 'read the diff' ] || gr
 S
 }
 CHANGE='sed -e "s/name: old/name: new/" -e "s/--all/--quick/" .github/workflows/old.yml > .github/workflows/new.yml; git rm -q .github/workflows/old.yml; echo "echo x" > tests/test_x.sh; echo "echo faster" > tests/run.sh'
+: > "$T/starts"
 mkfifo "$T/gate"
+go() { timeout 60 bash -c 'echo go > "$1"' go "$T/gate" || no "nobody waits at the gate"; }   # lets the reviewer of waits() go on; a reviewer that never came does not hold the test
 waits() { # the reviewer of says(), after a line in $T/gate
   mv "$T/reviewer" "$T/reviewer.accept"; printf 'read -r _ < "%s"\n. "%s"\n' "$T/gate" "$T/reviewer.accept" > "$T/reviewer"
 }
 later() { # NAME [OPTION]: the review of NAME in the background (BG, $T/bg.out), up to where its reviewer waits for a line in $T/gate
   local n; n=$(wc -l < "$T/starts"); "$DA" feature review "$@" --project app --scratch "$T/scr" > "$T/bg.out" 2>&1 & BG=$!
-  wait_until '[ "$(wc -l < "$T/starts")" -gt '"$n"' ]' 60
+  wait_until '[ "$(wc -l < "$T/starts")" -gt '"$n"' ] || ! kill -0 "$BG" 2>/dev/null' 120
 }

@@ -34,7 +34,7 @@ refused "--again asks nobody" signoff-revised died --again
 refused "a second --again is refused as the first" signoff-revised died --again
 feature hurry 'echo h > h.txt'; says accept; waits; n=$(wc -l < "$T/starts")
 setsid "$DA" feature review hurry --project app --scratch "$T/scr" > "$T/bg.out" 2>&1 & BG=$!
-wait_until '[ "$(wc -l < "$T/starts")" -gt '"$n"' ]' 60
+wait_until '[ "$(wc -l < "$T/starts")" -gt '"$n"' ] || ! kill -0 "$BG" 2>/dev/null' 120
 kill -TERM "$BG"; wait "$BG"; rc=$?   # the reviewer still waits: the verb ends without it
 { [ "$rc" = 143 ] && grep -qF 'interrupted: no sign-off was written' "$T/bg.out" && grep -q '^sign-off: a review of this head is open' <<<"$(note_of hurry)"; } && ok "a signal stops the reviewer and the verb at once" || no "signal: rc=$rc $(cat "$T/bg.out")"
 "$DA" local clean "$(jq -r .run "$T/s/history/signoff/app-hurry.json")" --discard >/dev/null 2>&1
@@ -48,12 +48,12 @@ feature pair 'echo p > p.txt'; says accept; waits
 later pair
 review pair; { [ "$rc" = 1 ] && saw 'another review of feature/pair is running'; } && ok "a second review of the same feature waits for no one: it is refused" || no "two at once: rc=$rc $(out)"
 QARGI_LEAD=lead-two review pair; [ "$rc" = 1 ] && ok "and so is another lead's" || no "another lead: rc=$rc $(out)"
-echo go > "$T/gate"; wait "$BG"; rc=$?; [ "$rc" = 0 ] && ok "(control) the first one ends with its sign-off" || no "the first: rc=$rc $(cat "$T/bg.out")"
+go; wait "$BG"; rc=$?; [ "$rc" = 0 ] && ok "(control) the first one ends with its sign-off" || no "the first: rc=$rc $(cat "$T/bg.out")"
 
 # --- 3. a revise that comes in while the reviewer works
 feature meet 'echo m > meet.txt'; says accept; waits; later meet
 jq -c --arg h "$(tip meet)" 'select(.entry_kind == "review") | del(.signoff) | .id = "00000000000000fc" | .slug = "found-it" | .verdict = "revise" | .base = "feature/meet" | .base_sha = $h' "$HF" | head -1 >> "$HF"
-echo go > "$T/gate"; wait "$BG"; rc=$?
+go; wait "$BG"; rc=$?
 { [ "$rc" = 1 ] && grep -q '^verdict: accept' "$T/bg.out" && grep -q '"code":"signoff-disputed"' "$T/bg.out" && grep -q '^sign-off: disputed' <<<"$(note_of meet)"; } \
   && ok "an accept taken in beside a revise ends with exit 1" || no "accept beside a revise: rc=$rc $(cat "$T/bg.out")"
 exit "$fail"

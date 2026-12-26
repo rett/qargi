@@ -29,7 +29,7 @@ says accept; waits
 old=$(tip mid2); git -C "$R" branch -q agent/mid2-task feature/mid2; commit_on "$R" agent/mid2-task 'echo task > task.txt'
 later mid2   # a run without a report is dropped by the next call
 "$DA" feature merge mid2 agent/mid2-task --project app > "$T/o" 2>&1 || no "(setup) merge of a task: $(cat "$T/o")"
-echo go > "$T/gate"; wait "$BG"; rc=$?
+go; wait "$BG"; rc=$?
 { [ "$rc" = 1 ] && [ "$(tip mid2)" != "$old" ] && grep -qF 'has no sign-off (head-moved)' "$T/bg.out" && [ "$(marks)" = "$m" ]; } && ok "a head that moves while the review runs: no mark" || no "moved: rc=$rc $(marks) $(cat "$T/bg.out")"
 jq -c --arg h "$old" 'select(.signoff) | del(.signoff) | .id = "00000000000000fe" | .slug = "finds-one" | .verdict = "revise" | .base = "feature/mid2" | .base_sha = $h' "$HF" | head -1 >> "$HF"
 says accept; review mid2

@@ -11,6 +11,9 @@ fail=0 rc=0
 # shellcheck source=feature_review_setup.sh
 . tests/feature_review_setup.sh
 
+# another qargi on PATH, as on a host that has a version installed: nothing here may call it
+mkdir "$T/decoy"; printf '#!/bin/sh\necho "$*" >> "%s"\nexit 9\n' "$T/decoy.called" > "$T/decoy/qargi"; chmod 755 "$T/decoy/qargi"; export PATH=$T/decoy:$PATH
+
 # --- 1. a runtime of the lead's own session: two commands
 "$DA" feature start two --project sess >/dev/null 2>&1; commit_on "$T/sess" feature/two 'echo s > s.txt'; HF=$T/s/history/sess.jsonl; says accept
 srev() { run "$DA" feature review "${SF:-two}" --project sess --scratch "$T/scr" "$@"; }
@@ -18,7 +21,9 @@ srev; SR=$(jq -r .run "$T/s/history/signoff/sess-two.json")
 { [ "$rc" = 4 ] && saw "hand it this task block.*: $SR/task.md" && saw '2. when it is done: qargi feature review two$' && [ -f "$SR/task.md" ] && [ "$(marks)" = 0 ] && ! saw 'hint:'; } \
   && ok "the first names the task block and the command that takes the report in (exit 4)" || no "in session: rc=$rc $(out)"
 srev; { [ "$rc" = 4 ] && [ "$(jq -r .run "$T/s/history/signoff/sess-two.json")" = "$SR" ]; } && ok "asked too early it names them again and starts nothing" || no "too early: rc=$rc $(out)"
-"$DA" local report "$SR" < "$T/report" >/dev/null 2>&1; run "$DA" review check "$SR/out" --lead
+"$DA" local report "$SR" < "$T/report" >/dev/null 2>&1; DONE=$(sed -n 's/^DONE: //p' "$SR/task.md" | tail -1)
+[ "$DONE" = "$DA review check ../out --lead" ] && (cd "$SR/clone" && bash -c "$DONE") >/dev/null 2>&1 && ok "the member's DONE runs the qargi that asked, not the one on PATH" || no "DONE: $DONE"
+run "$DA" review check "$SR/out" --lead
 { [ "$rc" = 0 ] && [ "$(marks)" = 0 ] && grep -q '^sign-off: none' <<<"$(note_of two sess)"; } && ok "a review check by hand of that very run is no sign-off" || no "check by hand: rc=$rc $(out)"
 srev; { [ "$rc" = 0 ] && [ "$(marks)" = 1 ] && [ "$(open_runs)" = 0 ]; } && ok "the second takes it in: a sign-off and a closed run" || no "second: rc=$rc $(out)"
 # a revise that waits to be taken in is not lost to --again
@@ -70,4 +75,5 @@ QARGI_ACTOR=lead-one:coord:odd:1 run "$DA" history repair --project sess; { [ "$
 run "$DA" history repair --project sess
 { [ "$rc" = 0 ] && ! grep -q cut-off-line "$HF" && [ "$(grep -c cut-off-line "$(sed -n 's/^kept: //p' "$T/o")")" = 2 ] && grep -q '"history:repair"' "$T/s/audit.log"; } && ok "history repair moves both to a kept file and logs it" || no "repair: rc=$rc $(out)"
 run "$DA" history repair --project sess; { [ "$rc" = 0 ] && saw 'nothing was changed'; } && ok "and then there is nothing left to repair" || no "second repair: rc=$rc $(out)"
+[ ! -e "$T/decoy.called" ] && ok "the other qargi on PATH was never called" || no "called: $(cat "$T/decoy.called")"
 exit "$fail"
