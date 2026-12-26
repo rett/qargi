@@ -61,7 +61,8 @@ API (lib/check_record.py is imported as C; its errors and the Ledger are used as
         5. on a non-fast-forward rejection (another writer moved the ref after the fetch), start again from 1. That is git's own
            refusal (non-fast-forward, fetch first), the remote's refusal of an incorrect old value (a concurrent push won the
            remote's compare-and-swap after both passed its hooks), or any other refusal of the remote while the ref no longer names
-           the fetched tip; any other refusal, a pre-receive hook's included, ends the call without a retry.
+           the fetched tip. The remote's refusal because another push holds the lock of the ref is tried again too, after a short
+           wait: the ref does not show that push yet. Any other refusal, a pre-receive hook's included, ends the call without a retry.
       Never raises for a failed fetch, conflict, rejection or remote error: each is reported through report(message) (default:
       one line on stderr) and returned, since a failed push does not change the verb's result, status line or exit code, and the
       records stand in the ledger. A remote that check_remote refuses or a tree that is not an oid is reported and `failed` too.
@@ -75,7 +76,7 @@ How cr-run uses it: with --remote, `f = fetch(repo, remote, key.tree)` under the
 `error`, exit 1, nothing written), then every record goes through `ledger.append(key, obj, signer, known=f.records)` (a later fetch
 MAY refresh f); after the last record, `push_records(repo, remote, ledger, key.tree)`, whose outcome never changes the exit code.
 cr-merge's gate phase does the same for (T, O)."""
-import hashlib, os, re, signal, subprocess, sys  # noqa: E401
+import hashlib, os, re, signal, subprocess, sys, time  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -95,6 +96,11 @@ PUSH_OPTIONS = ('--porcelain', '--no-verify', '--no-follow-tags', '--no-signed',
 OID_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
 NONFF_RE = re.compile(r'\[rejected\] \((non-fast-forward|fetch first)\)|\[remote rejected\] \(incorrect old value provided\)')
+# another push holds the lock of the ref and has not moved it yet: the ref still names the fetched tip, and git calls a new ref one
+# that already exists
+BUSY_RE = re.compile(r'\[remote rejected\] \((reference already exists|failed to update ref|cannot lock ref)\b')
+BUSY_WAIT = 0.25   # seconds before the next round after such a refusal, doubled each time (3.75 s in all over the five rounds)
+_pause = time.sleep
 
 
 class RefError(Exception):
@@ -413,9 +419,10 @@ def _union_commit(repo, tree, tip, files):
 # ---- the push (spec 9.3 steps 4 and 5) ---------------------------------------------------------------------------------------------
 
 def _push(repo, remote, commit, tree, timeout):
-    """Push COMMIT:refs/check-record/1/<tree>, a fast-forward -> ('ok' | 'non-ff' | 'rejected' | 'error', detail): non-ff is git's
+    """Push COMMIT:refs/check-record/1/<tree>, a fast-forward -> ('ok' | 'non-ff' | 'busy' | 'rejected' | 'error', detail): non-ff is git's
     own refusal of a push that is not a fast-forward of the remote ref, or the remote's when the ref no longer held the old value
-    (a concurrent push won its compare-and-swap); rejected is any other refusal of the remote."""
+    (a concurrent push won its compare-and-swap); busy is the remote's refusal while another push holds the lock of the ref;
+    rejected is any other refusal of the remote."""
     ref = ref_name(tree)
     rc, out, err = _git(repo, ['push'] + list(PUSH_OPTIONS) + ['--', remote, '%s:%s' % (commit, ref)], timeout=timeout)
     for line in out.decode('utf-8', 'replace').splitlines():
@@ -427,6 +434,8 @@ def _push(repo, remote, commit, tree, timeout):
             return 'ok', summary
         if flag == '!' and NONFF_RE.search(summary):
             return 'non-ff', summary
+        if flag == '!' and BUSY_RE.search(summary):
+            return 'busy', '%s %s' % (summary, _tail(err))
         if flag == '!':
             return 'rejected', '%s %s' % (summary, _tail(err))
         return 'error', '%s %s' % (summary, _tail(err))
@@ -510,13 +519,15 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
                 asked, now = _remote_value(repo, remote, tree, timeout)
                 if asked and now != tip:   # the remote's compare-and-swap lost a race: the ref moved after the fetch
                     outcome = 'non-ff'
-            if outcome != 'non-ff':
+            if outcome == 'busy' and n < limit:
+                _pause(BUSY_WAIT * 2 ** (n - 1))
+            if outcome not in ('non-ff', 'busy'):
                 report('%s not pushed to %s: %s' % (ref, remote, detail))
                 return PushResult('failed', n, tip, detail=detail)
             last = detail
         finally:
             if priv:
                 _drop_ref(repo, priv, tip)
-    detail = 'rejected as not a fast-forward %d times (%s): another writer kept moving it' % (n, last)
+    detail = 'refused %d times because of another writer, who kept moving it or held its lock (%s)' % (n, last)
     report('%s not pushed to %s: %s' % (ref, remote, detail))
     return PushResult('failed', n, None, detail=detail)

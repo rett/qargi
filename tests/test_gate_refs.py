@@ -569,6 +569,44 @@ class Race(unittest.TestCase):
         self.assertEqual(w.tree_files(res.commit), dict(w.ledger_files(A), **w.ledger_files(B)))
         self.assertEqual([ln[2] for ln in w.hook_log()], [w.ref, w.ref])
 
+    def lock(self, w):
+        """The lock another push holds on the record ref of the remote, which it has not moved yet."""
+        path = os.path.join(w.rem, w.ref + '.lock')
+        write(path, b'')
+        return path
+
+    def test_ref_locked_by_another_push(self):
+        """The remote refuses a push while another one holds the lock of the ref: the ref is still absent, or names the fetched tip, so
+        nothing shows that push yet. A waits and pushes again, for a new ref and for one that exists."""
+        w = World(self)
+        for variant in (1, 2):
+            w.run(A, variant=variant)
+            path = self.lock(w)
+            waits = []
+
+            def released(seconds):
+                waits.append(seconds)
+                os.unlink(path)
+            with mock.patch.object(G, '_pause', released):
+                res, msgs = w.push(A)
+            self.assertEqual((res.status, res.attempts, msgs, waits), ('pushed', 2, [], [G.BUSY_WAIT]), res)
+            self.assertEqual(w.tree_files(w.remote_tip()), w.ledger_files(A))
+
+    def test_lock_that_stays(self):
+        """A lock that nobody releases ends the call after five rounds, reported once, with the records in the ledger."""
+        w = World(self)
+        w.run(A)
+        before = w.ledger_files(A)
+        self.lock(w)
+        waits = []
+        with mock.patch.object(G, '_pause', waits.append):
+            res, msgs = w.push(A)
+        self.assertEqual((res.status, res.attempts, len(msgs)), ('failed', 5, 1), res)
+        self.assertEqual(waits, [G.BUSY_WAIT * k for k in (1, 2, 4, 8)])
+        self.assertIn('refused 5 times', msgs[0])
+        self.assertIsNone(w.remote_tip())
+        self.assertEqual(w.ledger_files(A), before)
+
     def test_at_most_five_attempts(self):
         """A writer that wins every race: A stops after 5 fetch-and-push rounds in all, reports it, and its records stand. An
         `attempts` above 5 is cut to 5."""
@@ -597,8 +635,8 @@ class Race(unittest.TestCase):
         self.assertEqual(res.status, 'pushed')
 
     def test_concurrent_writers(self):
-        """Two principals push at the same time, round after round: both always land, each within 2 attempts (git's non-fast-forward
-        refusal, or the remote's lost compare-and-swap when both pushes passed the hook), the history is linear and every update the
+        """Two principals push at the same time, round after round: both always land (after git's non-fast-forward refusal, the
+        remote's lost compare-and-swap when both pushes passed the hook, or a lock the other push held), the history is linear and every update the
         remote saw was a fast-forward of the one record ref."""
         w = World(self)
         results = {A: [], B: []}
@@ -617,7 +655,6 @@ class Race(unittest.TestCase):
                 t.join(120)
         for p in (A, B):
             self.assertEqual([r.status for r in results[p]], ['pushed'] * 3, results[p])
-            self.assertTrue(all(r.attempts <= 2 for r in results[p]), results[p])
         tip = w.remote_tip()
         self.assertEqual(w.tree_files(tip), dict(w.ledger_files(A), **w.ledger_files(B)))
         for line in git(w.rem, 'rev-list', '--parents', tip).splitlines():
