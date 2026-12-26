@@ -19,6 +19,7 @@ sys.path.insert(0, TESTS)
 import rolecard as RC  # noqa: E402
 import commands as C  # noqa: E402
 import test_guard as TG  # noqa: E402  (its in-process judge: the guard of any revision in this process)
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 
 PY = [sys.executable, "-B", "-I"]
 SCOPE_LINE = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?SCOPE:[ \t]*(.*)$")        # the line review check reads as the limit of a run (lib/review_check.py)
