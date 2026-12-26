@@ -211,6 +211,8 @@ class Unread(Base):
             self.assertIn("not understood, so any verb could be on the list", r.stderr)
             self.passed(self.q("backlog", "list"))                         # one that only reads
             self.passed(self.q("prefs", "show"))
+            for verb in prefs.OWN_KEY:                                     # they refuse it themselves, with the reason
+                self.passed(self.q(*verb.split(), "x", "--plan", "0" * 12))
             self.passed(self.q("backlog", "add", "--approved", "yes"))
 
     def test_without_the_key_no_verb_is_touched(self):

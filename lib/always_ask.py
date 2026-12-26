@@ -20,7 +20,7 @@ import procenv  # noqa: E402
 import refusal  # noqa: E402
 
 # the verbs that without a --plan print their plan and change nothing; a form that acts at once is named: the option that asks for it
-PLANS = {"backlog done": (), "branch prune": ("--agents",), "upstream sync": (), "upgrade": (), "feature finish": ()}
+PLANS = {"backlog done": (), "branch prune": ("--agents",), "upstream sync": ()}
 OWN_JSON = ("campaign", "flow", "medium", "artifact", "generator", "render", "gate", "secret-scan", "owner", "history", "suite")     # bin/qargi runs these before its --json wrapper
 
 
@@ -110,7 +110,7 @@ def judge(words):
     got, places = options(words[n:], opts)
     if "--json" in got and words[0] not in OWN_JSON and not env.get("QARGI_NO_JSON_WRAP"):          # lib/jsonplan.py runs this call again without it, and that one is judged
         return words
-    if not gated(approvals.load(), verb):
+    if verb in prefs.OWN_KEY or not gated(approvals.load(), verb):          # feature finish and upgrade have a rule of their own and judge a file that cannot be read themselves
         return words
     frm, bad = asked(verb, words[n:], got)
     if not frm and not bad:
