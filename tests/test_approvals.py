@@ -18,12 +18,15 @@ AT_A_TERMINAL = {"prefs set", "prefs unset"}     # at the terminal only for a ch
 
 
 def described():
-    """{verb: the options the command description gives it}"""
+    """{verb: the options the command description gives it}, with the action of a verb that reads which writes (C.ACTOR_WORDS) as a verb of its own"""
     out = {}
     for area, spec in C.COMMANDS.items():
         verbs = spec.get("verbs")
         for name, v in (verbs.items() if isinstance(verbs, dict) else [("", spec)]):
             out[(area + " " + name).strip()] = {o["flag"] for o in v.get("opts", ())}
+    for (area, name), words in C.ACTOR_WORDS.items():
+        for w in words:
+            out[" ".join(filter(None, (area, name, w)))] = set()
     return out
 
 

@@ -9,14 +9,18 @@ The order is close, sync, sign-off, verify, finish: a pass counts only for the t
 1. Close the feature: no open run (`qargi local list --scratch DIR`; `qargi-verify` says what open means) and no further task. Later work goes into another feature.
 2. `qargi feature sync NAME`. If it merged anything, run the covering checks of the merged head (what the feature changed and what came in, never the whole suite), and fix a red one before the sign-off.
 
-## The advisor sign-off
+## The sign-off
 
-1. Write to a scratch file: the head (`git rev-parse feature/NAME`), the diff stat from `qargi feature status NAME`, each task's report line, the verdicts of the gates run so far, and the lines "the whole suite runs after your verdict, so there is no suite verdict yet" and "do not run the whole suite, and run no tests while a feature verify is running". Write the diff to a file too.
-2. Prepare a review run (`qargi local prepare --role review --profile advisor --base feature/NAME`, then as `qargi-task` says). The `BASE_SHA` it prints must be the head you will verify.
-3. Dispatch it with a full task block: TASK "review this diff for the risk", the paths of the brief and the diff, `--done 'qargi review check ../out --lead'` (run from the clone).
-4. Take it in with `qargi review check OUT --lead`, read its verdict, close the run with `qargi local clean`.
+`qargi feature review NAME` writes the brief, gets an independent report on exactly this head, records the verdict and closes the run.
 
-The verdict is advice only: it neither passes a failed check nor fails a passing one. Quote it verbatim in the message that asks the owner for the finish, never in `--approved`: that field holds only the owner's own words. Fix what you accept before the run: the new head needs its covering checks and a sign-off of the fix (on the diff since the signed-off head).
+- **Accept** (exit 0): verify, then finish.
+- **Revise** (exit 1): read the report it names. Settle each finding in a new commit (a fix, or a text that says why it is none), run the covering checks of the new head and review that. Nothing else clears a revise, or a report whose verdict cannot be read (`signoff-disputed`): `--again` is refused on such a head. Only a reviewer that itself failed without a verdict may be replaced with `--again`.
+- **Exit 4**: the reviewer is a member of your own session. Hand it the task block that is named, then type the command again.
+- **`signoff-not-taken`**: there is no sign-off; do what its lines say.
+- **`signoff-history-damaged`**: look at the lines it names, then `qargi history repair` and review again.
+- **A join** needs a sign-off of its own only when a conflict was resolved by hand or work was added on it, or both members changed the same CI definition in different ways. A clean join of signed features needs none, and `qargi feature status JOIN` says which it is.
+
+The verdict is advice only: it neither passes a failed check nor fails a passing one. Quote it verbatim in the message that asks the owner for the finish, never in `--approved`: that field holds only the owner's own words.
 
 ## Before the run
 

@@ -345,6 +345,37 @@
             },
             "x-when": "entry_kind is review",
             "description": "What the reviewer's manifest records under tests_run (a list of names or a count); null when it records none."
+          },
+          "signoff": {
+            "type": "object",
+            "required": ["head", "tree", "base", "ci_files"],
+            "properties": {
+              "head": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                "description": "The commit signed off; it is the base_sha of the entry."
+              },
+              "tree": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                "description": "The tree of that commit."
+              },
+              "base": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                "description": "The commit of develop the review began at. The mark counts while develop still holds it."
+              },
+              "ci_files": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "x-text": true
+                },
+                "description": "The changed CI definitions that the report named and accepted, both names of a moved file; empty when the feature changes none."
+              }
+            },
+            "x-when": "entry_kind is review and qargi feature review wrote it for an accept",
+            "description": "The mark of the sign-off of a feature: the entry accepts exactly this head and tree. Only qargi feature review writes it; an import of a lead-state bundle takes it off."
           }
         }
       },

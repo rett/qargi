@@ -3,6 +3,11 @@
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
 622 bash tests/test_flow.sh
+134 bash tests/test_feature_review.sh
+145 bash tests/test_feature_review_again.sh
+135 bash tests/test_feature_review_session.sh
+170 bash tests/test_feature_review_fail.sh
+13 python3 tests/test_signoff.py
 695 bash tests/test_signin_copy.sh
 822 bash tests/test_review.sh apply
 498 bash tests/test_review.sh scrub

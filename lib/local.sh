@@ -20,6 +20,7 @@
 #   local.sh clean RUN_DIR [--discard] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
 #                                        a file OUT holds beside the standard set (proposed-*.diff, say), or that the saved copy of verify or a retained copy of an earlier attempt holds, is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
+#                                        the run of an open feature review is refused, with --discard its report is kept in STATE/history/signoff first (signoff_run_guard)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
 #   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN --approved WORDS]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
@@ -1003,6 +1004,19 @@ remove_tree() { rm -rf --one-file-system -- "$1" && gone "$1"; }
 # guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
 guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
+# signoff_run_guard RUN [KEEP]: the run of an open `qargi feature review` (a record of history/signoff names it, and its report is not taken in) holds a verdict that is
+# nowhere else yet, so it is not dropped unseen, whether it is there, gone or half removed: refused, or with KEEP (--discard) what its reviewer wrote is kept in
+# history/signoff first, where a revise counts against its head, and the verb ends when that fails. Every way of clean that takes the directory of a run ends in clean RUN.
+signoff_run_guard() {
+  local res name
+  set -- "$1" "${2:-}" "$DA_STATE"/history/signoff/*.json
+  [ -e "$3" ] || [ -L "$3" ] || return 0
+  res=$(python3 -I "$QARGI_TOOL/lib/signoff.py" guard --run "$1" ${2:+--keep} </dev/null) || fail "whether $1 is an open review of a feature could not be told, or its report not kept: nothing was removed"
+  name=$(jq -r '.feature // ""' <<<"$res") && [ -n "$name" ] || return 0
+  [ -n "$2" ] || refuse clean-review-open run="$(refusal_text "$1")" name="$(refusal_text "$name")"
+  if jq -e .held <<<"$res" >/dev/null; then echo "$1 is an open review of feature/$name; its verdict ($(jq -r .verdict <<<"$res")) and its report are kept: $(jq -r '.report // "in the history"' <<<"$res")"
+  else echo "$1 is an open review of feature/$name, and its reviewer left no report"; fi
+}
 legacy_remove_work() {
   if [ -n "${2:-}" ]; then remove_tree "$2" || return 1; fi
   remove_tree "$1"
@@ -2962,6 +2976,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     RUN=$(readlink -m -- "${RUN%/*}")/${RUN##*/}   # resolve the parent, never a replacement at RUN itself
     actor_run_check "local clean" "$RUN" || exit $?   # a coordinator label: the run this clean removes (the path as resolved just above) is of its feature
     lc_ready "$RUN" ready-clean || exit 3
+    signoff_run_guard "$RUN" "$DISCARD"
     if [ -n "${QARGI_ARCHIVE_RUN:-}" ]; then
       [ "$QARGI_ARCHIVE_RUN" = "$RUN" ] && [ -d "$RUN" ] && [ "$LC_SCHEMA" != true ] \
         && [ -n "${QARGI_SNAP_CACHE:-}" ] && [ -f "$DA_STATE/runs-archive/${RUN##*/}.tar.gz" ] \
@@ -3518,6 +3533,8 @@ $vout}"
       fi
       [ "$drc" = 0 ] || exit "$drc"
     fi
+    # another run in an open review of a feature would take the place of the report that is there: feature review --again keeps that one and prepares a run of its own
+    for a in "$@"; do [ "$a" != --again ] || signoff_run_guard "$RUN"; done
     DRY=''
     for a in "$@"; do [ "$a" != --dry-run ] || DRY=1; done
     if [ -z "$DRY" ]; then

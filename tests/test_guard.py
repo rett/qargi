@@ -7843,12 +7843,17 @@ class HistoryScripts(HookCase):
         self.refused("python3 history.py --json", self.WHY, cwd=lib)
         self.refused("python3 lib/history_write.py suite", self.WHY, cwd=os.path.dirname(lib))
 
+    def test_refuses_the_writer_of_the_sign_off_mark(self):
+        """lib/signoff.py is what `qargi feature review` writes the mark of a sign-off with: any use of the tool's own file is that verb, the lead's."""
+        for c in ("python3 -I %s/signoff.py take --project demo", "python3 %s/signoff.py record x --run y", "bash -c 'python3 -I %s/signoff.py state'"):
+            self.refused(c % self.LIB, "qargi feature review writes the feature marshal")
+
     def test_a_history_py_that_is_not_the_tools_is_not_refused(self):
         os.makedirs(os.path.join(self.clone, "lib"))
-        for name in ("history.py", "history_write.py"):
+        for name in ("history.py", "history_write.py", "signoff.py"):
             with open(os.path.join(self.clone, "lib", name), "w") as f:
                 f.write("")
-        for c in ("python3 lib/history.py --json", "python3 -I lib/history_write.py suite", "cd lib && python3 history.py", "cat %s/history.py" % self.LIB,
+        for c in ("python3 lib/history.py --json", "python3 -I lib/history_write.py suite", "python3 -I lib/signoff.py take", "cd lib && python3 history.py", "cat %s/history.py" % self.LIB,
                   "grep -n def %s/history_write.py" % self.LIB, "echo python3 %s/history.py" % self.LIB, "python3 -m unittest tests/test_history.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))

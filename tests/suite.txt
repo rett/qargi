@@ -130,6 +130,14 @@ full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_p
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
 # Not a measurement on the reference machine: 79 s alone on a second host of 8 CPUs at a load under 2; re-recorded at the next whole run. Budget ceil(79 * 1.10) = 87 s.
 full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/gitflow.sh lib/history.py lib/lead_usage.py lib/refusals.json
+# What counts as a sign-off (lib/signoff.py), on scratch repositories and written histories: recorded on a second host, not the reference machine.
+fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check-files.json lib/history.py lib/reports.py tests/test_signoff.py
+# The sign-off of a feature (qargi feature review), in four steps that share tests/feature_review_setup.sh: each review by the stand-in runtime is a whole local run
+# (prepare, run, verify, check, clean). Not measured on the reference machine but on a second host that carried other work; re-recorded at the next whole run.
+full | par | 900 | 148 | bash tests/test_feature_review.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review.sh
+full | par | 900 | 188 | bash tests/test_feature_review_fail.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_fail.sh
+full | par | 900 | 160 | bash tests/test_feature_review_again.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_again.sh
+full | par | 900 | 149 | bash tests/test_feature_review_session.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_session.sh
 # A join of two features (lib/feature.sh join_*): merge, verify, finish and its completion of about fifteen features of a scratch project. Not a measurement on the
 # reference machine: 173 s alone on a second host of 8 CPUs at a load under 2, with the case of a graft file beside a join; re-recorded at the next whole run.
 # Budget ceil(173 * 1.10) = 191 s; timeout about three times what it took on a development host that carried other load.
@@ -237,7 +245,7 @@ full | par | 1400 | 47 | bash tests/test_local_run.sh report | lib/local*.sh lib
 full | par | 1300 | 44 | bash tests/test_local_run.sh request | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
 # A private copy of the members' sign-in (dispatch.home.link[].private), its automatic refresh, the lane lock of a plain link (it outlives a killed runner, a replaced file is noticed), the holder line, --wait and local list --lanes: 94 cases, about 100 local prepare and run starts; 345 s alone on this host (not the reference machine) before the review rework of the lane, 410 s after it with a little load beside it, so the budget (380 s, unchanged here) is re-recorded from the next whole run; the timeout 1200 s.
 full | par | 2400 | 382 | bash tests/test_signin_copy.sh | lib/local*.sh lib/local*.py lib/lane.py lib/provider.py lib/providers/* lib/refusals.json lib/refusal.py tests/fixtures.sh tests/attempt_fixture.py
-full | par | 650 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/project_profile.py lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
+full | par | 650 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/feature_review.sh lib/project_profile.py lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
 fast | par | 300 | 2 | bash tests/test_cred.sh | lib/cred.sh
 full | par | 480 | 107 | bash tests/test_packs.sh | lib/packs.sh
 full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md packs/media/* packs/generators/*
