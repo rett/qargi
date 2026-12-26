@@ -151,6 +151,15 @@ r = subprocess.run(["codex", "--version"], stdout=subprocess.PIPE, stderr=subpro
 print(p[:2] == [os.path.join(hermetic.ROOT, "bin"), os.path.join(hermetic.ROOT, "stop")], sorted(os.listdir(p[1])) == hermetic.stop_names(), r.returncode != 0)' "$SRC/tests" 2>&1)
 [ "$out" = "True True True" ] && ok "hermetic.py: the same native stops, right after ROOT/bin on PATH" || no "hermetic.py native stops: $out"
 
+# 6c. a qargi of the host is not on PATH, and what lies beside it still is
+mkdir -p "$T/host bin"; printf '#!/bin/sh\necho host\n' > "$T/host bin/qargi"; cp "$T/host bin/qargi" "$T/host bin/beside"; chmod 755 "$T/host bin/"*
+out=$(cd / && env TMPDIR="$T/outer" PATH="$T/host bin:$PATH" bash -c 'set -u; . "$1/tests/hermetic.sh"; echo "[$(type -P qargi)] $(beside) ${_path-unset}"' _ "$SRC" 2>&1)
+[ "$out" = "[] host unset" ] && ok "hermetic.sh: the qargi of the host is hidden, the program beside it is not" || no "hermetic.sh hides qargi: $out"
+out=$(cd / && env TMPDIR="$T/outer" PATH="$T/host bin:$PATH" python3 -I -c 'import shutil, subprocess, sys
+sys.path.insert(0, sys.argv[1]); import hermetic
+print(shutil.which("qargi"), subprocess.run(["beside"], stdout=subprocess.PIPE, text=True).stdout.strip())' "$SRC/tests" 2>&1)
+[ "$out" = "None host" ] && ok "hermetic.py: the same" || no "hermetic.py hides qargi: $out"
+
 # 7. spawn_bg records the pid of a background process and kill_bg (the EXIT trap of hermetic.sh) kills it by pid
 cat > "$T/bg.sh" <<EOF
 #!/usr/bin/env bash
