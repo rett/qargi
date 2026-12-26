@@ -333,7 +333,7 @@ def lead_lines(root=None, project=None, state=None):
     lines.append("Verbs that take --plan, by area: %s (`qargi AREA`). They print a token; an asked one (`qargi help approvals`) takes --plan TOKEN --approved \"the owner's words\". "
                  "Run --dry-run just before asking: tokens die when the plan changes." % ", ".join(plan_areas()))
     lines.append("The person's, at a terminal: %s." % ", ".join(TERMINAL))
-    lines.append("By hand with git, a push or a merge into a long-lived branch is asked, unless lead.push covers it.")
+    lines.append("Plain git: any push, and any merge into a long-lived branch, is asked; lead.push covers only its pattern's pushes.")
     lines.append("Wait for runs with `qargi local list`, never a process loop.")
     lines.append("Hand commits on a release or hotfix branch: `qargi release fix VER --record` journals them, needs no approval and says if they are inside "
                  "the cut; else push takes its own plan. Branch deleted or rewritten by hand: `qargi ref record`; made: `qargi ref note`.")
@@ -468,7 +468,7 @@ def main(argv):
     out = card(role, project, run)
     if role == "lead" and not as_json:                           # the owner's rules come first, for a runtime whose session starts with this verb; the document is the card alone
         import prefs
-        rules = prefs.block_or_line(project or prefs.here())
+        rules = prefs.block_or_line(project)
         if rules:
             sys.stdout.write(rules + "\n\n")
     sys.stdout.write(json.dumps(out) + "\n" if as_json else out["card"] + "\n")

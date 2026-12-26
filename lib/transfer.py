@@ -1000,6 +1000,16 @@ def _trailer_hold(doc, stored):
     return hit
 
 
+REPO_PATH = "repo.path"
+
+
+def rules_hold(project, stored):
+    """Whether an import leaves the repository of PROJECT and its stored answers alone: the owner's rules of the project ask more (lib/prefs.py leftover), and a
+    session in that repository would no longer read them."""
+    got = prefs.leftover(project) if prefs.PROJECT.match(project) and isinstance(stored, dict) and isinstance(stored.get("repo"), dict) and isinstance(stored["repo"].get("path"), str) else None
+    return bool(got and got[0])
+
+
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
     and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
@@ -1053,6 +1063,8 @@ def gate_answers(archive):
                 else:
                     del node[names[-1]]
                 hit.append(key)
+        if rules_hold(m.group(1), stored) and _held_exact(doc, ["repo", "path"], stored["repo"]):
+            hit.append(REPO_PATH)
         if hit:
             archive[path] = (jdump(doc), archive[path][1])
             changed.append((path, hit))
@@ -1071,6 +1083,50 @@ def trailer_rule_on(path):
 _ABSENT = object()
 
 
+def owned_refs_changes(planned, plan):
+    """The lines of the plan that name a change of runs.owned_refs: which changed refs verify and clean accept is the lead's answer, and a file named as changed does
+    not say so. Nothing is held back for it: local clean uses an answer of today only while it equals the copy project set recorded (lib/owned_approval.py), and an
+    import records none and removes the one there is (withdraw_owned_refs)."""
+    def of(doc):
+        runs = doc.get("runs") if isinstance(doc, dict) else None
+        return runs.get("owned_refs") if isinstance(runs, dict) else None
+    lines = []
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        try:
+            new = of(json.loads(planned[p][0])) if a != "delete" else None
+        except ValueError:
+            continue
+        old = of(project_answers(m.group(1)))
+        if (old or None) != (new or None):
+            lines.append("runs.owned_refs of project %s: %s -> %s" % (m.group(1), json.dumps(old) if old else "none", json.dumps(new) if new else "none"))
+    return lines
+
+
+def withdraw_owned_refs(applied, plan):
+    """Before the answers are stored: removes the approved copy of runs.owned_refs of each project whose answers the plan adds, deletes or changes in what the copy
+    stands on (lib/owned_approval.py withdraw), and prints a line for each. When one cannot be removed the import stops with nothing stored."""
+    import owned_approval
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        raw, new = read(os.path.join(CONF, "projects", m.group(1) + ".json")), None
+        try:
+            old = json.loads(raw) if raw is not None else None
+            new = json.loads(applied[p][0]) if a != "delete" else None
+        except ValueError:
+            old = None                      # answers that cannot be compared: the copy goes
+        try:
+            line = owned_approval.withdraw(m.group(1), old, new, STATE)
+        except (owned_approval.approved_store.Damaged, OSError) as e:
+            die("the approved copy of runs.owned_refs of %s could not be removed (%s); nothing was imported" % (m.group(1), e))
+        if line:
+            print(line)
+
+
 def _gated_values(data):
     """The value of each key of GATED_KEYS in the project answers DATA (bytes) as canonical JSON text (so true and 1 differ), None where the key
     is not there; {} when DATA is not one JSON object."""
@@ -1081,7 +1137,7 @@ def _gated_values(data):
     if not isinstance(doc, dict):
         return {}
     values = {}
-    for key in GATED_KEYS:
+    for key in GATED_KEYS + (REPO_PATH,):
         node = doc
         for n in key.split("."):
             node = node.get(n, _ABSENT) if isinstance(node, dict) else _ABSENT
@@ -1099,7 +1155,7 @@ def regate_moved(raw, planned, paths):
     moved = []
     for p in sorted(regated):
         now, then = _gated_values(regated[p][0]), _gated_values(planned[p][0])
-        keys = [k for k in GATED_KEYS if now.get(k) != then.get(k)]
+        keys = [k for k in GATED_KEYS + (REPO_PATH,) if now.get(k) != then.get(k)]
         if keys:
             moved.append((p, keys))
     return moved
@@ -1297,7 +1353,7 @@ def cmd_import(args):
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and k not in CHECK_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
+        lead = [k for k in keys if k != REPO_PATH and k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and k not in CHECK_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
         pushed = [k for k in keys if k in PUSH_HELD]
@@ -1306,6 +1362,9 @@ def cmd_import(args):
         if checks:
             print("note: %s would add, change or remove %s, the checks of the project (what a whole-suite run runs), which only qargi project set and unset change (a plan "
                   "token and the owner's words); the stored value stays, also where the archive lacks it, and none is added" % (path, ", ".join(checks)), file=sys.stderr)
+        if REPO_PATH in keys:
+            print("note: %s would change or remove repo.path, the repository whose sessions read the owner's rules of the project, which ask more: only qargi project set "
+                  "changes it then (a plan token and the owner's words); the stored value stays" % path, file=sys.stderr)
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1387,6 +1446,10 @@ def cmd_import(args):
                 tout.write("  %d) %-9s %s\n" % (n, m, MODE_TEXT[m]))
             modes[c] = pick(list(MODES), "Mode for %s?" % c, ["merge"])[0]
     plan = build_plan(planned, comps, projects, modes)
+    kept = [p for p, a, c in plan if a == "delete" and ANSWERS_PATH.fullmatch(p) and rules_hold(ANSWERS_PATH.fullmatch(p).group(1), project_answers(ANSWERS_PATH.fullmatch(p).group(1)))]
+    plan = [x for x in plan if x[0] not in kept]
+    for p in kept:
+        print("note: %s is not in the archive and stays: the owner's rules of the project ask more, and only qargi project remove takes the project away" % p, file=sys.stderr)
     counts = {}
     for p, a, c in plan:
         counts.setdefault(c, {}).setdefault(a, []).append(p)
@@ -1414,6 +1477,13 @@ def cmd_import(args):
         if commands:
             print("  left out of the rules for %s, as it can make qargi ask less; to have it, run in a terminal of your own:" % prefs.label(p))
             print("\n".join("      " + c for c in commands))
+    owned = owned_refs_changes(planned, plan)
+    if owned:
+        print("  the refs that verify and clean accept as a tool's own change:")
+        for line in owned:
+            print("      " + line)
+        print("      an import approves none, and one that changes the answer removes the approved copy: a plain local clean of a finished run uses the answer only after "
+              "qargi project set NAME runs.owned_refs")
     todo = [x for x in plan if x[1] in ("add", "change", "delete", "append")]
     if dry:
         print("\n(dry run: nothing changed)")
@@ -1456,6 +1526,7 @@ def cmd_import(args):
         applied, withheld = withhold_approvals(mark_restored(archive)[0])
         applied, unaccepted = withhold_acceptances(applied)
         applied.update(ids)
+        withdraw_owned_refs(applied, plan)
         done, bdir = apply_plan(plan, applied, projects)
         for p, d in rules.items():
             old = prefs.take_in(p, d, keep_rules, approval)

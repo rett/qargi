@@ -525,7 +525,9 @@ fi
 if part release; then
 # 13. the release side, in a repository of its own with an origin and a fake gh
 R=$T/rel; O=$T/rel.git; mkdir -p "$T/bin"; cp "$ROOT/tests/fixtures/release/gh" "$T/bin/gh"; chmod +x "$T/bin/gh"; export PATH=$T/bin:$PATH
-git init -q -b master "$R"; git init -q --bare "$O"; echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$R/CHANGELOG.md"
+git init -q -b master "$R"; git init -q --bare "$O"
+git -C "$O" config maintenance.auto false   # a push starts it in this repository, which does not see the setting of tests/hermetic.sh, and save copies the repository
+echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$R/CHANGELOG.md"
 git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" remote add origin "$O" && git -C "$R" checkout -q -b parked
 L="$DA release"; C=$T/s/conflicts
 ot() { git -C "$O" rev-parse -q --verify "refs/$1" 2>/dev/null; }

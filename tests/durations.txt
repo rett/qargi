@@ -282,6 +282,8 @@
 34 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts PrefsScript SubprocessContract McpTools
 399 bash tests/test_agent.sh
 367 bash tests/test_journal.sh
+118 bash tests/test_journal_keys.sh
+335 bash tests/test_clean_refs.sh
 2 bash tests/test_tool_copy.sh
 13 python3 tests/test_provider.py CasesPackHook
 13 python3 tests/test_provider.py CasesShippedHook
@@ -305,4 +307,4 @@
 7 bash tests/test_runner_skips.sh
 71 bash tests/test_suite_quiet.sh
 1 python3 tests/test_approvals.py
-28 python3 tests/test_prefs.py
+50 python3 tests/test_prefs.py

@@ -1351,6 +1351,16 @@
       "message": "cannot establish that the interrupted branch is absent",
       "next": {"lead": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery", "host": "preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery"}
     },
+    "apply-lead-only": {
+      "rule": "Only the lead applies the patches of a run",
+      "why": "review apply has local verify record the refs and the output the run is held to from then on; a member that could start it would set the record its own work is compared with",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "qargi review apply is the lead's, and this call carries the member mark (QARGI_MEMBER_RUN); nothing was applied",
+      "next": {"lead": "run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it", "host": "run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it"}
+    },
     "apply-not-done": {
       "rule": "review apply applies only a series whose verified manifest says status DONE",
       "why": "review check passes a BLOCKED manifest, because it is the honest record of a failed task, but no review or judge overrides a failed check: patches of a run that did not finish its task, or whose report claims no known status, would put unfinished or failed work on a task branch",
@@ -3335,6 +3345,20 @@
       "sites": [
         {"verbs": ["project set", "project unset"], "text": "qargi: owner-answer-unapproved: PATH would change N of the owner answers of PROJECT (who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured); it takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: owner-answer-unapproved: the answers would change N of the owner answers of PROJECT, which no whole answers file stores: leave them in the file as they are stored, and change them with qargi project set|unset, which takes a plan token and the owner's words; nothing stored"}
+      ]
+    },
+    "repo-path-unapproved": {
+      "rule": "A change of the repository of a project whose rules ask more takes a plan token and the owner's words",
+      "why": "a session reads the owner's rules of the projects that hold its repository (qargi prefs): with another repo.path the sessions in the old repository no longer read the ones that ask more",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the change of repo.path takes rules of the owner that ask more from a repository and has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored", "host": "show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored"},
+      "sites": [
+        {"verbs": ["project set", "project unset"], "text": "qargi: repo-path-unapproved: PATH would change the repository of PROJECT, whose rules ask more (KEYS); it takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init"], "text": "qargi: repo-path-unapproved: the answers would change the repository of PROJECT from OLD to NEW, and its rules ask more (KEYS), which no whole answers file does: leave repo.path as it is stored, and change it with qargi project set PROJECT repo.path DIR, which takes a plan token and the owner's words; nothing stored"}
       ]
     },
     "push-answer-unapproved": {

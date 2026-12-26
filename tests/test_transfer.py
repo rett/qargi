@@ -306,6 +306,36 @@ class Rules(Env):
         self.assertIn("the time of away is more than 60 days away: left out", self.take(env, "1", "y"))
         self.assertEqual(self.values(conf), {"upgrade": "ask"})
 
+    def test_the_repository_of_a_project_with_a_strict_rule_stays(self):
+        env, conf, _, _ = self.fresh_target()
+        here, answers = os.path.join(conf, "projects", "alpha.json"), {"project": "alpha", "repo": {"path": "/mine"}}
+        for rule, mode, want in (("ask", "1", "/mine"), ("ask", "2", "/mine"), ("ask", "3", "/mine"), ("auto", "2", "/x/alpha")):
+            self.write(here, json.dumps(answers))
+            self.rules(conf, "alpha", finish=rule)
+            self.take(env, mode, "y")
+            self.assertEqual(jd(here)["repo"]["path"], want, (rule, mode))
+
+    def test_an_archive_without_the_answers_takes_no_project_with_a_strict_rule_away(self):
+        self.export("r.tar.gz")
+        a = os.path.join(self.t, "r.tar.gz")
+        with tarfile.open(a) as tf:
+            files = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile() and m.name != "config/projects/alpha.json"}
+        manifest = json.loads(files["manifest.json"])
+        del manifest["files"]["config/projects/alpha.json"]
+        files["manifest.json"] = json.dumps(manifest).encode()
+        with tarfile.open(a, "w:gz") as tf:
+            for name, data in sorted(files.items(), key=lambda f: f[0] != "manifest.json"):
+                ti = tarfile.TarInfo(name); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+        env, conf, _, _ = self.fresh_target()
+        here = os.path.join(conf, "projects", "alpha.json")
+        self.write(here, json.dumps({"project": "alpha", "repo": {"path": "/mine"}}))
+        self.rules(conf, "alpha", finish="ask")
+        self.take(env, "3", "y")
+        self.assertTrue(os.path.exists(here))
+        self.rules(conf, "alpha", finish="auto")
+        self.take(env, "3", "replace", "y")
+        self.assertFalse(os.path.exists(here))
+
     def test_what_is_not_understood_is_left_out_with_a_note(self):
         self.rules(self.conf, later="x", finish="sometimes", always_ask=["no verb"], upgrade="ask")
         self.write(os.path.join(self.conf, "preferences", "projects", "alpha.json"), "[]")
@@ -385,6 +415,32 @@ class Import(Env):
         self.assertEqual(rd(os.path.join(conf, "profiles", "alpha.md")), "profile text")
         backups = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(state, "backups")) for f in fs]
         self.assertTrue(any(rd(b) == "my own profile" for b in backups), backups)
+
+    def test_the_plan_names_a_change_of_owned_refs(self):
+        """Which changed refs verify and clean accept is an answer of the lead's: the plan says so in every mode that changes it, and the state gets no approval."""
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        doc = jd(src)
+        doc["runs"] = {"owned_refs": ["refs/tool/check-*"]}
+        self.write(src, json.dumps(doc))
+        a = self.export()
+        t, conf, state, fake = self.target()
+        dst = os.path.join(conf, "projects", "alpha.json")
+        if os.path.exists(dst):
+            os.remove(dst)
+        line = 'runs.owned_refs of project alpha: %s -> ["refs/tool/check-*"]'
+        r = self.qargi(["import", a, "--dry-run"], env=t)
+        self.assertIn(line % "none", r.stdout, r.stderr)
+        self.write(dst, json.dumps(dict(doc, runs={"owned_refs": ["refs/other/abc*"]})))
+        r = self.qargi(["import", a, "--only", "config", "--dry-run"], env=t)   # merge keeps the stored answers
+        self.assertNotIn("runs.owned_refs of project", r.stdout, r.stderr)
+        r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(line % '["refs/other/abc*"]', r.stdout)
+        self.assertIn("an import approves none, and one that changes the answer removes the approved copy", r.stdout)
+        self.assertEqual(jd(dst)["runs"], doc["runs"])
+        self.assertFalse(os.path.exists(os.path.join(state, "approved")))
+        r = self.qargi(["import", a, "--only", "config", "--mode", "overwrite", "--dry-run"], env=t)   # the same answer: nothing to name
+        self.assertNotIn("runs.owned_refs of project", r.stdout, r.stderr)
 
     def test_the_archive_cannot_add_or_change_the_gated_answers(self):
         # Provider answers need approval on this machine. An archive may only keep or drop entries.

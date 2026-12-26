@@ -165,6 +165,8 @@ sandbox_accept() {
     echo "accept: $phrase on $rt for the $classes class only (project $PROJ, local surface)"
     echo "record in the answers of project $PROJ: $path = {by: $(id -un), at: <now>, reason: \"$ASKED\"}"
     echo "read-only members still require the sandbox"
+    # no part of the token: it says what the exception means, not what is recorded
+    echo "without the sandbox a member's own program runs as your user and can write the approved copies, the registry and the records of the runs in qargi's state: local verify and local clean then rest on its good behaviour"
     echo "the owner's approval words must contain: \"$phrase\""
     echo "plan token: $token   (apply with: --plan $token --approved \"...\")"
     return 0

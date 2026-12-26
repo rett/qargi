@@ -1650,11 +1650,12 @@ out=$($DA review apply "$R54V" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(runs)" = 1 ] && [ "$(heads)" = "$h1" ] && [ ! -e "$R54V/applied" ]; } \
   && ok "a scrub record 0.3.18 wrote (qargi-scrub-record/2) never lets apply skip the scrub: it runs and refuses" || no "apply with a 0.3.18 record: rc=$rc runs=$(runs) $out"
 rm -f "$FLAG"; $DA local clean "$R54V" --discard >/dev/null 2>&1 || rm -rf "$R54V"
-# a member's apply never runs the lead's scrub
-: > "$CNT"; R55=$(newrun applymember)
+# review apply is the lead's: its verify records what the run is compared with, so a call with the member mark is refused before anything is read or made
+: > "$CNT"; R55=$(newrun applymember); h1=$(heads); st1=$(cat "$T/s/attempts/${R55##*/}/state.json")
 out=$(QARGI_MEMBER_RUN=$R55 $DA review apply "$R55" 2>&1); rc=$?
-{ [ $rc = 0 ] && [ "$(runs)" = 0 ] && grep -qx "scrub: not run (a member's apply; the lead's apply runs it)" <<<"$out"; } \
-  && ok "a member's apply does not run the scrub and says so" || no "member apply: rc=$rc runs=$(runs) $out"
+{ [ $rc = 1 ] && [ "$(runs)" = 0 ] && grep -q "refused \[apply-lead-only\] qargi review apply is the lead's" <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R55/applied" ] \
+  && [ "$(cat "$T/s/attempts/${R55##*/}/state.json")" = "$st1" ]; } \
+  && ok "review apply refuses a call with the member mark and changes nothing" || no "member apply: rc=$rc runs=$(runs) $out"
 # the lead's apply made from a directory in the run (a cd kept from running a DONE) still runs the declared scrub: only the variable skips it
 : > "$CNT"; R55B=$(newrun applyinrun)
 out=$(cd "$R55B/clone" && $DA review apply "$R55B" 2>&1); rc=$?

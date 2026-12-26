@@ -140,19 +140,20 @@ marshal_hold_start() { # PROJ NAME
   case $period in ''|*[!0-9]*|0) period=1;; esac
   (
     exec >/dev/null 2>&1 </dev/null 7>&-
-    sp=''
-    trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM INT
+    # A wait of a second is a read with a time limit on a pipe that nobody writes: a child (sleep) started just before the TERM of marshal_hold_stop
+    # could outlive the verb by up to a second. The TERM ends the read at once; a renewal that runs is finished first (the trap below).
+    exec {quiet}<> <(:)
     tick=0
     while kill -0 "$parent" 2>/dev/null; do
-      sleep 1 & sp=$!
-      wait "$sp" || true
-      sp=''
+      IFS= read -rt 1 -u "$quiet" _ || true
       tick=$((tick + 1))
       if [ "$tick" -ge "$period" ]; then
         tick=0
         # stop when the renewal is refused (exit 1: another lead holds the feature) or cannot succeed (usage); exit 3 is "remote not
         # checked": the lease is not lost, try again next round
+        trap 'exit 0' TERM INT
         rc=0; marshal_py "$proj" renew "$name" || rc=$?
+        trap - TERM INT
         [ "$rc" -eq 3 ] || [ "$rc" -eq 0 ] || exit 0
       fi
     done

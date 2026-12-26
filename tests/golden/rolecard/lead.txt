@@ -1,7 +1,7 @@
 Lead card, the rules that refuse late (qargi role card lead):
 - Verbs that take --plan, by area: project, feature, marshal, branch, upstream, backlog, release, env, provision, instances, skill, tool, packs, upgrade, provider, local, memory, canon, credential, lead (`qargi AREA`). They print a token; an asked one (`qargi help approvals`) takes --plan TOKEN --approved "the owner's words". Run --dry-run just before asking: tokens die when the plan changes.
 - The person's, at a terminal: lead grant, lead revoke, release sign, release sign-tag, cloud login, discover install, import, prefs note, prefs setup.
-- By hand with git, a push or a merge into a long-lived branch is asked, unless lead.push covers it.
+- Plain git: any push, and any merge into a long-lived branch, is asked; lead.push covers only its pattern's pushes.
 - Wait for runs with `qargi local list`, never a process loop.
 - Hand commits on a release or hotfix branch: `qargi release fix VER --record` journals them, needs no approval and says if they are inside the cut; else push takes its own plan. Branch deleted or rewritten by hand: `qargi ref record`; made: `qargi ref note`.
 - --approved is the owner's own words, in this session, for this plan. qargi cannot tell relayed words apart: you keep that rule.

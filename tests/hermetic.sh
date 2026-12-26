@@ -12,7 +12,7 @@
 # that the real tool is not available and exits 127, so a test that did not bring its own fake cannot reach the real tools, not even through
 # a local run's ladder, which passes over a script and would go on down PATH to the host's client; the
 # locale, time zone and umask are fixed (LANG=C.UTF-8, TZ=UTC, umask 022); git reads no configuration of the host or the user
-# (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1) and has a default branch name from the environment (no identity: a test that commits sets
+# (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1), has a default branch name and starts no maintenance in the background after a commit (a repository that is pushed to needs maintenance.auto=false of its own), both from the environment (no identity: a test that commits sets
 # its own, in the repository or in GIT_AUTHOR_*, as it did when HOME was a fresh directory); no
 # GIT_DIR, GIT_WORK_TREE, SSH_AUTH_SOCK, SSH_ASKPASS, PYTHONPATH or PYTHONSTARTUP; python writes no bytecode into the source tree
 # (PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts and the tests use throughout, so the first `python3` on PATH
@@ -82,7 +82,8 @@ export TZ=UTC NO_COLOR=1 COLUMNS=80 TERM=dumb PYTHONNOUSERSITE=1 PYTHONDONTWRITE
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE SSH_AUTH_SOCK SSH_ASKPASS PYTHONPATH PYTHONSTARTUP
 umask 022
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=master
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=master
+export GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false   # a commit starts no maintenance in the background, whose lock file comes and goes while a test copies the repository
 trap 'kill_bg; rm -rf "$HERMETIC"' EXIT
 
 # spawn_bg CMD [ARG...] [REDIRECTIONS]: starts CMD in the background, writes its pid to HERMETIC/pids and leaves it in SPAWNED_PID.

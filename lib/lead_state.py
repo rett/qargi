@@ -123,6 +123,7 @@ NOT_CARRIED = (
     ("state", "runs", "the saved copies of runs (finished or verified before the move)"),
     ("state", "providers", "the verification records of the provider packs (verified.json): bound to the sealed hash of this machine; qargi provider check records them again"),
     ("state", "verify-env.json", "the approved declaration of verify.environment: the owner approves it again on the new seat"),
+    ("state", "approved", "the approved copy of runs.owned_refs: set the answer again on the new seat (qargi project set)"),
     ("state", "definitions", "the cloud definitions read on this machine"),
     ("state", "sign-requests", "the open requests for the owner's signature made on the signing machine (qargi release sign-tag --request, release sign "
      "--request): the signature is taken in on this seat (--signature FILE), or the request is made again on the new seat"),
@@ -2391,6 +2392,16 @@ class Import:
         finally:
             os.close(fd)
 
+    def withdraw_owned_refs(self, it, say):
+        """Before the answers are stored: the approved copy of runs.owned_refs goes when they change what it stands on (lib/owned_approval.py withdraw)."""
+        O = load_lib("owned_approval")
+        try:
+            line = O.withdraw(self.project, answers_of(self.a.conf, self.project), json.loads(it.want), self.roots.state)
+        except (O.approved_store.Damaged, OSError) as e:
+            raise Fail("the approved copy of runs.owned_refs of %s could not be removed (%s): its answers were not stored" % (self.project, e))
+        if line:
+            say("  " + line)
+
     def step_files(self, name, items, rec, say):
         n = {}
         for it in items:
@@ -2405,6 +2416,8 @@ class Import:
             if it.f["class"] != "repo":
                 self.content(it.f)                         # the bytes are verified again right before they are written
             if act in ("write", "merge") and not (name == "checks" and it.f["rel"].endswith(".jsonl")):
+                if name == "answers":
+                    self.withdraw_owned_refs(it, say)
                 self.write_item(it)
             elif act in ("write", "extend"):
                 self.extend_history(it)
@@ -2707,6 +2720,8 @@ def answer_changes(stored, merged):
 
 
 def held_why(key, T, rule_on=False):
+    if key == T.REPO_PATH:
+        return "the owner's rules of the project ask more: only qargi project set changes its repository, with a plan token and the owner's words"
     if key in T.OWNER_HELD:
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.PUSH_HELD:
