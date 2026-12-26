@@ -1581,8 +1581,8 @@ if '-o' in sys.argv:
         self.cmd("local", "clean", self.run)
 
     def test_a_keep_view_a_killed_clean_left_is_ignored_by_apply_from_saved_and_clean(self):
-        # a clean killed while it kept a file under a second name leaves its .keep-view.XXXXXX (a hard link of the file) beside the OUT it
-        # copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
+        # a clean of an earlier version, killed while it kept a file under a second name, left its .keep-view.XXXXXX
+        # (a hard link of the file) beside the OUT it copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
         # the side file and removes the view with the copy it is in.
         self.prepare()
         self.collect()

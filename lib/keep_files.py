@@ -21,9 +21,10 @@
       link is followed below STATE (runs-kept, ID, each directory of PATH and the file itself are opened with O_NOFOLLOW) and
       no FIFO is waited on. Exit 0 once every line is written.
 
-  keep_files.py copy LIMIT STATE ID OUT REL
-      Copies OUT/REL to STATE/runs-kept/ID/REL. Every directory below STATE is opened from the descriptor of its parent
-      with O_NOFOLLOW (a directory that is missing is made, mode 700; one that is a link, or no directory, is refused),
+  keep_files.py copy LIMIT STATE ID OUT REL [NAME]
+      Copies OUT/REL to STATE/runs-kept/ID/REL, or to ID/NAME when another name is given. The source is only read: nothing is
+      linked to it, since that would change its ctime, by which clean tells that a run changed after its archive was made.
+      Every directory below STATE is opened from the descriptor of its parent with O_NOFOLLOW (a directory that is missing is made, mode 700; one that is a link, or no directory, is refused),
       as is the source. The bytes go to a fresh file in STATE/runs-kept/ID (mode 600, O_EXCL), at most LIMIT of them (a
       file that grows past it while it is read is refused, and no more than LIMIT + 1 bytes of it are read), and a rename publishes the file only when the copy is
       complete: a copy that fails leaves no temporary file, and an earlier copy of the same name is neither truncated nor
@@ -255,10 +256,11 @@ def make_dir(parent_fd, name, path):
     return open_dir(parent_fd, name, path)
 
 
-def copy(limit, state, rid, out, rel):
-    parts = rel.split(b"/")
-    if rid in ("", ".", "..") or "/" in rid or any(p in (b"", b".", b"..") for p in parts):
-        raise Refused("%s is not a name that can be kept" % show(rel))
+def copy(limit, state, rid, out, rel, name=None):
+    name = rel if name is None else name
+    parts, to = rel.split(b"/"), name.split(b"/")
+    if rid in ("", ".", "..") or "/" in rid or any(p in (b"", b".", b"..") for p in parts + to):
+        raise Refused("%s is not a name that can be kept" % show(name))
     opened = []
 
     def keep(fd):
@@ -282,16 +284,16 @@ def copy(limit, state, rid, out, rel):
             raise Refused("%s is no longer a regular file" % show(rel))
         if sst.st_size > limit:
             raise Refused("%s is %d bytes, over the limit of %d bytes that clean keeps" % (show(rel), sst.st_size, limit))
-        # the destination: STATE/runs-kept/ID/REL, each directory opened from its parent, none of them a link
+        # the destination: STATE/runs-kept/ID/NAME, each directory opened from its parent, none of them a link
         dd = keep(os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
         base = os.path.join(state, "runs-kept")
         dd = keep(make_dir(dd, "runs-kept", base))
         base = os.path.join(base, rid)
         idd = dd = keep(make_dir(dd, rid, base))
-        for p in parts[:-1]:
+        for p in to[:-1]:
             base = os.path.join(base, os.fsdecode(p))
             dd = keep(make_dir(dd, p, base))
-        final = parts[-1]
+        final = to[-1]
         try:
             dst = os.lstat(final, dir_fd=dd)
         except FileNotFoundError:
@@ -395,11 +397,11 @@ def main(argv):
             names = [n for n in sys.stdin.buffer.read().split(b"\0")[:-1]]
             write_all(1, "".join(sha + "\n" for sha in kept_digests(int(argv[2]), argv[3], argv[4], names)).encode())
             return 0
-        if len(argv) == 7 and argv[1] == "copy":
-            return copy(int(argv[2]), argv[3], argv[4], argv[5], os.fsencode(argv[6]))
+        if len(argv) in (7, 8) and argv[1] == "copy":
+            return copy(int(argv[2]), argv[3], argv[4], argv[5], *map(os.fsencode, argv[6:]))
         if len(argv) == 7 and argv[1] == "sync":
             return sync_kept(int(argv[2]), argv[3], argv[4], os.fsencode(argv[5]), argv[6])
-        print("usage: keep_files.py inventory LIMIT OUT | sha LIMIT STATE ID | copy LIMIT STATE ID OUT REL | sync LIMIT STATE ID REL SHA", file=sys.stderr)
+        print("usage: keep_files.py inventory LIMIT OUT | sha LIMIT STATE ID | copy LIMIT STATE ID OUT REL [NAME] | sync LIMIT STATE ID REL SHA", file=sys.stderr)
         return 2
     except Refused as e:
         print(e, file=sys.stderr)

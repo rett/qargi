@@ -654,7 +654,7 @@ KEPT_FILES='[]'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
   local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() ch=() cgl=() kf=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr='' held=''
+  local errs='' sofar='' res kj='{}' ent crc ck cand k whole fin rerr='' werr='' held=''
   local -A names=() firsts=() used=() had=() big=() warned=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
@@ -761,21 +761,14 @@ $errs"
     fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again$(discard_hint '--discard drops them with the run')"
   fi
   for i in "${!cr[@]}"; do
-    crc=0; view=''
+    crc=0
     dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
     if [ -n "${ca[i]}" ]; then
       # kept already: made durable as a copy is, since a copy killed between its rename and its directory sync left the name
       res=$(python3 -I "$(dirname "$0")/keep_files.py" sync "$KEEP_LIMIT" "$DA_STATE" "$id" "${cd[i]}" "${ch[i]}" 2>&1 </dev/null) || crc=$?
-    elif [ "${cd[i]}" = "${cr[i]}" ]; then
-      res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
-      # a copy under another name than the one it has: it is made from a hard link of that name in a directory of its own (a link is made as a link, never followed), so that the
-      # one way to write a file below runs-kept stays the one that follows no link; the directory is made beside OUT (in RUN, or in the saved copy), on the file system of the file
-      if view=$(mktemp -d "${cs[i]%/*}/.keep-view.XXXXXX" 2>/dev/null) \
-        && { [ "${cd[i]}" = "${cd[i]%/*}" ] || mkdir -p -- "$view/${cd[i]%/*}"; } && ln -P -- "${cs[i]}/${cr[i]}" "$view/${cd[i]}" 2>/dev/null; then
-        res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "$view" "${cd[i]}" 2>&1 </dev/null) || crc=$?
-      else crc=1; res='no link to it could be made beside the others of the state'; fi
-      [ -z "$view" ] || rm -rf -- "$view"
+      # the file is only read, also when it is kept under another name: a link to it would change its ctime, and with it the stamp of the archive (removal_last)
+      res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" "${cd[i]}" 2>&1 </dev/null) || crc=$?
     fi
     if [ "$crc" != 0 ]; then
       res=$(printf '%s' "$res" | LC_ALL=C tr -d '\000-\037\177')
