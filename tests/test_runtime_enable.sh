@@ -458,6 +458,7 @@ boxtok=$(tokof_ "$out")
 { [ "$rc" = 0 ] && [ -n "$boxtok" ] && grep -q 'members are not sandboxed.*write class only' <<<"$out" \
   && grep -q 'models.accept_no_sandbox.local.fakecx' <<<"$out" && cmp -s "$boxfile" "$T/box-before.json"; } \
   && ok "no-sandbox plans a write-only exception for an enabled extra runtime" || no "sandbox plan: $out"
+grep -q "^without the sandbox a member's own program runs as your user and can write the approved copies" <<<"$out" && ok "and its plan says what the exception leaves to the member" || no "sandbox plan, the risk: $out"
 for flag in --reads --no-barrier; do
   PA "${boxargs[@]}" "$flag" >"$T/o" 2>&1; rc=$?
   [ "$rc" = 2 ] && ok "no-sandbox excludes $flag" || no "sandbox with $flag: rc=$rc"

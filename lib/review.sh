@@ -815,6 +815,9 @@ case $verb in
   apply)
     # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
     QARGI_VERB="review apply"
+    # the lead's: the guard refuses it to a member, and lib/attempts.py refuses a marked call the records that the verify below writes. Only the variable refuses it here:
+    # the lead's apply made from a directory in a run (member_call) goes on
+    [ -z "${QARGI_MEMBER_RUN:-}" ] || refuse apply-lead-only verb="review apply"
     lib=$(dirname "$0")
     if [ -n "$SAVED" ]; then
       # SRC is the lead's saved copy of the run: what the run directory would hold for apply (out, refs.before, class, ability, applied)
@@ -920,11 +923,10 @@ case $verb in
     g cat-file -e "$sha^{commit}" 2>/dev/null || die "the base commit $sha is not in $REPO"
     branch_exists "$BRANCH" && die "$BRANCH exists already: choose another with --branch, or delete it first"
     # The declared take-in scrub (review.scrub, review.trailer_policy) is the lead's: it runs here, before anything is made, unless a passing `review check` recorded
-    # the same series (the record is over the patches and the declared scrub; a change to either runs it again). Only the member's variable skips it: the scrub is a check
-    # the lead runs, so the lead's apply made from a directory in a run (member_call) still runs it; the guard refuses a member `review apply`.
+    # the same series (the record is over the patches and the declared scrub; a change to either runs it again). An apply made from a
+    # directory in a run (member_call) runs it too; a call with the member mark was refused at the start.
     if scrub_declared "$RUN"; then
-      if [ -n "${QARGI_MEMBER_RUN:-}" ]; then echo "scrub: not run (a member's apply; the lead's apply runs it)"
-      elif [ "$LC_SCHEMA" != true ] && [ -z "$SCRUB_ERR" ] && scrub_ok_has "$RUN" "$AP"; then echo "scrub: skipped (review check passed it for this series)"
+      if [ "$LC_SCHEMA" != true ] && [ -z "$SCRUB_ERR" ] && scrub_ok_has "$RUN" "$AP"; then echo "scrub: skipped (review check passed it for this series)"
       else
         text=$(scrub_run "$RUN" "$AP" "$SRC") || { echo "$text"; die "the declared scrub refuses the series: nothing was applied"; }
         echo "$text"

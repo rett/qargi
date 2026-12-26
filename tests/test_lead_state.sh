@@ -947,6 +947,21 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && m1_plan "$T/plan" && ! grep -q 'review.trailer_policy' "$T/plan" \
   && ok "crafted (M1), used seat: every guarded answer it adds shown with its value, this seat's own not shown" \
   || no "M1 used: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30)"
+# the approved copy of runs.owned_refs (state/approved): an import that stores the answer takes it away first, and stores no answers when it cannot
+approved_seat() { # NAME: a used seat without the answer, whose state still holds the approval of what the bundle brings
+  fresh_seat "$1"; mkdir -p "$S_/c/projects" "$S_/s/approved"
+  jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}}' > "$S_/c/projects/app.json"
+  jq -n --arg id "$PID" '{version:1, projects:{app:{id:$id, patterns:["refs/heads/*"]}, zed:{patterns:[]}}}' > "$S_/s/approved/owned-refs.json"
+}
+copy_bundle; m1_answers; approved_seat ap   # with a push answer too, which is held (PUSH_HELD) while the other comes in and loses its approval
+jq '.branches = {push_features: "always"}' "$T/cb/config/projects/app.json" > "$T/cb.p" && cp "$T/cb.p" "$T/cb/config/projects/app.json"; rehash "$T/cb"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c .runs.owned_refs "$S_/c/projects/app.json")" = '["refs/heads/*"]' ] && [ "$(jq -c '.projects | keys' "$S_/s/approved/owned-refs.json")" = '["zed"]' ] \
+  && [ "$(jq -c .branches.push_features "$S_/c/projects/app.json")" = null ] && grep -q "held: branches.push_features" "$T/plan" \
+  && grep -q "the approved copy of runs.owned_refs of app is removed" "$T/o" && ok "import: the approved copy of runs.owned_refs goes when the import adds the answer, and is named" || no "approved copy: rc=$rc $(out)"
+approved_seat ap2; echo '{' > "$S_/s/approved/owned-refs.json"
+imp SX "$T/cb" --repo "$R_"; rc=$?
+[ "$rc" = 1 ] && [ "$(jq -c .runs "$S_/c/projects/app.json")" = null ] && grep -q "its answers were not stored" "$T/e" && ok "import: an approved copy that cannot be removed keeps the answers as they are" || no "approved copy, damaged: rc=$rc $(out)"
 # The push answers branches.push_features and branches.push_develop (lib/gated_answers.py PUSH_ANSWERS) keep this seat's value whatever the bundle holds: a
 # bundle's push_features is not taken where the seat has none (none stored is the default, never), and the plan says why in a held line; lead.push never travels
 PUSH_HELD_LINE='  held: branches.push_features (a push answer: only qargi project set changes it, a widening with a plan token and the owner'"'"'s words): this seat'"'"'s value stays, the bundle'"'"'s is not taken'

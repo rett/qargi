@@ -44,6 +44,7 @@ sig_clean(ign, blk), and the refusal codes (CODES, and one constant for each).
 """
 import argparse
 import errno
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -59,6 +60,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import approved_store  # noqa: E402
 import procenv  # noqa: E402
 
 LAUNCHER_VERSION = 1            # raised whenever what the launcher applies changes: it is part of the id, so earlier runs go stale
@@ -289,97 +291,43 @@ def _state_dir():
     return paths.state()
 
 
-def _read_state(path):
+STORE_WHAT = "the approved declarations"
+
+
+@contextlib.contextmanager
+def _store_read():
+    """A state file that cannot be read ends the verb with STATE_DAMAGED and the reason (lib/approved_store.py Damaged)."""
     try:
-        with open(path) as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return {"version": 1, "projects": {}}
-    except Exception as e:      # not only OSError and ValueError: a deeply nested file raises RecursionError, and any load failure is a damaged file, never "no entry"
-        _say("%s cannot be read as the approved declarations (%s); restore it or remove it by hand" % (path, e))
-        raise SystemExit(STATE_DAMAGED)
-    if not isinstance(data, dict) or not isinstance(data.get("projects"), dict):
-        _say("%s cannot be read as the approved declarations (it has no \"projects\" object); restore it or remove it by hand" % path)
-        raise SystemExit(STATE_DAMAGED)
-    return data
+        yield
+    except approved_store.Damaged as e:
+        _say(str(e))
+        raise SystemExit(STATE_DAMAGED) from None
+
+
+def _read_state(path):
+    with _store_read():
+        return approved_store.load(path, STORE_WHAT)
 
 
 def approved_get(name, state=None):
     """The entry of a project, or None when it has none. An entry that is not an object (null included) is a damaged file, never "no entry"."""
-    projects = _read_state(state_file(state))["projects"]
-    if name not in projects:
-        return None
-    entry = projects[name]
-    if not isinstance(entry, dict):
-        _say("%s cannot be read as the approved declarations (the entry of %s is not an object); restore it or remove it by hand" % (state_file(state), name))
-        raise SystemExit(STATE_DAMAGED)
-    return entry
+    with _store_read():
+        return approved_store.get(state_file(state), name, STORE_WHAT)
 
 
 def approved_set(name, decl, by, state=None, now=None):
-    """Store the declaration (None: off) as the one accepted for a project, by the verb BY; returns the entry. Written to a temporary file
-    in the same directory (mode 600) and renamed, under an exclusive lock, so two writers do not lose each other's entry."""
+    """Store the declaration (None: off) as the one accepted for a project, by the verb BY; returns the entry (lib/approved_store.py update: whole, under a lock)."""
     n = normalise(decl)
     entry = {"declared": n, "decl": decl_hash(n), "at": now or procenv.now(), "by": by}
-    path = state_file(state)
-    d = os.path.dirname(path)
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    lock = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = _read_state(path)
-        data["projects"][name] = entry
-        fd, tmp = tempfile.mkstemp(prefix=STATE_NAME + ".", dir=d)
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=1, sort_keys=True)
-                f.write("\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    finally:
-        os.close(lock)
+    with _store_read():
+        approved_store.update(state_file(state), name, entry, STORE_WHAT)
     return entry
 
 
 def approved_forget(name, state=None):
-    """Remove the entry of a project (qargi project remove: the project's answers are gone, so is what vouched for them); True when there was one.
-    The file is replaced atomically under the lock approved_set takes; a project with no entry leaves it untouched."""
-    path = state_file(state)
-    if not os.path.exists(path):
-        return False
-    lock = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = _read_state(path)
-        if name not in data["projects"]:
-            return False
-        del data["projects"][name]
-        fd, tmp = tempfile.mkstemp(prefix=STATE_NAME + ".", dir=os.path.dirname(path))
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, indent=1, sort_keys=True)
-                f.write("\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    finally:
-        os.close(lock)
-    return True
+    """Remove the entry of a project (qargi project remove: the project's answers are gone, so is what vouched for them); True when there was one."""
+    with _store_read():
+        return approved_store.update(state_file(state), name, None, STORE_WHAT)
 
 
 def approved_check(name, decl, state=None):
