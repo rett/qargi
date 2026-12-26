@@ -2236,8 +2236,10 @@ COMMANDS = {
         "summary": "The owner's lasting rules, read by every lead session at its start",
         "desc": ("A rule is stored once, for the person (every project) or for one project, and stays until it is changed. The project's value wins over the person's, the person's over the "
                  "built-in one; lists and notes add up. Where several stored projects hold the repository, a session reads the strictest value over all of them. The keys: " + "; ".join(
-                     "%s (%s%s)" % (k, "%s; built in %s" % (" or ".join(s["values"]), s["default"]) if s["kind"] == "choice" else s["title"][0].lower() + s["title"][1:],
-                                    "" if s.get("read", True) else "; no verb reads it yet") for k, s in _PREFERENCES.items()) + ". "
+                     "%s (%s)" % (k, "%s; built in %s" % (" or ".join(s["values"]), s["default"]) if s["kind"] == "choice" else s["title"][0].lower() + s["title"][1:]) for k, s in _PREFERENCES.items()) + ". "
+                 "Without the owner's words a feature finish goes only when its conditions hold: finish and autonomy do not ask and no path of ask_paths is changed (qargi help feature finish). "
+                 "A verb that always_ask names, for the person or a project that the call names or that holds the current directory, is refused without the owner's words also where it needs none "
+                 "(always-ask, exit 1): show the owner what it is to do, then the same call with --approved and their words, which the audit log keeps. "
                  "A lead stores a rule after the owner says it in the chat, when it makes qargi ask more or is about style. What makes qargi ask less is stored only after a yes at the owner's own terminal "
                  "(prefs-terminal, exit 2, with the command to run there): the strict value of a choice taken back, its loose value written down, a word taken off a list, every change of a note (it can say anything) and "
                  "every key this version does not know. For a project the change is judged on the project's own rules, so its loose value needs the terminal also where the person has none. "

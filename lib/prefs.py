@@ -691,17 +691,16 @@ def _block(project, rules, table, most):
         out.append("The verb does not ask for these yet, so ask first: %s." % "; ".join(approvals.lead_asks(table)))
     out.append("What no line names is not declared free: ask when it changes something others use or cannot be taken back.")
     since = lambda frm, at: "%s%s" % (frm, " " + at[:10] if at else "")
-    extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish",) if values[k][0] == "ask"]
+    extra = []
+    for what, rows in (("finishing a feature", (values["finish"], values["autonomy"])),
+                       ("upgrading qargi", (values["upgrade"], effective()["values"]["autonomy"]))):     # what the upgrade reads: the person's autonomy, whatever a project stores
+        extra += ["%s (%s)" % (what, since(frm, at)) for value, frm, at in rows if value == "ask"][:1]
     extra += ["qargi %s (%s)" % (w, since(f, at)) for w, f, at in lists["always_ask"]]
-    extra += ["a change under %s (%s)" % (w, since(f, at)) for w, f, at in lists["ask_paths"]]
-    for value, frm, at in (values["upgrade"], effective()["values"]["autonomy"]):         # what the upgrade reads: the person's autonomy, whatever a project stores
-        if value == "ask":
-            out.append("Asked by the verb, by the owner's rule: upgrading qargi (%s)." % since(frm, at))
-            break
+    extra += ["a finish that changes %s (%s)" % (w, since(f, at)) for w, f, at in lists["ask_paths"]]
+    if extra:
+        out.append("Asked by the verb, by the owner's rule: %s." % _some(extra, most))
     if values["upgrade_signed"][0] == "required":
         out.append("An upgrade goes only to a signed tag, by the owner's rule (%s)." % since(*values["upgrade_signed"][1:]))
-    if extra:
-        out.append("Asked in addition, which is yours to keep as no verb reads it yet: %s." % _some(extra, most))
     out.append("Questions to the owner are mainly about design. Put them %s. A question for an approval names the act and recommends nothing. A missing check or "
                "review is something to get, not to ask for." % spec["questions"]["means"][values["questions"][0]])
     if values["wording"][0] != spec["wording"]["default"]:
@@ -1049,15 +1048,14 @@ def cmd_show(argv):
     if line:
         print("  A session here is given one strict line instead: %s" % line)
     for key, s in spec.items():
-        unread = "" if s.get("read", True) else "  [no verb reads it yet]"
         if s["kind"] == "choice":
             value, frm, since = rules["values"][key]
-            print("  %-11s %-8s %s: %s%s" % (key, value, frm + (" " + since[:10] if since else ""), s["means"][value], unread))
+            print("  %-11s %-8s %s: %s" % (key, value, frm + (" " + since[:10] if since else ""), s["means"][value]))
         elif s["kind"] == "time":
             t = away_now(rules)
             print("  %-11s %s" % (key, "until %s (local time)" % local(t) if t else "no"))
         else:
-            print("  %-11s %s%s" % (key, "" if rules["lists"][key] else "none", unread))
+            print("  %-11s %s" % (key, "" if rules["lists"][key] else "none"))
             for w, frm, since in rules["lists"][key]:
                 print("      %s  (%s %s)" % (w, frm, since[:10]))
     for d in rules["defects"]:
