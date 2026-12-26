@@ -96,6 +96,21 @@ out=$(hook); ctx=$(printf '%s' "$out" | ctxof)
 has "$ctx" "[truncated: 20000 chars; read $REPOD/roles/lead/big.md]" && ok "a 20 kB note is cut at 4000 characters with the truncation marker" || no "marker: $(printf '%s' "$ctx" | grep -m1 truncated)"
 z=$(printf '%s' "$ctx" | grep -o 'z\{100,\}' | tr -cd 'z' | wc -c)
 [ "$z" -le 4000 ] && [ "$z" -gt 3000 ] && ok "at most 4000 characters of the note are kept" || no "kept $z"
+# less room than the note needs: it is cut to what is left when 1000 characters of it fit, the notes after it are listed; below that it is listed too
+w "$REPOD/roles/lead/after.md" $'NOTE-AFTER\n'; w "$REPOD/roles/lead/INDEX.md" "ROLE-INDEX$(row big.md)$(row after.md)"$'\n'
+tierctx() { python3 -I lib/tiercontext.py hook --project alpha --role lead --cap "$1" | jq -r '"\(.files) \(.context)"'; }   # tierctx CAP: the number of files and the text
+whole=$(tierctx 100000); whole=$((${#whole} - $(printf '%s' "${whole%% *} " | wc -c))); bare=$((whole - 4000))   # the text with the note at 4000 characters, and without a character of it
+bad=''
+for keep in 1000 1700 3900; do
+  cap=$((bare + keep)); got=$(tierctx "$cap"); body=${got#* }; z=$(printf '%s' "$body" | grep -o 'z\{100,\}' | tr -cd 'z' | wc -c)
+  # the line that lists the later note replaces its section, so a few characters of the room differ
+  { [ "${#body}" -le "$cap" ] && [ "$z" -ge $((keep - 100)) ] && [ "$z" -le $((keep + 100)) ] && has "$body" "[truncated: 20000 chars; read $REPOD/roles/lead/big.md]" \
+    && has "$body" "not loaded (size cap): repo /roles/lead/after.md" && ! has "$body" "NOTE-AFTER" && [ "${got%% *}" = 4 ]; } || bad+=" cap $cap: ${#body} characters, $z of the note, ${got%% *} files;"
+done
+[ -z "$bad" ] && ok "a note that does not fit whole is cut to the room that is left, with the marker, and the later note is listed" || no "cut to the room:$bad"
+got=$(tierctx $((bare + 700))); body=${got#* }
+has "$body" "not loaded (size cap): repo /roles/lead/big.md" && has "$body" "not loaded (size cap): repo /roles/lead/after.md" && ! has "$body" "zzzz" && ! has "$body" "truncated:" && [ "${#body}" -le $((bare + 700)) ] \
+  && ok "with less than 1000 characters of room the note is listed, not cut" || no "too little room: ${got:0:80} $(printf '%s' "$body" | grep 'size cap')"
 reset
 tier "$REPOD" REPO; tier "$PROJD" PROJECT
 idx=ROLE-INDEX; for i in 1 2 3 4 5 6; do idx+=$(row "n$i.md"); w "$REPOD/roles/lead/n$i.md" "$(head -c 3500 /dev/zero | tr '\0' "$i")"$'\n'; done

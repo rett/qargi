@@ -20,6 +20,7 @@ if HERE not in sys.path:
 import canon, membackend, paths, tiers
 
 PER_FILE = 4000
+PART_MIN = 1000                                                    # a file that does not fit whole is cut to the room that is left when this much of it fits
 CAP = 16000
 PACKET_CAP = 3000
 CALL_TIMEOUT = 4
@@ -422,7 +423,8 @@ def _where(where, path):
 
 
 def compose(c, cap=CAP, per_file=PER_FILE):
-    """-> (text, number of files loaded). The whole text stays within cap; what does not fit is listed after the files."""
+    """-> (text, number of files loaded). The whole text stays within cap. The files keep their order: the first that does not fit whole is cut to the room that is
+    left, when at least PART_MIN characters of it fit; it and the later ones are listed after the files otherwise."""
     head = _head(c)
     secs = [(f, _section(c, f, per_file)) for f in c["files"]]
     nl = ["not loaded (%s): %s %s" % (why, t, p) for t, p, why in c["notloaded"]]
@@ -437,6 +439,12 @@ def compose(c, cap=CAP, per_file=PER_FILE):
     while len(text) > cap and keep:
         dropped.insert(0, keep.pop())
         text = build()
+    if dropped and len(text) <= cap:
+        f = dropped.pop(0)[0]
+        fits = min(per_file, cap - len(build()) - 2 - len(_section(c, f, 0)))          # the section of 0 characters is the heading and the marker
+        if fits >= PART_MIN:
+            keep.append((f, _section(c, f, fits)))
+            text = build()
     return text, len(keep)
 
 
