@@ -16,6 +16,7 @@ import gated_answers as GA  # noqa: E402  the answers of the attribution rule an
 import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
 import prefs  # noqa: E402  the owner's lasting rules: what of them an archive may bring
 import paths as P  # noqa: E402  where the data lives
+import project_profile  # noqa: E402  repo_name: the one name of a project's profile
 import procenv as PE  # noqa: E402  the locked append to the audit log
 import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
 
@@ -253,10 +254,12 @@ def stores_of(answers):
 
 
 def profile_owner(fname, projects):
+    """The project whose profile the file CONF/profiles/FNAME is: the one whose repository name (lib/project_profile.py repo_name, the name
+    qargi local prepare looks a run's profile up by) is the file's stem; None when no project of the list has it."""
     stem = fname.rsplit(".", 1)[0]
     for p in projects:
-        base = os.path.basename((project_answers(p).get("repo") or {}).get("path") or "").lower()
-        if stem == p or (base and stem == base):
+        name = project_profile.repo_name(project_answers(p))
+        if name and stem == name:
             return p
     return None
 

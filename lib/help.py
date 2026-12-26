@@ -608,10 +608,12 @@ def man(date_from=None):
 
 # ------------------------------------------------------------------ completion
 def _read(path):
+    """The JSON object in the file, or an empty one when it cannot be read or holds anything else (null, a list)."""
     try:
-        return load_json(path)
+        d = load_json(path)
     except (OSError, ValueError):
         return {}
+    return d if isinstance(d, dict) else {}
 
 
 def project_data(words):
@@ -653,6 +655,8 @@ def projects(teams_only=False):
 def instances(cloud_only=False):
     out = []
     for n, v in sorted(_read(os.path.join(conf(), "instances.json")).items()):
+        if not isinstance(v, dict):
+            continue
         loc = v.get("location", "")
         if cloud_only and loc == "local":
             continue

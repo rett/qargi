@@ -26,7 +26,7 @@ If the first argument is not a session verb (`send`, `start`, `status`, `watch`,
 
 ## Profiles
 
-A profile holds a repository's gates, rules and coordinator review steps, in `~/.qargi/config/profiles/<name>.md` (`<name>` is the repository directory's name), never in the project. `prepare` inlines its text as PROFILE (`qargi project profile check` lints it). `--profile` on `send` and `local prepare` is the role's model profile, not this file. No profile is fine; nothing qargi related is added to a project's committed files.
+A profile holds a repository's gates, rules and coordinator review steps, in `~/.qargi/config/profiles/<name>.md` (`<name>`: the project's repository directory, else its URL's last part; outside a project, that of `--repo` or `--repo-url`), never in the project. `prepare` inlines it as PROFILE, printing `REPO_PROFILE=` (`qargi project profile check` lints it). `--profile` on `send` and `local prepare` is the role's model profile, not this file. No profile is fine; nothing qargi related is added to a project's committed files.
 
 ## Local flow
 
