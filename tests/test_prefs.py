@@ -194,6 +194,20 @@ class ALead(Case):
             self.assertNotIn("Store it?", shown)
         self.assertEqual(self.files(), {})
 
+    def test_what_is_malformed_is_not_loosened(self):
+        entry = lambda v: {"value": v, "since": "2026-01-02T03:04:05Z"}
+        for value in ("", 0, False, {}, "branch prune", None):
+            self.store({"schema": 1, "values": {"always_ask": entry(value)}})
+            self.refused("set", "--person", "always_ask+=branch prune")
+            self.refused("unset", "--person", "always_ask")
+        self.store({"schema": 1, "values": {"later": entry(None)}})
+        self.refused("unset", "--person", "later")
+        self.assertEqual(self.owner("unset", "--person", "later")[0], 0)
+        self.assertFalse(P.effective()["strict"])
+        self.store({"schema": 1, "values": {"upgrade": entry("auto"), "away": entry("2026-01-02T03:04:05Z")}}, "demo")      # keys of the person in a project's file
+        self.refused("unset", "--project", "demo", "upgrade")
+        self.refused("unset", "--project", "demo", "away")
+
     def test_what_cannot_be_told_is_a_session(self):
         def broken(pid=None):
             raise PermissionError("no /proc")
@@ -235,6 +249,17 @@ class TheOwner(Case):
         for word in ("", "n", "ye", "ok"):
             status, shown = self.owner("set", "--person", "finish=auto", typed=(word,))
             self.assertEqual((status, self.files()), (1, before), shown)
+
+    def test_a_rule_stored_while_the_question_stands_is_not_lost(self):
+        self.values(finish="ask")
+        late = {"schema": 1, "values": {k: {"value": "ask", "since": "2026-01-02T03:04:05Z"} for k in ("finish", "autonomy")}}
+        call = ("import sys, json; sys.path.insert(0, %r); import prefs; prefs.ancestors = lambda pid=None: []; real = prefs.ask\n"
+                "def ask(lines):\n    got = real(lines); open(prefs.file_of(), 'w').write(%r); return got\n"
+                "prefs.ask = ask; sys.exit(prefs.main(sys.argv[1:]))" % (LIB, json.dumps(late)))
+        status, shown = on_a_pty([sys.executable, "-c", call, "set", "--person", "finish=auto"], self.env, ("y",))
+        self.assertEqual(status, 2, shown)
+        self.assertIn("the rules changed in the meantime", shown)
+        self.assertEqual((self.reads("finish")[0], self.reads("autonomy")[0]), ("ask", "ask"))
 
     def test_a_note_is_kept_at_the_terminal(self):
         for line in ("Mind the tone.", "Name the cost first."):
@@ -435,6 +460,21 @@ class Delivery(Case):
         for text in (self.hook(), self.card("--project", "demo")):
             self.assertIn("a push, or a merge into a long-lived branch, by hand with git and not by a verb of qargi, unless the project's lead.push grant covers it", text)
             self.assertIn("By hand with git, a push or a merge into a long-lived branch is asked", text.split("Lead card")[1])
+
+    def test_only_a_members_run_is_given_no_rules(self):
+        root = os.path.join(self.t, "tool")
+        for d in ("lib", "bin", "roles"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(root, d), symlinks=True)
+        for end in ("sys.exit(2)", "sys.exit(9)", "print('{}')", "print('x')", "1 / 0"):
+            with open(os.path.join(root, "lib", "prefs.py"), "w") as f:
+                f.write("import sys\nif sys.argv[1] == '_start':\n    %s\n" % end)
+            r = subprocess.run(["bash", os.path.join(root, "lib", "hook.sh"), "session-start", "--project", "demo"], input="{}", env=self.env, cwd=self.t, capture_output=True, text=True)
+            self.assertTrue(json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"].startswith(P.UNREADABLE), end)
+        import marshal_refs
+        old = marshal_refs.in_member_run
+        self.addCleanup(setattr, marshal_refs, "in_member_run", old)
+        marshal_refs.in_member_run = lambda path=None: 1 / 0
+        self.assertEqual(P.block_or_line("demo"), P.UNREADABLE)
 
     def test_a_members_run_is_given_the_card_alone(self):
         env = {"QARGI_MEMBER_RUN": "1"}

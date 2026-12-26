@@ -55,14 +55,16 @@ if [ ! -t 0 ]; then
   fi
 fi
 
-# the owner's rules (lib/prefs.py), first in the text; 5 s at most. A member's run (exit 2) and another role than lead get none; when they cannot be put together, one line tells the
+# the owner's rules (lib/prefs.py), first in the text; 5 s at most. A member's run (the answer says so) and another role than lead get none; on every other end one line tells the
 # session to ask. The role's card and the limit of the runtime follow, so that the parts below know their room.
 lib=$(dirname "$(readlink -f "$0")")
 RULES='' RCPT='' CAP=7500
-src=2; [ "$HROLE" != lead ] || { src=0; sj=$(timeout 5 python3 -I "$lib/prefs.py" _start --project "$PRJ" 2>/dev/null </dev/null) || src=$?; }
-if [ "$src" = 0 ] && RULES=$(printf '%s' "$sj" | jq -er '.text' 2>/dev/null); then
+src=none; [ "$HROLE" != lead ] || { src=0; sj=$(timeout 5 python3 -I "$lib/prefs.py" _start --project "$PRJ" 2>/dev/null </dev/null) || src=$?; }
+if [ "$src" = none ] || { [ "$src" = 0 ] && printf '%s' "$sj" | jq -e '.member == true' >/dev/null 2>&1; }; then
+  :
+elif [ "$src" = 0 ] && RULES=$(printf '%s' "$sj" | jq -er '.text' 2>/dev/null); then
   RCPT=$(printf '%s' "$sj" | jq -r '.receipt'); CAP=$(printf '%s' "$sj" | jq -r '.cap')
-elif [ "$src" != 2 ]; then
+else
   RULES="The owner's rules could not be read (qargi prefs show). Until they are, ask before every operation that changes something others use. No rule passes a failed or missing check."
 fi
 # the role's card (lib/rolecard.py): the rules that refuse late, and the members STALE or DRIFT from the last `qargi agent list`; 2 s, 1600 characters at most, with the control characters

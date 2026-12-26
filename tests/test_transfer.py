@@ -291,6 +291,21 @@ class Rules(Env):
             self.assertEqual(self.values(conf, "alpha"), {"finish": "ask"})
         self.assertTrue([f for _, _, fs in os.walk(os.path.join(state, "backups")) for f in fs if f == "person.json"])
 
+    def test_a_list_here_that_is_not_understood_stops_no_import_halfway(self):
+        self.rules(self.conf, always_ask=["branch prune"], finish="ask")
+        env, conf, _, _ = self.fresh_target()
+        for here in ("branch prune", 0):
+            self.rules(conf, always_ask=here)
+            out = self.take(env, "1", "y")
+            self.assertEqual(self.values(conf), {"always_ask": here, "finish": "ask"})
+            self.assertIn("always_ask is left out: what is stored here", out)
+
+    def test_an_absence_longer_than_the_limit_is_left_out(self):
+        self.rules(self.conf, away="2999-01-01T00:00:00Z", upgrade="ask")
+        env, conf, _, _ = self.fresh_target()
+        self.assertIn("the time of away is more than 60 days away: left out", self.take(env, "1", "y"))
+        self.assertEqual(self.values(conf), {"upgrade": "ask"})
+
     def test_what_is_not_understood_is_left_out_with_a_note(self):
         self.rules(self.conf, later="x", finish="sometimes", always_ask=["no verb"], upgrade="ask")
         self.write(os.path.join(self.conf, "preferences", "projects", "alpha.json"), "[]")

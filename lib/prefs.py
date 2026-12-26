@@ -201,7 +201,7 @@ def _step(spec, entry):
 def direction(key, old, new):
     """Which way the entry of KEY goes from OLD to NEW (an entry of the document, or None): same, style, more or less."""
     spec = keys().get(key)
-    if (old or {}).get("value") == (new or {}).get("value"):
+    if (old is None) == (new is None) and (old is None or old["value"] == new["value"]):
         return "same"
     if spec is None or spec["kind"] == "notes":
         return "less"
@@ -210,7 +210,7 @@ def direction(key, old, new):
     if spec["kind"] == "choice":
         a, b = _step(spec, old), _step(spec, new)
         return "less" if b < a else "more"
-    a, b = ((e or {}).get("value") or [] for e in (old, new))
+    a, b = ([] if e is None else e["value"] for e in (old, new))
     if not isinstance(a, list) or not isinstance(b, list):
         return "less"
     return "less" if any(w not in b for w in a) else "more"
@@ -268,6 +268,8 @@ def apply_edits(doc, scope, edits):
     for key in list(dict.fromkeys(list(doc["values"]) + list(values))):
         old, new = doc["values"].get(key), values.get(key)
         d = direction(key, old, new)
+        if d != "same" and old is not None and (key not in spec or scope not in spec[key]["scopes"]):
+            d = "less"                                               # a key that is not of this file makes every ordered key read as asked: taking it away asks less
         if d == "same":
             if old is not None:
                 values[key] = old
@@ -310,14 +312,18 @@ def record(project, changes, approved="", verb="prefs:set"):
 
 # ---- who writes -------------------------------------------------------------------------------------------------------
 
-def refuse_member():
-    """Refused in a member's run, and when that cannot be told."""
+def in_member():
+    """True in a member's run, False outside one, None when it cannot be told."""
     try:
         import marshal_refs
-        member = marshal_refs.in_member_run()
-    except Exception:  # noqa: BLE001  a test that cannot be made refuses
-        member = True
-    if member:
+        return bool(marshal_refs.in_member_run())
+    except Exception:  # noqa: BLE001  the callers decide what an unknown means: a verb refuses, a start text is the strict line
+        return None
+
+
+def refuse_member():
+    """Refused in a member's run, and when that cannot be told."""
+    if in_member() is not False:
         raise Refused("member-lead-verb")
 
 
@@ -469,6 +475,8 @@ def incoming(project, data, keep):
         elif s["kind"] == "choice" or s["kind"] == "time":
             if value not in s["values"] if s["kind"] == "choice" else not is_stamp(value):
                 notes.append("%s: the value of %s is not known here: left out" % (name, key))
+            elif s["kind"] == "time" and value > procenv.now(time.time() + AWAY_DAYS * 86400):
+                notes.append("%s: the time of %s is more than %d days away: left out" % (name, key, AWAY_DAYS))
             elif s["kind"] == "time" and value <= procenv.now() or old and (keep or old["value"] == value):
                 continue
             elif direction(key, old, entry) == "less":
@@ -476,16 +484,19 @@ def incoming(project, data, keep):
             else:
                 edits.append(("set", key, value))
         else:
-            have = (old or {}).get("value")
+            have = [] if old is None else old["value"]
+            if not isinstance(have, list):
+                notes.append("%s: %s is left out: what is stored here for it is not understood" % (name, key))
+                continue
             for word in value if isinstance(value, list) else [None]:
                 bad = (not printable(word, s["chars"])) if s["kind"] == "notes" else item_problem(key, word)
                 if bad:
                     notes.append("%s: an entry of %s is not understood: left out" % (name, key))
-                elif word in (have if isinstance(have, list) else []):
+                elif word in have:
                     continue
                 elif s["kind"] == "notes":
                     commands.append("qargi prefs note %s --add %s" % (where, shlex.quote(word)))
-                elif len(have or []) + sum(1 for e in edits if e[1] == key) >= s["max"]:
+                elif len(have) + sum(1 for e in edits if e[1] == key) >= s["max"]:
                     notes.append("%s: %s is full: %s is left out" % (name, key, word))
                 else:
                     edits.append(("add", key, word))
@@ -575,12 +586,10 @@ def _block(project, rules, table, most):
 
 
 def block_or_line(project=None):
-    """block(), None in a member's run, and the one strict line when the rules cannot be put together."""
+    """block(), None in a member's run, and the one strict line when the rules cannot be put together or it cannot be told whether this is a member's run."""
     try:
-        refuse_member()
-        return block(project)
-    except Refused:
-        return None
+        member = in_member()
+        return None if member else UNREADABLE if member is None else block(project)
     except Exception:  # noqa: BLE001  a start must not fail, and must not be silent
         return UNREADABLE
 
@@ -613,7 +622,14 @@ def digest(text):
 
 
 def start(argv):
-    """For lib/hook.sh: {"text", "cap", "receipt"} on one line; receipt is what the hook keeps once it has printed the text."""
+    """For lib/hook.sh: {"text", "cap", "receipt"} on one line; receipt is what the hook keeps once it has printed the text. In a member's run {"member": true};
+    every other end than exit 0 gives the session the strict line."""
+    member = in_member()
+    if member is None:
+        raise OSError("it cannot be told whether this is a member's run")
+    if member:
+        print(json.dumps({"member": True}))
+        return 0
     project, _ = scope_of(argv[1:])
     text = block(project)
     print(json.dumps({"text": text, "cap": start_cap(os.environ.get("QARGI_LEAD_RUNTIME")), "receipt": json.dumps({"at": procenv.now(), "digest": digest(text)})}))
@@ -840,7 +856,6 @@ def main(argv):
             print(here() or "")
             return 0
         if verb == "_start":                                         # for lib/hook.sh
-            refuse_member()
             return start(argv)
         if verb not in VERBS:
             raise Usage("usage: qargi prefs show|set|unset|note|setup|away (qargi help prefs)")
