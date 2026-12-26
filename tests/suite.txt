@@ -97,8 +97,9 @@ fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/a
 full | par | 900 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
 fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
 # The upgrade in two steps: T, the verb as such; Words and Conditions, the upgrade without the owner's words. Measured one after the other with nothing else of this
-# checkout running: 95.1 s and 53.7 s, budgets those plus a tenth, the timeout of T about three times its own.
-fast | par | 320 | 105 | python3 tests/test_upgrade.py T | lib/upgrade.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/lead_usage.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
+# checkout running: 95.1 s and 53.7 s, budgets those plus a tenth, the timeout of T about three times its own; T is in
+# the full tier for its length (a change of what it covers still selects it).
+full | par | 320 | 105 | python3 tests/test_upgrade.py T | lib/upgrade.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/lead_usage.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
 fast | par | 300 | 60 | python3 tests/test_upgrade.py Words Conditions | lib/upgrade.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/lead_usage.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
 full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
