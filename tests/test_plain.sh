@@ -5,6 +5,7 @@
 # Run: tests/test_plain.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
@@ -12,6 +13,7 @@ umask 077
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c" "$T/shm" "$T/scr"
@@ -47,8 +49,8 @@ $DA methodology show plain | grep -q "^flow: plain" && $DA methodology show plai
   && ok "show prints the plain flow, its one branch and its task pattern, and no release or CI line" || no "show plain: $($DA methodology show plain)"
 M=$T/c/methodologies/mine
 variant() { # JQ-FILTER -> methodology "mine" as plain with the filter applied; the check's output
-  rm -rf "$M"; mkdir -p "$M"; cp -r methodologies/plain/scaffold "$M/scaffold"
-  jq ".name = \"mine\" | $1" methodologies/plain/methodology.json > "$M/methodology.json"
+  rm -rf "$M"; mkdir -p "$M"; cp -r "$ROOT/methodologies/plain/scaffold" "$M/scaffold"
+  jq ".name = \"mine\" | $1" "$ROOT/methodologies/plain/methodology.json" > "$M/methodology.json"
   $DA methodology check mine 2>&1
 }
 out=$(variant '.'); [ -z "$(grep -v '^methodologies: ok$' <<<"$out")" ] && ok "a copy of plain under another name passes" || no "copy of plain: $out"
@@ -76,7 +78,7 @@ out=$(variant 'del(.flow)'); grep -q "mine: branches.release is a pattern contai
 rm -rf "$M"
 
 # --- a gitflow project is what it was: the scaffold, the show page, the check, the template and the plan of project new, byte for byte
-G=tests/fixtures/gitflow-same
+G="$ROOT/tests/fixtures/gitflow-same"
 cmp -s <($DA methodology files gitflow --param project=acme --param year=2026) $G/files.json && ok "gitflow: the rendered scaffold is the recorded one, byte for byte" || no "gitflow files differ"
 cmp -s <($DA methodology show gitflow | sed "s|^dir: .*|dir: DIR|") $G/show.txt && ok "gitflow: methodology show is the recorded text" || no "gitflow show differs"
 cmp -s <($DA methodology check gitflow 2>&1) $G/check.txt && ok "gitflow: methodology check says what it said" || no "gitflow check differs"

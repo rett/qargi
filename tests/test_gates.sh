@@ -6,12 +6,14 @@
 # Run: tests/test_gates.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app QARGI_LEAD=lead-one
 mkdir -p "$HOME" "$T/c/projects" "$T/s"
@@ -101,7 +103,7 @@ out=$($F verify gt 2>&1); rc=$?
   && jq -e '.result == "fail" and (.gates | map(.name + ":" + .result) == ["long:pass","unit:fail"])' "$rec" >/dev/null \
   && ok "a gate that fails after a slower one: the report advises declaring the gates cheapest first; the verdict and the record are a fail as before" || no "order advice rc=$rc: $out"
 # the margin, on logs of whole seconds and with no timing: advice only when an earlier gate of the tier took at least 2 s more and twice as long
-eval "$(sed -n '/^gate_order_advice() {/,/^}/p' lib/gitflow.sh)"
+eval "$(sed -n '/^gate_order_advice() {/,/^}/p' "$ROOT/lib/gitflow.sh")"
 adv() { # EARLIER-SECONDS FAILED-SECONDS [EARLIER-TIER] -> the advice line, or nothing
   printf '== gate a (%s): x\n== gate a: pass (%ss)\n== gate b (feature): y\n== gate b: fail (%ss)\n' "${3:-feature}" "$1" "$2" > "$T/adv.log"
   gate_order_advice "$T/adv.log" b
@@ -363,7 +365,7 @@ vec_refused() { # NAME WANT-TEXT CWD WORDS...: refused under the label of alpha,
   [ $rc = 2 ] && grep -qF "refused under the coordinator label $LBL: a coordinator does not " <<<"$out" && grep -qF "$want" <<<"$out" && grep -qF "Nothing was changed" <<<"$out" && [ "$b" = "$a" ] \
     && ok "$name: refused, nothing changed" || no "$name (rc=$rc, changed: $([ "$b" = "$a" ] && echo no || echo YES)): $out"
 }
-LIBD=$PWD/lib
+LIBD=$ROOT/lib
 gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the label of alpha, from the directory of the link: 0 when it lets the command line through
   # A renewal here would already be in vec_refused's starting snapshot.
   local before rc

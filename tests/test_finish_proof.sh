@@ -12,6 +12,7 @@ T=$(mktemp -d); fail=0; ROOT=$PWD; DA=$PWD/bin/qargi
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app QARGI_LEAD=lead-one
 mkdir -p "$HOME" "$T/c/projects" "$T/s"
@@ -19,9 +20,9 @@ R=$T/app; P=$T/c/projects/app.json
 git init -q -b master "$R"; git init -q --bare "$T/origin.git"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$R/CHANGELOG.md"
 # the repository carries the suite runner of this repository and a manifest of one step of its own
-mkdir -p "$R/tests"; cp tests/run.sh "$R/tests/run.sh"
+mkdir -p "$R/tests"; cp "$ROOT/tests/run.sh" "$R/tests/run.sh"
 # and the reader of CI with the list of commands it accepts, as develop of this repository holds them
-mkdir -p "$R/.github"; cp .github/proof.py .github/proof-commands.txt "$R/.github/"
+mkdir -p "$R/.github"; cp "$ROOT/.github/proof.py" "$ROOT/.github/proof-commands.txt" "$R/.github/"
 printf '#!/bin/sh\necho "ok   fine"\n' > "$R/tests/test_good.sh"
 printf 'fast | par | 30 | 5 | sh tests/test_good.sh\n' > "$R/tests/suite.txt"
 git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" remote add origin "$T/origin.git" && git -C "$R" push -q origin master develop
@@ -81,7 +82,7 @@ setcmd 'bash tests/run.sh -j 3'
 feat fa
 recf=$(rec feature_fa)
 fh=$(git -C "$R" rev-parse feature/fa); ft=$(git -C "$R" rev-parse 'feature/fa^{tree}')
-rat=$(jq -r '.at | gsub("[-:]"; "")' "$recf"); rsec=$(jq -r '.seconds' "$recf"); ver=$(cat VERSION)
+rat=$(jq -r '.at | gsub("[-:]"; "")' "$recf"); rsec=$(jq -r '.seconds' "$recf"); ver=$(cat "$ROOT/VERSION")
 want="[qargi-proof] v1 tree $ft head $fh result pass at $rat seconds $rsec qargi $ver run command suite 85a517b0c1dc0e317f145d6dc1860f4db80e94f6e0c877348fbb4c59c23f0b65 env none"
 finish fa
 [ "$frc" = 0 ] && [ "$PLINE" = "$want" ] && ok "the plan prints the line, and its fields are the record's (tree, head, time without - and :, seconds), the version of this qargi, the digest of the command and env none" || no "plan line: rc=$frc [$PLINE] want [$want]: $(cat "$T/plan" "$T/apply")"

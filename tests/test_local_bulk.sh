@@ -4,6 +4,7 @@
 # a few real prepares, turned into legacy runs (no lifecycle marker, no attempt state) by hand, as runs of an older qargi are. Run: tests/test_local_bulk.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 umask 077
@@ -11,8 +12,9 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT; fail=0
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm
-S=$T/s; DA=./bin/qargi; REPO=$T/r; SCR=$T/scr
+S=$T/s; DA="$ROOT/bin/qargi"; REPO=$T/r; SCR=$T/scr
 mkdir -p "$T/c/projects" "$T/shm" "$SCR" "$T/log"
 LC="git -c user.name=t -c user.email=t@example.net"
 git init -q -b main "$REPO" && $LC -C "$REPO" commit -q --allow-empty -m one
@@ -74,12 +76,12 @@ nm=$(grep -c 'merged[.]py' "$T/log/python3" || true)
 # merged.py --batch answers as the single call does, for the same runs: merged, not merged, no tip, an option-like word, an unknown repository
 sha_m=$(cut -d' ' -f2 "$LM1/applied"); sha_u=$(cut -d' ' -f2 "$LU1/applied")
 for pair in "$sha_m" "$sha_u" "--merged=HEAD" "abc1234" ""; do
-  one=0; python3 -I lib/merged.py "$REPO" "$pair" --state "$S" >/dev/null 2>&1 || one=$?
-  bat=$(printf '%s\0%s\0%s\0%s\0' "$REPO" "$pair" "" "" | python3 -I lib/merged.py --batch --state "$S" 2>/dev/null)
+  one=0; python3 -I "$ROOT/lib/merged.py" "$REPO" "$pair" --state "$S" >/dev/null 2>&1 || one=$?
+  bat=$(printf '%s\0%s\0%s\0%s\0' "$REPO" "$pair" "" "" | python3 -I "$ROOT/lib/merged.py" --batch --state "$S" 2>/dev/null)
   [ "$one" = "$bat" ] && ok "merged.py --batch answers $one for '$pair', as the call for one run does" || no "batch '$pair': single $one, batch $bat"
 done
-bat=$(printf '%s\0%s\0%s\0%s\0' "$REPO" "$sha_m" "" '{"runs":{"owned_refs":["refs/heads/feature/*"]}}' | python3 -I lib/merged.py --batch --state "$S" 2>/dev/null)
-one=0; python3 -I lib/merged.py "$REPO" "$sha_m" --state "$S" --answers '{"runs":{"owned_refs":["refs/heads/feature/*"]}}' >/dev/null 2>&1 || one=$?
+bat=$(printf '%s\0%s\0%s\0%s\0' "$REPO" "$sha_m" "" '{"runs":{"owned_refs":["refs/heads/feature/*"]}}' | python3 -I "$ROOT/lib/merged.py" --batch --state "$S" 2>/dev/null)
+one=0; python3 -I "$ROOT/lib/merged.py" "$REPO" "$sha_m" --state "$S" --answers '{"runs":{"owned_refs":["refs/heads/feature/*"]}}' >/dev/null 2>&1 || one=$?
 [ "$one" = "$bat" ] && ok "and with the answers of the run (a ref the runtime owns settles nothing) the batch and the single call agree ($one)" || no "batch with answers: single $one, batch $bat"
 
 # --- the registry: a field of a line is what jq says, whatever is in it
@@ -88,7 +90,7 @@ printf '%s\n' '{"run":"/x/qargi.AAAAAA","slug":"a\tb","base":"main","answers":{"
   '{"run":"/x/qargi.AAAAAA","slug":"again","base":"dev"}' '{"run":5}' '{"run":"/x/qargi.CCCCCC","slug":7,"cleaned":"yes"}' '{"run":"/x/qargi.DDDDDD","slug":"d","lifecycle":1}' > "$RT/s/local-runs.jsonl"
 chmod 600 "$RT/s/local-runs.jsonl"
 cat > "$T/regtest.sh" <<'EOF'
-. lib/lib.sh
+. "$QARGI_TOOL/lib/lib.sh"
 DA_STATE=$1
 reg_load
 printf 'rows %s\n' "${#LRUNS_ORDER[@]}"
@@ -105,7 +107,7 @@ REG_BULK=1 reg_load
 for d in /x/qargi.AAAAAA /x/qargi.BBBBBB; do for k in slug base tmpdir closed; do echo "$d $k $(reg_get "$d" "$k")"; done; done
 a=''; reg_ans a /x/qargi.BBBBBB; printf 'answers of B [%s]\n' "$a"
 EOF
-out=$(QARGI_TOOL=$PWD bash "$T/regtest.sh" "$RT/s" 2>&1)
+out=$(QARGI_TOOL=$ROOT bash "$T/regtest.sh" "$RT/s" 2>&1)
 {  grep -q '^rows 4$' <<<"$out" && ! grep -q '^DIFF' <<<"$out" && grep -q '^DDDDDD marked$' <<<"$out" && grep -q '^AAAAAA legacy$' <<<"$out" && grep -q '^BBBBBB legacy$' <<<"$out" && grep -q '^/x/qargi.AAAAAA slug again$' <<<"$out" \
   && grep -q '^/x/qargi.BBBBBB tmpdir /t/d e$' <<<"$out" && grep -q '^answers of B \[\]$' <<<"$out"; } \
   && ok "reg_get answers from one read of the registry as jq does for each field (a later line replaces an earlier, a bad line and a non-string are passed over, a value with a space is whole)" || no "registry: $out"
@@ -155,7 +157,7 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); rcp=$?; tok=$(s
 { [ "$before" = "$(find "$SCR" "$S" -type f -printf '%p %T@ %s\n' | grep -v '/plans/' | sort | sha256sum)" ] && [ ! -e "$S/runs-archive/$(basename "$LM1").tar.gz" ]; } \
   && ok "and the plan changes nothing (no archive, no run touched)" || no "the plan changed a file"
 # a legacy_runs.py that fails to say who is alive, or how big the runs are, is no "nobody is alive": the plan stops (exit 3) and plans nothing (a copy of the tool whose helper fails)
-mkdir -p "$T/tool"; tar --exclude=./.git -C "$PWD" -cf - . | tar -C "$T/tool" -xf -
+mkdir -p "$T/tool"; tar --exclude=./.git -C "$ROOT" -cf - . | tar -C "$T/tool" -xf -
 printf 'import sys\nsys.exit(1 if sys.argv[1:2] == ["live"] else 0)\n' > "$T/tool/lib/legacy_runs.py"
 out=$("$T/tool/bin/qargi" local clean --applied --legacy --scratch "$SCR" 2>&1); rcb=$?
 { [ $rcb = 3 ] && grep -q 'could not tell which legacy runs have a runner or a member alive' <<<"$out" && ! grep -q 'plan token' <<<"$out" && [ -d "$LM1" ]; } \
@@ -221,19 +223,19 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok3" 2>&1); 
 rm -f "$S/runs-archive"; mv "$S/ra.keep" "$S/runs-archive"
 { [ $rcs = 1 ] && [ -d "$LM2" ] && grep -q "^kept $LM2: not archived, so not removed" <<<"$out"; } && ok "when the archive cannot be written (its directory is a link) the run is kept: nothing is removed before its archive exists" || no "no archive (rc=$rcs): $out"
 # the unit: legacy_runs.py archive checks the list it wrote against the files, and an existing archive that matches is reused
-out=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I lib/legacy_runs.py archive "$S" "$LM2" 2>&1); rca=$?
+out=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I "$ROOT/lib/legacy_runs.py" archive "$S" "$LM2" 2>&1); rca=$?
 { [ $rca = 0 ] && grep -q "^archive $S/runs-archive/$(basename "$LM2").tar.gz [0-9]* [0-9]*\$" <<<"$out"; } && ok "legacy_runs.py archive writes and checks an archive" || no "archive unit (rc=$rca): $out"
-out2=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I lib/legacy_runs.py archive "$S" "$LM2" 2>&1); [ "$out" = "$out2" ] && ok "and an archive there already that matches is reused as it is" || no "reuse: $out | $out2"
+out2=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I "$ROOT/lib/legacy_runs.py" archive "$S" "$LM2" 2>&1); [ "$out" = "$out2" ] && ok "and an archive there already that matches is reused as it is" || no "reuse: $out | $out2"
 echo more > "$LM2/out/changed-after"
-out=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I lib/legacy_runs.py archive "$S" "$LM2" 2>&1); rca=$?
+out=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I "$ROOT/lib/legacy_runs.py" archive "$S" "$LM2" 2>&1); rca=$?
 { [ $rca = 1 ] && grep -q 'is there already and its list does not match the files' <<<"$out"; } && ok "one that no longer matches the run's files is kept and refused, never replaced" || no "mismatch (rc=$rca): $out"
-out=$(python3 -I lib/legacy_runs.py live "$LX1" "$LM2" 2>&1)
+out=$(python3 -I "$ROOT/lib/legacy_runs.py" live "$LX1" "$LM2" 2>&1)
 { grep -q "^$LX1	a process carries QARGI_MEMBER_RUN for it\$" <<<"$out" && ! grep -q "$LM2" <<<"$out"; } && ok "legacy_runs.py live names a run whose member carries QARGI_MEMBER_RUN, and no other" || no "live: $out"
 
 # --- the archive, checked harder: what a member can leave in out/, a damaged file, a rewrite of the same length, and the flush to disk
 U=$T/u; UR=$U/r/qargi.UNIT01; mkdir -p "$U/s/runs" "$UR/out"; printf 'aaaa' > "$UR/out/a"; ln "$UR/out/a" "$UR/out/b"; ln -s a "$UR/out/l"; printf 'x\n' > "$UR/refs.before"
 UA=$U/s/runs-archive/qargi.UNIT01.tar.gz
-arch() { printf '{"run":"x"}\n' | python3 -I lib/legacy_runs.py archive "$U/s" "$UR" 2>&1; }
+arch() { printf '{"run":"x"}\n' | python3 -I "$ROOT/lib/legacy_runs.py" archive "$U/s" "$UR" 2>&1; }
 out=$(arch); rca=$?
 { [ $rca = 0 ] && ! grep -q Traceback <<<"$out" && [ "$(tar tzvf "$UA" | grep -c '^-')" -ge 3 ] && ! tar tzvf "$UA" | grep -q '^h' && tar tzf "$UA" | grep -q 'out/a$' && tar tzf "$UA" | grep -q 'out/b$'; } \
   && ok "a hard link in out/ is archived as a file of its own (each name has its content), and the archive checks" || no "hard link (rc=$rca): $out"
@@ -258,7 +260,7 @@ s.bind(sys.argv[1])' "$UR/out/sock"
 rm -f "$UA"; out=$(arch); rca=$?
 { [ $rca = 1 ] && grep -q 'sock is a socket: a socket cannot be archived' <<<"$out" && ! grep -q Traceback <<<"$out" && [ ! -e "$UA" ]; } && ok "a socket in out/ is refused with its name as the reason, no traceback and no archive" || no "socket (rc=$rca): $out"
 rm -f "$UR/out/sock"
-python3 -I - lib "$U/s" "$UR" <<'PYEOF' && ok "the archive file is flushed (fsync) before it is renamed into place, and the directory after" || no "fsync order"
+python3 -I - "$ROOT/lib" "$U/s" "$UR" <<'PYEOF' && ok "the archive file is flushed (fsync) before it is renamed into place, and the directory after" || no "fsync order"
 import os, stat, sys
 sys.path.insert(0, sys.argv[1])
 import legacy_runs as LR
@@ -277,7 +279,7 @@ assert calls == [("file", False), ("dir", True)], calls
 PYEOF
 
 # --- the cached snapshot of a remote is the answer to one question: the same URL asked with another credential is another question
-sed -n '/^snap_cached() {/,/^}/p; /^snapshot_url() {/p' lib/local.sh > "$T/snap.sh"
+sed -n '/^snap_cached() {/,/^}/p; /^snapshot_url() {/p' "$ROOT/lib/local.sh" > "$T/snap.sh"
 cat > "$T/snaptest.sh" <<'EOF'
 . "$1"
 DA_STATE=$2; QARGI_SNAP_CACHE=$DA_STATE/verify.t; mkdir -p "$QARGI_SNAP_CACHE"

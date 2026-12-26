@@ -32,6 +32,8 @@ class _AttemptCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+        self.enterContext(contextlib.chdir(self.root))
         self.enterContext(allocation_locks(self.root))
         self.state = self.root / "state"
         self.run = self.root / "qargi.Abc123"

@@ -7,6 +7,7 @@ import glob, json, os, re, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QARGI = os.path.join(ROOT, "bin", "qargi")
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 # `die` as a command word (not usage_die, not a name that ends in die) followed by a message that begins with "usage"
 PLAIN_DIE_USAGE = re.compile(r"(?<![A-Za-z0-9_])die\s+[\"']?usage")
 

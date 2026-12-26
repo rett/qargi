@@ -8,6 +8,7 @@
 # Run: bash tests/test_clean_refs.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 umask 077
@@ -15,6 +16,7 @@ SRC=$PWD; T=$(mktemp -d); fail=0
 trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 DA=$SRC/bin/qargi
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm TMPDIR=$T/tmp QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
@@ -65,9 +67,9 @@ out=$(env "GIT_DIR=$T/old.git" "$DA" local clean "$R2" 2>&1); rc=$?
 # a copy of the tool with a stub runtime that qargi local run starts: only such a run has a record that its member ended
 TOOL=$T/tool; mkdir -p "$TOOL"; copy_tool "$SRC" "$TOOL"; DA=$TOOL/bin/qargi
 # shellcheck source=fakeprov.sh
-. tests/fakeprov.sh
+. "$ROOT/tests/fakeprov.sh"
 fake_command_runtime "$SRC" "$TOOL" fakerun '.dispatch.argv[0] = "fakerun" | .dispatch.hidden_paths.prefixes = ["'"$T"'/hidden"] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02"'
-export PATH=$TOOL/stubs:$PATH; mkdir -p "$HOME/.fakerun-members"; python3 tests/dummy_signin.py > "$HOME/.fakerun-members/auth.json"
+export PATH=$TOOL/stubs:$PATH; mkdir -p "$HOME/.fakerun-members"; python3 "$ROOT/tests/dummy_signin.py" > "$HOME/.fakerun-members/auth.json"
 B=$T/tooled; make_repo "$B"; BASE=$(git -C "$B" rev-parse develop); PAT='["refs/tool/check-*"]'
 bans() { # the answers of the project, with an id, and no runs.owned_refs
   jq -n --arg p "$B" '{schema:1, project:"app", id:"0123456789abcdef0123456789abcdef", methodology:"gitflow", repo:{url:"https://github.com/example/app", path:$p, long_lived:["master","develop"]},
@@ -261,7 +263,7 @@ listed "new refs of a namespace that is never covered, though a pattern names th
 out=$(setans "$PAT")
 never='refs/heads/abc1 refs/Heads/abc1 refs/tags/abc1 refs/remotes/abc1 refs/replace/abc1 refs/notes/abc1 refs/stash/abc1 refs/bisect/abc1 refs/original/abc1 refs/qargi/abc1 refs/QARGI/abc1 refs/check-record/abc1 other/abc1/x refs/stash HEAD'
 pats=$(jq -nc --arg n "$never" '[$n | split(" ")[] | sub("1.*$"; "*")] + ["refs/*/abc*", "refs/not?s/abc*", "refs/*", "*", "refs/tool/ab*"]')
-out=$(tr ' ' '\n' <<<"$never" | python3 -I lib/owned_approval.py match "$pats" | sort -u)
+out=$(tr ' ' '\n' <<<"$never" | python3 -I "$ROOT/lib/owned_approval.py" match "$pats" | sort -u)
 [ "$out" = - ] && ok "no pattern covers a forbidden namespace or a name outside refs/, by its name, another letter case or a wildcard" || no "never: $out"
 
 # the kinds of runs the rule does not reach

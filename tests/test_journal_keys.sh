@@ -7,6 +7,7 @@
 # an alias or a hook) name this repository while another stands at the path. Run: bash tests/test_journal_keys.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
@@ -14,6 +15,7 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
@@ -116,22 +118,22 @@ out=$($DA ref record --deleted agent/kf "$f1" --why "deleted by hand" 2>&1); rc=
 # --- lib/merged.py: a rewrite and a review apply journaled in the older form are this repository's
 mkdir -p "$T/ms"; hc=$(hand develop); dv=$(sha develop)
 jq -nc --arg r "$RA" --arg o "$hc" --arg n "$dv" '{verb:"ref:rewrite", repo:$r, ref:"refs/heads/agent/m", old:$o, new:$n}' > "$T/ms/ref-journal.jsonl"
-python3 -I lib/merged.py "$A" "$hc" --state "$T/ms" && ok "merged.py follows a rewrite journaled in the older form" || no "merged.py ignored the older rewrite"
+python3 -I "$ROOT/lib/merged.py" "$A" "$hc" --state "$T/ms" && ok "merged.py follows a rewrite journaled in the older form" || no "merged.py ignored the older rewrite"
 jq -nc --arg r "$RA" --arg n "$hc" '{verb:"review:apply", repo:$r, ref:"refs/heads/agent/m", old:"", new:$n}' > "$T/ms/ref-journal.jsonl"
-python3 -I lib/merged.py "$A" "$dv" --state "$T/ms" --branch agent/m; rc=$?
+python3 -I "$ROOT/lib/merged.py" "$A" "$dv" --state "$T/ms" --branch agent/m; rc=$?
 [ $rc = 1 ] && ok "merged.py takes the tip of a review apply journaled in the older form over the run's own" || no "merged.py ignored the older review apply: rc=$rc"
 
 # --- the advice of local clean for a branch rewritten by hand (rewrite_hint, taken from lib/local.sh) reads a review apply of the older form
-{ sed -n '/^git_common() {/,/^}/p; /^journal_old_keys() {/,/^}/p; /^JOURNAL_REPO_JQ=/p' lib/lib.sh; sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p' lib/local.sh; } > "$T/rh.sh"
+{ sed -n '/^git_common() {/,/^}/p; /^journal_old_keys() {/,/^}/p; /^JOURNAL_REPO_JQ=/p' "$ROOT/lib/lib.sh"; sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p' "$ROOT/lib/local.sh"; } > "$T/rh.sh"
 rx=$(hand develop); ry=$(git -C "$A" commit-tree -p develop -m "reworded by hand" "develop^{tree}"); git -C "$A" branch agent/rw "$ry"
 hint() { jq -nc --arg r "$1" --arg n "$rx" '{verb:"review:apply", repo:$r, ref:"refs/heads/agent/rw", old:"", new:$n}' > "$T/ms/ref-journal.jsonl"
-  DA_STATE=$T/ms QARGI_TOOL=$PWD bash -c '. "$1"; rewrite_hint "$2" agent/rw "$3"' _ "$T/rh.sh" "$A" "$rx"; }
+  DA_STATE=$T/ms QARGI_TOOL=$ROOT bash -c '. "$1"; rewrite_hint "$2" agent/rw "$3"' _ "$T/rh.sh" "$A" "$rx"; }
 grep -qF "agent/rw is at $ry, not at the tip $rx that review apply journaled" <<<"$(hint "$RA")" && [ -z "$(hint "$RA/nested")" ] \
   && ok "the advice of local clean for a branch rewritten by hand reads a review apply of the older form, and not one of a nested repository" || no "rewrite_hint: [$(hint "$RA")] [$(hint "$RA/nested")]"
 git -C "$A" branch -D agent/rw >/dev/null
 
 # --- the keys: which paths are this repository's and which are not
-keys() { python3 -I lib/journal_keys.py old "$1"; }
+keys() { python3 -I "$ROOT/lib/journal_keys.py" old "$1"; }
 git clone -q "$A" "$T/app2"; git init -q "$A/nested"; git -C "$A/nested" commit -q --allow-empty -m n
 ln -s "$A" "$T/link"; git -C "$A" worktree add -q --detach "$T/wt" develop; WT=$(readlink -f "$T/wt")
 git -C "$T/origin.git" worktree add -q --detach "$T/bwt" develop; BWT=$(readlink -f "$T/bwt")
@@ -199,7 +201,7 @@ for c in "ch hook_q" "cv vars_q"; do
   [ $rc = 1 ] && [ -d "${RE[$r]}" ] && ! grep -q "accepted, the lead's own move" <<<"$out" && ok "plain clean ($how) refuses it as well and keeps the run" || no "clean ($how) of a foreign line: rc=$rc $out"
 done
 # envkeys VAR=VALUE...: the keys of the repository, asked with these variables
-envkeys() { env "$@" python3 -I lib/journal_keys.py old "$A"; }
+envkeys() { env "$@" python3 -I "$ROOT/lib/journal_keys.py" old "$A"; }
 for e in "GIT_DIR=$C" "GIT_DIR=$C/worktrees/lw" "GIT_COMMON_DIR=$C" "GIT_DIR=$C GIT_WORK_TREE=$CW" "GIT_DIR=$C/worktrees/cw GIT_COMMON_DIR=$C"; do
   read -ra ev <<<"$e"; ka=$(envkeys "${ev[@]}")
   has "$ka" "$RA" && has "$ka" "$LW" && ! has "$ka" "$CW" && ok "the keys are the main and the linked work tree, not the clone, with ${e//$T/T}" || no "keys with $e: $ka"

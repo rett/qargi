@@ -11,6 +11,7 @@ BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
 import prefs as P  # noqa: E402
 import procenv  # noqa: E402
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 
 # the verb with no process above it: the person's own terminal, also when a session runs this test
 OWNER = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import prefs; prefs.ancestors = lambda pid=None: []; sys.exit(prefs.main(sys.argv[1:]))" % LIB]
