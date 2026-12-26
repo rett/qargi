@@ -1019,6 +1019,10 @@ class Box(unittest.TestCase):
         self.assertEqual(self.head(), before)
         return tok
 
+    # runs lib/upgrade_auto.py with HOME_OF_THE_ACCOUNT in place of what the passwd entry says: DRIVER HOME_OF_THE_ACCOUNT upgrade_auto.py ARGUMENT...
+    DRIVER = ("import pwd, runpy, sys, types; own = sys.argv.pop(1); pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=own); sys.argv = sys.argv[1:]; "
+              "sys.path.insert(0, sys.argv[0].rsplit('/', 1)[0]); runpy.run_path(sys.argv[0], run_name='__main__')")
+
     def owner_rule(self, **values):
         d = os.path.join(self.conf, "preferences")
         os.makedirs(d, exist_ok=True)
@@ -1177,6 +1181,28 @@ class Words(Box):
         self.assertEqual(len(self.audit()), 1)                         # the audit line and the lock are where the installed tool keeps them
         self.assertTrue(os.path.exists(os.path.join(self.state, "upgrade.lock")))
         self.assertEqual({"audit.log", "upgrade.lock"} & set(os.listdir(other)), set())
+
+    def test_another_home_hides_nothing_while_the_one_of_the_account_records_the_tool(self):
+        """QARGI_HOME and HOME move the live place itself; the other home has an install record of the same tool, as install.sh --user makes there."""
+        before = self.ready()
+        self.shim(python='if [ "${2##*/}" = upgrade_auto.py ]; then shift; exec "$REAL" -I -c %s %s "$@"; fi' % (shlex.quote(self.DRIVER), shlex.quote(self.t)))
+        self.assertEqual(self.needs()[0], [])
+        self.hold_the_slot()
+        self.owner_rule(upgrade="ask")
+        other = os.path.join(self.t, "other")
+        os.makedirs(os.path.join(other, ".qargi", "state"), 0o700)
+        shutil.copytree(self.conf, os.path.join(other, ".qargi", "config"), ignore=shutil.ignore_patterns("preferences"))
+        for env in ({"QARGI_HOME": os.path.join(other, ".qargi")}, {"QARGI_HOME": "", "HOME": other}):
+            with self.subTest(env=env):
+                r = self.q(env=env)
+                self.assertIn("note: needs the owner's words [data]: QARGI_HOME or HOME names %s, and this tool is installed for %s too" % (os.path.join(other, ".qargi"), self.home), r.stdout)
+                r = self.q("--plan", self.plan_token(r.stdout), env=env)
+                self.needs_words(r, "data")
+                self.assertIn("with your own HOME and with no QARGI_HOME,", r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(other, ".qargi", "state", "audit.log")))
+        os.remove(os.path.join(self.conf, "install.json"))             # an account that has the tool only under QARGI_HOME is not asked
+        self.assertIn("note: needs no words of the owner", self.q(env={"QARGI_HOME": os.path.join(other, ".qargi")}).stdout)
+        self.assertEqual(self.head(), before)
 
     def test_another_checkout_judges_nothing_without_words(self):
         before = self.ready()
@@ -1341,9 +1367,9 @@ class Conditions(Box):
         git(self.tool, "fetch", "-q")
         return git(self.origin, "rev-parse", "HEAD")
 
-    def asks(self, new=None, branch="develop", kind="branch", target="develop", old=None, env=None):
+    def asks(self, new=None, branch="develop", kind="branch", target="develop", old=None, env=None, account=None):
         """(the rule upgrade_signed, [(condition, reason)]) for a target."""
-        r = subprocess.run([sys.executable, "-I", os.path.join(self.tool, "lib", "upgrade_auto.py"), self.tool, old or self.installed, new or self.next, branch, kind, target],
+        r = subprocess.run([sys.executable, "-I", *(["-c", self.DRIVER, account] if account else []), os.path.join(self.tool, "lib", "upgrade_auto.py"), self.tool, old or self.installed, new or self.next, branch, kind, target],
                            capture_output=True, text=True, env=dict(self.env, **(env or {})), stdin=subprocess.DEVNULL)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         *rows, last = [tuple(ln.split("\t", 1)) for ln in r.stdout.splitlines()]

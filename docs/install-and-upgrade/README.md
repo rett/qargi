@@ -124,7 +124,7 @@ These three rows say `ok` only when the command they ask has answered and its an
 | Condition | Holds when |
 |---|---|
 | `tool` | the installed `qargi` runs the upgrade, not that of another checkout |
-| `data` | `QARGI_STATE` and `QARGI_CONF` are not set, or name the places the installed tool uses |
+| `data` | `QARGI_STATE` and `QARGI_CONF` are not set, or name the places the installed tool uses, and `QARGI_HOME` or `HOME` does not lead away from a home that has it installed |
 | `forward` | the target contains the installed commit |
 | `followed` | the target is the tip of the branch the install follows, or a release tag (a tag whose name is the version of its commit, `v` before it or not) that origin has not replaced since it was fetched here |
 | `suite` | no whole-suite run holds the slot of this machine or waits for it, of any project (`qargi suite status`) |
@@ -135,7 +135,7 @@ These three rows say `ok` only when the command they ask has answered and its an
 - The install record names no branch. The install follows the branch that is checked out there, when it tracks the branch of its name on origin. On a detached checkout, for example after an upgrade to a tag, only a release tag goes without words.
 - A run that is only prepared, or that ended and was not cleaned, does not count, and neither does one whose runner and member are proven gone. A member that works inside the lead's own session leaves no process and no attempt, so it is not seen: the lead waits for it.
 - `suite` and `member` see the runs of your own user only: the slot and the registry are kept per user. A suite started without qargi (`tests/run.sh` by hand) takes no slot, so it is not seen either.
-- The suites, the runs, the rules, the lock and the audit log are those of the installed tool (`QARGI_HOME`, else `~/.qargi`), whatever `QARGI_STATE` and `QARGI_CONF` say.
+- The suites, the runs, the rules, the lock and the audit log are those of the installed tool (`QARGI_HOME`, else `~/.qargi`), whatever `QARGI_STATE` and `QARGI_CONF` say. When `QARGI_HOME` or `HOME` names another place while `~/.qargi` of your account (its entry in the passwd database) records the same tool, `data` fails, because what is in use there is not read. An account that has the tool only under `QARGI_HOME` is not asked for that.
 - A release tag counts wherever it stands: one on a side branch that was never merged goes too, when it contains the installed commit.
 - The table and the built-in rules are read from the fetched commit as data; nothing of the target runs before the apply. The table asks less when a verb moves to a class that asks less (the order is `terminal`, `ask`, `lead`, `go`), when a verb leaves the table, when an entry of what is always asked goes or is worded otherwise, when a row loses a check, and when a row differs in what it says (`say`, `go`, `lead`), in its group or in `tty_in`. A move to a stricter class and an added check do not count. A built-in rule counts when its default, its order or its `read` changes. A class or a key that the installed version does not know asks too.
 - A new verb that runs without words does not count; the plan lists it in a `note:` line.
