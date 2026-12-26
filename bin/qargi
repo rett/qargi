@@ -42,8 +42,8 @@ for _d in ${QARGI_CONF:+"$QARGI_CONF"} ${QARGI_HOME:+"$QARGI_HOME/config"} "$roo
   for _f in "$_d/preferences/person.json" "$_d"/preferences/projects/*.json; do if [ -e "$_f" ] || [ -L "$_f" ]; then _rules+=("$_f"); fi; done
 done
 if [ "${#_rules[@]}" != 0 ] && ! jq -es --argjson n "${#_rules[@]}" 'length == $n and all(.[]; type == "object" and (.values | type) == "object" and (.values | has("always_ask") | not))' "${_rules[@]}" >/dev/null 2>&1; then
-  mapfile -d '' -t _pre < <(python3 -I -c "$PYMOD_SRC" "$lib" always_ask "$area" "$@"; printf '%s\0' "$?")
-  _rc=${_pre[-1]:-1}; [ "$_rc" = 0 ] || exit "$_rc"
+  mapfile -d '' -t _pre < <(python3 -I -c "$PYMOD_SRC" "$lib" always_ask "$area" "$@" && printf 'go on\0')   # nothing after a refusal, whose text is on stderr
+  if [ "${#_pre[@]}" -lt 2 ] || [ "${_pre[-1]}" != "go on" ]; then exit 1; fi
   set -- "${_pre[@]:1:${#_pre[@]}-2}"
 fi
 # Campaign documents have native reports and a pure supplied-file check, and so has a run plan (flow). Route
