@@ -66,6 +66,23 @@ to a file that cannot be read is refused; the file is left as it is.
   Each change made with `qargi prefs` has a line in the audit log (`prefs:set`) with the keys and which way they went, never the values, and a line
   for a change that asks less says that it was confirmed at the terminal. A change without a line was made another way.
 
+## What was asked and what was not
+
+`qargi report approvals [--days N] [--project P] [--json]` counts from the audit log and changes nothing. For each verb and project it gives the lines with the
+owner's words, how many of those repeat words used before, and the lines without words. The words are never printed, nor a hash of them.
+
+- A line is not a call: a verb can write several. The line that begins a finish and the second line of an upgrade that stopped are in no row.
+- Words repeat when an earlier line of the whole log has the same ones, of any verb and project. Lines less than a minute apart count as one call.
+- For `feature finish` it says how many went without and with words, and how many were begun and not completed. The time from the passing suite run to the finish is
+  "at most this long waiting", because the reviews are in it.
+- A verb with at least 5 repeats that are at least half of its lines with words is named as a candidate for another class. The owner decides; nothing is changed.
+- A damaged line is counted, named by its number and in no other count. A rotated log beside the file is named and not read.
+- Not measured: how often a question was put and its first option taken, whether an answer changed the work, why a finish was asked, and what was done without qargi.
+
+`qargi lead status` shows the rules in effect in short, and what was done without words since the last recorded start, resume or compaction of a session of the
+project: its finishes, its pushes by verbs that need none, and the upgrades of qargi. When no start is recorded it covers the last 7 days and says so. It reads only
+the last 4 MiB of the audit log and of the ref journal. The log is a record and no proof of consent: whoever writes it, or imports an archive, can add lines.
+
 ## How a session gets them
 
 A runtime that runs qargi's start hook (`qargi hook session-start`) puts the rules before the session at a start, at a resume and after a compaction,
