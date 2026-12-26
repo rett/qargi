@@ -781,9 +781,14 @@ class ThePath(Case):
         other = os.path.join(self.t, "other")
         subprocess.run(["git", "init", "-q", other], check=True)
         argv = ("attach", other, "--name", "demo", "--force")
-        self.assertNotIn("would no longer be read", self.kept(self.q(*argv), 0).stdout)
+        token = lambda r: r.stdout.split("plan token: ")[1].split()[0]
+        plain = self.kept(self.q(*argv), 0)
+        self.assertNotIn("would no longer be read", plain.stdout)
         self.values("demo", finish="ask")
         self.assertIn("the rules of demo that ask more (finish) would no longer be read by the sessions in %s" % self.repo, self.kept(self.q(*argv), 0).stdout)
+        self.assertIn("plan-stale", self.kept(self.q(*argv, "--plan", token(plain), "--approved", "yes")).stderr)      # that line was not shown with the first token
+        r = self.q(*argv, "--plan", token(self.q(*argv)), "--approved", "the owner agreed")
+        self.assertEqual((r.returncode, self.path()), (0, os.path.realpath(other)), r.stderr)
 
 
 if __name__ == "__main__":
