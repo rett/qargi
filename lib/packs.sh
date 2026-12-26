@@ -961,6 +961,14 @@ case "$VERB" in
     NAME=${NAME:-${ARGS[0]:-}}; valid_slug "$NAME" || usage_die "remove needs a NAME"; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
     lib_lock
     [ "$(jq -r --arg k "$KIND:$NAME" '[.links[] | select(.pack==$k)] | length' "$LINKS")" = 0 ] || die "$NAME is linked; unlink it from every scope first (qargi $KIND show $NAME)"
-    audit_log "$KIND-remove" "$NAME"; rm -rf "$P" "$(record_of "$P")"; echo "removed $KIND $NAME";;
+    # nothing else keeps a copy of a library entry: it is archived first (lib/run_archive.py: read back and compared), and stays when that cannot be done
+    rec=$(record_of "$P"); kept=''
+    for f in "$P" "$rec"; do
+      [ -e "$f" ] && [ "$f" != "$P/.pack.json" ] || continue      # the record of a skill lies in its directory
+      out=$(python3 -I "$(dirname "$(readlink -f "$0")")/run_archive.py" path "$DA_STATE" "$KIND-$(basename "$f")" "$(readlink -f "$(dirname "$f")")/$(basename "$f")" 2>&1) \
+        && [[ $out = "archive "* ]] || fail "$KIND $NAME was not removed: ${out%%$'\n'*}"
+      out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}; echo "archived $f: $out (tar -xzf brings it back)"; kept="$kept $out"
+    done
+    audit_log "$KIND-remove" "$NAME archived to$kept"; rm -rf "$P" "$rec"; echo "removed $KIND $NAME";;
   *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; skill lint DIR [--name NAME]; tool lint FILE [--draft]";;
 esac

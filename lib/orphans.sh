@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The qargi-run.XXXXXX directories under the run temporary parent (/dev/shm, or QARGI_RUN_TMP) that no run of the lead's registry names: the one scan that
-# `qargi local clean --orphans` and `qargi doctor` both read. It only reads; nothing is removed here (clean removes, behind a plan token and the lead's words).
+# `qargi local clean --orphans` and `qargi doctor` both read. It only reads; nothing is removed here (clean removes, behind a plan token, what it has archived).
 #
 #   orphan_scan ROOT DAYS    ROOT is the parent, already checked to be a real directory and made absolute; DAYS a whole number, at least 1.
 #                            Prints one line per entry (kept ... or orphan ...) and sets ORPH_LIST (the orphans, each "PATH MTIME"), ORPH_KEPT and ORPH_TOTAL.

@@ -124,8 +124,8 @@ nls=$(grep -c 'ls-remote' "$T/log/git" || true)
   && ok "a legacy run keeps its cleaned registry line, and the line records the seconds of the phases like a lifecycle run's" || no "legacy clean timings: $(jq -c --arg r "$LN1" 'select(.run == $r)' "$S/local-runs.jsonl")"
 [ ! -e "$LV1" ] && grep -q "^cleaned $LV1" <<<"$out" && ok "so is a lifecycle run, as before" || no "the lifecycle run: $out"
 one() { grep -c "^kept $1:" <<<"$out"; }
-{ [ -d "$LM1" ] && [ "$(one "$LM1")" = 1 ] && grep -q "^kept $LM1: legacy run, refs changed or could not be compared since it was prepared; its work is merged: after its out/ is archived, qargi local clean $LM1 --discard\$" <<<"$out"; } \
-  && ok "a legacy run kept for its refs gets one line: what is the matter, and the one command to run (clean RUN --discard once the out/ is archived)" || no "legacy reason: $out"
+{ [ -d "$LM1" ] && [ "$(one "$LM1")" = 1 ] && grep -q "^kept $LM1: legacy run, refs changed or could not be compared since it was prepared; its work is merged: qargi local clean $LM1 --discard archives it and removes it\$" <<<"$out"; } \
+  && ok "a legacy run kept for its refs gets one line: what is the matter, and the one command to run (clean RUN --discard, which archives it first)" || no "legacy reason: $out"
 { [ "$(one "$LU1")" = 1 ] && grep -q "^kept $LU1: legacy run, refs changed or could not be compared; merge of applied tip $sha_u is unconfirmed. Preserve it and inspect that commit\$" <<<"$out"; } \
   && ok "one that is not merged says that first" || no "unmerged legacy reason: $out"
 { [ "$(one "$LO1")" = 1 ] && grep -q "^kept $LO1: its work is not recorded applied\$" <<<"$out"; } && ok "a run never applied is kept as it was (open work)" || no "open run: $out"
@@ -299,7 +299,7 @@ cp "$T/journal.keep" "$S/ref-journal.jsonl"; [ -s "$T/journal.keep" ] || rm -f "
 LC1=$(newrun lc1); $DA local close "$LC1" --applied-by-am >/dev/null 2>&1 || no "setup: local close of the run"
 legacy "$LC1"; stale "$LC1"
 out=$($DA local clean --applied --scratch "$SCR" 2>&1)
-{ grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed.*clean --applied --legacy does not plan it.*qargi local clean $LC1 --discard\$" <<<"$out" && [ -d "$LC1" ]; } \
+{ grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed.*clean --applied --legacy does not plan it.*qargi local clean $LC1 --discard archives it and removes it\$" <<<"$out" && [ -d "$LC1" ]; } \
   && ok "a run closed by hand and kept for its refs says so, and names the clean RUN --discard that works (the bulk form does not plan it)" || no "closed run line: $(grep "$LC1" <<<"$out")"
 
 # --- one question to the origin for all the runs of one call, never kept for another: clean --applied and verify --mine over two runs each, a git that counts ls-remote

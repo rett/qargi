@@ -280,6 +280,7 @@ compares them with that page.
 | [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
 | [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-archive-failed`](#clean-archive-failed) | state | 1 | live | A discarded run is archived before it is removed |
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
 | [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
@@ -2561,6 +2562,15 @@ compares them with that page.
 - Fields: `out` (path).
 - Message: `{out} holds no manifest`
 - Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-archive-failed
+
+- Rule: A discarded run is archived before it is removed.
+- Why: a discard drops work that was never merged, and the archive is the only copy of it.
+- Exit 1, live.
+- Fields: `run` (path), `token` (token).
+- Message: `no archive of {run} could be made, so nothing was removed (the lines above say why)`
+- Next, for a lead: make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS
 
 ### clean-output-link
 

@@ -549,9 +549,9 @@ for path in hidden:
         warning, command, _ = out.partition(f'qargi local clean {self.run} --discard')
         self.assertTrue(command, out)
         self.assertIn('its work is merged', warning)
-        self.assertIn('out/ excludes the clone', warning)
-        self.assertIn('preserve wanted clone work outside RUN and TMP', warning)
-        self.assertIn('only with authorization', warning)
+        self.assertIn('which no archive holds', warning)
+        self.assertIn('confirm all processes have stopped', warning)
+        self.assertIn('archives the rest of the run, its clone included', warning)
         self.assertEqual(work.read_bytes(), b'wanted')
 
     def test_legacy_stale_and_applied_batches_and_retained_evidence(self):

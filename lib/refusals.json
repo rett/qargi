@@ -1001,6 +1001,16 @@
       "message": "{out} holds no manifest",
       "next": {"lead": "collect the work first, or use --discard to drop a run that produced none", "host": "collect the work first, or use --discard to drop a run that produced none"}
     },
+    "clean-archive-failed": {
+      "rule": "A discarded run is archived before it is removed",
+      "why": "a discard drops work that was never merged, and the archive is the only copy of it",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "token": "token"},
+      "message": "no archive of {run} could be made, so nothing was removed (the lines above say why)",
+      "next": {"lead": "make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS", "host": "make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS"}
+    },
     "clean-output-link": {
       "rule": "Cleanup requires the run's own output directory",
       "why": "a link could point to unrelated evidence",

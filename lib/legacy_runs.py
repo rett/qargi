@@ -157,30 +157,36 @@ def kind_of(ti):
     return "other"
 
 
+def contents(dest):
+    """{name: (kind, size, link target, sha256)} of the archive at DEST, read back in full: the gzip checksum, every member and the sha256 of each file. Raises when it cannot be."""
+    if os.path.getsize(dest) <= 0:
+        raise OSError("the archive is empty")
+    got = {}
+    with tarfile.open(dest, "r:gz") as tf:
+        for ti in tf:
+            h = ""
+            if ti.isreg():
+                f = tf.extractfile(ti)
+                n, hh = 0, hashlib.sha256()
+                while True:
+                    b = f.read(1 << 20)
+                    if not b:
+                        break
+                    n += len(b)
+                    hh.update(b)
+                if n != ti.size:
+                    raise OSError("%s reads back %d bytes, not %d" % (ti.name, n, ti.size))
+                h = hh.hexdigest()
+            got[ti.name] = (kind_of(ti), ti.size if ti.isreg() else 0, ti.linkname if ti.issym() else "", h)
+        while tf.fileobj.read(1 << 20):      # the tar ends before the gzip trailer: read to its end, where the checksum of the whole stream is checked
+            pass
+    return got
+
+
 def check(dest, rows):
-    """None when the archive at DEST holds exactly ROWS (read back in full: the gzip checksum, every member and the sha256 of each file), else the reason."""
+    """None when the archive at DEST holds exactly ROWS (contents), else the reason."""
     try:
-        if os.path.getsize(dest) <= 0:
-            return "the archive is empty"
-        got = {}
-        with tarfile.open(dest, "r:gz") as tf:
-            for ti in tf:
-                h = ""
-                if ti.isreg():
-                    f = tf.extractfile(ti)
-                    n, hh = 0, hashlib.sha256()
-                    while True:
-                        b = f.read(1 << 20)
-                        if not b:
-                            break
-                        n += len(b)
-                        hh.update(b)
-                    if n != ti.size:
-                        return "%s reads back %d bytes, not %d" % (ti.name, n, ti.size)
-                    h = hh.hexdigest()
-                got[ti.name] = (kind_of(ti), ti.size if ti.isreg() else 0, ti.linkname if ti.issym() else "", h)
-            while tf.fileobj.read(1 << 20):      # the tar ends before the gzip trailer: read to its end, where the checksum of the whole stream is checked
-                pass
+        got = contents(dest)
     except (OSError, tarfile.TarError, EOFError) as e:
         return "the archive cannot be read back: %s" % e
     want = {arc: (kind, size, link, sha) for arc, _p, kind, size, link, sha in rows}

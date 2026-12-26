@@ -98,15 +98,20 @@ refusal changes nothing.
    - `qargi local clean --applied --scratch DIR` cleans the runs that are applied and merged and keeps the rest, one line for each kept run; over hundreds
      of run directories both verbs read the registry once and ask the repository's refs once for all the runs. A legacy run (made before
      the lifecycle) that is kept because its refs changed since it was prepared gets a line with the one command to run next: when its work
-     is merged, `qargi local clean RUN --discard` once its `out/` is archived. `qargi local clean --applied --legacy --scratch DIR` does both
-     for every such run: it prints a plan (the runs, their sizes) and a token; with `--plan TOKEN --approved WORDS` it archives each run's
+     is merged, `qargi local clean RUN --discard`, which archives it first. `qargi local clean --applied --legacy --scratch DIR` does both
+     for every such run: it prints a plan (the runs, their sizes) and a token; with `--plan TOKEN` it archives each run's
      `out/` (and its records, bundle and saved copy) to `<state>/runs-archive/NAME.tar.gz`, reads the archive back and checks its size and
      its list of files, and only then removes the run. A run that is open (not applied, not merged), has a member alive or has a lifecycle
      is not in the plan. `qargi local clean --stale DAYS --scratch DIR`
      lists the finished runs older than DAYS days, and `--yes` cleans them (a run whose work is not applied and merged is kept).
    - `qargi local clean --orphans [--days N]` lists the `qargi-run.XXXXXX` directories under `/dev/shm` (or `QARGI_RUN_TMP`) that
-     no run of your registry names, with their age; it prints a plan and a token and removes nothing until `--plan TOKEN --approved WORDS`,
-     and then only the unnamed directories older than N days (default 2).
+     no run of your registry names, with their age; it prints a plan and a token and removes nothing until `--plan TOKEN`,
+     and then only the unnamed directories older than N days (default 2), each archived first.
+   - `qargi local clean RUN --discard` drops a run whose work nobody merged. It first writes `<state>/runs-archive/ID-DIGEST.tar.gz`: what the run
+     returned, its clone with the commits and the uncommitted, untracked and ignored files, and the saved copies. The archive is read back and compared
+     before anything goes, and the output names it and the command that restores it. It does not hold the run's TMP, its bare copy of your repository or its home, which
+     holds copies of sign-ins. A run over 512 MiB, or one that cannot be read, archived or read back, stays: the verb prints a plan, and only `--plan TOKEN --approved
+     WORDS` with your words removes it without an archive (`clean-archive-failed`). qargi never removes an archive.
    - Every `qargi local clean RUN` (also by `--applied` and `--stale`) also removes the saved scrub record of the run that
      `qargi review check` keeps in the state, so a run that was checked and never applied leaves none behind.
 3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor

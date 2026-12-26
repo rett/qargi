@@ -63,8 +63,10 @@ class Table(unittest.TestCase):
 
     def test_the_forms_the_verb_lets_through_are_the_leads_to_ask(self):
         text = "; ".join(A.lead_asks(DOC))
-        for need in ("test_command or gates", "local clean RUN --discard", "gate merge", "render", "cloud account", "skill"):
+        for need in ("test_command or gates", "gate merge", "render", "cloud account", "skill"):
             self.assertIn(need, text)
+        self.assertNotIn("local clean", text)
+        self.assertIn("once it is archived", DOC["verbs"]["local clean"]["go"])
         self.assertIn("runs-archive", DOC["verbs"]["local clean"]["undo"])
 
     def test_the_verbs_that_read_their_answer_from_a_file_are_marked(self):

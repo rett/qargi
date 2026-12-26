@@ -260,10 +260,13 @@ out=$(./bin/qargi local clean "$K10" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -f "$K10/out/proposed-a.diff" ] && [ -d "$K10/out/locked" ] && [ ! -e "$K10D" ] && grep -qF "could not inspect everything in $K10/out, so what it holds cannot be kept: nothing was removed." <<<"$out" \
   && grep -qF 'locked: cannot be opened (Permission denied)' <<<"$out" && [ -z "$(jq -r --arg r "$K10" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ]; } \
   && ok "a directory in OUT that cannot be read stops a plain clean: it is named, nothing is copied and nothing is removed" || no "unreadable directory, plain (rc=$rc): $out"
-out=$(./bin/qargi local clean "$K10" --discard 2>&1); rc=$?
+out=$(./bin/qargi local clean "$K10" --discard 2>&1); rc=$?; tok=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
+{ [ "$rc" = 1 ] && [ -n "$tok" ] && [ -d "$K10/out/locked" ] && [ ! -e "$K10D" ] && grep -qF 'clean-archive-failed' <<<"$out"; } \
+  && ok "clean --discard cannot archive it either: refused with a plan, nothing is removed" || no "unreadable directory, discard without words (rc=$rc): $out"
+out=$(./bin/qargi local clean "$K10" --discard --plan "$tok" --approved "go" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K10" ] && [ "$(cat "$K10D/proposed-a.diff")" = keepme ] && grep -qF 'qargi: warning: could not inspect locked: cannot be opened (Permission denied); whatever it holds is dropped with ' <<<"$out" \
   && grep -q '^kept proposed-a.diff: copied to ' <<<"$out"; } \
-  && ok "clean --discard names what it could not inspect, keeps what it could read and drops the run" || no "unreadable directory, discard (rc=$rc): $out"
+  && ok "and with the token and the words it names what it could not inspect, keeps what it could read and drops the run" || no "unreadable directory, discard (rc=$rc): $out"
 # a size that cannot be taken is no zero-byte file: a directory that lists but cannot be searched gives the same stop
 K16=$(kr k16); K16D=$T/s/runs-kept/${K16##*/}
 echo keepme > "$K16/out/proposed-a.diff"; echo '{}' > "$K16/out/manifest.json"; mkdir "$K16/out/listed"; echo big > "$K16/out/listed/x.bin"; chmod 400 "$K16/out/listed"
