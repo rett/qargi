@@ -89,8 +89,8 @@ until the path of the lost project is corrected or the project is removed.
 
 What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
 does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:
-a change of `test_command`, `gates` or `budget_cents`, `qargi local clean RUN --discard`, and any push, and a merge into a long-lived branch, made by hand
-with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. What a verb asks for by itself is not listed there but in
+among them a change of `budget_cents`, linking or removing a skill or a tool, storing a whole answers file with `qargi project init`, and any push, and a
+merge into a long-lived branch, made by hand with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. What a verb asks for by itself is not listed there but in
 `qargi help approvals`. Verbs of one kind share one text in the table, so a new verb does not make the rules longer. The built-in rules take about 2000 characters
 (a test keeps them under 2050), and with stored rules at most 4200; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
 the open features and the memory tiers get what is left. A note that does not fit whole is cut to that room when 1000 characters of it fit, with a line that
@@ -110,6 +110,12 @@ is left out.
 `repo.path` says whose sessions read the rules of a project. While the project has a rule whose loss makes qargi ask less, a change of it with `qargi project set`
 or `unset` is refused with a plan token and takes the owner's words (`repo-path-unapproved`, exit 1); `qargi project init --force` keeps the stored path, and the
 plan of `qargi project attach --force` says that the rules leave the old repository. Without such a rule a moved checkout is a plain command.
+
+The checks (`test_command`, `gates`, `release.test_command`) are compared too. A second project on a repository, stored with other checks, would be a way round
+the ones the owner approved, so `project init`, `new` and `attach` refuse to store one (`check-answer-unapproved`): store it with the same checks, then change
+them with `project set`, which takes the token and the words. `project set` or `unset` of `repo.path` or `repo` that brings a project with other checks onto the
+repository takes them as well, in one plan with the rule above. Two paths are of one repository when their work trees share the git directory. A path that is no
+repository yet is compared as a path. Two projects of one repository with different checks stay possible once the owner approved them.
 
 ## A project that is removed
 

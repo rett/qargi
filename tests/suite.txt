@@ -125,7 +125,7 @@ fast | par | 300 | 6 | bash tests/test_new.sh
 full | par | 300 | 62 | bash tests/test_adopt.sh | lib/project.sh lib/methodology.py methodologies/* lib/release_pr.py lib/gates.py lib/attach.py
 # Measured by a member on this host (not the reference machine), from a git worktree with a scratch HOME: 286 s alone (207 checks, load average 4 to 7, other members
 # working); beside other work 523 to 638 s once the feature of 0.3.15 added cases, past the 480 s timeout it had. Timeout 1200 s; budget ceil(286 * 1.1) = 315 s.
-full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/owned_refs.py lib/release_layout.py
+full | par | 2000 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/owned_refs.py lib/release_layout.py lib/run_archive.py
 # NOT a measurement on the reference machine, an estimate to be re-recorded there at the next whole run: the queue checks (ten more verifies, waits of four seconds by the queue's own clock, two verifies of one name) roughly doubled this step. On the development host the step before the queue took 69s and with it 135s (alone, one after the other); the recorded 65s of the reference machine scaled by 135/69 gives 127s, recorded as 128s in tests/durations.txt, and the budget is that plus a tenth; the timeout is raised to keep the margin.
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
 # Not a measurement on the reference machine: 79 s alone on a second host of 8 CPUs at a load under 2; re-recorded at the next whole run. Budget ceil(79 * 1.10) = 87 s.
@@ -137,7 +137,7 @@ fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check
 full | par | 900 | 148 | bash tests/test_feature_review.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review.sh
 full | par | 900 | 188 | bash tests/test_feature_review_fail.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_fail.sh
 full | par | 900 | 160 | bash tests/test_feature_review_again.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_again.sh
-full | par | 900 | 149 | bash tests/test_feature_review_session.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_session.sh
+full | par | 900 | 241 | bash tests/test_feature_review_session.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/run_archive.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review_session.sh
 # A join of two features (lib/feature.sh join_*): merge, verify, finish and its completion of about fifteen features of a scratch project. Not a measurement on the
 # reference machine: 173 s alone on a second host of 8 CPUs at a load under 2, with the case of a graft file beside a join; re-recorded at the next whole run.
 # Budget ceil(173 * 1.10) = 191 s; timeout about three times what it took on a development host that carried other load.
@@ -204,6 +204,8 @@ fast | par | 300 | 2 | bash tests/test_keep_inventory.sh | lib/local.sh lib/lib.
 fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 # Local list and clean over many runs (the work done once for all of them, the legacy run's one line, clean --applied --legacy): 50 checks over eight synthetic runs measured 24 s in a member run (not the reference machine); recorded 24 s, budget ceil(24 * 1.10) = 27 s.
 full | par | 600 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/journal_keys.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
+fast | par | 300 | 1 | python3 tests/test_run_archive.py | lib/run_archive.py lib/legacy_runs.py
+full | par | 480 | 110 | bash tests/test_discard_archive.sh | lib/local.sh lib/run_archive.py lib/legacy_runs.py lib/packs.sh lib/lib.sh
 # Member sandbox measured with -j 1 on this host. Budgets are ceil(seconds x 1.1). Bubblewrap could not create the network namespace,
 # so the 8 s sandbox run skipped the live per-call test. The live process test passed.
 fast | par | 300 | 9 | python3 tests/test_member_sandbox.py | lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/local_run.py lib/paths.py lib/paths_doc.py lib/provider.py lib/conformance/review.py lib/member_policy.py lib/providers/* tests/test_gate_sandbox.py
@@ -339,6 +341,7 @@ fast | par | 300 | 56 | python3 tests/test_push_answers.py | lib/gated_answers.p
 # The attribution rule is weakened only with a plan token and the owner's words (what weakens it, the refusals of project set, unset, init and attach, the audit
 # line, a member run refused both ways): 46.2s on the test host beside one other step (not the reference machine); budget ceil(46.2 * 1.10) = 51s.
 fast | par | 300 | 51 | python3 tests/test_trailer_rule.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/gitflow.sh lib/refusals.json tests/test_push_answers.py tests/hermetic.py
+full | par | 300 | 70 | python3 tests/test_check_answers.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/refusals.json tests/test_push_answers.py tests/hermetic.py
 full | par | 300 | 15 | bash tests/test_marshal_forget.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 18 | bash tests/test_marshal_suite_signers.sh | lib/marshal*.sh lib/marshal*.py
 fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/marshal*.py lib/hook.sh lib/tiercontext.py lib/prefs.py lib/preferences.json lib/approvals.json lib/approvals.py lib/rolecard.py tests/test_marshal_hook.sh

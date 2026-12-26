@@ -1061,6 +1061,26 @@
       "message": "{out} holds no manifest",
       "next": {"lead": "collect the work first, or use --discard to drop a run that produced none", "host": "collect the work first, or use --discard to drop a run that produced none"}
     },
+    "clean-archive-stale": {
+      "rule": "What changed after its archive was made is not removed",
+      "why": "what was written while or after the archive was made is not in it, and the removal would drop it",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "{run} changed while it was archived, so nothing was removed: something still writes to it",
+      "next": {"lead": "find and end what still writes to the run, then run the same command again: it makes another archive", "host": "find and end what still writes to the run, then run the same command again: it makes another archive"}
+    },
+    "clean-archive-failed": {
+      "rule": "A discarded run is archived before it is removed",
+      "why": "a discard drops work that was never merged, and the archive is the only copy of it",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "token": "token"},
+      "message": "no archive of {run} could be made, so nothing was removed (the lines above say why)",
+      "next": {"lead": "make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS", "host": "make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS"}
+    },
     "clean-output-link": {
       "rule": "Cleanup requires the run's own output directory",
       "why": "a link could point to unrelated evidence",
@@ -3423,6 +3443,22 @@
       "sites": [
         {"verbs": ["project set", "project unset"], "text": "qargi: push-answer-unapproved: PATH would widen the push answers of PROJECT (N); a widening takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: push-answer-unapproved: the answers would widen N of PROJECT (what is pushed to origin without the owner being asked each time), which no whole answers file stores: hold the push answers as they are stored or narrower (out of the file when none is stored), and widen them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
+      ]
+    },
+    "check-answer-unapproved": {
+      "rule": "Changing what a whole-suite run checks takes a plan token and the owner's words",
+      "why": "test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the change of the checks has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already", "host": "show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already"},
+      "sites": [
+        {"verbs": ["project set", "project unset"], "text": "qargi: check-answer-unapproved: PATH would change the checks of PROJECT (N); a change takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init"], "text": "qargi: check-answer-unapproved: the answers would change the checks of PROJECT (N), which no whole answers file does: hold test_command, gates and release.test_command as they are stored, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"},
+        {"verbs": ["project set", "project unset"], "text": "qargi: check-answer-unapproved: PATH would bring PROJECT onto a repository that is held with other checks (OTHER PATH its value, here VALUE); it takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init", "project new", "project attach"], "text": "qargi: check-answer-unapproved: PROJECT would hold a repository that is held with other checks (OTHER PATH its value, here VALUE), which no whole answers file does: store PROJECT with the same checks (qargi project init PROJECT --answers FILE), and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
       ]
     },
     "trailer-rule-unapproved": {

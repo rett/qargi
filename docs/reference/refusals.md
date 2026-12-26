@@ -228,6 +228,7 @@ compares them with that page.
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`repo-path-unapproved`](#repo-path-unapproved) | project-rule | 1 | live | A change of the repository of a project whose rules ask more takes a plan token and the owner's words |
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
+| [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
@@ -290,6 +291,8 @@ compares them with that page.
 | [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
 | [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-archive-stale`](#clean-archive-stale) | state | 1 | live | What changed after its archive was made is not removed |
+| [`clean-archive-failed`](#clean-archive-failed) | state | 1 | live | A discarded run is archived before it is removed |
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
 | [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
@@ -2085,6 +2088,16 @@ compares them with that page.
 - Next, for a lead: show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
 - Printed at 2 sites; the catalogue lists them.
 
+### check-answer-unapproved
+
+- Rule: Changing what a whole-suite run checks takes a plan token and the owner's words.
+- Why: test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of the checks has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already
+- Printed at 4 sites; the catalogue lists them.
+
 ### trailer-rule-unapproved
 
 - Rule: Weakening the attribution rule takes a plan token and the owner's words.
@@ -2663,6 +2676,24 @@ compares them with that page.
 - Fields: `out` (path).
 - Message: `{out} holds no manifest`
 - Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-archive-stale
+
+- Rule: What changed after its archive was made is not removed.
+- Why: what was written while or after the archive was made is not in it, and the removal would drop it.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} changed while it was archived, so nothing was removed: something still writes to it`
+- Next, for a lead: find and end what still writes to the run, then run the same command again: it makes another archive
+
+### clean-archive-failed
+
+- Rule: A discarded run is archived before it is removed.
+- Why: a discard drops work that was never merged, and the archive is the only copy of it.
+- Exit 1, live.
+- Fields: `run` (path), `token` (token).
+- Message: `no archive of {run} could be made, so nothing was removed (the lines above say why)`
+- Next, for a lead: make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS
 
 ### clean-output-link
 

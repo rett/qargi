@@ -2736,6 +2736,8 @@ def held_why(key, T, rule_on=False):
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.PUSH_HELD:
         return "a push answer: only qargi project set changes it, a widening with a plan token and the owner's words"
+    if key in T.CHECK_HELD:
+        return "a check of the project: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.TRAILER_HELD and rule_on:
         return "the attribution rule is on here: only qargi project set changes it, a weakening with a plan token and the owner's words"
     if key in T.PROVIDER_KEYS:

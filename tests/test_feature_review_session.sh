@@ -53,6 +53,35 @@ run "$DA" local clean "$SR" --discard
 srev; { [ "$rc" = 1 ] && [ "$(code)" = signoff-revised ] && saw 'is closed already' && saw 'its verdict \(revise\) and its text are kept' && [ ! -e "$T/s/history/signoff/sess-left.json" ]; } \
   && ok "and the next review is refused: the revise is known" || no "after a discard: rc=$rc $(out)"
 
+# with its directory there: the report is kept, then the run is archived, and only then it goes. Each step that fails keeps the run and its record
+says revise; sess_open both; SO=$T/s/history/signoff REP=$SO/sess-both.${SR##*/}.report.md; echo wip > "$SR/clone/wip.txt"
+arcs() { find "$T/s/runs-archive" -name "${SR##*/}-*.tar.gz" 2>/dev/null; }
+there() { [ -f "$SR/out/report.md" ] && [ -f "$SR/clone/wip.txt" ] && [ "$(open_runs)" = 1 ] && [ -f "$SO/sess-both.json" ]; }
+if [ "$(id -u)" != 0 ]; then
+  chmod 500 "$SO"; run "$DA" local clean "$SR" --discard; chmod 700 "$SO"
+  { [ "$rc" = 1 ] && saw 'its report not kept: nothing was removed' && there && [ ! -e "$REP" ] && [ -z "$(arcs)" ]; } && ok "a report that cannot be kept keeps the run, and nothing is archived" || no "report not kept: rc=$rc $(arcs) $(out)"
+  chmod 000 "$SR/clone/wip.txt"; run "$DA" local clean "$SR" --discard
+  { [ "$rc" = 1 ] && [ "$(code)" = clean-archive-failed ] && [ -f "$REP" ] && [ -z "$(arcs)" ] && there; } && ok "a run that cannot be archived stays, its report kept" || no "no archive: rc=$rc $(arcs) $(out)"
+  srev --again; { [ "$rc" = 1 ] && saw 'could not be closed, so no new one was started' && saw '^plan token: ' && there; } && ok "and feature review --again stops there too, with the plan of the discard" || no "--again, no archive: rc=$rc $(out)"
+  chmod 600 "$SR/clone/wip.txt"
+fi
+QARGI_MEMBER_RUN=$SR run "$DA" local clean "$SR" --discard; { [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && there; } && ok "a member cannot discard it" || no "member: rc=$rc $(out)"
+run "$DA" local clean "$SR" --discard; l=$(arcs); mkdir "$T/back"; tar -xzf "${l:-none}" -C "$T/back" 2>/dev/null
+{ [ "$rc" = 0 ] && [ ! -e "$SR" ] && [ "$(open_runs)" = 0 ] && grep -q '^verdict: revise' "$REP" && [ "$(cat "$T/back/${SR##*/}/clone/wip.txt")" = wip ] && cmp -s "$REP" "$T/back/${SR##*/}/out/report.md" \
+  && [ "$(sed -n 's/^.* is an open review of .* are kept: .*/kept/p; s/^archived .*/archived/p' "$T/o" | paste -sd' ')" = 'kept archived' ]; } \
+  && ok "clean --discard keeps the report of an open review, then archives the run, then removes it" || no "report and archive: rc=$rc [$l] $(out)"
+# the drops of feature review itself go the same way
+says accept; sess_open drop; commit_on "$T/sess" feature/drop 'echo d2 > drop.txt'; srev
+{ [ "$rc" = 4 ] && [ -n "$(arcs)" ] && saw "^archived $SR: $(arcs) " && saw '^restore it: tar ' && [ ! -e "$SR" ] && [ "$(jq -r .run "$SO/sess-drop.json")" != "$SR" ]; } \
+  && ok "feature review closes the run of an older head in the lead's session, and names its archive" || no "drop: rc=$rc $(arcs) $(out)"
+"$DA" local clean "$(jq -r .run "$SO/sess-drop.json")" --discard >/dev/null 2>&1; rm -f "$SO/sess-drop.json"
+# what a save left of a run that the registry does not name goes with clean --orphans, but not while an open review names the run
+OR=$T/s/runs/.retired.qargi.orphan.AbCdEf; mkdir -p "$OR/out"; echo 'verdict: revise' > "$OR/out/report.md"; find "$OR" -depth -exec touch -d '2001-01-01' {} +
+jq -n --arg r "$T/scr/qargi.orphan" '{run: $r, head: "x"}' > "$SO/sess-orphan.json"
+orphans() { run "$DA" local clean --orphans; run "$DA" local clean --orphans --plan "$(tokof)"; }
+orphans; { [ "$rc" = 1 ] && saw "^kept $OR: its run qargi.orphan is an open review" && [ -f "$OR/out/report.md" ]; } && ok "clean --orphans keeps what is left of an open review" || no "orphan of an open review: rc=$rc $(out)"
+rm "$SO/sess-orphan.json"; orphans; { [ "$rc" = 0 ] && [ ! -e "$OR" ] && saw "^archived $OR: "; } && ok "(control) and archives and removes it when no review is open" || no "orphan: rc=$rc $(out)"
+
 # --- 3. a verdict that cannot be read
 printf '# Findings\n\nBLOCKER: data is lost\n\nthis cannot be merged\n' > "$T/report"; sess_open odd; m=$(marks)
 srev; { [ "$rc" = 1 ] && [ "$(code)" = signoff-not-taken ] && saw 'the last line must be' && [ "$(marks)" = "$m" ] && [ "$(open_runs)" = 1 ]; } && ok "a report without a verdict: no mark" || no "no verdict: rc=$rc $(out)"

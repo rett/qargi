@@ -1181,7 +1181,7 @@ class EarlyRulesHelp(Env):
         prune = C.COMMANDS["branch"]["verbs"]["prune"]
         self.assertEqual({o["flag"] for o in prune["opts"]}, {"--project", "--remote", "--agents", "--plan", "--approved", "--dry-run"})
         flat = " ".join(prune["desc"].split())
-        for want in ("--agents is local only and the exception to the gate", "takes no --plan, --approved or --remote (a usage error, exit 2)", "never a feature branch", "(exit 2)"):
+        for want in ("--agents is local only and takes no token", "takes no --plan, --approved or --remote (a usage error, exit 2)", "never a feature branch", "(exit 2)"):
             self.assertIn(want, flat)
         self.assertIn("The one deletion that is not gated is prune --agents", " ".join(C.COMMANDS["branch"]["desc"].split()))
         for extra in ("--remote", "--plan x", "--approved y"):
@@ -1189,7 +1189,7 @@ class EarlyRulesHelp(Env):
             self.assertEqual((r.returncode, r.stdout), (2, ""), extra)
             self.assertIn("--agents", r.stderr)
         flow = " ".join(slurp(os.path.join(ROOT, "docs", "flow", "git-flow.md")).split())
-        self.assertIn("`qargi branch prune --agents [--dry-run]` is the exception to the gate", flow)
+        self.assertIn("`qargi branch prune --agents [--dry-run]` is the exception to the plan", flow)
         self.assertIn("qargi branch prune --agents", slurp(os.path.join(ROOT, "skills", "qargi-flow", "SKILL.md")))
 
     def test_the_flow_page_says_the_cut_covers_a_retry_of_the_site_step_by_the_rule_of_a_later_release(self):

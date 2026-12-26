@@ -4,11 +4,13 @@
 # Run: tests/test_team.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_CONF=$T/c QARGI_STATE=$T/s FAKE=$T/fake
 mkdir -p "$T/c/projects" "$T/s" "$T/bin" "$FAKE/mem" "$FAKE/ref" "$FAKE/blobs" "$T/repo"
 # A fake ant: memory stores are directories (file name = path with / as ~), output files come from $FAKE/files.jsonl.
@@ -63,8 +65,8 @@ echo "$out" | grep -q "^  OUT: /mnt/session/outputs" && ! echo "$out" | grep -q 
 echo "$out" | grep -q "^  CLONE: /workspace/build\$" && echo "$out" | grep -q "^  OUT: /mnt/session/outputs\$" && ok "OUT and CLONE come from the notes of the project's cloud runtime" || no "brief dirs: $out"
 # the cloud runtime says where its sessions write: another runtime, other directories (a copy of the tool with a second cloud runtime)
 # shellcheck source=fakeprov.sh
-. tests/fakeprov.sh
-copy_tool "$PWD" "$T/tool"; fake_runtime "$PWD" "$T/tool" otherplat cloud '.notes = {"output-dir": "/srv/out", "clone-dir": "/srv/clones"}'
+. "$ROOT/tests/fakeprov.sh"
+copy_tool "$ROOT" "$T/tool"; fake_runtime "$ROOT" "$T/tool" otherplat cloud '.notes = {"output-dir": "/srv/out", "clone-dir": "/srv/clones"}'
 jq '.project = "alpha2" | .models.provider.cloud = "otherplat"' "$T/c/projects/alpha.json" > "$T/c/projects/alpha2.json"
 out2=$("$T/tool/bin/qargi" team brief alpha2 code-docs --task t --done d --base feature/x 2>&1)
 echo "$out2" | grep -q "^  OUT: /srv/out\$" && echo "$out2" | grep -q "^  CLONE: /srv/clones/build\$" && ! echo "$out2" | grep -q "mnt/session" && ok "the brief takes both directories from the project's cloud runtime, not from the core" || no "brief other runtime: $out2"
@@ -75,7 +77,7 @@ rm -f "$T/c/projects/alpha3.json"
 # the review member's DONE holds what `review check` requires of a report-only run (a hosted member has no qargi, so it is plain tools): the Findings heading, the last
 # line `verdict: accept|revise` and the prefixed manifest. It is run on files in a directory the cloud runtime names, and agrees with `review check` on each case.
 RO=$T/rout; mkdir -p "$RO"
-fake_runtime "$PWD" "$T/tool" doneplat cloud ".notes = {\"output-dir\": \"$RO\", \"clone-dir\": \"/srv/clones\"}"
+fake_runtime "$ROOT" "$T/tool" doneplat cloud ".notes = {\"output-dir\": \"$RO\", \"clone-dir\": \"/srv/clones\"}"
 jq '.project = "alpha4" | .models.provider.cloud = "doneplat"' "$T/c/projects/alpha.json" > "$T/c/projects/alpha4.json"
 rdone=$("$T/tool/bin/qargi" team brief alpha4 code-docs --task t --done d --base feature/x 2>&1 | awk '/^- role: review/{f=1} f && /^  DONE: /{sub(/^  DONE: /, ""); print; exit}')
 rm -f "$T/c/projects/alpha4.json"

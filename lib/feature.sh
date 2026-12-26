@@ -140,7 +140,7 @@ if [ "$verb" != list ] && [ "$verb" != park ]; then
 fi
 BR=feature/$NAME_ARG
 # merge_detached: feature merge DETACHED BRANCH -> an agent/* task branch merged into the detached branch with --no-ff, local only.
-# A long-lived branch, so it takes a plan token and an approval like a merge into develop; no marshal record (it is no feature).
+# A long-lived branch, so it takes a plan token (the token is enough: need_go_plan); no marshal record (it is no feature).
 merge_detached() {
   local d=$NAME_ARG h t tok
   h=$(sha_of "$d"); [ -n "$h" ] || die "no detached branch $d (repo.detached names it, but the repository has no such branch)"
@@ -155,8 +155,8 @@ merge_detached() {
   echo "merge $EXTRA into the detached branch $d with --no-ff (local only: nothing is pushed)"
   [ -z "$EXPECT_TREE" ] || echo "expect tree: $EXPECT_TREE (a merge of another tree is refused and nothing moves)"
   show_incoming "$d" "$EXTRA"
-  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature merge $d $EXTRA${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; return 0; fi
-  need_plan "$tok"
+  if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature merge $d $EXTRA${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok)"; return 0; fi
+  need_go_plan "$tok" "feature merge"
   need_free "$d"
   # the commits the gates and the plan saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
   merge_step "$h" "$t" "detached-${d//\//_}-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $d" "refs/heads/$EXTRA"
@@ -164,7 +164,7 @@ merge_detached() {
   g update-ref "refs/heads/$d" "$MERGED" "$h" || die "could not move $d (it changed meanwhile)"
   journal_ref "$REPO" "refs/heads/$d" "$h" "$MERGED" feature:merge
   merge_forget "detached-${d//\//_}-merge-${EXTRA//\//_}"
-  audit_log "feature:merge" "$PROJ $d $EXTRA"
+  audit_log "feature:merge" "$PROJ $d $EXTRA $h..$MERGED"
   echo "merged $EXTRA into the detached branch $d ($(g rev-parse --short "$d"))"
 }
 
