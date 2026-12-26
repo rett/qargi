@@ -151,11 +151,17 @@ if [ -n "$TAG" ]; then kind=tag target=$TAG ref="refs/tags/$TAG"; label="tag $TA
 else BRANCH=${BRANCH:-$cur_branch}; [ -n "$BRANCH" ] || die "the installed tool is on a detached HEAD; give --branch or --tag"
   kind=branch target=$BRANCH ref="refs/remotes/origin/$BRANCH"; label="branch $BRANCH"; fetch_spec="+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; fi
 
-gw fetch --quiet origin "$fetch_spec" 8>&- || die "could not fetch $label from origin (git -C $root remote -v shows where it points; the sudo prompt needs a terminal)"
-now_ref=$(g rev-parse --verify --quiet "$ref") || die "$label is not on origin"
-if [ -n "$was_ref" ] && [ "$was_ref" != "$now_ref" ] && [ "${QARGI_DRY:-}" != 1 ]; then   # remembered: the next plan finds the new tag here (lib/upgrade_auto.py, followed)
-  ( umask 077; printf '%s %s %s\n' "$TAG" "$was_ref" "$now_ref" >> "$live_state/upgrade-replaced-tags" ) || fail "could not keep that origin replaced $label; the installed checkout is not changed"
+if [ -n "$was_ref" ]; then
+  # What the tag is here is remembered before a fetch can replace it, so that every later plan can tell (lib/upgrade_auto.py, followed). A dry run writes nothing, so it does
+  # not replace the tag either: without the + git refuses to
+  seen=$live_state/upgrade-replaced-tags
+  if [ "${QARGI_DRY:-}" = 1 ]; then fetch_spec=${fetch_spec#+}
+  elif ! grep -qxF "$TAG $was_ref" "$seen" 2>/dev/null; then
+    ( umask 077; { [ -z "$(tail -c 1 "$seen" 2>/dev/null)" ] || echo; printf '%s %s\n' "$TAG" "$was_ref"; } >> "$seen" ) || fail "could not keep in $seen what $label is here, so a replaced tag would be forgotten; nothing was fetched"
+  fi
 fi
+gw fetch --quiet origin "$fetch_spec" 8>&- || die "could not fetch $label from origin (git -C $root remote -v shows where it points; the sudo prompt needs a terminal$([ "${QARGI_DRY:-}" != 1 ] || [ -z "$was_ref" ] || echo "; a dry run does not take a tag that origin replaced, because it cannot remember that"))"
+now_ref=$(g rev-parse --verify --quiet "$ref") || die "$label is not on origin"
 new_sha=$(g rev-parse --verify --quiet "$now_ref^{commit}" 2>/dev/null) || fail "$label of origin (${now_ref:0:12}) $(no_commit_why g "$now_ref"); the installed checkout is not changed"
 
 if [ "$cur_sha" = "$new_sha" ]; then echo "the installed tool at $root is already at $label ($(g rev-parse --short HEAD)); if an earlier upgrade stopped before its install, finish it with: $root/install.sh --user"; exit 0; fi
@@ -194,7 +200,7 @@ if [ -z "$PLAN_ARG" ]; then
     [ -z "$replaced" ] || echo "note: $replaced"
   fi
   url=$(g remote get-url origin 2>/dev/null | ascii | sed -E 's#(://)[^/@]*@#\1#'); raw=$(g config --local --get remote.origin.url 2>/dev/null | ascii | sed -E 's#(://)[^/@]*@#\1#')
-  echo "note: origin is $raw$([ "$url" = "$raw" ] || echo ", which your git configuration (url.insteadOf) sends to $url")"
+  echo "note: origin is $raw$([ "$url" = "$raw" ] || echo ", which your git configuration (url.insteadOf) sends to $url")${SUDO:+ (by your git configuration; the fetch ran through $SUDO, which can have another one)}"
   [ -z "$NEWVERBS" ] || echo "note: new verbs that run without your words, by the target's own table: $NEWVERBS"
   # how many commits come and how many go: a move to an older tag or to another branch leaves commits of the installed one behind
   ahead=$(g rev-list --count "$cur_sha..$new_sha" 2>/dev/null) || ahead='?'

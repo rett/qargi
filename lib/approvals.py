@@ -72,9 +72,14 @@ def looser(old, new):
 
 
 def added(old, new):
-    """The verbs of class go that only NEW has, each with what it says of itself."""
+    """The verbs that only NEW has and that run without words, in whole or in a form, each with what it says of itself."""
     have = set(old["verbs"]) | set(old["reads"]) | set(old["unclassed"])
-    return ["%s (%s)" % (v, r.get("say") or "it says nothing of itself") for v, r in new["verbs"].items() if v not in have and class_of(new, v) == "go"]
+    out = []
+    for v, r in new["verbs"].items():
+        said = r.get("say") if class_of(new, v) == "go" else r.get("go")
+        if v not in have and (class_of(new, v) == "go" or said):
+            out.append("%s (%s)" % (v, said or "it says nothing of itself"))
+    return out + ["%s (reading and checking)" % v for v in new["reads"] if v not in have]
 
 
 def _says(doc, pick):

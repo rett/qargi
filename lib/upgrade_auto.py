@@ -82,12 +82,17 @@ class Call:
             if not re.match(r"\d+\.\d+\.\d+", version) or self.target not in (version, "v" + version):
                 return "the tag is no release tag: its name is not the version of its commit"
             now = self.git("rev-parse", "refs/tags/" + self.target)[1].decode("utf-8", "replace").strip()
+            seen = os.path.join(self.state, "upgrade-replaced-tags")   # TAG ID, what a tag was here before a fetch (lib/upgrade.sh)
             try:
-                with open(os.path.join(self.state, "upgrade-replaced-tags"), encoding="utf-8") as f:       # TAG OLD NEW, kept by lib/upgrade.sh
-                    was = [w[1] for w in map(str.split, f) if w[0] == self.target and w[2] == now]
+                with open(seen, encoding="utf-8", errors="replace") as f:
+                    was = [w[1:] for w in map(str.split, f) if w and w[0] == self.target and w[1:] != [now]]
             except FileNotFoundError:
-                was = []
-            return "origin replaced this tag after it was fetched here: it was %s" % was[-1][:12] if was else None
+                return None
+            except OSError as e:
+                return "whether origin replaced this tag cannot be told: %s cannot be read (%s)" % (seen, type(e).__name__)
+            if any(len(w) != 1 or not re.fullmatch(r"[0-9a-f]{40,64}", w[0]) for w in was):
+                return "whether origin replaced this tag cannot be told: %s has a line for it that is not understood" % seen
+            return "origin replaced this tag after it was fetched here: it was %s (%s)" % (was[-1][0][:12], seen) if was else None
         if not self.branch:
             return "the installed checkout is on no branch, so which one it follows cannot be told"
         if self.branch != self.target:

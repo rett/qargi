@@ -1259,6 +1259,41 @@ class Words(Box):
         self.assertIn("the fetch replaced it", self.q("--tag", "0.3.0").stdout)
         self.alone("followed", "--tag", "0.3.0", reason="origin replaced this tag")
 
+    def test_a_replaced_tag_is_not_fetched_before_it_can_be_remembered(self):
+        self.ready()
+        git(self.origin, "tag", "0.3.0")
+        self.assertEqual(self.needs("--tag", "0.3.0")[0], [])
+        old = git(self.tool, "rev-parse", "refs/tags/0.3.0")
+        self.table(lambda d: d.update(about="again"))
+        self.commit("0.3.0", "the same version again")
+        git(self.origin, "tag", "-f", "0.3.0")
+        seen = os.path.join(self.state, "upgrade-replaced-tags")
+        if os.path.exists(seen):
+            os.remove(seen)
+        os.mkdir(seen)                                                 # it cannot be written
+        r = self.q("--tag", "0.3.0")
+        self.assertEqual((r.returncode, git(self.tool, "rev-parse", "refs/tags/0.3.0")), (1, old), r.stderr)
+        self.assertIn("nothing was fetched", r.stderr)
+        os.rmdir(seen)
+        r = self.q("--tag", "0.3.0", env={"QARGI_DRY": "1"})           # a dry run keeps nothing
+        self.assertEqual((r.returncode, git(self.tool, "rev-parse", "refs/tags/0.3.0")), (1, old), r.stderr)
+        self.assertIn("a dry run does not take a tag that origin replaced", r.stderr)
+        self.assertFalse(os.path.exists(seen))
+        with open(seen, "w") as f:
+            f.write("0.1")                                             # a line that was cut takes none with it
+        self.assertIn("the fetch replaced it", self.q("--tag", "0.3.0").stdout)
+        self.alone("followed", "--tag", "0.3.0", reason="origin replaced this tag")
+
+    def test_the_note_on_origin_says_whose_configuration_it_shows(self):
+        self.ready()
+        stub = os.path.join(self.t, "sudo")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\nchmod u+w %s\n"$@"; rc=$?\nchmod a-w %s\nexit $rc\n' % ((shlex.quote(os.path.join(self.tool, ".git")),) * 2))
+        os.chmod(stub, 0o755)
+        os.chmod(os.path.join(self.tool, ".git"), 0o555)
+        self.addCleanup(os.chmod, os.path.join(self.tool, ".git"), 0o755)
+        self.assertIn("note: origin is %s (by your git configuration; the fetch ran through %s, which can have another one)" % (self.origin, stub), self.q(env={"QARGI_SUDO": stub}).stdout.splitlines())
+
     def test_with_words_no_condition_counts(self):
         self.ready()
         tok = self.needs()[1]
@@ -1445,6 +1480,40 @@ class Conditions(Box):
         while not self.asks()[1] and time.monotonic() < until:
             time.sleep(0.05)
         self.only("member", "elsewhere/qargi.x: a process names it, and it is no run of this registry")
+
+    def test_a_process_with_an_empty_member_variable_is_no_member(self):
+        self.process(QARGI_MEMBER_RUN="", HOME=self.t)
+        self.assertEqual(self.asks()[1], [])
+
+    def test_the_home_of_the_account(self):
+        own = os.path.join(self.t, "account")
+        record = os.path.join(own, ".qargi", "config", "install.json")
+        self.addCleanup(shutil.rmtree, own)
+        os.makedirs(os.path.dirname(record))
+        self.assertEqual(self.asks(account=own)[1], [])                # it has no install
+        for text, why in (({"tool_root": "/another/tool"}, None), ({"tool_root": self.tool}, "names %s, and this tool is installed for %s too" % (self.home, os.path.join(own, ".qargi"))),
+                          ({}, "a record of an installed tool that cannot be read")):
+            with self.subTest(why):
+                with open(record, "w") as f:
+                    json.dump(text, f)
+                if why:
+                    self.only("data", why, account=own)
+                else:
+                    self.assertEqual(self.asks(account=own)[1], [])
+
+    def test_the_lines_on_replaced_tags(self):
+        git(self.tool, "tag", "-f", "0.3.0", self.next)
+        self.addCleanup(git, self.tool, "tag", "-d", "0.3.0")
+        seen = os.path.join(self.state, "upgrade-replaced-tags")
+        for text, why in (("\n0.2\n0.3 x y\n", None), ("0.3.0 %s\n" % self.next, None), ("0.3.0 abc\n", "%s has a line for it that is not understood" % seen), ("0.3.0\n", "is not understood"),
+                          ("0.3.0 %s\n0.4.0 x\n" % self.installed, "it was %s (%s)" % (self.installed[:12], seen))):
+            with self.subTest(text):
+                with open(seen, "w") as f:
+                    f.write(text)
+                if why:
+                    self.only("followed", why, kind="tag", target="0.3.0")
+                else:
+                    self.assertEqual(self.asks(kind="tag", target="0.3.0")[1], [])
 
     def test_data_of_another_place(self):
         here = {"QARGI_CONF": self.conf, "QARGI_STATE": self.state}

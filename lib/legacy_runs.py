@@ -62,7 +62,7 @@ def member_marks(home=None):
             if home is not None and not any(i.startswith(b"HOME=") and os.path.realpath(os.fsdecode(i[5:])) == os.path.realpath(home) for i in items):
                 continue
             for item in items:
-                if item.startswith(key):
+                if item.startswith(key) and item != key:             # set but empty is no member (marshal_refs.in_member_run)
                     seen.add(os.fsdecode(item[len(key):]))
         except OSError:
             continue

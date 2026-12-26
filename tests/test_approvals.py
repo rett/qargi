@@ -148,8 +148,9 @@ class Reading(unittest.TestCase):
                        lambda d, v: d["always"].append({"id": "more", "say": "x", "why": "y"}), lambda d, v: (d["reads"].remove("mark") if "mark" in d["reads"] else None)):
             self.assertEqual(less(change), [])
         new = json.loads(json.dumps(DOC))
-        new["verbs"].update({"new verb": {"class": "go", "say": "a release"}, "other": {"class": "ask"}})
-        self.assertEqual((A.added(DOC, new), A.added(DOC, DOC)), (["new verb (a release)"], []))
+        new["verbs"].update({"new verb": {"class": "go", "say": "a release"}, "other": {"class": "ask"}, "third": {"class": "ask", "go": "a small one"}})
+        new["reads"].append("look")
+        self.assertEqual((A.added(DOC, new), A.added(DOC, DOC)), (["new verb (a release)", "third (a small one)", "look (reading and checking)"], []))
 
     def test_no_row_an_unknown_class_and_no_table_mean_ask(self):
         self.assertEqual(A.class_of(DOC, "no such"), "ask")
