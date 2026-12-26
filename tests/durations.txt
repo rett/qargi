@@ -215,7 +215,8 @@
 8 python3 tests/test_checkout_exclude.py
 12 bash tests/test_new.sh
 6 bash tests/test_canon_reach.sh
-118 python3 tests/test_upgrade.py
+110 python3 tests/test_upgrade.py T
+97 python3 tests/test_upgrade.py Words Conditions Moves
 8 python3 tests/test_history.py
 9 bash tests/test_check_record_conformance.sh P
 17 python3 tests/test_refusals.py

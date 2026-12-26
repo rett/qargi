@@ -2,6 +2,7 @@
 """qargi upgrade against a local origin and a stub install.sh. Offline; temporary state. Run: python3 tests/test_upgrade.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import fcntl, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -20,7 +21,8 @@ def git(cwd, *a):
 class T(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp()
-        self.origin, self.tool, self.conf, self.state = (os.path.join(self.t, x) for x in ("origin", "tool", "c", "s"))
+        self.origin, self.tool, self.home = (os.path.join(self.t, x) for x in ("origin", "tool", ".qargi"))
+        self.conf, self.state = (os.path.join(self.home, x) for x in ("config", "state"))
         self.mark = os.path.join(self.t, "mark")
         for d in (self.conf, self.state):
             os.makedirs(d)
@@ -32,7 +34,12 @@ class T(unittest.TestCase):
         self.runtime(self.conf, "claude-code")
         with open(os.path.join(self.conf, "agents.json"), "w") as f:
             json.dump({"schema": 2, "projects": {"alpha": {"forge": {}}, "beta": {"forge": {}, "scribe": {}}}}, f)
-        self.env = dict(os.environ, HOME=self.t, QARGI_CONF=self.conf, QARGI_STATE=self.state, QARGI_SUDO="", QARGI_TEST_MARK=self.mark)
+        self.env = dict(os.environ, HOME=self.t, QARGI_HOME=self.home, QARGI_SUDO="", QARGI_TEST_MARK=self.mark)
+        for k in ("QARGI_CONF", "QARGI_STATE"):                        # the installed tool's data are in the home: another place is a condition of its own
+            self.env.pop(k)
+        self.env["GIT_CONFIG_GLOBAL"] = os.path.join(self.t, "gitconfig")     # the upgrade drops the git variables of its caller, so what tests/hermetic.py sets there is said here
+        with open(self.env["GIT_CONFIG_GLOBAL"], "w") as f:
+            f.write("[maintenance]\n\tauto = false\n")
 
     def runtime(self, conf, name):
         """Record the lead skills of runtime NAME for the install in conf, as install.sh does (lib/install_record.py writes the manifest)."""
@@ -361,7 +368,8 @@ class T(unittest.TestCase):
     # ---- the plan of a tag: its object, its signature, the note, and what the token covers
 
     def lines(self, out, *starts):
-        return [ln for ln in out.splitlines() if ln.startswith(starts)]
+        """The lines of OUT that start so, without those on the owner's words (needs()) and the one on the origin."""
+        return [ln for ln in out.splitlines() if ln.startswith(starts) and not ln.startswith(("note: needs ", "note: origin is "))]
 
     def tagged(self, *args, version="0.2.0"):
         """A new commit of the origin with the tag v1 made by `git ARGS v1`; the id refs/tags/v1 holds."""
@@ -573,72 +581,7 @@ class T(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(git(self.tool, "rev-parse", "--abbrev-ref", "side@{upstream}"), "origin/side")
 
-    def test_the_apply_stops_when_the_checkout_moved(self):
-        """The installed checkout moves after the plan of the apply was read (here at the fetch, which can wait at a password prompt): nothing is moved."""
-        self.commit("0.2.0", "next")
-        planned = self.head()
-        tok = self.plan_token(self.q("--branch", "develop").stdout)
-        other = git(self.tool, "commit-tree", "-m", "by hand", "-p", planned, planned + "^{tree}")
-        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" -C %s update-ref HEAD %s; break; }; done' % (shlex.quote(self.tool), other))
-        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("the installed checkout moved during the apply (now develop %s, planned develop %s); nothing was changed; plan again" % (other[:7], planned[:7]), r.stderr)
-        self.assertEqual(self.head(), other)
-        self.assertFalse(os.path.exists(self.mark))
-        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
-
-    def test_a_second_apply_waits_for_the_first_one(self):
-        self.commit("0.2.0", "next")
-        before = self.head()
-        tok = self.plan_token(self.q("--branch", "develop").stdout)
-        with open(os.path.join(self.state, "upgrade.lock"), "a") as lock:
-            os.chmod(lock.name, 0o600)
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 text=True, env=self.env, stdin=subprocess.DEVNULL)
-            first = p.stderr.readline()
-            self.assertIn("another qargi upgrade is applying (it holds %s); waiting for it to end" % lock.name, first)
-            self.assertEqual(self.head(), before)
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            out, err = p.communicate(timeout=120)
-        self.assertEqual(p.returncode, 0, out + err)
-        self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
-
     # ---- after the move: exactly the planned commit, or nothing of it runs
-
-    def child(self, of):
-        """A commit of the installed checkout on top of OF, with its tree."""
-        return git(self.tool, "commit-tree", "-m", "by another user", "-p", of, of + "^{tree}")
-
-    def test_nothing_runs_when_the_checkout_is_not_at_the_planned_commit_after_the_move(self):
-        """Something else moves the installed checkout between the re-check and the move, or right after it: git merge --ff-only succeeds and does nothing when HEAD is
-        already past the planned commit. The apply fails, says where the checkout is, and runs no install.sh."""
-        base, tool = self.head(), shlex.quote(self.tool)
-        before = 'for a; do [ "$a" = %s ] && { "$REAL" -C ' + tool + ' %s; break; }; done'
-        after = 'for a; do [ "$a" = %s ] && { "$REAL" "$@"; rc=$?; "$REAL" -C ' + tool + ' %s; exit $rc; }; done'
-        for n, (args, body, now, want) in enumerate((
-                (("--branch", "develop"), before % ("merge", "reset -q --hard {child}"), "develop {child}", "develop {planned}"),
-                (("--tag", "v1"), after % ("checkout", "update-ref HEAD {child}"), "detached HEAD at {child}", "detached HEAD at {planned}"),
-                (("--tag", "v1"), after % ("checkout", "checkout -q -B aside"), "aside {planned}", "detached HEAD at {planned}"),
-                (("--branch", "side"), after % ("checkout", "update-ref HEAD {child}"), "side {child}", "side {planned}"))):
-            self.shim()
-            git(self.tool, "checkout", "-q", "-B", "develop", base)
-            git(self.origin, "checkout", "-q", "-B", "develop", base)
-            self.commit("0.2.0", "planned %d" % n)
-            git(self.origin, "tag", "-f", "v1")
-            git(self.origin, "branch", "-f", "side")
-            planned = git(self.origin, "rev-parse", "HEAD")
-            tok = self.plan_token(self.q(*args).stdout)
-            child = self.child(planned)
-            self.shim(git_=body.replace("{child}", child))
-            r = self.q(*args, "--plan", tok, "--approved", "go")
-            self.assertEqual(r.returncode, 1, (n, r.stdout + r.stderr))
-            short = {"child": child[:7], "planned": planned[:7]}
-            self.assertIn("qargi: the installed checkout is not where the plan moves it: %s is now at %s, planned %s. Something else moved it during the apply. "
-                          "Nothing of it was run and install.sh was not: look at it (git -c safe.directory=%s -C %s log), then plan again with qargi upgrade"
-                          % (self.tool, now.format(**short), want.format(**short), self.tool, self.tool), r.stderr)
-            self.assertNotIn("upgraded ", r.stdout)
-            self.assertFalse(os.path.exists(self.mark), n)
 
     def test_the_apply_stops_when_the_checkout_changed_its_branch(self):
         """The other half of the look before the move: the same commit, on another branch."""
@@ -738,7 +681,7 @@ class T(unittest.TestCase):
         self.commit("0.2.0", "one\x1b[2J two\u009b31m three\u202e four\u2028signature: signed\x7f")
         r = subprocess.run([BIN, "upgrade", "--branch", "develop"], capture_output=True, env=self.env, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
-        line = [ln for ln in r.stdout.split(b"\n") if b" one" in ln]
+        line = [ln for ln in r.stdout.split(b"\n") if b" one?" in ln]
         self.assertEqual([re.sub(rb"^  [0-9a-f]+ ", b"", ln) for ln in line], [b"one?[2J two??31m three??? four???signature: signed?"])
 
     def test_files_edited_by_hand_are_a_note_outside_the_token(self):
@@ -935,6 +878,759 @@ class T(unittest.TestCase):
             r = subprocess.run([BIN, "__guard"], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": self.t}),
                                capture_output=True, text=True, env=self.env)
             self.assertEqual(r.returncode, 2, cmd + r.stderr)
+
+
+class Moves(unittest.TestCase):
+    """The lock, and the two looks at where the checkout is: they guard every apply, one without words too, so they are in the fast step (tests/suite.txt)."""
+    setUp, runtime, commit, q, head, plan_token, shim = T.setUp, T.runtime, T.commit, T.q, T.head, T.plan_token, T.shim
+
+    def child(self, of):
+        """A commit of the installed checkout on top of OF, with its tree."""
+        return git(self.tool, "commit-tree", "-m", "by another user", "-p", of, of + "^{tree}")
+
+    def test_the_apply_stops_when_the_checkout_moved(self):
+        """The installed checkout moves after the plan of the apply was read (here at the fetch, which can wait at a password prompt): nothing is moved."""
+        self.commit("0.2.0", "next")
+        planned = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        other = git(self.tool, "commit-tree", "-m", "by hand", "-p", planned, planned + "^{tree}")
+        self.shim(git_='for a; do [ "$a" = fetch ] && { "$REAL" -C %s update-ref HEAD %s; break; }; done' % (shlex.quote(self.tool), other))
+        r = self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the installed checkout moved during the apply (now develop %s, planned develop %s); nothing was changed; plan again" % (other[:7], planned[:7]), r.stderr)
+        self.assertEqual(self.head(), other)
+        self.assertFalse(os.path.exists(self.mark))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+
+    def test_a_second_apply_waits_for_the_first_one(self):
+        self.commit("0.2.0", "next")
+        before = self.head()
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        with open(os.path.join(self.state, "upgrade.lock"), "a") as lock:
+            os.chmod(lock.name, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([BIN, "upgrade", "--branch", "develop", "--plan", tok, "--approved", "go"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=self.env, stdin=subprocess.DEVNULL)
+            first = p.stderr.readline()
+            self.assertIn("another qargi upgrade is applying (it holds %s); waiting for it to end" % lock.name, first)
+            with self.assertRaises(subprocess.TimeoutExpired):         # and it does wait: an apply that went on would be over
+                p.wait(timeout=4)
+            self.assertEqual(self.head(), before)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            out, err = p.communicate(timeout=120)
+        self.assertEqual(p.returncode, 0, out + err)
+        self.assertEqual(self.head(), git(self.origin, "rev-parse", "HEAD"))
+
+    def test_nothing_runs_when_the_checkout_is_not_at_the_planned_commit_after_the_move(self):
+        """Something else moves the installed checkout between the re-check and the move, or right after it: git merge --ff-only succeeds and does nothing when HEAD is
+        already past the planned commit. The apply fails, says where the checkout is, and runs no install.sh."""
+        base, tool = self.head(), shlex.quote(self.tool)
+        before = 'for a; do [ "$a" = %s ] && { "$REAL" -C ' + tool + ' %s; break; }; done'
+        after = 'for a; do [ "$a" = %s ] && { "$REAL" "$@"; rc=$?; "$REAL" -C ' + tool + ' %s; exit $rc; }; done'
+        for n, (args, body, now, want) in enumerate((
+                (("--branch", "develop"), before % ("merge", "reset -q --hard {child}"), "develop {child}", "develop {planned}"),
+                (("--tag", "v1"), after % ("checkout", "update-ref HEAD {child}"), "detached HEAD at {child}", "detached HEAD at {planned}"),
+                (("--tag", "v1"), after % ("checkout", "checkout -q -B aside"), "aside {planned}", "detached HEAD at {planned}"),
+                (("--branch", "side"), after % ("checkout", "update-ref HEAD {child}"), "side {child}", "side {planned}"))):
+            self.shim()
+            git(self.tool, "checkout", "-q", "-B", "develop", base)
+            git(self.origin, "checkout", "-q", "-B", "develop", base)
+            self.commit("0.2.0", "planned %d" % n)
+            git(self.origin, "tag", "-f", "v1")
+            git(self.origin, "branch", "-f", "side")
+            planned = git(self.origin, "rev-parse", "HEAD")
+            tok = self.plan_token(self.q(*args).stdout)
+            child = self.child(planned)
+            self.shim(git_=body.replace("{child}", child))
+            r = self.q(*args, "--plan", tok, "--approved", "go")
+            self.assertEqual(r.returncode, 1, (n, r.stdout + r.stderr))
+            short = {"child": child[:7], "planned": planned[:7]}
+            self.assertIn("qargi: the installed checkout is not where the plan moves it: %s is now at %s, planned %s. Something else moved it during the apply. "
+                          "Nothing of it was run and install.sh was not: look at it (git -c safe.directory=%s -C %s log), then plan again with qargi upgrade"
+                          % (self.tool, now.format(**short), want.format(**short), self.tool, self.tool), r.stderr)
+            self.assertNotIn("upgraded ", r.stdout)
+            self.assertFalse(os.path.exists(self.mark), n)
+
+
+class Box(unittest.TestCase):
+    """What the tests of the upgrade without the owner's words share (lib/upgrade_auto.py)."""
+    setUp, runtime, commit, head, marked, plan_token, stale, tagged, shim, signed_host = (
+        T.setUp, T.runtime, T.commit, T.head, T.marked, T.plan_token, T.stale, T.tagged, T.shim, T.signed_host)
+    CHECKING, TAG_STATE = T.CHECKING, T.TAG_STATE
+
+    def code(self):
+        """The installed tool runs the code of this checkout: a copy that its git does not see (only the installed tool judges without words)."""
+        with open(os.path.join(self.tool, ".git", "info", "exclude"), "a") as f:
+            f.write("/lib\n/bin\n")
+        for d in ("lib", "bin"):
+            os.makedirs(os.path.join(self.tool, d), exist_ok=True)
+            subprocess.run(["cp", "-a", "--update=none", os.path.join(ROOT, d) + "/.", os.path.join(self.tool, d)], check=True)
+
+    def q(self, *a, env=None):
+        return subprocess.run([os.path.join(self.tool, "bin", "qargi"), "upgrade", *a], capture_output=True, text=True, env=dict(self.env, **(env or {})), stdin=subprocess.DEVNULL)
+
+    def audit(self):
+        with open(os.path.join(self.state, "audit.log")) as f:
+            return [json.loads(ln)["detail"] for ln in f]
+
+    def table(self, change=None):
+        """The next commit of the origin has the class table of this checkout, changed by CHANGE(document), which may return the text of the file ('' for no file)."""
+        with open(os.path.join(ROOT, "lib", "approvals.json")) as f:
+            doc = json.load(f)
+        text = change(doc) if change else None
+        path = os.path.join(self.origin, "lib", "approvals.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if text == "":
+            os.remove(path)
+            return
+        with open(path, "w") as f:
+            f.write(text or json.dumps(doc))
+        shutil.copy(os.path.join(ROOT, "lib", "preferences.json"), os.path.dirname(path))
+
+    def ready(self):
+        """An installed tool with a class table at 0.2.0, and 0.3.0 on its branch of the origin: every condition holds. -> the installed commit"""
+        self.table()
+        self.commit("0.2.0", "with a table")
+        git(self.tool, "pull", "-q", "--ff-only")
+        self.code()
+        self.commit("0.3.0", "next")
+        return self.head()
+
+    def needs(self, *args):
+        """[(condition, reason)] that the plan of ARGS says needs words, and its token."""
+        r = self.q(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        found = re.findall(r"^note: needs the owner's words \[([a-z]+)\]: (.*)$", r.stdout, re.M)
+        tok = self.plan_token(r.stdout)
+        self.assertEqual("note: needs no words of the owner: every condition holds now; the apply reads them again" in r.stdout.splitlines(), not found)
+        self.assertIn("(apply with: --plan %s%s; " % (tok, ' --approved "..."' if found else ""), r.stdout)
+        return found, tok
+
+    def needs_words(self, r, *checks):
+        """R is an apply refused for exactly the conditions CHECKS; nothing was moved, installed or recorded. -> the reasons"""
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        line = json.loads([ln for ln in r.stderr.splitlines() if "dev run from " not in ln][0].split(" ", 1)[1])
+        self.assertEqual((line["code"], line["verb"]), ("upgrade-needs-words", "upgrade"))
+        got = re.findall(r"^  ([a-z]+): (.*)$", r.stderr.split("  next: ")[1], re.M)
+        self.assertEqual(tuple(c for c, _ in got), checks, r.stderr)
+        self.assertFalse(os.path.exists(self.mark))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+        return " ".join(w for _, w in got)
+
+    def alone(self, check, *args, reason=""):
+        """CHECK is the one condition that fails for ARGS: the plan says so, the apply without words is refused for it and moves nothing."""
+        before = self.head()
+        found, tok = self.needs(*args)
+        self.assertEqual([c for c, _ in found], [check], found)
+        self.assertIn(reason, self.needs_words(self.q(*args, "--plan", tok), check))
+        self.assertEqual(self.head(), before)
+        return tok
+
+    # runs lib/upgrade_auto.py with HOME_OF_THE_ACCOUNT in place of what the passwd entry says: DRIVER HOME_OF_THE_ACCOUNT upgrade_auto.py ARGUMENT...
+    DRIVER = ("import pwd, runpy, sys, types; own = sys.argv.pop(1); pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=own); sys.argv = sys.argv[1:]; "
+              "sys.path.insert(0, sys.argv[0].rsplit('/', 1)[0]); runpy.run_path(sys.argv[0], run_name='__main__')")
+
+    def owner_rule(self, **values):
+        d = os.path.join(self.conf, "preferences")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "person.json"), "w") as f:
+            json.dump({"schema": 1, "values": {k: {"value": v, "since": "2026-01-02T03:04:05Z"} for k, v in values.items()}}, f)
+
+    def hold_the_slot(self):
+        d = os.path.join(self.state, "suite-queue")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        f = open(os.path.join(d, "lock"), "w")
+        self.addCleanup(f.close)
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return f
+
+    def process(self, **env):
+        p = subprocess.Popen(["sleep", "300"], env=dict(os.environ, **env), start_new_session=True)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        with open("/proc/%d/stat" % p.pid) as f:
+            return {"pid": p.pid, "token": f.read().rsplit(")", 1)[1].split()[19]}
+
+    GONE = {"pid": 2 ** 22 + 7, "token": "1"}
+
+    def run_of(self, name, dispatch=None, record=None, **row):
+        """A run of another project in the lead's registry, its last attempt with DISPATCH (None: prepared only), or the text RECORD in place of its record."""
+        run = os.path.join(self.t, "qargi." + name)
+        os.makedirs(run)
+        with open(os.path.join(self.state, "local-runs.jsonl"), "a") as f:
+            f.write(json.dumps(dict({"run": run, "project": "other", "slug": "x", "ability": "build", "base": "develop", "repo": self.t, "lifecycle": 1}, **row)) + "\n")
+        os.chmod(f.name, 0o600)
+        d = os.path.join(self.state, "attempts", "qargi." + name)
+        os.makedirs(d, mode=0o700)
+        os.chmod(os.path.dirname(d), 0o700)
+        with open(os.path.join(d, "state.json"), "w") as f:
+            f.write(record or json.dumps({"attempts": [{"dispatch": dispatch}]}))
+        os.chmod(f.name, 0o600)
+        return run
+
+    def started(self, runner=None, member=None, ended=None):
+        return {"started": "2026-01-02T03:04:05Z", "runner": runner or self.GONE, "member": member, "ended": ended, "outcome": "ok" if ended else None}
+
+
+class Words(Box):
+    """The verb as a whole, with a few applies. Every form of a condition is in Conditions."""
+
+    def test_an_upgrade_whose_conditions_hold_goes_without_words(self):
+        before = self.ready()
+        found, tok = self.needs()
+        self.assertEqual(found, [])
+        doc = json.loads(self.q("--json").stdout)
+        self.assertEqual((doc["token"], doc["apply"]), (tok, "qargi upgrade --plan " + tok))
+        r = self.q("--plan", tok)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        now = git(self.origin, "rev-parse", "HEAD")
+        self.assertEqual((self.head(), self.marked()), (now, "--user\n"))
+        back = "git -C %s checkout -B develop %s && %s/install.sh --user" % (self.tool, before, self.tool)
+        self.assertIn("from %s (without the owner's words: every condition held)\nthe way back: %s   (" % (git(self.tool, "rev-parse", "--short", before), back), r.stdout)
+        self.assertIn(self.CHECKING, r.stdout)                        # the end is that of every upgrade
+        with open(os.path.join(self.state, "audit.log")) as f:
+            line = json.loads(f.read())
+        self.assertEqual((line["verb"], line["approved"], line["detail"]),
+                         ("upgrade", "", "branch develop %s -> %s, without words: its conditions held; back: %s" % (before, now, back)))
+        subprocess.run(["sh", "-c", back], env=self.env, check=True, capture_output=True)
+        self.assertEqual((self.head(), git(self.tool, "branch", "--show-current")), (before, "develop"))
+
+    def test_a_release_tag_goes_without_words_from_a_branch_and_from_no_branch(self):
+        self.ready()
+        git(self.origin, "tag", "0.3.0")
+        self.commit("0.4.0", "later")
+        git(self.origin, "tag", "v0.4.0")
+        for tag in ("0.3.0", "v0.4.0"):
+            found, tok = self.needs("--tag", tag)
+            self.assertEqual(found, [])
+            r = self.q("--tag", tag, "--plan", tok)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.head(), git(self.tool, "branch", "--show-current")), (git(self.origin, "rev-parse", tag), ""))
+        self.assertIn(" checkout --detach %s && " % git(self.origin, "rev-parse", "0.3.0"), r.stdout)
+
+    def test_a_condition_that_changed_after_the_plan_is_refused_at_the_apply(self):
+        """One plan with every condition held, then one apply for each condition of this machine that changed since: refused for it alone, with nothing changed."""
+        before = self.ready()
+        found, tok = self.needs()
+        self.assertEqual(found, [])
+
+        def held():
+            slot = self.hold_the_slot()
+            return slot.close
+
+        def runs():
+            self.run_of("live01", self.started(self.process()))
+            return lambda: os.remove(os.path.join(self.state, "local-runs.jsonl"))
+
+        def rule(**values):
+            def store():
+                self.owner_rule(**values)
+                return lambda: os.remove(os.path.join(self.conf, "preferences", "person.json"))
+            return store
+        for change, check, why in ((held, "suite", "its holder is not recorded"), (runs, "member", "its runner is alive"), (rule(upgrade="ask"), "rule", "upgrade is ask (person)"),
+                                   (rule(autonomy="ask"), "rule", "autonomy is ask (person)")):
+            with self.subTest(why):
+                back = change()
+                self.assertIn(why, self.needs_words(self.q("--plan", tok), check))
+                self.assertEqual(self.head(), before)
+                back()
+        self.assertEqual(self.q("--plan", tok).returncode, 0)          # the same token goes once they hold again
+
+    def test_a_condition_of_the_target_that_fails_is_in_the_plan_and_refused_at_the_apply(self):
+        git(self.origin, "tag", "0.1.0")
+        self.ready()
+        git(self.origin, "tag", "candidate")
+        git(self.origin, "checkout", "-q", "-b", "old", "0.1.0")       # beside the installed commit, with its table
+        self.table()
+        self.commit("0.1.1", "beside")
+        git(self.origin, "tag", "0.1.1")
+        git(self.origin, "checkout", "-q", "develop")
+        self.table(lambda d: d["verbs"]["release publish"].update({"class": "go"}))
+        self.commit("0.4.0", "a looser table")
+        self.alone("forward", "--tag", "0.1.1", reason="does not contain the installed commit")
+        self.alone("followed", "--tag", "candidate", reason="is no release tag")
+        self.alone("table", reason="release publish asks less")
+
+    def test_a_target_that_moved_or_a_table_that_changed_after_the_plan_is_a_stale_plan(self):
+        before = self.ready()
+        tok = self.needs()[1]
+        self.table(lambda d: d["verbs"]["release publish"].update({"class": "go"}))    # with another class table, which the token covers through the commit
+        self.commit("0.4.0", "moved")
+        self.stale(self.q("--plan", tok), "commit")
+        self.assertEqual(self.head(), before)
+        self.assertIn("plan-stale", self.q("--plan", "000000000000").stderr)
+
+    def test_git_variables_of_a_hook_reach_no_git_command_of_the_upgrade(self):
+        before = self.ready()
+        self.table(lambda d: d["verbs"]["release publish"].update({"class": "go"}))
+        self.commit("0.4.0", "a looser table")
+        clone = os.path.join(self.t, "clone")
+        subprocess.run(["git", "clone", "-q", self.origin, clone], check=True)
+        at = git(clone, "rev-parse", "HEAD")
+        self.table(lambda d: d["verbs"]["release publish"].update({"class": "go"}))
+        self.commit("0.5.0", "on top")
+        self.env["GIT_DIR"] = os.path.join(clone, ".git")
+        self.assertIn(" asks less", self.needs_words(self.q("--plan", self.needs()[1]), "table"))
+        self.assertEqual((self.head(), git(clone, "rev-parse", "HEAD")), (before, at))
+
+    def test_another_state_directory_hides_nothing_and_asks(self):
+        before = self.ready()
+        tok = self.needs()[1]
+        other = os.path.join(self.t, "other")
+        os.mkdir(other, 0o700)
+        self.needs_words(self.q("--plan", tok, env={"QARGI_STATE": other}), "data")
+        self.hold_the_slot()
+        self.run_of("live01", self.started(self.process()))
+        self.needs_words(self.q("--plan", tok, env={"QARGI_STATE": other}), "data", "suite", "member")
+        self.assertEqual(self.head(), before)
+        r = self.q("--plan", tok, "--approved", "go", env={"QARGI_STATE": other})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.audit()), 1)                         # the audit line and the lock are where the installed tool keeps them
+        self.assertTrue(os.path.exists(os.path.join(self.state, "upgrade.lock")))
+        self.assertEqual({"audit.log", "upgrade.lock"} & set(os.listdir(other)), set())
+
+    def test_another_home_hides_nothing_while_the_one_of_the_account_records_the_tool(self):
+        """QARGI_HOME and HOME move the live place itself; the other home has an install record of the same tool, as install.sh --user makes there."""
+        before = self.ready()
+        self.shim(python='if [ "${2##*/}" = upgrade_auto.py ]; then shift; exec "$REAL" -I -c %s %s "$@"; fi' % (shlex.quote(self.DRIVER), shlex.quote(self.t)))
+        self.assertEqual(self.needs()[0], [])
+        self.hold_the_slot()
+        self.owner_rule(upgrade="ask")
+        other = os.path.join(self.t, "other")
+        os.makedirs(os.path.join(other, ".qargi", "state"), 0o700)
+        shutil.copytree(self.conf, os.path.join(other, ".qargi", "config"), ignore=shutil.ignore_patterns("preferences"))
+        for env in ({"QARGI_HOME": os.path.join(other, ".qargi")}, {"QARGI_HOME": "", "HOME": other}):
+            with self.subTest(env=env):
+                r = self.q(env=env)
+                self.assertIn("note: needs the owner's words [data]: QARGI_HOME or HOME names %s, and this tool is installed for %s too" % (os.path.join(other, ".qargi"), self.home), r.stdout)
+                r = self.q("--plan", self.plan_token(r.stdout), env=env)
+                self.needs_words(r, "data")
+                self.assertIn("with your own HOME and with no QARGI_HOME,", r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(other, ".qargi", "state", "audit.log")))
+        os.remove(os.path.join(self.conf, "install.json"))             # an account that has the tool only under QARGI_HOME is not asked
+        self.assertIn("note: needs no words of the owner", self.q(env={"QARGI_HOME": os.path.join(other, ".qargi")}).stdout)
+        self.assertEqual(self.head(), before)
+
+    def test_another_checkout_judges_nothing_without_words(self):
+        before = self.ready()
+        tok = self.needs()[1]
+        dev = os.path.join(self.t, "dev")
+        for d in ("lib", "bin"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(dev, d))
+        with open(os.path.join(dev, "lib", "upgrade_auto.py"), "w") as f:      # one that checks nothing
+            f.write('print("signed\\tany\\nwhy\\t\\nrepair\\t\\nnew\\t\\nend")\n')
+        env = {k: v for k, v in self.env.items() if k != "QARGI_HOME"}
+        call = lambda *a: subprocess.run([os.path.join(dev, "bin", "qargi"), "upgrade", *a], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)  # noqa: E731
+        self.assertIn("needs the owner's words [tool]: this is the qargi of %s" % dev, call().stdout)
+        self.assertIn("this is the qargi of", self.needs_words(call("--plan", tok), "tool"))
+        self.assertEqual(self.head(), before)
+        r = call("--plan", tok, "--approved", "go")
+        self.assertEqual((r.returncode, len(self.audit())), (0, 1), r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(dev, ".qargi", "state", "audit.log")))
+
+    def test_a_move_or_an_install_that_fails_without_words_is_said_with_the_way_back(self):
+        before = self.ready()
+        tok = self.needs()[1]
+        back = "git -C %s checkout -B develop %s && %s/install.sh --user" % (self.tool, before, self.tool)
+        self.shim(git_='for a; do [ "$a" = merge ] && exit 1; done')
+        r = self.q("--plan", tok)
+        self.assertEqual((r.returncode, self.head(), os.path.exists(self.mark)), (1, before, False), r.stderr)
+        self.assertRegex(self.audit()[-1], r"^branch develop: git did not move the checkout, it is at develop %s$" % before[:7])
+        self.shim()
+        with open(os.path.join(self.origin, "install.sh"), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        git(self.origin, "commit", "-qam", "an install that fails")
+        r = self.q("--plan", self.needs()[1])
+        self.assertEqual((r.returncode, self.head()), (1, git(self.origin, "rev-parse", "HEAD")))
+        self.assertIn("or go back with: " + back, r.stderr)
+
+    def test_the_plan_says_where_origin_is_and_which_new_verbs_run_without_words(self):
+        self.ready()
+        self.table(lambda d: d["verbs"].update({"brand new": {"class": "go", "group": None, "say": "a new thing"}}))
+        self.commit("0.4.0", "a new verb")
+        with open(self.env["GIT_CONFIG_GLOBAL"], "a") as f:
+            f.write('[url "%s"]\n\tinsteadOf = https://someone:secret@example.invalid/\n' % (self.t + "/"))
+        git(self.tool, "remote", "set-url", "origin", "https://someone:secret@example.invalid/origin")
+        out = self.q().stdout.splitlines()
+        self.assertIn("note: origin is https://example.invalid/origin, which your git configuration (url.insteadOf) sends to %s" % self.origin, out)
+        self.assertIn("note: new verbs that run without your words, by the target's own table: brand new (a new thing)", out)
+        self.assertIn("note: needs no words of the owner: every condition holds now; the apply reads them again", out)
+
+    def test_a_release_tag_that_origin_replaced_asks_in_every_later_plan(self):
+        self.ready()
+        git(self.origin, "tag", "0.3.0")
+        self.assertEqual(self.needs("--tag", "0.3.0")[0], [])
+        self.table(lambda d: d.update(about="again"))
+        self.commit("0.3.0", "the same version again")
+        git(self.origin, "tag", "-f", "0.3.0")
+        self.assertIn("the fetch replaced it", self.q("--tag", "0.3.0").stdout)
+        self.alone("followed", "--tag", "0.3.0", reason="origin replaced this tag")
+
+    def test_a_replaced_tag_is_not_fetched_before_it_can_be_remembered(self):
+        self.ready()
+        git(self.origin, "tag", "0.3.0")
+        self.assertEqual(self.needs("--tag", "0.3.0")[0], [])
+        old = git(self.tool, "rev-parse", "refs/tags/0.3.0")
+        self.table(lambda d: d.update(about="again"))
+        self.commit("0.3.0", "the same version again")
+        git(self.origin, "tag", "-f", "0.3.0")
+        seen = os.path.join(self.state, "upgrade-replaced-tags")
+        if os.path.exists(seen):
+            os.remove(seen)
+        os.mkdir(seen)                                                 # it cannot be written
+        r = self.q("--tag", "0.3.0")
+        self.assertEqual((r.returncode, git(self.tool, "rev-parse", "refs/tags/0.3.0")), (1, old), r.stderr)
+        self.assertIn("nothing was fetched", r.stderr)
+        os.rmdir(seen)
+        r = self.q("--tag", "0.3.0", env={"QARGI_DRY": "1"})           # a dry run keeps nothing
+        self.assertEqual((r.returncode, git(self.tool, "rev-parse", "refs/tags/0.3.0")), (1, old), r.stderr)
+        self.assertIn("a dry run does not take a tag that origin replaced", r.stderr)
+        self.assertFalse(os.path.exists(seen))
+        with open(seen, "w") as f:
+            f.write("0.1")                                             # a line that was cut takes none with it
+        self.assertIn("the fetch replaced it", self.q("--tag", "0.3.0").stdout)
+        self.alone("followed", "--tag", "0.3.0", reason="origin replaced this tag")
+
+    def test_the_note_on_origin_says_whose_configuration_it_shows(self):
+        self.ready()
+        stub = os.path.join(self.t, "sudo")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\nchmod u+w %s\n"$@"; rc=$?\nchmod a-w %s\nexit $rc\n' % ((shlex.quote(os.path.join(self.tool, ".git")),) * 2))
+        os.chmod(stub, 0o755)
+        os.chmod(os.path.join(self.tool, ".git"), 0o555)
+        self.addCleanup(os.chmod, os.path.join(self.tool, ".git"), 0o755)
+        self.assertIn("note: origin is %s (by your git configuration; the fetch ran through %s, which can have another one)" % (self.origin, stub), self.q(env={"QARGI_SUDO": stub}).stdout.splitlines())
+
+    def test_with_words_no_condition_counts(self):
+        self.ready()
+        tok = self.needs()[1]
+        self.hold_the_slot()
+        self.run_of("live01", self.started(self.process()))
+        self.owner_rule(upgrade="ask")
+        self.assertEqual([c for c, _ in self.needs()[0]], ["suite", "member", "rule"])
+        self.assertEqual(self.needs()[1], tok)                         # what runs here is no part of the plan
+        self.needs_words(self.q("--plan", tok, "--approved", ""), "suite", "member", "rule")
+        self.assertIn(" --approved ", json.loads(self.q("--json").stdout)["apply"])
+        r = self.q("--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"(?m)^upgraded .* to branch develop [0-9a-f]+ \(approved: go\)$")
+        self.assertNotIn("the way back", r.stdout)
+        with open(os.path.join(self.state, "audit.log")) as f:
+            line = json.loads(f.read())
+        self.assertEqual((line["approved"], line["detail"]), ("go", "branch develop " + git(self.tool, "rev-parse", "--short", "HEAD")))
+
+    def test_a_check_that_did_not_run_asks_and_takes_the_strict_rule(self):
+        before = self.ready()
+        tok = self.needs()[1]
+        self.shim(python='if [ "${2##*/}" = upgrade_auto.py ]; then printf "signed\\tany\\n"; exit 0; fi')
+        r = self.q("--plan", tok)
+        self.assertEqual((r.returncode, self.head()), (1, before))
+        self.assertIn("refused [upgrade-rules-unread]", r.stderr)
+        self.assertIn("  not understood: the conditions could not be checked\n", r.stderr)
+
+    def test_a_members_run_is_refused_the_plan_and_the_apply(self):
+        before = self.ready()
+        tok = self.needs()[1]
+        self.env["QARGI_MEMBER_RUN"] = self.t
+        for args in ((), ("--plan", tok), ("--plan", tok, "--approved", "go")):
+            r = self.q(*args)
+            self.assertEqual((r.returncode, r.stdout, self.head()), (2, "", before))
+            self.assertIn("refused [member-lead-verb]", r.stderr)
+
+    def test_the_rule_for_a_signed_target_refuses_every_other_one_with_words_too(self):
+        def refused(*args):
+            r = self.q(*args, "--plan", self.plan_token(self.q(*args).stdout), "--approved", "go")
+            self.assertEqual((r.returncode, self.head()), (1, before), r.stdout + r.stderr)
+            self.assertEqual(json.loads(r.stderr.splitlines()[0].split(" ", 1)[1])["code"], "upgrade-unsigned")
+            self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
+            return r.stderr
+        before = self.head()
+        _, signers, pub, _ = self.signed_host()
+        self.code()
+        self.owner_rule(upgrade_signed="required")
+        self.assertIn("note: the apply refuses this target, with the owner's words too", self.q().stdout)
+        self.assertIn("only the signature of a tag is checked", refused("--branch", "develop"))
+        git(self.origin, "tag", "-a", "-m", "x", "plain")
+        self.assertIn("an annotated tag with no signature", refused("--tag", "plain"))
+        with open(signers) as f:
+            text = f.read()
+        os.makedirs(os.path.join(self.t, "keys2"), mode=0o700)
+        with open(signers, "w") as f:                                  # signed, with a key the owner does not list
+            f.write(text.replace(pub.split()[1], H.software_key(os.path.join(self.t, "keys2"))[1].split()[1]))
+        self.assertIn("does not verify", refused("--tag", "v1"))
+        with open(signers, "w") as f:
+            f.write(text)
+        tok = self.plan_token(self.q("--tag", "v1").stdout)
+        self.owner_rule(upgrade_signed="any", later="x")               # rules that are not understood: the strict value, the entry and its repair are named, and a signed tag still goes
+        r = self.q()
+        self.assertIn("the rule upgrade_signed reads as required, ", r.stdout)
+        r = self.q("--plan", self.plan_token(r.stdout), "--approved", "go")
+        self.assertIn("refused [upgrade-rules-unread]", r.stderr)
+        self.assertIn("  not understood: the key 'later' is not known here\n  repair: qargi prefs unset --person later\n", r.stderr)
+        self.assertNotIn("upgrade_signed=any", r.stderr)
+        r = self.q("--tag", "v1", "--plan", tok, "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class Conditions(Box):
+    """Each condition by lib/upgrade_auto.py itself, on one installed tool for the whole class: a test adds commits to its origin and fetches them, never moves
+    the install, and what it stores beside it is removed after it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.box = Box()
+        cls.box.setUp()
+        git(cls.box.origin, "tag", "0.1.0")
+        cls.installed = cls.box.ready()
+        git(cls.box.tool, "fetch", "-q", "--tags")
+        cls.next = git(cls.box.origin, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.box.t)
+
+    def setUp(self):
+        self.__dict__.update({k: getattr(self.box, k) for k in ("t", "origin", "tool", "home", "conf", "state", "env")})
+        self.addCleanup(self.clear)
+
+    def clear(self):
+        for d in [os.path.join(self.conf, "preferences")] + [os.path.join(self.state, n) for n in os.listdir(self.state)] + [
+                os.path.join(self.t, n) for n in os.listdir(self.t) if n.startswith("qargi.")]:
+            if os.path.isdir(d):
+                shutil.rmtree(d)
+            elif os.path.exists(d):
+                os.remove(d)
+
+    def commit_of(self, change, *start):
+        """A commit on START (default: the next one) with the class table CHANGE makes of this checkout's, fetched into the install."""
+        git(self.origin, "checkout", "-q", "-B", "work", *(start or (self.next,)))
+        self.table(change)
+        self.commit("0.4.0", "change")
+        git(self.tool, "fetch", "-q")
+        return git(self.origin, "rev-parse", "HEAD")
+
+    def asks(self, new=None, branch="develop", kind="branch", target="develop", old=None, env=None, account=None):
+        """(the rule upgrade_signed, [(condition, reason)]) for a target."""
+        r = subprocess.run([sys.executable, "-I", *(["-c", self.DRIVER, account] if account else []), os.path.join(self.tool, "lib", "upgrade_auto.py"), self.tool, old or self.installed, new or self.next, branch, kind, target],
+                           capture_output=True, text=True, env=dict(self.env, **(env or {})), stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        *rows, last = [tuple(ln.split("\t", 1)) for ln in r.stdout.splitlines()]
+        self.assertEqual(last, ("end",))
+        self.said = {k: v for k, v in rows if k in ("signed", "why", "repair", "new")}
+        return self.said["signed"], [(k, v) for k, v in rows if k not in self.said]
+
+    def only(self, check, reason, *args, **kw):
+        found = self.asks(*args, **kw)[1]
+        self.assertEqual([c for c, _ in found], [check], found)
+        self.assertIn(reason, found[0][1])
+
+    def test_all_hold_for_the_followed_branch_and_for_a_release_tag(self):
+        for kw in ({}, {"kind": "tag", "target": "0.3.0"}, {"kind": "tag", "target": "v0.3.0"}, {"kind": "tag", "target": "0.3.0", "branch": ""}):
+            self.assertEqual(self.asks(**kw), ("any", []), kw)
+
+    def test_a_target_that_does_not_contain_the_installed_commit(self):
+        beside = self.commit_of(None, "0.1.0")
+        self.only("forward", "does not contain the installed commit", beside)
+        self.only("forward", "does not contain the installed commit", beside, kind="tag", target="0.4.0")
+        self.assertIn(("forward", "whether the target contains the installed commit cannot be told"), self.asks("1" * 40)[1])
+
+    def test_a_target_the_install_does_not_follow(self):
+        self.only("followed", "is no release tag", kind="tag", target="candidate")
+        self.only("followed", "follows another branch (develop)", target="side")
+        self.only("followed", "is on no branch", branch="")
+        self.addCleanup(git, self.tool, "branch", "-q", "--set-upstream-to=origin/develop", "develop")
+        git(self.tool, "branch", "--unset-upstream")
+        self.only("followed", "cannot be told")
+
+    def test_a_whole_suite_run_that_holds_the_slot_or_waits_for_it(self):
+        slot = self.hold_the_slot()
+        self.only("suite", "its holder is not recorded")
+        slot.close()
+        self.assertEqual(self.asks()[1], [])
+        me = self.process()
+        with open(os.path.join(self.state, "suite-queue", "wait.%(pid)d.%(token)s" % me), "w") as f:
+            json.dump({"schema": 1, "pid": me["pid"], "start": me["token"], "project": "other", "verb": "feature verify", "name": "dots", "head": "", "enqueued": time.time_ns()}, f)
+        self.only("suite", "other feature verify dots")
+
+    def test_a_slot_whose_state_is_unknown(self):
+        import suite_queue
+        import upgrade_auto
+        call = upgrade_auto.Call.__new__(upgrade_auto.Call)
+        call.state = self.state
+        for word, want in (("free", "None"), ("unknown", "cannot be told")):       # unknown only where /proc/locks cannot tell and the lock cannot be opened
+            with mock.patch.object(suite_queue, "status_data", lambda state, word=word: {"state": word, "holder": None, "waiting": []}):
+                self.assertIn(want, str(call.suite()))
+
+    def test_a_member_that_runs(self):
+        for n, (dispatch, why) in enumerate(((self.started(self.process()), "its runner is alive"), (self.started(member=self.process()), "its member is alive"),
+                                             (self.started(), "has no end"))):
+            with self.subTest(why):
+                self.only("member", "%s: %s" % (self.run_of("live0%d" % n, dispatch), why if n < 2 else "its attempt has started and has no end"))
+                os.remove(os.path.join(self.state, "local-runs.jsonl"))
+
+    def test_a_run_that_cannot_be_read_and_a_process_that_names_its_run(self):
+        self.run_of("broken", record="{")
+        self.only("member", "cannot be told")
+        os.remove(os.path.join(self.state, "local-runs.jsonl"))
+        self.process(QARGI_MEMBER_RUN=self.run_of("marked", self.started(ended="2026-01-02T03:05:05Z")))
+        until = time.monotonic() + 10
+        while not self.asks()[1] and time.monotonic() < until:         # the child has its environment only after its exec
+            time.sleep(0.05)
+        self.only("member", "a process of it is alive")
+        with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
+            f.write("no line of the registry\n")
+        self.only("member", "cannot be checked")
+
+    def test_a_process_of_this_home_that_names_a_run_of_no_registry(self):
+        self.process(QARGI_MEMBER_RUN=os.path.join(self.t, "elsewhere", "qargi.x"), HOME=self.t)
+        until = time.monotonic() + 10
+        while not self.asks()[1] and time.monotonic() < until:
+            time.sleep(0.05)
+        self.only("member", "elsewhere/qargi.x: a process names it, and it is no run of this registry")
+
+    def test_a_process_with_an_empty_member_variable_is_no_member(self):
+        self.process(QARGI_MEMBER_RUN="", HOME=self.t)
+        self.assertEqual(self.asks()[1], [])
+
+    def test_the_home_of_the_account(self):
+        own = os.path.join(self.t, "account")
+        record = os.path.join(own, ".qargi", "config", "install.json")
+        self.addCleanup(shutil.rmtree, own)
+        os.makedirs(os.path.dirname(record))
+        self.assertEqual(self.asks(account=own)[1], [])                # it has no install
+        for text, why in (({"tool_root": "/another/tool"}, None), ({"tool_root": self.tool}, "names %s, and this tool is installed for %s too" % (self.home, os.path.join(own, ".qargi"))),
+                          ({}, "a record of an installed tool that cannot be read")):
+            with self.subTest(why):
+                with open(record, "w") as f:
+                    json.dump(text, f)
+                if why:
+                    self.only("data", why, account=own)
+                else:
+                    self.assertEqual(self.asks(account=own)[1], [])
+
+    def test_the_lines_on_replaced_tags(self):
+        git(self.tool, "tag", "-f", "0.3.0", self.next)
+        self.addCleanup(git, self.tool, "tag", "-d", "0.3.0")
+        seen = os.path.join(self.state, "upgrade-replaced-tags")
+        for text, why in (("\n0.2\n0.3 x y\n", None), ("0.3.0 %s\n" % self.next, None), ("0.3.0 abc\n", "%s has a line for it that is not understood" % seen), ("0.3.0\n", "is not understood"),
+                          ("0.3.0 %s\n0.4.0 x\n" % self.installed, "it was %s (%s)" % (self.installed[:12], seen))):
+            with self.subTest(text):
+                with open(seen, "w") as f:
+                    f.write(text)
+                if why:
+                    self.only("followed", why, kind="tag", target="0.3.0")
+                else:
+                    self.assertEqual(self.asks(kind="tag", target="0.3.0")[1], [])
+
+    def test_data_of_another_place(self):
+        here = {"QARGI_CONF": self.conf, "QARGI_STATE": self.state}
+        self.assertEqual(self.asks(env=here)[1], [])                   # named, and the same
+        self.hold_the_slot()
+        self.owner_rule(upgrade="ask")
+        for name in here:
+            found = self.asks(env={name: self.t})[1]
+            self.assertEqual([c for c, _ in found], ["data", "suite", "rule"])
+            self.assertIn("%s is %s, and the installed tool keeps it in %s" % (name, self.t, here[name]), found[0][1])
+
+    def test_git_variables_and_replace_refs_change_nothing(self):
+        def loose(d):
+            d["verbs"]["release publish"].update({"class": "go"})
+        new = self.commit_of(loose)
+        other = os.path.join(self.t, "bare")
+        subprocess.run(["git", "init", "-q", "--bare", other], check=True)
+        self.addCleanup(shutil.rmtree, other)
+        self.only("table", "release publish asks less", new, env={"GIT_DIR": other})
+        blobs = [git(self.tool, "rev-parse", c + ":lib/approvals.json") for c in (new, self.installed)]
+        git(self.tool, "replace", *blobs)
+        self.addCleanup(git, self.tool, "replace", "-d", blobs[0])
+        self.only("table", "release publish asks less", new)
+
+    def test_runs_that_are_prepared_ended_killed_or_cleaned_do_not_ask(self):
+        for i in range(40):
+            self.run_of("prep%02d" % i)
+            shutil.rmtree(self.run_of("done%02d" % i, self.started(ended="2026-01-02T03:05:05Z")))
+        self.run_of("killed", self.started(member=dict(self.GONE)))
+        self.run_of("reused", self.started(member=dict(self.process(), token="1")))    # another process has the number of the member now
+        self.run_of("clean1", record="{", cleaned="2026-01-02T03:05:05Z")
+        old = self.run_of("legacy", record="{", lifecycle=None)
+        with open(os.path.join(self.state, "local-runs.jsonl")) as f:
+            text = f.read().replace(', "lifecycle": null', "")
+        with open(f.name, "w") as f:
+            f.write(text)
+        self.assertEqual(self.asks()[1], [])
+        me = self.process()
+        with open(os.path.join(old, "dispatch.json"), "w") as f:
+            json.dump({"outcome": "running", "runner": me["pid"], "runner_start": me["token"]}, f)
+        self.only("member", "its runner is alive")
+
+    def test_a_class_table_that_asks_less_or_cannot_be_read_asks(self):
+        def set_(verb, **kv):
+            return lambda d: d["verbs"][verb].update(kv)
+
+        def shorter(d):
+            gone = d["always"].pop()["id"]
+            for r in d["verbs"].values():
+                r["group"] = None if r.get("group") == gone else r.get("group")
+        for change, why in ((set_("release publish", **{"class": "go"}), "release publish asks less"), (lambda d: d["verbs"].pop("track") and None, "track left the table"),
+                           (shorter, "of what is always asked is gone"), (set_("upgrade", checks=["rule"]), "upgrade differs in checks"),
+                           (lambda d: d.update(schema=2), "does not know"), (lambda d: "{", "cannot be read"), (lambda d: "", "is missing")):
+            with self.subTest(why):
+                self.only("table", why, self.commit_of(change))
+        def rules(**kv):
+            with open(os.path.join(ROOT, "lib", "preferences.json")) as f:
+                doc = json.load(f)
+            doc["keys"]["finish"].update(kv)
+            return doc
+        for doc, why in ((rules(default="ask"), "the built-in rule finish differs in default"), (rules(order=["ask", "auto"]), "the built-in rule finish differs in order"),
+                         (rules(read="x"), "the built-in rule finish differs in read"), (None, "cannot be read")):
+            with self.subTest(why):
+                self.commit_of(None)
+                with open(os.path.join(self.origin, "lib", "preferences.json"), "w") as f:
+                    f.write(json.dumps(doc) if doc else "{")
+                self.commit("0.4.1", "other rules")
+                git(self.tool, "fetch", "-q")
+                self.only("table", why, git(self.origin, "rev-parse", "HEAD"))
+        self.only("table", "of the installed commit is missing", old=git(self.tool, "rev-parse", "0.1.0"))
+
+    def test_the_owners_rules_that_ask(self):
+        self.owner_rule(upgrade="ask")
+        self.only("rule", "the owner's rule upgrade is ask (person)")
+        self.owner_rule(autonomy="ask")
+        self.only("rule", "the owner's rule autonomy is ask (person)")
+        self.owner_rule(upgrade="ask", autonomy="ask", upgrade_signed="required")
+        self.only("rule", "upgrade is ask (person); the owner's rule autonomy is ask (person)")
+        self.assertEqual(self.asks()[0], "required")
+        with open(os.path.join(self.conf, "preferences", "person.json"), "w") as f:
+            f.write("{")
+        self.only("rule", "upgrade is ask (not understood)")
+        self.assertEqual(self.asks()[0], "required")
+        self.assertIn("the rules file cannot be read", self.said["why"])
+        self.assertIn("correct or remove the file " + f.name, self.said["repair"])
+        self.owner_rule(always_ask=["track", "no such"], upgrade_signed="any")
+        self.only("rule", "not understood: always_ask has an entry that is not understood ('no such'); the way out: qargi prefs set --person 'always_ask-=no such'")
+        self.assertEqual((self.asks()[0], self.said["repair"]), ("required", "qargi prefs set --person 'always_ask-=no such'"))
+
+    def test_the_autonomy_of_a_project_does_not_count(self):
+        d = os.path.join(self.conf, "preferences")
+        os.makedirs(os.path.join(d, "projects"))
+        import prefs
+        old, os.environ["QARGI_CONF"] = os.environ.get("QARGI_CONF"), self.conf
+        try:
+            path = prefs.file_of("alpha")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump({"schema": 1, "values": {"autonomy": {"value": "ask", "since": "2026-01-02T03:04:05Z"}}}, f)
+            self.assertEqual(prefs.effective("alpha")["values"]["autonomy"][:2], ("ask", "project"))
+        finally:
+            os.environ.pop("QARGI_CONF")
+            if old is not None:
+                os.environ["QARGI_CONF"] = old
+        self.assertEqual(self.asks()[1], [])
+
+    def test_the_conditions_are_those_of_the_class_table(self):
+        import approvals
+        import upgrade_auto
+        self.assertEqual(approvals.load()["verbs"]["upgrade"]["checks"], ["tool"] + list(upgrade_auto.CHECKS))
 
 
 if __name__ == "__main__":

@@ -56,6 +56,9 @@ compares them with that page.
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
+| [`upgrade-needs-words`](#upgrade-needs-words) | approval | 1 | live | An upgrade goes without the owner's words only when all of its conditions hold |
+| [`upgrade-rules-unread`](#upgrade-rules-unread) | approval | 1 | live | While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag |
+| [`upgrade-unsigned`](#upgrade-unsigned) | approval | 1 | live | With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag |
 | [`capability-unknown`](#capability-unknown) | capability | 1 | live | A capability verb names a capability that the records of its project hold |
 | [`capability-state`](#capability-state) | capability | 1 | live | A capability verb runs only in the states it applies to |
 | [`capability-action`](#capability-action) | capability | 1 | live | A capability decision takes an action its candidate allows, and a brief follows a decision to author |
@@ -398,6 +401,33 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} was given --approved inside a member run or a nested call`
 - Next, for a lead: report the refusal and the plan token in your report; the lead applies the plan after the owner approves it
+
+### upgrade-needs-words
+
+- Rule: An upgrade goes without the owner's words only when all of its conditions hold.
+- Why: an upgrade puts changed rules into force for every project of this machine: without words it only goes forward on what the install follows, disturbs no suite and no member, and takes no question away.
+- Exit 1, live.
+- Fields: `conditions` (label-list).
+- Message: `this upgrade has no words of the owner, and not every condition of one without them holds ({conditions}); nothing was changed`
+- Next, for a lead: qargi upgrade with the same --branch or --tag and without --plan shows the plan and these conditions. Get the condition and apply with --plan TOKEN alone: for suite and member wait for the end, for followed and forward take the followed branch or a release tag that contains the installed commit, for tool and data call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE or QARGI_CONF. What the target asks less (table) and the owner's own rule (rule) are for the owner: show the plan and apply it with --approved and the owner's own words
+
+### upgrade-rules-unread
+
+- Rule: While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag.
+- Why: an entry this version does not know could be one that asks more, so every rule that can ask reads as asking, upgrade_signed too; storing that rule again changes nothing while the entry is there.
+- Exit 1, live.
+- Fields: none.
+- Message: `the target carries no valid signature of a key in use on this host, and the owner's rules are not understood as a whole, so upgrade_signed reads as required; nothing was changed`
+- Next, for a lead: correct what the lines below name: the owner runs the command in a terminal that no session started (qargi prefs show lists what is stored), then plan again; or upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys)
+
+### upgrade-unsigned
+
+- Rule: With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag.
+- Why: the owner asked that nothing runs as the installed tool that no accepted key has signed; words at the upgrade do not replace the signature, so the way out is the rule.
+- Exit 1, live.
+- Fields: none.
+- Message: `the target carries no valid signature of a key in use on this host, and the owner's rule upgrade_signed asks for one; nothing was changed`
+- Next, for a lead: upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)
 
 ## Class capability
 

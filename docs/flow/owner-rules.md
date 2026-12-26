@@ -16,14 +16,21 @@ The keys, their values and their order are data: `lib/preferences.json`.
 | `autonomy` | `act`, `ask` | `act` | person, project | `act`, not set, `ask` |
 | `finish` | `auto`, `ask` | `auto` | person, project | `auto`, not set, `ask` |
 | `upgrade` | `auto`, `ask` | `auto` | person | `auto`, not set, `ask` |
+| `upgrade_signed` | `any`, `required` | `any` | person | `any`, not set, `required` |
 | `always_ask` | verbs that `qargi help approvals` names, at most 40 | none | person, project | a word added asks more, a word gone asks less |
 | `ask_paths` | path patterns without blanks, at most 20 | none | person, project | a word added asks more, a word gone asks less |
 | `note` | two lines of 100 characters | none | person, project | no order: every change counts as less |
 | `away` | a time, at most 60 days ahead | none | person | style: a question waits, none goes away |
 
-The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up. No verb reads `finish`, `upgrade`,
-`always_ask` and `ask_paths` yet, and the view says so: `qargi feature finish` and `qargi upgrade` still ask, whatever is stored. The start text of a
+The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up. No verb reads `finish`,
+`always_ask` and `ask_paths` yet, and the view says so: `qargi feature finish` still asks, whatever is stored. The start text of a
 session names them, so that the lead keeps to them.
+
+`qargi upgrade` reads `upgrade`, `upgrade_signed` and the `autonomy` of the person. With `upgrade` at `auto` and `autonomy` at `act` an upgrade goes without the
+owner's words when its other conditions hold ([Without your words](../install-and-upgrade/README.md#without-your-words)); with either at `ask` each one takes them.
+The `autonomy` of a project does not count there, since the tool is one for every project. With `upgrade_signed` at `required` an upgrade goes
+only to a tag with a valid signature of a key of the [owner signers file](../reference/owner-signers.md); anything else is refused, with words too, and the way out is
+to change the rule.
 
 ## Who stores what
 
@@ -48,8 +55,8 @@ programs and variables still show a session. When a definition cannot be read at
 
 ## What reads as asked
 
-A value of `autonomy`, `finish` or `upgrade` that this version does not know reads as `ask`. A file that cannot be read, an unknown key or an entry of a
-list that is not understood could have held something that asks more, so all three then read as `ask`. `qargi prefs show` names the defect. A write
+A value of `autonomy`, `finish` or `upgrade` that this version does not know reads as `ask`, and one of `upgrade_signed` as `required`; `qargi upgrade` then names what is not understood and the command that takes it out. A file that cannot be read, an unknown key or an entry of a
+list that is not understood could have held something that asks more, so all of them then read so. `qargi prefs show` names the defect. A write
 to a file that cannot be read is refused; the file is left as it is.
 
 ## What a rule does not prove

@@ -4,7 +4,7 @@ One file for the person, CONF/preferences/person.json, and one for a project, CO
 {"schema": 1, "values": {KEY: {"value": V, "since": UTC}}}. The keys, their values and their order are data (lib/preferences.json).
 
 What a rule reads as: the project's value, else the person's, else the built-in one; lists and notes add up. A value of an ordered key that is not known
-reads as the one that asks most, and a file, a key or a list entry that cannot be read makes every ordered key read so. Where several stored projects hold the
+reads as the one that asks most (or allows least), and a file, a key or a list entry that cannot be read makes every ordered key read so. Where several stored projects hold the
 repository (holding), a session reads the strictest value of an ordered key over all of them.
 
 Which way a change goes (direction): `more` or `less` asking, `style`, or `same`. An ordered choice has three steps: the loose value, not set, the strict
@@ -88,6 +88,18 @@ def file_of(project=None):
 
 def printable(text, limit):
     return isinstance(text, str) and 0 < len(text) <= limit and text.isprintable() and text == text.strip()
+
+
+def built_in_looser(old, new):
+    """What differs in the ordered keys of two texts of preferences.json (bytes), one text each: a changed default, order or read can make a rule ask less."""
+    try:
+        old, new = (json.loads(d.decode("utf-8")) for d in (old, new))
+        if old["schema"] != new["schema"]:
+            return ["the built-in rules (lib/preferences.json) have another form"]
+        return ["the built-in rule %s differs in %s" % (k, ", ".join(w for w in ("default", "order", "read") if s.get(w) != new["keys"].get(k, {}).get(w)))
+                for k, s in old["keys"].items() if s.get("order") and any(s.get(w) != new["keys"].get(k, {}).get(w) for w in ("default", "order", "read"))]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return ["the built-in rules (lib/preferences.json) of one of the two cannot be read"]
 
 
 def item_problem(key, word):
@@ -237,6 +249,22 @@ def direction(key, old, new):
     if not isinstance(a, list) or not isinstance(b, list):
         return "less"
     return "less" if any(a.count(w) > b.count(w) for w in a) else "more"         # counted, so an entry that is there twice is gone when one of the two is
+
+
+def repair():
+    """(what is not understood in the person's rules so that they read as asking, the way to repair it), the first one; None when nothing is."""
+    path, spec = file_of(), keys()
+    doc, problem = load(path)
+    if doc is None:
+        return "the rules file %s" % problem, "correct or remove the file %s by hand" % path
+    for key, entry in doc["values"].items():
+        _, defects, strict = judge({"values": {key: entry}}, "person")
+        if defects and (strict or spec[key].get("order")):
+            value = entry["value"] if key in spec and spec[key]["kind"] == "list" and isinstance(entry["value"], list) else []
+            bad = [w for w in value if isinstance(w, str) and item_problem(key, w)]
+            what = " (%s)" % ", ".join(ascii(w)[:60] for w in bad[:3]) if bad else ""
+            return defects[0] + what, "qargi prefs " + ("set --person " + " ".join(shlex.quote("%s-=%s" % (key, w)) for w in bad) if bad else "unset --person " + shlex.quote(key))
+    return None
 
 
 def show_value(entry):
@@ -663,9 +691,15 @@ def _block(project, rules, table, most):
         out.append("The verb does not ask for these yet, so ask first: %s." % "; ".join(approvals.lead_asks(table)))
     out.append("What no line names is not declared free: ask when it changes something others use or cannot be taken back.")
     since = lambda frm, at: "%s%s" % (frm, " " + at[:10] if at else "")
-    extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish", "upgrade") if values[k][0] == "ask"]
+    extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish",) if values[k][0] == "ask"]
     extra += ["qargi %s (%s)" % (w, since(f, at)) for w, f, at in lists["always_ask"]]
     extra += ["a change under %s (%s)" % (w, since(f, at)) for w, f, at in lists["ask_paths"]]
+    for value, frm, at in (values["upgrade"], effective()["values"]["autonomy"]):         # what the upgrade reads: the person's autonomy, whatever a project stores
+        if value == "ask":
+            out.append("Asked by the verb, by the owner's rule: upgrading qargi (%s)." % since(frm, at))
+            break
+    if values["upgrade_signed"][0] == "required":
+        out.append("An upgrade goes only to a signed tag, by the owner's rule (%s)." % since(*values["upgrade_signed"][1:]))
     if extra:
         out.append("Asked in addition, which is yours to keep as no verb reads it yet: %s." % _some(extra, most))
     out.append("Questions to the owner are mainly about design. Put them %s. A question for an approval names the act and recommends nothing. A missing check or "
@@ -1030,7 +1064,7 @@ def cmd_show(argv):
     for d in rules["defects"]:
         print("  NOT UNDERSTOOD: %s" % d)
     if rules["strict"]:
-        print("  because of that, %s read as asked" % ", ".join(ordered()))
+        print("  because of that, %s read as asked" % ", ".join(k for k in ordered() if spec[k]["order"][-1] == "ask"))
     print("Who reads them:\n" + "\n".join(delivery(projects)))
     print("What is asked each time, whatever is stored: %s (qargi help approvals)" % "; ".join(approvals.always(approvals.load()) or ["everything"]))
     print("\n".join(LIMITS))

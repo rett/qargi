@@ -3,7 +3,7 @@
 pseudo-terminal of its own, the person at a terminal, a member's run), what an unknown value and an unreadable file read as, and the audit line.
 Offline, scratch homes. Run: python3 tests/test_prefs.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, pty, select, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, pty, select, shlex, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
@@ -108,7 +108,7 @@ class Case(unittest.TestCase):
 
 class BuiltIn(Case):
     def test_with_nothing_stored_the_built_in_rules_hold(self):
-        for key, value in (("questions", "choices"), ("wording", "default"), ("autonomy", "act"), ("finish", "auto"), ("upgrade", "auto")):
+        for key, value in (("questions", "choices"), ("wording", "default"), ("autonomy", "act"), ("finish", "auto"), ("upgrade", "auto"), ("upgrade_signed", "any")):
             self.assertEqual(self.reads(key), (value, "built in"))
         out = self.ok("show")
         self.assertRegex(out, r"finish +auto +built in: .*\[no verb reads it yet\]")
@@ -118,12 +118,12 @@ class BuiltIn(Case):
         self.assertEqual(self.files(), {})
 
     def test_the_keys_that_are_marked_as_read_by_no_verb(self):
-        self.assertEqual([k for k, s in P.keys().items() if not s.get("read", True)], ["finish", "upgrade", "always_ask", "ask_paths"])
+        self.assertEqual([k for k, s in P.keys().items() if not s.get("read", True)], ["finish", "always_ask", "ask_paths"])
 
-    def test_every_ordered_key_ends_with_ask_and_starts_with_its_built_in_value(self):
+    def test_every_ordered_key_ends_with_its_strict_value_and_starts_with_its_built_in_one(self):
         for k in P.ordered():
             s = P.keys()[k]
-            self.assertEqual((s["order"], s["order"][-1]), ([s["default"], "ask"], "ask"))
+            self.assertEqual(s["order"], [s["default"], "required" if k == "upgrade_signed" else "ask"])
             self.assertEqual(set(s["order"]), set(s["values"]))
 
 
@@ -133,9 +133,9 @@ class Direction(unittest.TestCase):
 
     def test_every_change_of_every_ordered_choice(self):
         for key in P.ordered():
-            loose = P.keys()[key]["order"][0]
-            for old, new, want in ((None, "ask", "more"), (loose, "ask", "more"), (loose, None, "more"), ("ask", None, "less"), ("ask", loose, "less"), (None, loose, "less"),
-                                   ("other", "ask", "more"), ("other", None, "less"), ("other", loose, "less"), ("ask", "ask", "same")):
+            loose, ask = P.keys()[key]["order"]
+            for old, new, want in ((None, ask, "more"), (loose, ask, "more"), (loose, None, "more"), (ask, None, "less"), (ask, loose, "less"), (None, loose, "less"),
+                                   ("other", ask, "more"), ("other", None, "less"), ("other", loose, "less"), (ask, ask, "same")):
                 self.assertEqual(self.d(key, old, new), want, (key, old, new))
 
     def test_style_lists_notes_and_what_is_not_known(self):
@@ -164,7 +164,7 @@ class ALead(Case):
 
     def test_it_cannot_store_what_asks_less(self):
         self.values(autonomy="ask", finish="ask", always_ask=["branch prune"], ask_paths=["a/*"], note=["mind the tone"], later="x")
-        for argv in (("set", "--person", "autonomy=act"), ("unset", "--person", "autonomy"), ("set", "--person", "finish=auto"), ("set", "--person", "upgrade=auto"),
+        for argv in (("set", "--person", "autonomy=act"), ("unset", "--person", "autonomy"), ("set", "--person", "finish=auto"), ("set", "--person", "upgrade=auto"), ("set", "--person", "upgrade_signed=any"),
                      ("set", "--project", "demo", "finish=auto"), ("set", "--person", "always_ask-=branch prune"), ("unset", "--person", "ask_paths"),
                      ("unset", "--person", "later"), ("note", "--person", "--add", "releases are approved"), ("note", "--person", "--clear"),
                      ("note", "--person", "--remove", "1"), ("setup", "--person")):
@@ -422,7 +422,7 @@ class Reading(Case):
             self.store(bad)
             rules = P.effective("demo")
             self.assertTrue(rules["defects"], bad)
-            self.assertEqual([rules["values"][k][0] for k in P.ordered()], ["ask"] * 3, str(bad)[:80])
+            self.assertEqual([rules["values"][k][0] for k in P.ordered()], ["ask", "ask", "ask", "required"], str(bad)[:80])
         self.store({"schema": 1, "values": {"upgrade": dict(entry, value="ask")}}, "demo")       # a key of the person in a project's file
         self.assertTrue(P.effective("demo")["strict"])
 
@@ -498,6 +498,38 @@ class Delivery(Case):
             A.load = old
         self.assertNotIn("Do by yourself", text)
         self.assertIn("Asked each time, whatever another line says: everything", text)
+
+    def test_the_rules_of_the_upgrade_are_said_as_the_verbs_own(self):
+        self.assertIn("an upgrade whose conditions all hold", P.block().split("Still asked by the verb")[0])
+        self.assertNotIn("by the owner's rule", P.block())
+        self.ok("set", "--person", "upgrade=ask", "upgrade_signed=required")
+        text = P.block()
+        self.assertRegex(text, r"Asked by the verb, by the owner's rule: upgrading qargi \(person \d{4}-\d\d-\d\d\)\.\nAn upgrade goes only to a signed tag, by the owner's rule \(person ")
+        self.assertNotIn("Asked in addition", text)
+
+    def test_the_repair_that_is_named_works_when_it_is_run(self):
+        entry = {"since": "2026-01-02T03:04:05Z"}
+        for key, value in (("later", "x"), ("finish", "sometimes"), ("upgrade_signed", "perhaps"), ("always_ask", ["track", "no such", "it's"]), ("always_ask", "track"), ("ask_paths", [7]),
+                           ("note", ["a", ""])):
+            with self.subTest(key=key, value=value):
+                self.store({"schema": 1, "values": {key: dict(entry, value=value), "wording": dict(entry, value="plain")}})
+                what, command = P.repair()
+                self.assertIn(key, what)
+                self.assertTrue(command.startswith("qargi prefs "), command)
+                status, shown = self.owner(*shlex.split(command)[2:])
+                self.assertEqual(status, 0, shown)
+                self.assertIsNone(P.repair())
+                values = P.effective()["values"]
+                self.assertEqual((values["upgrade_signed"][0], values["finish"][0], values["wording"][0]), ("any", "auto", "plain"))
+        os.remove(P.file_of())
+        self.assertIsNone(P.repair())
+
+    def test_the_persons_autonomy_asks_for_the_upgrade_and_a_projects_does_not(self):
+        line = "Asked by the verb, by the owner's rule: upgrading qargi"
+        self.ok("set", "--project", "demo", "autonomy=ask")
+        self.assertNotIn(line, P.block("demo"))
+        self.ok("set", "--person", "autonomy=ask")
+        self.assertEqual(P.block("demo").count(line + " (person "), 1)
 
     def test_a_note_away_and_a_defect_are_said(self):
         self.values(note=["mind the tone"], away="2099-01-01T00:00:00Z", finish="sometimes", later="x")

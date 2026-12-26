@@ -3378,6 +3378,36 @@
         {"verbs": ["project set", "project unset"], "text": "qargi: trailer-rule-unapproved: PATH would weaken the attribution rule of PROJECT (N); a weakening takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of PROJECT (N), which no whole answers file does: hold these answers as they are stored or stricter, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
       ]
+    },
+    "upgrade-needs-words": {
+      "rule": "An upgrade goes without the owner's words only when all of its conditions hold",
+      "why": "an upgrade puts changed rules into force for every project of this machine: without words it only goes forward on what the install follows, disturbs no suite and no member, and takes no question away",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"conditions": "label-list"},
+      "message": "this upgrade has no words of the owner, and not every condition of one without them holds ({conditions}); nothing was changed",
+      "next": {"lead": "qargi upgrade with the same --branch or --tag and without --plan shows the plan and these conditions. Get the condition and apply with --plan TOKEN alone: for suite and member wait for the end, for followed and forward take the followed branch or a release tag that contains the installed commit, for tool and data call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE or QARGI_CONF. What the target asks less (table) and the owner's own rule (rule) are for the owner: show the plan and apply it with --approved and the owner's own words", "host": "qargi upgrade with the same --branch or --tag and without --plan shows the plan and these conditions. Get the condition and apply with --plan TOKEN alone: for suite and member wait for the end, for followed and forward take the followed branch or a release tag that contains the installed commit, for tool and data call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE or QARGI_CONF. What the target asks less (table) and the owner's own rule (rule) are for the owner: show the plan and apply it with --approved and the owner's own words"}
+    },
+    "upgrade-rules-unread": {
+      "rule": "While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag",
+      "why": "an entry this version does not know could be one that asks more, so every rule that can ask reads as asking, upgrade_signed too; storing that rule again changes nothing while the entry is there",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the target carries no valid signature of a key in use on this host, and the owner's rules are not understood as a whole, so upgrade_signed reads as required; nothing was changed",
+      "next": {"lead": "correct what the lines below name: the owner runs the command in a terminal that no session started (qargi prefs show lists what is stored), then plan again; or upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys)", "host": "correct what the lines below name: the owner runs the command in a terminal that no session started (qargi prefs show lists what is stored), then plan again; or upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys)"}
+    },
+    "upgrade-unsigned": {
+      "rule": "With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag",
+      "why": "the owner asked that nothing runs as the installed tool that no accepted key has signed; words at the upgrade do not replace the signature, so the way out is the rule",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the target carries no valid signature of a key in use on this host, and the owner's rule upgrade_signed asks for one; nothing was changed",
+      "next": {"lead": "upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)", "host": "upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)"}
     }
   }
 }
