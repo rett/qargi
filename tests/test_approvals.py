@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The class table of the verbs that ask the owner (lib/approvals.json, lib/approvals.py) against the code: every verb that takes --approved has a row of class
-ask and no other verb has one; the verbs only a terminal runs have a row of class terminal; a shell script that checks a plan token, and every plan that is
+"""The class table of the verbs that ask the owner (lib/approvals.json, lib/approvals.py) against the code: every verb of the command
+description is in exactly one place of the table (a row, reads or unclassed), so a new verb fails here until somebody classes it; the ask rows are the verbs that take the owner's words; the verbs only a terminal runs have a row of class terminal; a shell script that checks a plan token, and every plan that is
 kept, belong to a verb with a row; what the table says runs by itself is a verb that takes no words, or names the form; a missing row, an unknown class and an
 unreadable table mean ask; the help topic names every verb of the table. Offline. Run: python3 tests/test_approvals.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -14,7 +14,7 @@ import commands as C  # noqa: E402
 import rolecard as RC  # noqa: E402
 
 DOC = A.load()
-AT_A_TERMINAL = {"import", "prefs set", "prefs unset", "prefs note", "prefs setup"}     # asked at the terminal, and not on the lead's card
+AT_A_TERMINAL = {"prefs set", "prefs unset"}     # at the terminal only for a change that asks less, and not on the lead's card
 
 
 def described():
@@ -36,21 +36,49 @@ class Table(unittest.TestCase):
         self.assertIsNotNone(DOC)
         for verb, r in DOC["verbs"].items():
             self.assertIn(r["class"], A.CLASSES, verb)
-            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go"}, verb)
+            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in"}, verb)
             self.assertTrue(r["why"] and r["undo"], verb)
             if r["class"] == "go" or r["class"] == "ask" and not r["group"]:
                 self.assertTrue(r.get("say"), "%s: the start of a session has no words for it" % verb)
             if r["class"] != "ask":
                 self.assertNotIn("go", r, verb)
+            if r["class"] == "lead" or "lead" in r:
+                self.assertTrue(r["lead"] and r["group"], "%s: what the lead asks is on the list" % verb)
+
+    def test_every_verb_is_in_exactly_one_place(self):
+        places = list(DOC["verbs"]) + DOC["reads"] + DOC["unclassed"]
+        self.assertEqual(sorted(places), sorted(described()), "class the verb in lib/approvals.json: a row, reads (it only prints or checks) or unclassed (not declared free)")
+
+    def test_what_spends_signs_trusts_or_grants_is_not_declared_free(self):
+        for v in ("release sign-tag", "render launch", "render retransmit", "skill link", "skill unlink", "skill remove", "tool link", "tool remove", "cloud set", "cloud unset", "start", "send",
+                  "instances budget", "project init", "gate merge", "import", "lead grant", "lead revoke", "release sign", "cloud login", "discover install", "prefs note"):
+            self.assertIn(A.class_of(DOC, v), ("ask", "terminal", "lead"), v)
+            self.assertTrue(DOC["verbs"][v]["group"], v)
+        for v in DOC["unclassed"] + ["no such"]:
+            self.assertEqual(A.class_of(DOC, v), "ask", v)
+
+    def test_the_forms_the_verb_lets_through_are_the_leads_to_ask(self):
+        text = "; ".join(A.lead_asks(DOC))
+        for need in ("test_command or gates", "local clean RUN --discard", "gate merge", "render", "cloud account", "skill"):
+            self.assertIn(need, text)
+        self.assertIn("runs-archive", DOC["verbs"]["local clean"]["undo"])
+
+    def test_the_verbs_that_read_their_answer_from_a_file_are_marked(self):
+        found = set()
+        for f, verbs in (("transfer.py", {"import"}), ("discover.py", {"discover install"}), ("lead.sh", {"lead grant", "lead revoke"})):
+            with open(os.path.join(LIB, f), encoding="utf-8") as h:
+                if "QARGI_TTY_IN" in h.read():
+                    found |= verbs
+        self.assertEqual({v for v, r in DOC["verbs"].items() if r.get("tty_in")}, found)
 
     def test_the_ask_rows_are_the_verbs_that_take_the_owners_words(self):
-        self.assertEqual(of_class("ask"), {v for v, flags in described().items() if "--approved" in flags})
+        self.assertEqual(of_class("ask"), {v for v, flags in described().items() if flags & {"--approved", "--asked"}})
 
     def test_a_go_row_is_a_verb_that_takes_no_words(self):
         have = described()
         for v in of_class("go"):
             self.assertIn(v, have)
-            self.assertNotIn("--approved", have[v])
+            self.assertFalse(have[v] & {"--approved", "--asked"}, v)
 
     def test_the_terminal_rows_are_the_verbs_only_a_terminal_runs(self):
         self.assertEqual(of_class("terminal"), set(RC.TERMINAL) | AT_A_TERMINAL)
@@ -75,7 +103,7 @@ class Table(unittest.TestCase):
 
     def test_what_the_owner_is_always_asked_leaves_out_ci_definitions(self):
         text = " ".join(A.always(DOC))
-        for need in ("release", "forced push", "secrets", "weaker check", "who may do what", "money", "outside", "not kept"):
+        for need in ("release", "forced push", "secrets", "weaker check", "who may do what", "money", "outside", "not kept", "by hand with git", "lead.push grant"):
             self.assertIn(need, text)
         self.assertNotIn("CI", text)
 
@@ -91,13 +119,13 @@ class Reading(unittest.TestCase):
         self.assertEqual(A.class_of(DOC, "no such"), "ask")
         self.assertEqual(A.class_of({"verbs": {"x": {"class": "sometimes"}}}, "x"), "ask")
         self.assertEqual(A.class_of(None, "agent refresh"), "ask")
-        self.assertEqual(A.runs(None), [])
+        self.assertEqual(A.runs(None) + A.lead_asks(None) + A.at_terminal(None), [])
 
     def test_a_table_that_cannot_be_read_is_none(self):
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t)
         self.assertIsNone(A.load(t))
-        for text in ("{", "[]", '{"schema": 2, "always": [], "verbs": {}}', '{"schema": 1, "always": [], "verbs": {"x": {"class": "go", "group": "none-such"}}}'):
+        for text in ("{", "[]", '{"schema": 2, "always": [], "verbs": {}}', '{"schema": 1, "always": [], "verbs": {"x": {"class": "go", "group": "none-such"}}}', '{"schema": 1, "always": [], "verbs": {}}'):
             with open(os.path.join(t, "approvals.json"), "w", encoding="utf-8") as f:
                 f.write(text)
             self.assertIsNone(A.load(t), text)
@@ -105,10 +133,11 @@ class Reading(unittest.TestCase):
 
     def test_the_help_topic_names_every_verb_and_every_entry_of_the_list(self):
         text = "\n".join(C.TOPICS["approvals"][1])
-        for v in DOC["verbs"]:
-            if v != "agent refresh":                               # said in words
-                self.assertRegex(text, r"\b%s\b" % re.escape(v))
-        for say in A.always(DOC) + A.runs(DOC):
+        for v in [v for v in DOC["verbs"] if A.class_of(DOC, v) in ("ask", "terminal")] + DOC["unclassed"]:
+            self.assertRegex(text, r"\b%s\b" % re.escape(v))
+        self.assertIn("not declared free", text)
+        self.assertNotIn("needs no words.", text)
+        for say in A.always(DOC) + A.runs(DOC) + A.lead_asks(DOC):
             self.assertIn(say[1:], text)
 
 

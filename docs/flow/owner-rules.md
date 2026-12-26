@@ -66,8 +66,11 @@ and then the lead card; the lead skills tell the session to run it first. Which 
 `qargi prefs show` prints that for each runtime, and when the rules were last given in the project and whether they have changed since. Cloud sessions,
 members, and a session outside the repository of a stored project do not get them. A work tree of the repository counts as inside it.
 
-What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. The rules take at
-most 3200 characters; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
+What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
+does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:
+a change of `test_command` or `gates`, `qargi local clean RUN --discard`, and a push or a merge into a long-lived branch made by hand with git that the
+project's `lead.push` grant does not cover. The rules take at
+most 4200 characters; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
 the open features and the memory tiers get what is left. When the rules cannot be put together, one line tells the session to ask before every operation that
 changes something others use.
 

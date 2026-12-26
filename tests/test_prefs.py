@@ -381,8 +381,11 @@ class Delivery(Case):
         import approvals as A
         table = A.load()
         text = P.block("demo")
-        for say in A.runs(table) + A.still_asked(table) + A.always(table):
+        for say in A.runs(table) + A.still_asked(table) + A.always(table) + A.lead_asks(table):
             self.assertIn(say, text)
+        self.assertNotIn("neither --approved", text)
+        for want in ("What no line names is not declared free", "Asked each time, whatever another line says", "sending a render"):
+            self.assertIn(want, text)
         line = next(x for x in text.split("\n") if x.startswith("Do by yourself"))
         self.assertNotIn("finish", line)
         old, A.load = A.load, lambda root=None: None
@@ -391,7 +394,7 @@ class Delivery(Case):
         finally:
             A.load = old
         self.assertNotIn("Do by yourself", text)
-        self.assertIn("Asked each time: everything", text)
+        self.assertIn("Asked each time, whatever another line says: everything", text)
 
     def test_a_note_away_and_a_defect_are_said(self):
         self.values(note=["mind the tone"], away="2099-01-01T00:00:00Z", finish="sometimes", later="x")
@@ -427,6 +430,11 @@ class Delivery(Case):
         r = subprocess.run(["bash", os.path.join(root, "lib", "hook.sh"), "session-start", "--project", "demo"], input="{}", env=self.env, cwd=self.t, capture_output=True, text=True)
         text = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertTrue(text.startswith(P.UNREADABLE), text[:300])
+
+    def test_a_push_by_hand_is_said_without_a_memory_tier_and_without_a_start_hook(self):
+        for text in (self.hook(), self.card("--project", "demo")):
+            self.assertIn("a push, or a merge into a long-lived branch, by hand with git and not by a verb of qargi, unless the project's lead.push grant covers it", text)
+            self.assertIn("By hand with git, a push or a merge into a long-lived branch is asked", text.split("Lead card")[1])
 
     def test_a_members_run_is_given_the_card_alone(self):
         env = {"QARGI_MEMBER_RUN": "1"}

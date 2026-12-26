@@ -273,7 +273,7 @@ def plan_areas():
     return out
 
 
-TERMINAL = ("lead grant", "lead revoke", "release sign", "cloud login", "discover install")   # asked at a terminal: no session can answer for the person
+TERMINAL = ("lead grant", "lead revoke", "release sign", "release sign-tag", "cloud login", "discover install", "import", "prefs note", "prefs setup")   # asked at a terminal: no session can answer for the person
 
 
 def state_dir():
@@ -330,13 +330,14 @@ def lead_lines(root=None, project=None, state=None):
     codes = catalogue(root)
     live = lambda c: codes.get(c, {}).get("status") == "live"
     lines = ["Lead card, the rules that refuse late (qargi role card lead):"]
-    lines.append("Verbs that take --plan, by area: %s (`qargi AREA` lists them). They print a plan and a token; an asked one takes --plan TOKEN --approved \"the owner's words\". "
-                 "A token dies when what it hashed changes, so run --dry-run, where offered, just before asking." % ", ".join(plan_areas()))
-    lines.append("Only at a terminal, the person's own: %s." % ", ".join("`qargi %s`" % t for t in TERMINAL))
-    lines.append("Wait for a run with `qargi local list`, not a loop on process names.")
-    lines.append("Commits made by hand on a release or hotfix branch: `qargi release fix VER --record` journals them, needs no approval and says whether they are inside "
-                 "the cut; if not, push takes its own plan. A branch you deleted or rewrote by hand: `qargi ref record`. A branch you made: `qargi ref note`.")
-    words = "--approved is the owner's own words, in this session, for this plan. qargi cannot tell relayed words apart: the rule is yours to keep."
+    lines.append("Verbs that take --plan, by area: %s (`qargi AREA`). They print a token; an asked one (`qargi help approvals`) takes --plan TOKEN --approved \"the owner's words\". "
+                 "Run --dry-run just before asking: tokens die when the plan changes." % ", ".join(plan_areas()))
+    lines.append("The person's, at a terminal: %s." % ", ".join(TERMINAL))
+    lines.append("By hand with git, a push or a merge into a long-lived branch is asked, unless lead.push covers it.")
+    lines.append("Wait for runs with `qargi local list`, never a process loop.")
+    lines.append("Hand commits on a release or hotfix branch: `qargi release fix VER --record` journals them, needs no approval and says if they are inside "
+                 "the cut; else push takes its own plan. Branch deleted or rewritten by hand: `qargi ref record`; made: `qargi ref note`.")
+    words = "--approved is the owner's own words, in this session, for this plan. qargi cannot tell relayed words apart: you keep that rule."
     if live("approval-refused"):
         words += " On a seated project it is refused outside qargi host (approval-refused): %s." % codes["approval-refused"]["next"]["lead"]
     lines.append(words)

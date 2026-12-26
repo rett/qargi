@@ -515,7 +515,7 @@ def take_in(project, data, keep, approved):
 
 # ---- what a session reads at its start --------------------------------------------------------------------------------
 
-BLOCK_MAX = 3200
+BLOCK_MAX = 4200
 UNREADABLE = ("The owner's rules could not be read (qargi prefs show). Until they are, ask before every operation that changes something others use. "
               "No rule passes a failed or missing check.")
 
@@ -540,12 +540,15 @@ def _block(project, rules, table, most):
     out = ["The owner's rules for %s, kept by qargi (qargi prefs show). They hold in every session and win over a memory note about how to work with the owner."
            % (project or "every project")]
     if values["autonomy"][0] == "act" and runs:
-        out.append("Do by yourself, once the checks pass, every verb that takes neither --approved nor --asked, and: %s." % "; ".join(runs))
+        out.append("Do by yourself, once the checks pass: %s." % "; ".join(runs))
     else:
         out.append("The owner wants to be asked before each operation that changes something others use, also where the verb needs no words.")
     if asked:
         out.append("Still asked by the verb in this version: %s." % "; ".join(asked))
-    out.append("Asked each time: %s. A verb with --approved that no line names is asked too." % ("; ".join(approvals.always(table)) or "everything"))
+    out.append("Asked each time, whatever another line says: %s." % ("; ".join(approvals.always(table)) or "everything"))
+    if approvals.lead_asks(table):
+        out.append("The verb does not ask for these yet, so ask first: %s." % "; ".join(approvals.lead_asks(table)))
+    out.append("What no line names is not declared free: ask when it changes something others use or cannot be taken back.")
     since = lambda frm, at: "%s%s" % (frm, " " + at[:10] if at else "")
     extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish", "upgrade") if values[k][0] == "ask"]
     extra += ["qargi %s (%s)" % (w, since(f, at)) for w, f, at in lists["always_ask"]]

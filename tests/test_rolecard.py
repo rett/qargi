@@ -305,13 +305,15 @@ class Cards(unittest.TestCase):
     def test_the_lead_card_tells_what_the_review_of_the_design_asked(self):
         text = RC.card("lead")["card"]
         for need in ("--plan TOKEN --approved", "--dry-run", "qargi local list", "qargi release fix VER --record", "no approval", "inside the cut", "own plan",
-                     "qargi ref record", "qargi ref note", "owner's own words", "cannot tell relayed words apart"):
+                     "qargi ref record", "qargi ref note", "owner's own words", "cannot tell relayed words apart",
+                     "By hand with git, a push or a merge into a long-lived branch is asked, unless lead.push covers it"):
             self.assertIn(need, text)
         for area in RC.plan_areas():
             self.assertIn(area, text.split("by area:")[1].split("(")[0])
         for verb in RC.TERMINAL:
-            area, name = verb.split()
-            self.assertIn(name, C.COMMANDS[area]["verbs"], verb)
+            area, _, name = verb.partition(" ")
+            self.assertIn(name or area, C.COMMANDS[area]["verbs"] if name else C.COMMANDS, verb)
+            self.assertIn(verb, text)
 
     def test_the_read_only_card_says_the_things_a_reviewer_has_got_wrong(self):
         text = RC.card("review")["card"]
