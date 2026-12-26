@@ -19,4 +19,5 @@ This project has no tool-specific setup file. The targets below are the specific
 
 - Rules, specs and design live in this repository (`README.md`, `CONTRIBUTING.md`); memory stores hold working notes only and never override the repository.
 - The workflow comes from the skills (`skills/qargi-*`, installed by `install.sh --user`); load the matching skill instead of working from this file.
+- Comments: only what the code cannot show, for leads too; the rule is in `CONTRIBUTING.md` (Changes).
 - The manual page is generated: edit `lib/commands.py`, then `python3 lib/help.py man --keep-date man/qargi.1 > man/qargi.1.new && mv man/qargi.1.new man/qargi.1` (a plain `> man/qargi.1` empties the file before the date in it is read).

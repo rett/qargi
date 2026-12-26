@@ -176,6 +176,12 @@ cohesion review. Shell scripts must pass
 private hostnames, addresses, usernames, home paths or credentials appear in
 the repository or its history.
 
+Comment only what the code cannot show: a reason, a trap, or a contract a
+caller relies on (arguments, exit codes, lock order). Never restate the code,
+narrate the change or tell history: that belongs in the commit message. Keep
+directives tools read. When you change code, correct or delete its comments
+in the same commit.
+
 An entry that asks the reader to act (a step to take when upgrading)
 begins with `**Action`, for example `- **Action for projects that ...:**`.
 When a section is too long for a release page, those entries are kept
