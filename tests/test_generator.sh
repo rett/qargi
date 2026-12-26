@@ -19,6 +19,7 @@ T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 
 # The tool under test: a copy of the tool with the generators it ships, so the seed and the library are those of a real install.
 copy_tool "$ROOT" "$T/tool"
@@ -73,7 +74,7 @@ run "$DA" packs seed --plan "$TOK" --approved "test go-ahead"
 { [ "$RC" = 0 ] && has '^seeded generator flux-3-1 \(content [0-9a-f]{16}\)' && [ -f "$LIB/generators/flux-3-1/generator.json" ] && [ -f "$LIB/generators/gpt-image-2-6-flare/.pack.json" ]; } \
   && ok "the apply stores each generator under generators/ with its record" || { no "seed apply (rc=$RC)"; shown; }
 rec=$LIB/generators/flux-3-1/.pack.json
-{ [ "$(jq -r .kind "$rec")" = generator ] && [ "$(jq -r .sha256 "$rec")" = "$(python3 -I lib/packs_check.py hash "$LIB/generators/flux-3-1")" ] && [ "$(jq -r .shipped "$rec")" = "$(jq -r .sha256 "$rec")" ] \
+{ [ "$(jq -r .kind "$rec")" = generator ] && [ "$(jq -r .sha256 "$rec")" = "$(python3 -I "$ROOT/lib/packs_check.py" hash "$LIB/generators/flux-3-1")" ] && [ "$(jq -r .shipped "$rec")" = "$(jq -r .sha256 "$rec")" ] \
   && [ "$(jq -r .compatible_providers[0] "$rec")" = any ] && [ "$(jq -r '.exec // [] | length' "$rec")" = 0 ]; } \
   && ok "the record says kind generator, approves the content hash and names no executable" || no "generator record: $(cat "$rec")"
 jq -s -e 'map(select(.verb=="packs-seed" and (.detail|test(" generator gpt-image-2-6-flare ")))) | length == 1' "$T/s/audit.log" >/dev/null && ok "the seed of each generator is in the audit log" || no "audit lines: $(cat "$T/s/audit.log")"

@@ -6,6 +6,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 INSTALL = '#!/bin/sh\necho "$@" >> "$QARGI_TEST_MARK"\n'
 sys.path.insert(0, os.path.join(ROOT, "lib"))
