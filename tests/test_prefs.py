@@ -108,7 +108,7 @@ class Case(unittest.TestCase):
 
 class BuiltIn(Case):
     def test_with_nothing_stored_the_built_in_rules_hold(self):
-        for key, value in (("questions", "choices"), ("wording", "default"), ("autonomy", "act"), ("finish", "auto"), ("upgrade", "auto")):
+        for key, value in (("questions", "choices"), ("wording", "default"), ("autonomy", "act"), ("finish", "auto"), ("upgrade", "auto"), ("upgrade_signed", "any")):
             self.assertEqual(self.reads(key), (value, "built in"))
         out = self.ok("show")
         self.assertRegex(out, r"finish +auto +built in: .*\[no verb reads it yet\]")
@@ -118,12 +118,12 @@ class BuiltIn(Case):
         self.assertEqual(self.files(), {})
 
     def test_the_keys_that_are_marked_as_read_by_no_verb(self):
-        self.assertEqual([k for k, s in P.keys().items() if not s.get("read", True)], ["finish", "upgrade", "always_ask", "ask_paths"])
+        self.assertEqual([k for k, s in P.keys().items() if not s.get("read", True)], ["finish", "always_ask", "ask_paths"])
 
-    def test_every_ordered_key_ends_with_ask_and_starts_with_its_built_in_value(self):
+    def test_every_ordered_key_ends_with_its_strict_value_and_starts_with_its_built_in_one(self):
         for k in P.ordered():
             s = P.keys()[k]
-            self.assertEqual((s["order"], s["order"][-1]), ([s["default"], "ask"], "ask"))
+            self.assertEqual(s["order"], [s["default"], "required" if k == "upgrade_signed" else "ask"])
             self.assertEqual(set(s["order"]), set(s["values"]))
 
 
@@ -133,9 +133,9 @@ class Direction(unittest.TestCase):
 
     def test_every_change_of_every_ordered_choice(self):
         for key in P.ordered():
-            loose = P.keys()[key]["order"][0]
-            for old, new, want in ((None, "ask", "more"), (loose, "ask", "more"), (loose, None, "more"), ("ask", None, "less"), ("ask", loose, "less"), (None, loose, "less"),
-                                   ("other", "ask", "more"), ("other", None, "less"), ("other", loose, "less"), ("ask", "ask", "same")):
+            loose, ask = P.keys()[key]["order"]
+            for old, new, want in ((None, ask, "more"), (loose, ask, "more"), (loose, None, "more"), (ask, None, "less"), (ask, loose, "less"), (None, loose, "less"),
+                                   ("other", ask, "more"), ("other", None, "less"), ("other", loose, "less"), (ask, ask, "same")):
                 self.assertEqual(self.d(key, old, new), want, (key, old, new))
 
     def test_style_lists_notes_and_what_is_not_known(self):
@@ -164,7 +164,7 @@ class ALead(Case):
 
     def test_it_cannot_store_what_asks_less(self):
         self.values(autonomy="ask", finish="ask", always_ask=["branch prune"], ask_paths=["a/*"], note=["mind the tone"], later="x")
-        for argv in (("set", "--person", "autonomy=act"), ("unset", "--person", "autonomy"), ("set", "--person", "finish=auto"), ("set", "--person", "upgrade=auto"),
+        for argv in (("set", "--person", "autonomy=act"), ("unset", "--person", "autonomy"), ("set", "--person", "finish=auto"), ("set", "--person", "upgrade=auto"), ("set", "--person", "upgrade_signed=any"),
                      ("set", "--project", "demo", "finish=auto"), ("set", "--person", "always_ask-=branch prune"), ("unset", "--person", "ask_paths"),
                      ("unset", "--person", "later"), ("note", "--person", "--add", "releases are approved"), ("note", "--person", "--clear"),
                      ("note", "--person", "--remove", "1"), ("setup", "--person")):
@@ -422,7 +422,7 @@ class Reading(Case):
             self.store(bad)
             rules = P.effective("demo")
             self.assertTrue(rules["defects"], bad)
-            self.assertEqual([rules["values"][k][0] for k in P.ordered()], ["ask"] * 3, str(bad)[:80])
+            self.assertEqual([rules["values"][k][0] for k in P.ordered()], ["ask", "ask", "ask", "required"], str(bad)[:80])
         self.store({"schema": 1, "values": {"upgrade": dict(entry, value="ask")}}, "demo")       # a key of the person in a project's file
         self.assertTrue(P.effective("demo")["strict"])
 
@@ -498,6 +498,14 @@ class Delivery(Case):
             A.load = old
         self.assertNotIn("Do by yourself", text)
         self.assertIn("Asked each time, whatever another line says: everything", text)
+
+    def test_the_rules_of_the_upgrade_are_said_as_the_verbs_own(self):
+        self.assertIn("an upgrade whose conditions all hold", P.block().split("Still asked by the verb")[0])
+        self.assertNotIn("by the owner's rule", P.block())
+        self.ok("set", "--person", "upgrade=ask", "upgrade_signed=required")
+        text = P.block()
+        self.assertRegex(text, r"Asked by the verb, by the owner's rule: upgrading qargi \(person \d{4}-\d\d-\d\d\)\.\nAn upgrade goes only to a signed tag, by the owner's rule \(person ")
+        self.assertNotIn("Asked in addition", text)
 
     def test_a_note_away_and_a_defect_are_said(self):
         self.values(note=["mind the tone"], away="2099-01-01T00:00:00Z", finish="sometimes", later="x")

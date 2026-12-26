@@ -4,7 +4,7 @@ One file for the person, CONF/preferences/person.json, and one for a project, CO
 {"schema": 1, "values": {KEY: {"value": V, "since": UTC}}}. The keys, their values and their order are data (lib/preferences.json).
 
 What a rule reads as: the project's value, else the person's, else the built-in one; lists and notes add up. A value of an ordered key that is not known
-reads as the one that asks most, and a file, a key or a list entry that cannot be read makes every ordered key read so. Where several stored projects hold the
+reads as the one that asks most (or allows least), and a file, a key or a list entry that cannot be read makes every ordered key read so. Where several stored projects hold the
 repository (holding), a session reads the strictest value of an ordered key over all of them.
 
 Which way a change goes (direction): `more` or `less` asking, `style`, or `same`. An ordered choice has three steps: the loose value, not set, the strict
@@ -663,9 +663,13 @@ def _block(project, rules, table, most):
         out.append("The verb does not ask for these yet, so ask first: %s." % "; ".join(approvals.lead_asks(table)))
     out.append("What no line names is not declared free: ask when it changes something others use or cannot be taken back.")
     since = lambda frm, at: "%s%s" % (frm, " " + at[:10] if at else "")
-    extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish", "upgrade") if values[k][0] == "ask"]
+    extra = ["%s (%s)" % (spec[k]["title"][0].lower() + spec[k]["title"][1:], since(*values[k][1:])) for k in ("finish",) if values[k][0] == "ask"]
     extra += ["qargi %s (%s)" % (w, since(f, at)) for w, f, at in lists["always_ask"]]
     extra += ["a change under %s (%s)" % (w, since(f, at)) for w, f, at in lists["ask_paths"]]
+    if values["upgrade"][0] == "ask":
+        out.append("Asked by the verb, by the owner's rule: upgrading qargi (%s)." % since(*values["upgrade"][1:]))
+    if values["upgrade_signed"][0] == "required":
+        out.append("An upgrade goes only to a signed tag, by the owner's rule (%s)." % since(*values["upgrade_signed"][1:]))
     if extra:
         out.append("Asked in addition, which is yours to keep as no verb reads it yet: %s." % _some(extra, most))
     out.append("Questions to the owner are mainly about design. Put them %s. A question for an approval names the act and recommends nothing. A missing check or "
@@ -1030,7 +1034,7 @@ def cmd_show(argv):
     for d in rules["defects"]:
         print("  NOT UNDERSTOOD: %s" % d)
     if rules["strict"]:
-        print("  because of that, %s read as asked" % ", ".join(ordered()))
+        print("  because of that, %s read as asked" % ", ".join(k for k in ordered() if spec[k]["order"][-1] == "ask"))
     print("Who reads them:\n" + "\n".join(delivery(projects)))
     print("What is asked each time, whatever is stored: %s (qargi help approvals)" % "; ".join(approvals.always(approvals.load()) or ["everything"]))
     print("\n".join(LIMITS))

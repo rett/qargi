@@ -36,7 +36,7 @@ class Table(unittest.TestCase):
         self.assertIsNotNone(DOC)
         for verb, r in DOC["verbs"].items():
             self.assertIn(r["class"], A.CLASSES, verb)
-            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in"}, verb)
+            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "checks"}, verb)
             self.assertTrue(r["why"] and r["undo"], verb)
             if r["class"] == "go" or r["class"] == "ask" and not r["group"]:
                 self.assertTrue(r.get("say"), "%s: the start of a session has no words for it" % verb)
@@ -109,11 +109,38 @@ class Table(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
-    def test_today_the_finish_the_prune_and_the_upgrade_still_ask(self):
+    def test_today_the_finish_and_the_prune_still_ask_and_the_upgrade_when_a_condition_fails(self):
         self.assertIn("feature finish with its push", A.still_asked(DOC))
         for verb in ("feature finish", "branch prune", "upgrade", "upstream sync", "backlog done"):
             self.assertEqual(A.class_of(DOC, verb), "ask")
-        self.assertFalse([x for x in A.runs(DOC) if "finish" in x or "upgrade" in x])
+        self.assertFalse([x for x in A.runs(DOC) if "finish" in x])
+        self.assertIn("an upgrade whose conditions all hold (qargi help upgrade)", A.runs(DOC))
+        self.assertIn("an upgrade when a condition fails", A.still_asked(DOC))
+
+    def test_what_a_table_asks_less_than_another(self):
+        """One change each way: what asks less is named, what asks the same or more is not."""
+        def less(change):
+            new = json.loads(json.dumps(DOC))
+            change(new, new["verbs"])
+            return A.looser(DOC, new)
+        self.assertEqual(less(lambda d, v: None), [])
+        for change, want in (
+                (lambda d, v: v["import"].update({"class": "ask"}), "import asks less"), (lambda d, v: v["track"].update({"class": "lead", "lead": "x"}), "track asks less"),
+                (lambda d, v: v["cloud set"].update({"class": "go"}), "cloud set asks less"), (lambda d, v: v["track"].update(go="a small one"), "track asks less"),
+                (lambda d, v: (v.pop("track"), d["reads"].append("track")), "track asks less"), (lambda d, v: d["unclassed"].remove("mark") or d["reads"].append("mark"), "mark asks less"),
+                (lambda d, v: v.pop("track"), "track left the table"), (lambda d, v: (v.pop("track"), d["unclassed"].append("track")), "track left the table"),
+                (lambda d, v: d["reads"].remove("doctor"), "doctor left the table"), (lambda d, v: v["track"].update(group=None), "track is no longer on the list of what is always asked"),
+                (lambda d, v: v["upgrade"]["checks"].remove("suite"), "upgrade has fewer checks"), (lambda d, v: v["upgrade"].pop("checks"), "upgrade has fewer checks"),
+                (lambda d, v: v["feature verify"].update(go="any"), "feature verify has another form"), (lambda d, v: v["local clean"].pop("lead"), "local clean has another form"),
+                (lambda d, v: d["always"].pop(0), "the entry release of what is always asked is gone"), (lambda d, v: d["always"][0].update(say="x"), "the entry release of what is always asked is worded otherwise"),
+                (lambda d, v: v["track"].update({"class": "sometimes"}), "does not know"), (lambda d, v: v["track"].update(unless="x"), "does not know"), (lambda d, v: d.update(more=[]), "does not know")):
+            got = less(change)
+            self.assertEqual(len(got), 1, got)
+            self.assertIn(want, got[0])
+        for change in (lambda d, v: v["agent refresh"].update({"class": "ask"}), lambda d, v: v["track"].update({"class": "terminal"}), lambda d, v: v["feature verify"].pop("go"),
+                       lambda d, v: v["upgrade"]["checks"].append("one more"), lambda d, v: v["backlog done"].update(group="loss", why="y", say="z"), lambda d, v: v.update({"new verb": {"class": "go"}}),
+                       lambda d, v: d["always"].append({"id": "more", "say": "x", "why": "y"}), lambda d, v: (d["reads"].remove("mark") if "mark" in d["reads"] else None)):
+            self.assertEqual(less(change), [])
 
     def test_no_row_an_unknown_class_and_no_table_mean_ask(self):
         self.assertEqual(A.class_of(DOC, "no such"), "ask")

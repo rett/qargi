@@ -9,18 +9,30 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
+ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; an ask verb with a form that needs no words (go) stands with lead
+KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
+ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "checks"}
 
 
 def load(root=None):
     """The table, or None when it cannot be read or is not of its form."""
     try:
-        with open(os.path.join(root or HERE, "approvals.json"), encoding="utf-8") as f:
-            doc = json.load(f)
+        with open(os.path.join(root or HERE, "approvals.json"), "rb") as f:
+            return parse(f.read())
+    except OSError:
+        return None
+
+
+def parse(data):
+    """The table in the bytes DATA, or None when they are not of its form."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
         ids = [g["id"] for g in doc["always"]]
         ok = doc["schema"] == 1 and all(isinstance(g["say"], str) and isinstance(g["why"], str) for g in doc["always"])
         ok = ok and all(isinstance(r, dict) and r.get("group") in [None] + ids for r in doc["verbs"].values())
         ok = ok and all(isinstance(doc[k], list) and all(isinstance(v, str) for v in doc[k]) for k in ("reads", "unclassed"))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        ok = ok and all(isinstance(c, str) for r in doc["verbs"].values() for c in r.get("checks", []))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
     return doc if ok else None
 
@@ -31,6 +43,33 @@ def class_of(doc, verb):
         return "go"
     c = ((doc or {}).get("verbs", {}).get(verb) or {}).get("class")
     return c if c in CLASSES else "ask"
+
+
+def looser(old, new):
+    """What the table NEW asks less than the table OLD, one text each, in names of OLD; for qargi upgrade, which reads NEW as data. What cannot be compared counts
+    as less: a class or a key this version does not know, and another text of what is always asked, of the form that needs no words or of what the lead asks."""
+    if set(new) - KEYS or any(set(r) - ROW_KEYS or r.get("class") not in CLASSES for r in new["verbs"].values()):
+        return ["it has a class or a key that this version does not know"]
+    rows, places = new["verbs"], set(new["verbs"]) | set(new["reads"]) | set(new["unclassed"])
+    say = {g["id"]: g["say"] for g in new["always"]}
+    out = ["the entry %s of what is always asked is %s" % (g["id"], "worded otherwise" if g["id"] in say else "gone") for g in old["always"] if say.get(g["id"]) != g["say"]]
+
+    def rank(doc, verb):
+        c = class_of(doc, verb)
+        return ORDER.index("lead" if c == "ask" and doc["verbs"].get(verb, {}).get("go") else c)
+    for verb in list(old["verbs"]) + old["reads"] + old["unclassed"]:
+        a, b, was = old["verbs"].get(verb, {}), rows.get(verb, {}), rank(old, verb)
+        if verb not in places or a and not b and rank(new, verb) <= was < ORDER.index("go"):
+            out.append("%s left the table" % verb)
+        elif rank(new, verb) > was:
+            out.append("%s asks less" % verb)
+        elif a.get("group") and not b.get("group"):
+            out.append("%s is no longer on the list of what is always asked" % verb)
+        elif set(a.get("checks", [])) - set(b.get("checks", [])):
+            out.append("%s has fewer checks" % verb)
+        elif rank(new, verb) == was and (b.get("go", a.get("go")) != a.get("go") or a.get("lead", b.get("lead")) != b.get("lead")):
+            out.append("%s has another form that needs no words, or another one that the lead asks for" % verb)
+    return out
 
 
 def _says(doc, pick):
