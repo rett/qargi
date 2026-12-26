@@ -50,9 +50,10 @@ without the owner's words, when all of these hold (read again at the apply; the 
   seat: the project has no seat
   checks: no other stored project of this repository has other checks
   deploy: needs words: whether a push to develop deploys or publishes something is not answered: ask the owner once, then qargi project set app branches.develop_deploys false (it does not; a plan for the owner's words) or true (it does)
+  origin: needs words: a push to origin goes to TMP/origin.git, and the repository of the project is https://github.com/acme/app (repo.url)
   data: needs words: QARGI_CONF is TMP/c, and the installed tool keeps it in TMP/home/.qargi/config; QARGI_STATE is TMP/s, and the installed tool keeps it in TMP/home/.qargi/state
   tool: the installed qargi judges
-needs the owner's words: deploy,data; and first a review, which is not asked for but got: qargi feature review plain
+needs the owner's words: deploy,origin,data; and first a review, which is not asked for but got: qargi feature review plain
 plan token: SHA   (apply with: qargi feature finish plain --plan SHA --approved "...")
 rc=0
 ### plan record

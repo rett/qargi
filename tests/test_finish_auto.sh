@@ -30,6 +30,7 @@ rows='  review: accept at this head (s0000000000000002, 2026-01-01T00:00:02Z)
   seat: the project has no seat
   checks: no other stored project of this repository has other checks
   deploy: a push to develop deploys and publishes nothing (branches.develop_deploys)
+  origin: origin'\''s develop is the one the feature is merged into, and a push goes to the project'\''s repository
   data: the rules, the history and the repository are the ones of this user
   tool: the installed qargi judges'
 [ "$(sed -n "/^without the owner's words, when all of these hold/,/^needs no words/p" "$T/o" | sed '1d;$d')" = "$rows" ] && saw '^needs no words of the owner: every condition holds now$' \
@@ -116,7 +117,7 @@ review fb; plan fb; commit_on develop 'echo d > d.txt'; s0=$(state fb); finish f
 "$DA" feature sync fb >/dev/null 2>&1; verify fb; review fb
 # with words nothing of this is asked: no sign-off, the rule ask, no set-up answer
 printf '%s\n' "$(sed '/"entry_kind":"review"/d' "$HF")" > "$HF"; rules person finish '"ask"'; answers 'del(.branches)'; plan fb
-saw "^needs the owner's words: rule,deploy; and first a review" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
+saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
 finish fb --plan "$TOK" --approved "yes"
 [ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|app fb" ] && [ "$(begun)" = 1 ] \
   && ok "with the owner's words the finish is what it was: no condition, and the audit line of before" || no "with words: rc=$rc $(out)"

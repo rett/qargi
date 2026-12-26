@@ -135,8 +135,9 @@ fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check
 # The finish without the owner's words (lib/finish_auto.py): its answers on scratch repositories and written histories, and the verb itself, one refusal for each condition that
 # fails alone and the completion of a finish that was cut off. Recorded on a second host, not the reference machine.
 fast | par | 300 | 5 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
-full | par | 900 | 170 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
-full | par | 900 | 126 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
+full | par | 900 | 178 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
+full | par | 900 | 171 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
+full | par | 900 | 157 | bash tests/test_finish_auto_origin.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/signoff.py lib/prefs.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_origin.sh
 # The rule always_ask through bin/qargi for every verb of the class table that runs without words. Recorded on a second host, not the reference machine.
 full | par | 300 | 17 | python3 tests/test_always_ask.py | bin/qargi lib/help.py lib/always_ask.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/commands.py lib/refusals.json tests/test_always_ask.py
 # The sign-off of a feature (qargi feature review), in four steps that share tests/feature_review_setup.sh: each review by the stand-in runtime is a whole local run

@@ -45,11 +45,11 @@ class Base(test_signoff.Base):
             json.dump({"schema": 1, "values": {"ask_paths": {"value": list(words), "since": "2026-01-01T00:00:00Z"}}}, f)
         os.chmod(path, 0o600)
 
-    def rows(self, branch="f", *more, develop=None, **env):
+    def rows(self, branch="f", *more, develop=None, sent="", **env):
         """{id: (state, text)} of the program itself, and its two first lines."""
         args = [sys.executable, "-I", os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head",
                 self.git("rev-parse", "refs/heads/feature/" + branch), "--develop", develop or self.git("rev-parse", "refs/heads/develop"), *more]
-        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, **env))
+        r = subprocess.run(args, capture_output=True, text=True, input=sent, env=dict(os.environ, **env))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         lines = [x.split("\t") for x in r.stdout.splitlines()]
         self.assertEqual([x[0] for x in lines], ["run", "entry", *F.CHECKS, "end"], r.stdout)
@@ -91,7 +91,12 @@ class Paths(Base):
         self.assertEqual(self.paths("g"), ("no", "it changes lib/approvals.json (it decides what qargi asks)"))
         self.feature("h", {TABLE: None, "bin/qargi": None, "lib/approvals.py": None})
         self.assertEqual(self.paths("h")[0], "no")                   # the files that show whose repository it is, removed with it
-        self.feature("i", {"lib/approvals.py": "y\n"})
+        for n, path in enumerate(S.ASKS):
+            self.feature("a%d" % n, {path: "y\n"})
+            self.assertEqual(self.paths("a%d" % n), ("no", "it changes %s (it decides what qargi asks)" % path))
+            self.assertTrue(os.path.exists(os.path.join(os.path.dirname(LIB), path)), path)
+        self.assertEqual(len(S.ASKS), 8)
+        self.feature("i", {"lib/feature.sh": "y\n", "bin/qargi": "y\n"})      # the brief of the sign-off names these
         self.assertEqual(self.paths("i")[0], "ok")
 
     def test_the_whole_feature_counts_and_what_was_changed_back_does_not(self):
@@ -124,6 +129,54 @@ class Paths(Base):
                 self.assertTrue(F.touches(pattern, path), (pattern, path))
             for path in [p for p in no if (pattern, p) != ("infra/", "infra")]:
                 self.assertFalse(F.touches(pattern, path), (pattern, path))
+
+
+class Origin(Base):
+    URL = "https://github.com/example/app"
+
+    def setUp(self):
+        super().setUp()
+        self.git("checkout", "-q", "develop")
+        self.old = self.git("rev-parse", "develop")
+        self.commit("mine", {"mine": "1\n"})
+        self.feature("f", {"x": "1\n"})
+        self.answers("app", self.repo, repo={"path": self.repo, "url": self.URL}, branches={"develop_deploys": False})
+
+    def origin(self, *more, to="git@github.com:example/app.git\n"):
+        return self.rows("f", *more, sent=to)["origin"]
+
+    def test_where_origins_develop_is(self):
+        d = self.git("rev-parse", "develop")
+        self.assertEqual(self.origin(to=""), ("ok", "nothing is sent to origin"))
+        self.assertEqual(self.origin("--push", d)[0], "ok")
+        self.assertRegex(self.origin("--push", self.old)[1], "develop here has 1 commit.s. that origin's develop lacks, and the push would send them too: [0-9a-f]+ mine$")
+        head = self.git("rev-parse", "feature/f")
+        for tip in ("absent", "no answer: gone", "", "1" * 40, head):
+            if tip:
+                self.assertEqual(self.origin("--push", tip)[0], "no", tip)
+        self.assertEqual(self.origin("--push", head, "--landed", head)[0], "ok")            # the completion of a finish that was cut off after its push
+        self.assertEqual(self.origin("--push", d, "--landed", head)[0], "no")
+
+    def test_where_a_push_goes(self):
+        d = self.git("rev-parse", "develop")
+        for to, want in (("https://github.com/example/app\n", "ok"), ("ssh://git@github.com:22/example/app.git\n", "ok"), ("https://u:tok@github.com/example/app/\n", "ok"), ("", "no"),
+                         ("https://github.com/example/app2\n", "no"), ("git@github-alias:example/app\n", "no"), ("https://github.com:8443/example/app\n", "no"), ("/srv/example/app\n", "no"),
+                         ("git@github.com:example/app\nhttps://github.com/example/copy\n", "no")):
+            self.assertEqual(self.origin("--push", d, to=to)[0], want, to)
+        text = self.origin("--push", d, to="https://u:tok@github.com/example/copy\n")[1]
+        self.assertNotIn("tok", text)
+        for to in ("HTTPS://tok@h/copy", "https://h/copy?access_token=tok", "https://h?tok", "https://h/copy#tok", "https://u:tok@h?x=tok/y"):
+            self.assertNotIn("tok", self.origin("--push", d, to=to + "\n")[1], to)
+        self.assertIn("goes to https://github.com/example/copy, and the repository of the project is %s (repo.url)" % self.URL, text)
+        self.answers("app", self.repo, repo={"path": self.repo, "url": "/srv/a"}, branches={"develop_deploys": False})
+        for to, want in (("/srv/a\n", "ok"), ("/srv/a.git\n", "no")):                       # two directories, two repositories
+            self.assertEqual(self.origin("--push", d, to=to)[0], want, to)
+
+    def test_a_branch_deleted_on_origin_goes_with_a_push_of_develop(self):
+        d = self.git("rev-parse", "develop")
+        self.assertEqual(self.origin("--push", d, "--delete")[0], "ok")
+        self.assertIn("a branch is deleted on origin while develop is not pushed", self.origin("--delete")[1])
+        self.assertIn("the repository of the project is", self.origin("--delete", to="/x\n")[1])
 
 
 class Runs(Base):

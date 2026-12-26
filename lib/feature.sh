@@ -640,7 +640,7 @@ join_land() {
     elif ! origin_dest_held "$PDEST" "$PFP" "the deletion of feature/$n"; then echo "note: origin/feature/$n is not deleted: a push to origin does not go where the plan of the finish showed" >&2
     else
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}
-      if g push -q --force-with-lease="refs/heads/feature/$n:$rd" origin ":refs/heads/feature/$n" 2>/dev/null; then
+      if g push -q --no-follow-tags --force-with-lease="refs/heads/feature/$n:$rd" origin ":refs/heads/feature/$n" 2>/dev/null; then
         journal_reach remote "refs/heads/feature/$n" "$rd" feature:finish
         if [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/feature/$n" "$rd" "" feature:finish "$PJ_URL" ''; else echo "qargi: warning: the deletion of origin/feature/$n is not journaled ($PJ_WHY)" >&2; fi
         echo "deleted origin/feature/$n"
@@ -959,7 +959,7 @@ feature_finish_tail() {
       elif ! origin_dest_held "$PDEST" "$PFP" "the deletion of $BR"; then echo "note: origin/$BR is not deleted: a push to origin does not go where the plan of the finish showed" >&2
       else
         push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the line names, read with the push addresses right before the deletion
-        if g push -q --force-with-lease="refs/heads/$BR:$rdel" origin ":refs/heads/$BR" 2>/dev/null; then
+        if g push -q --no-follow-tags --force-with-lease="refs/heads/$BR:$rdel" origin ":refs/heads/$BR" 2>/dev/null; then
           journal_reach remote "refs/heads/$BR" "$rdel" feature:finish
           if [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/$BR" "$rdel" "" feature:finish "$PJ_URL" ''; else echo "qargi: warning: the deletion of origin/$BR is not journaled ($PJ_WHY)" >&2; fi
           echo "deleted origin/$BR"
@@ -990,13 +990,24 @@ feat_dry_end() {
 }
 # auto_conditions HEAD DEVELOP -> the conditions of a finish without the owner's words (lib/finish_auto.py): AC, one ID<TAB>ok|no<TAB>TEXT each, AC_WORDS, the ids that take
 # words, AC_REVIEW, set when the sign-off is missing, and AC_RUN and AC_ENTRY, the suite run and the sign-off that count. An answer that is not whole is one condition that fails.
+# What the finish sends to origin is asked here, live each time (push_tip, at the addresses a push goes to): pushd, rdel and the members' rdel are the caller's, and AUTO_LANDED is
+# the merge when origin has it already (feature_finish_resume).
+AUTO_LANDED=''
 AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY=''
 auto_conditions() {
-  local out row re=$'^run\t[^\n]*\nentry\t[^\n]*(\n[a-z]+\t(ok|no)\t[^\n]*)+\nend$'
-  out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" </dev/null) || out=''
+  local out row dests='' re=$'^run\t[^\n]*\nentry\t[^\n]*(\n[a-z]+\t(ok|no)\t[^\n]*)+\nend$'
+  local -a sent=()
+  if [ -n "$pushd" ]; then
+    push_tip develop
+    case $RSTATE in found) sent+=(--push "$RTIP");; absent) sent+=(--push absent);; *) sent+=(--push "no answer: ${RWHY:-there is no origin}");; esac
+    [ -z "$AUTO_LANDED" ] || sent+=(--landed "$AUTO_LANDED")
+  fi
+  if [ -n "$rdel" ] || jq -e 'any(.[]?; .rdel != "")' <<<"${JMEMB:-[]}" >/dev/null; then sent+=(--delete); fi
+  [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
+  out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
   AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY=''
-  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite paths rule seat checks deploy data tool end " ]; then
-    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:9}")
+  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite paths rule seat checks deploy origin data tool end " ]; then
+    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:10}")
   else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
   for row in "${AC[@]}"; do
     case $row in *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
@@ -1052,7 +1063,7 @@ auto_begun() {
 auto_resume_gate() {
   [ -z "$APPROVED" ] || return 0
   if auto_begun; then return 0; fi
-  if [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then auto_gate "$h" "$d0"; return 0; fi
+  if [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then [ -z "$pushd" ] || AUTO_LANDED=$MERGED; auto_gate "$h" "$d0"; return 0; fi
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
   REFUSE_MORE="begun: the audit log does not say that this finish was begun without words, and develop or $BR moved since"
   refuse finish-needs-words branch="$BR" conditions=begun
@@ -1123,7 +1134,7 @@ feature_finish_resume() {
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
   if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
     if auto_begun; then AUTO=1; echo "needs no words of the owner: this finish was begun without them, and develop holds its merge"
-    elif [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then auto_plan "$h" "$d0"
+    elif [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then [ -z "$pushd" ] || AUTO_LANDED=$MERGED; auto_plan "$h" "$d0"
     else echo "needs the owner's words: the audit log does not say that this finish was begun without them"; fi
     echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
     [ -n "$DRY_RUN" ] || exit 0
@@ -1530,7 +1541,10 @@ case $verb in
     if [ -n "$pushd" ]; then
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the journal line names, read with the push addresses right before the push
-      prc=0; pout=$(g push --porcelain --no-progress --atomic origin "$MERGED:refs/heads/develop") || prc=$?
+      # nothing but develop goes there (push.followTags would send tags), and without the owner's words only onto the develop that was asked right above, so that a push of
+      # somebody else in between is neither overwritten nor taken along; no submodule is pushed either
+      lease=(); [ -n "$APPROVED" ] || lease=(--recurse-submodules=no --force-with-lease="refs/heads/develop:$d0")
+      prc=0; pout=$(g push --porcelain --no-progress --atomic --no-follow-tags ${lease[@]+"${lease[@]}"} origin "$MERGED:refs/heads/develop") || prc=$?
       # the receipt of the push goes into the record before anything is journaled, whatever its exit status (push_receipt)
       intent_update "feature-$NAME_ARG" '.refs[0].receipt = $a' --argjson a "$(push_receipt "$pout" refs/heads/develop "$rd0" "$MERGED")"
       if [ "$prc" != 0 ]; then

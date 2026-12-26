@@ -2,8 +2,12 @@
 """Whether `qargi feature finish` needs the owner's words (lib/feature.sh; docs/flow/git-flow.md, Without your words). Reads only.
 
   finish_auto.py --project P --repo DIR --branch feature/NAME --head SHA --develop SHA [--member feature/M:SHA]... [--stray TEXT]
+                 [--push TIP [--landed SHA]] [--delete] < ADDRESSES
 
-The arguments but --develop are those of `signoff.py state`; --develop is the commit of develop that the finish merges into. It prints `run<TAB>ID` (the whole-suite
+--project, --repo, --branch, --head, --member and --stray are those of `signoff.py state`; --develop is the commit of develop that the finish merges into. --push: develop
+goes to origin, whose develop is TIP, asked live by the caller just now: a commit, `absent`, or why it could not be asked. --landed: the finish was cut off after its
+push, so origin has the merge SHA already. --delete: a branch is deleted on origin. With either, standard input holds the push addresses of origin, a line each (they may
+hold a credential, so they are no argument). It prints `run<TAB>ID` (the whole-suite
 pass of the head in the history), `entry<TAB>ID...` (the sign-off, or those of the members of a join), one line `ID<TAB>ok|no<TAB>TEXT` for each condition of CHECKS,
 in that order, and `end`. A condition that cannot be told is `no`. An output of another form is a check that did not run: the caller then takes every one as `no`.
 
@@ -24,10 +28,11 @@ import paths  # noqa: E402
 import prefs  # noqa: E402
 import signoff as S  # noqa: E402
 
-CHECKS = ("review", "suite", "paths", "rule", "seat", "checks", "deploy", "data", "tool")
+CHECKS = ("review", "suite", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
 SHOWN = 5                                      # the most paths, runs or projects that one text names
 FAILED_RUNS = 1                                # the most runs of the head that did not pass
 OWN_CHECKS = ("test_command", "gates", "release.test_command")          # what a pass of the whole suite means
+PORTS = ("", "22", "80", "443")
 ELSEWHERE = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE",
              "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE")            # the gates of feature.sh ask git with these, this file without them
 
@@ -196,6 +201,33 @@ class Finish:
                            "(it does not; a plan for the owner's words) or true (it does)" % self.a.project)
         return True, "a push to develop deploys and publishes nothing (branches.develop_deploys)"
 
+    def origin(self):
+        """Origin gets what the sign-off and the suite covered, and the merge, and nothing else: its develop is where the feature was merged into, asked live, and the
+        push goes to the repository that the project names."""
+        a, why = self.a, []
+        if not a.push and not a.delete:
+            return True, "nothing is sent to origin"
+        want = a.landed or a.develop
+        if a.push and a.push != want:
+            if a.push == "absent":
+                why.append("origin has no develop, so the push would send the whole of develop with the feature")
+            elif not H.SHA_RE.match(a.push):
+                why.append("origin could not be asked where develop is (%s)" % H.vis(a.push)[:200])
+            elif a.landed or not S.holds(a.repo, a.push, want):
+                why.append("origin's develop is at %s, which develop here does not hold" % a.push[:12])
+            else:
+                more = S.text_of(a.repo, "log", "--format=%h %s", "%s..%s" % (a.push, want)).splitlines()
+                why.append("develop here has %d commit(s) that origin's develop lacks, and the push would send them too: %s" % (len(more), some([H.vis(c)[:80] for c in more])))
+        if a.delete and not a.push:
+            why.append("a branch is deleted on origin while develop is not pushed, so origin would no longer have its commits under a branch")
+        url, others = leaf(self.answers(a.project), "repo.url"), []
+        for to in a.addresses:
+            if not same_repository(url, to):
+                others.append(shown(to))
+        if others or not a.addresses:
+            why.append("a push to origin goes to %s, and the repository of the project is %s (repo.url)" % (some(others) or "no address that can be read", shown(str(url or "not given"))))
+        return (False, "; ".join(why)) if why else (True, "origin's develop is the one the feature is merged into, and a push goes to the project's repository" if a.push else "a push goes to the project's repository")
+
     def data(self):
         why = paths.elsewhere(paths.tool_root()) + (["%s is set in the environment, so git may read another repository" % ", ".join(self.env)] if self.env else [])
         for ref, sha in (("refs/heads/" + self.a.branch.removeprefix("refs/heads/"), self.a.head), ("refs/heads/develop", self.a.develop)):
@@ -217,9 +249,13 @@ def main(argv):
     for w in ("project", "repo", "branch", "head", "develop"):
         p.add_argument("--" + w, required=True)
     p.add_argument("--member", action="append", type=S.member, default=[])
-    p.add_argument("--stray", default="")
+    for w in ("stray", "push", "landed"):
+        p.add_argument("--" + w, default="")
+    p.add_argument("--delete", action="store_true")
     try:
-        fin, out = Finish(p.parse_args(argv)), []
+        a = p.parse_args(argv)
+        a.addresses = [x for x in sys.stdin.read().split("\n") if x] if a.push or a.delete else []
+        fin, out = Finish(a), []
     except Exception as e:  # noqa: BLE001  nothing can be told: the caller asks
         print("qargi: the conditions of a finish without the owner's words cannot be read (%s: %s)" % (type(e).__name__, H.vis(str(e))[:200]), file=sys.stderr)
         return 1
