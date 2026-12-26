@@ -14,10 +14,10 @@ The order is close, sync, sign-off, verify, finish: a pass counts only for the t
 `qargi feature review NAME` writes the brief, gets an independent report on exactly this head, records the verdict and closes the run.
 
 - **Accept** (exit 0): verify, then finish.
-- **Revise** (exit 1): read the report it names. Fix what you accept, run the covering checks of the new head and review that. `--again` asks another reviewer of the same head: only when a finding is wrong, and say so to the owner, since the revise stays in view.
+- **Revise** (exit 1): read the report it names. Settle each finding in a new commit (a fix, or a text that says why it is none), run the covering checks of the new head and review that. Nothing else clears a revise: `--again` gets a second opinion on the same head, and an accept beside a revise (`signoff-disputed`) is no sign-off.
 - **Exit 4**: the reviewer is a member of your own session. Hand it the task block that is named, then type the command again.
 - **`signoff-not-taken`**: there is no sign-off; do what its lines say.
-- **A join** needs a sign-off of its own only when a conflict was resolved by hand or work was added on it. A clean join of signed features needs none, and `qargi feature status JOIN` says which it is.
+- **A join** needs a sign-off of its own only when a conflict was resolved by hand or work was added on it, or both members changed the same CI definition. A clean join of signed features needs none, and `qargi feature status JOIN` says which it is.
 
 The verdict is advice only: it neither passes a failed check nor fails a passing one. Quote it verbatim in the message that asks the owner for the finish, never in `--approved`: that field holds only the owner's own words.
 
