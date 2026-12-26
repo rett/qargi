@@ -306,6 +306,36 @@ class Rules(Env):
         self.assertIn("the time of away is more than 60 days away: left out", self.take(env, "1", "y"))
         self.assertEqual(self.values(conf), {"upgrade": "ask"})
 
+    def test_the_repository_of_a_project_with_a_strict_rule_stays(self):
+        env, conf, _, _ = self.fresh_target()
+        here, answers = os.path.join(conf, "projects", "alpha.json"), {"project": "alpha", "repo": {"path": "/mine"}}
+        for rule, mode, want in (("ask", "1", "/mine"), ("ask", "2", "/mine"), ("ask", "3", "/mine"), ("auto", "2", "/x/alpha")):
+            self.write(here, json.dumps(answers))
+            self.rules(conf, "alpha", finish=rule)
+            self.take(env, mode, "y")
+            self.assertEqual(jd(here)["repo"]["path"], want, (rule, mode))
+
+    def test_an_archive_without_the_answers_takes_no_project_with_a_strict_rule_away(self):
+        self.export("r.tar.gz")
+        a = os.path.join(self.t, "r.tar.gz")
+        with tarfile.open(a) as tf:
+            files = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile() and m.name != "config/projects/alpha.json"}
+        manifest = json.loads(files["manifest.json"])
+        del manifest["files"]["config/projects/alpha.json"]
+        files["manifest.json"] = json.dumps(manifest).encode()
+        with tarfile.open(a, "w:gz") as tf:
+            for name, data in sorted(files.items(), key=lambda f: f[0] != "manifest.json"):
+                ti = tarfile.TarInfo(name); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+        env, conf, _, _ = self.fresh_target()
+        here = os.path.join(conf, "projects", "alpha.json")
+        self.write(here, json.dumps({"project": "alpha", "repo": {"path": "/mine"}}))
+        self.rules(conf, "alpha", finish="ask")
+        self.take(env, "3", "y")
+        self.assertTrue(os.path.exists(here))
+        self.rules(conf, "alpha", finish="auto")
+        self.take(env, "3", "replace", "y")
+        self.assertFalse(os.path.exists(here))
+
     def test_what_is_not_understood_is_left_out_with_a_note(self):
         self.rules(self.conf, later="x", finish="sometimes", always_ask=["no verb"], upgrade="ask")
         self.write(os.path.join(self.conf, "preferences", "projects", "alpha.json"), "[]")

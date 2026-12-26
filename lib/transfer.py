@@ -996,6 +996,16 @@ def _trailer_hold(doc, stored):
     return hit
 
 
+REPO_PATH = "repo.path"
+
+
+def rules_hold(project, stored):
+    """Whether an import leaves the repository of PROJECT and its stored answers alone: the owner's rules of the project ask more (lib/prefs.py leftover), and a
+    session in that repository would no longer read them."""
+    got = prefs.leftover(project) if prefs.PROJECT.match(project) and isinstance(stored, dict) and isinstance(stored.get("repo"), dict) and isinstance(stored["repo"].get("path"), str) else None
+    return bool(got and got[0])
+
+
 def gate_answers(archive):
     """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
     and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
@@ -1043,6 +1053,8 @@ def gate_answers(archive):
                 else:
                     del node[names[-1]]
                 hit.append(key)
+        if rules_hold(m.group(1), stored) and _held_exact(doc, ["repo", "path"], stored["repo"]):
+            hit.append(REPO_PATH)
         if hit:
             archive[path] = (jdump(doc), archive[path][1])
             changed.append((path, hit))
@@ -1071,7 +1083,7 @@ def _gated_values(data):
     if not isinstance(doc, dict):
         return {}
     values = {}
-    for key in GATED_KEYS:
+    for key in GATED_KEYS + (REPO_PATH,):
         node = doc
         for n in key.split("."):
             node = node.get(n, _ABSENT) if isinstance(node, dict) else _ABSENT
@@ -1089,7 +1101,7 @@ def regate_moved(raw, planned, paths):
     moved = []
     for p in sorted(regated):
         now, then = _gated_values(regated[p][0]), _gated_values(planned[p][0])
-        keys = [k for k in GATED_KEYS if now.get(k) != then.get(k)]
+        keys = [k for k in GATED_KEYS + (REPO_PATH,) if now.get(k) != then.get(k)]
         if keys:
             moved.append((p, keys))
     return moved
@@ -1287,11 +1299,14 @@ def cmd_import(args):
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
+        lead = [k for k in keys if k != REPO_PATH and k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
         pushed = [k for k in keys if k in PUSH_HELD]
         ruled = [k for k in keys if k in TRAILER_HELD and k not in lead]
+        if REPO_PATH in keys:
+            print("note: %s would change or remove repo.path, the repository whose sessions read the owner's rules of the project, which ask more: only qargi project set "
+                  "changes it then (a plan token and the owner's words); the stored value stays" % path, file=sys.stderr)
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1373,6 +1388,10 @@ def cmd_import(args):
                 tout.write("  %d) %-9s %s\n" % (n, m, MODE_TEXT[m]))
             modes[c] = pick(list(MODES), "Mode for %s?" % c, ["merge"])[0]
     plan = build_plan(planned, comps, projects, modes)
+    kept = [p for p, a, c in plan if a == "delete" and ANSWERS_PATH.fullmatch(p) and rules_hold(ANSWERS_PATH.fullmatch(p).group(1), project_answers(ANSWERS_PATH.fullmatch(p).group(1)))]
+    plan = [x for x in plan if x[0] not in kept]
+    for p in kept:
+        print("note: %s is not in the archive and stays: the owner's rules of the project ask more, and only qargi project remove takes the project away" % p, file=sys.stderr)
     counts = {}
     for p, a, c in plan:
         counts.setdefault(c, {}).setdefault(a, []).append(p)

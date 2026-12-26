@@ -3,7 +3,8 @@
 # project whose repository the session is in: the memory tiers composed by tiercontext.py (the README of the highest tier
 # that has one, each tier's shared/INDEX.md and roles/lead/INDEX.md and the notes those indexes mark `always`, then the
 # reference store's; the room the other parts leave). A note is read on demand: a directory tier's file,
-# or `qargi memory get STORE_ID /path.md`. Prints the JSON a SessionStart hook returns; nothing outside a registered project.
+# or `qargi memory get STORE_ID /path.md`. Prints the JSON a SessionStart hook returns; nothing outside a registered project,
+# but for the strict line when the repository could be that of a project whose rules ask more and whose own repository is gone (lib/prefs.py lost).
 # The owner's rules come first (lib/prefs.py block: at a start, a resume and after a compaction alike), and the whole text stays within the limit of the runtime
 # (session.lead.context_chars of its definition, QARGI_LEAD_RUNTIME or the runtimes known to run this hook): the marshal block and the tiers get what is left.
 # After the tiers and the marshal block comes the role's card (lib/rolecard.py card ROLE --project P: the rules that refuse late, and the
@@ -32,6 +33,7 @@ esac
 verb=${1:-}; shift || true
 [ "$verb" = session-start ] || usage_die "usage: hook.sh session-start [--project P] [--role lead]"
 PRJ='' HROLE=lead
+STRICT="The owner's rules could not be read (qargi prefs show). Until they are, ask before every operation that changes something others use. No rule passes a failed or missing check."
 while [ $# -gt 0 ]; do
   case $1 in
     --project) need_val "$1" $#; PRJ=$2; shift 2;;
@@ -40,8 +42,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+[ -f "$DA_CONF/projects/$PRJ.json" ] || PRJ=''   # a name that is not stored says nothing
 if [ -z "$PRJ" ]; then   # the project whose repository contains the current directory
-  PRJ=$(python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _project 2>/dev/null) || PRJ=''
+  prc=0; PRJ=$(python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _project 2>/dev/null) || prc=$?
+  if [ "$prc" != 0 ]; then   # it cannot be told: the strict line (the one prefs.py printed, exit 3), never silence
+    [ "$HROLE" = lead ] || exit 0
+    [ "$prc" = 3 ] && [ -n "$PRJ" ] || PRJ=$STRICT
+    jq -nc --arg o "$PRJ" '{systemMessage: "qargi: the project of this repository could not be told", hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $o}}' || true
+    exit 0
+  fi
 fi
 [ -n "$PRJ" ] || exit 0
 PCFG=$DA_CONF/projects/$PRJ.json
@@ -65,7 +74,7 @@ if [ "$src" = none ] || { [ "$src" = 0 ] && printf '%s' "$sj" | jq -e '.member =
 elif [ "$src" = 0 ] && RULES=$(printf '%s' "$sj" | jq -er '.text' 2>/dev/null); then
   RCPT=$(printf '%s' "$sj" | jq -r '.receipt'); CAP=$(printf '%s' "$sj" | jq -r '.cap')
 else
-  RULES="The owner's rules could not be read (qargi prefs show). Until they are, ask before every operation that changes something others use. No rule passes a failed or missing check."
+  RULES=$STRICT
 fi
 # the role's card (lib/rolecard.py): the rules that refuse late, and the members STALE or DRIFT from the last `qargi agent list`; 2 s, 1600 characters at most, with the control characters
 # taken out, and left out when it fails, takes longer or is longer. It never blocks the session.

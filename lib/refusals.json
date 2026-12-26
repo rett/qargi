@@ -3327,6 +3327,20 @@
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: owner-answer-unapproved: the answers would change N of the owner answers of PROJECT, which no whole answers file stores: leave them in the file as they are stored, and change them with qargi project set|unset, which takes a plan token and the owner's words; nothing stored"}
       ]
     },
+    "repo-path-unapproved": {
+      "rule": "A change of the repository of a project whose rules ask more takes a plan token and the owner's words",
+      "why": "a session reads the owner's rules of the projects that hold its repository (qargi prefs): with another repo.path the sessions in the old repository no longer read the ones that ask more",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the change of repo.path takes rules of the owner that ask more from a repository and has no plan token and owner's words that cover it",
+      "next": {"lead": "show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored", "host": "show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored"},
+      "sites": [
+        {"verbs": ["project set", "project unset"], "text": "qargi: repo-path-unapproved: PATH would change the repository of PROJECT, whose rules ask more (KEYS); it takes a plan token and the owner's words; nothing changed"},
+        {"verbs": ["project init"], "text": "qargi: repo-path-unapproved: the answers would change the repository of PROJECT from OLD to NEW, and its rules ask more (KEYS), which no whole answers file does: leave repo.path as it is stored, and change it with qargi project set PROJECT repo.path DIR, which takes a plan token and the owner's words; nothing stored"}
+      ]
+    },
     "push-answer-unapproved": {
       "rule": "A widening of a push answer takes a plan token and the owner's words",
       "why": "lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give",

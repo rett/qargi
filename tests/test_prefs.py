@@ -567,6 +567,83 @@ class Delivery(Case):
         self.assertTrue(self.hook(args=(), cwd=os.path.join(self.t, "side")).startswith("The owner's rules for demo"))
         self.assertEqual(self.hook(args=(), cwd=self.t), "")
 
+    def project(self, name, path, url=None, **rules):
+        with open(os.path.join(self.home, "config", "projects", name + ".json"), "w") as f:
+            json.dump({"repo": dict({"path": path}, **({"url": url} if url else {}))}, f)
+        if rules:
+            self.values(name, **rules)
+
+    def git(self, *a, repo=None):
+        subprocess.run(["git", "-C", repo or self.repo, "-c", "user.name=t", "-c", "user.email=t@example.net"] + list(a), check=True, capture_output=True)
+
+    def test_a_second_project_of_the_repository_takes_no_rule_away(self):
+        self.values("demo", autonomy="ask", always_ask=["branch prune"], wording="plain")
+        self.project("aaa", self.repo, autonomy="act", finish="ask", always_ask=["upstream sync"])
+        for text in (self.hook(args=(), cwd=self.repo), self.hook(args=("--project", "aaa")), self.card(cwd=self.repo), self.card("--project", "aaa"),
+                     self.hook(args=(), cwd=self.repo, env={"QARGI_PROJECT": "aaa"})):
+            self.assertTrue(text.startswith("The owner's rules for aaa and demo (these stored projects hold this repository"), text[:200])
+            self.assertNotIn("Do by yourself", text)
+            for want in ("The owner wants to be asked before each operation", "finishing a feature (project aaa 2", "qargi upstream sync (project aaa", "qargi branch prune (project demo", "plain words"):
+                self.assertIn(want, text)
+        out = self.ok("show", cwd=self.repo)
+        self.assertRegex(out, r"autonomy +ask +project demo 2")
+        self.assertIn("the projects aaa and demo", out)
+        self.assertIn("project demo 2", self.ok("show", "--project", "aaa"))
+        sub = os.path.join(self.repo, "part")                                       # a project of a directory inside it is nearer, and no way out either
+        os.makedirs(sub)
+        self.project("aaa", sub, autonomy="act")
+        self.assertIn("The owner wants to be asked", self.hook(args=(), cwd=sub))
+        for i in range(12):
+            self.project("p%02d" % i, self.repo, note=["n" * 100, "m" * 100], ask_paths=["%02d%d" % (i, k) + "x" * 117 for k in range(20)])
+        text = P.block(P.holding("demo"))
+        self.assertLessEqual(len(text), P.BLOCK_MAX)
+        self.assertIn("and 9 more", text)
+
+    def test_a_repository_whose_strict_project_lost_its_own_gets_the_strict_line(self):
+        self.git("init", "-q")
+        url = "https://example.net/o/demo"
+        self.project("demo", os.path.join(self.t, "gone"), url, autonomy="ask")
+        strict = lambda **kw: self.hook(args=(), cwd=self.repo, **kw)
+        for text in (strict(), self.card(cwd=self.repo), self.ok("show", cwd=self.repo)):
+            self.assertIn(P.UNREADABLE + " This may be the repository of project demo", text)
+            self.assertNotIn("Do by yourself", text)
+        self.assertEqual(strict(env={"QARGI_MEMBER_RUN": "1"}), "")
+        self.assertEqual(self.hook(args=("--role", "write"), cwd=self.repo), "")
+        os.makedirs(os.path.join(self.t, "gone"))                                    # there again, and no repository
+        self.assertTrue(strict().startswith(P.UNREADABLE))
+        self.assertEqual(self.hook(args=(), cwd=self.t), "")                         # not in a repository
+        self.git("remote", "add", "origin", "git@example.net:o/demo.git")
+        self.assertTrue(strict().startswith(P.UNREADABLE))
+        self.git("remote", "set-url", "origin", "https://example.net/o/other")       # another project's repository is left alone
+        self.assertEqual(strict(), "")
+        self.assertIn("Do by yourself", self.card(cwd=self.repo))
+        self.git("remote", "remove", "origin")
+        self.values("demo", autonomy="act")                                          # nothing that asks more is lost
+        self.assertEqual(strict(), "")
+
+    def test_a_look_for_the_project_that_fails_is_not_silent(self):
+        root = os.path.join(self.t, "tool")
+        shutil.copytree(LIB, os.path.join(root, "lib"), symlinks=True)
+        with open(os.path.join(root, "lib", "prefs.py"), "w") as f:
+            f.write("1 / 0")
+        r = subprocess.run(["bash", os.path.join(root, "lib", "hook.sh"), "session-start"], input="{}", env=self.env, cwd=self.t, capture_output=True, text=True)
+        self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"], P.UNREADABLE)
+
+    def test_a_work_tree_and_a_link_read_every_project_and_a_second_clone_reads_none(self):
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "x")
+        side, link, clone = (os.path.join(self.t, n) for n in ("side", "link", "clone"))
+        self.git("worktree", "add", "-q", side)
+        os.symlink(self.repo, link)
+        self.git("clone", "-q", self.repo, clone)
+        self.values("demo", autonomy="ask")
+        self.project("aaa", link, autonomy="act")
+        for cwd in (self.repo, side, link):
+            self.assertIn("The owner wants to be asked", self.hook(args=(), cwd=cwd), cwd)
+        self.project("demo", side, autonomy="ask")                                   # the stored path is itself a linked work tree
+        self.assertIn("The owner wants to be asked", self.hook(args=(), cwd=self.repo))
+        self.assertEqual(self.hook(args=(), cwd=clone), "")
+
     def test_the_view_says_who_gets_them_and_when_one_last_did(self):
         self.assertIn("no start of a session is recorded", self.ok("show", "--project", "demo"))
         self.hook()
@@ -576,6 +653,76 @@ class Delivery(Case):
         self.assertIn("before they last changed", out)
         self.assertRegex(out, r"codex: no start hook is known to work; the session reads them with qargi role card lead")
         self.assertRegex(out, r"claude-code: at a start, a resume and after a compaction")
+
+
+class ThePath(Case):
+    """repo.path says whose sessions read the rules of a project: while they ask more, a change of it takes a plan token and the owner's words."""
+
+    def setUp(self):
+        super().setUp()
+        self.doc = json.loads(self.q("template", "demo").stdout)
+        self.doc["repo"].update(url="https://example.net/o/demo", path=self.repo)
+        self.answers = os.path.join(self.t, "a.json")
+        self.file = os.path.join(self.home, "config", "projects", "demo.json")
+        os.unlink(self.file)
+        self.assertEqual(self.init(self.repo).returncode, 0)
+
+    def q(self, *a, env=None):
+        return subprocess.run([BIN, "project"] + list(a), env=dict(self.env, **(env or {})), cwd=self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    def init(self, path):
+        self.doc["repo"]["path"] = path
+        with open(self.answers, "w") as f:
+            json.dump(self.doc, f)
+        return self.q("init", "demo", "--answers", self.answers, "--force")
+
+    def path(self):
+        with open(self.file) as f:
+            return json.load(f)["repo"].get("path")
+
+    def kept(self, r, code=1):
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        self.assertEqual(self.path(), self.repo)
+        return r
+
+    def test_without_a_strict_rule_a_moved_checkout_is_a_plain_command(self):
+        self.values("demo", autonomy="act", questions="chat")
+        self.assertEqual(self.q("set", "demo", "repo.path", self.t).returncode, 0)
+        self.assertEqual(self.path(), self.t)
+        self.assertEqual(self.init(self.repo).returncode, 0)
+        self.assertEqual(self.path(), self.repo)
+
+    def test_set_and_unset_take_the_plan_and_the_words(self):
+        self.values("demo", autonomy="ask")
+        repo = json.dumps(dict(self.doc["repo"], path=self.t))
+        for argv in (("set", "demo", "repo.path", self.t), ("set", "demo", "repo", repo), ("unset", "demo", "repo.path")):
+            r = self.q(*argv)
+            if argv[0] == "unset" and "would make the project invalid" in r.stderr:
+                continue
+            self.kept(r)
+            self.assertIn("qargi: repo-path-unapproved: %s would change the repository of demo, whose rules ask more (autonomy)" % argv[2], r.stderr)
+            self.kept(self.q(*argv, env={"QARGI_MEMBER_RUN": "1"}), 2)
+        token = self.q("set", "demo", "repo.path", self.t).stdout.split("plan token: ")[1].split()[0]
+        self.kept(self.q("set", "demo", "repo.path", "/elsewhere", "--plan", token, "--approved", "yes"))
+        self.kept(self.q("set", "demo", "repo.path", self.t, "--plan", token))
+        link = os.path.join(self.t, "link")
+        os.symlink(self.repo, link)
+        self.assertEqual(self.q("set", "demo", "repo.path", link).returncode, 0)     # the same repository by another name
+        self.assertEqual(self.q("set", "demo", "repo.path", self.t, "--plan", token, "--approved", "the owner agreed").returncode, 0)
+        self.assertEqual(self.path(), self.t)
+
+    def test_init_with_force_keeps_it(self):
+        self.values("demo", finish="ask")
+        self.assertIn("repo-path-unapproved: the answers would change the repository of demo", self.kept(self.init(self.t)).stderr)
+        self.assertEqual(self.init(self.repo).returncode, 0)
+
+    def test_the_plan_of_attach_says_it(self):
+        other = os.path.join(self.t, "other")
+        subprocess.run(["git", "init", "-q", other], check=True)
+        argv = ("attach", other, "--name", "demo", "--force")
+        self.assertNotIn("would no longer be read", self.kept(self.q(*argv), 0).stdout)
+        self.values("demo", finish="ask")
+        self.assertIn("the rules of demo that ask more (finish) would no longer be read by the sessions in %s" % self.repo, self.kept(self.q(*argv), 0).stdout)
 
 
 if __name__ == "__main__":

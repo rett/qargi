@@ -2707,6 +2707,8 @@ def answer_changes(stored, merged):
 
 
 def held_why(key, T, rule_on=False):
+    if key == T.REPO_PATH:
+        return "the owner's rules of the project ask more: only qargi project set changes its repository, with a plan token and the owner's words"
     if key in T.OWNER_HELD:
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.PUSH_HELD:

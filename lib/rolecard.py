@@ -468,7 +468,7 @@ def main(argv):
     out = card(role, project, run)
     if role == "lead" and not as_json:                           # the owner's rules come first, for a runtime whose session starts with this verb; the document is the card alone
         import prefs
-        rules = prefs.block_or_line(project or prefs.here())
+        rules = prefs.block_or_line(project)
         if rules:
             sys.stdout.write(rules + "\n\n")
     sys.stdout.write(json.dumps(out) + "\n" if as_json else out["card"] + "\n")

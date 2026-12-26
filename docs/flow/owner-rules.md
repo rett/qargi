@@ -65,7 +65,18 @@ A runtime that runs qargi's start hook (`qargi hook session-start`) puts the rul
 as the first thing of the start text. A runtime for which no start hook is known to work reads them with `qargi role card lead`, which prints the rules
 and then the lead card; the lead skills tell the session to run it first. Which runtime is which is data: `session.lead` of its definition.
 `qargi prefs show` prints that for each runtime, and when the rules were last given in the project and whether they have changed since. Cloud sessions,
-members, and a session outside the repository of a stored project do not get them. A work tree of the repository counts as inside it.
+members, and a session outside the repository of a stored project do not get them.
+Real paths are compared, so a symbolic link to the repository counts as the repository, and a work tree of it counts as inside it when `repo.path` is the root of a
+work tree. A second clone of the repository is another path: the start hook gives a session there nothing, and `qargi role card lead` gives it the rules for
+every project alone. Store the clone as a project of its own, or work in a work tree.
+
+When several stored projects hold the repository (the same path, or one inside the other), a session reads the strictest value of `autonomy`, `finish` and
+`upgrade` over all of them, their lists and notes together, and of a key about style the value of the nearest project that stores one. The text names the
+projects. So a second project stored for a repository takes no rule away.
+
+When no stored project holds the repository, a session is usually given nothing. It is given the one strict line below when a stored project whose rules ask more has
+lost its own repository: `repo.path` is gone, or is no repository any more. The line names that project. A repository whose remotes all have other URLs than the
+project's `repo.url` is left alone, and so is a directory that is in no repository.
 
 What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
 does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:
@@ -80,8 +91,14 @@ changes something others use.
 `qargi export` puts the rules of the person and of the exported projects into the `config` part. `qargi import` takes them key by key against what is stored
 there: what asks more or is about style comes in (mode `merge` keeps a choice that is stored there), a list gets the words it lacks, and what can ask less, and
 every note, is left out with the command that stores it at the owner's terminal. An archive proves nobody's consent. A rule the archive lacks stays in every mode,
-`replace` too. A lead's bundle (`qargi lead state export`) does not carry them. A time of `away` more than 60 days ahead
+`replace` too. While the rules of a stored project ask more, an import neither changes its `repo.path` nor takes its answers away. A lead's bundle (`qargi lead state export`) does not carry them. A time of `away` more than 60 days ahead
 is left out.
+
+## A repository that moves
+
+`repo.path` says whose sessions read the rules of a project. While the project has a rule whose loss makes qargi ask less, a change of it with `qargi project set`
+or `unset` is refused with a plan token and takes the owner's words (`repo-path-unapproved`, exit 1); `qargi project init --force` keeps the stored path, and the
+plan of `qargi project attach --force` says that the rules leave the old repository. Without such a rule a moved checkout is a plain command.
 
 ## A project that is removed
 
