@@ -90,6 +90,9 @@ change of one takes a plan token and the owner's words in qargi project set and 
 rule can tell a weaker command from a stronger one. No whole answers file changes a stored one but the approved plan of project attach --force; the first set-up of a
 project stores them under its own approval. An empty value counts as none.
 
+  gated_answers.py check-peers NAME NEWFILE [STORED] the checks of the other stored projects that hold the repository of NEWFILE (repo.path: the same git common directory) and check
+                                                    otherwise, when NEWFILE brings the project NAME there (STORED, its stored answers, is absent or names another repository), one
+                                                    line each: PROJECT TAB PATH TAB its value TAB the value of NEWFILE. Exit 1 when that cannot be told
   gated_answers.py check-changed NEWFILE [STORED]    the three answers, NEWFILE against STORED (absent or empty: none stored), one line each:
                                                  PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND changed or unchanged
 A file that cannot be read exits 2."""
@@ -688,7 +691,46 @@ def check_main(argv):
     return 0
 
 
+def check_peers(name, new, old):
+    """[(project, path, its value, the value of NEW)]: see check-peers in the module's header. A path that is no repository yet is compared as a path."""
+    import prefs
+    def held(path):
+        got = prefs.git_dir(path) if path and os.path.isdir(path) else None
+        if path and not got and os.path.lexists(os.path.join(path, ".git")):
+            raise ValueError("%s: git does not say what repository it is of" % path)
+        return got or path
+    here = held(prefs._repo(new))
+    if not here or here == held(prefs._repo(old or {})):
+        return []
+    rows = []
+    for peer, (doc, path) in prefs.stored().items():
+        if peer == name:
+            continue
+        if not isinstance(doc, dict):
+            raise ValueError("the stored answers of %s cannot be read" % peer)
+        if held(path) == here:
+            rows += [(peer, p, theirs, mine) for p, theirs, mine, kind in check_changed(new, doc) if kind == "changed"]
+    return rows
+
+
+def peers_main(argv):
+    """The verb check-peers (the module's header)."""
+    if len(argv) not in (3, 4):
+        print("usage: gated_answers.py check-peers NAME NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = check_peers(argv[1], _read_answers(argv[2], False), _read_answers(argv[3], True) if len(argv) == 4 else {})
+    except (OSError, ValueError, RecursionError) as e:
+        print("qargi: the checks of the projects that hold the repository cannot be compared: %s" % e, file=sys.stderr)
+        return 1
+    for peer, path, theirs, mine in rows:
+        print("%s\t%s\t%s\t%s" % (peer, path, _json(theirs), _json(mine)))
+    return 0
+
+
 def main(argv):
+    if argv and argv[0] == "check-peers":
+        return peers_main(argv)
     if argv and argv[0] == "check-changed":
         return check_main(argv)
     if argv and argv[0] == "trailer-changed":

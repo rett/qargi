@@ -173,7 +173,8 @@ OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what 
                       "changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2); one that changes nothing of what they mean (an absent "
                       "answer counts as its default, so release.tag_sign false where it is absent) is plain.")
 REPO_PATH_NOTE = ("While the owner's rules of the project (qargi prefs) ask more than the built-in ones do, a change of repo.path takes a plan token and the owner's words (repo-path-unapproved, "
-                  "exit 1, nothing changed): a session in the old repository would no longer read them. Without such a rule it is plain.")
+                  "exit 1, nothing changed): a session in the old repository would no longer read them. "
+                  "So does a change that brings the project onto a repository that another stored project holds with other checks (check-answer-unapproved). Else it is plain.")
 PUSH_ANSWERS_NOTE = ("The push answers say what is pushed to origin without the owner being asked each time: lead.push.local, lead.push.cloud, lead.push.branch_pattern, "
                      "lead.push.merge, lead.push.release, branches.push_features and branches.push_develop. One gets wider only with the owner's words: a set or unset that "
                      "widens one, at the leaf or as a whole lead, lead.push or branches object (judged key by key; an absent answer counts as its default), prints a plan of "
@@ -209,7 +210,8 @@ CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and relea
                       "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the three answers and its token as the last line of standard output "
                       "and is refused (check-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the rows shown. "
                       "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none. A member run is refused (exit 2).")
-CHECK_FILE_NOTE = ("The checks (test_command, gates and release.test_command; see project set) must be in the file as they are stored: a file that changes one is refused "
+CHECK_FILE_NOTE = ("A project is not stored with other checks than the projects that hold the same repository already (check-answer-unapproved, exit 1, nothing stored). "
+                   "The checks (test_command, gates and release.test_command; see project set) must be in the file as they are stored: a file that changes one is refused "
                    "(check-answer-unapproved, exit 1, nothing stored). With no answers stored for the project they are part of its set-up; a member run stores none (exit 2).")
 PUSH_FILE_NOTE = ("The push answers (see project set) must be in the file as they are stored or narrower (none stored: their defaults): a file that widens one is "
                   "refused (push-answer-unapproved, exit 1, nothing stored), a narrower one is stored with the line note: the answers narrow the push answers of NAME (...), "
@@ -2462,10 +2464,10 @@ COMMANDS = {
                                 "find out first which tool writes the refs. qargi local verify never reads the answer of today, so it keeps reporting those refs as changed. "
                                 "Clean refuses uncommitted tracked changes and non-ignored untracked files, even after apply and merge, during bulk cleanup and on resume. It reports both counts, including changes inside populated submodules. Empty uninitialized submodule directories are allowed. Unknown worktree state stops ordinary cleanup. "
                                 "Preserve the work outside RUN and TMP first. Never run Git in a write member's clone. Retry after the clone is clean. Only an explicit clean RUN --discard can drop this work, with a warning and an audit log entry. A plain cleanup cannot resume as a discard. "
+                                "Every form that removes something is the lead's: a member run is refused (member-lead-verb, exit 2) and gets the plans only. "
                                 "--discard first archives the run to <state>/runs-archive/ID-DIGEST.tar.gz: what it returned, its clone with the commits and the uncommitted, untracked and ignored files, and the saved copies of its output. The archive is private, read back and compared before anything is removed, "
                                 "and the output names it and the command that restores it; qargi never removes it. The run's TMP is not in it, nor its home (copies of sign-ins) and the bare copy of your repository. "
                                 "What changes until the removal is not removed (clean-archive-stale, exit 1): run it again. When no archive can be made (more than 512 MiB, a file that cannot be read, a full disk), nothing is removed: the verb prints a plan with the reason and is refused (clean-archive-failed, exit 1), and --plan TOKEN --approved WORDS removes the run without one. "
-                                "Every form that removes something is the lead's: a member run is refused (member-lead-verb, exit 2) and gets the plans only. "
                                 "Lifecycle clean records ownership and atomically renames saved output and attempt state before recording cleaned in the registry and deleting them. Rerun clean after interruption; recorded deletion is idempotent even after partial marker or state removal. Unknown or replaced tombstones refuse cleanup. Cleaned registry rows remain as recovery evidence. "
                                 "Clean of a lifecycle run writes an outcome receipt below <state>/attempts/.receipts/ before it removes anything, and the receipt stays when the run is gone "
                                 "(docs/members-and-providers/verification-lifecycle.md describes it). When the receipt cannot be written, clean refuses (exit 3) with nothing removed and the run still usable, "

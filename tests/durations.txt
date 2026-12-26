@@ -43,7 +43,7 @@
 78 python3 tests/test_owner_answers.py
 50 python3 tests/test_push_answers.py
 46 python3 tests/test_trailer_rule.py
-50 python3 tests/test_check_answers.py
+64 python3 tests/test_check_answers.py
 73 python3 tests/test_check_record_verifier.py
 227 bash tests/test_release_preflight.sh
 164 bash tests/test_open_providers.sh

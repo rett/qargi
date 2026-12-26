@@ -10,7 +10,7 @@
              the change in its plan, and its token covers it; none of these in a member run
 The two imports are in tests/test_transfer.py and tests/test_lead_state.sh. Offline. Run: python3 tests/test_check_answers.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, sys, unittest
+import json, os, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -185,11 +185,59 @@ class Verbs(unittest.TestCase):
         r, go = plan(attach + ("--force",), {"test_command": "make all"})
         self.assertNotIn("this changes the checks", r.stdout)
 
+    def test_a_second_project_on_the_repository(self):
+        """Another project with other checks on a repository that a stored one holds is a way round its checks: no whole file stores one, and repo.path takes the token and the words."""
+        there, f = lambda n: os.path.join(self.t, "c", "projects", n + ".json"), os.path.join(self.t, "w.json")
+        held, wt = self.repo("held"), os.path.join(self.t, "held-wt")
+        subprocess.run(["git", "-C", held, "worktree", "add", "-q", "--detach", wt], check=True)
+        os.symlink(held, os.path.join(self.t, "held-link"))
+        self.write(there("demo"), dict(self.stored(), repo=dict(self.stored()["repo"], path=held)))
+        doc = lambda n, path, **more: dict(self.template, project=n, repo=dict(self.template["repo"], path=path), **more)
+
+        def init(n, d, *more):
+            self.write(f, d)
+            return self.q("project", "init", n, "--answers", f, *more)
+        for path in (held, wt, os.path.join(self.t, "held-link")):
+            for more in ({"test_command": "true"}, {"test_command": ""}, {"test_command": "make check", "gates": GATE}, {"test_command": "make check", "release": {"test_command": "true"}}):
+                r = init("evil", doc("evil", path, **more))
+                self.assertEqual((r.returncode, os.path.exists(there("evil"))), (1, False), (path, more, r.stderr))
+                self.assertIn("qargi: check-answer-unapproved: evil would hold a repository that is held with other checks (demo ", r.stderr)
+        # attach: refused before a plan, and with a token and words
+        r = self.q("project", "attach", held, "--name", "afp", "--url", "https://github.com/example/afp", env=dict(self.env, PUSH_TEST_EXTRA=json.dumps({"test_command": "true"})), tool=self.tool())
+        self.assertEqual((r.returncode, os.path.exists(there("afp"))), (1, False), r.stdout)
+        self.assertIn("other checks (demo test_command \"make check\", here \"true\")", r.stderr)
+        # the same checks are stored; a change of them is asked as ever, and once approved the two differ and other answers and init --force stay plain
+        r = init("evil", doc("evil", wt, test_command="make check"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        t = self.token(self.q("project", "set", "evil", "test_command", "make fast"))
+        self.assertEqual(self.q("project", "set", "evil", "test_command", "make fast", "--plan", t, "--approved", WORDS).returncode, 0)
+        self.assertEqual(self.q("project", "set", "evil", "notes", "x").returncode, 0)
+        self.assertEqual(self.q("project", "set", "evil", "repo.path", held).returncode, 0)              # the same repository
+        self.assertEqual(init("evil", dict(self.stored(there("evil")), notes="y"), "--force").returncode, 0)
+        # a project with other checks that is pointed at the repository
+        other = self.repo("other")
+        self.assertEqual(init("weak", doc("weak", other, test_command="true")).returncode, 0)
+        before = open(there("weak"), "rb").read()
+        whole = json.dumps(dict(self.stored(there("weak"))["repo"], path=held))
+        for path, value in (("repo.path", held), ("repo.path", wt), ("repo", whole)):
+            r = self.q("project", "set", "weak", path, value)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("qargi: check-answer-unapproved: %s would bring weak onto a repository that is held with other checks (demo test_command" % path, r.stderr)
+            t = self.token(r)
+            for args in (("--plan", t), ("--approved", WORDS), ("--plan", "0" * 12, "--approved", WORDS)):
+                self.assertEqual(self.q("project", "set", "weak", path, value, *args).returncode, 1, args)
+            self.assertEqual(self.q("project", "set", "weak", path, value, "--plan", t, "--approved", WORDS, env=self.member).returncode, 2)
+            self.assertEqual(open(there("weak"), "rb").read(), before)
+        self.assertNotEqual(init("weak", dict(self.stored(there("weak")), repo=json.loads(whole)), "--force").returncode, 0)
+        r = self.q("project", "set", "weak", "repo.path", held, "--plan", self.token(self.q("project", "set", "weak", "repo.path", held)), "--approved", WORDS)
+        self.assertEqual((r.returncode, self.stored(there("weak"))["repo"]["path"]), (0, held), r.stderr)
+        self.assertEqual((self.audit()[-1]["verb"], self.audit()[-1]["approved"]), ("project:set", WORDS))
+
     def test_the_catalogue_names_the_code_and_the_verbs(self):
         import refusal
         e = refusal.load(ROOT)["codes"]["check-answer-unapproved"]
         self.assertEqual((e["class"], e["exit"], e["status"], e["fields"]), ("project-rule", 1, "live", {}))
-        self.assertEqual({v for site in e["sites"] for v in site["verbs"]}, {"project set", "project unset", "project init"})
+        self.assertEqual({v for site in e["sites"] for v in site["verbs"]}, {"project set", "project unset", "project init", "project new", "project attach"})
 
 
 if __name__ == "__main__":

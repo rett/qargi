@@ -1204,16 +1204,33 @@ repo_path_move() {
   [ "$rc" = 0 ] || { echo "qargi: whether the change takes the owner's rules of $1 from its repository could not be told; nothing changed" >&2; return 1; }
   [ -z "$row" ] || IFS=$'\t' read -r MOVE_OLD MOVE_NEW MOVE_KEYS <<<"$row"
 }
-# repo_path_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of repo or repo.path, after validate
+# check_peers NAME NEWFILE: sets PEERS when NEWFILE brings the project NAME onto a repository that another stored project holds with other checks (lib/gated_answers.py
+# check-peers), as "PROJECT PATH its value, here the new one; ..." (empty: none): a verify and a finish by the checks of NAME would then go round the ones the owner approved.
+# 1 when it cannot be told
+check_peers() {
+  local rows
+  PEERS=''
+  rows=$(python3 -I "$OWNER_PY" check-peers "$1" "$2" "$PROJ_DIR/$1.json") || return 1
+  [ -z "$rows" ] || PEERS=$(awk -F'\t' '{ printf "%s%s %s %s, here %s", (n++ ? "; " : ""), $1, $2, $3, $4 }' <<<"$rows")
+}
+# repo_path_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of repo or repo.path, after validate: the two things such a change can do, in one plan with one token
 repo_path_gate() {
   local tok
   repo_path_move "$1" "$3" || return 1
-  [ -n "$MOVE_OLD" ] || return 0
-  tok=$(printf '%s\n%s\n%s\n%s\n%s\n' "$1" "$2" "$MOVE_OLD" "$MOVE_NEW" "$MOVE_KEYS" \
-        | plan_token --basis "project:name path:name old-repository:path new-repository:path rules:name" --verb "project $4" --target "$1:$2")
+  check_peers "$1" "$3" || { echo "qargi: nothing changed" >&2; return 1; }
+  [ -n "$MOVE_OLD$PEERS" ] || return 0
+  [ -z "$PEERS" ] || check_member_refuse "$4" "$2" "$1"
+  tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$1" "$2" "$MOVE_OLD" "$(jq -r '.repo.path // "none"' "$3")" "$MOVE_KEYS" "$PEERS" \
+        | plan_token --basis "project:name path:name old-repository:path new-repository:path rules:name checks:name" --verb "project $4" --target "$1:$2")
   if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi
-  echo "plan: project $4 $1 $2 takes the owner's rules of $1 that ask more ($MOVE_KEYS) from the sessions in $MOVE_OLD; the repository would be: $MOVE_NEW"
-  echo "qargi: repo-path-unapproved: $2 would change the repository of $1, whose rules ask more ($MOVE_KEYS); it takes a plan token and the owner's words; nothing changed" >&2
+  if [ -n "$MOVE_OLD" ]; then
+    echo "plan: project $4 $1 $2 takes the owner's rules of $1 that ask more ($MOVE_KEYS) from the sessions in $MOVE_OLD; the repository would be: $MOVE_NEW"
+    echo "qargi: repo-path-unapproved: $2 would change the repository of $1, whose rules ask more ($MOVE_KEYS); it takes a plan token and the owner's words; nothing changed" >&2
+  fi
+  if [ -n "$PEERS" ]; then
+    echo "plan: project $4 $1 $2 brings $1 onto a repository that is held with other checks ($PEERS): qargi feature verify and finish with --project $1 would run the ones of $1"
+    echo "qargi: check-answer-unapproved: $2 would bring $1 onto a repository that is held with other checks ($PEERS); it takes a plan token and the owner's words; nothing changed" >&2
+  fi
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
@@ -1357,12 +1374,22 @@ check_record() { # NAME WHAT: after the answers are stored, the audit line of a 
   audit_log "project:checks-changed" "$1 $2 ($CHECK_CHANGES)"
   echo "checks of $1: changed with the owner's words ($CHECK_CHANGES); audit line project:checks-changed"
 }
+# peers_refuse NEWFILE: the check of check_peers on the routes that store a whole answers file: none of them brings other checks onto a held repository, the owner's words or not
+peers_refuse() {
+  local n
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  check_peers "$n" "$1" || { echo "qargi: nothing stored" >&2; return 1; }
+  [ -n "$PEERS" ] || return 0
+  echo "qargi: check-answer-unapproved: $n would hold a repository that is held with other checks ($PEERS), which no whole answers file does: store $n with the same checks (qargi project init $n --answers FILE), and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
 # check_refuse NEWFILE [STOREDFILE [planned]]: the checks on the routes that store a whole answers file (init, new, attach, beside trailer_refuse). A member run stores no file that
 # changes one (exit 2). With none stored the set-up's own approval covers them; a stored one is changed only by the call that says planned (attach --force, whose approved plan
 # shows them), else the file is refused (check-answer-unapproved, return 1). CHECK_CHANGES is empty unless a stored project's checks change
 check_refuse() {
   local n old=${2:-}
   [ -f "$old" ] || old=/dev/null
+  peers_refuse "$1" || return 1
   check_rows "$1" "$old" || { echo "qargi: the checks of the project could not be compared with the stored ones; nothing stored" >&2; return 1; }
   [ -n "$CHECK_CHANGES" ] || return 0
   n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
@@ -1600,6 +1627,7 @@ PY
     fi
     # a stored project whose checks this plan changes: shown with the old value, and in the token
     CHECK_CHANGES=''
+    if [ -z "$stored" ] || [ -n "$force" ]; then ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f" && peers_refuse "$f" || { rm -f "$f"; exit 1; }; rm -f "$f"; fi
     if [ -n "$stored" ] && [ -n "$force" ]; then
       ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f" && check_rows "$f" "$sf" || { rm -f "$f"; fail "the checks of $n could not be compared with the stored ones; nothing stored"; }
       rm -f "$f"

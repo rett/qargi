@@ -2010,12 +2010,12 @@ compares them with that page.
 ### check-answer-unapproved
 
 - Rule: Changing what a whole-suite run checks takes a plan token and the owner's words.
-- Why: test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked.
+- Why: test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too.
 - Exit 1, live.
 - Fields: none.
 - Message: `the change of the checks has no plan token and owner's words that cover it`
-- Next, for a lead: show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval
-- Printed at 2 sites; the catalogue lists them.
+- Next, for a lead: show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already
+- Printed at 4 sites; the catalogue lists them.
 
 ### trailer-rule-unapproved
 
