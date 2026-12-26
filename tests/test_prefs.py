@@ -194,6 +194,58 @@ class ALead(Case):
             self.assertNotIn("Store it?", shown)
         self.assertEqual(self.files(), {})
 
+    def pack(self, name, lead, text=None):
+        d = os.path.join(self.home, "config", "packs", "providers", name)
+        os.makedirs(d)
+        with open(os.path.join(LIB, "providers", "codex.json")) as f:
+            doc = json.load(f)
+        doc.update(provider=name)
+        doc["session"]["lead"] = lead
+        with open(os.path.join(d, "definition.json"), "w") as f:
+            f.write(json.dumps(doc) if text is None else text)
+
+    LEAD = {"start_hook": True, "context_chars": 100, "shell_markers": ["OTHER_SESSION"], "programs": ["othertool"], "verified_on": None, "note": ""}
+
+    def test_a_pack_that_is_not_sealed_stops_nothing_and_its_marks_still_count(self):
+        self.pack("other", self.LEAD)
+        out = self.ok("show", "--project", "demo")
+        self.assertIn("other: its definition cannot be used", out)
+        self.assertIn("claude-code: at a start", out)
+        self.assertEqual((P.start_cap(), P.start_cap("other")), (10000, 7500))
+        self.assertTrue(P.block_or_line("demo").startswith("The owner's rules for demo"))
+        marks, programs = P.session_marks()
+        self.assertTrue({"OTHER_SESSION", "CLAUDECODE"} <= marks and {"othertool", "claude", "codex"} <= programs)
+        self.values(finish="ask")
+        self.assertEqual(self.owner("set", "--person", "finish=auto")[0], 0)
+        status, shown = self.owner("set", "--person", "upgrade=auto", env={"OTHER_SESSION": "1"})
+        self.assertEqual(status, 2, shown)
+        self.assertIn("OTHER_SESSION is set", shown)
+
+    def test_the_marks_of_every_surface_of_a_runtime_count(self):
+        import provider
+        old = provider.definitions_unsealed
+        self.addCleanup(setattr, provider, "definitions_unsealed", old)
+        provider.definitions_unsealed = lambda name: {"local": {"session": None}, "cloud": {"session": {"lead": {"programs": ["second"], "shell_markers": []}}}}
+        self.assertIn("second", P.session_marks()[1])
+
+    def test_a_definition_that_cannot_be_read_is_a_session_and_the_refusal_names_it(self):
+        self.pack("broken", None, text="{")
+        self.assertIn("claude-code: at a start", self.ok("show", "--project", "demo"))
+        status, shown = self.owner("set", "--person", "finish=auto")
+        self.assertEqual(status, 2, shown)
+        for want in ("(unknown)", "the runtime definition broken cannot be read", "qargi provider remove broken"):
+            self.assertIn(want, shown)
+        shutil.rmtree(os.path.join(self.home, "config", "packs"))
+        self.pack("odd", dict(self.LEAD, programs="othertool"))
+        self.assertRaisesRegex(P.Untold, "definition odd", P.session_marks)
+
+    def test_a_walk_that_does_not_reach_the_top_is_no_answer(self):
+        self.addCleanup(setattr, P, "ANCESTORS_MAX", P.ANCESTORS_MAX)
+        self.assertTrue(P.ancestors())
+        P.ANCESTORS_MAX = 1
+        self.assertRaises(OSError, P.ancestors)
+        self.assertEqual(P.not_the_owner()[0], "unknown")
+
     def test_what_is_malformed_is_not_loosened(self):
         entry = lambda v: {"value": v, "since": "2026-01-02T03:04:05Z"}
         for value in ("", 0, False, {}, "branch prune", None):

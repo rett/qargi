@@ -327,25 +327,43 @@ def refuse_member():
         raise Refused("member-lead-verb")
 
 
+class Untold(Exception):
+    """A runtime definition whose session marks cannot be read; the text names it and the way out."""
+
+
 def session_marks():
-    """(variables, programs) that show a session of a runtime: from the runtime definitions, and qargi's own two."""
+    """(variables, programs) that show a session of a runtime: qargi's own, and those of every runtime definition and surface. A pack that is not sealed or was
+    changed counts too: its marks can only refuse. Untold when a definition cannot be read: a session of that runtime could not be told from the owner."""
     import provider
     marks, programs = {"QARGI_LEAD", "QARGI_MEMBER_RUN", "QARGI_NESTED", "QARGI_ACTOR"}, set()
     for name in provider.names():
-        lead = ((provider.definition(name).get("session") or {}).get("lead")) or {}
-        marks |= set(lead.get("shell_markers", ()))
-        programs |= set(lead.get("programs", ()))
+        try:
+            for doc in provider.definitions_unsealed(name).values():
+                lead = (doc.get("session") or {}).get("lead") or {}
+                for into, key in ((marks, "shell_markers"), (programs, "programs")):
+                    words = lead.get(key, [])
+                    if not isinstance(words, list) or not all(isinstance(w, str) and w for w in words):
+                        raise ValueError("session.lead.%s is no list of names" % key)
+                    into.update(words)
+        except Exception as e:  # noqa: BLE001  whatever is wrong with one definition is said of that one
+            raise Untold("the runtime definition %s cannot be read, so a session of it could not be told from you (%s). Repair it, or take it out: qargi provider remove %s"
+                         % (name, " ".join(ascii(str(e))[1:-1].split())[:200], name))
     return marks, programs
 
 
 INTERPRETERS = re.compile(r"(node|nodejs|bun|deno|python[0-9.]*|bash|sh)\Z")
 
 
+ANCESTORS_MAX = 100
+
+
 def ancestors(pid=None):
     """[(pid, names it runs under, names of its variables)] of the processes above this one, from /proc; an OSError when that cannot be read. The
     variables of a process of another user stay unknown (an empty set): a login daemon is one."""
     out, pid = [], pid or os.getppid()
-    while pid > 0 and len(out) < 100:
+    while pid > 0:
+        if len(out) >= ANCESTORS_MAX:
+            raise OSError("more than %d processes are above this one" % ANCESTORS_MAX)
         with open("/proc/%d/stat" % pid, "rb") as f:
             stat = f.read().decode("utf-8", "replace")
         with open("/proc/%d/cmdline" % pid, "rb") as f:
@@ -376,8 +394,10 @@ def not_the_owner():
                 return "session", "process %d above this one is %s: a session started it" % (pid, hit[0])
             if marks & env:
                 return "session", "process %d above this one has %s set: a session started it" % (pid, sorted(marks & env)[0])
+    except Untold as e:
+        return "unknown", str(e)
     except Exception as e:  # noqa: BLE001  what cannot be told is not the owner
-        return "unknown", "the processes above this one cannot be read (%s)" % type(e).__name__
+        return "unknown", "the processes above this one cannot be read (%s: %s)" % (type(e).__name__, ascii(str(e))[1:-1][:120])
     if not os.isatty(0):
         return "no-terminal", "standard input is no terminal"
     try:
@@ -594,23 +614,34 @@ def block_or_line(project=None):
         return UNREADABLE
 
 
-def leads():
-    """{runtime: its session.lead or None} of the runtimes with a local surface."""
+def leads(skipped=None):
+    """{runtime: its session.lead or None} of the runtimes a session can run on. A definition that is not used (not sealed, changed, not readable, defined twice)
+    is left out, and its name is added to SKIPPED."""
     import provider
     out = {}
     for name in provider.names():
-        doc = provider.definition(name)
-        if doc.get("session"):
-            out[name] = doc["session"].get("lead")
+        try:
+            for surface in provider.surfaces_of(name):
+                session = provider.definition(name, surface).get("session")
+                if session and not out.get(name):
+                    out[name] = session.get("lead")
+        except (provider.ProviderError, OSError, ValueError, AttributeError, TypeError):
+            out.pop(name, None)
+            if skipped is not None:
+                skipped.append(name)
     return out
+
+
+CAP_UNKNOWN = 7500                                                   # no definition can be read
 
 
 def start_cap(runtime=None):
     """The most characters the start text of a session may have: that of RUNTIME, else the smallest of the runtimes known to run the start hook."""
     have = {n: l for n, l in leads().items() if l}
-    if runtime:
-        return have[runtime]["context_chars"] if runtime in have else min(l["context_chars"] for l in have.values())
-    return min([l["context_chars"] for l in have.values() if l["start_hook"]] or [l["context_chars"] for l in have.values()])
+    if runtime in have:
+        return have[runtime]["context_chars"]
+    least = [l["context_chars"] for l in have.values() if runtime or l["start_hook"]] or [l["context_chars"] for l in have.values()]
+    return min(least, default=CAP_UNKNOWN)
 
 
 def receipt_file(project):
@@ -647,12 +678,15 @@ def delivery(project):
                        % (local(got["at"]), "as they are now" if got["digest"] == digest(block(project)) else "before they last changed"))
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             out.append("  no start of a session is recorded for this project")
-    for name, lead in sorted(leads().items()):
+    skipped = []
+    have = leads(skipped)
+    for name, lead in sorted(have.items()):
         if lead and lead["start_hook"]:
             seen = "seen on a real session %s" % lead["verified_on"] if lead["verified_on"] else "by its documentation"
             out.append("  %s: at a start, a resume and after a compaction, when the start hook is set up (%s)" % (name, seen))
         else:
             out.append("  %s: no start hook is known to work; the session reads them with qargi role card lead" % name)
+    out += ["  %s: its definition cannot be used (qargi provider check %s); a session of it reads them with qargi role card lead" % (n, n) for n in skipped]
     return out + ["  not reached: cloud sessions, members, and a session outside the repository of a stored project"]
 
 
