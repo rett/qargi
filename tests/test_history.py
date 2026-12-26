@@ -403,16 +403,16 @@ class Review(Base):
         self.assertEqual(self.write_review(runtime=named[0])["vendor"], want)
         self.assertIsNone(self.write_review(runtime="no-such-runtime")["vendor"])
 
-    def signed(self, verdict="accept", head="1" * 40, cls="read-only", base_sha="1" * 40):
+    def signed(self, verdict="accept", head="1" * 40, cls="read-only", base_sha="1" * 40, began="3" * 40):
         a = argparse.Namespace(facts=self.facts(verdict=verdict), run="r", slug="s", base="feature/x", base_sha=base_sha, role="review", cls=cls, profile="advisor", runtime="", model="")
-        return H.review_entry("demo", a, signoff={"head": head, "tree": "2" * 40, "ci_files": ["a.yml"]})
+        return H.review_entry("demo", a, signoff={"head": head, "tree": "2" * 40, "base": began, "ci_files": ["a.yml"]})
 
     def test_the_mark_of_a_sign_off_is_only_for_an_accept_of_a_read_only_review_at_its_own_head(self):
         e = self.signed()
-        self.assertEqual(e["signoff"], {"head": "1" * 40, "tree": "2" * 40, "ci_files": ["a.yml"]})
+        self.assertEqual(e["signoff"], {"head": "1" * 40, "tree": "2" * 40, "base": "3" * 40, "ci_files": ["a.yml"]})
         self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), json.dumps(e))), [])
         self.assertIn("accept (sign-off)", H.table([e]))
-        for bad in ({"verdict": "revise"}, {"head": "3" * 40}, {"cls": "write"}, {"base_sha": ""}):
+        for bad in ({"verdict": "revise"}, {"head": "3" * 40}, {"cls": "write"}, {"base_sha": ""}, {"began": None}):
             with self.subTest(bad=bad), self.assertRaises(H.HistoryError):
                 self.signed(**bad)
 

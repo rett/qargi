@@ -535,7 +535,7 @@ add_entry "records/$LDIR/0002.pass.json" checks "state/$LDIR/0002.pass.json" "$(
 add_entry "records/$LDIR/0002.pass.json.sig" checks "state/$LDIR/0002.pass.json.sig" "$(cat "$A/s/$LEDGER_REC.sig")"
 SIGNED=$(jq -cS -n --arg h "$(printf '1%.0s' {1..40})" '{schema: 1, kind: "qargi-history-entry", entry_kind: "review", id: "00000000000000d4", project: "app", time: "2026-01-02T03:04:05Z",
   run: "qargi.aaaaaa", slug: "signoff-f1", verdict: "accept", report_sha256: ("f" * 64), base: "feature/f1", base_sha: $h, role: "review", class: "read-only", profile: "advisor", runtime: "unknown", model: "unknown",
-  vendor: null, tests_run: null, signoff: {head: $h, tree: $h, ci_files: []}}')
+  vendor: null, tests_run: null, signoff: {head: $h, tree: $h, base: $h, ci_files: []}}')
 printf '%s\n' "$H1" '{"verb":"feature verify"}' "$(hist 00000000000000b2 "feature verify" | jq -c '.project = "zed"')" "$(hist 00000000000000c3 "release verify")" "$SIGNED" \
   > "$T/cb/records/history/app.jsonl"
 rehash "$T/cb"

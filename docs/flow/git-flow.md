@@ -635,22 +635,29 @@ changelog check refuses) removes the file it wrote; one an earlier run wrote sta
 3. It compares the refs (`qargi local verify`), checks the report (`qargi review check`), writes the review entry of the
    [history](../reference/history.md), keeps the report as `STATE/history/signoff/PROJECT-NAME.RUN.report.md` and closes the run.
 
-An `accept` gets the mark `signoff` in its entry, which binds the head and the tree. The exit status is 0 only when the head has a sign-off.
+An `accept` gets the mark `signoff` in its entry, which binds the head, the tree and the commit of develop the review began
+at: when develop is moved back behind that commit, the feature brings more than was reviewed and the mark no longer counts. The exit status is 0 only when the head has a sign-off.
 `feature status`, `feature verify` and the plan of `feature finish` show it. **Nothing is accepted or refused because of it.**
 
-**CI definitions.** When the feature changes a file that says what the hosting service runs (`lib/check-files.json` holds the patterns), the report has
+**CI definitions.** When the feature changes a file that says what the hosting service runs (`lib/check-files.json` holds the patterns: everything
+under the directory of a forge except `*.md`, and the files of the common CI services), the report has
 a section `# Check definitions` with one heading `## accept PATH` for each such file, both names of a moved one included. Under each stand one line
 that the diff adds or removes in that file, copied after `> `, and the reviewer's own words. qargi compares the section with git. A file left out, a
-line that is not in the diff, the same words for two files or a `## revise PATH` makes an accept no sign-off. The brief lists the names
+line that is not in the diff, the same words for two files, a heading of another form or a `## revise PATH` makes an accept no sign-off. The brief lists the names
 and no line of the diff, so a report that only repeats the brief fails. That is as far as a program can tell: it shows that the reviewer opened each
 change, not that it understood it.
 
 **What leaves no mark.** A `revise`; a runtime that did not start; a reviewer that died; a report that cannot be read; a head that moved meanwhile. The
-refusal (`signoff-not-taken`) says why, and the same command goes on from there: it drops a run without a report, and it closes a run of an older head,
-whose report stays in the history as an ordinary entry of its own commit. A report that is there and cannot be used is replaced with `--again`.
+refusal (`signoff-not-taken`) says why, and the same command goes on from there: it drops a run without a report, and it closes a run of an older head.
+`--again` closes a run whose report cannot be used. Before any run is dropped, what its reviewer wrote is in the history as an ordinary entry of its
+commit. When it cannot be written there (a reviewer that died after its report, a report that breaks the form), its text and verdict are kept in
+`STATE/history/signoff/`, the verb says so, and a `revise` among them counts like one of the history. A run that you close with `qargi local clean
+--discard` yourself is outside this.
 
-**A second review.** A head with a review that says `revise` is not reviewed again by accident (`signoff-revised`). `--again` asks another reviewer, and
-every `revise` at the head stays in the lines beside the accept, whoever ran it.
+**A second review.** A `revise` stands for its head, whoever ran the review (`signoff-revised`). What ends it is a new commit that settles the finding (a
+fix, or a text that says why it is none) and the review of that new head, whose brief names the earlier revise and quotes its report. `--again` asks for
+a second opinion on the same head. It never clears the revise: an accept beside a revise is `disputed`, which is no sign-off (`signoff-disputed`, exit 1).
+A line of the history that cannot be read may be such a revise, so no head has a sign-off until it is looked at (`signoff-history-damaged`).
 
 **Who can write the mark.** Only `feature review`, for the run it recorded itself. `qargi review check` by hand writes an ordinary entry, a member run is
 refused, and an import of a lead-state bundle takes the mark off. For a runtime that `local run` starts, the report counts only as that run left it. For a
@@ -659,8 +666,12 @@ process with the lead's rights can forge it.
 
 **Joins.** A clean join needs no sign-off of its own when each member has one at the head that was merged. It is clean when every commit on its
 first-parent line since develop is a merge of a member or of develop, and git makes the same merge without help (`git show --remerge-diff` is empty). A
-conflict resolved by hand, a changed merge or a commit of its own gives the join work nobody signed off: it needs a review at its own head, and the
-`sign-off:` line names that commit.
+conflict resolved by hand, a merge that needs a merge program of the configuration, a changed merge or a commit of its own gives the join work nobody
+signed off: it needs a review at its own head, and the `sign-off:` line names that commit. So does a CI definition that both members changed, or that
+is not the file the member's review read: nobody read what the merge made of it.
+
+**For a program.** `python3 -I lib/signoff.py state` prints the answer as JSON: `state` is `accept`, `covered`, `disputed`, `damaged` or `none`, `revise`
+lists the reviews that say so, `skipped` counts what could not be read, and `open` names a review of the head that nobody took in yet.
 
 ## A join of two features
 

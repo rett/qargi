@@ -552,14 +552,34 @@
       "next": {"lead": "qargi feature sync NAME, run the covering checks of the merged head, then review it", "host": "qargi feature sync NAME, run the covering checks of the merged head, then review it"}
     },
     "signoff-revised": {
-      "rule": "A head with a review that says revise is not reviewed again by accident",
-      "why": "asking again until a reviewer accepts would hide what the first one found",
+      "rule": "A review that says revise stands for its head",
+      "why": "no later accept of the same head outweighs it: asking again until a reviewer accepts would hide what the first one found",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
       "message": "{verb}: a review of {branch} at {head} says revise; no other was started",
-      "next": {"lead": "fix what it found and review the new head; when it was wrong, --again asks another reviewer of the same head, and the revise stays in view beside its verdict", "host": "fix what it found and review the new head; when it was wrong, --again asks another reviewer of the same head, and the revise stays in view beside its verdict"}
+      "next": {"lead": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again asks for a second opinion on this head and never clears the revise", "host": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again asks for a second opinion on this head and never clears the revise"}
+    },
+    "signoff-disputed": {
+      "rule": "An accept does not outweigh a revise of the same head",
+      "why": "asking again until a reviewer accepts would hide what the first one found, so a head with both has no sign-off",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: {branch} at {head} has an accept and a review that says revise, which is no sign-off",
+      "next": {"lead": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head", "host": "settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head"}
+    },
+    "signoff-history-damaged": {
+      "rule": "A sign-off counts only beside a history that can be read whole",
+      "why": "a line that cannot be read may be the review that says revise",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "head": "sha"},
+      "message": "{verb}: whether {branch} at {head} has a sign-off cannot be told: a part of the review history cannot be read",
+      "next": {"lead": "look at what the more lines name; when it is no review of a head that still counts (a line that a crash cut off), move it out of the file, keep a copy, and run this again", "host": "look at what the more lines name; when it is no review of a head that still counts (a line that a crash cut off), move it out of the file, keep a copy, and run this again"}
     },
     "signoff-not-taken": {
       "rule": "A sign-off is written only for a whole review of exactly this head",
@@ -569,7 +589,7 @@
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "head": "sha", "why": "enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry"},
       "message": "{verb}: {branch} at {head} has no sign-off ({why})",
-      "next": {"lead": "clear what the more lines name, then run the same command again; --again drops the open review and asks a new reviewer", "host": "clear what the more lines name, then run the same command again; --again drops the open review and asks a new reviewer"}
+      "next": {"lead": "clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer", "host": "clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer"}
     },
     "feature-merge-unverified": {
       "rule": "A task branch is merged into a feature only when each of its runs passed local verify",

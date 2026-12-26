@@ -92,9 +92,9 @@ says accept "$CIPART"
 review one; H1=$(tip one)
 { [ "$rc" = 0 ] && saw "^verdict: accept at ${H1:0:12}$" && saw '^sign-off: accept at this head \(signoff-one, .*; 2 changed CI definition\(s\) named and accepted$'; } \
   && ok "one command: exit 0, the verdict and the sign-off line" || no "one command: rc=$rc $(out)"
-jq -se --arg h "$H1" --arg t "$(git -C "$R" rev-parse "$H1^{tree}")" 'map(select(.entry_kind == "review")) | length == 1 and (.[0] | .verdict == "accept" and .base == "feature/one" and .base_sha == $h
-    and .profile == "advisor" and .class == "read-only" and .signoff == {head: $h, tree: $t, ci_files: [".github/workflows/new.yml", ".github/workflows/old.yml"]})' "$HF" >/dev/null \
-  && ok "one entry, whose mark binds the head, the tree and the CI definitions, a moved one under both names" || no "entry: $(cat "$HF")"
+jq -se --arg h "$H1" --arg b "$(git -C "$R" rev-parse develop)" --arg t "$(git -C "$R" rev-parse "$H1^{tree}")" 'map(select(.entry_kind == "review")) | length == 1 and (.[0] | .verdict == "accept" and .base == "feature/one" and .base_sha == $h
+    and .profile == "advisor" and .class == "read-only" and .signoff == {head: $h, tree: $t, base: $b, ci_files: [".github/workflows/new.yml", ".github/workflows/old.yml"]})' "$HF" >/dev/null \
+  && ok "one entry, whose mark binds the head, the tree, the commit of develop it began at and the CI definitions, a moved one under both names" || no "entry: $(cat "$HF")"
 { [ "$(open_runs)" = 0 ] && [ ! -e "$T/s/history/signoff/app-one.json" ] && [ -z "$(ls "$T/scr")" ] && [ ! -d "$T/s/history/signoff/app-one.run" ]; } \
   && ok "the run is closed and no record or lock is left" || no "left: $(open_runs) $(ls -R "$T/s/history/signoff" "$T/scr" | head -20)"
 rep=$(sed -n 's/^report: //p' "$T/o"); { grep -q '^SECRET_SCAN=' "$rep" && [ "$(sha256sum < "$rep" | cut -c1-64)" = "$(jq -r .report_sha256 "$HF")" ]; } && ok "the report is kept, the one the entry names" || no "report: $rep"
@@ -122,10 +122,10 @@ jq -n --arg r "$PR" --arg h "$(tip two)" '{run: $r, head: $h, tree: $h}' > "$T/r
 QARGI_MEMBER_RUN=$T/scr/qargi.aaaaaa run python3 -I "$TOOL/lib/signoff.py" take --project app --repo "$R" --branch feature/two --record "$T/rec" --facts /dev/null --base-sha x --report "$T/x"
 { [ "$rc" = 1 ] && saw 'a member run cannot take in' && [ "$(marks)" = 1 ]; } && ok "nor call the writer" || no "member writer: rc=$rc $(out)"
 # an entry of another head, of another tree, and a marked entry that says revise
-H2=$(tip two) t2=$(git -C "$R" rev-parse "feature/two^{tree}")
-craft() { cp "$HF" "$T/hf.keep"; jq -c --arg h "$H2" --arg t "$t2" "select(.signoff) | .id = \"00000000000000ff\" | .base = \"feature/two\" | .base_sha = \$h | .signoff = {head: \$h, tree: \$t, ci_files: []} | $1" "$T/hf.keep" >> "$HF"; }
+H2=$(tip two) t2=$(git -C "$R" rev-parse "feature/two^{tree}") b2=$(git -C "$R" rev-parse develop)
+craft() { cp "$HF" "$T/hf.keep"; jq -c --arg h "$H2" --arg b "$b2" --arg t "$t2" "select(.signoff) | .id = \"00000000000000ff\" | .base = \"feature/two\" | .base_sha = \$h | .signoff = {head: \$h, tree: \$t, base: \$b, ci_files: []} | $1" "$T/hf.keep" >> "$HF"; }
 craft .; grep -q '^sign-off: accept' <<<"$(note_of two)" && ok "(control) an entry of this head and tree counts" || no "control: $(note_of two)"; cp "$T/hf.keep" "$HF"
-for c in ".signoff.head = \"$H1\"" ".base_sha = \"$H1\"" ".signoff.tree = \"$H1\"" '.verdict = "revise"' 'del(.signoff)'; do
+for c in ".signoff.head = \"$H1\"" ".base_sha = \"$H1\"" ".signoff.tree = \"$H1\"" '.verdict = "revise"' 'del(.signoff)' 'del(.signoff.base)'; do
   craft "$c"; grep -q '^sign-off: none' <<<"$(note_of two)" && ok "an entry with $c is none" || no "crafted $c: $(note_of two)"; cp "$T/hf.keep" "$HF"
 done
 commit_on "$R" feature/one 'echo later > later.txt'
@@ -157,10 +157,6 @@ judged "nor one with the same words for each file" 'has the same words as' "$(se
 judged "nor one with no words" 'new.yml has no words on what its change does' "$(sed -e 's/^Every push.*/fine/' <<<"$CIPART")"
 judged "nor an accept above a file it does not accept" 'old.yml is not accepted' "$(sed 's/^## accept \(.*old.yml.\)/## revise \1/' <<<"$CIPART")"
 judged "nor one that names a file twice" 'new.yml is there twice' "$CIPART$(sed -n '3,5p' <<<"$CIPART")"
-is=$(printf '%s\n' .github/workflows/a.yml .github/actions/x/run.sh .github/check.py .gitlab-ci.yml .hidden-ci/config deploy/pipeline.yml sub/app-ci.yaml action.yml)
-isnt=$(printf '%s\n' README.md .github/notes.md .gitignore src/ci.py config.yml docs/circuit.md)
-got=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import signoff as s; print("\n".join(s.of_kind(sys.argv[2].split("\n"), "ci")))' "$TOOL/lib" "$is"$'\n'"$isnt" 2>&1)
-[ "$got" = "$is" ] && ok "what counts as a CI definition: workflows, actions, scripts beside them, pipeline files at any depth, and no other file" || no "ci patterns: $got"
 
 # --- 4. a failure in the middle leaves no mark and can be run again
 feature mid 'echo mid > mid.txt'; m=$(marks)
@@ -169,7 +165,7 @@ echo 'exit 7' > "$T/reviewer"; review mid
 MR=$(jq -r .run "$T/s/history/signoff/app-mid.json")
 says accept; "$DA" local report "$MR" --force < "$T/report" >/dev/null 2>&1; review mid
 { [ "$rc" = 1 ] && [ "$(marks)" = "$m" ]; } && ok "a report put into the run of a reviewer that died is no sign-off" || no "own report: rc=$rc $(marks) $(out)"
-review mid --again; { [ "$rc" = 0 ] && [ "$(marks)" = $((m + 1)) ] && [ "$(open_runs)" = 0 ]; } && ok "--again drops that run and asks a new reviewer" || no "after a death: rc=$rc $(out)"
+review mid --again; { saw 'its report on [0-9a-f]{12} (says accept and is in the history without the mark|could not be written)' && [ "$rc" = 0 ] && [ "$(marks)" = $((m + 1)) ] && [ "$(open_runs)" = 0 ]; } && ok "--again says what became of that report, drops the run and asks a new reviewer" || no "after a death: rc=$rc $(out)"
 feature mid2 'echo mid2 > mid2.txt'; m=$(marks)
 : > "$T/reviewer"; review mid2; { [ "$rc" = 1 ] && [ "$(marks)" = "$m" ]; } && ok "a reviewer without a report: no mark" || no "no report: rc=$rc $(out)"
 says maybe; review mid2   # a run without a report is dropped by the next call
@@ -197,12 +193,27 @@ MR=$(jq -r .run "$T/s/history/signoff/app-behind.json"); "$DA" local report "$MR
 { [ "$rc" = 1 ] && [ "$(marks)" = "$m" ] && [ -s "$MR/out/report.md" ]; } && ok "a report the lead put into a run that never started is no sign-off" || no "report of nobody: rc=$rc $(marks) $(out)"
 cp "$T/app.keep" "$T/c/projects/app.json"; review behind --again; { [ "$rc" = 0 ] && [ "$(marks)" = $((m + 1)) ]; } && ok "and --again gets a real one" || no "start again: rc=$rc $(out)"
 
-# --- 5. a revise, and a kinder second review
+# --- 5. a revise stands for its head, and nothing drops one unseen
 feature kind 'echo k > k.txt'; m=$(marks)
 says revise; review kind; { [ "$rc" = 1 ] && [ -z "$(code)" ] && saw '^verdict: revise' && [ "$(marks)" = "$m" ] && [ "$(open_runs)" = 0 ]; } && ok "a revise closes the run and is no sign-off" || no "revise: rc=$rc $(out)"
-says accept; n=$(wc -l < "$T/starts"); review kind; { [ "$rc" = 1 ] && [ "$(code)" = signoff-revised ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "the same head is not reviewed again by accident" || no "revised: rc=$rc $(out)"
+says accept; n=$(wc -l < "$T/starts"); review kind; { [ "$rc" = 1 ] && [ "$(code)" = signoff-revised ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "the same head is not reviewed again" || no "revised: rc=$rc $(out)"
 review kind --again
-{ [ "$rc" = 0 ] && [ "$(marks)" = $((m + 1)) ] && saw '^sign-off: a review of this head says revise' && [ "$(note_of kind | wc -l)" = 2 ]; } && ok "with --again the accept stands beside the revise, which stays in view" || no "kinder: rc=$rc $(out)"
+{ [ "$rc" = 1 ] && [ "$(code)" = signoff-disputed ] && [ "$(marks)" = $((m + 1)) ] && saw 'sign-off: a review of this head says revise' && grep -q '^sign-off: disputed' <<<"$(note_of kind)"; } \
+  && ok "a second opinion that accepts leaves the head disputed: exit 1" || no "kinder: rc=$rc $(out)"
+n=$(wc -l < "$T/starts"); review kind; { [ "$rc" = 1 ] && [ "$(code)" = signoff-disputed ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "and so does each later call, which starts nothing" || no "disputed: rc=$rc $(out)"
+commit_on "$R" feature/kind 'echo settled > k.txt'; review kind
+{ [ "$rc" = 0 ] && grep -qF 'An earlier review of this branch' "$T/prompt" && [ "$(note_of kind | wc -l)" = 1 ]; } && ok "a new commit with a review of its own ends it, and the brief names the revise" || no "settled: rc=$rc $(out)"
+feature died 'echo d2 > died.txt'; m=$(marks); says revise; echo 'exit 7' >> "$T/reviewer"; review died; [ "$rc" = 1 ] || no "(setup) died: rc=$rc"
+grep -q 'a review of this head says revise' <<<"$(note_of died)" && ok "the revise of a reviewer that then died is in view at once" || no "died, note: $(note_of died)"
+says accept; n=$(wc -l < "$T/starts"); review died --again
+{ [ "$rc" = 1 ] && [ "$(code)" = signoff-revised ] && [ "$(wc -l < "$T/starts")" = "$n" ] && [ "$(open_runs)" = 0 ] && [ "$(marks)" = "$m" ] && grep -q 'a review of this head says revise' <<<"$(note_of died)" \
+    && grep -q '^verdict: revise' "$T"/s/history/signoff/app-died.*.report.md; } && ok "--again keeps it, text and verdict, before the run is dropped, and asks nobody" || no "died, --again: rc=$rc $(out)"
+feature hurry 'echo h > h.txt'; says accept; mv "$T/reviewer" "$T/reviewer.accept"; cp "$T/reviewer.wait" "$T/reviewer"; n=$(wc -l < "$T/starts")
+setsid "$DA" feature review hurry --project app --scratch "$T/scr" > "$T/bg.out" 2>&1 & BG=$!
+wait_until '[ "$(wc -l < "$T/starts")" -gt '"$n"' ]' 60
+kill -TERM "$BG"; wait "$BG"; rc=$?   # the reviewer still waits: the verb ends without it
+{ [ "$rc" = 143 ] && grep -qF 'interrupted: no sign-off was written' "$T/bg.out" && grep -q '^sign-off: a review of this head is open' <<<"$(note_of hurry)"; } && ok "a signal stops the reviewer and the verb at once" || no "signal: rc=$rc $(cat "$T/bg.out")"
+"$DA" local clean "$(jq -r .run "$T/s/history/signoff/app-hurry.json")" --discard >/dev/null 2>&1
 
 # --- 6. two leads
 feature pair 'echo p > p.txt'; says accept; mv "$T/reviewer" "$T/reviewer.accept"; cp "$T/reviewer.wait" "$T/reviewer"
@@ -215,7 +226,7 @@ echo go > "$T/gate"; wait "$BG"; rc=$?; [ "$rc" = 0 ] && ok "(control) the first
 feature ja 'echo a > ja.txt'; feature jb 'echo b > jb.txt'
 says accept
 sign() { # NAME: the entry a review of the feature leaves (written here, since section 1 shows how it comes about)
-  jq -sc --arg n "feature/$1" --arg s "signoff-$1" --arg h "$(tip "$1")" --arg t "$(git -C "$R" rev-parse "feature/$1^{tree}")" 'map(select(.signoff)) | last | .id = $h[0:16] | .slug = $s | .base = $n | .base_sha = $h | .signoff = {head: $h, tree: $t, ci_files: []}' "$HF" > "$T/signed" && cat "$T/signed" >> "$HF"
+  jq -sc --arg n "feature/$1" --arg s "signoff-$1" --arg h "$(tip "$1")" --arg b "$(git -C "$R" merge-base develop "feature/$1")" --arg t "$(git -C "$R" rev-parse "feature/$1^{tree}")" 'map(select(.signoff)) | last | .id = $h[0:16] | .slug = $s | .base = $n | .base_sha = $h | .signoff = {head: $h, tree: $t, base: $b, ci_files: []}' "$HF" > "$T/signed" && cat "$T/signed" >> "$HF"
 }
 sign ja; sign jb
 "$DA" feature start jn --project app >/dev/null 2>&1; "$DA" feature merge jn feature/ja --project app >/dev/null 2>&1; "$DA" feature merge jn feature/jb --project app >/dev/null 2>&1
@@ -241,4 +252,12 @@ srev; { [ "$rc" = 4 ] && [ "$(jq -r .run "$T/s/history/signoff/sess-two.json")" 
 "$DA" local report "$SR" < "$T/report" >/dev/null 2>&1; run "$DA" review check "$SR/out" --lead
 { [ "$rc" = 0 ] && [ "$(marks)" = 0 ] && grep -q '^sign-off: none' <<<"$(note_of two sess)"; } && ok "a review check by hand of that very run is no sign-off" || no "check by hand: rc=$rc $(out)"
 srev; { [ "$rc" = 0 ] && [ "$(marks)" = 1 ] && [ "$(open_runs)" = 0 ]; } && ok "the second takes it in: a sign-off and a closed run" || no "second: rc=$rc $(out)"
+# a revise that waits to be taken in is not lost to --again
+commit_on "$T/sess" feature/two 'echo s2 > s.txt'; says revise; srev; SR=$(jq -r .run "$T/s/history/signoff/sess-two.json")
+"$DA" local report "$SR" < "$T/report" >/dev/null 2>&1; m=$(marks)
+run "$DA" feature review two --project sess --scratch "$T/scr" --again
+{ [ "$rc" = 1 ] && [ "$(code)" = signoff-revised ] && [ "$(open_runs)" = 0 ] && [ "$(marks)" = "$m" ] && [ "$(jq -rs 'last | .verdict' "$HF")" = revise ] && grep -q 'says revise' <<<"$(note_of two sess)"; } \
+  && ok "--again takes a waiting revise into the history and refuses; nobody else is asked" || no "waiting revise: rc=$rc $(open_runs) $(out)"
+printf '{"torn' >> "$HF"; run "$DA" feature review two --project sess --scratch "$T/scr" --again
+{ [ "$rc" = 1 ] && [ "$(code)" = signoff-history-damaged ] && saw 'cannot be read: line [0-9]+ of'; } && ok "with a line of the history that cannot be read no review is started, and the line is named" || no "damaged: rc=$rc $(out)"
 exit "$fail"

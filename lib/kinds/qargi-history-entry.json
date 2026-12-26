@@ -309,7 +309,7 @@
       },
       "signoff": {
         "type": "object",
-        "required": ["head", "tree", "ci_files"],
+        "required": ["head", "tree", "base", "ci_files"],
         "properties": {
           "head": {
             "type": "string",
@@ -320,6 +320,11 @@
             "type": "string",
             "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
             "description": "The tree of that commit."
+          },
+          "base": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "The commit of develop the review began at. The mark counts while develop still holds it."
           },
           "ci_files": {
             "type": "array",

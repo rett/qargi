@@ -435,7 +435,7 @@ REQUESTED = ("profile", "runtime", "model")
 def review_entry(project, a, signoff=None):
     """The entry of a review report from the facts review_check.py wrote (the verdict word, the sha256 of the report and tests_run) and what the lead's registry records of the run.
     The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none. signoff is the mark of the sign-off of a
-    feature, which lib/signoff.py alone gives ({head, tree, ci_files}); an entry that does not accept exactly that head cannot carry it."""
+    feature, which lib/signoff.py alone gives ({head, tree, base, ci_files}); an entry that does not accept exactly that head cannot carry it."""
     try:
         with open(a.facts) as f:
             facts = json.load(f)
@@ -449,8 +449,9 @@ def review_entry(project, a, signoff=None):
              "role": a.role or None, "class": a.cls or None, **{k: getattr(a, k) or UNKNOWN for k in REQUESTED},
              "vendor": vendor_of(a.runtime), "tests_run": tests_of(facts.get("tests_run"))}
     if signoff is not None:
-        if entry["verdict"] != "accept" or entry["base_sha"] is None or signoff.get("head") != entry["base_sha"] or entry["class"] != "read-only":
-            raise HistoryError("a sign-off is the accept of a read-only review at its own head")
+        if entry["verdict"] != "accept" or entry["base_sha"] is None or signoff.get("head") != entry["base_sha"] or entry["class"] != "read-only" \
+                or not SHA_RE.match(str(signoff.get("base"))):
+            raise HistoryError("a sign-off is the accept of a read-only review at its own head, with the base it began at")
         entry["signoff"] = signoff
     return entry
 
