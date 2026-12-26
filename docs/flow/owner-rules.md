@@ -55,7 +55,7 @@ programs and variables still show a session. When a definition cannot be read at
 
 ## What reads as asked
 
-A value of `autonomy`, `finish` or `upgrade` that this version does not know reads as `ask`, and one of `upgrade_signed` as `required`. A file that cannot be read, an unknown key or an entry of a
+A value of `autonomy`, `finish` or `upgrade` that this version does not know reads as `ask`, and one of `upgrade_signed` as `required`; `qargi upgrade` then names what is not understood and the command that takes it out. A file that cannot be read, an unknown key or an entry of a
 list that is not understood could have held something that asks more, so all of them then read so. `qargi prefs show` names the defect. A write
 to a file that cannot be read is refused; the file is left as it is.
 

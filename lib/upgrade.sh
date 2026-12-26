@@ -23,6 +23,8 @@
 # The apply takes STATE/upgrade.lock before it reads anything and holds it to the end of install.sh, looks again that the checkout is where the plan found it,
 # moves it to the commit id of the plan, never to a name, and runs nothing of it unless HEAD is then exactly there. What comes after the line `upgraded` only reads and only reports: it is no part of the plan or
 # its token, and nothing in it makes a finished upgrade fail.
+# GIT_DIR and the like win over git -C, and git sets them in its hooks: nothing here, the fetch and what install.sh runs included, may see them
+for v in $(git rev-parse --local-env-vars 2>/dev/null); do unset "$v"; done
 . "$(dirname "$0")/lib.sh"
 # shellcheck disable=SC2034  # verb is read by _refusal (lib/lib.sh): a refusal names the verb it refuses
 verb=upgrade
@@ -54,10 +56,14 @@ esac
 root=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.installed_tool_root() or "")' "$lib")
 [ -n "$root" ] && [ -d "$root/.git" ] || die "no installed tool is recorded (install.json): install it first, for example sudo git clone https://github.com/rett/qargi /opt/qargi && /opt/qargi/install.sh --user"
 [ -x "$root/install.sh" ] || die "$root has no install.sh"
+# the lock, the audit log and the runs are those of the installed tool, whatever QARGI_STATE says and whichever checkout this is
+live_state=$(python3 -I -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import paths; print(os.path.join(paths.live_root(), "state"))' "$lib")
+[ -d "$live_state" ] || ( umask 077; mkdir -p "$live_state" ) || fail "could not make $live_state; the installed checkout is not changed"
+audit() { DA_STATE=$live_state audit_log upgrade "$1"; }
 # one apply at a time: the lock is held from here to the end of install.sh, so everything the token is made from (the runtimes, the checkout, the target, the
 # signature) is read after a wait and never before it. The lock's descriptor is closed for the git that writes, whose maintenance may go on in the background
 if [ -n "$PLAN_ARG" ]; then
-  lock=$DA_STATE/upgrade.lock
+  lock=$live_state/upgrade.lock
   lock_open 8 "$lock" || fail "could not take the lock $lock: the flock command (util-linux) is not installed; the installed checkout is not changed"
   flock -n 8 || { echo "qargi: note: another qargi upgrade is applying (it holds $lock); waiting for it to end" >&2; flock 8 || fail "could not take the lock $lock; the installed checkout is not changed"; }
   lock_ok 8 "$lock"
@@ -123,13 +129,16 @@ sig_state() {
   fi
 }
 
-# conditions -> SIGNED, the owner's rule upgrade_signed, and NEEDS, one ID<TAB>REASON for each condition that fails (lib/upgrade_auto.py)
+# conditions -> SIGNED, the owner's rule upgrade_signed, with RULE_WHY and RULE_FIX when it reads so because the rules are not understood, NEWVERBS, and NEEDS, one
+# ID<TAB>REASON for each condition that fails (lib/upgrade_auto.py)
 conditions() {
   local out
   out=$(python3 -I "$lib/upgrade_auto.py" "$root" "$cur_sha" "$new_sha" "$cur_branch" "$kind" "$target") || out=''
-  [[ $out == signed$'\t'*$'\nend' ]] || out=$'signed\trequired\nrule\tthe conditions could not be checked\nend'
+  [[ $out == signed$'\t'*$'\nwhy\t'*$'\nrepair\t'*$'\nnew\t'*$'\nend' ]] ||
+    out=$'signed\trequired\nwhy\tthe conditions could not be checked\nrepair\tlook at the installed checkout with qargi doctor\nnew\t\nrule\tthe conditions could not be checked\nend'
   mapfile -t NEEDS <<<"$out"
-  SIGNED=${NEEDS[0]#*$'\t'}; NEEDS=("${NEEDS[@]:1:${#NEEDS[@]}-2}")
+  SIGNED=${NEEDS[0]#*$'\t'}; RULE_WHY=${NEEDS[1]#*$'\t'}; RULE_FIX=${NEEDS[2]#*$'\t'}; NEWVERBS=${NEEDS[3]#*$'\t'}; NEEDS=("${NEEDS[@]:4:${#NEEDS[@]}-5}")
+  [ "$QARGI_TOOL" = "$(readlink -f "$root")" ] || NEEDS=($'tool\t'"this is the qargi of $QARGI_TOOL, and only the installed one ($root) judges without words" "${NEEDS[@]}")
 }
 # unsigned -> status 0 when the rule asks for a signature and the target has none that verifies with a key in use here
 unsigned() { [ "$SIGNED" != any ] && [[ $SIG_BASIS != "signed "* ]]; }
@@ -144,6 +153,9 @@ else BRANCH=${BRANCH:-$cur_branch}; [ -n "$BRANCH" ] || die "the installed tool 
 
 gw fetch --quiet origin "$fetch_spec" 8>&- || die "could not fetch $label from origin (git -C $root remote -v shows where it points; the sudo prompt needs a terminal)"
 now_ref=$(g rev-parse --verify --quiet "$ref") || die "$label is not on origin"
+if [ -n "$was_ref" ] && [ "$was_ref" != "$now_ref" ] && [ "${QARGI_DRY:-}" != 1 ]; then   # remembered: the next plan finds the new tag here (lib/upgrade_auto.py, followed)
+  ( umask 077; printf '%s %s %s\n' "$TAG" "$was_ref" "$now_ref" >> "$live_state/upgrade-replaced-tags" ) || fail "could not keep that origin replaced $label; the installed checkout is not changed"
+fi
 new_sha=$(g rev-parse --verify --quiet "$now_ref^{commit}" 2>/dev/null) || fail "$label of origin (${now_ref:0:12}) $(no_commit_why g "$now_ref"); the installed checkout is not changed"
 
 if [ "$cur_sha" = "$new_sha" ]; then echo "the installed tool at $root is already at $label ($(g rev-parse --short HEAD)); if an earlier upgrade stopped before its install, finish it with: $root/install.sh --user"; exit 0; fi
@@ -181,6 +193,9 @@ if [ -z "$PLAN_ARG" ]; then
     else echo "signature: $SIG_LINE; the owner's rule upgrade_signed asks for a signed target"; fi
     [ -z "$replaced" ] || echo "note: $replaced"
   fi
+  url=$(g remote get-url origin 2>/dev/null | ascii | sed -E 's#(://)[^/@]*@#\1#'); raw=$(g config --local --get remote.origin.url 2>/dev/null | ascii | sed -E 's#(://)[^/@]*@#\1#')
+  echo "note: origin is $raw$([ "$url" = "$raw" ] || echo ", which your git configuration (url.insteadOf) sends to $url")"
+  [ -z "$NEWVERBS" ] || echo "note: new verbs that run without your words, by the target's own table: $NEWVERBS"
   # how many commits come and how many go: a move to an older tag or to another branch leaves commits of the installed one behind
   ahead=$(g rev-list --count "$cur_sha..$new_sha" 2>/dev/null) || ahead='?'
   behind=$(g rev-list --count "$new_sha..$cur_sha" 2>/dev/null) || behind='?'
@@ -189,7 +204,8 @@ if [ -z "$PLAN_ARG" ]; then
   [ "$behind" = 0 ] || echo "commits left behind: $behind that the installed checkout has and the target does not"
   g diff --stat "$cur_sha" "$new_sha" | tail -1 | sed 's/^/files:/'
   words=' --approved "..."'
-  if unsigned; then echo "note: the apply refuses this target, with the owner's words too: the rule upgrade_signed is $SIGNED, and it carries no signature of a key in use here"
+  if unsigned; then
+    echo "note: the apply refuses this target, with the owner's words too: the rule upgrade_signed $([ -n "$RULE_WHY" ] && echo "reads as" || echo is) $SIGNED, and it carries no signature of a key in use here${RULE_WHY:+; not understood: $RULE_WHY; the way out: $RULE_FIX}"
   elif [ ${#NEEDS[@]} = 0 ]; then words=''; echo "note: needs no words of the owner: every condition holds now; the apply reads them again"
   else for v in "${NEEDS[@]}"; do echo "note: needs the owner's words [${v%%$'\t'*}]: ${v#*$'\t'}"; done; fi
   if [ -n "$runtimes" ]; then
@@ -217,19 +233,20 @@ at_branch=$(g branch --show-current); at_sha=$(g rev-parse HEAD)
 # the conditions and the rules as they are now: nothing is changed before this
 conditions
 if unsigned; then
-  ( refuse upgrade-unsigned ) || rc=$?
+  if [ -n "$RULE_WHY" ]; then ( refuse upgrade-rules-unread ) || rc=$?; printf '  not understood: %s\n  repair: %s\n' "$RULE_WHY" "$RULE_FIX" >&2
+  else ( refuse upgrade-unsigned ) || rc=$?; fi
   if [ -n "$TAG" ]; then echo "  here: $label: $SIG_LINE" >&2; else echo "  here: $label is no tag, and only the signature of a tag is checked" >&2; fi
   exit "$rc"
 fi
-if [ -n "$APPROVED" ]; then audit_log upgrade "$label $(g rev-parse --short "$new_sha")"
+if [ -n "$cur_branch" ]; then back=$(printf 'checkout -B %q' "$cur_branch"); else back='checkout --detach'; fi
+back=$(printf '%sgit -C %q %s %s && %q --user' "${SUDO:+$SUDO }" "$root" "$back" "$cur_sha" "$root/install.sh")
+if [ -n "$APPROVED" ]; then audit "$label $(g rev-parse --short "$new_sha")"
 elif [ ${#NEEDS[@]} != 0 ]; then
   ( refuse upgrade-needs-words "conditions=$(printf '%s\n' "${NEEDS[@]%%$'\t'*}" | paste -sd,)" ) || rc=$?
   printf '  %s\n' "${NEEDS[@]/$'\t'/: }" >&2
   exit "$rc"
 else
-  if [ -n "$cur_branch" ]; then back=$(printf 'checkout -B %q' "$cur_branch"); else back='checkout --detach'; fi
-  back=$(printf '%sgit -C %q %s %s && %q --user' "${SUDO:+$SUDO }" "$root" "$back" "$cur_sha" "$root/install.sh")
-  audit_log upgrade "$label $cur_sha -> $new_sha, without words: its conditions held; back: $back"
+  audit "$label $cur_sha -> $new_sha, without words: its conditions held; back: $back"
 fi
 # moved_ok -> after the move: HEAD is exactly the planned commit, on the planned branch (detached for a tag). git merge --ff-only succeeds and does nothing when HEAD is
 # already past the planned commit, and a user who writes there by hand, or whose state is another directory, does not share the lock. Otherwise nothing of the
@@ -238,14 +255,16 @@ moved_ok() {
   local want=$BRANCH
   at_branch=$(g branch --show-current); at_sha=$(g rev-parse HEAD)
   if [ "$at_sha" = "$new_sha" ] && [ "$at_branch" = "$want" ]; then return 0; fi
-  audit_log upgrade "$label: stopped, the checkout is at $(where "$at_branch" "$at_sha")"
+  audit "$label: stopped, the checkout is at $(where "$at_branch" "$at_sha")"
   fail "the installed checkout is not where the plan moves it: $root is now at $(where "$at_branch" "$at_sha"), planned $(where "$want" "$new_sha"). Something else moved it during the apply. Nothing of it was run and install.sh was not: look at it (git -c safe.directory=$root -C $root log), then plan again with qargi upgrade"
 }
+# not_moved TEXT: git refused the move; the line above in the audit log gets its answer
+not_moved() { audit "$label: git did not move the checkout, it is at $(where "$(g branch --show-current)" "$(g rev-parse HEAD)")"; die "$1"; }
 # to the commit id of the plan, never to a name that can move
-if [ "$mode" = fast-forward ]; then gw merge --quiet --ff-only "$new_sha" 8>&- || die "could not fast-forward $root"
-elif [ -n "$TAG" ]; then gw checkout --quiet --detach "$new_sha" 8>&- || die "could not check out $label"
+if [ "$mode" = fast-forward ]; then gw merge --quiet --ff-only "$new_sha" 8>&- || not_moved "could not fast-forward $root"
+elif [ -n "$TAG" ]; then gw checkout --quiet --detach "$new_sha" 8>&- || not_moved "could not check out $label"
 else
-  gw checkout --quiet -B "$BRANCH" "$new_sha" 8>&- || die "could not check out $label"
+  gw checkout --quiet -B "$BRANCH" "$new_sha" 8>&- || not_moved "could not check out $label"
   moved_ok
   gw branch --quiet --set-upstream-to="origin/$BRANCH" "$BRANCH" >/dev/null 2>&1 8>&- || true   # a checkout of an id sets no upstream, as one of origin/BRANCH does
 fi
@@ -253,7 +272,7 @@ moved_ok
 # the bytecode of the root-owned checkout (the guard is imported from it on every tool call of a member: bin/qargi): compiled by the one who owns it,
 # as the git writes are; install.sh --user compiles the rest as you. Only compiles: nothing of the checkout is run. Not fatal: the tool runs without it, slower.
 if [ -n "$SUDO" ]; then $SUDO python3 -I -m compileall -q "$root/lib" >/dev/null 2>&1 || echo "qargi: note: the bytecode of $root/lib was not compiled, so qargi __guard starts slower (run: $SUDO python3 -I -m compileall -q $root/lib)" >&2; fi
-"$root/install.sh" --user || die "the checkout moved but install.sh --user failed; run $root/install.sh --user yourself"
+"$root/install.sh" --user || die "the checkout moved but install.sh --user failed; run $root/install.sh --user yourself, or go back with: $back"
 if [ -n "$APPROVED" ]; then echo "upgraded $root to $label $(g rev-parse --short "$new_sha") (approved: $APPROVED)"
 else
   echo "upgraded $root to $label $(g rev-parse --short "$new_sha") from $(g rev-parse --short "$cur_sha") (without the owner's words: every condition held)"

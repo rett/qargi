@@ -126,21 +126,30 @@ class Reading(unittest.TestCase):
         self.assertEqual(less(lambda d, v: None), [])
         for change, want in (
                 (lambda d, v: v["import"].update({"class": "ask"}), "import asks less"), (lambda d, v: v["track"].update({"class": "lead", "lead": "x"}), "track asks less"),
-                (lambda d, v: v["cloud set"].update({"class": "go"}), "cloud set asks less"), (lambda d, v: v["track"].update(go="a small one"), "track asks less"),
+                (lambda d, v: v["cloud set"].update({"class": "go"}), "cloud set asks less"), (lambda d, v: v["track"].update(go="a small one"), "track differs in go"),
                 (lambda d, v: (v.pop("track"), d["reads"].append("track")), "track asks less"), (lambda d, v: d["unclassed"].remove("mark") or d["reads"].append("mark"), "mark asks less"),
                 (lambda d, v: v.pop("track"), "track left the table"), (lambda d, v: (v.pop("track"), d["unclassed"].append("track")), "track left the table"),
-                (lambda d, v: d["reads"].remove("doctor"), "doctor left the table"), (lambda d, v: v["track"].update(group=None), "track is no longer on the list of what is always asked"),
-                (lambda d, v: v["upgrade"]["checks"].remove("suite"), "upgrade has fewer checks"), (lambda d, v: v["upgrade"].pop("checks"), "upgrade has fewer checks"),
-                (lambda d, v: v["feature verify"].update(go="any"), "feature verify has another form"), (lambda d, v: v["local clean"].pop("lead"), "local clean has another form"),
+                (lambda d, v: d["reads"].remove("doctor"), "doctor left the table"), (lambda d, v: v["track"].update(group=None), "track differs in group"),
+                (lambda d, v: v["upgrade"]["checks"].remove("suite"), "upgrade differs in checks"), (lambda d, v: v["upgrade"].pop("checks"), "upgrade differs in checks"),
+                (lambda d, v: v["feature verify"].update(go="any"), "feature verify differs in go"), (lambda d, v: v["local clean"].pop("lead"), "local clean differs in lead"),
+                (lambda d, v: v["branch prune"].update({"class": "lead"}), "branch prune asks less"), (lambda d, v: v["feature verify"].update({"class": "lead"}), "feature verify asks less"),
+                (lambda d, v: v["upgrade"].update({"class": "lead"}), "upgrade asks less"), (lambda d, v: v["release publish"].update(lead="x"), "release publish differs in lead"),
+                (lambda d, v: v["prefs set"].update(tty_in=True), "prefs set differs in tty_in"), (lambda d, v: v["agent refresh"].update(say="anything"), "agent refresh differs in say"),
+                (lambda d, v: v["feature finish"].pop("say"), "feature finish differs in say"), (lambda d, v: v["feature verify"].pop("go"), "feature verify differs in go"),
+                (lambda d, v: d["unclassed"].remove("mark") or v.update(mark={"class": "ask", "go": "some"}), "mark asks less"),
                 (lambda d, v: d["always"].pop(0), "the entry release of what is always asked is gone"), (lambda d, v: d["always"][0].update(say="x"), "the entry release of what is always asked is worded otherwise"),
                 (lambda d, v: v["track"].update({"class": "sometimes"}), "does not know"), (lambda d, v: v["track"].update(unless="x"), "does not know"), (lambda d, v: d.update(more=[]), "does not know")):
-            got = less(change)
-            self.assertEqual(len(got), 1, got)
-            self.assertIn(want, got[0])
-        for change in (lambda d, v: v["agent refresh"].update({"class": "ask"}), lambda d, v: v["track"].update({"class": "terminal"}), lambda d, v: v["feature verify"].pop("go"),
-                       lambda d, v: v["upgrade"]["checks"].append("one more"), lambda d, v: v["backlog done"].update(group="loss", why="y", say="z"), lambda d, v: v.update({"new verb": {"class": "go"}}),
+            with self.subTest(want):
+                got = less(change)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(want, got[0])
+        for change in (lambda d, v: v["agent refresh"].update({"class": "ask"}), lambda d, v: v["track"].update({"class": "terminal"}),
+                       lambda d, v: v["upgrade"]["checks"].append("one more"), lambda d, v: v["backlog done"].update(why="y", undo="z"), lambda d, v: v.update({"new verb": {"class": "go"}}),
                        lambda d, v: d["always"].append({"id": "more", "say": "x", "why": "y"}), lambda d, v: (d["reads"].remove("mark") if "mark" in d["reads"] else None)):
             self.assertEqual(less(change), [])
+        new = json.loads(json.dumps(DOC))
+        new["verbs"].update({"new verb": {"class": "go", "say": "a release"}, "other": {"class": "ask"}})
+        self.assertEqual((A.added(DOC, new), A.added(DOC, DOC)), (["new verb (a release)"], []))
 
     def test_no_row_an_unknown_class_and_no_table_mean_ask(self):
         self.assertEqual(A.class_of(DOC, "no such"), "ask")

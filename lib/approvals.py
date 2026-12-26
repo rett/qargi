@@ -9,8 +9,9 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
-ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; an ask verb with a form that needs no words (go) stands with lead
+ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; the verb of a lead row asks nothing, the lead does
 KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
+SAID = ("say", "go", "lead", "tty_in", "group")
 ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "checks"}
 
 
@@ -46,8 +47,9 @@ def class_of(doc, verb):
 
 
 def looser(old, new):
-    """What the table NEW asks less than the table OLD, one text each, in names of OLD; for qargi upgrade, which reads NEW as data. What cannot be compared counts
-    as less: a class or a key this version does not know, and another text of what is always asked, of the form that needs no words or of what the lead asks."""
+    """What the table NEW asks less than the table OLD, one text each; for qargi upgrade, which reads NEW as data. In a row that both have, every difference of what
+    qargi says or does with it (SAID) counts, but a move to a stricter class and an added check. What cannot be compared counts too: a class or a key this version
+    does not know, another text of what is always asked."""
     if set(new) - KEYS or any(set(r) - ROW_KEYS or r.get("class") not in CLASSES for r in new["verbs"].values()):
         return ["it has a class or a key that this version does not know"]
     rows, places = new["verbs"], set(new["verbs"]) | set(new["reads"]) | set(new["unclassed"])
@@ -55,21 +57,24 @@ def looser(old, new):
     out = ["the entry %s of what is always asked is %s" % (g["id"], "worded otherwise" if g["id"] in say else "gone") for g in old["always"] if say.get(g["id"]) != g["say"]]
 
     def rank(doc, verb):
-        c = class_of(doc, verb)
-        return ORDER.index("lead" if c == "ask" and doc["verbs"].get(verb, {}).get("go") else c)
+        return ORDER.index(class_of(doc, verb))
     for verb in list(old["verbs"]) + old["reads"] + old["unclassed"]:
-        a, b, was = old["verbs"].get(verb, {}), rows.get(verb, {}), rank(old, verb)
-        if verb not in places or a and not b and rank(new, verb) <= was < ORDER.index("go"):
+        a, b = old["verbs"].get(verb), rows.get(verb)
+        if verb not in places or a and not b and rank(new, verb) <= rank(old, verb) < ORDER.index("go"):
             out.append("%s left the table" % verb)
-        elif rank(new, verb) > was:
+        elif rank(new, verb) > rank(old, verb) or not a and b and b.get("go") and class_of(old, verb) != "go":
             out.append("%s asks less" % verb)
-        elif a.get("group") and not b.get("group"):
-            out.append("%s is no longer on the list of what is always asked" % verb)
-        elif set(a.get("checks", [])) - set(b.get("checks", [])):
-            out.append("%s has fewer checks" % verb)
-        elif rank(new, verb) == was and (b.get("go", a.get("go")) != a.get("go") or a.get("lead", b.get("lead")) != b.get("lead")):
-            out.append("%s has another form that needs no words, or another one that the lead asks for" % verb)
+        elif a and b:
+            other = [k for k in SAID if a.get(k) != b.get(k)] + ["checks"] * bool(set(a.get("checks", [])) - set(b.get("checks", [])))
+            if other:
+                out.append("%s differs in %s" % (verb, ", ".join(other)))
     return out
+
+
+def added(old, new):
+    """The verbs of class go that only NEW has, each with what it says of itself."""
+    have = set(old["verbs"]) | set(old["reads"]) | set(old["unclassed"])
+    return ["%s (%s)" % (v, r.get("say") or "it says nothing of itself") for v, r in new["verbs"].items() if v not in have and class_of(new, v) == "go"]
 
 
 def _says(doc, pick):

@@ -90,6 +90,18 @@ def printable(text, limit):
     return isinstance(text, str) and 0 < len(text) <= limit and text.isprintable() and text == text.strip()
 
 
+def built_in_looser(old, new):
+    """What differs in the ordered keys of two texts of preferences.json (bytes), one text each: a changed default, order or read can make a rule ask less."""
+    try:
+        old, new = (json.loads(d.decode("utf-8")) for d in (old, new))
+        if old["schema"] != new["schema"]:
+            return ["the built-in rules (lib/preferences.json) have another form"]
+        return ["the built-in rule %s differs in %s" % (k, ", ".join(w for w in ("default", "order", "read") if s.get(w) != new["keys"].get(k, {}).get(w)))
+                for k, s in old["keys"].items() if s.get("order") and any(s.get(w) != new["keys"].get(k, {}).get(w) for w in ("default", "order", "read"))]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return ["the built-in rules (lib/preferences.json) of one of the two cannot be read"]
+
+
 def item_problem(key, word):
     """What is wrong with WORD as an entry of the list KEY, or None."""
     if not isinstance(word, str):
@@ -237,6 +249,22 @@ def direction(key, old, new):
     if not isinstance(a, list) or not isinstance(b, list):
         return "less"
     return "less" if any(a.count(w) > b.count(w) for w in a) else "more"         # counted, so an entry that is there twice is gone when one of the two is
+
+
+def repair():
+    """(what is not understood in the person's rules so that they read as asking, the way to repair it), the first one; None when nothing is."""
+    path, spec = file_of(), keys()
+    doc, problem = load(path)
+    if doc is None:
+        return "the rules file %s" % problem, "correct or remove the file %s by hand" % path
+    for key, entry in doc["values"].items():
+        _, defects, strict = judge({"values": {key: entry}}, "person")
+        if defects and (strict or spec[key].get("order")):
+            value = entry["value"] if key in spec and spec[key]["kind"] == "list" and isinstance(entry["value"], list) else []
+            bad = [w for w in value if isinstance(w, str) and item_problem(key, w)]
+            what = " (%s)" % ", ".join(ascii(w)[:60] for w in bad[:3]) if bad else ""
+            return defects[0] + what, "qargi prefs " + ("set --person " + " ".join(shlex.quote("%s-=%s" % (key, w)) for w in bad) if bad else "unset --person " + shlex.quote(key))
+    return None
 
 
 def show_value(entry):

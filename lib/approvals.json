@@ -143,7 +143,7 @@
     "tool unlink": {"class": "lead", "group": "trust", "why": "the instructions of the sessions change", "undo": "run the opposite verb; a removed pack is imported again", "lead": "linking, switching or removing a skill or a tool"},
     "tool update": {"class": "ask", "group": "trust", "why": "foreign text or programs enter every session", "undo": "remove the pack; what it did stays done"},
     "track": {"class": "ask", "group": "money", "why": "a cloud session works and is paid for", "undo": "stop the session; what it cost stays"},
-    "upgrade": {"class": "ask", "group": null, "why": "changed rules come into force for every project here", "undo": "install the old version again (the audit line has the command)", "say": "an upgrade when a condition fails", "go": "an upgrade whose conditions all hold (qargi help upgrade)", "checks": ["forward", "followed", "suite", "member", "table", "rule"]},
+    "upgrade": {"class": "ask", "group": null, "why": "changed rules come into force for every project here", "undo": "install the old version again (the audit line has the command)", "say": "an upgrade when a condition fails", "go": "an upgrade whose conditions all hold (qargi help upgrade)", "checks": ["tool", "data", "forward", "followed", "suite", "member", "table", "rule"]},
     "upstream sync": {"class": "ask", "group": null, "why": "a local mirror branch moves", "undo": "the ref journal holds the old tip", "say": "upstream sync"}
   },
   "reads": [

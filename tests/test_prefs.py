@@ -3,7 +3,7 @@
 pseudo-terminal of its own, the person at a terminal, a member's run), what an unknown value and an unreadable file read as, and the audit line.
 Offline, scratch homes. Run: python3 tests/test_prefs.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, pty, select, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, pty, select, shlex, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
@@ -506,6 +506,23 @@ class Delivery(Case):
         text = P.block()
         self.assertRegex(text, r"Asked by the verb, by the owner's rule: upgrading qargi \(person \d{4}-\d\d-\d\d\)\.\nAn upgrade goes only to a signed tag, by the owner's rule \(person ")
         self.assertNotIn("Asked in addition", text)
+
+    def test_the_repair_that_is_named_works_when_it_is_run(self):
+        entry = {"since": "2026-01-02T03:04:05Z"}
+        for key, value in (("later", "x"), ("finish", "sometimes"), ("upgrade_signed", "perhaps"), ("always_ask", ["track", "no such", "it's"]), ("always_ask", "track"), ("ask_paths", [7]),
+                           ("note", ["a", ""])):
+            with self.subTest(key=key, value=value):
+                self.store({"schema": 1, "values": {key: dict(entry, value=value), "wording": dict(entry, value="plain")}})
+                what, command = P.repair()
+                self.assertIn(key, what)
+                self.assertTrue(command.startswith("qargi prefs "), command)
+                status, shown = self.owner(*shlex.split(command)[2:])
+                self.assertEqual(status, 0, shown)
+                self.assertIsNone(P.repair())
+                values = P.effective()["values"]
+                self.assertEqual((values["upgrade_signed"][0], values["finish"][0], values["wording"][0]), ("any", "auto", "plain"))
+        os.remove(P.file_of())
+        self.assertIsNone(P.repair())
 
     def test_the_persons_autonomy_asks_for_the_upgrade_and_a_projects_does_not(self):
         line = "Asked by the verb, by the owner's rule: upgrading qargi"
