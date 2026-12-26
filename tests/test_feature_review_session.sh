@@ -55,13 +55,13 @@ srev --again; { [ "$rc" = 1 ] && [ "$(code)" = signoff-disputed ] && saw 'no ver
   && ok "--again keeps it, and it counts like a revise" || no "unknown: rc=$rc $(out)"
 
 # --- 4. a history that cannot be read whole
-printf '{"attempt":1,"command":"x","entry_kind":"suite","torn' >> "$HF"; run "$DA" history --project sess
+printf '{"attempt":1,"command":"x","entry_kind":"suite","cut-off-line' >> "$HF"; run "$DA" history --project sess
 grep -q 'cannot be read' <<<"$(note_of two sess)" && no "a torn line of a suite run counts as a review: $(note_of two sess)" || ok "a torn line that says it is a suite run is none of a review"
-printf '\n{"torn' >> "$HF"; SF=two srev --again
+printf '\n{"cut-off-line' >> "$HF"; SF=two srev --again
 { [ "$rc" = 1 ] && [ "$(code)" = signoff-history-damaged ] && saw 'cannot be read: line [0-9]+ of' && saw 'qargi history repair'; } && ok "with any other no review is started, and the line is named" || no "damaged: rc=$rc $(out)"
 QARGI_MEMBER_RUN=$T/scr/qargi.aaaaaa run "$DA" history repair --project sess; { [ "$rc" = 1 ] && saw 'not available in a member run'; } && ok "a member cannot repair it" || no "member repair: rc=$rc $(out)"
-QARGI_ACTOR=lead-one:coord:odd:1 run "$DA" history repair --project sess; { [ "$rc" = 2 ] && saw 'a coordinator does not run history repair' && grep -q torn "$HF"; } && ok "nor a coordinator" || no "actor repair: rc=$rc $(out)"
+QARGI_ACTOR=lead-one:coord:odd:1 run "$DA" history repair --project sess; { [ "$rc" = 2 ] && saw 'a coordinator does not run history repair' && grep -q cut-off-line "$HF"; } && ok "nor a coordinator" || no "actor repair: rc=$rc $(out)"
 run "$DA" history repair --project sess
-{ [ "$rc" = 0 ] && ! grep -q torn "$HF" && [ "$(grep -c torn "$(sed -n 's/^kept: //p' "$T/o")")" = 2 ] && grep -q '"history:repair"' "$T/s/audit.log"; } && ok "history repair moves both to a kept file and logs it" || no "repair: rc=$rc $(out)"
+{ [ "$rc" = 0 ] && ! grep -q cut-off-line "$HF" && [ "$(grep -c cut-off-line "$(sed -n 's/^kept: //p' "$T/o")")" = 2 ] && grep -q '"history:repair"' "$T/s/audit.log"; } && ok "history repair moves both to a kept file and logs it" || no "repair: rc=$rc $(out)"
 run "$DA" history repair --project sess; { [ "$rc" = 0 ] && saw 'nothing was changed'; } && ok "and then there is nothing left to repair" || no "second repair: rc=$rc $(out)"
 exit "$fail"
