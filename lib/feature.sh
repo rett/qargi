@@ -944,7 +944,10 @@ feature_finish_tail() {
     intent_mark "$key" branch
   fi
   if [ -n "$JMEMB" ] && ! intent_marked "$key" members; then join_land; intent_mark "$key" members; fi   # a join: each member whose head develop holds lands
-  if ! intent_marked "$key" audit; then audit_log "feature:finish" "$PROJ $NAME_ARG"; intent_mark "$key" audit; fi
+  if ! intent_marked "$key" audit; then
+    if [ -n "$APPROVED" ]; then audit_log "feature:finish" "$PROJ $NAME_ARG"; else audit_log "feature:finish" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), by qargi's rule"; fi
+    intent_mark "$key" audit
+  fi
   hold_end
   marshal_finish "$PROJ" "$NAME_ARG" || echo "qargi: warning: the marshal record of $NAME_ARG was not marked finished (see above); the merge is done" >&2
   echo "merged $BR into develop ($(g rev-parse --short develop))$([ -n "$KEEP" ] || echo "; deleted $BR")$([ -n "$remote" ] || echo "; the whole-suite run carries over to develop")"
@@ -985,11 +988,78 @@ feat_dry_end() {
   echo "not run in a dry run: the finish itself (the merge into develop, where a conflict is found when it is made, the push of develop and the deletion of the branches)"
   exit 0
 }
-# feat_finish_checks -> what the apply of finish checks after the token and before it merges: develop and the branch are not checked out anywhere (a clean worktree of qargi's may hold the branch)
-feat_finish_checks() { need_free develop; need_free_wt "$BR"; }
+# auto_conditions HEAD DEVELOP -> the conditions of a finish without the owner's words (lib/finish_auto.py): AC, one ID<TAB>ok|no<TAB>TEXT each, AC_WORDS, the ids that take
+# words, AC_REVIEW, set when the sign-off is missing, and AC_RUN and AC_ENTRY, the suite run and the sign-off that count. An answer that is not whole is one condition that fails.
+AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY=''
+auto_conditions() {
+  local out row re=$'^run\t[^\n]*\nentry\t[^\n]*(\n[a-z]+\t(ok|no)\t[^\n]*)+\nend$'
+  out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" </dev/null) || out=''
+  AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY=''
+  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite paths rule seat checks deploy data tool end " ]; then
+    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:9}")
+  else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
+  for row in "${AC[@]}"; do
+    case $row in *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
+  done
+}
+# auto_rows [ID,...] -> the lines of AC as a plan or a refusal prints them; with ids those of the conditions that fail alone
+auto_rows() { printf '%s\n' "${AC[@]}" | awk -F'\t' -v only="${1:+1}" '!only || $2 == "no" { printf "  %s: %s%s\n", $1, ($2 == "ok" ? "" : $1 == "review" ? "missing: " : "needs words: "), $3 }'; }
+# auto_plan HEAD DEVELOP -> the lines of the plan on the conditions, and AUTO, set when the apply needs no words (or none but a review)
+AUTO=''
+auto_plan() {
+  auto_conditions "$1" "$2"
+  echo "without the owner's words, when all of these hold (read again at the apply; the gates above are for every finish):"
+  auto_rows
+  AUTO=''
+  if [ -n "$AC_WORDS" ]; then echo "needs the owner's words: $AC_WORDS$([ -z "$AC_REVIEW" ] || echo "; and first a review, which is not asked for but got: qargi feature review $NAME_ARG")"
+  elif [ -n "$AC_REVIEW" ]; then AUTO=1; echo "needs no words of the owner but a review first, which is not asked for but got: qargi feature review $NAME_ARG"
+  else AUTO=1; echo "needs no words of the owner: every condition holds now"; fi
+}
+# auto_gate HEAD DEVELOP -> for an apply without the owner's words: refused in a member's run, and when a condition does not hold now (finish-needs-review: the lead gets it;
+# finish-needs-words: each reason). With words it asks nothing. It is called once the token fits, and again right before the first change that others see
+auto_gate() {
+  local mrc=0
+  [ -z "$APPROVED" ] || return 0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$SIGNOFF")" || mrc=$?
+  case $mrc in
+    3) ;;
+    0) echo "qargi: feature finish is not available in a member run; report what you need in your task output" >&2; refuse member-lead-verb;;
+    *) echo "qargi: feature finish could not tell whether this is a member run (the check failed with status $mrc); refused; nothing was changed" >&2; exit 2;;
+  esac
+  auto_conditions "$1" "$2"
+  if [ -z "$AC_REVIEW$AC_WORDS" ]; then return 0; fi
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="$(auto_rows failing | sed '1s/^  //')"$'\n'"  $(finish_tree_done)"
+  if [ -n "$AC_REVIEW" ]; then refuse finish-needs-review branch="$BR" head="${1:0:12}"; else refuse finish-needs-words branch="$BR" conditions="$AC_WORDS"; fi
+}
+# auto_facts MERGE OLD -> what the audit line of a finish without words holds beside the name: the head, the merged tree, develop before, the whole-suite run and the sign-off
+auto_facts() { printf 'merge %s head %s tree %s develop-before %s suite-run %s review %s' "$1" "$h" "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$1^{tree}")" "$2" "${AC_RUN:-unknown}" "${AC_ENTRY:-unknown}"; }
+# auto_begun -> true when the audit log says that this very finish was begun without words and develop holds the merge it names: on origin, which intent_probe and
+# feat_resume_dests just asked, or here when nothing was to be pushed
+auto_begun() {
+  local line
+  line=$(jq -c --arg p "$PROJ $NAME_ARG merge $MERGED head $h " 'select(.verb == "feature:finish-begin" and .approved == "" and (.detail | type) == "string" and (.detail | startswith($p)))' "$DA_STATE/audit.log" 2>/dev/null | tail -n 1) || return 1
+  [ -n "$line" ] || return 1
+  AC_RUN=$(jq -r '.detail | capture(" suite-run (?<r>\\S+)").r // ""' <<<"$line"); AC_ENTRY=$(jq -r '.detail | capture(" review (?<r>[^,]+), by qargi").r // ""' <<<"$line")
+  [ -n "$pushd" ] || [ "$(sha_of develop)" = "$MERGED" ]
+}
+# auto_resume_gate -> for the completion of a cut-off finish without the owner's words: it was begun without them (auto_begun), or nothing moved here yet and every condition holds
+# now. Else it is refused: the owner's words were for the finish that was cut off, and nobody can tell from its record what they were
+auto_resume_gate() {
+  [ -z "$APPROVED" ] || return 0
+  if auto_begun; then return 0; fi
+  if [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then auto_gate "$h" "$d0"; return 0; fi
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="begun: the audit log does not say that this finish was begun without words, and develop or $BR moved since"
+  refuse finish-needs-words branch="$BR" conditions=begun
+}
+# feat_finish_checks -> what the apply of finish checks after the token and before it merges: without words the conditions of auto_gate; develop and the branch are not checked out anywhere
+# (a clean worktree of qargi's may hold the branch)
+feat_finish_checks() { auto_gate "$h" "$d0"; need_free develop; need_free_wt "$BR"; }
 # feat_resume_checks -> the same for the completion of a finish that was cut off (feature_finish_resume): the merge commit of the record is here, develop and the branch are free
 feat_resume_checks() {
   g cat-file -e "$MERGED^{commit}" 2>/dev/null || die "the merge commit of the interrupted finish is not in $REPO: nothing was changed"
+  auto_resume_gate
   finish_tree_gate "$MERGED" "$h"   # whatever steps the record marks: before develop moves, its record is written or a branch is deleted, the merge has the tree the suite passed on
   need_free develop; [ -n "$KEEP" ] || need_free_wt "$BR"
 }
@@ -1047,7 +1117,13 @@ feature_finish_resume() {
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal
   [ -n "$KEEP" ] || intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
-  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
+  if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
+    if auto_begun; then AUTO=1; echo "needs no words of the owner: this finish was begun without them, and develop holds its merge"
+    elif [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then auto_plan "$h" "$d0"
+    else echo "needs the owner's words: the audit log does not say that this finish was begun without them"; fi
+    echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
+    [ -n "$DRY_RUN" ] || exit 0
+  fi
   [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "record${RD_FRESH:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_resume_checks
   need_plan "$tok"
   feat_resume_checks
@@ -1275,7 +1351,7 @@ case $verb in
       if [ "$IP" = old ]; then
         # the record is removed with the apply (after the plan token is checked), never by a plan alone
         STALE_REC=1
-        if [ -z "$APPROVED" ]; then echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed when this plan is applied" >&2; fi
+        if [ -z "$APPROVED$PLAN_ARG" ]; then echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed when this plan is applied" >&2; fi
       else
         [ "$IP" != new ] || feat_resume_dests "feature-$NAME_ARG"   # intent_probe asked the fetch address: every push address must hold what the finish pushed
         feature_finish_resume; exit 0
@@ -1365,7 +1441,11 @@ case $verb in
     skips_line "$BR"; suite_history_line "$h"   # shown, never a refusal: the newest whole pass of the head is what counts
     review_note "$h"   # a note too: the newest review entry based on the feature, and how far the head is past it
     show_incoming develop "$BR"; backlog_note develop "$BR"
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
+    if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
+      auto_plan "$h" "$d0"
+      echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
+      [ -n "$DRY_RUN" ] || exit 0
+    fi
     [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
@@ -1432,6 +1512,11 @@ case $verb in
       # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
       REFUSE_MORE="nothing was pushed and develop here was not moved: run qargi feature finish $NAME_ARG again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
+    fi
+    # without the owner's words: the conditions once more, for what arrived while the merge was made and scanned, and the line that says this finish began, before anything moves
+    if [ -z "$APPROVED" ]; then
+      auto_gate "$h" "$d0"
+      audit_log "feature:finish-begin" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), by qargi's rule"
     fi
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \

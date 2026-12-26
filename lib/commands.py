@@ -232,6 +232,15 @@ OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, wh
                    "of the repository with a file changed in the last QARGI_ACTIVE_MINUTES minutes (default 10), or a tests/run.sh process in the repository (Linux); a run of this user that holds or waits in the queue of the whole-suite runs is named by the queue (below), not warned about.")
 RELEASE_TAG_LINE_NOTE = ("The tag line says whether the tag is or will be signed by the owner (release.tag_sign), and whether an owner key is in use on this host; it is shown, "
                          "and changes no refusal. ")
+FINISH_AUTO_NOTE = ("--plan TOKEN with no --approved applies the plan without the owner's words when all of these hold; the plan prints each with its state and says whether words are needed, and the apply reads them "
+                    "again once the token fits and once more right before anything moves: review, the head has a sign-off (qargi feature review), its own or, for a clean join, one of each member; suite, the history holds a pass of the head and at most "
+                    "one run of it that did not pass, a cut-off one included; paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, not the class table; rule, finish is auto and autonomy "
+                    "is act for the person and every stored project of the repository (qargi help prefs); seat, no managed seat leads the project; checks, no other stored project of the repository has another test_command, gates or "
+                    "release.test_command; deploy, the answer branches.develop_deploys is false; data and tool, the installed qargi judges with its own configuration and state. CI definitions are not asked about: the sign-off names and accepts each. "
+                    "With no sign-off it is refused as finish-needs-review: get the review, which is no question to the owner. Anything else that fails refuses it as finish-needs-words (both exit 1, nothing moved), with each reason named. "
+                    "The gates below refuse with words too. Its audit lines (feature:finish-begin before anything moves, feature:finish after) hold empty words, 'by qargi's rule', the merge, the head, the tree, develop before, the suite run and the review. "
+                    "A finish that was cut off is completed without words when that first line shows it was begun so and develop holds its merge, or when nothing moved here yet and every condition holds. A member's run is refused. "
+                    "Nobody watches CI after the push yet: look at the runs on develop yourself. The conditions and their limits: docs/flow/git-flow.md, Without your words. ")
 RELEASE_TAG_OWNER_NOTE = "With release.tag_sign the tag is taken by its object id: refs/tags/VERSION, read with replace objects off, must be an annotated tag that verifies by its id now as the owner's signed tag of VERSION on its commit (against the owner signers file as it is now) and be the object the owner receipt records when there is one (tag-foreign otherwise); while an owner-signed finish of VERSION is prepared, signed and not pushed, or past an attempted push, the tag is refused. "
 TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no GitHub release (asked with a read-only gh release view, through QARGI_GH, default gh; "
             "a gh that is missing or not logged in is a note) and about a tagged commit that lacks .github/workflows/release.yml while the branch has it, because "
@@ -541,8 +550,8 @@ COMMANDS = {
         "desc": ("A feature branch is cut from develop and can be as broad as a theme. The lead merges the verified series of each related "
                  "task into it with --no-ff; tasks get targeted checks only. When the feature is complete the whole suite runs once on it and it is "
                  "merged into develop with --no-ff and deleted. The merges are made in temporary worktrees and a branch moves only after every merge "
-                 "succeeded, so your checkout is never touched and a conflict changes nothing. Merging into develop and pushing need the plan token "
-                 "and an approval."),
+                 "succeeded, so your checkout is never touched and a conflict changes nothing. Merging into develop and pushing it need the plan token, "
+                 "and the owner's words unless every condition of a finish without them holds."),
         "scripts": ["feature.sh"],
         "verbs": {
             "start": verb("Cut feature/NAME from develop", [("NAME", "none")], [PROJECT_OPT, opt("--purpose", "what the feature is about; related work only goes into one feature", "TEXT"),
@@ -594,7 +603,7 @@ COMMANDS = {
                                  "A clean join needs no review of its own: every merge on its first-parent line since develop is one of a member or of develop that git makes the same way without help, and each member has a sign-off at the head that was merged. "
                                  "A conflict resolved by hand, a commit of its own or a CI definition that two members changed makes it need one at its own head. "
                                  "Only this verb writes the mark: a qargi review check by hand, a member and an import of a lead-state bundle never do. It is no signature: who can write the lead's state can write it. "
-                                 "The sign-off is shown by feature status, feature verify and the plan of feature finish; no verb accepts or refuses anything because of it. " + FLOW_UNREACHABLE_NOTE),
+                                 "The sign-off is shown by feature status, feature verify and the plan of feature finish. A finish without the owner's words needs it (code finish-needs-review); one with them does not. " + FLOW_UNREACHABLE_NOTE),
                            examples=["qargi feature review login", "qargi feature review login --again"]),
             "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")],
                            [PROJECT_OPT, opt("--on", "run the suite on another host, asked over ssh: DEST is a destination of ssh that needs no question (a host of its configuration, USER@HOST or ssh://USER@HOST:PORT)", "DEST"),
@@ -617,7 +626,7 @@ COMMANDS = {
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
                            [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
-                                 "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. "
+                                 "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. " + FINISH_AUTO_NOTE + "With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. "
                                  "Origin's develop is asked live with git ls-remote and never fetched, in the plan, the apply and --dry-run alike: a tip this repository does not have, "
                                  "or one develop does not contain, is refused (exit 1, code finish-develop-behind-origin, nothing fetched or changed); fetch and reconcile develop first. With the answer branches.delete_merged "
                                  "local+remote (default local) it also deletes the feature branch on origin when origin has it (asked live) and holds nothing the feature lacks; the plan shows "
@@ -662,7 +671,7 @@ COMMANDS = {
                                  + FLOW_UNREACHABLE_NOTE + " " + DRY_NOTE +
                                  " For finish it also renews no lease of the feature's lead (the marshal is asked without --renew and with --no-fetch), takes no lock and writes no intent file; a finish that was cut off is shown as it would be completed, "
                                  "with its record left as it is; an open run of the feature is a refusal (feature-runs-open) that it lists beside the ones that follow. Not for the other feature verbs (exit 2)."),
-                           examples=["qargi feature finish login --dry-run", "qargi feature finish login --dry-run --plan TOKEN",
+                           examples=["qargi feature finish login --dry-run", "qargi feature finish login --dry-run --plan TOKEN", "qargi feature finish login --plan TOKEN",
                                      'qargi feature finish login --expect-tree "$(git rev-parse feature/login^{tree})"']),
         },
     },
@@ -3884,7 +3893,7 @@ TOPICS = {
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "
-        "It refuses the tool's install.sh and lib/install_record.py (its engine) in any use. "
+        "It refuses install.sh and lib/install_record.py (its engine) in any use. "
         "The install record is install.json, install.d and install.lock. "
         "Reading stays allowed except the lead's signing key and credentials/grantee_*. It refuses git push, send-email, imap-send, p4 submit, daemon, remote changes, -c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host.",
         "A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh "

@@ -52,7 +52,9 @@ class Base(unittest.TestCase):
             if isinstance(body, int):
                 self.git("update-index", "--add", "--cacheinfo", "160000,%040d,%s" % (body, p))
                 continue
-            if os.path.lexists(full):
+            if os.path.isdir(full) and not os.path.islink(full):             # the empty directory of a submodule that git checked out
+                os.rmdir(full)
+            elif os.path.lexists(full):
                 os.unlink(full)
             if body is None:
                 self.git("rm", "-q", "--cached", p)

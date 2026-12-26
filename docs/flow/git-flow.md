@@ -119,8 +119,8 @@ refusal changes nothing.
 3. When the feature is complete (no open runs, no further tasks): `qargi feature sync NAME` (merges develop in), the advisor
    sign-off of exactly that head (`qargi feature review NAME`, [below](#the-sign-off-of-a-feature)), `qargi feature verify NAME` (the one whole-suite run per
    feature), then at once `qargi feature finish NAME`, the only merge into develop. The sign-off comes before the run because a
-   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. qargi does not check
-   this order: `feature finish` asks for the passing run and not for a sign-off.
+   pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. A finish
+   without the owner's words needs both ([Without your words](#without-your-words)); one with them asks for the passing run only.
    Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
    `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no draft (a diff that cannot be
    listed fails the check, as it stops finish), no duplicate changelog numbers, develop inside the head (read with replace objects
@@ -644,7 +644,7 @@ changelog check refuses) removes the file it wrote; one an earlier run wrote sta
 
 An `accept` gets the mark `signoff` in its entry, which binds the head, the tree and the commit of develop the review began
 at: when develop is moved back behind that commit, the feature brings more than was reviewed and the mark no longer counts. The exit status is 0 only when the head has a sign-off.
-`feature status`, `feature verify` and the plan of `feature finish` show it. **Nothing is accepted or refused because of it.**
+`feature status`, `feature verify` and the plan of `feature finish` show it, and a finish [without the owner's words](#without-your-words) needs it.
 
 **CI definitions.** When the feature changes a file that says what the hosting service runs (`lib/check-files.json` holds the patterns: everything
 under the directory of a forge except `*.md`, and the files of the common CI services), the report has
@@ -695,7 +695,7 @@ lists the reviews that say so, `unread` those whose verdict cannot be read, `fai
 
 ## A join of two features
 
-Two features that are both reviewed and waiting may share one whole-suite run, one finish and one approval, never more than two.
+Two features that are both reviewed and waiting may share one whole-suite run and one finish, never more than two.
 Start a join feature and merge each into it, then sync, verify and finish the join:
 
 ```
@@ -726,8 +726,8 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   itself or the work of an open feature that is not a member, whatever merge brought it in (`join-other-feature`), an open run of a member
   (`feature-runs-open`, the member named) and a member whose head is not inside the join because it moved after it was merged
   (`join-member-moved`: merge it again, sync, verify, then finish). `feature verify` makes the same checks, the marshal apart,
-  before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so the one
-  approval covers exactly those heads.
+  before its run (`verify-not-finishable`). The plan lists each member with its head, and the token covers those lines, so one
+  finish covers exactly those heads.
 - Once develop holds the merge, a member lands only when its current head is the one the plan named and develop holds it: its
   branch is deleted as finish deletes its own (here, and on origin under `branches.delete_merged` `local+remote` when the plan named
   its tip there) and its lease is released. A member that moved meanwhile, for example before a finish that was cut off is
@@ -736,6 +736,37 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
   failed run: a fix is a new commit on the join (or a member merged again) with its affected checks and a review, then verify.
 - A clean join of members that each have a sign-off needs none of its own; any other join does
   ([The sign-off of a feature](#the-sign-off-of-a-feature)).
+
+## Without your words
+
+`qargi feature finish NAME --plan TOKEN`, with no `--approved`, merges the feature, pushes develop and removes the branch when all of these hold. The gates of every finish come first, and
+refuse with words too: the plan token, a pass of the whole suite at the head, no open run, develop and origin where the plan saw them, the tree of the merge, the secret scan.
+
+| Condition | Holds when |
+|---|---|
+| `review` | the head has a [sign-off](#the-sign-off-of-a-feature): `accept`, or `covered` for a clean join. Disputed, damaged, none and anything unknown do not count |
+| `suite` | the history holds a pass of exactly this head, and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
+| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, not the class table (`lib/approvals.json`) |
+| `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
+| `seat` | no managed seat leads the project |
+| `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command` |
+| `deploy` | the set-up answer `branches.develop_deploys` is `false`, and no other stored project of the repository says `true` |
+| `data` | the configuration, the state and the repository are the ones the installed qargi uses: no `QARGI_CONF`, `QARGI_STATE`, `QARGI_HOME`, `HOME` or `GIT_DIR` that leads elsewhere |
+| `tool` | the installed qargi runs the finish, not that of another checkout |
+
+- The plan prints each condition with its state and says whether words are needed. The apply reads them again once the token fits, under the lock, and once more after the merge is made and scanned, right before anything moves.
+  So a revise, a rule or an answer that arrives after the plan counts.
+- Without a sign-off the finish is refused as `finish-needs-review`. That is something to get (`qargi feature review NAME`) and no question to the owner. Anything else that fails refuses it as
+  `finish-needs-words`, each reason named. Neither moves anything. With `--approved` none of the nine counts, and the finish is what it was before.
+- `paths` compares the head with the commit where the feature parted from develop. Both names of a moved file and a change of mode count; a path that was changed and changed back does not. CI definitions are not on the list, because the sign-off names and accepts each one.
+- The set-up answer is asked once, by `qargi project init`, `new` and `attach`. A project stored before that has none, so its first finish without words is refused and names the answer and the command that stores it.
+- A separate clone of the same origin is another repository here: a project that is stored for it is not found.
+- Code of qargi that decides what is asked, other than the class table, is not on the list of `paths`. The review of the change is what guards it.
+- A finish that was cut off is completed without words when the audit log shows that this very finish was begun so and develop holds the merge it names, or when nothing moved here yet and every condition holds now.
+  One that was begun with words takes words again, unless the same holds.
+- The audit log has a line before anything moves (`feature:finish-begin`) and one after (`feature:finish`), with empty words, `by qargi's rule`, the merge, the head, the merged tree, develop before, the suite run and the review entries.
+- **Nobody watches CI after the push yet.** A red run on develop is found by whoever looks: look at it yourself before you start other work on develop.
+- `qargi prefs set --person finish=ask` brings the question back for every project, `--project NAME finish=ask` for one.
 
 ## A dry run before asking the owner
 

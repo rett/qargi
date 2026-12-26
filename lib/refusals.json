@@ -621,6 +621,26 @@
       "message": "{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); this run moved nothing",
       "next": {"lead": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here", "host": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here"}
     },
+    "finish-needs-review": {
+      "rule": "feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges",
+      "why": "nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "head": "sha"},
+      "message": "{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner",
+      "next": {"lead": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner", "host": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner"}
+    },
+    "finish-needs-words": {
+      "rule": "feature finish goes without the owner's words only when all of its conditions hold",
+      "why": "a finish moves the development branch that others use: without words it only goes where the review and the checks are what decides, and the owner kept no question",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "conditions": "label-list"},
+      "message": "the finish of {branch} has no words of the owner, and not every condition of one without them holds ({conditions})",
+      "next": {"lead": "show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR", "host": "show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR"}
+    },
     "finish-suite-unproven": {
       "rule": "feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges",
       "why": "a pass counts only for the exact tree it ran on, and a failed step stops the run: a run that failed, ran at another head, ran another test command or another verify.environment, a pass whose record holds no tree (an older qargi wrote it, so it shows no tree the suite ran on), or no run at all, is no evidence for the merge, and the record the finish carries to develop must be the very pass it checked",

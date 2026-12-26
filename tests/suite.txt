@@ -132,6 +132,11 @@ full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow
 full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/gitflow.sh lib/history.py lib/lead_usage.py lib/refusals.json
 # What counts as a sign-off (lib/signoff.py), on scratch repositories and written histories: recorded on a second host, not the reference machine.
 fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check-files.json lib/history.py lib/reports.py tests/test_signoff.py
+# The finish without the owner's words (lib/finish_auto.py): its answers on scratch repositories and written histories, and the verb itself, one refusal for each condition that
+# fails alone and the completion of a finish that was cut off. Recorded on a second host, not the reference machine.
+fast | par | 300 | 5 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
+full | par | 900 | 170 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
+full | par | 900 | 126 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
 # The sign-off of a feature (qargi feature review), in four steps that share tests/feature_review_setup.sh: each review by the stand-in runtime is a whole local run
 # (prepare, run, verify, check, clean). Not measured on the reference machine but on a second host that carried other work; re-recorded at the next whole run.
 full | par | 900 | 148 | bash tests/test_feature_review.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review.sh

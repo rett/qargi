@@ -3,6 +3,9 @@
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
 622 bash tests/test_flow.sh
+154 bash tests/test_finish_auto.sh
+114 bash tests/test_finish_auto_begun.sh
+4 python3 tests/test_finish_auto.py
 134 bash tests/test_feature_review.sh
 145 bash tests/test_feature_review_again.sh
 135 bash tests/test_feature_review_session.sh

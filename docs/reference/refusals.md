@@ -56,6 +56,8 @@ compares them with that page.
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
+| [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges |
+| [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
 | [`upgrade-needs-words`](#upgrade-needs-words) | approval | 1 | live | An upgrade goes without the owner's words only when all of its conditions hold |
 | [`upgrade-rules-unread`](#upgrade-rules-unread) | approval | 1 | live | While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag |
 | [`upgrade-unsigned`](#upgrade-unsigned) | approval | 1 | live | With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag |
@@ -407,6 +409,24 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} was given --approved inside a member run or a nested call`
 - Next, for a lead: report the refusal and the plan token in your report; the lead applies the plan after the owner approves it
+
+### finish-needs-review
+
+- Rule: feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges.
+- Why: nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for.
+- Exit 1, live.
+- Fields: `branch` (ref), `head` (sha).
+- Message: `{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner`
+- Next, for a lead: get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner
+
+### finish-needs-words
+
+- Rule: feature finish goes without the owner's words only when all of its conditions hold.
+- Why: a finish moves the development branch that others use: without words it only goes where the review and the checks are what decides, and the owner kept no question.
+- Exit 1, live.
+- Fields: `branch` (ref), `conditions` (label-list).
+- Message: `the finish of {branch} has no words of the owner, and not every condition of one without them holds ({conditions})`
+- Next, for a lead: show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR
 
 ### upgrade-needs-words
 

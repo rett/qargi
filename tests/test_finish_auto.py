@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""What the conditions of a finish without the owner's words read (lib/finish_auto.py), asked of a scratch repository: the paths of a feature that are asked about (the
+class table in qargi's own repository, submodules, the owner's ask_paths; renames, a change of mode and what was changed back), the patterns of ask_paths, what counts
+as a run of the head, and the form of the output that lib/feature.sh takes. The verb itself is tests/test_finish_auto.sh. Run: python3 tests/test_finish_auto.py"""
+import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIB = os.path.join(os.path.dirname(HERE), "lib")
+sys.path[:0] = [HERE, LIB]
+import finish_auto as F  # noqa: E402
+import test_signoff  # noqa: E402
+
+
+class Base(test_signoff.Base):
+    def setUp(self):
+        super().setUp()
+        self.conf = os.path.join(self.home, ".qargi", "config")
+        os.environ.pop("QARGI_CONF")
+        os.environ.pop("QARGI_STATE")
+        os.makedirs(os.path.join(self.conf, "projects"))
+        os.makedirs(os.path.join(self.conf, "preferences", "projects"))
+        self.answers("app", self.repo, branches={"develop_deploys": False})
+
+    def answers(self, name, path, **more):
+        with open(os.path.join(self.conf, "projects", name + ".json"), "w") as f:
+            json.dump(dict({"schema": 1, "project": name, "repo": {"path": path}, "test_command": "true"}, **more), f)
+
+    def raw(self, line):
+        d = os.path.join(self.home, ".qargi", "state", "history")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "app.jsonl"), "a") as f:
+            f.write(line + "\n")
+
+    def ask(self, *words):
+        path = os.path.join(self.conf, "preferences", "person.json")
+        with open(path, "w") as f:
+            json.dump({"schema": 1, "values": {"ask_paths": {"value": list(words), "since": "2026-01-01T00:00:00Z"}}}, f)
+        os.chmod(path, 0o600)
+
+    def rows(self, branch="f", *more, develop=None, **env):
+        """{id: (state, text)} of the program itself, and its two first lines."""
+        args = [sys.executable, "-I", os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head",
+                self.git("rev-parse", "refs/heads/feature/" + branch), "--develop", develop or self.git("rev-parse", "refs/heads/develop"), *more]
+        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, **env))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        lines = [x.split("\t") for x in r.stdout.splitlines()]
+        self.assertEqual([x[0] for x in lines], ["run", "entry", *F.CHECKS, "end"], r.stdout)
+        return {x[0]: tuple(x[1:]) for x in lines[2:-1]}
+
+    def paths(self, branch="f"):
+        return self.rows(branch)["paths"]
+
+
+class Paths(Base):
+    def test_a_plain_change_is_not_asked_about(self):
+        self.feature("f", {"x": "1\n", "docs/y": "1\n", ".github/workflows/a.yml": "on: push\n"})
+        self.assertEqual(self.paths(), ("ok", "none of the 3 changed path(s) is one the owner is asked about"))     # a CI definition is the sign-off's to name
+
+    def test_a_submodule_is_asked_about_however_it_changes(self):
+        self.git("checkout", "-q", "develop")
+        self.commit("sub", {"lib": 7, "old": 8, ".gitmodules": "x\n"})
+        for name, files in (("f", {"new": 9}), ("g", {"lib": 9}), ("h", {"old": None})):
+            self.feature(name, files)
+            state, text = self.paths(name)
+            self.assertEqual((state, "(a submodule)" in text), ("no", True), (name, text))
+        self.feature("i", {".gitmodules": "y\n"})
+        self.assertEqual(self.paths("i"), ("no", "it changes .gitmodules (a submodule)"))
+        self.feature("j", {"lib": None})
+        self.commit("a directory in its place", {"lib/x": "1\n"})
+        self.assertIn("lib (a submodule)", self.paths("j")[1])
+
+    def test_no_setting_and_no_attribute_hides_a_submodule(self):
+        self.feature("f", {"lib": 7, ".gitattributes": "* -diff\n"})
+        self.git("config", "diff.ignoreSubmodules", "all")
+        self.assertEqual(self.paths(), ("no", "it changes lib (a submodule)"))
+
+    def test_the_class_table_of_qargis_own_repository(self):
+        self.feature("f", {F.TABLE: "{}\n"})
+        self.assertEqual(self.paths()[0], "ok")                      # another project may have a file of that name
+        self.git("checkout", "-q", "develop")
+        self.commit("the tool", {"bin/qargi": "x\n", "lib/approvals.py": "x\n", F.TABLE: "{}\n"})
+        self.feature("g", {F.TABLE: '{"a": 1}\n'})
+        self.assertEqual(self.paths("g"), ("no", "it changes lib/approvals.json (the table of what qargi asks)"))
+        self.feature("h", {F.TABLE: None, "bin/qargi": None, "lib/approvals.py": None})
+        self.assertEqual(self.paths("h")[0], "no")                   # the files that show whose repository it is, removed with it
+        self.feature("i", {"lib/approvals.py": "y\n"})
+        self.assertEqual(self.paths("i")[0], "ok")
+
+    def test_the_whole_feature_counts_and_what_was_changed_back_does_not(self):
+        self.git("checkout", "-q", "develop")
+        self.commit("files", {"ci/a": "a\nb\nc\nd\n", "ci/run": "x\n"})
+        self.ask("ci")
+        self.feature("f", {"ci/a": "other\n"})
+        self.commit("later", {"z": "1\n"})
+        self.assertEqual(self.paths(), ("no", "it changes ci/a (the owner's rule ask_paths 'ci')"))
+        self.commit("back", {"ci/a": "a\nb\nc\nd\n"})
+        self.assertEqual(self.paths()[0], "ok")
+        self.feature("g", {"ci/a": None, "moved": "a\nb\nc\nd\n"})      # moved away: the old name counts
+        self.assertEqual(self.paths("g")[0], "no")
+        self.feature("h", {"z": "1\n"})
+        self.git("update-index", "--chmod=+x", "ci/run")
+        self.git("commit", "-q", "-m", "mode")
+        self.assertEqual(self.paths("h"), ("no", "it changes ci/run (the owner's rule ask_paths 'ci')"))
+
+    def test_a_path_with_a_line_feed_makes_no_line_of_its_own(self):
+        self.ask("evil*")
+        self.feature("f", {"evil\nreview\tok\tx": "1\n"})
+        self.assertEqual(self.paths()[0], "no")
+
+    def test_the_patterns(self):
+        for pattern, yes, no in (("infra/", ["infra/a", "infra/a/b"], ["infra", "x/infrared"]), ("infra/**", ["infra/a", "infra/a/b"], ["other/a"]), ("*.tf", ["a.tf", "x/y/b.tf"], ["a.tfx"]),
+                                 ("**/secret.yml", ["secret.yml", "a/b/secret.yml"], ["secret.yaml"]), ("./deploy/*.sh", ["deploy/a.sh"], ["x/deploy/a.sh"]), ("/Makefile", ["Makefile"], ["makefile"]),
+                                 ("Makefile", ["sub/Makefile"], []), ("a/b", ["a/b", "a/b/c"], ["x/a/b", "a/bc"])):
+            for path in yes:
+                self.assertTrue(F.touches(pattern, path), (pattern, path))
+            for path in [p for p in no if (pattern, p) != ("infra/", "infra")]:
+                self.assertFalse(F.touches(pattern, path), (pattern, path))
+
+
+class Runs(Base):
+    def run_of(self, head, result, n, **more):
+        self.raw(json.dumps(dict({"schema": 1, "kind": "qargi-history-entry", "entry_kind": "suite", "id": "%016x" % (900 + n), "project": "app", "head": head, "result": result,
+                                  "started": "2026-01-01T00:00:%02dZ" % n}, **more)))
+
+    def suite(self):
+        return self.rows()["suite"]
+
+    def test_what_counts_as_a_run_that_did_not_pass(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.assertEqual(self.suite()[0], "no")
+        self.run_of(h, "fail", 1)
+        self.run_of(h, "pass", 2)
+        self.assertEqual(self.suite(), ("ok", "a pass at this head, and one run of it that did not pass"))
+        for n in range(3, 6):
+            self.run_of("3" * 40, "fail", n)                          # another head
+        self.raw('{"attempt":1,"entry_kind":"suite","head":"%s","res' % ("3" * 40))
+        self.raw('{"attempt":1,"entry_kind":"check","head":"%s","res' % h)      # no whole-suite run
+        self.assertEqual(self.suite()[0], "ok")
+
+    def test_a_cut_off_line_counts_unless_it_names_another_head(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.run_of(h, "pass", 1)
+        self.raw('{"attempt":1,"entry_kind":"suite","head":"%s","res' % ("3" * 40))
+        self.assertEqual(self.suite()[0], "ok")
+        self.raw('{"attempt":1,"entry_kind":"suite","he')
+        state, text = self.suite()
+        self.assertEqual((state, "qargi history repair" in text), ("no", True), text)
+
+    def test_the_runs_of_every_project_of_the_repository_count(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.run_of(h, "pass", 1)
+        self.answers("two", self.repo)
+        with open(os.path.join(self.home, ".qargi", "state", "history", "two.jsonl"), "w") as f:
+            for n in (2, 3):
+                f.write(json.dumps({"kind": "qargi-history-entry", "entry_kind": "suite", "id": "%016x" % n, "head": h, "result": "fail", "started": "x"}) + "\n")
+        self.assertIn("2 whole-suite runs of this head did not pass", self.suite()[1])
+
+
+class Told(Base):
+    def test_what_cannot_be_told_is_no(self):
+        self.feature("f", {"x": "1\n"})
+        rows = self.rows(develop=self.git("rev-parse", "feature/f"))      # develop is not where the plan says
+        self.assertEqual(rows["data"][0], "no")
+        self.answers("app", self.repo, branches={"develop_deploys": "no"})
+        self.assertEqual(self.rows()["deploy"][0], "no")
+        self.answers("app", self.repo, marshal={"seat": None})
+        self.assertEqual(self.rows()["seat"][0], "no")
+
+    def test_the_second_project_is_found_by_its_git_directory(self):
+        self.feature("f", {"x": "1\n"})
+        os.makedirs(os.path.join(self.repo, "part"))
+        clone = os.path.join(self.dir, "clone")
+        self.git("clone", "-q", self.repo, clone)
+        for path, want in ((os.path.join(self.repo, "part"), "no"), (clone, "ok"), (os.path.join(self.dir, "gone"), "ok")):
+            self.answers("two", path, test_command="false")
+            self.assertEqual(self.rows()["checks"][0], want, path)
+
+
+if __name__ == "__main__":
+    unittest.main()

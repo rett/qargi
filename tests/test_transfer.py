@@ -889,7 +889,7 @@ class Import(Env):
         self.assertNotIn("the push answers", err)
         # the set-up answer branches.develop_deploys: no archive brings a no, and none takes the yes of this machine away
         got, err = imported({"branches": {"develop_deploys": False}}, {}, "f.tar.gz")
-        self.assertNotIn("branches", got)
+        self.assertEqual(got.get("branches", {}), {})
         self.assertIn("would add, change or remove branches.develop_deploys, " + note, err)
         for n, theirs in enumerate(({"branches": {"develop_deploys": False}}, {})):
             got, err = imported(theirs, {"branches": {"develop_deploys": True}}, "g%d.tar.gz" % n)
