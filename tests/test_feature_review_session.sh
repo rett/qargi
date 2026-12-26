@@ -60,7 +60,7 @@ grep -q 'cannot be read' <<<"$(note_of two sess)" && no "a torn line of a suite 
 printf '\n{"torn' >> "$HF"; SF=two srev --again
 { [ "$rc" = 1 ] && [ "$(code)" = signoff-history-damaged ] && saw 'cannot be read: line [0-9]+ of' && saw 'qargi history repair'; } && ok "with any other no review is started, and the line is named" || no "damaged: rc=$rc $(out)"
 QARGI_MEMBER_RUN=$T/scr/qargi.aaaaaa run "$DA" history repair --project sess; { [ "$rc" = 1 ] && saw 'not available in a member run'; } && ok "a member cannot repair it" || no "member repair: rc=$rc $(out)"
-QARGI_ACTOR=lead-one:coord:odd:1 run "$DA" history repair --project sess; { [ "$rc" = 1 ] && saw 'refused under a coordinator label' && grep -q torn "$HF"; } && ok "nor a coordinator" || no "actor repair: rc=$rc $(out)"
+QARGI_ACTOR=lead-one:coord:odd:1 run "$DA" history repair --project sess; { [ "$rc" = 2 ] && saw 'a coordinator does not run history repair' && grep -q torn "$HF"; } && ok "nor a coordinator" || no "actor repair: rc=$rc $(out)"
 run "$DA" history repair --project sess
 { [ "$rc" = 0 ] && ! grep -q torn "$HF" && [ "$(grep -c torn "$(sed -n 's/^kept: //p' "$T/o")")" = 2 ] && grep -q '"history:repair"' "$T/s/audit.log"; } && ok "history repair moves both to a kept file and logs it" || no "repair: rc=$rc $(out)"
 run "$DA" history repair --project sess; { [ "$rc" = 0 ] && saw 'nothing was changed'; } && ok "and then there is nothing left to repair" || no "second repair: rc=$rc $(out)"

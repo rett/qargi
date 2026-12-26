@@ -948,8 +948,6 @@ def repair_main(project):
     import procenv
     if marshal_refs.in_member_run():
         raise HistoryError("history repair is not available in a member run: the history is the lead's; report what you need in your task output")
-    if os.environ.get("QARGI_ACTOR"):                      # the one form of history that writes: the table of a coordinator's verbs lists history as one that reads
-        raise HistoryError("history repair is refused under a coordinator label (QARGI_ACTOR): the history is the lead's; the lead runs it")
     done = repair(project)
     if done is None:
         return emit("the history of %s can be read whole: nothing was changed\n" % project)

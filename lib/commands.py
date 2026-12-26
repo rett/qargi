@@ -3714,6 +3714,8 @@ ACTOR_OPTS = {
     ("packs", "outdated"): ("--online",),                                                # it asks each origin for its ref (the lead's, audited)
     ("packs", "check"): ("--archive-unmanaged",),                                        # its plan and apply move files out of a checkout
 }
+# ACTOR_WORDS     (area, verb) of a verb whose first word may be a name, an option or an action -> the actions of it that are the lead's (the form of a reader that writes)
+ACTOR_WORDS = {("history", ""): ("repair",)}
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
 TOPICS = {
