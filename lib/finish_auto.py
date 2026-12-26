@@ -93,7 +93,8 @@ class Finish:
 
     def suite(self):
         """The runs of exactly this head, of every project of the repository, whatever command they ran. A run that was cut off is no pass, so it counts with the failed
-        ones; a line that cannot be read counts as a run of this head unless it says otherwise."""
+        ones; a line that cannot be read counts as a run of this head unless it says otherwise. A pass of another host (it has a `host`) is what that host says of itself,
+        so a finish that has no other goes with the owner's words, as docs/reference/suite-serve.md says."""
         passed, bad, torn = [], [], []
         for name in self.here:
             data = H.data(name)
@@ -101,12 +102,15 @@ class Finish:
                 if e["entry_kind"] == "suite" and e.get("head") == self.a.head:
                     (passed if e.get("result") == "pass" else bad).append(e)
             torn += ["line %d of %s" % (n, H.history_path(name)) for n, _, line, _ in H.unreadable(data) if H.parse(line)[1] and not self.elsewhere(line)]
-        if passed:
-            self.run = str(passed[-1]["id"])
+        mine = [e for e in passed if "host" not in e]
+        if mine:
+            self.run = str(mine[-1]["id"])
         if torn:
             return False, "the history has what cannot be read and may be a failed run of this head (%s); qargi history repair moves it out" % some(torn)
         if not passed:
             return False, "the history holds no pass of this head, so whether runs failed before it cannot be told"
+        if not mine:
+            return False, "the pass of this head is of a run on another host (%s)" % some([H.vis(str(e["host"]))[:80] for e in passed])
         if len(bad) > FAILED_RUNS:
             return False, "%d whole-suite runs of this head did not pass before one did (%s)" % (len(bad), some(["%s, ran %s" % (e.get("result"), e.get("started")) for e in bad]))
         return True, "a pass at this head, and %s" % ("no run of it that did not pass" if not bad else "one run of it that did not pass")

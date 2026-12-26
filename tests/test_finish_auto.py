@@ -142,6 +142,13 @@ class Runs(Base):
         self.raw('{"attempt":1,"entry_kind":"check","head":"%s","res' % h)      # no whole-suite run
         self.assertEqual(self.suite()[0], "ok")
 
+    def test_a_pass_of_another_host_alone_does_not_do(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.run_of(h, "pass", 1, host="other-host")
+        self.assertEqual(self.suite(), ("no", "the pass of this head is of a run on another host (other-host)"))
+        self.run_of(h, "pass", 2)
+        self.assertEqual(self.suite()[0], "ok")
+
     def test_a_cut_off_line_counts_unless_it_names_another_head(self):
         h = self.feature("f", {"x": "1\n"})
         self.run_of(h, "pass", 1)

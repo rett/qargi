@@ -45,6 +45,7 @@ failed_run fail 00000000000000f1; finish fa --plan "$TOK" --dry-run
 failed_run fail 00000000000000f2; refused fa finish-needs-words suite "two failed runs of the head"
 cp "$T/hist" "$HF"; failed_run fail 00000000000000f1; failed_run interrupted 00000000000000f3; refused fa finish-needs-words suite "a failed and a cut-off run of the head"
 cp "$T/hist" "$HF"; printf '{"attempt":1,"entry_kind":"suite","res' >> "$HF"; refused fa finish-needs-words suite "a line of the history that cannot be read"
+jq -c 'if .entry_kind == "suite" then .host = "other-host" else . end' "$T/hist" > "$HF"; refused fa finish-needs-words suite "a pass of another host alone"
 grep -v '"entry_kind":"suite"' "$T/hist" > "$HF"; refused fa finish-needs-words suite "a history without the pass"
 cp "$T/hist" "$HF"
 rules person ask_paths '["a.*"]'; refused fa finish-needs-words paths "a path of the owner's ask_paths"
