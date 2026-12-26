@@ -69,8 +69,8 @@ members, and a session outside the repository of a stored project do not get the
 
 What the start text says runs by itself comes from the class table (`lib/approvals.json`), so it is what the verbs of the installed version do. A verb the table
 does not class is not declared free. The text also names what is on the list of what is asked each time although its verb does not ask yet, so that the lead asks:
-a change of `test_command` or `gates`, `qargi local clean RUN --discard`, and a push or a merge into a long-lived branch made by hand with git that the
-project's `lead.push` grant does not cover. The rules take at
+a change of `test_command`, `gates` or `budget_cents`, `qargi local clean RUN --discard`, and any push, and a merge into a long-lived branch, made by hand
+with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. The rules take at
 most 4200 characters; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
 the open features and the memory tiers get what is left. When the rules cannot be put together, one line tells the session to ask before every operation that
 changes something others use.

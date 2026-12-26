@@ -306,7 +306,7 @@ class Cards(unittest.TestCase):
         text = RC.card("lead")["card"]
         for need in ("--plan TOKEN --approved", "--dry-run", "qargi local list", "qargi release fix VER --record", "no approval", "inside the cut", "own plan",
                      "qargi ref record", "qargi ref note", "owner's own words", "cannot tell relayed words apart",
-                     "By hand with git, a push or a merge into a long-lived branch is asked, unless lead.push covers it"):
+                     "Plain git: any push, and any merge into a long-lived branch, is asked; lead.push covers only its pattern's pushes"):
             self.assertIn(need, text)
         for area in RC.plan_areas():
             self.assertIn(area, text.split("by area:")[1].split("(")[0])

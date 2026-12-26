@@ -59,7 +59,7 @@ class Table(unittest.TestCase):
 
     def test_the_forms_the_verb_lets_through_are_the_leads_to_ask(self):
         text = "; ".join(A.lead_asks(DOC))
-        for need in ("test_command or gates", "local clean RUN --discard", "gate merge", "render", "cloud account", "skill"):
+        for need in ("test_command, gates or budget_cents", "local clean RUN --discard", "gate merge", "render", "cloud account", "skill"):
             self.assertIn(need, text)
         self.assertIn("runs-archive", DOC["verbs"]["local clean"]["undo"])
 

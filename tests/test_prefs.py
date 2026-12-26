@@ -510,8 +510,8 @@ class Delivery(Case):
 
     def test_a_push_by_hand_is_said_without_a_memory_tier_and_without_a_start_hook(self):
         for text in (self.hook(), self.card("--project", "demo")):
-            self.assertIn("a push, or a merge into a long-lived branch, by hand with git and not by a verb of qargi, unless the project's lead.push grant covers it", text)
-            self.assertIn("By hand with git, a push or a merge into a long-lived branch is asked", text.split("Lead card")[1])
+            self.assertIn("any push, and a merge into a long-lived branch, by hand with git and not by a verb of qargi; the project's lead.push grant covers only pushes of its branch pattern", text)
+            self.assertIn("Plain git: any push, and any merge into a long-lived branch, is asked; lead.push covers only its pattern's pushes", text.split("Lead card")[1])
 
     def test_only_a_members_run_is_given_no_rules(self):
         root = os.path.join(self.t, "tool")

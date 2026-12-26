@@ -10,7 +10,7 @@
     {"id": "money", "say": "money and resources outside this machine", "why": "a bill, or a change this machine has no way back from"},
     {"id": "trust", "say": "programs and text from outside that are to be trusted", "why": "they run as the owner"},
     {"id": "loss", "say": "removing work that is not kept anywhere", "why": "it is gone"},
-    {"id": "by-hand", "say": "a push, or a merge into a long-lived branch, by hand with git and not by a verb of qargi, unless the project's lead.push grant covers it", "why": "others build on what is pushed, and no verb checked it"}
+    {"id": "by-hand", "say": "any push, and a merge into a long-lived branch, by hand with git and not by a verb of qargi; the project's lead.push grant covers only pushes of its branch pattern", "why": "others build on what is pushed, and no verb checked it"}
   ],
   "verbs": {
     "agent refresh": {"class": "go", "say": "refreshing the file of a local member", "why": "a generated file is written again", "undo": "refresh again"},
@@ -85,13 +85,13 @@
     "prefs unset": {"class": "terminal", "group": "authority", "why": "only a change that makes qargi ask less needs the terminal", "undo": "set the old value again"},
     "project adopt": {"class": "ask", "group": null, "why": "it sets a project up or takes it away", "undo": "run the opposite verb; removed answers are gone", "say": "setting up or removing a project"},
     "project attach": {"class": "ask", "group": null, "why": "it sets a project up or takes it away", "undo": "run the opposite verb; removed answers are gone", "say": "setting up or removing a project"},
-    "project init": {"class": "lead", "group": "checks", "why": "the stored checks are replaced", "undo": "store the old answers again", "lead": "changing test_command or gates"},
+    "project init": {"class": "lead", "group": "checks", "why": "the stored checks are replaced", "undo": "store the old answers again", "lead": "changing test_command, gates or budget_cents"},
     "project link": {"class": "ask", "group": null, "why": "it sets a project up or takes it away", "undo": "run the opposite verb; removed answers are gone", "say": "setting up or removing a project"},
     "project new": {"class": "ask", "group": null, "why": "it sets a project up or takes it away", "undo": "run the opposite verb; removed answers are gone", "say": "setting up or removing a project"},
     "project remove": {"class": "ask", "group": null, "why": "it sets a project up or takes it away", "undo": "run the opposite verb; removed answers are gone", "say": "setting up or removing a project"},
-    "project set": {"class": "ask", "group": "authority", "why": "some answers say who may push, sign or skip a check; the others need no words", "undo": "set the old value again", "lead": "changing test_command or gates"},
+    "project set": {"class": "ask", "group": "authority", "why": "some answers say who may push, sign or skip a check; the others need no words", "undo": "set the old value again", "lead": "changing test_command, gates or budget_cents"},
     "project unlink": {"class": "ask", "group": null, "why": "it sets a project up or takes it away", "undo": "run the opposite verb; removed answers are gone", "say": "setting up or removing a project"},
-    "project unset": {"class": "ask", "group": "authority", "why": "some answers say who may push, sign or skip a check; the others need no words", "undo": "set the old value again", "lead": "changing test_command or gates"},
+    "project unset": {"class": "ask", "group": "authority", "why": "some answers say who may push, sign or skip a check; the others need no words", "undo": "set the old value again", "lead": "changing test_command, gates or budget_cents"},
     "provider accept": {"class": "ask", "group": "trust", "why": "a program runs as the owner, or a protection is said to hold", "undo": "disable or remove it; what it did stays done"},
     "provider attest": {"class": "ask", "group": "trust", "why": "a program runs as the owner, or a protection is said to hold", "undo": "disable or remove it; what it did stays done"},
     "provider disable": {"class": "ask", "group": "trust", "why": "a program runs as the owner, or a protection is said to hold", "undo": "disable or remove it; what it did stays done"},
