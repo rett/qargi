@@ -6,8 +6,9 @@
                                                    and the uncommitted, untracked and ignored files as they are on disk: no git runs in it. The run's registry line comes on standard input
   run_archive.py path STATE NAME PATH              archives one directory or file that no run accounts for
   run_archive.py files STATE NAME DIR              archives the files of the directory DIR that standard input names (relative, each ended by a NUL byte; a directory: all of it)
-  run_archive.py stamp [LIVE] [--gen LABEL OUT]... a sha256 over the names, modes, sizes and times of what `run` would archive; `stamp --path PATH`: of what `path` would
-  run_archive.py count DIR                         "FILES BYTES STAMP" of what `files` would archive, with the same standard input; exit 1 when that is over the limit
+  run_archive.py stamp [LIVE] [--gen LABEL OUT]... a sha256 over the names, modes, sizes and times (of the content and of the entry) of what `run` would archive; `stamp --path PATH`: of what `path` would
+  run_archive.py count DIR                         "FILES BYTES STAMP" of what `files` would archive, with the same standard input; exit 1 with the reason when
+                                                   they could not be archived: over the limit, one that cannot be read, a repository with a part elsewhere
 
 `run`, `path` and `files` write STATE/runs-archive/NAME-DIGEST.tar.gz (DIGEST: 12 hex digits of the sha256 of its list of entries) and print
 "archive PATH BYTES ENTRIES", then "left out: N ..." for sockets, pipes and devices, which hold no work. They print "nothing" when there is nothing to archive. The last line is
@@ -282,15 +283,17 @@ def chosen(path, only):
 
 
 def stamp(sources, seen=None):
-    """The digest of what the sources look like; SEEN, a list, takes (mode, size) of each entry."""
+    """The digest of what the sources look like. The time of the entry (ctime) shows a file that was rewritten with its size and its old time put back.
+    SEEN, a list, takes (name, mode, size, whether it can be read) of each entry."""
     h = hashlib.sha256()
 
     def line(p, rel):
         try:
             st = os.lstat(p)
-            h.update(b"%s\0%d\0%d\0%d\n" % (os.fsencode(rel), st.st_mode, st.st_size, st.st_mtime_ns))
+            h.update(b"%s\0%d\0%d\0%d\0%d\n" % (os.fsencode(rel), st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
             if seen is not None:
-                seen.append((st.st_mode, st.st_size))
+                need = os.R_OK | os.X_OK if stat.S_ISDIR(st.st_mode) else os.R_OK if stat.S_ISREG(st.st_mode) else 0
+                seen.append((rel, st.st_mode, st.st_size, not need or os.access(p, need)))
         except OSError as e:
             h.update(b"%s\0unread %d\n" % (os.fsencode(rel), e.errno or 0))
 
@@ -336,10 +339,16 @@ def main(argv):
         if cmd == "count" and len(rest) == 1:
             seen = []
             got = stamp([Source("", rest[0], only=tree_of(sys.stdin.buffer.read()))], seen)
-            size = sum(n for m, n in seen if stat.S_ISREG(m))
+            size = sum(n for _, m, n, _ in seen if stat.S_ISREG(m))
+            shut = [rel for rel, _, _, ok in seen if not ok]
+            if shut:
+                raise OSError("%s cannot be read" % ascii(shut[0].lstrip("/")))
+            out = elsewhere("", [(rel, "dir" if stat.S_ISDIR(m) else "link" if stat.S_ISLNK(m) else "file") for rel, m, _, _ in seen])
+            if out:
+                raise OSError("%s keeps a part of a repository outside of it, so the archive would not hold its commits" % ascii(out.lstrip("/")))
             if size + HEADER * len(seen) > LIMIT:
                 raise OSError("they hold more than %d MiB, the most that is archived without asking" % (LIMIT >> 20))
-            print("%d %d %s" % (sum(not stat.S_ISDIR(m) for m, _ in seen), size, got))
+            print("%d %d %s" % (sum(not stat.S_ISDIR(m) for _, m, _, _ in seen), size, got))
             return 0
         if cmd == "path" and len(rest) == 3:
             sources = [Source("", rest[2])]

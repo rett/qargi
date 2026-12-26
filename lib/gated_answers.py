@@ -707,7 +707,10 @@ def check_peers(name, new, old):
         if peer == name:
             continue
         if not isinstance(doc, dict):
-            raise ValueError("the stored answers of %s cannot be read" % peer)
+            import help
+            where = next((f for f in help.project_files() if os.path.basename(f) == peer + ".json"), peer + ".json")
+            raise ValueError("the stored answers of %s cannot be read, so whether it holds this repository is not known: %s. Correct that file (qargi project validate "
+                             "FILE says what is wrong with it), then run this again" % (peer, where))
         if held(path) == here:
             rows += [(peer, p, theirs, mine) for p, theirs, mine, kind in check_changed(new, doc) if kind == "changed"]
     return rows

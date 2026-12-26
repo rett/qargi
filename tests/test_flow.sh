@@ -646,6 +646,20 @@ ta8=$(git -C "$R8" rev-parse agent/ta) tc8=$(git -C "$R8" rev-parse agent/tc) si
 [ $rc = 2 ] && grep -q "member-lead-verb" <<<"$out" && [ "$(git -C "$R8" for-each-ref --format='%(refname)' refs/heads | sort | md5sum)" = "$heads8" ] && ok "a member run is refused the apply" || no "member prune: rc=$rc $out"
 # a worktree whose files are not archived, or change, stays with its branch; the other branches go on
 echo more >> "$WT8/run.log"; $B prune --plan "$t" >/dev/null 2>&1 && no "a token of other files in the worktree was accepted" || ok "a file that changed since the plan makes the token stale"
+# what cannot be archived is said by the plan: the branch and its worktree are kept there already, with the reason
+wt_kept() { # TEXT PATTERN
+  out=$($B prune 2>&1)
+  { grep -qE "^  kept feature/f1: the ignored or untracked files of its worktree $WT8 cannot be archived: $2" <<<"$out" && ! grep -q 'delete local feature/f1' <<<"$out"; } && ok "$1" || no "$1: $out"
+}
+git clone -q --shared "$R8" "$WT8/build/nested" 2>/dev/null
+wt_kept "the plan keeps a worktree with a repository whose objects lie elsewhere" ".*alternates' keeps a part of a repository outside of it"
+rm -rf "$WT8/build/nested"
+truncate -s 600M "$WT8/build/big"; wt_kept "and one over the size limit" 'they hold more than 512 MiB'; rm "$WT8/build/big"
+if [ "$(id -u)" != 0 ]; then
+  mkdir "$WT8/shut"; echo kept > "$WT8/shut/a.log"; chmod 000 "$WT8/shut"; echo 'shut/' >> "$R8/.git/info/exclude"
+  wt_kept "and one with an ignored directory that cannot be read" 'git cannot list its files: .*shut'
+  chmod 700 "$WT8/shut"; rm -r "$WT8/shut"
+fi
 [ ! -e "$T/s/runs-archive" ] || mv "$T/s/runs-archive" "$T/s/runs-archive.y"; echo x > "$T/s/runs-archive"
 t=$($B prune 2>&1 | tok); out=$($B prune --plan "$t" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "kept feature/f1 and its worktree $WT8: not archived: " <<<"$out" && [ "$(tail -1 "$WT8/run.log")" = more ] && [ -f "$WT8/build/x.o" ] && git -C "$R8" rev-parse -q --verify refs/heads/feature/f1 >/dev/null; } \

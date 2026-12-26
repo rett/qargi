@@ -206,6 +206,15 @@ class Verbs(unittest.TestCase):
         r = self.q("project", "attach", held, "--name", "afp", "--url", "https://github.com/example/afp", env=dict(self.env, PUSH_TEST_EXTRA=json.dumps({"test_command": "true"})), tool=self.tool())
         self.assertEqual((r.returncode, os.path.exists(there("afp"))), (1, False), r.stdout)
         self.assertIn("other checks (demo test_command \"make check\", here \"true\")", r.stderr)
+        # an unrelated project, while the answers of another cannot be read: the file and what to do are named
+        self.write(f, doc("evil", self.repo("apart"), test_command="true"))
+        with open(there("torn"), "w") as t:
+            t.write("{")
+        r = self.q("project", "init", "evil", "--answers", f)
+        self.assertEqual((r.returncode, os.path.exists(there("evil"))), (1, False), r.stderr)
+        self.assertIn("the stored answers of torn cannot be read", r.stderr)
+        self.assertIn(there("torn") + ". Correct that file (qargi project validate FILE", r.stderr)
+        os.unlink(there("torn"))
         # the same checks are stored; a change of them is asked as ever, and once approved the two differ and other answers and init --force stay plain
         r = init("evil", doc("evil", wt, test_command="make check"))
         self.assertEqual(r.returncode, 0, r.stderr)

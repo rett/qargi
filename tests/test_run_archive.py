@@ -245,6 +245,25 @@ class Failing(Case):
             self.assertEqual(R.main(["count", str(self.clone)]), 1)
         self.assertIn("MiB", err.getvalue())
 
+    def test_the_count_says_what_could_not_be_archived(self):
+        """What the plan of a removal counts is refused there already, not only when the archive is made."""
+        nested = self.clone / "build" / "nested" / ".git" / "objects" / "info"
+        nested.mkdir(parents=True)
+        count = lambda: subprocess.run([sys.executable, "-I", str(ROOT / "lib" / "run_archive.py"), "count", str(self.clone)], input=b"build/\0", capture_output=True)
+        self.assertEqual(count().returncode, 0)
+        (nested / "alternates").write_text("/elsewhere\n")
+        r = count()
+        self.assertEqual((r.returncode, r.stdout), (1, b""))
+        self.assertIn(b"not archived: 'build/nested/.git/objects/info/alternates' keeps a part of a repository outside of it", r.stderr)
+        (nested / "alternates").unlink()
+        if os.getuid():
+            for shut in (nested, nested.parent / "f"):
+                nested.parent.joinpath("f").touch()
+                shut.chmod(0)
+                r = count()
+                shut.chmod(0o700)
+                self.assertEqual((r.returncode, b"cannot be read" in r.stderr), (1, True), r.stderr)
+
     def test_a_file_that_changes_while_it_is_archived(self):
         real, calls = R.passed, []
 
@@ -328,8 +347,15 @@ class Again(Case):
         a = stamp()
         (self.run_dir / "refs.after").write_text("a look at the refs")
         self.assertEqual(stamp(), a)
+        f = self.clone / "b.txt"                                   # the same size, and the old time put back
+        was = f.stat()
+        f.write_text(f.read_text().swapcase())
+        os.utime(f, ns=(was.st_atime_ns, was.st_mtime_ns))
+        self.assertEqual((f.stat().st_size, f.stat().st_mtime_ns), (was.st_size, was.st_mtime_ns))
+        b = stamp()
+        self.assertNotEqual(b, a)
         (self.clone / "late").touch()
-        self.assertNotEqual(stamp(), a)
+        self.assertNotEqual(stamp(), b)
 
 
 if __name__ == "__main__":

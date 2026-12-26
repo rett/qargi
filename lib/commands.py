@@ -210,7 +210,7 @@ CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and relea
                       "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the three answers and its token as the last line of standard output "
                       "and is refused (check-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the rows shown. "
                       "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none. A member run is refused (exit 2).")
-CHECK_FILE_NOTE = ("A project is not stored with other checks than the projects that hold the same repository already (check-answer-unapproved, exit 1, nothing stored). "
+CHECK_FILE_NOTE = ("A project is not stored with other checks than the projects that hold the same repository already (check-answer-unapproved, exit 1, nothing stored): a worktree or a link is the same one, a separate clone of the same origin counts as another. "
                    "The checks (test_command, gates and release.test_command; see project set) must be in the file as they are stored: a file that changes one is refused "
                    "(check-answer-unapproved, exit 1, nothing stored). With no answers stored for the project they are part of its set-up; a member run stores none (exit 2).")
 PUSH_FILE_NOTE = ("The push answers (see project set) must be in the file as they are stored or narrower (none stored: their defaults): a file that widens one is "

@@ -201,6 +201,15 @@ out=$(BASH_ENV="$T/interrupt.sh" $DA local clean --applied --legacy --scratch "$
 { [ "$rcs" = 1 ] && grep -q 'ref observation did not complete (exit 143)' <<<"$out" && [ -d "$LM1/clone" ] && [ -f "$archive" ] \
   && [ -d "$S/runs/${LM1##*/}" ] && jq -e --arg r "$LM1" 'select(.run == $r and (.cleaned | not))' "$S/local-runs.jsonl" >/dev/null; } \
   && ok "interrupted observation preserves the archived run, registry and saved product" || no "interruption: $out"
+# what is written once the archive is there, before the clean that removes the run looks at it, keeps the run: the stamp from before the archive is handed over
+cat > "$T/late.sh" <<S
+if [ "\${QARGI_ARCHIVE_RUN:-}" = "$LM1" ] && [ "\${1:-}" = clean ]; then echo late > "$LM1/out/late.txt"; fi
+S
+out=$(BASH_ENV="$T/late.sh" $DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" 2>&1); rcs=$?
+{ [ "$rcs" = 1 ] && grep -q '"code":"clean-archive-stale"' <<<"$out" && grep -q "^kept $LM1: archived to $archive, but not removed: " <<<"$out" && [ "$(cat "$LM1/out/late.txt")" = late ] \
+  && [ -d "$S/runs/${LM1##*/}" ] && ! grep -q late.txt <<<"$(tar tzf "$archive")"; } && ok "a file written after the archive of the bulk clean keeps the run" || no "late write (rc=$rcs): $out"
+rm -f "$LM1/out/late.txt" "$archive"
+tok=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1 | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p')
 out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "the owner said archive and remove them" 2>&1); rcs=$?
 { [ $rcs = 1 ] && [ ! -e "$LM1" ] && [ -d "$LM2" ] && grep -q "^kept $LM2: not archived, so not removed: qargi: an archive .* is there already and .*it is kept" <<<"$out" && grep -q '^removed 1 legacy run(s), kept 1$' <<<"$out"; } \
   && ok "an archive of the same name that does not match is never replaced: that run is kept, with its reason, and the other one is archived and removed (exit 1)" || no "apply (rc=$rcs): $out"

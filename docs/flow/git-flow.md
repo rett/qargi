@@ -929,7 +929,8 @@ the reason. A remote branch is deleted as a lease on the tip the plan showed.
 
 A worktree that goes with its branch can hold files git does not keep: ignored ones, or tracked ones that `assume-unchanged` or `skip-worktree` hides. The plan
 names their number and size, and the token covers them. They are archived in `<state>/runs-archive` first (`worktree-BRANCH-DIGEST.tar.gz`, private, read back,
-at most 512 MiB; the output and the audit line name it), and the worktree goes only when they are still as they were. When they cannot be archived or changed,
+at most 512 MiB; the output and the audit line name it), and the worktree goes only when they are still as they were. When they cannot be archived (too large, a directory that cannot be read, a repository in it whose
+objects lie elsewhere), the plan lists the branch as kept, with the reason; when they changed since,
 the branch and its worktree are kept with the reason, and no words change that: move the files away, or remove the worktree yourself.
 
 `qargi branch prune --agents [--dry-run]` is the exception to the plan: it deletes the merged `agent/*` branches of the repository at
