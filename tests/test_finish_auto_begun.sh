@@ -40,6 +40,29 @@ run env QARGI_MEMBER_RUN=1 "$DA" feature finish rb --plan "$TOK"; [ "$rc" = 2 ] 
 grep -v 'finish-begin' "$T/log" > "$log"; norules; finish rb --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip feature/rb)" = none ] && ok "with nothing moved here and every condition met it is completed without the line" || no "conditions met: rc=$rc $(out)"
 
+# a line that a crash cut off, before the one that counts, and a log that has grown large
+feature rg 'echo g > g.txt'; verify rg; review rg; cut_off rg; cp "$log" "$T/log"; rules person finish '"ask"'
+{ printf '{"ts":"2026-01-01T00:00:00Z","verb":"feature:finish-begin","deta\n\377\000\n'; yes '{"ts":"2026-01-01T00:00:00Z","verb":"feature:finish-begin","detail":"app other merge","asked":"","approved":""}' | head -n 200000; cat "$T/log"
+  yes '{"ts":"2026-01-01T00:00:00Z","verb":"backlog:add","detail":"app x","asked":"","approved":""}' | head -n 200000; } > "$log"
+finish rg --dry-run --plan "$TOK"; [ "$rc" = 0 ] && saw 'the apply of finish would go on' && ok "a torn line before it and a log of 40 MB hide no line" || no "torn or large log: rc=$rc $(out)"
+# what is not one whole line that names the finish in full does not count
+for wrong in 's/app rg merge/app rg\n merge/' 's/ tree [0-9a-f]*/ tree 1/' 's/ develop-before [0-9a-f]*/ develop-before 1/' "s/, by qargi's rule/, by qargi's rules/" 's/"nested":false}/"nested":false/'; do
+  sed "/app rg merge/{$wrong}" "$T/log" > "$log"; finish rg --plan "$TOK"
+  [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && ok "  a line that is not whole or names it otherwise does not count ($wrong)" || no "line $wrong: rc=$rc $(out)"
+done
+cp "$T/log" "$T/elsewhere.log"; rm "$log"; ln -s "$T/elsewhere.log" "$log"; s0=$(state rg); finish rg --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && [ "$(state rg)" = "$s0" ] && ok "a log that is a link does not count" || no "linked log: rc=$rc $(out)"
+rm "$log"; cp "$T/log" "$log"; finish rg --plan "$TOK"; [ "$rc" = 0 ] && [ "$(tip feature/rg)" = none ] && ok "the whole line completes it" || no "completed rg: rc=$rc $(out)"; norules
+
+# a finish that pushes nothing: develop here has to hold the merge that the line names
+feature rh 'echo h > h.txt'; answers '.branches.push_develop = false'; verify rh; review rh; plan rh
+s1=$(tip develop); PUSH_MODE=stop finish rh --plan "$TOK"; [ "$rc" = 1 ] && [ "$(tip develop)" = "$s1" ] && [ -e "$S/finish-intent/app-feature-rh.json" ] || no "(setup) the finish of rh was not cut off: rc=$rc $(out)"
+rules person finish '"ask"'; plan rh; s0=$(state rh); finish rh --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=rule"' "$T/e" && [ "$(state rh)" = "$s0" ] && ok "while develop does not hold the merge, the line does not complete a finish that pushes nothing" || no "no push, develop before: rc=$rc $(out)"
+git -C "$R" update-ref refs/heads/develop "$(jq -r '.refs[0].new' "$S/finish-intent/app-feature-rh.json")"; plan rh; finish rh --plan "$TOK"
+[ "$rc" = 0 ] && [ "$(tip feature/rh)" = none ] && ok "once develop holds it, it does" || no "no push, develop after: rc=$rc $(out)"
+norules; answers 'del(.branches.push_develop)'; git -C "$R" push -q origin develop
+
 # begun with words
 feature rc 'echo c > c.txt'; verify rc; rules person finish '"ask"'; cut_off rc --approved "yes, finish rc"
 s0=$(state rc); finish rc --plan "$TOK"

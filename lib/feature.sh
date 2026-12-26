@@ -1037,8 +1037,12 @@ auto_facts() { printf 'merge %s head %s tree %s develop-before %s suite-run %s r
 # auto_begun -> true when the audit log says that this very finish was begun without words and develop holds the merge it names: on origin, which intent_probe and
 # feat_resume_dests just asked, or here when nothing was to be pushed
 auto_begun() {
-  local line
-  line=$(jq -c --arg p "$PROJ $NAME_ARG merge $MERGED head $h " 'select(.verb == "feature:finish-begin" and .approved == "" and (.detail | type) == "string" and (.detail | startswith($p)))' "$DA_STATE/audit.log" 2>/dev/null | tail -n 1) || return 1
+  local line log=$DA_STATE/audit.log
+  # a line that a crash cut off is passed over, and only a whole line that names this finish in full counts; a log that is a link or no file is not one of qargi's
+  [ -f "$log" ] && [ ! -L "$log" ] || return 1
+  line=$(grep -aF '"feature:finish-begin"' "$log" 2>/dev/null | jq -cR --arg p "$PROJ $NAME_ARG merge $MERGED head $h tree $(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}" 2>/dev/null) develop-before $d0 suite-run " '
+    fromjson? | select(type == "object" and .verb == "feature:finish-begin" and .approved == "" and (.detail | type) == "string" and (.detail | startswith($p))
+      and (.detail[($p | length):] | test("^[0-9a-z]+ review [0-9a-z]+( [0-9a-z]+)*, by qargi\u0027s rule$")))' | tail -n 1) || return 1
   [ -n "$line" ] || return 1
   AC_RUN=$(jq -r '.detail | capture(" suite-run (?<r>\\S+)").r // ""' <<<"$line"); AC_ENTRY=$(jq -r '.detail | capture(" review (?<r>[^,]+), by qargi").r // ""' <<<"$line")
   [ -n "$pushd" ] || [ "$(sha_of develop)" = "$MERGED" ]

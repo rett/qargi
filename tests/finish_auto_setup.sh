@@ -10,20 +10,26 @@ export HOME=$T/home GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITT
 unset QARGI_CONF QARGI_STATE QARGI_HOME
 C=$HOME/.qargi/config S=$HOME/.qargi/state
 mkdir -p "$C/projects" "$C/preferences/projects" "$S" "$T/bin"
-# PUSH_MODE=lie: the atomic push of finish reaches origin and git exits 1 (the answer was lost), so the finish is cut off after its push
-REALGIT=$(command -v git); export REALGIT
-cat > "$T/bin/git" <<'W'
-#!/usr/bin/env bash
-case " $* " in *" push --porcelain --no-progress --atomic "*) [ "${PUSH_MODE:-}" != lie ] || { "$REALGIT" "$@"; exit 1; };; esac
+# PUSH_MODE=lie: the atomic push of finish reaches origin and git exits 1 (the answer was lost), so the finish is cut off after its push. PUSH_MODE=race: somebody else moves
+# origin's develop to $RACE right before it. PUSH_MODE=stop: develop here cannot be moved, so a finish that pushes nothing is cut off before it. The path of git stands
+# in the file: some callers hand on no variable but the ones they know.
+REALGIT=$(command -v git)
+{ printf '#!/usr/bin/env bash\nREALGIT=%q ORIGIN=%q\n' "$REALGIT" "$T/origin.git"; cat <<'W'
+case "${PUSH_MODE:-}: $* " in
+  lie:*" push --porcelain --no-progress --atomic "*) "$REALGIT" "$@"; exit 1;;
+  race:*" push --porcelain --no-progress --atomic "*) "$REALGIT" -C "$ORIGIN" update-ref refs/heads/develop "$RACE";;
+  stop:*" update-ref "*refs/heads/develop*) exit 1;;
+esac
 exec "$REALGIT" "$@"
 W
+} > "$T/bin/git"
 chmod +x "$T/bin/git"; export PATH=$T/bin:$PATH
 R=$T/app O=$T/origin.git HF=$S/history/app.jsonl P=$C/projects/app.json
 git init -q -b master "$R"; git init -q --bare "$O"
 mkdir -p "$R/ci"; echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$R/CHANGELOG.md"; printf 'steps\n' > "$R/ci/x"
 git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" remote add origin "$O" && git -C "$R" push -q origin master develop
 git -C "$R" checkout -q -b parked
-jq -n --arg p "$R" '{schema: 1, project: "app", methodology: "gitflow", repo: {url: "https://github.com/example/app", path: $p, long_lived: ["master", "develop"]}, test_command: "true",
+jq -n --arg p "$R" --arg o "$O" '{schema: 1, project: "app", methodology: "gitflow", repo: {url: $o, path: $p, long_lived: ["master", "develop"]}, test_command: "true",
   branches: {develop_deploys: false}}' > "$P"
 cd "$T" || exit 1   # outside any run directory: a verb run from below a member's run is a member run
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
