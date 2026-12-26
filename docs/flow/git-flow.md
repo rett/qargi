@@ -853,12 +853,17 @@ the plans of `release finish` and `release push` carry the same two facts (`merg
 `qargi branch prune [--remote]` prints the merged `agent/*` and `feature/*` branches of the project (with `--remote`, the same
 branches on origin, asked live) and the worktrees qargi made for them, with a token; apply it with `--plan TOKEN`. The token is enough: no
 words are asked for, words given with `--approved` are written to the audit log, and a member run is refused. The audit line names each
-deleted branch with its tip, so `git branch NAME TIP` brings one back. A branch is merged when it was merged with `--no-ff` into develop, into a detached branch or its remote-tracking
+deleted branch with its tip, so `git branch NAME TIP` brings one back, and `git push origin TIP:refs/heads/NAME` one on origin. A branch is merged when it was merged with `--no-ff` into develop, into a detached branch or its remote-tracking
 branch `origin/BRANCH` (after a fetch; `--remote` fetches), or, for an agent branch, into an open
 feature; a branch that only sits at the tip of develop or of a feature was never merged and is kept. It never deletes master,
 develop, the branches of `repo.long_lived` or `repo.detached`, the parking branch, an unmerged branch, or a branch checked out in a
 worktree qargi did not make (the main checkout, the runtime's own worktrees) or in a dirty one; each kept branch is listed with
 the reason. A remote branch is deleted as a lease on the tip the plan showed.
+
+A worktree that goes with its branch can hold files git does not keep: ignored ones, or tracked ones that `assume-unchanged` or `skip-worktree` hides. The plan
+names their number and size, and the token covers them. They are archived in `<state>/runs-archive` first (`worktree-BRANCH-DIGEST.tar.gz`, private, read back,
+at most 512 MiB; the output and the audit line name it), and the worktree goes only when they are still as they were. When they cannot be archived or changed,
+the branch and its worktree are kept with the reason, and no words change that: move the files away, or remove the worktree yourself.
 
 `qargi branch prune --agents [--dry-run]` is the exception to the plan: it deletes the merged `agent/*` branches of the repository at
 once, with no plan token and no approval, because the tip of each stays reachable from the merge that took it in. It prints what it

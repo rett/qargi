@@ -3,11 +3,13 @@
 # Run: tests/test_flow.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/bin"
@@ -624,9 +626,12 @@ task8 site docs; task8 sitex docs; t=$($F merge docs agent/site 2>&1 | tok); $F 
 git -C "$R8" push -q origin feature/f1 agent/ta agent/open
 WT8=$T/s/worktrees/app8/feature/f1
 [ -d "$WT8" ] && ok "(setup) feature f1 is finished and kept, with its worktree; ta, tb are in it; tc is in the open f3" || no "setup: $(git -C "$R8" worktree list)"
+# what git does not keep of a worktree: an ignored file and directory, and a tracked file it was told not to look at
+printf '*.log\nbuild/\n' >> "$R8/.git/info/exclude"; echo "a night of measuring" > "$WT8/run.log"; mkdir "$WT8/build"; echo o > "$WT8/build/x.o"
+git -C "$WT8" update-index --assume-unchanged VERSION; echo "my own" > "$WT8/VERSION"
 heads8=$(git -C "$R8" for-each-ref --format='%(refname)' refs/heads | sort | md5sum)
 out=$($B prune 2>&1); t=$(tok <<<"$out")
-grep -q "delete local feature/f1 (.*merged into develop); remove its worktree $WT8" <<<"$out" && grep -q "delete local agent/ta (.*merged into develop)" <<<"$out" && grep -q "delete local agent/tc (.*merged into feature/f3)" <<<"$out" && ok "the plan lists merged feature and agent branches and the worktree qargi made" || no "plan: $out"
+grep -q "delete local feature/f1 (.*merged into develop); remove its worktree $WT8 (3 ignored or untracked file(s) in it, 30 bytes, are archived first)" <<<"$out" && grep -q "delete local agent/ta (.*merged into develop)" <<<"$out" && grep -q "delete local agent/tc (.*merged into feature/f3)" <<<"$out" && ok "the plan lists merged feature and agent branches and the worktree qargi made" || no "plan: $out"
 grep -q "delete local agent/site (.*merged into docs)" <<<"$out" && ok "an agent branch merged into a detached branch is in the plan" || no "detached merge: $out"
 ! grep -q "agent/sitex" <<<"$out" && ok "and one cut from it but not merged is not" || no "unmerged detached task: $out"
 ! grep -E "delete .*(agent/open|agent/fresh|feature/f2|feature/f3|scratch|docs|master|develop)( |\$)" <<<"$out" >/dev/null && ok "and not an unmerged branch, a branch at a tip, an open feature, the parking, detached or long-lived branches" || no "over-pruned: $out"
@@ -637,10 +642,28 @@ $B prune --remote --plan "$t" --approved go >/dev/null 2>&1 && no "a token of th
 out=$($B prune --plan 000000000000 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan changed" <<<"$out" && git -C "$R8" rev-parse -q --verify refs/heads/agent/ta >/dev/null && ok "a wrong token with no words is refused, not planned again" || no "wrong token, no words: rc=$rc $out"
 out=$(QARGI_MEMBER_RUN=$T/some-run $B prune --plan "$t" 2>&1); rc=$?
+ta8=$(git -C "$R8" rev-parse agent/ta) tc8=$(git -C "$R8" rev-parse agent/tc) site8=$(git -C "$R8" rev-parse agent/site)
 [ $rc = 2 ] && grep -q "member-lead-verb" <<<"$out" && [ "$(git -C "$R8" for-each-ref --format='%(refname)' refs/heads | sort | md5sum)" = "$heads8" ] && ok "a member run is refused the apply" || no "member prune: rc=$rc $out"
-ta8=$(git -C "$R8" rev-parse agent/ta)
+# a worktree whose files are not archived, or change, stays with its branch; the other branches go on
+echo more >> "$WT8/run.log"; $B prune --plan "$t" >/dev/null 2>&1 && no "a token of other files in the worktree was accepted" || ok "a file that changed since the plan makes the token stale"
+[ ! -e "$T/s/runs-archive" ] || mv "$T/s/runs-archive" "$T/s/runs-archive.y"; echo x > "$T/s/runs-archive"
+t=$($B prune 2>&1 | tok); out=$($B prune --plan "$t" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "kept feature/f1 and its worktree $WT8: not archived: " <<<"$out" && [ "$(tail -1 "$WT8/run.log")" = more ] && [ -f "$WT8/build/x.o" ] && git -C "$R8" rev-parse -q --verify refs/heads/feature/f1 >/dev/null; } \
+  && ok "with no archive the branch and its worktree are kept, and the output says why" || no "no archive: rc=$rc $out"
+rm "$T/s/runs-archive"; [ ! -e "$T/s/runs-archive.y" ] || mv "$T/s/runs-archive.y" "$T/s/runs-archive"
+mkdir "$T/fake8"; printf '#!/usr/bin/env bash\n%s "$@"; rc=$?\ncase "$*" in *"/run_archive.py files "*) echo late > "%s/late.log";; esac\nexit $rc\n' "$(command -v python3)" "$WT8" > "$T/fake8/python3"; chmod +x "$T/fake8/python3"
+t=$($B prune 2>&1 | tok); out=$(PATH="$T/fake8:$PATH" $B prune --plan "$t" 2>&1); rc=$?
+{ [ -f "$WT8/late.log" ] && [ -f "$WT8/run.log" ] && grep -q "kept feature/f1 and its worktree $WT8: its ignored or untracked files changed since the plan" <<<"$out" && git -C "$R8" rev-parse -q --verify refs/heads/feature/f1 >/dev/null; } \
+  && ok "a file written while the archive is made keeps the worktree and the branch" || no "late file: rc=$rc $out"
+for b in ta tc site; do git -C "$R8" rev-parse -q --verify "refs/heads/agent/$b" >/dev/null && no "agent/$b was not pruned beside the kept one"; done
+git -C "$R8" branch agent/ta "$ta8"; git -C "$R8" branch agent/tc "$tc8"; git -C "$R8" branch agent/site "$site8"; t=$($B prune 2>&1 | tok)
 out=$($B prune --plan "$t" 2>&1); rc=$?
 [ $rc = 0 ] && ! git -C "$R8" rev-parse -q --verify refs/heads/feature/f1 >/dev/null && ! git -C "$R8" rev-parse -q --verify refs/heads/agent/ta >/dev/null && ! git -C "$R8" rev-parse -q --verify refs/heads/agent/tc >/dev/null && [ ! -e "$WT8" ] && ok "with the token alone it deletes the branches and removes the worktree" || no "apply rc=$rc: $out"
+A8=$(find "$T/s/runs-archive" -name 'worktree-feature-f1-*.tar.gz' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+{ [ -n "$A8" ] && [ "$(tar -xzOf "$A8" worktree-feature-f1/run.log | head -1)" = "a night of measuring" ] && [ "$(tar -xzOf "$A8" worktree-feature-f1/VERSION)" = "my own" ] \
+  && grep -qx worktree-feature-f1/build/x.o <<<"$(tar -tzf "$A8")" && grep -qx worktree-feature-f1/late.log <<<"$(tar -tzf "$A8")" && grep -qF "$A8" <<<"$out" \
+  && jq -se --arg a "$A8" '[.[] | select(.verb == "branch:prune-worktree")] | last | .detail | contains($a)' "$T/s/audit.log" >/dev/null; } \
+  && ok "the ignored files of the worktree, and the change git was told not to see, are in an archive that the output and the audit log name" || no "worktree archive $A8: $out"
 jq -se --arg b " agent/ta=$ta8" '[.[] | select(.verb == "branch:prune")] | last | (.detail | contains($b)) and .approved == ""' "$T/s/audit.log" >/dev/null && ok "the audit line has no words, and names each branch with its tip" || no "audit: $(tail -1 "$T/s/audit.log")"
 ! git -C "$R8" rev-parse -q --verify refs/heads/agent/site >/dev/null && ok "and the apply deleted the branch merged into docs" || no "agent/site is still there"
 for b in agent/sitex agent/open agent/fresh agent/tb feature/f2 feature/f3 scratch docs master develop; do git -C "$R8" rev-parse -q --verify "refs/heads/$b" >/dev/null || no "$b was deleted"; done; ok "every other branch is still there"
@@ -655,8 +678,8 @@ jq -se --arg b " origin/agent/ta=$ta8" '[.[] | select(.verb == "branch:prune")] 
 # --- CHANGELOG.md merge=union: the rule of this checkout's .gitattributes, copied into a project, where qargi merges (the temporary worktree of feature merge,
 # feature sync and release finish). Two branches that add an entry at the same place merge with both entries; an entry both sides edit is kept twice.
 R9=$T/app9; O9=$T/origin9.git; git init -q -b master "$R9"; git init -q --bare "$O9"
-grep -qx 'CHANGELOG.md merge=union' .gitattributes 2>/dev/null && ok "(setup) this checkout's .gitattributes merges CHANGELOG.md with the union driver" || no "setup: no line 'CHANGELOG.md merge=union' in .gitattributes"
-cp .gitattributes "$R9/" 2>/dev/null; echo 0.1.0 > "$R9/VERSION"
+grep -qx 'CHANGELOG.md merge=union' "$ROOT/.gitattributes" 2>/dev/null && ok "(setup) this checkout's .gitattributes merges CHANGELOG.md with the union driver" || no "setup: no line 'CHANGELOG.md merge=union' in .gitattributes"
+cp "$ROOT/.gitattributes" "$R9/" 2>/dev/null; echo 0.1.0 > "$R9/VERSION"
 # the entry under Fixed is written as a numbered item, so one merge shows both layouts of release.changelog.numbered
 printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- an entry before the release\n\n### Fixed\n- 1. a fix\n\n## [0.1.0] - 2026-01-01\n\n- the first release\n' > "$R9/CHANGELOG.md"
 git -C "$R9" add -A && git -C "$R9" commit -q -m one && git -C "$R9" branch develop && git -C "$R9" remote add origin "$O9" && git -C "$R9" push -q origin master develop
@@ -709,7 +732,7 @@ t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R9" merge-base --is-ancestor "0.2.0" develop && ok "release finish: the release merges back into develop although both changed the top of the unreleased section" || no "union release finish rc=$rc: $out"
 nomarks develop && once develop '## [0.2.0] - 2026-01-02' && once develop '- entry from develop during the release' && once develop '- entry from ua' && ok "and develop's changelog holds the dated heading and each entry once, with no conflict marker" || no "union release develop: $(cl9 develop)"
-cl9 develop > "$T/cl9"; sect=$(bash lib/changelog_section.sh 0.2.0 "$T/cl9")
+cl9 develop > "$T/cl9"; sect=$(bash "$ROOT/lib/changelog_section.sh" 0.2.0 "$T/cl9")
 [ "$(sed -n '/^## \[Unreleased\]$/,/^## \[0\.2\.0\]/p' "$T/cl9" | grep -cx -- '- entry from develop during the release')" = 1 ] && ! grep -q 'during the release' <<<"$sect" && grep -qx -- '- entry from uc' <<<"$sect" \
   && ok "and the entry made on develop during the release stays under the unreleased heading, out of the section of 0.2.0" || no "union release placement: $(cat "$T/cl9")"
 ! cl9 master | grep -q 'during the release' && once master '## [0.2.0] - 2026-01-02' && ok "and master holds the release's changelog as it was cut" || no "union release master: $(cl9 master)"

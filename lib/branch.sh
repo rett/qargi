@@ -11,6 +11,8 @@
 #       was never merged and is kept.
 #       Never touched: master, develop, the branches of repo.long_lived and repo.detached, the parking branch, an unmerged branch, a
 #       branch checked out in a worktree that qargi did not make (the main checkout, any worktree inside the repository, the runtime's own worktrees, one outside the root) or in a dirty one.
+#       A worktree goes only once its ignored and untracked files (and tracked ones git was told not to look at) are in STATE/runs-archive (lib/run_archive.py files): the plan names
+#       their number and size and the token covers them; when they cannot be archived, or change, the branch and its worktree are kept, with the reason. No words change that.
 #       Nothing is pushed except the deletions on origin, each as a lease on the tip the plan showed.
 #       --agents: the one deletion that takes no token. It deletes the merged agent/* branches of this repository, at once: it prints what it deletes (the plan), takes no token and no
 #       approval, and is the lead's (a member run is refused, exit 2). Each branch is brought into the ref journal first (journal_reach: the commits made with git on it), then deleted
@@ -117,7 +119,22 @@ wt_made() { # PATH -> 0 for a worktree qargi made: under the root, and neither t
   case $p in "$(wt_path "$REPO")"/*) return 1;; esac
   wt_in_root "$1"
 }
-LOCAL=() REM=() KEPT=()   # tab-separated. LOCAL: branch, sha, merged into, worktree to remove (or empty); REM: branch, sha, merged into
+wt_files() { git -C "$1" ls-files -z --others && git -C "$1" ls-files -z -v | sed -zn 's/^[a-zS] //p'; }   # WORKTREE -> the files the removal would drop unseen: untracked, ignored, assume-unchanged, skip-worktree
+wt_count() (set -o pipefail; wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1" 2>&1)   # WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when they cannot be archived
+# wt_archive BRANCH WORKTREE COUNTED -> 0 when the worktree may go: the files wt_count counted for the plan are in an archive and are still the same. Else the reason, and 1
+wt_archive() {
+  local out n=${3%% *} name=worktree-${1//[!A-Za-z0-9._-]/-}
+  if [ "$n" != 0 ]; then
+    out=$(set -o pipefail; wt_files "$2" | python3 -I "$QARGI_TOOL/lib/run_archive.py" files "$DA_STATE" "${name:0:120}" "$2" 2>&1) || { echo "${out%%$'\n'*}"; return 1; }
+    if [[ $out = "archive "* ]]; then
+      out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}
+      audit_log "branch:prune-worktree" "$PROJ $1: $n ignored or untracked file(s) of $2 archived to $out; removing it" || { echo "the audit log could not be written"; return 1; }
+      echo "archived the $n ignored or untracked file(s) of $2: $out (tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY unpacks them)" >&2
+    fi
+  fi
+  [ "$(wt_count "$2")" = "$3" ] || { echo "its ignored or untracked files changed since the plan"; return 1; }
+}
+LOCAL=() REM=() KEPT=()   # tab-separated. LOCAL: branch, sha, merged into, worktree to remove (or empty), what wt_count says of it; REM: branch, sha, merged into
 while IFS= read -r ref; do
   b=${ref#refs/heads/}
   protected "$b" && continue
@@ -132,7 +149,9 @@ while IFS= read -r ref; do
     journal_reach_scan local "refs/heads/$b" "$sha"
     if [ -n "$REACH_NONE" ]; then KEPT+=("$b: its journal does not reach ${sha:0:7} ($REACH_NONE); the gated prune deletes it"); continue; fi
   fi
-  LOCAL+=("$b$TAB$sha$TAB$into$TAB$w")
+  wf=''
+  if [ -n "$w" ] && ! wf=$(wt_count "$w"); then KEPT+=("$b: the ignored or untracked files of its worktree $w cannot be archived: ${wf#not archived: }"); continue; fi
+  LOCAL+=("$b$TAB$sha$TAB$into$TAB$w$TAB$wf")
 done < <(g for-each-ref --format='%(refname)' "${pats[@]}")
 
 if [ -n "$REMOTE" ]; then
@@ -157,8 +176,9 @@ tok=$({ printf '%s\n' "$PROJ" "${REMOTE:-0}"; printf 'local %s\n' "${LOCAL[@]}";
 if [ -n "$AGENTS" ]; then echo "prune the merged agent branches of $PROJ: ${#LOCAL[@]} local (--agents: no plan token and no approval; each tip stays reachable from the merge that took it in)"
 else echo "prune the merged branches of $PROJ: ${#LOCAL[@]} local, ${#REM[@]} on origin"; fi
 for e in "${LOCAL[@]}"; do
-  IFS=$TAB read -r b sha into w <<<"$e"
-  echo "  delete local $b (${sha:0:7}, merged into $into)${w:+; remove its worktree $w}"
+  IFS=$TAB read -r b sha into w wf <<<"$e"
+  read -r wn wb _ <<<"$wf"; [ "${wn:-0}" = 0 ] || wn="$wn ignored or untracked file(s) in it, $wb bytes, are archived first"
+  echo "  delete local $b (${sha:0:7}, merged into $into)${w:+; remove its worktree $w}$([ "${wn:-0}" = 0 ] || echo " ($wn)")"
   journal_reach_plan local "refs/heads/$b" "$sha" '    '   # the commits made with git on it that the deletion takes into the journal: how many, from where to where
 done
 for e in "${REM[@]}"; do
@@ -187,8 +207,11 @@ if [ -z "$APPROVED" ] && { [ -n "$DRY_RUN" ] || [ -z "$PLAN_ARG" ]; }; then echo
 need_go_plan "$tok" "branch prune"
 n=0 m=0 gone=''   # gone: each deleted branch and its tip, for the audit line: `git branch NAME TIP` brings it back
 for e in "${LOCAL[@]}"; do
-  IFS=$TAB read -r b sha _ w <<<"$e"
-  [ -z "$w" ] || wt_drop "$b"
+  IFS=$TAB read -r b sha _ w wf <<<"$e"
+  if [ -n "$w" ]; then
+    why=$(wt_archive "$b" "$w" "$wf") || { echo "qargi: warning: kept $b and its worktree $w: $why" >&2; continue; }
+    wt_drop "$b"
+  fi
   # journal_reach first: a branch the lead committed on with git since the journal's last line of it is brought up to the pruned tip, so the deletion is found from there
   if g update-ref -d "refs/heads/$b" "$sha"; then journal_reach local "refs/heads/$b" "$sha" branch:prune; journal_ref "$REPO" "refs/heads/$b" "$sha" "" branch:prune; n=$((n + 1)); gone+=" $b=$sha"; echo "deleted $b"
   else echo "qargi: warning: could not delete $b (it moved meanwhile)" >&2; fi

@@ -801,7 +801,8 @@ COMMANDS = {
                            GO_PLAN, GO_APPROVED, DRY],
                           desc=(GO_NOTE + "A branch is merged when it was merged with --no-ff into develop, into a branch of repo.long_lived or repo.detached or the remote-tracking branch origin/BRANCH of a detached one "
                                 "(a detached branch that origin changes only through a pull request lags behind it locally; fetch first, --remote does), or, for an agent branch, into an open feature. "
-                                "A branch that only sits at a tip was never merged and is kept. " + DRY_NOTE + " For prune it asks origin, with --remote, with git ls-remote: a branch of origin whose tip this repository does not have "
+                                "A branch that only sits at a tip was never merged and is kept. A worktree goes once the files in it that git does not keep (ignored, untracked or hidden by an index flag) are archived in <state>/runs-archive: "
+                                "the plan names their number and size; when they cannot be archived, or changed since the plan, the branch and the worktree are kept with the reason. " + DRY_NOTE + " For prune it asks origin, with --remote, with git ls-remote: a branch of origin whose tip this repository does not have "
                                 "is kept ('its tip is not fetched') where the apply, which fetches first, might prune it. "
                                 "--agents is local only and takes no token: it takes no --plan, --approved or --remote (a usage error, exit 2) and deletes only merged agent/* branches, never a feature branch. "
                                 "It prints what it deletes (the lines of the plan: each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with git "
