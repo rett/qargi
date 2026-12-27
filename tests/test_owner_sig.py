@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
 sys.path.insert(0, LIB)
 import owner_sig as O  # noqa: E402
+import owner_sig_harness as H  # noqa: E402
 
 with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as _f:
     VEC = json.load(_f)
@@ -184,6 +185,7 @@ class Vectors(Base):
         with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as f:
             self.assertNotIn("PRIVATE", f.read())
 
+    @H.needs_owner_tools
     def test_every_vector_gives_its_recorded_outcome(self):
         s = self.signers()
         for name, v in sorted(V.items()):
@@ -195,6 +197,7 @@ class Vectors(Base):
                 else:
                     self.refused(v["expect"], self.verify, name, signers=s)
 
+    @H.needs_owner_tools
     def test_each_missing_flag_per_namespace(self):
         s = self.signers()
         for kind in ("ske", "skp"):
@@ -203,6 +206,7 @@ class Vectors(Base):
                     msg = self.refused("sig-flags", self.verify, kind + name, signers=s)
                     self.assertIn("lack", msg)
 
+    @H.needs_owner_tools
     def test_the_receipt(self):
         s = self.signers()
         d = tempfile.mkdtemp(dir=self.root)
@@ -231,6 +235,7 @@ class Vectors(Base):
                 self.assertEqual((r["flags"], r["software_key"]), (v["flags"], False))
                 self.assertEqual(r["flags_required"], 0x05 if v["namespace"] != O.NS_GRANT else 0x01)
 
+    @H.needs_owner_tools
     def test_flags_and_counter_are_authenticated(self):
         """Raising the flags of an authentic signature (or changing its counter) breaks it: ssh-keygen refuses it."""
         s = self.signers()
@@ -243,6 +248,7 @@ class Vectors(Base):
                 counter = sstr(alg) + sstr(data) + trailer[:1] + (int.from_bytes(trailer[1:], "big") + 1).to_bytes(4, "big")
                 self.refused("sig-invalid", self.verify, build(k, ns, res, h, counter), signers=s, namespace=V[name]["namespace"])
 
+    @H.needs_owner_tools
     def test_another_message_is_refused(self):
         s = self.signers()
         for name in ("ske-owner-file-05", "skp-owner-file-05", "ed-owner-file"):
@@ -250,6 +256,7 @@ class Vectors(Base):
                 self.refused("sig-invalid", O.verify, MESSAGE + b"x", V[name]["armored"], signers=s, principal=PRINCIPAL,
                              namespace=O.NS_FILE, application=APP["owner"], now=NOW)
 
+    @H.needs_owner_tools
     def test_a_rewrapped_armour_is_the_same_signature(self):
         text = armor(unarmor(V["skp-owner-file-05"]["armored"]), width=64)
         self.assertEqual(self.verify(text, namespace=O.NS_FILE)["flags"], 5)
@@ -266,6 +273,7 @@ class Policy(Base):
         self.assertEqual(set(O.POLICY[O.NS_GIT]["types"]), {O.ED, O.SK_ED, O.SK_EC})
         self.assertEqual(set(O.POLICY), {"git", "qargi-release-file/1", "qargi-grant/1"})
 
+    @H.needs_owner_tools
     def test_require_uv_only_raises(self):
         s = self.signers()
         self.refused("sig-flags", self.verify, "ske-grant-grant-01", signers=s, require_uv=True)
@@ -276,12 +284,14 @@ class Policy(Base):
         self.refused("usage", self.verify, "ske-owner-file-05", signers=s, require_uv="no")
         self.refused("usage", self.verify, "ske-owner-file-05", signers=s, require_uv=0)
 
+    @H.needs_owner_tools
     def test_git_is_reserved_for_the_object_verifiers(self):
         s = self.signers()
         self.refused("sig-reserved", self.verify, "ske-owner-git-05", signers=s, git_object=False)
         self.refused("sig-reserved", self.verify, "ed-owner-git", signers=s, git_object=1)
         self.assertEqual(self.verify("ske-owner-git-05", signers=s)["namespace"], "git")
 
+    @H.needs_owner_tools
     def test_namespace_mismatch(self):
         s = self.signers()
         self.refused("sig-namespace", self.verify, "ske-owner-git-05", signers=s, namespace=O.NS_FILE)
@@ -291,6 +301,7 @@ class Policy(Base):
         msg = self.refused("sig-namespace", self.verify, "ske-owner-file-05", signers=only_git)
         self.assertIn("not listed", msg)
 
+    @H.needs_owner_tools
     def test_principal_mismatch(self):
         s = self.signers()
         self.refused("sig-principal", self.verify, "ske-owner-file-05", signers=s, principal="other@test.invalid")
@@ -299,6 +310,7 @@ class Policy(Base):
         for bad in ("*", "owner*", "!owner@test.invalid", "a,b", "", None):
             self.refused("usage", self.verify, "ske-owner-file-05", signers=s, principal=bad)
 
+    @H.needs_owner_tools
     def test_key_mismatch(self):
         s = self.signers([line("skp-owner"), line("ske-grant")])
         msg = self.refused("sig-key", self.verify, "ske-owner-file-05", signers=s)
@@ -306,6 +318,7 @@ class Policy(Base):
         under_other = self.signers([line("skp-owner"), line("ske-owner", principal="other@test.invalid")])
         self.refused("sig-key", self.verify, "ske-owner-file-05", signers=under_other)
 
+    @H.needs_owner_tools
     def test_application_mismatch(self):
         s = self.signers()
         self.refused("sig-application", self.verify, "ske-owner-file-05", signers=s, application="ssh:qargi-other")
@@ -313,6 +326,7 @@ class Policy(Base):
         self.refused("sig-application", self.verify, "skp-grant-grant-01", signers=s, application=APP["owner"])
         self.assertTrue(self.verify("ed-owner-file", signers=s, application=None)["software_key"])
 
+    @H.needs_owner_tools
     def test_valid_before_is_utc_and_ends_at_midnight(self):
         s = self.signers([line("ske-owner", extra=',valid-before="20261213"')])
         just_before = datetime.datetime(2026, 12, 12, 23, 59, 59, tzinfo=UTC)
@@ -331,18 +345,21 @@ class Policy(Base):
         rc, out = O._keygen_verify(O.KEYGEN, s, sig, MESSAGE, PRINCIPAL, O.NS_FILE, midnight + datetime.timedelta(seconds=1))
         self.assertNotEqual(rc, 0, out)                     # OpenSSH ends the line one second after qargi does: the stricter reading holds
 
+    @H.needs_owner_tools
     def test_an_expired_line_beside_a_live_one(self):
         s = self.signers([line("ske-owner", ns="qargi-release-file/1", extra=',valid-before="20200101"'),
                           line("skp-owner", ns="qargi-release-file/1")])
         self.refused("sig-expired", self.verify, "ske-owner-file-05", signers=s)
         self.assertTrue(self.verify("skp-owner-file-05", signers=s))
 
+    @H.needs_owner_tools
     def test_the_default_time_is_now(self):
         s = self.signers()
         r = O.verify(MESSAGE, V["ed-owner-file"]["armored"], signers=s, principal=PRINCIPAL, namespace=O.NS_FILE)
         t = datetime.datetime.strptime(r["verified_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         self.assertLess(abs((datetime.datetime.now(UTC) - t).total_seconds()), 120)
 
+    @H.needs_owner_tools
     def test_usage(self):
         s = self.signers()
         self.refused("usage", O.verify, MESSAGE, V["ed-owner-file"]["armored"], signers=s.data, principal=PRINCIPAL, namespace=O.NS_FILE)
@@ -589,6 +606,7 @@ class Grammar(Base):
         self.bad('%s namespaces="git" cert-authority %s' % (PRINCIPAL, KEYS["ske-owner"]["public"]), "comma-separated")
         self.bad('%s namespaces="git", valid-before="20991231" %s' % (PRINCIPAL, KEYS["ske-owner"]["public"]))
 
+    @H.needs_owner_tools
     def test_openssh_agrees_with_the_comma_form(self):
         """The comma-separated line verifies through ssh-keygen; the same options separated by a space do not (OpenSSH refuses them too)."""
         good = line("ske-owner", ns="qargi-release-file/1", extra=',valid-before="20991231"')
@@ -777,6 +795,7 @@ class Location(Base):
         self.write_home(b"#" * (O.MAX_SIGNERS + 10))
         self.assertIn("over", self.refused("signers-grammar", self.read))
 
+    @H.needs_owner_tools
     def test_one_snapshot(self):
         """What was read is what is verified: changing the file afterwards changes nothing for that snapshot."""
         p = self.write_home(standard_lines())

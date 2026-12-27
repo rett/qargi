@@ -295,6 +295,7 @@ class Probe(unittest.TestCase):
         self.assertEqual(O.PROBE_MESSAGE, VEC["message"].encode("ascii"))
         self.assertEqual((O.PROBE_PRINCIPAL, O.PROBE_APPLICATION), (VEC["principal"], APP["owner"]))
 
+    @H.needs_owner_tools
     def test_the_real_key_tool_verifies_both(self):
         self.assertEqual(O.sk_probe(H.REAL_KEYGEN), [(O.SK_ED, None), (O.SK_EC, None)])
         self.assertEqual(O.sk_probe(), [(O.SK_ED, None), (O.SK_EC, None)])
@@ -347,6 +348,7 @@ class Probe(unittest.TestCase):
             names = sorted(l.split("=", 1)[0] for l in f.read().splitlines() if "=" in l)
         self.assertEqual([n for n in names if n not in ("PWD", "SHLVL", "_", "OLDPWD")], ["LANG", "LC_ALL", "PATH"])
 
+    @H.needs_owner_tools
     def test_the_make_doctor_line(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "owner_sig.py"), "sk-probe"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)

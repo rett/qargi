@@ -62,6 +62,7 @@ retag() { git -C "$R" update-ref -d refs/tags/0.2.0; git -C "$R" "$@" >/dev/null
 # is LABEL TEXT WANT: the lines of TEXT that begin with tag: or tag_sign: (white space or warning: before it) are exactly the one line WANT
 is() { local got; got=$(grep -E '^( *|warning: )(tag|tag_sign): ' <<<"$2"); if [ "$got" = "$3" ]; then ok "$1"; else no "$1: got [$got] want [$3]"; fi; }
 status_is() { is "$1" "$(REL status 0.2.0 2>&1)" "$2"; }
+tool_status_is() { ! owner_tools "$1" || status_is "$@"; }
 UNPROT="$SG is unprotected: this user can rewrite it"
 CUT=(plan 0.2.0 --date 2026-01-02); C3=(plan 0.3.0 --date 2026-01-03 --allow-empty-notes)
 UNSIGNED="tag: unsigned: release.tag_sign is not true for app, so finish makes an annotated tag with no signature"
@@ -76,24 +77,26 @@ signers none; [ -n "$(tok <<<"$out")" ] && [ "$(REL finish 0.2.0 2>&1 | tok)" = 
 status_is "status says nothing of a tag that does not exist" ""
 setup apply_plan finish 0.2.0
 O=$(git -C "$R" rev-parse refs/tags/0.2.0); C=$(git -C "$R" rev-parse 'refs/tags/0.2.0^{commit}')
-status_is "status: the tag finish made is unsigned, then the setting" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: an annotated tag with no signature $OFF"
+tool_status_is "status: the tag finish made is unsigned, then the setting" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: an annotated tag with no signature $OFF"
 retag tag 0.2.0 "$C"
-status_is "status: a lightweight tag is unsigned" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: a lightweight tag (no tag object, so no signature) $OFF"
+tool_status_is "status: a lightweight tag is unsigned" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: a lightweight tag (no tag object, so no signature) $OFF"
 
 # --- release.tag_sign off, and a tag the owner signed (while it was on): the state is read from the tag object the ref holds, never from the commit it peels to
 retag -c gpg.format=ssh -c user.signingkey="$T/keys/owner.plain" tag -s -m 0.2.0 0.2.0 "$C"
 P="tag_sign: the tag 0.2.0 (${O:0:12})"
 NOFILE="no key in use on this host ([signers-missing] no owner signers file: neither $T/root/etc/qargi/owner_signers nor $SG)"
-status_is "status: a signed tag on a host with no owner signers file cannot be checked here" "$P cannot be checked here: $NOFILE $OFF"
+tool_status_is "status: a signed tag on a host with no owner signers file cannot be checked here" "$P cannot be checked here: $NOFILE $OFF"
 signers kept
-status_is "status: with the key listed it is signed, by whom, and the setting is said as of now" "$P is signed by owner@test.invalid (ssh-ed25519 $FP; $UNPROT) (release.tag_sign is not true for app now)"
+tool_status_is "status: with the key listed it is signed, by whom, and the setting is said as of now" "$P is signed by owner@test.invalid (ssh-ed25519 $FP; $UNPROT) (release.tag_sign is not true for app now)"
 answers 'del(.owner)'
-status_is "status: without owner answers the line says that the principal is the one of the signers file's line" \
+tool_status_is "status: without owner answers the line says that the principal is the one of the signers file's line" \
   "$P is signed by owner@test.invalid (ssh-ed25519 $FP; the principal is the one of line 1 of $SG, which lists the key for git: the project has no owner.principal and owner.application; $UNPROT) (release.tag_sign is not true for app now)"
 answers '.owner = {principal:"owner@test.invalid", application:"ssh:app-owner"}'
 ssh-keygen -q -t ed25519 -N '' -C other -f "$T/keys/other"; signers "owner@test.invalid namespaces=\"git\" $(cut -d' ' -f1,2 "$T/keys/other.pub")"
 out=$(REL status 0.2.0 2>&1)
+if owner_tools "a signature by a key that is not listed"; then
 grep -qF "$P does not verify: [sig-key] " <<<"$out" && grep -qF "$OFF" <<<"$out" && ok "status: a signature by a key that is not listed does not verify" || no "unlisted key: $out"
+fi
 B=$(printf 'no commit\n' | git -C "$R" hash-object -w --stdin); retag tag -a -m 0.2.0 0.2.0 "$B"
 status_is "status: a tag that points at no commit is not checked" "tag_sign: the tag 0.2.0 (${O:0:12}) is not checked: it points at no commit $OFF"
 out=$(REL status 0.2.0 2>&1); ! grep -qE '^(error|fatal): |expected commit type' <<<"$out" && ok "status: git's own error for that tag is not shown" || no "git's error reaches the user: $out"
@@ -125,7 +128,7 @@ for bad in tag commit gone; do
   out=$(REL sign 0.2.0 2>&1); [ $? != 0 ] || no "sign with tag_sign on, $bad: $out"
   cp -f "$T/kept/object" "$OBJ/$(loose "$id")"
 done
-answers 'del(.release)'; status_is "the object is back: the tag is read again" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: an annotated tag with no signature $OFF"
+answers 'del(.release)'; tool_status_is "the object is back: the tag is read again" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: an annotated tag with no signature $OFF"
 cp "$R/.git/refs/tags/0.2.0" "$T/kept/ref" && echo garbage > "$R/.git/refs/tags/0.2.0"
 out=$(REL status 0.2.0 2>&1); grep -qxF "warning: tag_sign: the tag 0.2.0 cannot be read: ignoring broken ref refs/tags/0.2.0" <<<"$out" && ok "status: a tag ref that git cannot read is not a tag that is not there" || no "broken ref: $out"
 rm "$R/.git/refs/tags/0.2.0"; status_is "status: no tag at all has no line, as before" ""
@@ -142,11 +145,13 @@ out=$(REL publish 0.2.0 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -qF "the tag 0.2.0 ($O) does not verify as the owner's signed tag of 0.2.0" <<<"$out" && grep -qF "[signers-missing]" <<<"$out" && ok "publish refuses it as before" || no "publish: rc=$rc $out"
 : > "$T/broken"; status_is "the same when the helper fails: the refusal of the signers file says it" "$W cannot be checked here: $NOFILE$E"; rm "$T/broken"
 signers "someone@test.invalid namespaces=\"git\" $KEY"
-status_is "a signers file with no key for git for owner.principal: cannot be checked here" "$W cannot be checked here: no key in use on this host ([no-git-key] the owner signers file $SG lists no key for git for owner@test.invalid)$E"
+tool_status_is "a signers file with no key for git for owner.principal: cannot be checked here" "$W cannot be checked here: no key in use on this host ([no-git-key] the owner signers file $SG lists no key for git for owner@test.invalid)$E"
 signers "owner@test.invalid namespaces=\"git\" $(cut -d' ' -f1,2 "$T/keys/other.pub")"
+if owner_tools "a key in use that did not sign the tag"; then
 out=$(REL status 0.2.0 2>&1); grep -qF "$W is not the owner's signed tag: the owner signature is refused [sig-key]: " <<<"$out" && ok "a key in use that did not sign it: the warning is as before" || no "tag_sign on, unlisted: $out"
+fi
 retag tag -a -m 0.2.0 0.2.0 "$C"; signers none; W="warning: tag_sign: the tag 0.2.0 ($O)"
-status_is "an unsigned tag needs no key to be told: it is not the owner's signed tag" "$W is not the owner's signed tag: [annotated] an annotated tag with no signature$E"
+tool_status_is "an unsigned tag needs no key to be told: it is not the owner's signed tag" "$W is not the owner's signed tag: [annotated] an annotated tag with no signature$E"
 
 # --- release.tag_sign on: the plans of the next release, with the keys of this host; the tokens do not depend on them
 signers kept; setup REL verify 0.3.0

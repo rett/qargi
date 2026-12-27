@@ -275,6 +275,7 @@ created=$(sed -n 's/^# created //p' "$LIST"); expect_list "$created" "$T/list.ex
 grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' <<<"$created" && cmp -s "$LIST" "$T/list.expect" && [ "$(jq -r '.tag_oid' "$rec")" = "$TOID" ] \
   && ok "the list's bytes: the six header lines exactly (project, version, the tag object, its commit, the time), then each file by sha256 and name, sorted" || no "list bytes: $(diff "$LIST" "$T/list.expect")"
 (cd "$R/dist" && sha256sum -c --quiet "$LIST" >/dev/null 2>&1) && ok "sha256sum -c passes on the list (it skips the # lines)" || no "sha256sum -c: $(cd "$R/dist" && sha256sum -c "$LIST" 2>&1)"
+if owner_tools "status and publish with the signed list"; then
 out=$($REL status 0.1.0 2>&1)
 grep -q "^signature: signed and verified at .* (the list $LN of 2 file(s), signed on this host)" <<<"$out" && ! grep -q "awaiting signature" <<<"$out" && ok "status shows the recorded signature" || no "status signed: $out"
 out=$($REL publish 0.1.0 2>&1); t=$(tok <<<"$out")
@@ -283,6 +284,7 @@ grep -q "^signature: signed and verified at .*; 2 asset(s) covered by the signed
 $REL publish 0.1.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "[^ ]*/\.release-upload\.[^/ ]*/b.zip [^ ]*/\.release-upload\.[^/ ]*/a.tar.gz [^ ]*/\.release-upload\.[^/ ]*/$LN [^ ]*/\.release-upload\.[^/ ]*/$LN.sig\$" "$T/gh.log" \
   && ok "signed: publish attaches the files, the list and its signature" || no "signed apply: rc=$rc $(cat "$T/o") $(cat "$T/gh.log")"
+fi
 # publish (and status) verify the owner's signature of the list again, now, from what is uploaded (lib/owner_sig.py verify(), namespace
 # qargi-release-file/1, the owner signers file read at that moment): the record and matching digests are not enough. forge SIG|none puts SIG in place of the
 # list's signature and rewrites the record to its digest, as anything that runs as this user could
@@ -292,12 +294,14 @@ SG=$T/root/qargi-home/owner_signers; keep=$T/keep; mkdir -p "$keep" "$T/forge"
 UNPROT="^warning: the owner signers file $SG is unprotected: not protected from this user (the file of the qargi home"
 out=$($SIGN 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release sign says once that the owner signers file is unprotected" || no "sign unprotected: rc=$rc $out"
+if owner_tools "the warning of an unprotected signers file at status and publish"; then
 out=$($REL status 0.1.0 2>&1)
 grep -q "^signature: signed and verified at" <<<"$out" && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "release status says once that the owner signers file is unprotected" || no "status unprotected: $out"
 mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grep -c "$UNPROT" <<<"$out")" = 1 ] && ok "the publish plan says once that the owner signers file is unprotected" || no "publish unprotected: rc=$rc $out"
 t=$(tok <<<"$out"); out=$($REL publish 0.1.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(creates)" = 1 ] && grep -q "$UNPROT" <<<"$out" && ok "the publish apply says it too, and publishes" || no "publish apply unprotected: rc=$rc $out"
+fi
 cp -p "$LIST" "$LIST.sig" "$rec" "$SG" "$keep/"
 forge() {
   local s=null
@@ -316,12 +320,15 @@ refused_publish() { # WHAT PATTERN [ASSET...]: publish refuses with PATTERN in i
 }
 mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
 fp=$(ssh-keygen -l -f "$T/keys/owner.pub" | cut -d' ' -f2)
+if owner_tools "what the publish plan says of the signature verified now"; then
 [ $rc = 0 ] && grep -qF "the owner signature of the list verified now: ssh-ed25519 $fp (software key: no touch or PIN), against $SG (sha256 $(digest "$SG"))" <<<"$out" \
   && ok "the publish plan says the owner signature of the list was verified now, by which key, against which signers file" || no "verified now: rc=$rc $out"
+fi
 cp "$keep/$LN" "$T/forge/list"
 forge none
 refused_publish "a list whose signature is missing (the record says there is none)" "$LN.sig is missing"
 out=$($REL status 0.1.0 2>&1); grep -q "^awaiting signature: the owner signature is not verified: $LN.sig is missing" <<<"$out" && ok "status says awaiting signature when the signature is missing" || no "status missing sig: $out"
+if owner_tools "signatures that publish verifies again and refuses"; then
 echo "other bytes" > "$T/forge/other"; forge "$(keysign "$T/keys/owner.plain" qargi-release-file/1 "$T/forge/other")"
 refused_publish "a forged signature (the owner key's signature over other bytes)" "$LN: the owner signature is refused \[sig-invalid\]"
 printf 'not a signature\n' > "$T/forge/junk.sig"; forge "$T/forge/junk.sig"
@@ -349,7 +356,8 @@ refused_publish "a security key's signature without the PIN (touch only)" "$LN: 
 unforge
 mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "plan token" <<<"$out" && ok "with the signature as it was made, publish plans again" || no "restored: rc=$rc $out"
-mode missing
+fi
+unforge; mode missing
 echo "tampered" >> "$LIST"
 out=$($REL publish 0.1.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "$LN changed since it was signed" <<<"$out" && [ "$(creates)" = 0 ] && ok "publish refuses when the list changed after the signature" || no "tampered: rc=$rc $out"
@@ -522,7 +530,9 @@ out=$(SIGR "$GOOD"); rc=$?
   && [ -n "$(jq -r '.used_at // empty' "$LREQ")" ] && grep -q "took in the owner's signature of the list $LN" <<<"$out" && grep -q '"verb":"release:sign".*by request' "$T/s/audit.log" \
   && ok "--signature FILE takes the owner's signature in: the list and its .sig beside the files, recorded with origin request, the request used" || no "signature: rc=$rc $out"
 mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
+if owner_tools "publish of a list signed elsewhere"; then
 [ $rc = 0 ] && grep -q "^signature: signed and verified at .* (the list $LN of 2 file(s), signed elsewhere, by request)" <<<"$out" && grep -q "plan token" <<<"$out" && ok "publish takes the list signed elsewhere" || no "publish by request: rc=$rc $out"
+fi
 cp -p "$rec" "$T/rec.signed"
 out=$(SIGR "$GOOD"); rc=$?
 [ $rc = 0 ] && grep -q "is signed already with this signature" <<<"$out" && cmp -s "$rec" "$T/rec.signed" && ok "the same signature again verifies and changes nothing" || no "again: rc=$rc $out"

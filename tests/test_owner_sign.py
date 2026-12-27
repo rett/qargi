@@ -143,6 +143,7 @@ class KeyTool(Base):
         self.assertTrue(found, "no ssh-keygen in %s" % (O.SYSTEM_KEYGEN,))
         return found[0]
 
+    @H.needs_owner_tools
     def test_the_system_tool(self):
         p = O.system_keygen()
         self.assertEqual(p, os.path.realpath(self.first_system()))
@@ -152,6 +153,7 @@ class KeyTool(Base):
         self.assertEqual(O.KEYGEN, p)
         self.assertIsNone(O.KEYGEN_REFUSAL)
 
+    @H.needs_owner_tools
     def test_not_from_path_or_a_variable(self):
         d = self.mkdir("bin", mode=0o755)
         fake = os.path.join(d, "ssh-keygen")
@@ -184,6 +186,7 @@ class KeyTool(Base):
         msg = self.refused("keygen-missing", O.system_keygen, (os.path.join(self.root, "a"), os.path.join(self.root, "b")))
         self.assertIn("never from PATH", msg)
 
+    @H.needs_owner_tools
     def test_a_missing_candidate_is_skipped(self):
         self.assertEqual(O.system_keygen((os.path.join(self.root, "none"), self.first_system())), os.path.realpath(self.first_system()))
 
@@ -685,6 +688,7 @@ class Accept(Base):
                 O.verify(payload, armored, signers=s, principal=PRINCIPAL, namespace=namespace, now=NOW, keygen=H.REAL_KEYGEN,
                          git_object=namespace == O.NS_GIT)
 
+    @H.needs_owner_tools
     def test_the_tag_object_of_payload_and_armour_verifies_by_its_id(self):
         repo = os.path.join(self.root, "repo")
         git = ["git", "-c", "user.name=Owner", "-c", "user.email=owner@test.invalid", "-C", repo]
@@ -915,6 +919,7 @@ class Terminal(Base):
                                   name="release-1.2.3.tar.gz", context=ctx)
         return {"terminal": ctx.terminal, "receipt": receipt, "armored": armored.decode("ascii")}
 
+    @H.needs_owner_tools
     def test_the_passphrase_is_typed_at_the_terminal(self):
         result, shown = H.in_pty(self.child, typed=[("Enter passphrase", H.PASSPHRASE + "\n")])
         self.assertIn("ok", result, "%s\n%s" % (result, shown))
@@ -925,6 +930,7 @@ class Terminal(Base):
         self.assertFalse(os.path.exists(self.marker), "a fake key tool or askpass ran")
         O.verify(FILE_PAYLOAD, result["ok"]["armored"], signers=self.s, principal=PRINCIPAL, namespace=O.NS_FILE, keygen=H.REAL_KEYGEN)
 
+    @H.needs_owner_tools
     def test_a_wrong_passphrase_signs_nothing(self):
         result, shown = H.in_pty(self.child, typed=[("Enter passphrase", "not the passphrase\n")])
         self.assertEqual(result.get("code"), "sign-failed", "%s\n%s" % (result, shown))

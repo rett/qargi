@@ -214,6 +214,8 @@ out=$(REL sign-tag 0.2.0 2>&1); rc=$?
 [ $rc = 2 ] && grep -q "needs --key" <<<"$out" && ok "sign-tag without --key is a usage error" || no "sign-tag without --key: rc=$rc $out"
 : > "$T/refuse-touch"; out=$(sign 0.2.0 2>&1); rc=$?; rm -f "$T/refuse-touch"
 [ $rc = 1 ] && grep -q "refused \[sign-failed\]" <<<"$out" && [ "$(state release-0.2.0)" = prepared ] && [ "$(rev "$R" refs/tags/0.2.0)" = none ] && ok "a key that does not sign (no touch): refused, still prepared" || no "sign-failed: rc=$rc $out"
+# every case from here on builds on a tag the owner signed
+owner_tools "every case after the first signature of a tag" || exit $fail
 out=$(sign 0.2.0 2>&1); rc=$?; tg=$(rev "$R" refs/tags/0.2.0)
 [ $rc = 0 ] && grep -q "^signed: the tag 0.2.0 of app is the object $tg on $nm" <<<"$out" && [ "$(git -C "$R" cat-file -t "$tg")" = tag ] && [ "$(rev "$R" "refs/tags/0.2.0^{commit}")" = "$nm" ] \
   && [ "$(state release-0.2.0)" = signed ] && [ "$(jq -r '.refs[2].new' "$(rec release-0.2.0)")" = "$tg" ] && git -C "$R" cat-file tag "$tg" | grep -q -- "-----BEGIN SSH SIGNATURE-----" \
@@ -421,6 +423,7 @@ git -C "$R" update-ref refs/tags/0.4.0 "$tg"
 fi
 
 if part requests; then
+owner_tools "every case of a signed tag, its requests and its replacement" || exit $fail
 # --- a stale preparation, its abandonment and a replacement PR
 setup commit_on develop dev-d.txt; setup REL verify 0.5.0; rstart 0.5.0 --date 2026-01-05 --allow-empty-notes; rpush 0.5.0
 prepare 0.5.0 && sign 0.5.0 >/dev/null 2>&1 || no "(setup) prepare and sign 0.5.0"
