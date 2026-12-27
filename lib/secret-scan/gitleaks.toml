@@ -23,7 +23,7 @@
 # optional \n at the start of the shape; the shape is anchored at both ends, so nothing may stand before or after it.
 # Three rules are written another way with the same meaning. The regex of aws-amazon-bedrock-api-key-short-lived is a literal
 # that would match itself, so its last letter is a one-letter class ([t]); the file then holds no match of its own rules. The
-# regex and the keyword of anthropic-admin-api-key and anthropic-api-key do not spell the start of a key, which
+# regex and the keyword of the two rules for keys with admin01 and api03 do not spell the start of a key, which
 # tests/test_tree_clean.py refuses in every file: one letter is a class ([a]) in the regex and an escape (\u0061) in the keyword.
 # A new gitleaks release is taken in by regenerating this file from its default configuration with the same changes.
 
