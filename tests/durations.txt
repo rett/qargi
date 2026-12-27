@@ -112,6 +112,7 @@
 42 python3 tests/test_membackend.py
 49 python3 tests/test_render_cmd.py
 84 python3 tests/test_lead_usage.py
+4 python3 tests/test_run_state.py
 62 bash tests/test_release_gh.sh
 39 bash tests/test_marshal_batch.sh
 82 bash tests/test_run_draft.sh

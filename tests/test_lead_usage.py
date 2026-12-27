@@ -3,12 +3,13 @@
 Nothing reads the real session files: HOME is a fresh directory and the transcripts are written under it, where the runtime's definition
 (resources.transcripts of lib/providers/claude-code.json) says they live. Offline. Run: python3 tests/test_lead_usage.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import argparse, io, json, os, re, subprocess, sys, tempfile, time, unittest
+import argparse, io, json, locale, os, re, subprocess, sys, tempfile, time, unittest
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import lead_usage  # noqa: E402
+import run_state  # noqa: E402
 import provider as P  # noqa: E402
 BIN = os.path.join(ROOT, "bin", "qargi")
 LEADPY = os.path.join(ROOT, "lib", "lead_usage.py")
@@ -449,9 +450,9 @@ class Check(Base):
         os.symlink(os.path.join(self.t, 'missing-target'), d)
         self.assertEqual(self.open_cli().returncode, 2)
         os.unlink(d)
-        with patch.object(lead_usage.os, 'lstat', side_effect=PermissionError('private-error')):
-            with self.assertRaises(lead_usage.OpenRunsError):
-                lead_usage.registry_snapshot(self.state)
+        with patch.object(run_state.os, 'lstat', side_effect=PermissionError('private-error')):
+            with self.assertRaises(run_state.OpenRunsError):
+                run_state.registry_snapshot(self.state)
         for inactive in (dict(row, **{'class': 'write'}), dict(row, cleaned='2026-01-02T00:00:00Z'), dict(row, lead=None)):
             write(inactive)
             self.assertEqual(self.open_cli().returncode, 0)
@@ -497,7 +498,7 @@ class Check(Base):
 
     def test_strict_open_command_enumerates_the_same_validated_snapshot(self):
         d = self.run_dir('snapshot-open')
-        original, calls = lead_usage.registry, []
+        original, calls = run_state.registry, []
         def replaced_after_read(state, strict=False):
             calls.append(strict)
             records = original(state, strict=strict)
@@ -505,14 +506,14 @@ class Check(Base):
                 f.write('{replacement-is-malformed\n')
             return records
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(lead_usage, 'registry', replaced_after_read), patch('sys.stdout', out), patch('sys.stderr', err):
+        with patch.object(run_state, 'registry', replaced_after_read), patch('sys.stdout', out), patch('sys.stderr', err):
             rc = lead_usage.cmd_open_runs(argparse.Namespace(project='app', feature='lc'), self.conf, self.state)
         self.assertEqual((rc, calls, err.getvalue()), (1, [True], ''))
         self.assertTrue(out.getvalue().startswith(d + '\t'))
 
     def test_strict_open_registry_permission_error_is_sanitized(self):
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(lead_usage.os, 'open', side_effect=PermissionError('fixture-permission-secret')), patch('sys.stdout', out), patch('sys.stderr', err):
+        with patch.object(run_state.os, 'open', side_effect=PermissionError('fixture-permission-secret')), patch('sys.stdout', out), patch('sys.stderr', err):
             rc = lead_usage.cmd_open_runs(argparse.Namespace(project='app', feature='lc'), self.conf, self.state)
         self.assertEqual((rc, out.getvalue()), (2, ''))
         self.assertEqual(err.getvalue(), 'qargi: cannot read the open-run registry\n')
@@ -520,13 +521,13 @@ class Check(Base):
     def test_merged_git_errors_keep_the_applied_run_open(self):
         tip = self.git('rev-parse', 'HEAD')
         d = self.run_dir('git-error', ('applied', 'agent/error ' + tip))
-        module = lead_usage.load('merged')
+        import merged as module
         for result in (OSError('fixture-exception-secret'), subprocess.CompletedProcess([], 1, '', 'fixture-stderr-secret'),
                        subprocess.CompletedProcess([], 0, b'', b'')):
             kwargs = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
             with patch.object(module.subprocess, 'run', **kwargs):
                 self.assertIsNone(module.git_common(self.repo))
-                rows = lead_usage.open_runs(self.state, self.repo, '')
+                rows = run_state.open_runs(self.state, self.repo, '')
             self.assertEqual([r[0] for r in rows], [d])
 
     def test_nothing_open_is_safe_and_prints_the_restart_block(self):
@@ -562,7 +563,7 @@ class Check(Base):
             os.makedirs(os.path.join(d, "out"))
             with open(os.path.join(d, "out", "report.md"), "w") as f:
                 f.write("DONE\n")
-            self.assertTrue(lead_usage.has_report(d))
+            self.assertTrue(run_state.has_report(d))
             self.registry({"run": d, "slug": name, "ability": "build", "base": "feature/lc",
                            "repo": self.repo, "class": cls, "lifecycle": 1})
             runs.append(d)
@@ -625,7 +626,7 @@ class Check(Base):
             self.assertIn("qargi local clean RUN", err)
             self.assertIn("qargi local close RUN --applied-by-am", err)
 
-        fresh, = lead_usage.registry_snapshot(self.state)
+        fresh, = run_state.registry_snapshot(self.state)
         failed = self.runs_missing_private_state()
         for mixed in (True, False):
             if not mixed:
@@ -655,7 +656,7 @@ class Check(Base):
         report = os.path.join(reader, "out", "report.md")
         with open(report, "w") as f:
             f.write("DONE\n")
-        self.assertTrue(lead_usage.has_report(reader))
+        self.assertTrue(run_state.has_report(reader))
         self.run_dir("external/qargi.Hid123", slug="private-slug", repo=self.t, lifecycle=1)
         sibling = self.run_dir("outer-extra", tmpdir=os.path.join(self.t, "outer-extra", "tmp"))
 
@@ -715,28 +716,28 @@ class Check(Base):
         alias = os.path.join(self.t, "alias")
         os.symlink(tmp, alias)
         outer = self.run_dir("outer", tmpdir=tmp)
-        row, = lead_usage.registry_snapshot(self.state)
+        row, = run_state.registry_snapshot(self.state)
         other = dict(row, run=os.path.join(self.t, "elsewhere"), repo=self.t, closed="1")
         os.mkdir(other["run"])
         for path in (tmp, alias, os.path.join(alias, "child"), os.path.join(outer, "tmp", "child"), outer):
             for cleaned in ("", "1"):
                 with self.subTest(path=path, cleaned=cleaned):
                     records = [dict(other, tmpdir=path, cleaned=cleaned), row]
-                    run, = lead_usage.open_runs(self.state, self.repo, "", records=records)
+                    run, = run_state.open_runs(self.state, self.repo, "", records=records)
                     self.assertEqual(run[4], "prepared, not verified" if cleaned else "nested run hold")
         for path in (tmp + "-suffix", outer + "-suffix"):
             records = [row, dict(other, tmpdir=path)]
-            run, = lead_usage.open_runs(self.state, self.repo, "", records=records)
-            self.assertIn("qargi local verify", lead_usage.closing(run))
+            run, = run_state.open_runs(self.state, self.repo, "", records=records)
+            self.assertIn("qargi local verify", run_state.closing(run))
 
     def test_shared_parent_link_does_not_hold_siblings(self):
         alias = os.path.join(self.t, "alias")
         os.symlink(self.t, alias)
         siblings = [dict(run=os.path.join(alias, name)) for name in ("one", "two")]
-        self.assertEqual(lead_usage.nested_holds(siblings), set())
+        self.assertEqual(run_state.nested_holds(siblings), set())
         with patch.object(os, "lstat", side_effect=PermissionError("private")):
-            with self.assertRaises(lead_usage.OpenRunsError):
-                lead_usage.nested_holds(siblings)
+            with self.assertRaises(run_state.OpenRunsError):
+                run_state.nested_holds(siblings)
 
     def test_invalid_path_evidence_stops_advice_without_disclosing_it(self):
         self.run_dir("outer")
@@ -758,7 +759,7 @@ class Check(Base):
     def test_cleaned_alias_cannot_replace_an_uninspectable_run(self):
         self.git("branch", "feature/lc")
         run = self.run_dir("qargi.Bad123", lifecycle=1)
-        row, = lead_usage.registry_snapshot(self.state)
+        row, = run_state.registry_snapshot(self.state)
         alias = os.path.join(self.t, "alias")
         os.symlink(run, alias)
         self.registry(dict(row, run=alias, cleaned="1"))
@@ -771,7 +772,7 @@ class Check(Base):
 
     def test_distinct_registered_names_for_one_directory_hold_each_other(self):
         run = self.run_dir("outer")
-        row, = lead_usage.registry_snapshot(self.state)
+        row, = run_state.registry_snapshot(self.state)
         alias = os.path.join(self.t, "alias")
         os.symlink(run, alias)
         self.registry(dict(row, run=alias, repo=self.t, closed="1"))
@@ -784,7 +785,7 @@ class Check(Base):
 
     def test_ambiguous_json_refuses_both_readers_without_partial_advice(self):
         self.run_dir("outer")
-        row, = lead_usage.registry_snapshot(self.state)
+        row, = run_state.registry_snapshot(self.state)
         path = os.path.join(self.state, "local-runs.jsonl")
         for fields in ('"run":"/private-name"', '"cleaned":"1","cleaned":""',
                        '"tmpdir":42,"tmpdir":"/other"', '"answers":{"a":1,"a":2}',
@@ -826,7 +827,7 @@ class Check(Base):
             with (
                 self.subTest(error=error),
                 patch.object(attempts, "observe_apply", side_effect=error("private-error")),
-                patch.object(lead_usage, "has_report", side_effect=AssertionError("unexpected report lookup")),
+                patch.object(run_state, "has_report", side_effect=AssertionError("unexpected report lookup")),
                 patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err,
             ):
                 args = argparse.Namespace(project="app", feature="lc", json=False, advise=False)
@@ -843,12 +844,12 @@ class Check(Base):
         row = {"run": os.path.join(self.t, "qargi.Wri123"), "repo": self.repo, "class": "write", "lifecycle": 1}
         with patch.object(attempts, "observe_apply", return_value=(object(), None)), \
                 patch.object(attempts, "current_verified", side_effect=[False, OSError("private-error")]):
-            fresh, = lead_usage.open_runs(self.state, self.repo, "", records=[row])
-            held, = lead_usage.open_runs(self.state, self.repo, "", records=[row])
+            fresh, = run_state.open_runs(self.state, self.repo, "", records=[row])
+            held, = run_state.open_runs(self.state, self.repo, "", records=[row])
         self.assertEqual(fresh[4], "prepared, not verified")
-        self.assertIn("qargi local verify", lead_usage.closing(fresh))
+        self.assertIn("qargi local verify", run_state.closing(fresh))
         self.assertEqual(held[4], "inspection failed")
-        self.assertIn("preserve", lead_usage.closing(held))
+        self.assertIn("preserve", run_state.closing(held))
 
     def test_a_run_verified_and_not_applied_is_not_safe(self):
         d = self.run_dir("r1", ("verified", "refs"))
@@ -965,9 +966,9 @@ class Check(Base):
         record("done", "agent/custom")
         self.assertEqual(advice(), "qargi feature merge lc agent/custom, then qargi local clean " + d)
         with patch.dict(os.environ, QARGI_STATE=self.state):
-            run, = lead_usage.open_runs(self.state, self.repo, "")
-            with patch.object(lead_usage, "git", return_value=None):
-                result = lead_usage.closing(run)
+            run, = run_state.open_runs(self.state, self.repo, "")
+            with patch.object(run_state, "git", return_value=None):
+                result = run_state.closing(run)
             self.assertIn(tip, result)
             self.assertNotIn("feature merge", result)
         os.remove(os.path.join(d, "applied"))
@@ -1040,7 +1041,7 @@ class Check(Base):
             cases = json.load(f)
         for i, case in enumerate(cases):
             d = self.run_dir("class%02d" % i, ("class", "read-only\n"), cls=case.get("value"))
-            rows = [r for r in lead_usage.open_runs(self.state, self.repo, "") if r[0] == d]
+            rows = [r for r in run_state.open_runs(self.state, self.repo, "") if r[0] == d]
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0].cls, case["value"] if case.get("valid") else None, case["name"])
 
@@ -1227,6 +1228,187 @@ class Check(Base):
         rc, _, err = self.run_cli("lead", "compact-check", "--project", "nosuch")
         self.assertEqual(rc, 2)
         self.assertIn("no stored answers for project nosuch", err)
+
+
+class SharedMergedTest(Base):
+    """lib/run_state.py asks lib/merged.py whether the applied runs of one read are merged with one parse of the ref journal and one journal key
+    for the repository. Every answer is the one a test of its own for each run (merged.merged, as before) gives: on generated registries, run
+    directories, private apply records, ref journals and branches, hostile and malformed ones among them, the open runs, the open-runs command
+    and compact-check print the same, fail the same and warn the same."""
+    URL = "https://example.net/acme/app"
+    registry, run_dir = Check.registry, Check.run_dir
+
+    def setUp(self):
+        super().setUp()
+        os.chmod(self.state, 0o700)
+        tree = self.git("write-tree")
+        self.c = [self.git("commit-tree", tree, "-m", "c%d" % i) for i in range(7)]
+        for branch, tip in (("feature/lc", 0), ("agent/x", 1), ("worktree-bridge-y", 2), ("runtime-own", 3), ("develop", 5)):
+            self.git("update-ref", "refs/heads/" + branch, self.c[tip])                                  # c4 is on no branch: a rewrite takes it to c0
+        r = subprocess.run([b"git", b"-C", self.repo.encode(), b"update-ref", b"refs/heads/\xffhostile", self.c[6].encode()], capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)                                                      # c6 only on a branch whose name is not UTF-8
+        self.common = os.path.join(self.repo, ".git")
+        env = patch.dict(os.environ, QARGI_STATE=self.state)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def private(self, d, rng):
+        """A private apply record of the run (STATE/apply/ID.json), valid or not, or none."""
+        apply = os.path.join(self.state, "apply")
+        os.makedirs(apply, 0o700, exist_ok=True)
+        if rng.random() < 0.2:
+            return
+        rec = dict(run=d, status=rng.choice(("done", "done", "done", "built", "started", "lost")), branch=rng.choice(("agent/x", "agent/y", "")),
+                   tip=rng.choice(self.c[:6] + ["not-a-tip"]))
+        path = os.path.join(apply, os.path.basename(d) + ".json")
+        with open(path, "w") as f:
+            f.write(json.dumps(rec) if rng.random() > 0.05 else "{broken")
+        os.chmod(path, 0o600)
+
+    def journal(self, rng):
+        lines = []
+        for _ in range(rng.randint(0, 5)):
+            kind = rng.randrange(7)
+            if kind == 0:
+                lines.append(dict(verb="ref:rewrite", repo=self.common, old=self.c[4], new=self.c[0]))
+            elif kind == 1:
+                lines.append(dict(verb="ref:rewrite", repo=self.common, old=self.c[1], new=self.c[4]))
+            elif kind == 2:
+                lines.append(dict(verb="review:apply", repo=self.common, ref="refs/heads/agent/x", new=rng.choice(self.c[:5])))
+            elif kind == 3:
+                lines.append(dict(verb="review:apply", repo=self.common, ref="refs/heads/agent/y", new=self.c[0], remote="origin"))
+            elif kind == 4:
+                lines.append(dict(verb="ref:rewrite", repo=os.path.join(self.t, "elsewhere", ".git"), old=self.c[1], new=self.c[0]))
+            elif kind == 5:
+                lines.append(dict(verb="feature:merge", project="app", repo=self.common, epoch=1))
+            else:
+                lines.append("{cut off")
+        with open(os.path.join(self.state, "ref-journal.jsonl"), "w") as f:
+            f.write("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines))
+
+    def state_of(self, n, rng):
+        """Case N: the registry, its run directories and apply records, and the journal, all new."""
+        for name in ("local-runs.jsonl", "ref-journal.jsonl"):
+            if os.path.lexists(os.path.join(self.state, name)):
+                os.unlink(os.path.join(self.state, name))
+        subprocess.run(["rm", "-rf", os.path.join(self.state, "apply")])
+        root = os.path.join(self.t, "case%03d" % n)
+        os.mkdir(root)
+        rows, hostile = [], n % 8 == 7
+        if hostile:                                                                                      # git names a branch that is not UTF-8
+            os.mkdir(os.path.join(root, "hostile"))
+            with open(os.path.join(root, "hostile", "applied"), "w") as f:
+                f.write("agent/x %s\n" % self.c[6])
+            rows.append({"run": os.path.join(root, "hostile"), "slug": "h", "ability": "build", "base": "feature/lc", "class": "write", "repo": self.repo})
+        for k in range(rng.randint(1, 7)):
+            kind = rng.choice(("marker", "marker", "private", "private", "lifecycle"))
+            name = "run%d" % k if kind == "marker" else "qargi." + "".join(rng.choice("ABCDEFabcdef0123") for _ in range(5)) + str(k)
+            d = os.path.join(root, name)
+            if rng.random() > 0.1:
+                os.mkdir(d)
+                if kind == "marker":
+                    marker = rng.choice((None, "verified", "applied", "applied", "applied"))
+                    if marker == "verified":
+                        open(os.path.join(d, "verified"), "w").close()
+                    elif marker:
+                        tips = self.c[:6] + [self.c[3], self.c[4], "not-a-tip"]                     # c3 merged unless the answers own runtime-*
+                        words = [rng.choice(("agent/x", "agent/y", "feature/lc")), rng.choice(tips)][:rng.choice((0, 1, 2, 2, 2, 2, 2))]
+                        with open(os.path.join(d, "applied"), "w") as f:
+                            f.write(" ".join(words) + "\n")
+            if kind == "private":
+                self.private(d, rng)
+            row = {"run": d, "slug": "s%d" % k, "ability": "build", "base": rng.choice(("feature/lc", "feature/lc", "feature/other")), "started": "1"}
+            cls = rng.choice(("write", "write", "read-only", None))
+            if cls:
+                row["class"] = cls
+            where = rng.random()
+            if where < 0.7:
+                row["repo"] = self.repo
+            elif where < 0.85:
+                row["url"] = self.URL                                                                    # matched by the url: merged in the project's repository
+            else:
+                row["repo"] = os.path.join(self.t, "elsewhere")
+            answers = rng.choice((None, {}, {"runs": {"owned_refs": ["refs/heads/runtime-*"]}}, {"runs": {"owned_refs": ["refs/heads/runtime-*"]}},
+                                  {"runs": {"owned_refs": "refs/heads/runtime-*"}}))
+            if answers is not None:
+                row["answers"] = answers
+            if kind == "lifecycle":
+                row["lifecycle"] = 1
+            if rng.random() < 0.08:
+                row[rng.choice(("cleaned", "closed"))] = "1"
+            rows.append(row)
+            if rng.random() < 0.08:
+                rows.append(dict(row, slug="again"))                                                     # the same name again: the later line holds
+        self.answers["repo"] = {"url": self.URL, "path": self.repo} if rng.random() < 0.85 else {"url": self.URL}   # the project's repository by its url alone
+        self.write_answers()
+        text = "".join(json.dumps(r) + "\n" for r in rows)
+        if rng.random() < 0.05:
+            text += "{broken\n"
+        with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
+            f.write(text)
+        self.journal(rng)
+
+    def outcome(self, fn):
+        import merged
+        merged._warned = False                                                                           # the journal's warning is given once in a process
+        with patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
+            try:
+                value = fn()
+            except Exception as e:                                                                      # noqa: BLE001  (a failure is a result to compare)
+                value = ("raised", type(e).__name__, str(e))
+        return value, out.getvalue(), err.getvalue()
+
+    def results(self):
+        args = argparse.Namespace(project="app", feature="lc", json=True, advise=False)
+        repo = self.answers["repo"].get("path", "")
+        runs = lambda: [(tuple(r), r.cls, r.apply_status, r.private_tip, r.private_branch, r.repo, run_state.closing(r))
+                        for r in run_state.open_runs(self.state, repo, self.URL)]
+        return [self.outcome(runs), self.outcome(lambda: lead_usage.cmd_open_runs(args, self.conf, self.state)),
+                self.outcome(lambda: lead_usage.cmd_check(args, self.conf, self.state))]
+
+    def test_one_read_answers_as_a_test_for_each_run(self):
+        import merged
+        import random
+        rng, seen = random.Random(20261224), set()
+        for n in range(64):
+            self.state_of(n, rng)
+            answers = []
+            def tip(*a, original=merged.merged_tip):
+                answers.append(original(*a))
+                return answers[-1]
+            with patch.object(merged, "merged_tip", tip):
+                shared = self.results()
+            seen.update(("merged", "not merged", "no tip")[rc] for rc in answers)
+            with patch.object(run_state, "merged_check", lambda state: merged.merged):
+                each = self.results()
+            self.assertEqual(shared, each, "case %d" % n)
+            value, _, err = shared[0]
+            if isinstance(value, list):
+                seen.update(r[0][4] for r in value)
+            else:
+                seen.add(value[1])                                                                       # the name of what was raised
+            if "ref journal" in err:
+                seen.add("warned")
+        expected = {"applied, not merged", "verified, not applied", "prepared, not verified", run_state.INSPECTION_FAILED, "warned",
+                    "merged", "not merged", "no tip"}
+        if locale.getpreferredencoding(False).lower().replace("-", "") == "utf8":
+            expected.add("UnicodeDecodeError")                                                           # git's answer names the branch that is not UTF-8
+        self.assertLessEqual(expected, seen)
+
+    def test_open_runs_parses_the_journal_once_and_resolves_the_repository_once(self):
+        import merged
+        names = []
+        for i, tip in enumerate(self.c[:5]):
+            owned = {"answers": {"runs": {"owned_refs": ["refs/heads/runtime-*"]}}} if i % 2 else {}
+            names.append(self.run_dir("applied%d" % i, ("applied", "agent/x %s\n" % tip), **owned))
+        with open(os.path.join(self.state, "ref-journal.jsonl"), "w") as f:
+            f.write(json.dumps(dict(verb="ref:rewrite", repo=self.common, old=self.c[4], new=self.c[0])) + "\n")
+        with patch.object(merged, "journal_records", wraps=merged.journal_records) as journal, \
+                patch.object(merged, "git_common", wraps=merged.git_common) as common, \
+                patch.object(merged, "excluder", wraps=merged.excluder) as excluder:
+            runs = run_state.open_runs(self.state, self.repo, "")
+        self.assertEqual([r[0] for r in runs], [names[1], names[2], names[3]])                        # c0 on feature/lc, c4 rewritten to c0: merged
+        self.assertEqual((journal.call_count, common.call_count, excluder.call_count), (1, 1, 2))
 
 
 class Advice(Base):

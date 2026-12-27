@@ -203,7 +203,7 @@ class _ReportCase(_AttemptCase):
 class Publication(_ReportCase):
     def test_report_selection_and_status(self):
         import reports
-        import lead_usage
+        import run_state
         out = self.run / "out"
         out.mkdir()
         report = out / "review--report.md"
@@ -221,22 +221,22 @@ class Publication(_ReportCase):
                     doc["status"] = "DONE" if status == "BLOCKED" else "BLOCKED"
                     man.write_text(json.dumps(doc))
                     self.assertIn("conflicts", self.check_report(out, 1, "--lead"))
-        self.assertTrue(lead_usage.has_report(self.run))
+        self.assertTrue(run_state.has_report(self.run))
         other = out / "report.md"
         for make in (lambda: other.write_text(text), lambda: other.symlink_to(report),
                      lambda: os.mkfifo(other), lambda: other.write_bytes(b"x" * (reports.MAX_REPORT + 1))):
             make()
-            self.assertFalse(lead_usage.has_report(self.run))
+            self.assertFalse(run_state.has_report(self.run))
             self.assertNotEqual(self.shell('out_has_report "$1"', out).returncode, 0)
             self.check_report(out, 1, "--lead")
             other.unlink()
         report.rename(out / "xreport.md")
-        self.assertFalse(lead_usage.has_report(self.run))
+        self.assertFalse(run_state.has_report(self.run))
         self.check_report(out, 1)
         for make in (lambda: other.symlink_to("xreport.md"), lambda: os.mkfifo(other),
                      lambda: other.write_bytes(b"x" * (reports.MAX_REPORT + 1))):
             make()
-            self.assertFalse(lead_usage.has_report(self.run))
+            self.assertFalse(run_state.has_report(self.run))
             self.check_report(out, 1)
             other.unlink()
 
@@ -2330,7 +2330,7 @@ class Attempts(_ReportCase):
             os.close(7)
 
     def test_merge_verdicts_follow_private_tips_across_branch_reuse(self):
-        import lead_usage
+        import run_state
         repo = self.root / "repo"
 
         def git(*args):
@@ -2367,7 +2367,7 @@ class Attempts(_ReportCase):
         self.write(journal, A.encode(dict(entry, new=old)) + A.encode(dict(entry, new=new)))
 
         def check(expected):
-            opens = lead_usage.open_runs(str(self.state), str(repo), "")
+            opens = run_state.open_runs(str(self.state), str(repo), "")
             self.assertEqual([x[0] for x in opens], [] if expected == "yes" else [str(self.run)])
             if opens:
                 self.assertEqual(opens[0].private_tip, old)
@@ -3686,6 +3686,47 @@ class RegistryAndLocks(_AttemptCase):
                         proc.wait()
             finally:
                 os.close(lock)
+
+    def test_the_registry_row_is_found_by_the_pure_registry_row(self):
+        """Store.registry reads the bytes under its shared lock and asks registry_row of them: the same row and the same refusal for every registry."""
+        own = A.encode(dict(run=str(self.run), lifecycle=1))
+        other = A.encode(dict(run="/other/qargi.Zzz999", lifecycle=1))
+        cases = (
+            (b"", None), (own, "row"), (other, None), (other + own + b"malformed\n\n", "row"),
+            (own + own, "ambiguous lifecycle run id in registry"),
+            (A.encode(dict(run="/elsewhere/" + self.run.name)), "ambiguous lifecycle run id in registry"),
+            (own + b"garbage naming " + self.run.name.encode() + b"\n", "ambiguous malformed registry line"),
+            (A.encode([str(self.run)]), "ambiguous malformed registry line"),
+            (own + A.encode(dict(run=["/x/" + self.run.name])), "ambiguous malformed registry line"),
+            (other + A.encode(dict(slug="x" * A.MAX_RECORD)), "oversized registry line"),
+        )
+        registry = self.state / "local-runs.jsonl"
+        for data, want in cases:
+            with self.subTest(data=data[:80]):
+                self.write(registry, data)
+                outcomes = []
+                for read in (self.store.registry, lambda: A.registry_row(data, self.store.id, self.store.run)):
+                    try:
+                        outcomes.append(("row", read()))
+                    except A.Refuse as e:
+                        outcomes.append(("refuse", str(e)))
+                self.assertEqual(outcomes[0], outcomes[1])
+                if want is None:
+                    self.assertEqual(outcomes[0], ("row", None))
+                elif want == "row":
+                    self.assertEqual(outcomes[0], ("row", A.decode(own)))
+                else:
+                    self.assertEqual(outcomes[0], ("refuse", want))
+        self.write(registry, own)
+        with mock.patch.object(A, "registry_row", wraps=A.registry_row) as row:
+            self.assertEqual(self.store.registry(), A.decode(own))
+        row.assert_called_once_with(own, self.store.id, self.store.run)
+        registry.unlink()
+        with mock.patch.object(A, "registry_row") as row:
+            self.assertIsNone(self.store.registry())
+            with self.assertRaisesRegex(A.Refuse, "registry file is missing"):
+                self.store.registry(require_file=True)
+        row.assert_not_called()
 
     def test_reg_del_reloads_and_preserves_unrelated_lines(self):
         with self.locked():

@@ -2,13 +2,17 @@
 """qargi noticed: the things members saw and did not act on (noticed_not_acted_on in a manifest), each with a
 disposition. Raw events go to the append-only $QARGI_STATE/events.jsonl; a disposition is a later event that names the
 note, so nothing is rewritten. Notes are agent-written text: they are stored short, with secret-looking strings
-redacted, and are shown only by `list`; `qargi report` shows counts and ages.
+redacted, and are shown only by `list`; `qargi report` shows counts and ages. A note is data: it approves nothing, and
+nothing reads it as an instruction.
 
 Usage: noticed.py ingest SID DIR            (collect.sh calls it; reads DIR/manifest.json and DIR/*/manifest.json)
+       noticed.py ingest-run DIR SLUG
+                                            (local verify calls it after it saved a run's output: DIR is the lead's saved copy
+                                            STATE/runs/RUNID; the notes are recorded under the session local:RUNID and the member SLUG)
        noticed.py list [--all]              open notes, oldest first (--all: every note with its disposition)
        noticed.py resolve ID DISPOSITION [--why CODE]
 DISPOSITION is followup, dismissed (needs --why CODE), accepted or superseded."""
-import hashlib, json, os, re, sys
+import errno, hashlib, json, os, re, stat, sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +20,12 @@ import paths as P  # noqa: E402
 
 DISPOSITIONS = ("followup", "dismissed", "accepted", "superseded")
 MAXLEN = 300
+MAX_MANIFEST = 1 << 20      # ingest-run reads a saved manifest of at most 1 MiB
+MAX_RUN_NOTES = 100         # and keeps at most this many notes of one run, over all its verifies
+MAX_MARKER = 96             # the attempt marker of a saved copy (lib/attempts.py _marker: IDENTITY N NONCE)
+RUN_ID = re.compile(r"qargi\.[A-Za-z0-9]{6}")
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")   # valid_slug of lib/lib.sh
+IDENTITY = re.compile(rb"[0-9a-f]{32}")
 SECRET = re.compile(r"(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|[A-Za-z0-9+/_-]{40,}={0,2})")
 
 
@@ -134,6 +144,124 @@ def ingest(sid, d):
     return 0
 
 
+def read_file(dfd, name, limit):
+    """The bytes of NAME in the directory DFD: a regular file, never through a link, at most LIMIT bytes. (None, why) otherwise."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError as e:
+        return None, "a link" if e.errno == errno.ELOOP else "unreadable (%s)" % e.strerror   # ELOOP: O_NOFOLLOW met a link
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "not a regular file"
+        data = b""
+        while len(data) <= limit:
+            chunk = os.read(fd, limit + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        if len(data) > limit:
+            return None, "larger than %d bytes" % limit
+        return data, None
+    except OSError as e:
+        return None, "unreadable (%s)" % e.strerror
+    finally:
+        os.close(fd)
+
+
+def run_notes(d):
+    """(run id, prepared identity, [item]) from the lead's saved copy D of a run, or (None, None, why)."""
+    run_id = os.path.basename(os.path.normpath(d))
+    if not RUN_ID.fullmatch(run_id):
+        return None, None, "%s is not the saved copy of a run (its name is not qargi.XXXXXX)" % d
+    try:
+        dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        return None, None, "no saved copy at %s (%s)" % (d, "a link" if os.path.islink(d) else e.strerror)
+    try:
+        raw, why = read_file(dfd, "attempt", MAX_MARKER)
+        if raw is None:
+            return None, None, "the attempt marker of the saved copy is %s" % why
+        first = raw.split(b" ", 1)[0]
+        if not IDENTITY.fullmatch(first):
+            return None, None, "the attempt marker of the saved copy does not begin with a prepared identity"
+        try:
+            out = os.open("out", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dfd)
+        except FileNotFoundError:
+            return None, None, "the saved copy holds no out/manifest.json"
+        except OSError as e:
+            try:
+                link = stat.S_ISLNK(os.lstat("out", dir_fd=dfd).st_mode)   # O_DIRECTORY with O_NOFOLLOW says ENOTDIR for a link
+            except OSError:
+                link = False
+            return None, None, "out of the saved copy is %s" % ("a link" if link else "not a directory (%s)" % e.strerror)
+        try:
+            data, why = read_file(out, "manifest.json", MAX_MANIFEST)
+        finally:
+            os.close(out)
+    finally:
+        os.close(dfd)
+    if data is None:
+        return None, None, ("the saved copy holds no out/manifest.json" if why == "missing"
+                            else "out/manifest.json of the saved copy is %s" % why)
+    try:
+        doc = json.loads(data)
+    except (ValueError, RecursionError):
+        return None, None, "out/manifest.json of the saved copy does not parse as JSON"
+    if not isinstance(doc, dict):
+        return None, None, "out/manifest.json of the saved copy is not a JSON object"
+    items = doc.get("noticed_not_acted_on")
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        return None, None, "noticed_not_acted_on in out/manifest.json of the saved copy is not a list"
+    return run_id, first.decode(), items
+
+
+def ingest_run(d, label):
+    """Record the notes of the lead's saved copy D of a local run (after local verify saved it). The member's own files in the
+    run directory are never read here: an edit of them after the save does not reach the store. One line on standard output;
+    0 whether or not anything could be recorded (a note is the member's data and its failure is the member's), 1 only when the
+    events file cannot be written."""
+    run_id, ident, items = run_notes(d)
+    if run_id is None:
+        print("noticed: not recorded (%s)" % items)
+        return 0
+    sid = "local:" + run_id
+    notes = fold(read_events())
+    seen = set(notes)
+    room = MAX_RUN_NOTES - sum(1 for n in notes.values() if n["session"] == sid)   # the bound holds over every verify of the run
+    added = skipped = 0
+    for it in items:
+        try:
+            # a lone surrogate (JSON allows one, \ud800) would end the hash here and every later noticed list: it becomes "?"
+            text = clean(it if isinstance(it, str) else json.dumps(it, sort_keys=True)).encode("utf-8", "replace").decode("utf-8")
+        except (RecursionError, ValueError):
+            continue
+        if not text:
+            continue
+        nid = hashlib.sha256(("local\0%s\0%s\0" % (run_id, ident) + text).encode()).hexdigest()[:10]
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if added >= room:
+            skipped += 1
+            continue
+        try:
+            append({"kind": "noticed", "id": nid, "ts": now(), "session": sid, "member": label, "text": text})
+        except OSError as e:
+            print("qargi: noticed: could not write %s: %s (%d note(s) of %s recorded before)" % (events_path(), e.strerror, added, run_id),
+                  file=sys.stderr)
+            return 1
+        added += 1
+    line = "noticed: %d new note(s) recorded" % added if added else "noticed: nothing new"
+    if skipped:
+        line += "; %d more not recorded (at most %d of one run)" % (skipped, MAX_RUN_NOTES)
+    print(line)
+    return 0
+
+
 def main(argv):
     if not argv:
         print("usage: qargi noticed list [--all] | resolve ID followup|dismissed|accepted|superseded [--why CODE]", file=sys.stderr)
@@ -141,6 +269,11 @@ def main(argv):
     verb, rest = argv[0], argv[1:]
     if verb == "ingest" and len(rest) == 2:
         return ingest(rest[0], rest[1])
+    if verb == "ingest-run":
+        if len(rest) != 2 or not SLUG.fullmatch(rest[1]):
+            print("qargi: usage: noticed.py ingest-run DIR SLUG (a run's slug: lower-case letters, digits and '-')", file=sys.stderr)
+            return 2
+        return ingest_run(rest[0], rest[1])
     if verb == "list":
         if rest not in ([], ["--all"]):
             print("qargi: usage: qargi noticed list [--all]", file=sys.stderr)

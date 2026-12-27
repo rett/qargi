@@ -18,7 +18,7 @@ lib/approvals_report.py share=11 header=846
 lib/approved_store.py share=41
 lib/artifact.py share=21 header=2973 long=34
 lib/attach.py share=21 header=1946 long=283
-lib/attempts.py share=26 header=15062 long=3740
+lib/attempts.py share=26 header=15062 long=3819
 lib/backlog.py share=12
 lib/backlog.sh share=47 header=2213
 lib/branch.sh share=38 header=3105 long=1
@@ -49,7 +49,7 @@ lib/done_words.py share=29 header=1296
 lib/env.py share=20 header=2196
 lib/env_apply.py share=22 header=2936
 lib/env_check.py share=25 header=2794
-lib/feature.sh share=37 header=8767 long=7992
+lib/feature.sh share=37 header=8767 long=7986
 lib/feature_purpose.py share=61 header=1446
 lib/feature_review.sh share=27 header=1619
 lib/finish_auto.py share=20
@@ -75,7 +75,7 @@ lib/keep_files.py share=36 header=4550
 lib/lane.py share=38 header=1807 long=401
 lib/lead.sh share=23 header=1908 long=347
 lib/lead_state.py share=22 header=8566 long=1836
-lib/lead_usage.py share=24 header=3713 long=72
+lib/lead_usage.py share=27 header=3755 long=72
 lib/legacy_runs.py share=30 header=2481 long=61
 lib/lib.sh share=51 long=10428
 lib/linker.py share=27 header=7710 long=362
@@ -97,7 +97,7 @@ lib/memory.sh share=12 header=824
 lib/memplan.py share=36 header=3079 long=302
 lib/merged.py share=37 header=2297
 lib/methodology.py share=28 header=3770
-lib/noticed.py share=14
+lib/noticed.py share=18 header=1158
 lib/orphans.sh share=32 header=908
 lib/owned_approval.py share=42 header=3505 long=52
 lib/owned_refs.py share=39 header=2511
@@ -153,6 +153,7 @@ lib/rolecard.py share=33 header=3836
 lib/run_archive.py share=31 header=3282 long=1
 lib/run_evidence.py share=36 header=13424 long=382
 lib/run_plan.py share=21 header=1655
+lib/run_state.py share=39 header=5459 long=1716
 lib/runtime_exec.py share=32 header=2852 history=1
 lib/scope_match.py share=41
 lib/secret_scan.py share=34 header=9480 long=207
@@ -251,7 +252,7 @@ tests/test_dry_run.sh share=17 header=1059 long=320
 tests/test_expect_tree.sh share=15 header=958
 tests/test_feature_review.sh share=13 header=845
 tests/test_feature_review_session.sh share=11
-tests/test_finish_auto.sh share=12
+tests/test_finish_auto.sh share=11
 tests/test_finish_auto_begun.sh share=13
 tests/test_finish_auto_origin.sh share=15
 tests/test_finish_proof.sh share=17
@@ -282,6 +283,7 @@ tests/test_keep_inventory.sh share=18
 tests/test_kinds.py header=2183
 tests/test_kinds_writes.sh share=19 header=1952
 tests/test_lead_state.sh share=14 header=5726 long=67
+tests/test_lead_usage.py long=19
 tests/test_leadcred.sh share=14
 tests/test_live_harness.sh share=20 header=5414
 tests/test_local.sh share=13 long=463
@@ -366,6 +368,7 @@ tests/test_run_draft.sh share=13 long=398
 tests/test_run_evidence.py share=14 header=863 long=71 history=5
 tests/test_run_options.py share=15 header=877
 tests/test_run_options.sh share=11 header=841
+tests/test_run_state.py share=12
 tests/test_runner_skips.sh share=16
 tests/test_runtime_resolve.sh share=16 header=887
 tests/test_runtime_run.sh share=23 header=1006
