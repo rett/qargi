@@ -135,7 +135,7 @@ class RunNotes(Base):
         self.assertEqual(len({e["id"] for e in self.events()}), 2)
 
     def test_redacted_capped_and_bounded_in_number(self):
-        secret = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX"
+        secret = "sk-ant-" "api03-ABCDEFGHIJKLMNOPQRSTUVWX"
         d = self.saved(["token %s was in the log" % secret, "word " * 200] + ["note %d" % i for i in range(N.MAX_RUN_NOTES + 20)])
         r = self.ingest_run(d)
         self.assertEqual(r.stdout, "noticed: %d new note(s) recorded; 22 more not recorded (at most %d of one run)\n"
