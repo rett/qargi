@@ -5,7 +5,7 @@ malformed line that names an id, a duplicate line, a row the registry's bytes do
 among them. A lenient snapshot counts the lines it passes over; the registry is read once, under its shared lock, and nothing is written.
 Offline; real lifecycle records (lib/attempts.py), a real git repository. Run: python3 tests/test_run_state.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import contextlib, fcntl, json, os, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, fcntl, json, os, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -383,7 +383,7 @@ class Snapshot(Case):
         with mock.patch.object(A, "read_at", side_effect=read_at), \
                 mock.patch.object(A.Store, "_registry_lock", side_effect=AssertionError("a per-row registry read")), \
                 mock.patch.object(M, "journal_records", wraps=M.journal_records) as journal, \
-                mock.patch.object(M, "git_common", wraps=M.git_common) as common:
+                mock.patch.object(M, "journal_keys", wraps=M.journal_keys) as common:
             runs = RS.read(self.state, self.projects(), authority="snapshot")
         self.assertEqual(len(runs), 600)
         self.assertEqual(reads, ["local-runs.jsonl"])
@@ -407,7 +407,7 @@ class Snapshot(Case):
         done = []
         reader = threading.Thread(target=lambda: done.append(RS.read(self.state, self.projects(), authority="snapshot")))
         reader.start()
-        time.sleep(0.5)
+        reader.join(0.5)
         self.assertEqual(done, [])
         fcntl.flock(lock, fcntl.LOCK_UN)
         reader.join(10)

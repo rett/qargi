@@ -185,7 +185,7 @@ class Journal:
 
 def merged_check(state):
     """A function with the arguments of lib/merged.py merged (repo, tip, state, branch, answers) and its answers, for all the runs one open_runs
-    reads: the ref journal is parsed once, the journal key of each repository resolved once (git_common), and the refs that settle nothing
+    reads: the ref journal is parsed once, the journal key of each repository resolved once (journal_keys), and the refs that settle nothing
     built once for each set of answers, as merged_batch shares them. Each run is still asked at its own place in the order, so a failure
     of git for one run is that run's, as it was."""
     sys.path.insert(0, HERE)

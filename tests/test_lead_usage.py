@@ -1404,7 +1404,7 @@ class SharedMergedTest(Base):
         with open(os.path.join(self.state, "ref-journal.jsonl"), "w") as f:
             f.write(json.dumps(dict(verb="ref:rewrite", repo=self.common, old=self.c[4], new=self.c[0])) + "\n")
         with patch.object(merged, "journal_records", wraps=merged.journal_records) as journal, \
-                patch.object(merged, "git_common", wraps=merged.git_common) as common, \
+                patch.object(merged, "journal_keys", wraps=merged.journal_keys) as common, \
                 patch.object(merged, "excluder", wraps=merged.excluder) as excluder:
             runs = run_state.open_runs(self.state, self.repo, "")
         self.assertEqual([r[0] for r in runs], [names[1], names[2], names[3]])                        # c0 on feature/lc, c4 rewritten to c0: merged
