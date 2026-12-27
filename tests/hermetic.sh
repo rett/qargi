@@ -2,7 +2,7 @@
 # Sourced by every shell test, right after `set -u`. Makes the test independent of the caller. The environment is the caller's with an
 # allowlist applied as explicit exports and unsets (a full `env -i` would drop what the tests need to find their tools, the PATH
 # search for git, jq and python3 and the shell's own variables, and every test would then have to rebuild it): no ANTHROPIC_* or QARGI_*
-# variable gets through, nor the variables a session of the first runtime sets for the commands it starts (CLAUDECODE, its mark; CLAUDE_CONFIG_DIR, its sign-in
+# variable gets through, nor the variables a session of the first runtime sets (CLAUDECODE; CLAUDE_CONFIG_DIR, its sign-in
 # and settings; CLAUDE_CODE_SHELL and CLAUDE_CODE_SHELL_PREFIX, the shell and the wrapper of its commands; CLAUDE_ENV_FILE, a file its
 # hooks append to; and the variables the release tests' stubs read, which a test gives to one command: PR_TEST_*, DIE_BEFORE, DIE_AFTER, DIE_ARM,
 # DIE_FLAG, LOSE_PUSH and TIP_OUTAGE, so a caller that has one set does not bend a stub that was given none; and SUITE_SKIPS, the skip report of the step: what a
@@ -29,7 +29,7 @@
 # T=$(mktemp -d) and w=$(mktemp -d "$T/w.XXXXXX") come back empty and the test goes on in /, in $HOME or in the checkout it runs from.
 _pyc=${QARGI_TEST_PYC:-}   # the bytecode cache of the suite run (tests/run.sh), or empty
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*|PR_TEST_*) unset "$_v";; esac; done
-unset _v CLAUDECODE CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE SUITE_SKIPS
+unset _v CLAUDECODE CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE SUITE_SKIPS XDG_CACHE_HOME
 mktemp() {
   command mktemp "$@" && return 0
   printf 'hermetic test: mktemp %s failed (TMPDIR=%s): the test stops before it works outside its temporary directory\n' "$*" "${TMPDIR:-unset}" >&2
@@ -119,13 +119,29 @@ lock_table_waiters() {
         break } }
     END { print (exact ? ne : nl) + 0 }'
 }
+# flock_waiters FILE: prints the number of `flock` commands that sleep with FILE open, which they do only while they wait for its lock.
+flock_waiters() {
+  local d s f n=0
+  for d in /proc/[0-9]*; do
+    { read -r s < "$d/comm"; } 2>/dev/null && [ "$s" = flock ] && { read -r s < "$d/stat"; } 2>/dev/null && [[ ${s##*) } = S* ]] || continue
+    for f in "$d"/fd/*; do [ ! "$f" -ef "$1" ] || { n=$((n + 1)); break; }; done
+  done
+  echo "$n"
+}
 # lock_waiters FILE: prints the number of processes blocked on a lock of FILE (lock_table_waiters over /proc/locks); fails (and prints 0) when
-# FILE does not exist.
+# FILE does not exist. Outside the initial pid namespace the table leaves out a lock whose taker has ended (`flock FD`), and with it its
+# waiters: the flock commands that wait are counted instead when they are more (lib/lane.py lists_every_lock).
 lock_waiters() {
   local dev ino
   dev=$(printf '%02x:%02x' "$(stat -c %Hd "$1")" "$(stat -c %Ld "$1")") && ino=$(stat -c %i "$1") || { echo 0; return 1; }
-  lock_table_waiters "$dev" "$ino" < /proc/locks
+  local n m=0
+  n=$(lock_table_waiters "$dev" "$ino" < /proc/locks)
+  [ "$(stat -Lc %i /proc/self/ns/pid 2>/dev/null)" = 4026531836 ] || m=$(flock_waiters "$1")
+  echo $((n > m ? n : m))
 }
+# other_group: prints a group of the caller that is not its first, or nothing. The overflow group is none: it stands for every group that is
+# not mapped in this user namespace, and chgrp to it fails.
+other_group() { id -G | tr ' ' '\n' | grep -vx -e "$(id -g)" -e "$(cat /proc/sys/kernel/overflowgid 2>/dev/null || echo 65534)" | head -1; }
 # wait_lock_waiters FILE N [PID...]: polls (50 ms) until at least N processes are blocked on a lock of FILE (status 0). Stops at once with
 # status 1 when one of the PIDs (the writers the test started) has ended before that, since a writer that ended did not block, and with
 # status 1 after LOCK_WAIT_SECS seconds (60). The test asserts the status: a writer that never blocks fails it.

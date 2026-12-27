@@ -340,7 +340,7 @@ def mock(*a, **k):
 os.'"$2"' = mock
 sys.exit(RL.main(["manpage", sys.argv[2], "page.1", "0.2.0", "2026-03-04", "0.1.0"]))' "$PWD/lib" "$KP" 2>&1
 }
-og=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -1)
+og=$(other_group)
 if [ -n "$og" ]; then
   page; chgrp "$og" "$KP"; meta "$KP" > "$T/meta.before"
   out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?

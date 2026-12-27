@@ -383,6 +383,57 @@ class Safety(Base):
         r = cli("remove", self.repo, "one")
         self.assertEqual(r.returncode, 1, r.stderr)
 
+    def read_only(self):
+        """info/ and the file without write permission, as a read-only mount shows them to a writer."""
+        if os.getuid() == 0:
+            self.skipTest("root writes anyway")
+        os.chmod(self.x, 0o444)
+        os.chmod(os.path.dirname(self.x), 0o555)
+        self.addCleanup(lambda: os.path.isdir(os.path.dirname(self.x)) and os.chmod(os.path.dirname(self.x), 0o755))
+
+    def test_lines_that_are_there_need_no_write(self):
+        with open(self.x, "wb") as f:
+            f.write(b"theirs\n/one\n/d/two\n")
+        self.read_only()
+        before = os.stat(self.x)
+        r = cli("add", self.repo, "one", "d/two")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(cli("remove", self.repo, "other").returncode, 0)
+        after = os.stat(self.x)
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+
+    def test_with_nothing_to_change_the_file_is_never_opened_for_writing(self):
+        with open(self.x, "wb") as f:
+            f.write(b"/one\n")
+        where = CE.locate(self.repo)
+        with mock.patch.object(CE, "_locked", side_effect=AssertionError("the file was opened for writing")):
+            self.assertEqual(CE.edit(where, add=["/one"], remove=["/none"]), ([], []))
+
+    def test_a_missing_line_of_a_read_only_file_is_refused_and_named(self):
+        with open(self.x, "wb") as f:
+            f.write(b"theirs\n/one\n")
+        self.read_only()
+        r = cli("add", self.repo, "one", "two", "d/t*ree")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.count("\n"), 1)
+        self.assertRegex(r.stderr, r"cannot change .*: Permission denied; it lacks these lines, to be added where it can be written: /two, /d/t\\\*ree; nothing was written")
+        self.assertEqual(raw(self.x), b"theirs\n/one\n")
+        r = cli("remove", self.repo, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("lacks", r.stderr)
+
+    def test_a_line_that_only_passes_is_done_without_in_a_read_only_file(self):
+        with open(self.x, "wb") as f:
+            f.write(b"/one\n")
+        where = CE.locate(self.repo)
+        self.assertEqual(CE.edit_tx(where, add=["/one", "/.tmp"], passing=["/.tmp"]).added, ["/.tmp"], "a file that can be written gets it")
+        self.assertEqual(CE.edit_tx(where, remove=["/.tmp"]).removed, ["/.tmp"])
+        self.read_only()
+        self.assertEqual(CE.edit_tx(where, add=["/one", "/.tmp"], passing=["/.tmp"]).added, [])
+        with self.assertRaisesRegex(CE.Failure, "written: /two$"):
+            CE.edit_tx(where, add=["/one", "/two", "/.tmp"], passing=["/.tmp"])
+        self.assertEqual(raw(self.x), b"/one\n")
+
     def test_a_held_lock_stops_the_writer_and_nothing_is_written(self):
         with open(self.x, "wb") as f:
             f.write(b"build/\n")

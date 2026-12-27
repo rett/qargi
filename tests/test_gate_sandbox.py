@@ -1592,7 +1592,7 @@ class Live(StepBase):
         real = G.expect
         marker = os.path.join(self.priv, "home", "ran")
         for key, bad, said in (("writable", [], "read-write"), ("tmpfs", ["/usr"], "not hidden"), ("uid", os.getuid() + 1, "ids"),
-                               ("expose", ["/usr"], "not a read-only mount")):
+                               ("expose", ["/usr/bin"], "not a read-only mount")):
             with mock.patch.object(G, "expect", lambda p, v, step=True, key=key, bad=bad: dict(real(p, v, step), **{key: bad})):
                 r = self.step('touch "%s"' % marker)
             self.assertEqual(r["reason"], "no-containment", (key, r))

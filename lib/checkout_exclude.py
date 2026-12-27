@@ -15,8 +15,8 @@ takes that line out again when it removes the file. This module is the one place
              true git matches the line regardless of case: a line is then refused (a failure, nothing written) while another case
              variant of the path, or of a directory on its way, exists in the work tree, as it would hide that one too. A .gitignore
              of the work tree that negates the line still shows the path: git reads those after the exclude file
-  add        the missing lines are appended; every other line of the file stays as it is, byte for byte, and a line already there is
-             not written twice (a second add changes nothing, not even the file's time)
+  add        the missing lines are appended; every other line of the file stays as it is, byte for byte, and with none missing the
+             file is not opened for writing
   remove     every line equal to one of the paths' lines goes, unless the path is there in another work tree of the repository (all
              of them read the one file: a link another worktree still has keeps the line it needs); the rest stays as it is. The
              decision is made under the file's lock, from the worktree list git keeps
@@ -67,7 +67,11 @@ SPECIAL = "\\*?["                   # the characters of a pattern that a backsla
 
 
 class Failure(Exception):
-    """The file could not be read, locked or written: nothing was written."""
+    """The file could not be read, locked or written: nothing was written. `readonly`: the file or its directory cannot be written here."""
+
+    def __init__(self, text, readonly=False):
+        super().__init__(text)
+        self.readonly = readonly
 
 
 def _env():
@@ -427,7 +431,27 @@ def _locked(where, create, act):
         finally:
             os.close(dfd)
     except OSError as e:
-        raise Failure("cannot change %s: %s" % (where, e.strerror or e))
+        raise Failure("cannot change %s: %s" % (where, e.strerror or e), e.errno in (errno.EROFS, errno.EACCES, errno.EPERM))
+
+
+def _peek(where):
+    """The bytes of the exclude file, read without a lock and without opening it for writing (a writer renames a whole file into its place), or None when it is
+    absent or cannot be read this way: the locked edit then says why."""
+    fd = None
+    try:
+        dfd = _info(where, create=False)
+        if dfd is None:
+            return None
+        try:
+            fd = os.open("exclude", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        return _read(fd, where) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except OSError:
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def ignore_case(where):
@@ -455,10 +479,11 @@ def case_check(where, lines):
             d = os.path.join(d, part)
 
 
-def edit_tx(where, add=(), remove=()):
+def edit_tx(where, add=(), remove=(), passing=()):
     """Append the lines of add that are missing and drop every line equal to one of remove, in the exclude file of where (a Where), under
-    its lock; a line whose path is there in another work tree of the repository is not dropped. The Change, with the bytes before and
-    after; the file is rewritten only when it changes."""
+    its lock; a line whose path is there in another work tree of the repository is not dropped. The Change; the file is opened for
+    writing only when it has to change. `passing`: lines of add for names that live only while the caller runs, done without where the
+    file cannot be written; another missing line is named in the Failure."""
     add = [a for a in dict.fromkeys(add) if a not in set(remove)]
     if not add and not remove:
         return Change()
@@ -484,7 +509,20 @@ def edit_tx(where, add=(), remove=()):
         _replace(dfd, fd, text)
         return Change(new, list(dict.fromkeys(gone)), data, text)
 
-    return _locked(where, bool(add), act) or Change()
+    seen = _peek(where)
+    have = set((seen or b"").split(b"\n"))
+    missing = [a for a in add if os.fsencode(a) not in have]
+    if seen is not None and not missing and not any(os.fsencode(r) in have for r in remove):
+        return Change(before=seen, after=seen)
+    try:
+        return _locked(where, bool(add), act) or Change()
+    except Failure as e:
+        lasting = [a for a in missing if a not in set(passing)]
+        if e.readonly and lasting:
+            raise Failure("%s; it lacks these lines, to be added where it can be written: %s" % (e, ", ".join(lasting)), True)
+        if e.readonly and missing and not remove:
+            return Change(before=seen, after=seen)
+        raise
 
 
 def edit(where, add=(), remove=()):

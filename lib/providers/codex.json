@@ -270,5 +270,10 @@
     "identity": "qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous instance id works but only warns.",
     "commands": "A command the person must run themselves, such as one that asks for input or a credential, is printed for them to run in their own terminal."
   },
-  "lead_notes": ["commands", "exploration", "identity", "session-model", "skills-dir"]
+  "lead_notes": ["commands", "exploration", "identity", "session-model", "skills-dir"],
+  "lead_session": {
+    "start_hook": null,
+    "run_events": [],
+    "context_cap_chars": null
+  }
 }

@@ -10,6 +10,7 @@ credentials are accepted or refused end to end, in sha1 and sha256 repositories.
 Run: python3 tests/test_check_record_verifier.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import base64, datetime, fcntl, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
+import owner_sig_harness as H  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE = os.path.join(HERE, 'conformance', 'check-record')
@@ -1369,6 +1370,7 @@ class OwnerPolicy(unittest.TestCase):
         return m
 
     # -- the fixed vectors
+    @H.needs_owner_tools
     def test_every_vector_gives_its_outcome_in_both(self):
         """Every vector of tests/fixtures/owner-sig in its own namespace (git, release file, grant): the recorded outcome."""
         self.assertEqual(len(OVEC['vectors']), 33)
@@ -1376,6 +1378,7 @@ class OwnerPolicy(unittest.TestCase):
             with self.subTest(v['name']):
                 self.assertEqual(self.same(v['armored'], v['namespace']), v['expect'])
 
+    @H.needs_owner_tools
     def test_every_vector_as_a_bootstrap_signature(self):
         """In namespace git, as the bootstrap reads it: only the git vectors with touch and PIN, and the software one, pass."""
         for v in OVEC['vectors']:
@@ -1386,6 +1389,7 @@ class OwnerPolicy(unittest.TestCase):
                 else:
                     self.assertEqual(got, v['expect'])
 
+    @H.needs_owner_tools
     def test_mismatches(self):
         g, f = OVEC['vectors'][0], next(v for v in OVEC['vectors'] if v['name'] == 'ed-owner-git')
         self.assertEqual(g['name'], 'ske-owner-git-05')

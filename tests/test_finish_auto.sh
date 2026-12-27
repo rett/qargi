@@ -119,9 +119,16 @@ review fb; plan fb; commit_on develop 'echo d > d.txt'; s0=$(state fb); finish f
 # with words nothing of this is asked: no sign-off, the rule ask, no set-up answer
 printf '%s\n' "$(sed '/"entry_kind":"review"/d' "$HF")" > "$HF"; rules person finish '"ask"'; answers 'del(.branches)'; plan fb
 saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
-finish fb --plan "$TOK" --approved "yes"
-[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|app fb" ] && [ "$(begun)" = 1 ] \
-  && ok "with the owner's words the finish is what it was: no condition, and the audit line of before" || no "with words: rc=$rc $(out)"
+saw "^what a yes covers: the merge of feature/fb at $(tip feature/fb | cut -c1-7), on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch. Nobody has signed off this head" && ok "  and in plain words what a yes covers" || no "what a yes covers: $(out)"
+h=$(tip feature/fb) d0=$(tip develop) id=$(jq -r --arg h "$(tip feature/fb)" 'select(.entry_kind == "suite" and .head == $h and .result == "pass") | .id' "$HF" | tail -n 1); finish fb --plan "$TOK" --approved "yes"; m=$(tip develop)
+facts="app fb merge $m head $h tree $(git -C "$R" rev-parse "$m^{tree}") develop-before $d0 suite-run $id review none, with the owner's words, unmet review,rule,deploy,origin"
+[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|$facts" ] && [ "$(begun)" = 1 ] \
+  && ok "with the owner's words no condition stops the finish, and the audit line says what it went by and what was not met" || no "with words: rc=$rc $(out)"
+saw "^note: feature/fb has no sign-off at its head ${h:0:7}; the owner's words let it go without a review" && ok "  and a note says that it went without a review" || no "note: $(out)"
 norules; cp "$T/answers" "$P"
+feature fc 'echo c > c.txt'; verify fc; review fc; rules person finish '"ask"'; plan fc; PUSH_MODE=lie finish fc --plan "$TOK" --approved "yes"; norules; plan fc; finish fc --plan "$TOK" --approved "go on"
+[ "$rc" = 0 ] && ! saw '^note: .*no sign-off' && [[ $(tail -n 1 "$S/audit.log" | jq -r .detail) == "app fc merge $(tip develop) "*" review "[0-9a-f]*", with the owner's words, unmet rule" ]] \
+  && ok "a finish with words that was cut off says what was not met when it began" || no "completed with words: rc=$rc $(out) $(tail -n 1 "$S/audit.log")"
+rules person finish '"ask"'
 
 exit $fail

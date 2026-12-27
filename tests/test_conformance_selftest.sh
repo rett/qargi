@@ -26,7 +26,11 @@ fail=0
 T=$(mktemp -d -p "$HERMETIC")
 trap 'chmod 755 "$T/inst/zz-sentinel" 2>/dev/null || :; kill_bg; rm -rf "$HERMETIC"' EXIT
 ROOT=$PWD
-BROKEN=tests/providers/broken
+# The fixture runs from a copy: the link broken-cloud/adapter is made here, since the repository holds no link. The copy stands at the same
+# depth beside the checkout's lib, which the adapter reaches by its place.
+BROKEN=$T/checkout/tests/providers/broken
+mkdir -p "${BROKEN%/*}" && cp -R tests/providers/broken tests/providers/lib "${BROKEN%/*}/" && ln -s "$ROOT/lib" "$T/checkout/lib" \
+  && mkdir "$BROKEN/lib/providers/broken-cloud" && ln -s ../broken-local/adapter "$BROKEN/lib/providers/broken-cloud/adapter" || { no "the copy of the broken fixture"; exit 1; }
 tree_before=$(git status --porcelain --untracked-files=no tests lib 2>/dev/null; git diff tests lib 2>/dev/null | cksum)
 
 if part adapters; then

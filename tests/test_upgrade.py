@@ -427,6 +427,7 @@ class T(unittest.TestCase):
 
     SHOWN = "; shown only, the apply does not refuse it"
 
+    @H.needs_owner_tools
     def test_the_plan_of_a_tag_says_what_its_signature_is(self):
         oid = self.tagged("tag", "-a", "-m", "v1")
         r = self.q("--tag", "v1")
@@ -441,6 +442,7 @@ class T(unittest.TestCase):
         r = self.q("--branch", "develop")                              # a branch has neither line
         self.assertEqual(self.lines(r.stdout, "tag ", "signature:", "note:"), [])
 
+    @H.needs_owner_tools
     def test_the_signature_line_with_and_without_a_key_of_this_host(self):
         oid, signers, pub, fp = self.signed_host()
         line = lambda: self.lines(self.q("--tag", "v1").stdout, "signature:")  # noqa: E731
@@ -527,6 +529,7 @@ class T(unittest.TestCase):
         self.assertEqual((self.lines(again.stdout, "note:"), self.plan_token(again.stdout)), ([], tok))    # the note is not
         self.stale(self.q("--tag", "v1", "--plan", self.plan_token(first.stdout), "--approved", "go"), "tag-object")
 
+    @H.needs_owner_tools
     def test_plan_show_lists_what_the_token_covers(self):
         oid = self.tagged("tag", "-a", "-m", "v1")
         cur, new = self.head(), git(self.origin, "rev-parse", "HEAD")
@@ -1338,6 +1341,7 @@ class Words(Box):
             self.assertEqual((r.returncode, r.stdout, self.head()), (2, "", before))
             self.assertIn("refused [member-lead-verb]", r.stderr)
 
+    @H.needs_owner_tools
     def test_the_rule_for_a_signed_target_refuses_every_other_one_with_words_too(self):
         def refused(*args):
             r = self.q(*args, "--plan", self.plan_token(self.q(*args).stdout), "--approved", "go")

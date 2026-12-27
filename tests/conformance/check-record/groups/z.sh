@@ -200,7 +200,7 @@ fx_Z05() {
   z_private_root_empty "the overlay"
 }
 
-# Z06 key, ledger and state hidden: the key, the ledger and the profiles directory lie outside $HOME, /tmp, /var/tmp and /dev/shm, so
+# Z06 key, ledger and state hidden (absent, or an empty mount point): the key, the ledger and the profiles directory lie outside $HOME, /tmp, /var/tmp and /dev/shm, so
 # only the protected-path rule can hide them. The scratch directory is used when it is outside those areas; otherwise they move to a
 # directory made beside this suite (removed when the fixture ends); the fixture skips when neither can be had.
 fx_Z06() {
@@ -216,7 +216,8 @@ fx_Z06() {
     KEY=$d/keys/$(basename "$KEY"); L=$d/L; P=$d/P
     export FIX_KEY=$KEY FIX_LEDGER=$L FIX_PROFILES=$P
   fi
-  z_checks 'a test ! -e "$FIX_KEY" && test ! -e "$FIX_LEDGER" && test ! -e "$FIX_PROFILES"'
+  # a directory hidden under a mount of its own, not under one that covers a parent, shows as an empty mount point
+  z_checks 'a test ! -e "$FIX_KEY" && for d in "$FIX_LEDGER" "$FIX_PROFILES"; do test ! -e "$d" || { x=$(ls -A "$d") && test -z "$x"; } || exit 1; done'
   z_run
   z_passed "the key, the ledger and the profiles hidden ($(dirname "$KEY"))"
 }

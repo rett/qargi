@@ -161,7 +161,7 @@ run $F verify jn
 rm -f "$gf"
 run $F finish jn
 t=$(tokof)
-{ [ "$rc" = 0 ] && [ -n "$t" ] && saw '^join of 2 feature\(s\): the one approval covers each member at the head named here$' \
+{ [ "$rc" = 0 ] && [ -n "$t" ] && saw '^join of 2 feature\(s\): one finish covers each member at the head named here$' \
     && saw "^  member: feature/fa at ${ha:0:7}, inside the join: it lands with the join when develop holds its head \(feature/fa is deleted, its lease released\); a member that moves before then, or that is checked out outside the worktree root then, is kept and named$" \
     && saw "^  member: feature/fb at ${hb:0:7}, inside the join: " \
     && [ "$(jq -c '[.basis[] | select(.label == "member") | .lines[]]' "$T/s/plans/$t.json")" = "[\"feature/fa $ha -\",\"feature/fb $hb -\"]" ]; } \

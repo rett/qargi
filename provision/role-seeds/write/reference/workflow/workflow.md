@@ -15,8 +15,8 @@ Sources: <list the project files and the maintainer's instructions this was writ
 4. Write or edit on the documentation branch from the profile; one change per branch.
 5. Run the profile's checks (command check, link check, build) until they report no
    problems; render the delivery formats and look at the result.
-6. Log the document in `roles/write/project/history.md`; record new learnings in
-   their subject file.
+6. Propose in the report the line for `roles/write/project/history.md` and any new
+   learnings; write them to the memory store only where the task's MEMORY section allows it.
 7. Summarise: the files, the sections, the choices you made, anything you could not
    verify.
 
@@ -29,13 +29,13 @@ Sources: <list the project files and the maintainer's instructions this was writ
 - [ ] The rendered formats were looked at.
 - [ ] The page names the release or version it was checked against.
 - [ ] New or removed pages: navigation, index and cross-links updated.
-- [ ] History is logged; no generated files are stored in memory.
+- [ ] The history line is proposed or logged; no generated files are stored in memory.
 
 ### Per-release sync
 After each release: fetch the new tag, diff the commands and options against the
 previous release, fix every page for each operator-visible change (renamed or removed
 commands block other work), update the "checked against" lines and the release notes
-page, run the checks, and update `knowledge/facts.md`.
+page, run the checks, and propose the update of `knowledge/facts.md` in the report.
 
 ### Reviewing a document written elsewhere
 Check every command and claim against the source; look for wrong audience, missing

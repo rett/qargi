@@ -6,7 +6,7 @@ argument-hint: <run directory with patches/ and manifest.json>
 
 # qargi-verify (you are the coordinator)
 
-Gates come from the repository's profile (`~/.qargi/config/profiles/<repo>.md`), else its own documented checks. An **open** run is a `qargi local prepare` run that `qargi local verify` has not passed; a cloud collect is never open.
+Gates come from the repository's profile (`~/.qargi/config/profiles/<repo>.md`), else its own documented checks. An **open** run is a `qargi local prepare` run still unverified, unapplied, or applied and not merged; a read-only run is open until cleaned; a cloud collect is never open.
 
 ## 1. Verify every open run before applying any
 
@@ -38,5 +38,5 @@ Once verified, a run of an open feature needs no token and no approval: `qargi f
 
 - Apply any run before every open run is verified.
 - `qargi local clean` before its merge is confirmed.
-- `qargi feature verify`, `feature finish` or a commit while any run is open (open: unverified, unapplied, or applied and not merged; a verified task's `feature merge` into its own feature is allowed).
+- `qargi feature verify`, `feature finish` or a commit while any run is open (a verified task's `feature merge` into its own feature is allowed).
 - Go on with a loop over runs past a failure: stop at the first, before any `qargi local clean`.

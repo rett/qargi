@@ -127,7 +127,7 @@ out=$(PUSH_MODE=lie $F finish fy --plan "$t" --approved go 2>&1); rc=$?
 FF=$INTENT/app-feature-fy.json
 [ $rc != 0 ] && [ -f "$FF" ] && jq 'del(.ctx.dest, .ctx.dest_fp)' "$FF" > "$T/x.json" && mv "$T/x.json" "$FF" || no "(setup) the cut-off finish of fy: rc=$rc $out"
 out=$($F finish fy 2>&1); rc=$?; t2=$(tok <<<"$out")
-[ $rc = 0 ] && [ -n "$t2" ] && grep -qxF "  push addresses: '$O' (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them)" <<<"$out" \
+[ $rc = 0 ] && [ -n "$t2" ] && grep -qxF "  push addresses: '$O' (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the plan token covers them)" <<<"$out" \
   && ok "a cut-off feature finish whose record names no push addresses is planned for the push addresses origin has now" || no "feature resume of a record without push addresses: rc=$rc $out"
 git -C "$R" config remote.origin.pushurl "$T/mirror.git"; git -C "$T/mirror.git" fetch -q "$O" "+refs/heads/*:refs/heads/*"
 out=$($F finish fy --plan "$t2" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl

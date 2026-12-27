@@ -79,19 +79,14 @@ EOF
 [ "$(stat -c %a "$LOG")" = 600 ] && [ -e "$LOG.lock" ] && ok "the log is mode 600 and the lock file audit.log.lock is beside it" || no "log mode $(stat -c %a "$LOG"), lock file $([ -e "$LOG.lock" ] && echo present || echo missing)"
 
 # --- 2. the lock is taken: a held lock keeps every writer from writing
-rm -f "$LOG" "$T/held" "$T/release"
-# the holder takes the lock, says so, and keeps it until the test makes the file release (or 30 s pass); the EXIT trap ends it by pid
-spawn_bg bash -c 'flock 9; : > "$1/held"; for _ in $(seq 300); do [ -e "$1/release" ] && break; sleep 0.1; done' _ "$T" 9> "$T/s/audit.log.lock"
-holder=$SPAWNED_PID
-for _ in $(seq 100); do [ -e "$T/held" ] && break; sleep 0.1; done
-[ -e "$T/held" ] || no "the lock holder did not take the lock"
+rm -f "$LOG"
+hold_lock "$T/s/audit.log.lock" || no "the lock holder did not take the lock"
 wps=()
 for k in "${kinds[@]}"; do write_line "$k" "held-$k" d & wps+=($!); done
 # every writer is blocked on the held lock (one waiter each in /proc/locks) before the log is read; a writer that ended did not block
 wait_lock_waiters "$T/s/audit.log.lock" ${#kinds[@]} "${wps[@]}" || no "the writers were not all blocked on the held lock"
 before=$([ -e "$LOG" ] && wc -l < "$LOG" || echo 0)
-: > "$T/release"
-wait "$holder"; wait
+release_lock; wait
 after=$(wc -l < "$LOG")
 [ "$before" = 0 ] && [ "$after" = 4 ] && ok "all four writers wait for a held lock, then each writes its line" || no "lines while the lock was held: $before, after it was let go: $after (want 0, 4)"
 

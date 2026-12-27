@@ -190,11 +190,13 @@ out=$($SIGN 2>&1); rc=$?
   && [ ! -e "$R/dist" ] && [ ! -e "$R/relas-0.1.0.SHA256SUMS" ] && ok "release sign signs the list in the asset worktree with the owner key" || no "sign: rc=$rc $out"
 [ "$(tail -n +7 "$LIST")" = "$(cd "$AW/dist" && sha256sum SUMS app-0.1.0.tar built-for docs.zip | LC_ALL=C sort -k2)" ] && (cd "$AW/dist" && sha256sum -c --quiet "$LIST") \
   && ok "the list names every file of release.assets (a glob) by its base name, sorted, and sha256sum -c passes on it in the files' directory" || no "list: $(cat "$LIST")"
+if owner_tools "status and publish with the signed list"; then
 out=$($REL status 0.1.0 2>&1); grep -q "^signature: signed and verified at .*(the list relas-0.1.0.SHA256SUMS of 4 file(s), signed on this host)" <<<"$out" && ok "status shows the signature of the worktree's list" || no "status signed: $out"
 out=$(asset_plan --asset-dir dist); t=$(tok <<<"$out")
 grep -q "^signature: signed and verified" <<<"$out" && grep -q "^assets (6)," <<<"$out" && grep -q "  relas-0.1.0.SHA256SUMS\$" <<<"$out" && grep -q "  relas-0.1.0.SHA256SUMS.sig\$" <<<"$out" \
   && grep -q "4 asset(s) covered by the signed list relas-0.1.0.SHA256SUMS, name and sha256" <<<"$out" && ok "publish: the list and its .sig are among the assets, and every other asset is in the list" || no "signed plan: $out"
 : > "$T/gh.log"; $REL publish 0.1.0 --asset-dir dist --plan "$t" --approved go >/dev/null 2>&1; [ "$(creates)" = 1 ] && ok "signed: publish attaches the directory's files" || no "signed apply: $(cat "$T/gh.log")"
+fi
 echo tampered >> "$AW/dist/SUMS"
 out=$(asset_plan --asset-dir dist); ! grep -q "plan token" <<<"$out" && grep -q "the asset SUMS has sha256 [0-9a-f]*, and the signed list relas-0.1.0.SHA256SUMS lists" <<<"$out" && ok "a listed file that changed in the worktree refuses publish" || no "tampered: $out"
 git -C "$AW" checkout -q --detach 0.2.0

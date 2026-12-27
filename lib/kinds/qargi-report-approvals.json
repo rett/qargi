@@ -58,7 +58,7 @@
         "description": "One for each project with a feature finish in this time.",
         "items": {
           "type": "object",
-          "required": ["project", "with_words", "without_words", "not_completed", "timed", "median_seconds", "longest_seconds", "no_suite_run"],
+          "required": ["project", "with_words", "without_words", "not_completed", "timed", "median_seconds", "longest_seconds", "no_suite_run", "asked"],
           "properties": {
             "project": {"type": ["string", "null"]},
             "with_words": {"type": "integer"},
@@ -67,7 +67,30 @@
             "timed": {"type": "integer", "description": "The finishes for which the passing suite run is in the history."},
             "median_seconds": {"type": ["integer", "null"], "description": "From the passing suite run to the finish: at most this long waiting, since the reviews are in it. The nearest-rank 50th percentile."},
             "longest_seconds": {"type": ["integer", "null"]},
-            "no_suite_run": {"type": "integer", "description": "The finishes without such a run."}
+            "no_suite_run": {"type": "integer", "description": "The finishes without such a run."},
+            "asked": {
+              "type": "object",
+              "description": "What the finishes with words were asked for, from their lines.",
+              "required": ["unmet", "all_met", "no_sign_off", "not_said"],
+              "properties": {
+                "unmet": {
+                  "type": "array",
+                  "x-ordered": true,
+                  "description": "The conditions of a finish without words that were not met, the most frequent first.",
+                  "items": {
+                    "type": "object",
+                    "required": ["condition", "finishes"],
+                    "properties": {
+                      "condition": {"type": "string", "description": "review, suite, paths, rule, seat, checks, deploy, origin, data, tool, or unchecked when none could be read."},
+                      "finishes": {"type": "integer"}
+                    }
+                  }
+                },
+                "all_met": {"type": "integer", "description": "Finishes with words that needed none."},
+                "no_sign_off": {"type": "integer", "description": "Finishes with words whose head had no sign-off."},
+                "not_said": {"type": "integer", "description": "Finishes with words whose line does not say it: an older qargi, or an interrupted finish of one."}
+              }
+            }
           }
         }
       },

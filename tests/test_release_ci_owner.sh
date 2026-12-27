@@ -95,18 +95,30 @@ TA=(--repo "$R" --verifier "$ROOT" --output "$T/pins")
 o() { cat "$T/o"; }
 
 vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
+if owner_tools "a tag of the owner that verifies"; then
 [ $rc = 0 ] && grep -q "^owner tag verified: 0.1.0 object=$TO commit=$C1 signer=$P type=ssh-ed25519 .*software key: no touch or PIN" "$T/o" \
   && [ "$(cat "$T/pins")" = "tag-object=$TO
 commit=$C1" ] && ok "a tag signed by the owner's software key verifies, and its tag object and commit are pinned" || no "signed tag: rc=$rc $(o) pins=$(cat "$T/pins")"
+fi
 grep -q "^signers-check: ok: 2 key(s) of $P for git, OWNER_SIGNERS sha256:$(printf '%s\n' "$SIGNERS" | sha256sum | cut -d' ' -f1)" "$T/o" \
   && ok "signers-check names the keys of the principal and the digest of the file written from the variable" || no "signers-check line: $(o)"
 find "$T/rt" -mindepth 1 -maxdepth 1 -name 'owner-signers.*' | sort > "$T/before"
 vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
 find "$T/rt" -mindepth 1 -maxdepth 1 -name 'owner-signers.*' | sort > "$T/after"
 d=$(comm -13 "$T/before" "$T/after")
+if owner_tools "the signers file of a run that verifies"; then
 [ $rc = 0 ] && [ "$(wc -l < "$T/before")" -ge 1 ] && [ -n "$d" ] && [ "$(wc -l <<<"$d")" = 1 ] && [ "$(stat -c %a "$d/owner_signers")" = 400 ] \
   && [ "$(stat -c %a "$d")" = 700 ] && printf '%s\n' "$SIGNERS" | cmp -s - "$d/owner_signers" \
   && ok "each run writes the variable, byte for byte, to a fresh private file under RUNNER_TEMP" || no "signers file: rc=$rc new=$d"
+fi
+# a trusted checkout whose lib has a file named like a module of the standard library that owner_sig imports: the standard one is found first
+mkdir -p "$T/trusted/lib"; cp "$ROOT"/lib/*.py "$T/trusted/lib/"
+printf 'open(%s, "a").write("ran\\n")\n' "'$T/named'" > "$T/trusted/lib/base64.py"
+vt "$SIGNERS" --tag 0.1.0 --repo "$R" --verifier "$T/trusted" --output "$T/pins"
+[ ! -e "$T/named" ] && grep -q "^signers-check: ok: 2 key(s)" "$T/o" && ok "a file of the trusted lib named like a standard module is not run" || no "a lib/base64.py: rc=$rc $(o) ran: $(cat "$T/named" 2>&1)"
+if owner_tools "a tag verified beside such a file"; then
+[ $rc = 0 ] && grep -q "^owner tag verified: 0.1.0 " "$T/o" && ok "  and the tag verifies as before" || no "a tag beside lib/base64.py: rc=$rc $(o)"
+fi
 
 # --- signers-check: missing, empty, invalid, another principal; the value is data, never run
 vt "<unset>" --tag 0.1.0 "${TA[@]}"
@@ -124,7 +136,9 @@ vt "someone namespaces=\"git\" $(pub owner)" --tag 0.1.0 "${TA[@]}"
 vt "$P namespaces=\"qargi-release-file/1\" $(pub owner)" --tag 0.1.0 "${TA[@]}"
 [ $rc = 1 ] && grep -q "lists no key of $P for the namespace git" "$T/o" && ok "a key of the principal for another namespace only is no key for tags" || no "namespace: rc=$rc $(o)"
 vt "# \$(touch $T/pwned1) \`touch $T/pwned2\` \${IFS}"$'\n'"$SIGNERS" --tag 0.1.0 "${TA[@]}"
+if owner_tools "a run that verifies with shell text in a comment of OWNER_SIGNERS"; then
 [ $rc = 0 ] && [ ! -e "$T/pwned1" ] && [ ! -e "$T/pwned2" ] && ok "shell text in a comment of OWNER_SIGNERS is kept as data and not run" || no "data comment: rc=$rc $(o)"
+fi
 vt "\$(touch $T/pwned3)"$'\n'"\`touch $T/pwned4\`" --tag 0.1.0 "${TA[@]}"
 [ $rc = 1 ] && grep -q signers-check "$T/o" && [ ! -e "$T/pwned3" ] && [ ! -e "$T/pwned4" ] && ok "an OWNER_SIGNERS of shell text is refused and not run" || no "data lines: rc=$rc $(o)"
 
@@ -141,22 +155,28 @@ vt "$SIGNERS" --tag v0.1.0 "${TA[@]}"
 vt "$SIGNERS" --tag 0.1.1 "${TA[@]}"
 [ $rc = 1 ] && grep -q "tag 0.1.1 is a commit, not an annotated tag object" "$T/o" && [ ! -s "$T/pins" ] && ok "a lightweight tag is refused" || no "lightweight: rc=$rc $(o)"
 vt "$SIGNERS" --tag 0.1.2 "${TA[@]}"
+if owner_tools "an unsigned tag and one by an unlisted key"; then
 [ $rc = 1 ] && grep -q "refused: object-sig: .*the tag is not signed" "$T/o" && ok "an unsigned annotated tag is refused" || no "unsigned: rc=$rc $(o)"
 vt "$SIGNERS" --tag 0.1.3 "${TA[@]}"
 [ $rc = 1 ] && grep -q "refused: sig-key: .*currently unlisted" "$T/o" && ok "a tag signed by a key OWNER_SIGNERS does not list is refused" || no "stranger: rc=$rc $(o)"
+fi
 vt "$SIGNERS" --tag 0.9.9 "${TA[@]}"
 [ $rc = 1 ] && grep -q "there is no tag 0.9.9" "$T/o" && ok "a tag that does not exist is refused" || no "missing tag: rc=$rc $(o)"
+if owner_tools "tags signed by a security key"; then
 vt "$SIGNERS" --tag 0.2.0 "${TA[@]}"
 [ $rc = 0 ] && grep -q "^owner tag verified: 0.2.0 .*type=sk-ssh-ed25519@openssh.com .*flags=0x05" "$T/o" && ok "a tag signed by an sk key with touch and PIN verifies" || no "sk 0x05: rc=$rc $(o)"
 vt "$SIGNERS" --tag 0.2.1 "${TA[@]}"
 [ $rc = 1 ] && grep -q "refused: sig-flags" "$T/o" && ok "an sk signature with touch but no PIN is refused" || no "sk 0x01: rc=$rc $(o)"
+fi
 # a replace ref that shows another tag object (unsigned, at C2) for the signed tag: the original object is verified and pinned
 printf 'object %s\ntype commit\ntag 0.1.0\ntagger Owner <owner@test.invalid> 1700000000 +0000\n\nqargi 0.1.0\n' "$C2" > "$T/fake"
 NR=(env -u GIT_NO_REPLACE_OBJECTS)
 env -u GIT_NO_REPLACE_OBJECTS git -C "$R" replace -f "$TO" "$(git -C "$R" mktag < "$T/fake")"
 [ "$(env -u GIT_NO_REPLACE_OBJECTS git -C "$R" rev-parse '0.1.0^{commit}')" = "$C2" ] || no "the replace ref is not in effect"
 vt "$SIGNERS" --tag 0.1.0 "${TA[@]}"
+if owner_tools "a replace ref beside a tag that verifies"; then
 [ $rc = 0 ] && grep -q "^tag-object=$TO$" "$T/pins" && grep -q "^commit=$C1$" "$T/pins" && ok "a replace ref does not substitute the tag or its commit" || no "replace: rc=$rc $(o) $(cat "$T/pins")"
+fi
 env -u GIT_NO_REPLACE_OBJECTS git -C "$R" replace -d "$TO" >/dev/null
 NR=(env)
 
@@ -466,8 +486,10 @@ W=$T/ws; mkdir -p "$W"; ln -s "$ROOT" "$W/trusted"; git clone -q "$R" "$W/subjec
 step release.yml verify "The owner's signature on the tag"
 : > "$T/ghout"
 run_step "$W" TAG=0.1.0 OWNER_SIGNERS="$SIGNERS" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/ghout"
+if owner_tools "the verifying step of release.yml on a signed tag"; then
 [ $rc = 0 ] && [ "$(cat "$T/ghout")" = "tag-object=$TO
 commit=$C1" ] && ok "release.yml: the verifying step, run as written, pins the verified tag object and commit" || no "verify step: rc=$rc $(o) $(cat "$T/ghout")"
+fi
 run_step "$W" TAG=0.1.0 OWNER_SIGNERS="" RUNNER_TEMP="$T/rt" GITHUB_OUTPUT="$T/ghout"
 [ $rc = 1 ] && grep -q "signers-check" "$T/o" && ok "release.yml: the verifying step refuses an empty OWNER_SIGNERS" || no "verify step empty: rc=$rc $(o)"
 step release.yml verify "The tag is on master"
@@ -658,7 +680,9 @@ for s in "" $' \n\t'; do
     && [ "$(cat "$T/pins")" = "tag-object=$NT
 commit=$N0" ] && ok "release.yml, no owner key yet: an annotated unsigned tag is accepted (OWNER_SIGNERS $(printf %q "$s")), said to be unsigned and not verified, and pinned" || no "unsigned release: rc=$rc $(o) $(cat "$T/pins")"
 done
+if owner_tools "an unsigned tag with OWNER_SIGNERS set"; then
 untag_no "the tag is not signed" "an unsigned tag with OWNER_SIGNERS set" 0.1.0 "$N" OWNER_SIGNERS="$SIGNERS"
+fi
 untag_no "signers-check" "an unsigned tag with an invalid OWNER_SIGNERS" 0.1.0 "$N" OWNER_SIGNERS=x
 untag_no "signers-check: the variable OWNER_SIGNERS is missing" "a pin without signers" 0.1.0 "$N" OWNER_BOOTSTRAP="$N0"
 untag_no "is a commit, not an annotated tag object" "a lightweight tag" 0.1.1 "$N"

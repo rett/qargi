@@ -58,7 +58,7 @@ if [ "$(id -u)" != 0 ]; then
     && ok "a changelog the caller may not write is refused and left as it was, though its directory is writable" || no "read-only changelog: rc=$rc $out; $(stat -c %a "$W/CHANGELOG.md")"
   chmod 644 "$W/CHANGELOG.md"
 else ok "(running as root: the read-only changelog case is skipped)"; fi
-og=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -1)
+og=$(other_group)
 if [ -n "$og" ]; then
   dupcl; chgrp "$og" "$W/CHANGELOG.md"
   inwt $C renumber >/dev/null 2>&1; rc=$?

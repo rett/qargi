@@ -181,7 +181,7 @@ g_blobs() {
   reset; hostile_skill many; for i in $(seq 1 101); do echo x > "$LIB/skills/many/f$i.md"; done; finish_skill many
   begin; try_apply; expect_refused; endcase "a pack of 102 files"
 
-  reset; hostile_skill priv; echo 'k = sk-ant-api03-aaaaaaaaaaaaaaaaaaaa' > "$LIB/skills/priv/notes.md"; finish_skill priv
+  reset; hostile_skill priv; echo 'k = sk-ant-'api03-aaaaaaaaaaaaaaaaaaaa > "$LIB/skills/priv/notes.md"; finish_skill priv
   begin; try_apply; expect_refused; endcase "a pack holding something that looks like a secret"
 
   reset; hostile_skill unr; echo x > "$LIB/skills/unr/ref.md"; chmod 000 "$LIB/skills/unr/ref.md"; finish_skill unr

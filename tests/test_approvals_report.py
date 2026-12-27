@@ -25,9 +25,17 @@ def auto(project, name, merge, run):
     return "%s %s merge %s head h1 tree t1 develop-before d1 suite-run %s review 00aa, %s" % (project, name, merge, run, RULE)
 
 
+def asked(name, merge, unmet, review="none"):
+    return auto("alpha", name, merge, "unknown").replace("00aa, " + RULE, "%s, with the owner's words, unmet %s" % (review, unmet))
+
+
 def suite(ago, project, name, eid, result="pass"):
     return json.dumps({"schema": 1, "kind": "qargi-history-entry", "entry_kind": "suite", "id": eid, "project": project, "time": R.utc(NOW - ago), "verb": "feature verify",
                        "name": name, "branch": "feature/" + name, "result": result})
+
+
+def NOT_SAID(n):
+    return {"unmet": [], "all_met": 0, "no_sign_off": 0, "not_said": n}
 
 
 GO = MARK + " go ahead"
@@ -101,8 +109,18 @@ class Report(Case):
         self.assertEqual(d["log"], {"link": False, "lines": 21, "damaged": 5, "damaged_at": [5, 18, 19, 20, 21], "starts": R.utc(NOW - 90 * DAY), "not_read": []})
         # one: 2 h (the later run failed); two: its only pass came after the finish; three: 30 min, from the run its line names and not from the newer one
         self.assertEqual(d["finishes"], [
-            {"project": "alpha", "with_words": 2, "without_words": 1, "not_completed": 1, "timed": 2, "median_seconds": 1800, "longest_seconds": 7200, "no_suite_run": 1},
-            {"project": "beta", "with_words": 1, "without_words": 0, "not_completed": 0, "timed": 0, "median_seconds": None, "longest_seconds": None, "no_suite_run": 1}])
+            {"project": "alpha", "with_words": 2, "without_words": 1, "not_completed": 1, "timed": 2, "median_seconds": 1800, "longest_seconds": 7200, "no_suite_run": 1, "asked": NOT_SAID(2)},
+            {"project": "beta", "with_words": 1, "without_words": 0, "not_completed": 0, "timed": 0, "median_seconds": None, "longest_seconds": None, "no_suite_run": 1, "asked": NOT_SAID(1)}])
+
+    def test_why_a_finish_was_asked(self):
+        self.write([line(9 * DAY, "feature:finish", "alpha old", GO), line(8 * DAY, "feature:finish", asked("a", "m1", "review,deploy"), GO), line(7 * DAY, "feature:finish", asked("b", "m2", "deploy", "00aa"), GO),
+                    line(6 * DAY, "feature:finish", asked("c", "m3", "none", "00aa"), GO), line(6 * DAY - 9, "feature:finish", asked("c", "m3", "none", "00aa"), GO),
+                    line(5 * DAY, "feature:finish", asked("d", "m4", "rule"), "")])                    # the end of a line with words and no words: no fact is taken from it
+        got = self.doc()["finishes"][0]
+        self.assertEqual((got["with_words"], got["without_words"], got["asked"]), (4, 1, {
+            "unmet": [{"condition": "deploy", "finishes": 2}, {"condition": "review", "finishes": 1}], "all_met": 1, "no_sign_off": 1, "not_said": 1}))
+        out = self.qargi("report", "approvals")
+        self.assertIn("\n  asked for: deploy 2, review 1, nothing, every condition held 1; 1 without a sign-off\n  the line of 1 finish with words does not say what it was asked for\n", out)
 
     def test_the_text_says_the_same(self):
         self.write(LOG)

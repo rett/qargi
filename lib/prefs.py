@@ -38,6 +38,10 @@ AWAY_DAYS = 60
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 PATTERN = re.compile(r"[A-Za-z0-9._/*?\[\]@+-]{1,120}\Z")
 OWN_KEY = {"feature finish": "finish", "upgrade": "upgrade"}         # verbs with a key of their own
+BY = {"verb": "held", "session": "told", "both": "held/told"}         # the word of `by` (preferences.json) in the view
+FOLLOWS = ("held: a verb refuses what the rule does not allow. told: the session gets the rule as text, and nothing checks that it follows it.",
+           "autonomy is both. With ask, qargi feature finish and qargi upgrade take your words; every other verb runs as before, and the session is only told to ask you first. "
+           "To have a verb refuse without your words, put it on always_ask.")
 LIMITS = ("A stored rule is no approval of any one act, and none passes a failed or missing check or shortens what is always asked.",
           "It does not prove who stored it: a lead runs as your user and could write the file by hand or start a process that looks like your terminal. "
           "A change made with qargi prefs has a line in the audit log; one without a line was made another way.")
@@ -1050,20 +1054,22 @@ def cmd_show(argv):
     if line:
         print("  A session here is given one strict line instead: %s" % line)
     for key, s in spec.items():
+        head = "  %-14s %-10s" % (key, BY[s["by"]])
         if s["kind"] == "choice":
             value, frm, since = rules["values"][key]
-            print("  %-11s %-8s %s: %s" % (key, value, frm + (" " + since[:10] if since else ""), s["means"][value]))
+            print("%s %-8s %s: %s" % (head, value, frm + (" " + since[:10] if since else ""), s["means"][value]))
         elif s["kind"] == "time":
             t = away_now(rules)
-            print("  %-11s %s" % (key, "until %s (local time)" % local(t) if t else "no"))
+            print("%s %s" % (head, "until %s (local time)" % local(t) if t else "no"))
         else:
-            print("  %-11s %s" % (key, "" if rules["lists"][key] else "none"))
+            print(("%s %s" % (head, "" if rules["lists"][key] else "none")).rstrip())
             for w, frm, since in rules["lists"][key]:
                 print("      %s  (%s %s)" % (w, frm, since[:10]))
     for d in rules["defects"]:
         print("  NOT UNDERSTOOD: %s" % d)
     if rules["strict"]:
         print("  because of that, %s read as asked" % ", ".join(k for k in ordered() if spec[k]["order"][-1] == "ask"))
+    print("\n".join(FOLLOWS))
     print("Who reads them:\n" + "\n".join(delivery(projects)))
     print("What is asked each time, whatever is stored: %s (qargi help approvals)" % "; ".join(approvals.always(approvals.load()) or ["everything"]))
     print("\n".join(LIMITS))

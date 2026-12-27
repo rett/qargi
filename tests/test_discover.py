@@ -1219,14 +1219,14 @@ class Install(Env):
         self.assertEqual(os.stat(self.agent).st_mode & 0o777, 0o444)
 
     def test_an_edited_definition_keeps_its_group(self):
-        other = [g for g in os.getgroups() if g != os.getgid()]
-        if not other:
+        other = hermetic.other_group()
+        if other is None:
             self.skipTest("the user has one group")
-        os.chown(self.agent, -1, other[0])
+        os.chown(self.agent, -1, other)
         r = self.q(["install", "agent-wait"], answers=["y", "y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Monitor", self.rd(self.agent))
-        self.assertEqual(os.stat(self.agent).st_gid, other[0])
+        self.assertEqual(os.stat(self.agent).st_gid, other)
 
     def meta(self, path):
         """The access ACL of path as getfacl prints it, its mode, owner and group."""

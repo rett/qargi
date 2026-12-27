@@ -767,19 +767,22 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 - The plan prints each condition with its state and says whether words are needed. The apply reads them again once the token fits, under the lock, and once more after the merge is made and scanned, right before anything moves.
   So a revise, a rule or an answer that arrives after the plan counts.
 - Without a sign-off the finish is refused as `finish-needs-review`. That is something to get (`qargi feature review NAME`) and no question to the owner. Anything else that fails refuses it as
-  `finish-needs-words`, each reason named. Neither moves anything. With `--approved` none of the ten counts, and the finish is what it was before.
+  `finish-needs-words`, each reason named. Neither moves anything. With `--approved` none of the ten stops the finish. They are read all the same: a `note:` says when the head
+  has no sign-off, so that a yes given to the finish is not taken for a review, and the audit line names what was not met. The plan says in one line what a yes covers.
 - `paths` compares the head with the commit where the feature parted from develop. Both names of a moved file and a change of mode count; a path that was changed and changed back does not. CI definitions are not on the list, because the sign-off names and accepts each one.
 - The set-up answer is asked once, by `qargi project init`, `new` and `attach`. A project stored before that has none, so its first finish without words is refused and names the answer and the command that stores it.
 - A separate clone of the same origin is another repository here: a project that is stored for it is not found.
 - `review`, `suite` and `paths` say something of the feature alone. `origin` is what keeps everything else from being pushed with it: a commit that was made on develop here and never pushed, develop of an earlier finish
   that said `do not push` (`branches.push_develop` `false`), a repository whose origin has no develop yet. Each takes your words, and the reason names the commits. When origin cannot be asked, nothing is known, so that takes
   them too. The push goes only onto the develop that was asked right before it (a lease): one that moved in between is refused. It sends no tag, no submodule and no push option (`push.pushOption`), whatever git's settings say. The ssh, the
-  scp-like and the https form of one address are the same repository. An alias of an ssh configuration is not, nor are `http://` and `git://`, which are not encrypted, and an address that git, ssh and
+  scp-like and the https form of one address are the same repository, whatever user they name: `git@h:srv/x`, `ssh://git@h/srv/x` and `ssh://a@h/srv/x` count as one, as on a forge, although on a plain ssh server they can be
+  different directories. An alias of an ssh configuration is not, nor are `http://` and `git://`, which are not encrypted, and an address that git, ssh and
   the web library could read differently (a `?`, `#`, `%`, a backslash, a blank, a second `@`, brackets, a dot at the end of the host): one of those counts only when it is `repo.url` letter for letter. A branch that would be deleted on origin while develop is not pushed takes words as well.
 - In qargi's own repository a change of `lib/feature.sh`, `bin/qargi` or another file that takes part in it takes no words, since most features change one. The brief of the sign-off names each to the reviewer.
 - A finish that was cut off is completed without words when the audit log shows that this very finish was begun so and develop holds the merge it names, or when nothing moved here yet and every condition holds now.
   One that was begun with words takes words again, unless the same holds.
 - The audit log has a line before anything moves (`feature:finish-begin`) and one after (`feature:finish`), with empty words, `by qargi's rule`, the merge, the head, the merged tree, develop before, the suite run and the review entries.
+  A finish with words has only the second line. It holds the words, the same facts with `review none` when there is no sign-off, and the conditions that were not met (`with the owner's words, unmet deploy,rule`, or `unmet none`).
 - **Nobody watches CI after the push yet.** A red run on develop is found by whoever looks: look at it yourself before you start other work on develop.
 - `qargi prefs set --person finish=ask` brings the question back for every project, `--project NAME finish=ask` for one.
 
@@ -972,7 +975,8 @@ the branch and its worktree are kept with the reason, and no words change that: 
 file that a program still running there writes after that look, while git deletes the worktree, is lost.
 
 Both are kept as well when git would not remove the worktree, or would take more with it: it is locked, a submodule is checked out in it, nothing can be deleted in one of its directories, or another worktree of the
-repository lies in it. The reason names the command that clears it. The worktree keeps its branch checked out until it is gone, so a removal that fails or is cut off leaves the two together.
+repository lies in it. The reason names the command that clears it. The worktree keeps its branch checked out until it is gone, so a removal that fails or is cut off leaves the two together:
+a finish cut off there is completed by the same verb, which keeps both when files of the worktree are gone (`git restore .` in it brings tracked ones back, `qargi branch prune` then removes both).
 
 `qargi feature finish` does the same with the worktree of the feature, and of each member of a join, which it removes with the branch: the plan has a `worktree of feature/NAME:` line,
 the token covers the files, and they are archived before the worktree goes. When they cannot be archived or changed since the plan, or the worktree cannot go for one of the reasons above, the finish goes through (the merge, and the push of

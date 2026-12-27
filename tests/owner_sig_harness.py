@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.realpath(os.path.join(HERE, ".."))
@@ -43,7 +44,48 @@ sys.path.insert(0, os.path.join(REPO, "lib"))
 import owner_sig as O  # noqa: E402
 
 PASSPHRASE = "owner test passphrase"
-REAL_KEYGEN = O.system_keygen()
+
+
+def owner_uid_mapped(text=None):
+    """Is uid 0, the owner of the system's tools, mapped in this user namespace? True when that cannot be told. TEXT: a uid_map."""
+    try:
+        if text is None:
+            with open("/proc/self/uid_map") as f:
+                text = f.read()
+        rows = [[int(n) for n in line.split()] for line in text.splitlines()]
+        return not rows or any(inside <= 0 < inside + count for inside, _, count in rows)
+    except (OSError, ValueError):
+        return True
+
+
+def unusable(tools=None, mapped=None):
+    """Why a case that needs the owner's signature tools cannot run here, or None. Only one thing is a reason: the product refuses the tool as keygen-unsafe or
+    git-unsafe, and uid 0 is not mapped, so that every file of the system shows another owner. Any other refusal is no skip: the case runs, and fails."""
+    if (owner_uid_mapped() if mapped is None else mapped):
+        return None
+    for tool in tools or (O.system_keygen, O.system_git):
+        try:
+            tool()
+        except O.OwnerSigError as e:
+            if e.code in ("keygen-unsafe", "git-unsafe"):
+                return "the owner's signature tools are refused here, for uid 0 is not mapped in this user namespace: %s" % e
+    return None
+
+
+UNUSABLE = unusable()
+needs_owner_tools = unittest.skipIf(UNUSABLE, UNUSABLE)
+
+
+def _real(tool, name):
+    """The tool the product takes. Where it refuses one, the path by its name: the tests' own key tool still works, and a case that asks the product meets the refusal."""
+    try:
+        return tool()
+    except O.OwnerSigError:
+        return "/usr/bin/" + name
+
+
+REAL_KEYGEN = _real(O.system_keygen, "ssh-keygen")
+REAL_GIT = _real(O.system_git, "git")
 KEYGEN_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"}     # no agent, no askpass: the tests' own key tool runs
 
 
@@ -260,3 +302,9 @@ def in_pty(fn, typed=(), timeout=30):
         data += b
     os.close(r)
     return (json.loads(data.decode("utf-8")) if data else {"crash": "no result"}), transcript.decode("utf-8", "replace")
+
+
+if __name__ == "__main__":                                    # for the shell tests: prints why the cases cannot run here (exit 0), or exits 1
+    if not UNUSABLE:
+        sys.exit(1)
+    print("skip: " + UNUSABLE)

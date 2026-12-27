@@ -52,8 +52,7 @@ directory only their user can write, but every field read from them is cut to pl
   suite_queue.py release --state DIR --owner PID        remove the record of the holder and the waiter file of OWNER (the shell then closes its descriptor)
   suite_queue.py status --state DIR [--json]            the slot, its holder and the waiters in the order of the queue; with --json one document of the draft kind
                                                         qargi-suite-queue. Read-only: no lock is kept, nothing is removed, no process is signalled. Whether the lock is held is read from
-                                                        /proc/locks; where that cannot decide (a device it cannot compare with stat's, as on btrfs; the file unreadable) the lock file is probed for a
-                                                        moment with a non-blocking flock on a descriptor of its own, let go and closed at once (lib/lane.py held()). A run that really takes
+                                                        /proc/locks; where that cannot decide the lock file is probed for a moment (lib/lane.py held()). A run that really takes
                                                         the slot uses its own descriptor and, when the probe was there at that moment, tries again at once (RETRIES, PAUSE), also at the
                                                         end of its bound
   suite_queue.py pids --state DIR                       the pids of the holder and of the waiters that are alive, one line, space separated (for the warning of other runs)

@@ -197,7 +197,7 @@ status() {
   lp=$(jq -c '.lead.push // {}' "$PCFG")
   echo "Lead of $PROJECT: who may push"
   echo "  members     instructed to return patches without pushing; protection depends on their runtime"
-  ok "this session" "$(jq -r 'if .local then "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" else "no grant: asks before every push" end' <<<"$lp")"
+  ok "this session" "$(jq -r 'if .local then "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" else "no grant: asks before every push it makes by hand (what feature finish pushes is in the line flow)" end' <<<"$lp")"
   ok "flow" "$(flow_line)"
   words_line
   python3 -B -I "$here/approvals_report.py" status "$PROJECT" || ok "no words" "what was done without words could not be read (qargi report approvals)"

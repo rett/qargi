@@ -13,6 +13,17 @@
 ok() { echo "ok   $1"; }
 # shellcheck disable=SC2034  # the test reads fail
 no() { echo "FAIL $1"; fail=1; }
+# owner_tools CASES: may the cases that need the owner's signature tools run? Else a skip line with the reason (owner_sig_harness.py unusable()).
+# ROOT: the repository, for a test that has left it.
+owner_tools() {
+  local why rc=0
+  why=$(python3 "${ROOT:-$PWD}/tests/owner_sig_harness.py" 2>&1) || rc=$?
+  case $rc:$why in
+    0:"skip: "*) echo "$why: $1"; return 1;;
+    1:) ;;
+    *) no "owner_tools: $why";;
+  esac
+}
 # out: what the last XE printed, output then error (the test keeps them in $T/o and $T/e)
 out() { cat "$T/o" "$T/e"; }
 # tokof [TEXT]: the plan token of a plan printed by an owner verb, from TEXT or else from the last output ($T/o)

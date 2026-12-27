@@ -334,10 +334,10 @@ run "$DA" project remove gamma --plan "$(tokof)" --approved "retire gamma"; rc=$
 jq -e 'select(.verb == "project:remove") | .approved == "retire gamma" and (.detail | startswith("gamma"))' "$T/s/audit.log" >/dev/null && ok "the audit line project:remove carries the owner's words" || no "audit: $(tail -2 "$T/s/audit.log")"
 grep -q '"ask"' "$GR" && ok "the apply leaves rules that ask more" || no "rules gone: rc=$rc $(out)"
 jq -e 'select(.verb == "prefs:kept") | .detail == "project=gamma finish"' "$T/s/audit.log" >/dev/null && ok "the audit line names the key that stayed, not its value" || no "audit of the rules: $(tail -3 "$T/s/audit.log")"
-run "$DA" prefs show --project gamma; grep -q 'finish *ask *project' "$T/o" && ok "prefs show reads the rules of a removed project" || no "show after removal: $(out)"
+run "$DA" prefs show --project gamma; grep -q 'finish *held *ask *project' "$T/o" && ok "prefs show reads the rules of a removed project" || no "show after removal: $(out)"
 run "$DA" prefs unset --project gamma finish; rc=$?; { [ $rc = 2 ] && grep -q 'prefs-terminal' "$T/e" && [ -f "$GR" ]; } && ok "a session cannot drop them: the owner does, at a terminal" || no "unset after removal: rc=$rc $(out)"
 run "$DA" prefs set --project gamma questions=chat; rc=$?; { [ $rc = 2 ] && grep -q 'no project gamma' "$T/e"; } && ok "nothing new is stored for a removed project" || no "set after removal: rc=$rc $(out)"
-lproj gamma "$T/ralpha"; run "$DA" prefs show --project gamma; grep -q 'finish *ask *project' "$T/o" && ok "a project stored again under the name has its rules" || no "show after a new project: $(out)"
+lproj gamma "$T/ralpha"; run "$DA" prefs show --project gamma; grep -q 'finish *held *ask *project' "$T/o" && ok "a project stored again under the name has its rules" || no "show after a new project: $(out)"
 printf '{"schema": 1, "values": {"questions": {"value": "chat", "since": "2026-01-02T03:04:05Z"}}}\n' > "$GR"; run "$DA" project remove gamma
 grep -qxF "  the owner's rules for the project, removed: $GR" "$T/o" && ok "rules that ask no more than the built-in ones are named as removed" || no "plan with style rules: $(out)"
 run "$DA" project remove gamma --plan "$(tokof)" --approved "retire gamma"

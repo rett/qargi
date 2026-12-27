@@ -112,6 +112,7 @@
 42 python3 tests/test_membackend.py
 49 python3 tests/test_render_cmd.py
 84 python3 tests/test_lead_usage.py
+4 python3 tests/test_run_state.py
 62 bash tests/test_release_gh.sh
 39 bash tests/test_marshal_batch.sh
 82 bash tests/test_run_draft.sh
@@ -239,6 +240,7 @@
 4 python3 tests/test_run_evidence.py
 4 python3 tests/test_research.py
 6 python3 tests/test_owner_sign.py
+5 python3 tests/test_owner_tools_skip.py
 4 python3 tests/test_noticed.py
 6 python3 tests/test_report.py
 4 python3 tests/test_approvals_report.py
@@ -321,3 +323,6 @@
 71 bash tests/test_suite_quiet.sh
 1 python3 tests/test_approvals.py
 50 python3 tests/test_prefs.py
+6 python3 tests/test_comment_lint.py
+1 python3 tests/test_tree_clean.py
+1 python3 tests/test_lead_hooks.py

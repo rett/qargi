@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
-import lead_usage
+import run_state
 from attempt_fixture import as_run, wire, ForkAfterEnumeration
 from dummy_signin import signin
 
@@ -773,7 +773,7 @@ for path in hidden:
         (self.run / "refs.before").write_text(forged)
         (self.run / "applied").write_text(f"agent/forged {self.sha}\n")
         self.assertIn("REFS CHANGED", self.cmd("local", "verify", self.run, ok=False))
-        runs = lead_usage.open_runs(str(self.state), str(self.repo), "")
+        runs = run_state.open_runs(str(self.state), str(self.repo), "")
         self.assertEqual(runs[0][4], "prepared, not verified")
 
     def test_between_attempt_and_journaled_moves(self):
@@ -933,6 +933,61 @@ for path in hidden:
         self.assertIn("legacy run: actual runtime dispatch requires re-prepare", out)
         self.assertEqual(before, (self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()))
         self.assertFalse(Path(self.store.path).exists())
+
+    def noted(self, *notes):
+        """The member's manifest with these noticed_not_acted_on notes."""
+        manifest = self.run / "out/manifest.json"
+        doc = json.loads(manifest.read_text())
+        doc["noticed_not_acted_on"] = list(notes)
+        manifest.write_text(json.dumps(doc))
+        return manifest
+
+    def noticed_events(self):
+        path = self.state / "events.jsonl"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_verify_records_the_notes_of_the_saved_copy_once(self):
+        self.prepare()
+        self.collect()
+        manifest = self.noted("the changelog test still names the old flag")
+        out = self.verify()
+        self.assertIn("noticed: 1 new note(s) recorded", out)
+        self.assertLess(out.index("saved a copy of the run's output"), out.index("noticed: 1 new"))
+        listed = self.cmd("noticed", "list")
+        self.assertIn("local:%s/example  the changelog test still names the old flag" % self.run.name, listed)
+        self.assertIn("noticed: nothing new", self.verify())                  # the copy is reused: nothing twice
+        self.assertEqual(len(self.noticed_events()), 1)
+        # the member's OUT after the save never reaches the store: the verify refuses the changed OUT, and the note stays the saved one
+        original = manifest.read_bytes()
+        self.noted("written after the verify")
+        self.cmd("local", "verify", self.run, ok=False)
+        self.assertEqual([e["text"] for e in self.noticed_events()], ["the changelog test still names the old flag"])
+        manifest.write_bytes(original)
+        shutil.rmtree(self.run)
+        out = self.cmd("local", "verify", "--saved", self.run.name)
+        self.assertNotIn("noticed:", out)
+        self.assertEqual(len(self.noticed_events()), 1)
+
+    def test_a_note_that_cannot_be_recorded_leaves_the_verify_as_it_is(self):
+        self.prepare()
+        self.collect()
+        self.noted("one note")
+        (self.state / "events.jsonl").mkdir(parents=True)                    # the store cannot be written
+        p = subprocess.run([str(ROOT / "bin/qargi"), "local", "verify", str(self.run)], cwd=self.repo, env=self.env, text=True,
+                           capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("noticed: could not record the manifest's notes", p.stderr)
+        self.assertNotIn("noticed:", p.stdout)
+        self.assertTrue(self.registry_row()["verified"])
+        self.assertIsNotNone(self.state_json()["attempts"][-1]["verified"])
+
+    def test_a_legacy_verify_records_no_notes(self):
+        self.prepare()
+        self.collect()
+        self.noted("one note")
+        self.unmark()
+        self.assertNotIn("noticed:", self.verify())
+        self.assertEqual(self.noticed_events(), [])
 
     def test_external_read_only_report_without_dispatch(self):
         self.prepare("review")

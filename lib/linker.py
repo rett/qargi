@@ -1406,7 +1406,7 @@ def apply_planned(verb, lk, facts):
                 if where:
                     k = len(add) + len(temps)
                     tlines, glines = dict(zip(lines[len(add):k], temps)), dict(zip(lines[k:], gone))
-                    change = checkout_exclude.edit_tx(where, add=lines[:k])
+                    change = checkout_exclude.edit_tx(where, add=lines[:k], passing=lines[len(add):k])
             except checkout_exclude.Failure as e:
                 die("%s; nothing was changed" % e)
         before = footprint(pfd, lk) if where else None
