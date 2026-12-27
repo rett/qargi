@@ -214,7 +214,7 @@ clean_a; clean_b; clean_ctl; echo "none 1" > "$CTL/fail-run"; on; { refused remo
 clean_ctl; touch "$CTL/hold"; : >"$T/o1"
 # a job of this shell ignores SIGINT; the verb gets it as from a terminal, in a process group of its own
 python3 -I -c 'import os, signal, sys; os.setsid(); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' $F verify names --on build-b >"$T/o1" 2>&1 & bg1=$!
-wait_until 'grep -q "running the whole suite" "$T/o1"' 30; kill -INT -- "-$bg1"; wait "$bg1"; rc=$?
+wait_until 'grep -q "running the whole suite" "$T/o1" && [ "$(count runs)" = 1 ]' 30; kill -INT -- "-$bg1"; wait "$bg1"; rc=$?   # the run is said to be on before its suite has begun
 { [ "$rc" = 130 ] && [ ! -e "$(rec)" ] && tidy_a=$(find "$SA" -maxdepth 1 -name '.verify-on.*') && [ -z "$tidy_a" ] && [ "$(count runs)" = 1 ]; } && ok "an interrupt ends the wait with 130 and leaves the run there" || no "interrupt rc=$rc: $(cat "$T/o1") $(ls -A "$SA")"
 rm "$CTL/hold"; on; { [ "$rc" = 0 ] && [ "$(count runs)" = 1 ] && [ "$(jq -r .result "$(rec)")" = pass ]; } && ok "the same command takes its result later" || no "after the interrupt rc=$rc: $(out)"
 # two calls wait for one run: starter asked for it and joined found it there. The one that is not named first is stopped until the first has ended, so the order is no race
