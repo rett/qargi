@@ -1493,7 +1493,7 @@ release_finish_resume() {
   fi
   [ "$(g rev-parse "refs/tags/$VER")" = "$tagsha" ] || die "the tag $VER is not the one the interrupted finish made ($tagsha): nothing was changed"
   g cat-file -e "$nm^{commit}" 2>/dev/null && g cat-file -e "$ns^{commit}" 2>/dev/null || die "the merge commits of the interrupted finish are not in $REPO: nothing was changed"
-  need_free master "$second"; [ -n "$KEEP" ] || need_free_wt "$BR"
+  need_free master "$second"; [ -n "$KEEP" ] || [ -n "$(wt_of "$BR")" ] || need_free "$BR"   # the tail keeps a worktree with changes, and its branch
   release_finish_tail
 }
 # fc_clean -> removes the temporary directory of finish_changelog (d, when it was made) and FC_DROP, the bookkeeping file (the .master file) this run wrote for the merge it
@@ -2928,7 +2928,7 @@ ts_resume() {
   fi
   [ "$TS_STATE" = completed ] || intent_update "$KIND-$VER" '.state = "completed"'
   ts_receipt finish
-  need_free master "$second"; [ -n "$KEEP" ] || need_free_wt "$BR"
+  need_free master "$second"; [ -n "$KEEP" ] || [ -n "$(wt_of "$BR")" ] || need_free "$BR"   # the tail keeps a worktree with changes, and its branch
   for r in master second; do
     want=$nm; [ "$r" = master ] || want=$ns
     [ "$(g rev-parse -q --verify "$(ts_pending "$r")" 2>/dev/null || true)" != "$want" ] || g update-ref -d "$(ts_pending "$r")" "$want" || echo "qargi: warning: could not remove $(ts_pending "$r")" >&2

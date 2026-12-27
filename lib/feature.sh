@@ -626,7 +626,7 @@ finish_worktree_lines() {
       step=members; [ "$b" != "$BR" ] || step=branch
       if intent_marked "$key" "$step"; then wf=- why='the finish kept both'
       elif [ "$(wt_of "$b")" != "$w" ]; then wf=- why='it holds another branch now, or none'
-      elif [ "$wf" != - ] && why=$(wt_stuck "$w"); then wf=-; fi
+      elif why=$(wt_dirty "$w") || { [ "$wf" != - ] && why=$(wt_stuck "$w"); }; then wf=-; fi
     fi
     if [ "$wf" = - ]; then echo "worktree of $b: $w stays, and so does the branch here: $why"
     else wf=$(wt_kept_line "$wf"); echo "worktree of $b: $w is removed${wf:+ ($wf)}"; fi
@@ -647,7 +647,7 @@ finish_worktree_go() {
     if ! wf=$(wt_count "$w"); then why=$wf
     elif [ "${wf%% *}" != 0 ]; then why="the plan of this finish did not cover the ${wf%% *} ignored or untracked file(s) in it"; fi
   fi
-  if [ -z "$why" ] && why=$(wt_archive "$1" "$w" "$wf" feature:finish-worktree); then
+  if [ -z "$why" ] && ! why=$(wt_dirty "$w") && why=$(wt_archive "$1" "$w" "$wf" feature:finish-worktree); then
     ! wt_drop "$1" "$w" || return 0
     why=$WT_WHY
   fi
@@ -1130,7 +1130,8 @@ feat_resume_checks() {
   g cat-file -e "$MERGED^{commit}" 2>/dev/null || die "the merge commit of the interrupted finish is not in $REPO: nothing was changed"
   auto_resume_gate
   finish_tree_gate "$MERGED" "$h"   # whatever steps the record marks: before develop moves, its record is written or a branch is deleted, the merge has the tree the suite passed on
-  need_free develop; [ -n "$KEEP" ] || need_free_wt "$BR"
+  # a removal of the worktree that was cut off may have deleted files in it: the tail keeps such a worktree and its branch
+  need_free develop; [ -n "$KEEP" ] || [ -n "$(wt_of "$BR")" ] || need_free "$BR"
 }
 # marshal_dry NAME -> the marshal's answer without a write: no lease is renewed (no --renew) and nothing is fetched (--no-fetch: a shared marshal is read from the cache this machine holds).
 # A refusal (status 1, the message already printed) ends the verb, as marshal_gate's does; any other failure is a warning.

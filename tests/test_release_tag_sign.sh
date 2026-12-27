@@ -371,8 +371,11 @@ out=$(sign 0.3.0 2>&1); rc=$?
 t=$(REL finish 0.3.0 | tok)
 DIE_AFTER="push --porcelain" DIE_FLAG=$T/die-c REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-c" ] && [ "$(state release-0.3.0)" = push-attempted ] && [ "$(rev "$O" refs/tags/0.3.0)" = "$tg" ] && [ "$(rev "$R" master)" != "$nm" ] && ok "(setup) a finish died after its push" || no "death after the push: rc=$rc"
+w=$T/s/worktrees/app/release/0.3.0; setup git -C "$R" worktree add -q "$w" release/0.3.0; rm "$w/VERSION"   # as a removal that was cut off leaves it
 out=$(REL finish 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" master)" = "$nm" ] && [ "$(rev "$R" develop)" = "$ns" ] && [ ! -e "$(rec release-0.3.0)" ] && ok "the same plan completes it after looking at the push address" || no "complete after a death: rc=$rc $out"
+grep -q "kept release/0.3.0 and its worktree $w: git did not remove it" <<<"$out" && [ "$(rev "$R" release/0.3.0)" != none ] && ok "a worktree of its branch with deleted files does not stop it, and stays" || no "torn worktree: $out"
+setup git -C "$R" worktree remove --force "$w"; setup git -C "$R" branch -q -D release/0.3.0
 
 # --- publish asks the publication repository which object its tag is (0.3.0 has an empty changelog section: the notes are a file)
 PUB() { REL publish "$@" --notes-file NOTES.md; }

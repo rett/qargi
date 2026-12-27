@@ -972,7 +972,8 @@ the branch and its worktree are kept with the reason, and no words change that: 
 file that a program still running there writes after that look, while git deletes the worktree, is lost.
 
 Both are kept as well when git would not remove the worktree, or would take more with it: it is locked, a submodule is checked out in it, nothing can be deleted in one of its directories, or another worktree of the
-repository lies in it. The reason names the command that clears it. The worktree keeps its branch checked out until it is gone, so a removal that fails or is cut off leaves the two together.
+repository lies in it. The reason names the command that clears it. The worktree keeps its branch checked out until it is gone, so a removal that fails or is cut off leaves the two together:
+a finish cut off there is completed by the same verb, which keeps both when files of the worktree are gone (`git restore .` in it brings tracked ones back, `qargi branch prune` then removes both).
 
 `qargi feature finish` does the same with the worktree of the feature, and of each member of a join, which it removes with the branch: the plan has a `worktree of feature/NAME:` line,
 the token covers the files, and they are archived before the worktree goes. When they cannot be archived or changed since the plan, or the worktree cannot go for one of the reasons above, the finish goes through (the merge, and the push of
