@@ -6,7 +6,7 @@
 # or `qargi memory get STORE_ID /path.md`. Prints the JSON a SessionStart hook returns; nothing outside a registered project,
 # but for the strict line when the repository could be that of a project whose rules ask more and whose own repository is gone (lib/prefs.py lost).
 # The owner's rules come first (lib/prefs.py block: at a start, a resume and after a compaction alike), and the whole text stays within the limit of the runtime
-# (lead_session.context_cap_chars of its definition, QARGI_LEAD_RUNTIME or those known to run this hook): the marshal block and the tiers get what is left.
+# (lead_session.context_cap_chars of its definition, of --runtime, else QARGI_LEAD_RUNTIME, else all): the marshal block and the tiers get what is left.
 # After the tiers and the marshal block comes the role's card (lib/rolecard.py card ROLE --project P: the rules that refuse late, and the
 # members STALE or DRIFT as of the last `qargi agent list`; 2 s, 1600 characters, control characters taken out; left out when it fails, is slow or is too long).
 # It always exits 0: when tiercontext.py fails, takes over 12 s or finds no file, the context is the marshal block and the card alone and the
@@ -31,13 +31,14 @@ esac
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
-[ "$verb" = session-start ] || usage_die "usage: hook.sh session-start [--project P] [--role lead]"
-PRJ='' HROLE=lead
+[ "$verb" = session-start ] || usage_die "usage: hook.sh session-start [--project P] [--role lead] [--runtime NAME]"
+PRJ='' HROLE=lead RT=${QARGI_LEAD_RUNTIME:-}
 STRICT="The owner's rules could not be read (qargi prefs show). Until they are, ask before every operation that changes something others use. No rule passes a failed or missing check."
 while [ $# -gt 0 ]; do
   case $1 in
     --project) need_val "$1" $#; PRJ=$2; shift 2;;
     --role) need_val "$1" $#; HROLE=$2; shift 2;;
+    --runtime) need_val "$1" $#; RT=$2; shift 2;;   # an unknown one is no refusal: a session starts, with the smallest limit
     *) usage_die "unknown option $1";;
   esac
 done
@@ -68,7 +69,7 @@ fi
 # session to ask. The role's card and the limit of the runtime follow, so that the parts below know their room.
 lib=$(dirname "$(readlink -f "$0")")
 RULES='' RCPT='' CAP=7500
-src=none; [ "$HROLE" != lead ] || { src=0; sj=$(timeout 5 python3 -I "$lib/prefs.py" _start --project "$PRJ" 2>/dev/null </dev/null) || src=$?; }
+src=none; [ "$HROLE" != lead ] || { src=0; sj=$(QARGI_LEAD_RUNTIME=$RT timeout 5 python3 -I "$lib/prefs.py" _start --project "$PRJ" 2>/dev/null </dev/null) || src=$?; }
 if [ "$src" = none ] || { [ "$src" = 0 ] && printf '%s' "$sj" | jq -e '.member == true' >/dev/null 2>&1; }; then
   :
 elif [ "$src" = 0 ] && RULES=$(printf '%s' "$sj" | jq -er '.text' 2>/dev/null); then

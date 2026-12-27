@@ -3,7 +3,7 @@
 _lead_session_problems): the values the shipped definitions carry, and each rule broken once, on a copy of the shipped definition.
 Run: python3 tests/test_lead_hooks.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import copy, json, os, shutil, sys, tempfile, unittest
+import copy, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
@@ -69,6 +69,27 @@ class Shipped(unittest.TestCase):
         with open(os.path.join(LIB, "hook.sh")) as f:
             arm = [l.strip() for l in f if l.startswith("  subagent-start|")]
         self.assertEqual(arm, ["|".join(supervise.EVENTS) + ")"])
+
+    def test_the_start_command_of_each_definition_runs_as_it_stands(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t)
+        repo, conf = os.path.join(t, "repo"), os.path.join(t, "home", ".qargi", "config", "projects")
+        os.makedirs(conf)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        with open(os.path.join(conf, "demo.json"), "w") as f:
+            json.dump({"schema": 1, "project": "demo", "repo": {"path": repo}}, f)
+        env = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE")}      # those of hermetic, which win over HOME
+        env["HOME"] = os.path.join(t, "home")
+        ran = 0
+        for name in P.names():
+            for entry in ((P.lead_session_of(name).get("start_hook") or {}).get("entry") or {}).get("hooks", []):
+                ran += 1
+                command = entry["command"].replace("{qargi}", shlex.quote(os.path.join(HERE, "..", "bin", "qargi"))).replace("{runtime}", name)
+                self.assertNotIn("{", command)
+                r = subprocess.run(command, shell=True, cwd=repo, env=env, input="{}", capture_output=True, text=True, timeout=120)
+                self.assertEqual((r.returncode, r.stderr), (0, ""), command)
+                self.assertIn("The owner's rules for demo", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertGreater(ran, 0)
 
     def test_the_printed_hooks_are_the_run_events_of_the_definition(self):
         self.addCleanup(setattr, P, "lead_session_of", P.lead_session_of)

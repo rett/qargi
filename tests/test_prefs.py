@@ -611,6 +611,9 @@ class Delivery(Case):
             self.assertLessEqual(len(text), cap, runtime)
             self.assertTrue(text.startswith(rules), runtime)
             self.assertIn("Lead card", text)
+            if runtime:                                            # the option of the entry in the definition wins over the variable
+                other = "codex" if runtime == "claude-code" else "claude-code"
+                self.assertEqual(self.hook(env={"QARGI_LEAD_RUNTIME": other}, args=("--project", "demo", "--runtime", runtime)), text)
 
     def test_rules_that_cannot_be_put_together_leave_the_strict_line(self):
         root = os.path.join(self.t, "tool")

@@ -3236,14 +3236,15 @@ COMMANDS = {
     "hook": {
         "summary": "Hooks that a runtime's session calls",
         "desc": ("session-start prints the owner's rules first (qargi prefs; at a start, a resume and after a compaction alike), then the lead role's READMEs and indexes of the memory tiers for the project whose repository the "
-                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (lead_session.context_cap_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
+                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (lead_session.context_cap_chars; --runtime or QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
                  "the open features and the tiers get what the rest leaves, and what does not fit is listed. Register it as a SessionStart hook; it prints nothing outside a registered project, but for one strict line in a repository that could be that of a project whose rules ask more and whose own repository is gone. "
                  "Whether the project's runtime has such a hook, and how a session gets its lead identity from it, is in the runtime's notes: qargi provider notes identity."),
         "scripts": ["hook.sh"],
         "verbs": {
             "session-start": verb("Print the SessionStart hook output for the current project",
                                   opts=[opt("--project", "the project, instead of finding it from the directory", "PROJECT", "project"),
-                                        opt("--role", "the role to load (default lead)", "ROLE", ROLES)]),
+                                        opt("--role", "the role to load (default lead)", "ROLE", ROLES),
+                                        opt("--runtime", "the runtime that runs the hook, for the limit of the text (default: QARGI_LEAD_RUNTIME; the entry of a runtime's definition names its own)", "NAME")]),
             "subagent-start": verb("Record that a subagent started (SubagentStart hook)", desc=HOOK_REC),
             "subagent-stop": verb("Record that a subagent stopped and how many background tasks it still had (SubagentStop hook)", desc=HOOK_REC),
             "tool-use": verb("Record a successful tool call: its name and a hash of its input (PostToolUse hook)", desc=HOOK_REC),
