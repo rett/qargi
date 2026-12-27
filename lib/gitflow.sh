@@ -503,6 +503,8 @@ need_free_wt() {
   fi
   need_free "$1"
 }
+# wt_dirty WORKTREE -> 0 with the reason when it has uncommitted changes, which may be the files that a removal cut off half way deleted
+wt_dirty() { [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ] || return 1; echo "it has uncommitted changes, or a removal of it was cut off and had deleted files (git status in it lists them, git restore FILE brings one back)"; }
 # wt_follow BRANCH NEW -> after BRANCH moved to NEW by update-ref: the clean worktree under the root that holds it is brought along
 wt_follow() { local w; w=$(wt_of "$1"); [ -z "$w" ] || git -C "$w" reset -q --hard "$2" || echo "qargi: warning: could not bring the worktree $w up to date with $1" >&2; }
 # wt_stuck WORKTREE -> 0 with the reason, and what clears it, when git would not remove the worktree, or would take another worktree of the repository with it. Asked before a removal:

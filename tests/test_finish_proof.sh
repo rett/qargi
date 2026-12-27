@@ -310,8 +310,8 @@ rm -f "$R/.git/hooks/commit-msg"
   && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/rh' into develop" ] && ! body "$MERGE" | grep -q 'qargi-proof' && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$rhh" ] \
   && [ "$(git -C "$R" rev-parse "$MERGE^{tree}")" = "$(git -C "$R" rev-parse "$rhh^{tree}")" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] \
   && ok "a commit-msg hook that refuses lines over 100 characters: the finish completes with the subject alone, says so in one note and pushes" || no "refusing hook: rc=$frc $(cat "$T/apply") [$(body "$MERGE")]"
-[ "$(grep -c '^note: ' "$T/apply")" = 1 ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] \
-  && ok "with one note line, the reader declining the merge (shape) and no message file left" || no "refusing hook after: $(cat "$T/apply") $(reader "$P1" "$MERGE")"
+[ "$(grep '^note: ' "$T/apply" | grep -cv "^note: feature/rh has no sign-off")" = 1 ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] \
+  && ok "with one note line beside the one on the missing sign-off, the reader declining the merge (shape) and no message file left" || no "refusing hook after: $(cat "$T/apply") $(reader "$P1" "$MERGE")"
 feat rj
 printf '#!/bin/sh\necho "commit-msg: refused" >&2\nexit 1\n' > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
 finish rj

@@ -116,7 +116,7 @@ for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TE
 # the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one;
 # and the variables the release tests' stubs read (tests/fixtures/release/gh, tests/test_release_tag_sign.sh), as in tests/hermetic.sh
 for _k in ("CLAUDECODE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
-           "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE"):
+           "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE", "XDG_CACHE_HOME"):
     os.environ.pop(_k, None)
 # the skip report of the step: the variable is taken out of the environment, so that nothing the test starts writes there, and each skip unittest counts is a line
 _skips = os.environ.pop("SUITE_SKIPS", "")
@@ -244,3 +244,13 @@ def wait_lock_waiters(path, n, procs=(), timeout=60):
         if any(p.poll() is not None for p in procs) or time.monotonic() >= end:
             return False
         time.sleep(0.05)
+
+
+def other_group():
+    """A group of the caller that is not its first, or None. The overflow group is none, as in tests/hermetic.sh."""
+    try:
+        with open("/proc/sys/kernel/overflowgid") as f:
+            none = int(f.read())
+    except (OSError, ValueError):
+        none = 65534
+    return next((g for g in os.getgroups() if g not in (os.getgid(), none)), None)

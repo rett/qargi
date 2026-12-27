@@ -160,7 +160,7 @@ def owner_changed(new, old):
 # and what qargi lead status says of the flow (push_flow)
 _RELEASE_UNREAD = "nothing reads this answer yet: no lead gets a release tool, and each release takes its own approval"
 PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading", (
-                    "asks before every push",
+                    "asks before every push it makes by hand",
                     "may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the owner's word "
                     "(the pattern is an instruction: only branch protection on origin enforces it)")),
                 "lead.push.cloud": ("none", ("none", "branches"), "the cloud lead", (

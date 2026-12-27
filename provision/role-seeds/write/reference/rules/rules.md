@@ -27,5 +27,5 @@ Sources: <list the project files and the maintainer's instructions this was writ
 
 ### Memory
 - Resolve conflicts yourself: a new explicit instruction beats memory, the project
-  beats memory on behaviour, the published page beats older history. Record the
-  decision in the file it belongs to. (source: <where>)
+  beats memory on behaviour, the published page beats older history. State the
+  decision in the report, with the file it belongs to. (source: <where>)

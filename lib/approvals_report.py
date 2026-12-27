@@ -34,6 +34,7 @@ VERB = re.compile(r"[A-Za-z][A-Za-z0-9:._-]{0,79}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z")
 SECOND = re.compile(r": (stopped, the checkout is at |git did not move the checkout, )")
+END = re.compile(r", (?:by qargi's rule|(with the owner's words, unmet [a-z]+(?:,[a-z]+)*))\Z")
 # where the detail names the project, for the verbs that do not write project=NAME: the first word, or the word at this place
 FIRST = ("feature:", "history:", "release:", "branch:", "project:", "backlog:", "upstream:", "ref:", "verify:", "marshal:", "provider:enable", "provider:disable", "provider:set-option",
          "provider:unset-option", "lead-", "credential-", "canon-apply", "packs-apply-", "packs-link", "packs-unlink", "packs-archive-unmanaged")
@@ -41,7 +42,6 @@ AT = {"provider:accept": 2, "provider:accept-reads": 2, "provider:accept-no-sand
 NOT_MEASURED = (
     "how often a question was put, and whether its first option was taken: qargi never sees the questions",
     "whether an answer changed the work",
-    "why a finish was asked: the audit log does not hold it",
     "what was done outside qargi's verbs, such as a push with git",
 )
 
@@ -127,11 +127,22 @@ def project_of(doc):
 
 
 def fact(doc, name):
-    """The word after NAME in the line of a finish without words (`P FEATURE merge SHA ... suite-run ID ...`), or None."""
-    detail = doc.get("detail", "").split()
-    if words_of(doc) or not doc.get("detail", "").endswith("by qargi's rule") or name not in detail[2:-1]:
+    """The word after NAME in the line of a finish (`P FEATURE merge SHA ... suite-run ID ...`), or None."""
+    text = doc.get("detail", "")
+    end, detail = END.search(text), text.split()
+    if not end or bool(end[1]) != bool(words_of(doc)) or name not in detail[2:-1]:
         return None
-    return detail[detail.index(name, 2) + 1].rstrip(",")
+    word = detail[detail.index(name, 2) + 1].rstrip(",")
+    return None if word == "unknown" else word
+
+
+def why(finishes):
+    """The field `asked` of the kind."""
+    of = [f for f in finishes if words_of(f)]
+    unmet = [(fact(f, "unmet") or "").split(",") for f in of]
+    ids = [i for u in unmet for i in u if i not in ("", "none")]
+    return {"unmet": [{"condition": i, "finishes": ids.count(i)} for i in sorted(set(ids), key=lambda i: (-ids.count(i), i))], "all_met": unmet.count(["none"]),
+            "no_sign_off": sum(fact(f, "review") == "none" for f in of), "not_said": unmet.count([""])}
 
 
 class Finishes:
@@ -213,7 +224,7 @@ def report(days=DAYS, project=None, state=None, now=None):
         of = [f for f in ours if f["project"] == p]
         took, none = waited(of, p, state)
         finishes.append({"project": p, "with_words": sum(bool(words_of(f)) for f in of), "without_words": sum(not words_of(f) for f in of), "not_completed": begun.count(p),
-                         "timed": len(took), "median_seconds": took[(len(took) - 1) // 2] if took else None, "longest_seconds": took[-1] if took else None, "no_suite_run": none})
+                         "timed": len(took), "median_seconds": took[(len(took) - 1) // 2] if took else None, "longest_seconds": took[-1] if took else None, "no_suite_run": none, "asked": why(of)})
     table, candidates = approvals.load(), []
     for verb in sorted({v for v, _ in rows}):
         have = [r for (v, _), r in rows.items() if v == verb]
@@ -260,6 +271,12 @@ def text(d):
     for f in d["finishes"]:
         out += ["", "feature finish%s: %d without words, %d with words" % (" of %s" % f["project"] if f["project"] else "", f["without_words"], f["with_words"])
                 + ("; %d begun and not completed" % f["not_completed"] if f["not_completed"] else "")]
+        a = f["asked"]
+        if f["with_words"] > a["not_said"]:
+            out.append("  asked for: %s; %s without a sign-off" % (", ".join(["%s %d" % (u["condition"], u["finishes"]) for u in a["unmet"]] + ["nothing, every condition held %d" % a["all_met"]] * bool(a["all_met"])),
+                                                                    a["no_sign_off"]))
+        if a["not_said"]:
+            out.append("  the line of %s does not say what it was asked for" % count(a["not_said"], "finish with words", "finishes with words"))
         if f["timed"]:
             out.append("  from the passing suite run to the finish, at most this long waiting (reviews are in it): median %s, longest %s, over %s"
                        % (length(f["median_seconds"]), length(f["longest_seconds"]), count(f["timed"], "finish", "finishes")))

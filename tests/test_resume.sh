@@ -17,10 +17,15 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHO
 export QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/bin"
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
-# a git that kills its parent (the verb's shell) right after the real git ran, once, when the call contains $DIE_AFTER and $DIE_FLAG is not there yet
+# a git that kills its parent (the verb's shell) right after the real git ran, once, when the call contains $DIE_AFTER and $DIE_FLAG is not there yet. With TORN a removal of a
+# worktree deletes VERSION in it and kills the verb, whose subshell the parent is
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
+case "${TORN:-}: $* " in ?*:*" worktree remove "*/worktrees/app/*)
+  p=$PPID; while read -r _ _ _ up _ < "/proc/$p/stat" && grep -qz 'lib/release\.sh$' "/proc/$up/cmdline"; do p=$up; done
+  rm -f "${!#}/VERSION"; kill -9 "$p"; exit 1;;
+esac
 "$REALGIT" "$@"; rc=$?
 if [ -n "${DIE_AFTER:-}" ] && [ ! -e "${DIE_FLAG:-/nonexistent}" ]; then
   case " $* " in *"$DIE_AFTER"*) : > "$DIE_FLAG"; kill -9 "$PPID";; esac
@@ -124,6 +129,17 @@ out=$($REL finish 0.3.0 --plan 000000000000 --approved go 2>&1); rc=$?
 $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ "$(rev "$R" master)" != "$m0" ] && [ "$(rev "$O" refs/tags/0.3.0)" != none ] && [ ! -e "$INTENT/app-release-0.3.0.json" ] \
   && ok "and the apply drops them and that finish goes through" || no "stale then finish: master=$(rev "$R" master) origin=$(rev "$O" refs/heads/master)"
+# --- a release finish killed while git deletes the worktree of its branch: the rest of it has deleted files, and the completion keeps it with its branch
+commit_on develop late3.txt; $REL verify 0.4.0 >/dev/null 2>&1
+p=$($REL start 0.4.0 --date 2026-01-04 --allow-empty-notes 2>&1); t=$(tok <<<"$p"); $REL start 0.4.0 --date 2026-01-04 --allow-empty-notes --plan "$t" --approved go >/dev/null 2>&1
+W=$T/s/worktrees/app/release/0.4.0; git -C "$R" worktree add -q "$W" release/0.4.0; rb0=$(rev "$R" release/0.4.0)
+t=$($REL push 0.4.0 | tok); $REL push 0.4.0 --plan "$t" --approved go >/dev/null 2>&1
+t=$($REL finish 0.4.0 | tok); TORN=1 $REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+[ $rc = 137 ] && [ ! -e "$W/VERSION" ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ -f "$INTENT/app-release-0.4.0.json" ] && ok "(setup) the release finish died while git deleted its worktree" || no "setup torn release: rc=$rc"
+t=$($REL finish 0.4.0 | tok); out=$($REL finish 0.4.0 --plan "$t" --approved "go on" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" release/0.4.0)" = "$rb0" ] && [ "$(git -C "$W" symbolic-ref --short HEAD)" = release/0.4.0 ] && [ ! -e "$INTENT/app-release-0.4.0.json" ] && grep -q "kept release/0.4.0 and its worktree $W: git did not remove it" <<<"$out" \
+  && ok "its completion ends the release and keeps the worktree and the branch, with the reason" || no "completion of a torn release: rc=$rc $out"
+git -C "$R" worktree remove --force "$W"
 # --- a finish that is running is not mistaken for one that was cut off: its lock names a live process, a dead one is taken over
 $F start busy >/dev/null 2>&1
 sleep 60 & sp=$!

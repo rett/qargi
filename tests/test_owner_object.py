@@ -38,7 +38,7 @@ import skforge as F  # noqa: E402
 
 PRINCIPAL = "owner@test.invalid"
 APP = "ssh:qargi-owner"
-REAL_GIT = O.system_git()
+REAL_GIT = H.REAL_GIT
 KEYGEN = H.REAL_KEYGEN
 TAGGER = b"Owner Test <owner@test.invalid> 1700000000 +0000"
 SK = {"ske": "sk-ed25519", "skp": "sk-ecdsa"}
@@ -158,6 +158,7 @@ class Base(unittest.TestCase):
 # ---- tags ------------------------------------------------------------------------------------------------------------
 
 class Tags(Base):
+    @H.needs_owner_tools
     def test_a_tag_signed_by_git_verifies_and_the_receipt_carries_its_id(self):
         repo = self.repo()
         c = self.head(repo)
@@ -170,6 +171,7 @@ class Tags(Base):
         self.assertIsNone(r["tree"])
         self.assertEqual(r["signers_sha256"], self.signers.sha256)
 
+    @H.needs_owner_tools
     def test_sk_tags_need_touch_and_pin(self):
         repo = self.repo()
         c = self.head(repo)
@@ -184,6 +186,7 @@ class Tags(Base):
                     self.assertTrue(self.git_verifies(repo, "verify-tag", t))           # OpenSSH and git do not look at the flags
                     self.refused("sig-flags", self.verify, repo, t, target=c)
 
+    @H.needs_owner_tools
     def test_a_sha256_repository(self):
         repo = self.repo("sha256")
         c = self.head(repo)
@@ -195,6 +198,7 @@ class Tags(Base):
         sk = self.tag(repo, c, signer=self.signer("ske"))
         self.assertEqual(self.verify(repo, sk, target=c)["object_id"], sk)
 
+    @H.needs_owner_tools
     def test_verified_before_any_ref_names_it(self):
         repo = self.repo()
         c = self.head(repo)
@@ -202,6 +206,7 @@ class Tags(Base):
         self.assertEqual(self.git(repo, "for-each-ref", "refs/tags"), "")
         self.assertEqual(self.verify(repo, t, target=c)["object_id"], t)
 
+    @H.needs_owner_tools
     def test_exact_name_target_and_type(self):
         repo = self.repo()
         c = self.head(repo)
@@ -216,6 +221,7 @@ class Tags(Base):
         of_tag = self.write(repo, "tag", self.tag_bytes(t, header=b"object %s\ntype tag\ntag 1.0\ntagger %s" % (t.encode(), TAGGER)))
         self.refused("object-target", self.verify, repo, of_tag, target=t)
 
+    @H.needs_owner_tools
     def test_the_kind_is_the_object_type(self):
         repo = self.repo()
         c = self.head(repo)
@@ -225,6 +231,7 @@ class Tags(Base):
         blob = self.write(repo, "blob", b"data\n")
         self.refused("object-type", self.verify, repo, blob, target=c)
 
+    @H.needs_owner_tools
     def test_the_header_shape(self):
         repo = self.repo()
         c = self.head(repo).encode()
@@ -239,6 +246,7 @@ class Tags(Base):
                 t = self.write(repo, "tag", self.tag_bytes(c.decode(), header=hdr))
                 self.refused("object-shape", self.verify, repo, t, target=c.decode())
 
+    @H.needs_owner_tools
     def test_one_terminal_ssh_signature(self):
         repo = self.repo()
         c = self.head(repo)
@@ -257,6 +265,7 @@ class Tags(Base):
             with self.subTest(name=name):
                 self.refused("object-sig", self.verify, repo, self.write(repo, "tag", content), target=c)
 
+    @H.needs_owner_tools
     def test_the_signature_is_over_this_tag_in_namespace_git(self):
         repo = self.repo()
         c = self.head(repo)
@@ -265,6 +274,7 @@ class Tags(Base):
         self.refused("sig-invalid", self.verify, repo, self.write(repo, "tag", forged), target=c)
         self.refused("sig-namespace", self.verify, repo, self.tag(repo, c, signer=self.signer(ns=O.NS_FILE)), target=c)
 
+    @H.needs_owner_tools
     def test_the_signer_is_the_callers(self):
         repo = self.repo()
         c = self.head(repo)
@@ -279,6 +289,7 @@ class Tags(Base):
 # ---- commits ---------------------------------------------------------------------------------------------------------
 
 class Commits(Base):
+    @H.needs_owner_tools
     def test_a_commit_signed_by_git_verifies(self):
         for fmt, header in (("sha1", "gpgsig"), ("sha256", "gpgsig-sha256")):
             with self.subTest(fmt=fmt):
@@ -293,6 +304,7 @@ class Commits(Base):
                 self.assertEqual((r["object_id"], r["object_type"], r["object_format"], r["tree"], r["parents"], r["tag_name"], r["target"]),
                                  (c, "commit", fmt, tree, [parent], None, None))
 
+    @H.needs_owner_tools
     def test_an_sk_commit_and_the_payload_git_defines(self):
         repo = self.repo()
         for kind in ("ske", "skp"):
@@ -305,6 +317,7 @@ class Commits(Base):
         root = self.write(repo, "commit", self.commit_bytes(repo, parents=[]))
         self.assertEqual(self.verify(repo, root, kind="commit")["parents"], [])
 
+    @H.needs_owner_tools
     def test_refusals(self):
         repo = self.repo()
         good = self.commit_bytes(repo)
@@ -342,6 +355,7 @@ class Identity(Base):
         self.genuine = self.tag(self.r, self.c)
         self.forged = self.tag(self.r, self.c, message=b"a forged release\n", sign=False)
 
+    @H.needs_owner_tools
     def test_a_replace_ref_does_not_substitute(self):
         self.git(self.r, "replace", self.forged, self.genuine)
         self.assertIn(b"release 1.0", self.git(self.r, "cat-file", "tag", self.forged).encode())   # plain git reads the replacement
@@ -351,6 +365,7 @@ class Identity(Base):
         self.git(self.r, "replace", self.genuine, self.forged)
         self.assertEqual(self.verify(self.r, self.genuine, target=self.c)["object_id"], self.genuine)
 
+    @H.needs_owner_tools
     def test_bytes_that_are_not_the_object_are_refused(self):
         objects = os.path.join(self.r, ".git", "objects")
         to = os.path.join(objects, self.forged[:2], self.forged[2:])
@@ -360,6 +375,7 @@ class Identity(Base):
         msg = self.refused("object-id", self.verify, self.r, self.forged, target=self.c)
         self.assertIn(self.genuine, msg)
 
+    @H.needs_owner_tools
     def test_a_git_that_answers_other_bytes_is_refused(self):
         content = self.git(self.r, "cat-file", "tag", self.genuine).encode() + b"\n"
         tools = os.path.join(self.tmp, "tools")
@@ -375,6 +391,7 @@ class Identity(Base):
         self.assertEqual(self.verify(self.r, self.genuine, target=self.c, git=fake)["object_id"], self.genuine)
         self.refused("object-id", self.verify, self.r, self.forged, target=self.c, git=fake)
 
+    @H.needs_owner_tools
     def test_a_grafts_file_refuses(self):
         info = os.path.join(self.r, ".git", "info")
         os.makedirs(info, exist_ok=True)
@@ -388,6 +405,7 @@ class Identity(Base):
         os.mkdir(grafts)
         self.refused("object-grafts", self.verify, self.r, self.genuine, target=self.c)
 
+    @H.needs_owner_tools
     def test_the_callers_git_variables_are_not_read(self):
         other = self.repo(name="other")
         elsewhere = self.tag(other, self.c, message=b"only elsewhere\n")     # a signed tag object only the other repository has
@@ -407,6 +425,7 @@ class Identity(Base):
         self.refused("object-sig", self.verify, self.r, self.forged, target=self.c)
         self.assertEqual(self.verify(self.r, self.genuine, target=self.c)["object_id"], self.genuine)
 
+    @H.needs_owner_tools
     def test_only_a_full_id_names_the_object(self):
         self.git(self.r, "tag", "-f", "1.0", self.genuine)
         for oid in ("HEAD", "refs/tags/1.0", "1.0", self.genuine[:12], self.genuine.upper(), self.genuine + "\n", " " + self.genuine, None):
@@ -423,6 +442,7 @@ class Identity(Base):
                 kw.update(bad)
                 self.refused("usage", self.verify, self.r, self.genuine, **kw)
 
+    @H.needs_owner_tools
     def test_a_moved_ref_changes_nothing(self):
         self.git(self.r, "update-ref", "refs/tags/1.0", self.genuine)
         r = self.verify(self.r, self.genuine, target=self.c)
@@ -431,6 +451,7 @@ class Identity(Base):
         self.assertEqual(again, dict(r, verified_at=again["verified_at"]))
         self.refused("object-sig", self.verify, self.r, self.git(self.r, "rev-parse", "refs/tags/1.0"), target=self.c)
 
+    @H.needs_owner_tools
     def test_trust_inputs_are_outside_the_subject_repository(self):
         inside = H.signers(os.path.join(self.r, "trust"), self.lines)
         self.refused("object-trust", self.verify, self.r, self.genuine, target=self.c, signers=inside)
@@ -440,6 +461,7 @@ class Identity(Base):
         subprocess.run([REAL_GIT, "clone", "-q", "--bare", self.r, bare], env=self.env, check=True)
         self.refused("object-trust", self.verify, None, self.c, kind="commit", git_dir=bare, git=os.path.join(bare, "hooks", "git"))
 
+    @H.needs_owner_tools
     def test_an_object_over_the_bound(self):
         big = self.tag(self.r, self.c, message=b"x" * 4096 + b"\n")
         saved = O.MAX_OBJECT
@@ -538,6 +560,7 @@ class BeforeAfter(Base):
         except O.OwnerSigError as e:
             return ("refused", e.code, str(e))
 
+    @H.needs_owner_tools
     def test_the_same_answer_for_a_set_of_objects(self):
         repo = self.repo()
         gd = os.path.join(repo, ".git")
@@ -656,6 +679,7 @@ class TagState(Base):
                            env=dict(H.KEYGEN_ENV, HOME=self.home), check=True)
         return p.stdout
 
+    @H.needs_owner_tools
     def test_signed_with_the_principal_of_the_line(self):
         r = self.expect("signed", None, self.genuine)
         self.assertEqual((r["oid"], r["object_type"], r["principal_from"], r["application_checked"]), (self.genuine, "tag", "line", None))
@@ -665,6 +689,7 @@ class TagState(Base):
         given = self.expect("signed", None, self.genuine, principal=PRINCIPAL, application=APP)
         self.assertEqual((given["principal_from"], given["application_checked"]), ("given", None))
 
+    @H.needs_owner_tools
     def test_an_sk_key_without_a_principal_has_its_application_unchecked(self):
         for kind in ("ske", "skp"):
             with self.subTest(kind=kind):
@@ -678,6 +703,7 @@ class TagState(Base):
                 self.expect("not-verified", "sig-application", t, principal=PRINCIPAL, application="ssh:qargi-grant")
                 self.expect("not-verified", "sig-flags", self.tag(self.r, self.c, signer=self.signer(kind, 0x01)))
 
+    @H.needs_owner_tools
     def test_whose_key(self):
         key, pub = self.other_key()
         lines = self.lines + ['other@test.invalid namespaces="git" %s' % pub]
@@ -689,6 +715,7 @@ class TagState(Base):
         self.expect("no-key", "no-git-key", self.genuine, signers=signers, principal="someone@test.invalid", application=APP)
         self.expect("no-key", "no-git-key", t, signers=signers, principal="someone@test.invalid", application=APP)
 
+    @H.needs_owner_tools
     def test_unsigned(self):
         r = self.expect("unsigned", "annotated", self.tag(self.r, self.c, sign=False))
         self.assertEqual(r["object_type"], "tag")
@@ -710,6 +737,7 @@ class TagState(Base):
             return e
         self.fail("an owner signers file was found")
 
+    @H.needs_owner_tools
     def test_no_key_in_use(self):
         missing = self.missing()
         r = self.expect("no-key", "signers-missing", self.genuine, signers=None, signers_refusal=missing)
@@ -724,6 +752,7 @@ class TagState(Base):
             self.expect("no-key", code, self.genuine, signers=None, signers_refusal=O.OwnerSigError(code, "refused"))
         self.expect("not-checked", "usage", self.genuine, signers=None, signers_refusal=O.OwnerSigError("usage", "a root that is not normal"))
 
+    @H.needs_owner_tools
     def test_sig_principal_is_not_no_key(self):
         # verify()'s sig-principal is not reached (a given principal passed the no-git-key check; otherwise it is a line's own); if it were, it
         # would not read "no key in use"
@@ -737,6 +766,7 @@ class TagState(Base):
             with self.subTest(kw=kw):
                 self.expect("not-verified", "sig-principal", self.genuine, **kw)
 
+    @H.needs_owner_tools
     def test_a_key_not_listed_for_git_and_an_expired_key(self):
         only_sk = H.signers(os.path.join(self.tmp, "sk"), self.lines[1:])
         r = self.expect("not-verified", "sig-key", self.genuine, signers=only_sk)
@@ -752,6 +782,7 @@ class TagState(Base):
                 self.expect("not-verified", "sig-expired", self.genuine, signers=H.signers(os.path.join(self.tmp, "exp%d" % len(kw)), expired), **kw)
         self.expect("not-verified", "sig-namespace", self.tag(self.r, self.c, signer=self.signer(ns=O.NS_FILE)))
 
+    @H.needs_owner_tools
     def test_the_object_is_the_tag_asked_for(self):
         other = self.commit(self.r)
         self.expect("not-verified", "object-target", self.genuine, target=other)
@@ -766,6 +797,7 @@ class TagState(Base):
         of_tag = self.write(self.r, "tag", self.tag_bytes(self.genuine, header=b"object %s\ntype tag\ntag 1.0\ntagger %s" % (self.genuine.encode(), TAGGER)))
         self.expect("not-verified", "object-target", of_tag, target=self.genuine)
 
+    @H.needs_owner_tools
     def test_a_signature_block_of_another_object(self):
         t = self.tag_bytes(self.c, name="2.0", message=b"release 2.0\n")
         borrowed = self.tag_bytes(self.c, sign=False) + t[t.index(b"-----BEGIN"):]          # a good signature, over another tag object
@@ -783,6 +815,7 @@ class TagState(Base):
         self.assertEqual(r["state"], "not-verified")
         self.assertTrue(r["code"].startswith("sig-"), r)
 
+    @H.needs_owner_tools
     def test_the_object_is_judged_before_the_signers_file(self):
         # a signature block on a host with no owner signers file: an object that is not the tag asked for, or a block that is no SSH signature,
         # does not verify (its exact code), never "no key in use"
@@ -795,6 +828,7 @@ class TagState(Base):
         garbled = self.tag_bytes(self.c, sign=False) + b"-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n"
         self.expect("not-verified", "sig-malformed", self.write(self.r, "tag", garbled), **none)    # the parser's code
 
+    @H.needs_owner_tools
     def test_replace_objects_do_not_substitute(self):
         forged = self.tag(self.r, self.c, message=b"a forged release\n", sign=False)
         self.git(self.r, "replace", forged, self.genuine)
@@ -812,6 +846,7 @@ class TagState(Base):
         self.git(self.r, "replace", self.genuine, forged)
         self.expect("signed", None, self.genuine)
 
+    @H.needs_owner_tools
     def test_odd_tag_names(self):
         for name in (".1", "_1", "-1", "a..b", "1.0\n", "1.0 ", "1.0\x00", "\x1b[31m1.0", "", "x" * 300, "1.0/../x", None, 1):
             with self.subTest(name=name):
@@ -823,6 +858,7 @@ class TagState(Base):
         self.assertNotIn("\x1b", r["why"])
         self.expect("not-checked", "usage", self.c, tag_name="_light")                       # the rule holds for a lightweight tag too
 
+    @H.needs_owner_tools
     def test_not_checked(self):
         for oid in ("HEAD", "refs/tags/1.0", self.genuine[:12], self.genuine.upper(), None):
             with self.subTest(oid=oid):
@@ -848,6 +884,7 @@ class TagState(Base):
         r = self.expect("not-checked", "error", self.genuine)
         self.assertIn("ZeroDivisionError", r["why"])
 
+    @H.needs_owner_tools
     def test_one_read_of_the_object(self):
         calls = []
         saved = O._read_object
@@ -899,6 +936,7 @@ class Commands(Base):
         self.assertEqual(rc, 0, err)
         return doc
 
+    @H.needs_owner_tools
     def test_tag_state(self):
         doc = self.tag_state(self.genuine)
         self.assertEqual((doc["state"], doc["principal_from"], doc["receipt"]["principal"], doc["signers_path"], doc["unprotected"]),
@@ -922,6 +960,7 @@ class Commands(Base):
         doc = self.tag_state(self.genuine, tag="_1.0")
         self.assertEqual((doc["state"], doc["code"]), ("not-checked", "usage"))
 
+    @H.needs_owner_tools
     def test_tag_state_and_the_signers_file(self):
         empty = os.path.join(self.tmp, "empty")
         os.makedirs(os.path.join(empty, "qargi-home"))
@@ -1003,6 +1042,7 @@ class Commands(Base):
                 doc = self.signing_state(af, root=os.path.join(self.tmp, "files-only"))
                 self.assertEqual(self.counts(doc), (0, 0, "no-git-key"))
 
+    @H.needs_owner_tools
     def test_lines_for_git_that_are_not_accepted_now(self):
         # listed for git, none accepted now: no-key-accepted, where tag-state reads an existing tag on such lines as does not verify
         owner = {"principal": PRINCIPAL, "application": APP}

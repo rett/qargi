@@ -3,7 +3,7 @@
 pseudo-terminal of its own, the person at a terminal, a member's run), what an unknown value and an unreadable file read as, and the audit line.
 Offline, scratch homes. Run: python3 tests/test_prefs.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, pty, select, shlex, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, pty, re, select, shlex, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
@@ -112,12 +112,24 @@ class BuiltIn(Case):
         for key, value in (("questions", "choices"), ("wording", "default"), ("autonomy", "act"), ("finish", "auto"), ("upgrade", "auto"), ("upgrade_signed", "any")):
             self.assertEqual(self.reads(key), (value, "built in"))
         out = self.ok("show")
-        self.assertRegex(out, r"finish +auto +built in: without a question when its conditions hold")
+        self.assertRegex(out, r"finish +held +auto +built in: without a question when its conditions hold")
         self.assertNotIn("no verb reads", out)
-        self.assertRegex(out, r"autonomy +act +built in: ")
+        self.assertRegex(out, r"autonomy +held/told +act +built in: ")
+        for line in P.FOLLOWS:
+            self.assertIn(line, out)
         for limit in P.LIMITS:
             self.assertIn(limit, out)
         self.assertEqual(self.files(), {})
+
+    def test_the_view_and_the_page_say_who_follows_each_key(self):
+        """held: read by a verb or by the one place all verbs pass; told: read by nothing but this module."""
+        lib = os.path.join(ROOT, "lib")
+        readers = "".join(open(os.path.join(lib, f), encoding="utf-8").read() for f in ("finish_auto.py", "upgrade_auto.py", "always_ask.py"))
+        out, page = self.ok("show"), open(os.path.join(ROOT, "docs", "flow", "owner-rules.md"), encoding="utf-8").read()
+        for key, s in P.keys().items():
+            self.assertEqual(s["by"] in ("verb", "both"), '"%s"' % key in readers, key)
+            self.assertRegex(out, r"(?m)^  %s +%s( |$)" % (key, re.escape(P.BY[s["by"]])))
+            self.assertRegex(page, r"(?m)^\| `%s` \| %s" % (key, "told" if s["by"] == "session" else "held"))
 
     def test_every_ordered_key_ends_with_its_strict_value_and_starts_with_its_built_in_one(self):
         for k in P.ordered():
@@ -639,7 +651,7 @@ class Delivery(Case):
             for want in ("The owner wants to be asked before each operation", "finishing a feature (project aaa 2", "qargi upstream sync (project aaa", "qargi branch prune (project demo", "plain words"):
                 self.assertIn(want, text)
         out = self.ok("show", cwd=self.repo)
-        self.assertRegex(out, r"autonomy +ask +project demo 2")
+        self.assertRegex(out, r"autonomy +held/told +ask +project demo 2")
         self.assertIn("the projects aaa and demo", out)
         self.assertIn("project demo 2", self.ok("show", "--project", "aaa"))
         sub = os.path.join(self.repo, "part")                                       # a project of a directory inside it is nearer, and no way out either
@@ -858,5 +870,29 @@ class ThePath(Case):
         self.assertEqual((r.returncode, self.path()), (0, os.path.realpath(other)), r.stderr)
 
 
+def in_a_session():
+    marks, programs = P.session_marks()
+    return any(set(marks) & env or any(P.procenv.program_named(n, p) for n in names for p in programs) for _, names, env in P.ancestors(os.getpid()))
+
+
+def run_apart():
+    """This file run again as the child of no session, and its exit status: a session above the test (a lead that runs the suite) is a mark the store sees, and
+    no change of the test's own environment takes it away. The shell that runs it starts once its parent has ended; it stays in the process group of the step."""
+    env = dict({k: v for k, v in os.environ.items() if k not in P.session_marks()[0]}, PREFS_RUN_APART="1", QARGI_TEST_PYC=hermetic._pyc, **({"SUITE_SKIPS": hermetic._skips} if hermetic._skips else {}))
+    (go, start), (status, end) = os.pipe(), os.pipe()
+    middle = os.fork()
+    if middle == 0:
+        subprocess.Popen(["sh", "-c", 'read -r _ <&%d; "$@"; echo $? >&%d' % (go, end), "sh", sys.executable, os.path.abspath(__file__)] + sys.argv[1:],
+                         env=env, pass_fds=(go, end))
+        os._exit(0)
+    os.close(end)
+    os.waitpid(middle, 0)
+    os.write(start, b"go\n")
+    with os.fdopen(status) as f:
+        return int(f.read().strip() or 1)
+
+
 if __name__ == "__main__":
+    if not os.environ.pop("PREFS_RUN_APART", "") and in_a_session():
+        sys.exit(run_apart())
     unittest.main()

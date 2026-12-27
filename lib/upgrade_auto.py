@@ -87,9 +87,9 @@ class Call:
         return "a whole-suite run is in flight on this machine (%s)" % (some(who) or "its holder is not recorded")
 
     def member(self):
-        import lead_usage
+        import run_state
         import legacy_runs
-        rows = {r["run"]: r for r in lead_usage.registry(self.state)}
+        rows = {r["run"]: r for r in run_state.registry(self.state)}
         marks, found = legacy_runs.member_marks(), []
         for run, row in rows.items():
             if row.get("cleaned"):

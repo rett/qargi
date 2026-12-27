@@ -44,7 +44,7 @@ class Table(unittest.TestCase):
         self.assertIsNotNone(DOC)
         for verb, r in DOC["verbs"].items():
             self.assertIn(r["class"], A.CLASSES, verb)
-            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks"}, verb)
+            self.assertLessEqual(set(r), {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks", "part"}, verb)
             self.assertTrue(r["why"] and r["undo"], verb)
             if r["class"] == "go" or r["class"] == "ask" and not r["group"]:
                 self.assertTrue(r.get("say"), "%s: the start of a session has no words for it" % verb)
@@ -204,6 +204,7 @@ class Reading(unittest.TestCase):
             self.assertRegex(text, r"\b%s\b" % re.escape(v))
         self.assertIn("not declared free", text)
         self.assertNotIn("needs no words.", text)
+        self.assertRegex(text, r"\bproject set \(only some answers: it refuses those without words and stores the others\)")
         for say in A.always(DOC) + A.runs(DOC) + A.lead_asks(DOC):
             self.assertIn(say[1:], text)
 

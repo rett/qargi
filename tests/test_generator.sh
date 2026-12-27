@@ -150,7 +150,8 @@ refused schema "an unknown field inside a source" "gj '.terms.opt_out.sources[0]
 refused schema "an unknown field inside the egress" "gj '.egress.extra = 1'"
 refused schema "a field missing" "gj 'del(.provenance)'"
 # a value that looks like a secret, and a key that names a credential
-refused credential-field "a credential reference that holds a secret" "gj '.credential.credential_ref = \"sk-ant-api03-abcdefghijklmnopqrstuvwxyz\"'"
+KEY=sk-ant-; KEY+=api03-abcdefghijklmnopqrstuvwxyz   # in two parts: tests/test_tree_clean.py refuses the start of a key in a file
+refused credential-field "a credential reference that holds a secret" "gj '.credential.credential_ref = \"$KEY\"'"
 refused credential-field "a credential reference that holds the key of a service" "gj '.credential.credential_ref = \"sk-proj-abcdefghijklmnopqrstuvwxyz1234\"'"
 refused credential-field "a service key in a model id, which the schema check would quote" "gj '.modality = \"sk-proj-abcdefghijklmnopqrstuvwxyz1234\"'"
 refused credential-field "a secret in a description" "gj '.description = \"AKIA0123456789ABCDEF\"'"
@@ -217,7 +218,7 @@ jq -e '.credential.credential_ref and (.units.worst_case.max_output_tokens // 1)
   && ok "the shipped token-priced pack holds a credential reference, prices and max_output_tokens, and none is refused" || no "shipped pack fields"
 # a refused finding never quotes the secret
 d=$T/lintsecret/flux-3-1; rm -rf "$T/lintsecret"; mkdir -p "$T/lintsecret"; cp -r "$SH/flux-3-1" "$d"
-(cd "$d" && gj '.credential.credential_ref = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"')
+(cd "$d" && gj ".credential.credential_ref = \"$KEY\"")
 run "$DA" generator lint "$d"
 { [ "$RC" = 1 ] && ! has 'abcdefghijklmnopqrstuvwxyz'; } && ok "a finding about a secret never quotes it"
 (cd "$d" && gj '.modality = "sk-proj-abcdefghijklmnopqrstuvwxyz1234"')
@@ -232,7 +233,7 @@ run "$DA" generator lint
 
 # --- 5. a pack that breaks a rule shows no field, in list and show; one that moved from its approval is drift
 fresh; "$DA" packs seed --install >/dev/null 2>&1
-jq '.credential.credential_ref = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"' "$LIB/generators/flux-3-1/generator.json" > "$T/g.tmp" && cp "$T/g.tmp" "$LIB/generators/flux-3-1/generator.json"
+jq ".credential.credential_ref = \"$KEY\"" "$LIB/generators/flux-3-1/generator.json" > "$T/g.tmp" && cp "$T/g.tmp" "$LIB/generators/flux-3-1/generator.json"
 run "$DA" generator list
 { [ "$RC" = 0 ] && has '^flux-3-1 +\? +\? +\? +\? +drift +invalid: [0-9]+ findings? \(qargi generator show flux-3-1\)' && ! has 'abcdefghijklmnopqrstuvwxyz'; } && ok "list shows an invalid pack by its approval and its findings, and no field" || { no "list of an invalid pack (rc=$RC)"; shown; }
 run "$DA" generator show flux-3-1

@@ -31,7 +31,7 @@ rc=0
 push: yes, to origin/develop
 merge into: develop
 finish feature plain of app: merge feature/plain into develop with --no-ff, delete the branch, push develop
-push addresses: 'TMP/origin.git' (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)
+push addresses: 'TMP/origin.git' (the plan token covers these; a push to origin is refused if it goes elsewhere when it is made)
 proof line: [qargi-proof] v1 tree SHA head SHA result pass at AT seconds N qargi VERSION run command suite SHA env none
   origin develop: remote SHA, local SHA (same)
   origin feature/plain: not on origin (local SHA)
@@ -54,6 +54,7 @@ without the owner's words, when all of these hold (read again at the apply; the 
   data: needs words: QARGI_CONF is TMP/c, and the installed tool keeps it in TMP/home/.qargi/config; QARGI_STATE is TMP/s, and the installed tool keeps it in TMP/home/.qargi/state
   tool: the installed qargi judges
 needs the owner's words: deploy,origin,data; and first a review, which is not asked for but got: qargi feature review plain
+what a yes covers: the merge of feature/plain at SHA, on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch. Nobody has signed off this head: a yes would let it go without a review
 plan token: SHA   (apply with: qargi feature finish plain --plan SHA --approved "...")
 rc=0
 ### plan record
@@ -187,7 +188,7 @@ rc=0
 push: yes, to origin/develop
 merge into: develop
 finish feature plain of app: merge feature/plain into develop with --no-ff, delete the branch, push develop
-push addresses: 'TMP/origin.git' (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)
+push addresses: 'TMP/origin.git' (the plan token covers these; a push to origin is refused if it goes elsewhere when it is made)
 proof line: [qargi-proof] v1 tree SHA head SHA result pass at AT seconds N qargi VERSION run command suite SHA env none
   origin develop: remote SHA, local SHA (same)
   origin feature/plain: not on origin (local SHA)
@@ -199,6 +200,7 @@ review: no review entry based on feature/plain in the history
   files changed: 1 file changed, 1 insertion(+)
     p1.txt
 qargi: secret scan of the commits for develop (SHA..SHA): secret-scan pass 3 commits, 0 allowed
+note: feature/plain has no sign-off at its head SHA; the owner's words let it go without a review (none at this head: qargi feature review plain)
 merged feature/plain into develop (SHA); deleted feature/plain; the whole-suite run carries over to develop
 parking branch scratch: not advanced (the main checkout is on parked)
 pushed develop
@@ -228,7 +230,7 @@ rc=0
   "status": "finished"
 }
 ### audit
-{"verb":"feature:finish","detail":"app plain","approved":"go ahead"}
+{"verb":"feature:finish","detail":"app plain merge SHA head SHA tree SHA develop-before SHA suite-run SHA review none, with the owner's words, unmet review,deploy,origin,data","approved":"go ahead"}
 ### journal
 {"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:start"}
 {"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:merge"}

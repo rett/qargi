@@ -5,7 +5,7 @@
   $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS runs and the newest KEEP_LOGS checks of each project (and the latest pass of each branch)
 
 The file is evidence and no gate: no verb decides anything from it. The mark `signoff` of a review entry says that `qargi feature review` took the review in as
-the sign-off of exactly that head (lib/signoff.py, its one writer and reader); it is shown, and nothing is accepted or refused because of it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
+the sign-off of exactly that head (lib/signoff.py, its one writer and reader); it is shown, and a finish without the owner's words needs it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
 evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
 verify means; an entry only says that a run happened, on which commit and tree, with which command, and how it ended. A line is written once, by
 one write(2) of one buffer on a descriptor opened with O_APPEND, under an flock on the file itself, and fsynced; no entry is ever rewritten, and nothing

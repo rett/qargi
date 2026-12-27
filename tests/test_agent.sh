@@ -111,6 +111,18 @@ out=$($DA agent add held --roles build --project alpha 2>&1); rc=$?
   && [ ! -e "$T/repo/.claude/agents/held.md" ] && [ ! -e "$T/c/agents/alpha/held.md" ] && cmp -s "$T/x0" "$T/repo/.git/info/exclude" && ! has_member held; } \
   && ok "add over a tracked path is refused with checkout-tracked-conflict and writes nothing" || no "add tracked (rc=$rc): $out"
 git -C "$T/repo" rm -q --cached .claude/agents/held.md; $G -C "$T/repo" commit -q -m unheld
+# an exclude file that cannot be written (a read-only .git/info): the add goes on when its line is there, and is refused naming the line when it is not
+if [ "$(id -u)" != 0 ]; then
+  printf '/.claude/agents/there.md\n' >> "$T/repo/.git/info/exclude"; cp "$T/repo/.git/info/exclude" "$T/x1"
+  chmod 444 "$T/repo/.git/info/exclude"; chmod 555 "$T/repo/.git/info"
+  out=$($DA agent add there --roles build --project alpha 2>&1); rc=$?
+  { [ $rc = 0 ] && [ -f "$T/repo/.claude/agents/there.md" ] && cmp -s "$T/x1" "$T/repo/.git/info/exclude"; } \
+    && ok "add needs no write access to an exclude file that has its line" || no "add, read-only exclude file with the line (rc=$rc): $out"
+  out=$($DA agent add absent --roles build --project alpha 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q 'it lacks these lines, to be added where it can be written: /.claude/agents/absent.md; nothing was written$' <<<"$out" && [ ! -e "$T/repo/.claude/agents/absent.md" ] && ! has_member absent; } \
+    && ok "without the line the add is refused, names it and writes no member" || no "add, read-only exclude file without the line (rc=$rc): $out"
+  chmod 755 "$T/repo/.git/info"; chmod 644 "$T/repo/.git/info/exclude"; $DA agent remove there --project alpha >/dev/null 2>&1; cp "$T/x0" "$T/repo/.git/info/exclude"
+else skip "an exclude file that cannot be written: root writes anyway"; fi
 # refresh would write the file again: a file the repository has started to track is refused the same way, and stays as it is
 git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m smith; echo "# by hand" >> "$T/repo/.claude/agents/smith.md"; cp "$T/repo/.claude/agents/smith.md" "$T/smith.keep"
 out=$($DA agent refresh smith --project alpha 2>&1); rc=$?

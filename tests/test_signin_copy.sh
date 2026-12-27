@@ -626,7 +626,7 @@ PY
   && ok "a bounded wait is counted once: a lock file replaced during it does not start the wait again (refused as lane-busy at the second second)" || no "wait deadline: $got"
 # the end of a bound tries the lock a few more times (the last poll may have met a probe of `local list --lanes`): a lock let go during those tries is taken, one that stays
 # held is refused as lane-busy after exactly RETRIES more tries (the first try of the run made RETRIES of its own before, so the pauses are counted from the start);
-# no real sleep (the clock and the pauses of both modules are the test's own), --wait 0 tries once
+# no real sleep (the clock and the pauses of both modules are the test's own)
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile, time, types
 sys.path.insert(0, sys.argv[1])
@@ -653,15 +653,16 @@ def case(release_at, wait=2):
 print(case(5))
 print(case(None))
 print(case(1, wait=0))
+print(case(None, wait=0))
 PY
 )
 got=$(grep -v '^qargi: note:' <<<"$got")                  # the notes of the waiting run are not the result
-{ [ "$(sed -n 1p <<<"$got")" = "TAKEN pauses=5" ] && [ "$(sed -n 2p <<<"$got")" = "STOP code=1 pauses=6 at=2.0" ] && [ "$(sed -n 3p <<<"$got")" = "STOP code=1 pauses=0 at=0.0" ]; } \
-  && ok "the end of a --wait bound tries the lock three more times (taken when it is let go meanwhile, lane-busy when it is not); --wait 0 tries once" || no "retry at the bound: $got"
+{ [ "$(sed -n 1p <<<"$got")" = "TAKEN pauses=5" ] && [ "$(sed -n 2p <<<"$got")" = "STOP code=1 pauses=6 at=2.0" ] && [ "$(sed -n 3p <<<"$got")" = "TAKEN pauses=1" ] && [ "$(sed -n 4p <<<"$got")" = "STOP code=1 pauses=3 at=0.0" ]; } \
+  && ok "the end of a --wait bound tries the lock three more times (taken when it is let go meanwhile, lane-busy when it is not); --wait 0 makes the same tries and no wait" || no "retry at the bound: $got"
 
 # the first try of a run that has not waited yet is repeated as the end of a bound is: a probe of `local list --lanes` that holds the lock at that moment is let go within
 # the retries, and the run takes the lock without the note that it waits for a holder, a waiter file or the waiting state (the same fake clock and pauses); a lock that stays
-# held is waited for as before, with the note; --wait 0 still tries once
+# held is waited for as before, with the note
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile, time, types
 sys.path.insert(0, sys.argv[1])
@@ -694,9 +695,9 @@ print("C " + case(None, None))
 print("D " + case(1, 0))
 PY
 )
-{ grep -qx 'A TAKEN pauses=1 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'B TAKEN pauses=3 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'D STOP code=1 pauses=0' <<<"$got" \
+{ grep -qx 'A TAKEN pauses=1 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'B TAKEN pauses=3 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'D TAKEN pauses=1 waiting=\[\] waiters=\[\]' <<<"$got" \
   && grep -q '^C TAKEN pauses=3 waiting=\[' <<<"$got" && [ "$(grep -c 'holds the lock' <<<"$got")" = 1 ]; } \
-  && ok "a probe that holds the lock at the first try is let go within the retries: no waiting note, no waiter, no waiting state; a lock that stays held is still waited for (with its note), and --wait 0 tries once" || no "first try: $got"
+  && ok "a probe that holds the lock at the first try is let go within the retries: no waiting note, no waiter, no waiting state; a lock that stays held is still waited for (with its note), and --wait 0 is not refused by a probe" || no "first try: $got"
 
 # the reader of /proc/locks (synthetic text): the device is compared with stat's as well as the inode; what cannot be compared is unknown, never held
 got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1

@@ -313,7 +313,7 @@ task() { git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXX
 $F start fa >/dev/null 2>&1; task ta; $F merge fa agent/ta >/dev/null 2>&1; $F verify fa >/dev/null 2>&1 || no "(setup) feature fa"
 D0=$(git -C "$R" rev-parse develop); OD0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)
 out=$($F finish fa 2>&1); t=$(tok <<<"$out")
-[ -n "$t" ] && grep -qxF "push addresses: '$T/origin.git' (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)" <<<"$out" \
+[ -n "$t" ] && grep -qxF "push addresses: '$T/origin.git' (the plan token covers these; a push to origin is refused if it goes elsewhere when it is made)" <<<"$out" \
   && ok "the plan of feature finish names the push addresses of origin" || no "feature finish plan: $out"
 git -C "$R" config remote.origin.pushurl "ssh://alice@pd.example.invalid/x.git"; ta=$($F finish fa 2>&1 | tok)
 git -C "$R" config remote.origin.pushurl "ssh://bob@pd.example.invalid/x.git"; out=$($F finish fa 2>&1); tb=$(tok <<<"$out")

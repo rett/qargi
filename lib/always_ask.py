@@ -1,12 +1,10 @@
-"""The owner's rule `always_ask` at the one place every verb passes: bin/qargi calls main() with the command line before any verb runs, when a rules file holds the
-key or cannot be read (docs/flow/owner-rules.md). The verbs of the list that would run without the owner's words, in whole or in a form (gated), are refused without
-them (always-ask). It is here and not in lib/lib.sh because the verbs that python runs never read that file, and a verb that is new could forget a call.
+"""The owner's rule `always_ask` (docs/flow/owner-rules.md): bin/qargi calls main() with the command line before any verb runs, when a rules file holds the key or cannot
+be read. It is here and not in lib/lib.sh because the verbs that python runs never read that file, and a new verb could forget a call.
 
-With the words (--approved) a call goes on. The option is taken out unless the verb takes it and a --plan is given: the words are then an audit line of their own
-(always-ask), and the verb reads the command line it knows. A call of a verb that shows its plan first (PLANS) passes without words until it has a --plan, and so do
-a dry run and a request for help. A member's run is not judged here: its guard and the verbs refuse it.
+With --approved a call goes on. The option is taken out unless the verb takes it and a --plan is given: the words are then an audit line of their own (always-ask). A
+member's run is not judged here: its guard and the verbs refuse it.
 
-Prints, on standard output, the words of the command line to run, NUL-separated. Exit 0: go on; else the refusal is on standard error."""
+Prints the words of the command line to run, NUL-separated. Exit 0: go on; else the refusal is on standard error."""
 import os
 import sys
 
