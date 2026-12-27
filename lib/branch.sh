@@ -135,7 +135,7 @@ while IFS= read -r ref; do
     if [ -n "$REACH_NONE" ]; then KEPT+=("$b: its journal does not reach ${sha:0:7} ($REACH_NONE); the gated prune deletes it"); continue; fi
   fi
   wf=''
-  if [ -n "$w" ] && ! wf=$(wt_count "$w"); then KEPT+=("$b: the ignored or untracked files of its worktree $w cannot be archived: ${wf#not archived: }"); continue; fi
+  if [ -n "$w" ] && ! wf=$(wt_count "$w"); then KEPT+=("$b and its worktree $w: $wf"); continue; fi
   LOCAL+=("$b$TAB$sha$TAB$into$TAB$w$TAB$wf")
 done < <(g for-each-ref --format='%(refname)' "${pats[@]}")
 
@@ -195,8 +195,7 @@ for e in "${LOCAL[@]}"; do
   IFS=$TAB read -r b sha _ w wf <<<"$e"
   if [ -n "$w" ]; then
     why=$(wt_archive "$b" "$w" "$wf" branch:prune-worktree) || { echo "qargi: warning: kept $b and its worktree $w: $why" >&2; continue; }
-    wt_drop "$b"
-    [ ! -e "$w" ] || { echo "qargi: warning: kept $b: its worktree $w is still there" >&2; continue; }
+    wt_drop "$b" "$w" || { echo "qargi: warning: kept $b and its worktree $w: $WT_WHY" >&2; continue; }
   fi
   # journal_reach first: a branch the lead committed on with git since the journal's last line of it is brought up to the pruned tip, so the deletion is found from there
   if g update-ref -d "refs/heads/$b" "$sha"; then journal_reach local "refs/heads/$b" "$sha" branch:prune; journal_ref "$REPO" "refs/heads/$b" "$sha" "" branch:prune; n=$((n + 1)); gone+=" $b=$sha"; echo "deleted $b"

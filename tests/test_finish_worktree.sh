@@ -40,8 +40,8 @@ run "$DA" branch prune --project app; t=$(token); run "$DA" branch prune --proje
 
 # --- files that cannot be archived
 open wc; W=$(wt wc); truncate -s 600M "$W/build/big"; plan wc; h=$(tip feature/wc)
-saw "^worktree of feature/wc: $W stays, and so does the branch here: the ignored or untracked files in it cannot be archived: they hold more than 512 MiB" && ok "the plan says that a worktree stays, and why" || no "plan of wc: $(out)"
-finish wc --plan "$TOK"; landed "$h" && stays wc && [ -f "$W/build/big" ] && [ -z "$(arch wc)" ] && saw "kept feature/wc and its worktree $W: its ignored or untracked files cannot be archived: they hold more" && saw 'Next: look at the files' && ok "the finish goes through, and says so with the next step" || no "finish of wc: rc=$rc $(out)"
+saw "^worktree of feature/wc: $W stays, and so does the branch here: its ignored or untracked files cannot be archived: they hold more than 512 MiB" && ok "the plan says that a worktree stays, and why" || no "plan of wc: $(out)"
+finish wc --plan "$TOK"; landed "$h" && stays wc && [ -f "$W/build/big" ] && [ -z "$(arch wc)" ] && saw "kept feature/wc and its worktree $W: its ignored or untracked files cannot be archived: they hold more" && saw "Next: look at $W, then qargi branch prune" && ok "the finish goes through, and says so with the next step" || no "finish of wc: rc=$rc $(out)"
 rm "$W/build/big"; git -C "$R" worktree remove --force "$W"
 
 # --- a finish that is cut off after its push
@@ -52,6 +52,40 @@ open we; W=$(wt we); plan we; h=$(tip feature/we); PUSH_MODE=lie finish we --pla
 landed "$h" && stays we && saw "kept feature/we and its worktree $W: its ignored or untracked files changed since the plan" && ok "files that changed after the plan of the finish are not covered by its completion" || no "changed before the completion: rc=$rc $(out)"
 open wf; W=$(wt wf); plan wf; h=$(tip feature/wf); PUSH_MODE=lie finish wf --plan "$TOK"; f=$S/finish-intent/app-feature-wf.json; jq 'del(.ctx.worktrees)' "$f" > "$T/j" && cat "$T/j" > "$f"; plan wf; finish wf --plan "$TOK"
 landed "$h" && stays wf && saw 'the plan of this finish did not cover the 2 ignored or untracked file' && ok "nor are those of a record that names none" || no "record without worktrees: rc=$rc $(out)"
+
+# --- a worktree that git does not remove, or would remove with another one in it. The words of git for a submodule and a lock are those of `git worktree remove`
+kept() { run "$DA" branch prune --project app; [ "$rc" = 0 ] && saw "^  kept feature/$1 and its worktree $(wt "$1"): $2" && ! saw "delete local feature/$1" && stays "$1"; }
+open wk no; W=$(wt wk); git init -q "$W/sub"; git -C "$W/sub" commit -q --allow-empty -m sub; git -C "$W" add sub 2>/dev/null; git -C "$W" commit -q -m sub; verify wk; review wk
+git -C "$R" worktree add -q -b inner "$W/build/inner" develop; echo own > "$W/build/inner/own.txt"; plan wk; h=$(tip feature/wk)
+saw "^worktree of feature/wk: $W stays, and so does the branch here: another worktree of the repository lies in it: $W/build/inner" && ok "a worktree of the repository in the feature's worktree: the plan keeps both and names it" || no "plan with an inner worktree: $(out)"
+finish wk --plan "$TOK" --approved "yes, the submodule too"; landed "$h" && stays wk && [ -f "$W/build/inner/own.txt" ] && [ -f "$W/run.log" ] && saw "kept feature/wk and its worktree $W: another worktree of the repository lies in it: $W/build/inner" && ok "  and the finish goes through" || no "finish with an inner worktree: rc=$rc $(out)"
+kept wk 'another worktree of the repository lies in it' && [ -f "$W/build/inner/own.txt" ] && ok "  branch prune keeps both too" || no "prune with an inner worktree: rc=$rc $(out)"
+git -C "$R" worktree move "$W/build/inner" "$T/inner"
+kept wk 'a submodule is checked out in it, and git removes such a worktree only by force' && ! git -C "$R" worktree remove "$W" 2>/dev/null && ok "nor does it remove one with a submodule, which git refuses" || no "submodule: rc=$rc $(out)"
+rm -rf "$W/sub"; mkdir "$W/sub"; git -C "$R" worktree lock "$W"
+kept wk "it is locked \(git worktree unlock $W unlocks it\)" && ! git -C "$R" worktree remove "$W" 2>/dev/null && ok "nor a locked one" || no "locked: rc=$rc $(out)"
+git -C "$R" worktree unlock "$W"
+if [ "$(id -u)" != 0 ]; then
+  chmod 555 "$W/build"; kept wk "nothing can be deleted in $W/build" && ok "nor one with a directory that nothing can be deleted in" || no "read-only directory: rc=$rc $(out)"
+  chmod 755 "$W/build"
+fi
+run "$DA" branch prune --project app; t=$(token); PUSH_MODE=held run "$DA" branch prune --project app --plan "$t"
+[ "$rc" = 0 ] && stays wk && saw "kept feature/wk and its worktree $W: git did not remove it: fatal: held by the test" && ok "a removal that fails later keeps the branch and the worktree on it" || no "held at the prune: rc=$rc $(out)"
+run "$DA" branch prune --project app; t=$(token); run "$DA" branch prune --project app --plan "$t"; [ "$rc" = 0 ] && gone wk && [ -f "$T/inner/own.txt" ] && ok "  and once nothing is in the way both go" || no "prune at last: rc=$rc $(out)"
+open wm; W=$(wt wm); plan wm; h=$(tip feature/wm); PUSH_MODE=held finish wm --plan "$TOK"
+landed "$h" && stays wm && [ -f "$W/run.log" ] && saw "kept feature/wm and its worktree $W: git did not remove it: fatal: held by the test" && ! saw 'deleted feature/wm' && ok "the finish keeps both when the removal fails, and says so" || no "held at the finish: rc=$rc $(out)"
+git -C "$R" worktree remove --force "$W"
+open wn; W=$(wt wn); plan wn; h=$(tip feature/wn); PUSH_MODE="cut" finish wn --plan "$TOK"
+[ "$rc" = 137 ] && stays wn && [ -f "$W/run.log" ] && ok "a finish killed at the removal leaves the worktree on its branch" || no "killed: rc=$rc $(out)"
+plan wn; saw "^worktree of feature/wn: $W is removed \(2 ignored" && finish wn --plan "$TOK" && landed "$h" && gone wn && ok "  and its completion removes both" || no "completion after the kill: rc=$rc $(out)"
+open wo; W=$(wt wo); plan wo; h=$(tip feature/wo); PUSH_MODE=lie finish wo --plan "$TOK"; git -C "$W" checkout -q --detach; plan wo
+saw "^worktree of feature/wo: $W stays, and so does the branch here: it holds another branch now, or none$" && ok "a worktree that left its branch since: the plan of the completion does not say that it goes" || no "plan of a detached one: $(out)"
+finish wo --plan "$TOK"; landed "$h" && [ "$(tip feature/wo)" = "$h" ] && [ -f "$W/run.log" ] && saw "kept feature/wo and its worktree $W: it is still there, but holds another branch now, or none" && ok "  and the completion keeps both and says so" || no "completion of a detached one: rc=$rc $(out)"
+git -C "$R" worktree remove --force "$W"
+# the audit log takes no line from the merge on; with words, since a finish without them writes a line before anything moves
+open wp; W=$(wt wp); plan wp; h=$(tip feature/wp); at_merge "mv '$S/audit.log' '$S/audit.away'; mkdir '$S/audit.log'"; finish wp --plan "$TOK" --approved "yes, finish wp"; rm "$R/.git/hooks/commit-msg"
+[ "$rc" != 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && stays wp && [ -f "$W/run.log" ] && saw "kept feature/wp and its worktree $W: the audit log could not be written" && ok "an archive that the audit log cannot name removes nothing" || no "no audit log: rc=$rc $(out)"
+rmdir "$S/audit.log"; mv "$S/audit.away" "$S/audit.log"; plan wp; saw "^worktree of feature/wp: $W stays, and so does the branch here: the finish kept both$" && finish wp --plan "$TOK" --approved "yes, finish wp" && landed "$h" && stays wp && ok "  the completion ends the finish, and says that they stay" || no "completion without the line: rc=$rc $(out)"
 
 # --- a join: the worktree of each member
 open wg no; open wh no; "$DA" feature start wj >/dev/null 2>&1

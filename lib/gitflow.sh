@@ -505,12 +505,37 @@ need_free_wt() {
 }
 # wt_follow BRANCH NEW -> after BRANCH moved to NEW by update-ref: the clean worktree under the root that holds it is brought along
 wt_follow() { local w; w=$(wt_of "$1"); [ -z "$w" ] || git -C "$w" reset -q --hard "$2" || echo "qargi: warning: could not bring the worktree $w up to date with $1" >&2; }
-# wt_drop BRANCH -> detaches and removes the worktree under the root that holds BRANCH (it is clean: need_free_wt checked), before the branch is deleted
+# wt_stuck WORKTREE -> 0 with the reason, and what clears it, when git would not remove the worktree, or would take another worktree of the repository with it. Asked before a removal:
+# one that fails half way has deleted files already
+wt_stuck() {
+  local l d in='' q; q=$(printf %q "$1")
+  while IFS= read -r l; do
+    case $l in
+      "worktree $1") in=1;;
+      "worktree $1/"*) d=${l#worktree }; in=''; [ ! -e "$d" ] || { echo "another worktree of the repository lies in it: $d (git worktree move takes it out)"; return 0; };;
+      "worktree "*) in='';;
+      locked*) [ -z "$in" ] || { echo "it is locked (git worktree unlock $q unlocks it)"; return 0; };;
+    esac
+  done < <(g worktree list --porcelain)
+  if d=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) && [ -d "$d/modules" ]; then d=1; else
+    d=''; while IFS= read -r -d '' l; do [ ! -e "$1/$l/.git" ] || d=1; done < <(git -C "$1" ls-files -s -z 2>/dev/null | sed -zn 's/^160000 [^\t]*\t//p')
+  fi
+  [ -z "$d" ] || { echo "a submodule is checked out in it, and git removes such a worktree only by force (git worktree remove --force $q removes it, and nothing in it is archived)"; return 0; }
+  # a directory that cannot be read is left to wt_files, whose reason says more
+  d=$(find "$1" -type d -readable -executable ! -writable ! -empty -print -quit 2>/dev/null); [ -n "$d" ] || [ -w "$(dirname "$1")" ] || d=$(dirname "$1")
+  [ -z "$d" ] || { echo "nothing can be deleted in $d (chmod u+w $(printf %q "$d") allows it)"; return 0; }
+  return 1
+}
+# wt_drop BRANCH [WORKTREE] -> 0 when no worktree under the root holds BRANCH any more, so the branch may be deleted; 1 with the reason in WT_WHY when it is still there. It is clean
+# (need_free_wt). It keeps its branch until it is gone: a detached one that stays would belong to nothing. WORKTREE: the caller has just asked wt_count, so nothing comes between the count and the removal
+WT_WHY=''
 wt_drop() {
-  local w; w=$(wt_of "$1"); [ -n "$w" ] || return 0
-  git -C "$w" checkout -q --detach 2>/dev/null
-  if g worktree remove "$w" 2>/dev/null; then echo "removed the worktree $w"; rmdir -p "$(dirname "$w")" 2>/dev/null || true
-  else echo "qargi: warning: could not remove the worktree $w; remove it yourself: git worktree remove $w" >&2; fi
+  local w=${2:-} said
+  [ -n "$w" ] || { w=$(wt_of "$1"); [ -n "$w" ] || return 0; ! WT_WHY=$(wt_stuck "$w") || return 1; }
+  if said=$(g worktree remove "$w" 2>&1); then echo "removed the worktree $w"; rmdir -p "$(dirname "$w")" 2>/dev/null || true; return 0; fi
+  WT_WHY="git did not remove it: ${said%%$'\n'*}"
+  [ "$(wt_of "$1")" = "$w" ] || WT_WHY+="; what is left of it is no worktree any more, and is yours to delete"
+  return 1
 }
 # wt_files WORKTREE -> the files the removal would drop unseen: untracked, ignored, assume-unchanged, skip-worktree. 1, with git's reason, when git says that it left something out: it
 # skips a directory it cannot open, and still exits 0
@@ -521,8 +546,8 @@ wt_files() {
 }
 # wt_said TEXT -> the reason why not, of what wt_files and lib/run_archive.py said together
 wt_said() { local l; l=$(grep -m1 '^not archived: ' <<<"$1") || l="not archived: ${1%%$'\n'*}"; echo "$l"; }
-# wt_count WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when they cannot be archived
-wt_count() { local out; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { wt_said "$out"; return 1; }; echo "$out"; }
+# wt_count WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when the worktree cannot go: wt_stuck, or files that cannot be archived
+wt_count() { local out; ! wt_stuck "$1" || return 1; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { out=$(wt_said "$out"); echo "its ignored or untracked files cannot be archived: ${out#not archived: }"; return 1; }; echo "$out"; }
 # wt_archive BRANCH WORKTREE COUNTED AUDIT-VERB -> 0 when the worktree may go: the files wt_count counted for the plan are in an archive and are still the same. Else the reason, and 1
 wt_archive() {
   local out n=${3%% *} name=worktree-${1//[!A-Za-z0-9._-]/-}
@@ -530,11 +555,12 @@ wt_archive() {
     out=$(set -o pipefail; { wt_files "$2" | python3 -I "$QARGI_TOOL/lib/run_archive.py" files "$DA_STATE" "${name:0:120}" "$2"; } 2>&1) || { wt_said "$out"; return 1; }
     if [[ $out = "archive "* ]]; then
       out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}
-      audit_log "$4" "$PROJ $1: $n ignored or untracked file(s) of $2 archived to $out; removing it" || { echo "the audit log could not be written"; return 1; }
+      ( audit_log "$4" "$PROJ $1: $n ignored or untracked file(s) of $2 archived to $out; removing it" ) || { echo "the audit log could not be written"; return 1; }
       echo "archived the $n ignored or untracked file(s) of $2: $out (tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY unpacks them)" >&2
     fi
   fi
-  [ "$(wt_count "$2")" = "$3" ] || { echo "its ignored or untracked files changed since the plan"; return 1; }
+  out=$(wt_count "$2") || { echo "$out"; return 1; }
+  [ "$out" = "$3" ] || { echo "its ignored or untracked files changed since the plan"; return 1; }
 }
 wt_kept_line() { local n b; read -r n b _ <<<"$1"; [ "${n:-0}" = 0 ] || echo "$n ignored or untracked file(s) in it, $b bytes, are archived first"; }
 # wt_outside_report -> a line for each worktree of the project that is not under the root, with the git worktree move that fixes it. Not

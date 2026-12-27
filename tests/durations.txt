@@ -6,8 +6,8 @@
 161 bash tests/test_finish_auto.sh
 155 bash tests/test_finish_auto_begun.sh
 142 bash tests/test_finish_auto_origin.sh
-85 bash tests/test_finish_worktree.sh
-4 python3 tests/test_finish_auto.py
+164 bash tests/test_finish_worktree.sh
+12 python3 tests/test_finish_auto.py
 15 python3 tests/test_always_ask.py
 134 bash tests/test_feature_review.sh
 145 bash tests/test_feature_review_again.sh

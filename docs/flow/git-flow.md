@@ -968,11 +968,15 @@ A worktree that goes with its branch can hold files git does not keep: ignored o
 names their number and size, and the token covers them. They are archived in `<state>/runs-archive` first (`worktree-BRANCH-DIGEST.tar.gz`, private, read back,
 at most 512 MiB; the output and the audit line name it), and the worktree goes only when they are still as they were. When they cannot be archived (too large, a directory that cannot be read, a repository in it whose
 objects lie elsewhere), the plan lists the branch as kept, with the reason; when they changed since,
-the branch and its worktree are kept with the reason, and no words change that: move the files away, or remove the worktree yourself.
+the branch and its worktree are kept with the reason, and no words change that: move the files away, or remove the worktree yourself. The files are looked at a last time directly before the removal: an ignored
+file that a program still running there writes after that look, while git deletes the worktree, is lost.
+
+Both are kept as well when git would not remove the worktree, or would take more with it: it is locked, a submodule is checked out in it, nothing can be deleted in one of its directories, or another worktree of the
+repository lies in it. The reason names the command that clears it. The worktree keeps its branch checked out until it is gone, so a removal that fails or is cut off leaves the two together.
 
 `qargi feature finish` does the same with the worktree of the feature, and of each member of a join, which it removes with the branch: the plan has a `worktree of feature/NAME:` line,
-the token covers the files, and they are archived before the worktree goes. When they cannot be archived or changed since the plan, the finish goes through (the merge, and the push of
-develop) and that worktree and its branch stay. It says why and names `qargi branch prune`, which archives and removes both later. A member that stays keeps its lease.
+the token covers the files, and they are archived before the worktree goes. When they cannot be archived or changed since the plan, or the worktree cannot go for one of the reasons above, the finish goes through (the merge, and the push of
+develop) and that worktree and its branch stay. It says why and names `qargi branch prune`, which archives and removes both once that is cleared. A member that stays keeps its lease.
 
 `qargi branch prune --agents [--dry-run]` is the exception to the plan: it deletes the merged `agent/*` branches of the repository at
 once, with no plan token and no approval, because the tip of each stays reachable from the merge that took it in. It prints what it
@@ -1062,7 +1066,7 @@ it. The check keeps no state and plans and starts nothing; the
 qargi makes the worktrees it creates under one root, `worktrees.root` in the answers (default `<state>/worktrees/PROJECT`), one
 per branch at `ROOT/<branch>`. `qargi feature start NAME --worktree` creates `ROOT/feature/NAME` and prints the path. While a
 clean worktree of a feature is under the root, `feature merge` and `feature sync` bring it up to date, and `feature finish`
-detaches and removes it after the merge, when it deletes the branch; a dirty one stops each of them with its path. `feature list`
+removes it after the merge and then deletes the branch (`release finish` does the same with the worktree of its branch, and keeps both when git cannot remove it); a dirty one stops each of them with its path. `feature list`
 and `feature status` flag every other worktree of the project, with the `git worktree move` that fixes it. The main checkout, the
 worktrees inside the main checkout (the agent runtime makes its own there, under `.claude/worktrees/` for Claude Code) and qargi's
 temporary worktrees are not flagged.

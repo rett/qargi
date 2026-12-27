@@ -603,7 +603,7 @@ join_plan_lines() {
     [ -z "${JRD[i]}" ] || journal_reach_plan remote "refs/heads/feature/$n" "${JRD[i]}" "    "
   done
 }
-# finish_worktrees BRANCH... -> WTS, {BRANCH: {path, files, why}} (files as wt_count prints them, empty with the reason in why when they cannot be archived), and WTLINES for the
+# finish_worktrees BRANCH... -> WTS, {BRANCH: {path, files, why}} (files as wt_count prints them, empty with its reason in why when the worktree cannot go), and WTLINES for the
 # token. A worktree with uncommitted changes is left out: its branch is not deleted either.
 WTS='{}' WTLINES=''
 finish_worktrees() {
@@ -612,35 +612,46 @@ finish_worktrees() {
   for b in "$@"; do
     w=$(wt_of "$b")
     [ -n "$w" ] && [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || continue
-    why=''; wf=$(wt_count "$w") || { why=${wf#not archived: }; wf=''; }
+    why=''; wf=$(wt_count "$w") || { why=$wf; wf=''; }
     WTS=$(jq -c --arg b "$b" --arg w "$w" --arg f "$wf" --arg y "$why" '.[$b] = {path: $w, files: $f, why: $y}' <<<"$WTS")
     WTLINES+="worktree $b $w ${wf:-kept}"$'\n'
   done
 }
 finish_worktree_lines() {
-  local b w wf why
+  local b w wf why step
   while IFS=$'\t' read -r b w wf why; do
-    [ -n "$b" ] && [ -e "$w" ] || continue   # gone already on the completion of a finish that was cut off
-    if [ "$wf" = - ]; then echo "worktree of $b: $w stays, and so does the branch here: the ignored or untracked files in it cannot be archived: $why"
+    # on the completion of a finish that was cut off, what stands in the record may be done, or may have changed
+    [ -n "$b" ] && [ -e "$w" ] && [ -n "$(sha_of "$b")" ] || continue
+    if [ -n "$RESUMING" ]; then
+      step=members; [ "$b" != "$BR" ] || step=branch
+      if intent_marked "$key" "$step"; then wf=- why='the finish kept both'
+      elif [ "$(wt_of "$b")" != "$w" ]; then wf=- why='it holds another branch now, or none'
+      elif [ "$wf" != - ] && why=$(wt_stuck "$w"); then wf=-; fi
+    fi
+    if [ "$wf" = - ]; then echo "worktree of $b: $w stays, and so does the branch here: $why"
     else wf=$(wt_kept_line "$wf"); echo "worktree of $b: $w is removed${wf:+ ($wf)}"; fi
   done < <(jq -r 'to_entries[] | [.key, .value.path, (if .value.files == "" then "-" else .value.files end), .value.why] | @tsv' <<<"$WTS")
 }
 # finish_worktree_go BRANCH -> 0 when no worktree holds BRANCH any more, so it can be deleted; 1 when both stay, the reason and the next step on standard error
 finish_worktree_go() {
-  local w wf why=''
-  w=$(wt_of "$1"); [ -n "$w" ] || return 0
+  local w wf why='' next="then qargi branch prune --project $PROJ, which archives the files git does not keep and removes both"
+  w=$(wt_of "$1")
+  if [ -z "$w" ]; then
+    w=$(jq -r --arg b "$1" '.[$b].path // empty' <<<"$WTS")
+    [ -n "$w" ] && [ -e "$w" ] || return 0
+    why='it is still there, but holds another branch now, or none' next="and remove it yourself if nothing needs it, then qargi branch prune --project $PROJ, which deletes the branch"
+  fi
   wf=$(jq -r --arg b "$1" --arg w "$w" '.[$b] // {} | if .path == $w then .files else "" end' <<<"$WTS")
   # empty also for a worktree made after the plan and for a record from before the files were counted: only one without such files goes then
-  if [ -z "$wf" ]; then
-    if ! wf=$(wt_count "$w"); then why="its ignored or untracked files cannot be archived: ${wf#not archived: }"
+  if [ -z "$wf" ] && [ -z "$why" ]; then
+    if ! wf=$(wt_count "$w"); then why=$wf
     elif [ "${wf%% *}" != 0 ]; then why="the plan of this finish did not cover the ${wf%% *} ignored or untracked file(s) in it"; fi
   fi
   if [ -z "$why" ] && why=$(wt_archive "$1" "$w" "$wf" feature:finish-worktree); then
-    wt_drop "$1"
-    [ -e "$w" ] || return 0
-    why="it is still there"
+    ! wt_drop "$1" "$w" || return 0
+    why=$WT_WHY
   fi
-  echo "qargi: warning: kept $1 and its worktree $w: $why. The merge into develop is done and needs neither. Next: look at the files in $w, then qargi branch prune --project $PROJ, which archives them and removes both" >&2
+  echo "qargi: warning: kept $1 and its worktree $w: $why. The merge into develop is done and needs neither. Next: look at $w, $next" >&2
   return 1
 }
 # join_land -> in the tail of finish (fresh or completed), once develop holds the merge: each member of the record (JMEMB) whose head now is the one the plan
