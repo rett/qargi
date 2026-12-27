@@ -72,10 +72,13 @@ answers "del(.repo.url)"; plan oc; refused oc finish-needs-words origin "a proje
 # --- a branch is deleted on origin
 answers '.branches.delete_merged = "local+remote" | .branches.push_develop = false'; git -C "$R" push -q origin feature/oc; plan oc; refused oc finish-needs-words origin "a branch deleted on origin while develop stays here"
 answers 'del(.branches.push_develop)'
-# tags of develop and of the feature, with git set to push them along
+# tags of develop and of the feature, with git set to push them along, and push options of the git configuration
+git -C "$O" config receive.advertisePushOptions true; printf '#!/bin/sh\necho "$GIT_PUSH_OPTION_COUNT" >> "%s"\n' "$T/options" > "$O/hooks/post-receive"; chmod +x "$O/hooks/post-receive"
+git -C "$R" config push.pushOption deploy=1; git -C "$R" push -q origin develop:refs/heads/probe; git -C "$R" push -q origin :refs/heads/probe; [ "$(sort -u "$T/options")" = 1 ] || no "(setup) push options: $(cat "$T/options")"; : > "$T/options"
 git -C "$R" tag -a -m mine mine develop; git -C "$R" tag -a -m its its feature/oc; git -C "$R" config push.followTags true; plan oc; finish oc --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(otip feature/oc)" = none ] && [ -z "$(git -C "$O" for-each-ref refs/tags)" ] && ok "the finish pushes develop and deletes the branch on origin, and no tag goes along" || no "tags: rc=$rc $(git -C "$O" for-each-ref) $(out)"
-git -C "$R" config --unset push.followTags; answers 'del(.branches.delete_merged)'
+[ "$(cat "$T/options")" = $'0\n0' ] && ok "  nor a push option of the configuration, with develop or with the deletion" || no "push options of the finish: $(cat "$T/options")"
+rm "$O/hooks/post-receive"; git -C "$R" config --unset push.pushOption; git -C "$R" config --unset push.followTags; answers 'del(.branches.delete_merged)'
 
 # --- two leads at once: the first waits while its merge is made
 ready od; ready oe; plan oe; TE=$TOK; plan od; TD=$TOK

@@ -5,6 +5,8 @@ as a run of the head, and the form of the output that lib/feature.sh takes. The 
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import unittest
@@ -172,6 +174,62 @@ class Origin(Base):
         self.answers("app", self.repo, repo={"path": self.repo, "url": "/srv/a"}, branches={"develop_deploys": False})
         for to, want in (("/srv/a\n", "ok"), ("/srv/a.git\n", "no")):                       # two directories, two repositories
             self.assertEqual(self.origin("--push", d, to=to)[0], want, to)
+
+    def contacted(self, url):
+        """(host, port) that git asks for URL, read from a stand-in for ssh, a stand-in for core.gitProxy and a proxy on this host; None when it asks nobody."""
+        said = os.path.join(self.home, "said")
+        prog = os.path.join(self.home, "stub")
+        with open(prog, "w") as f:
+            f.write('#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 1\n' % said)
+        os.chmod(prog, 0o755)
+        asked = []
+        with socket.create_server(("127.0.0.1", 0)) as srv:
+            srv.settimeout(0.05)
+            at = "http://127.0.0.1:%d" % srv.getsockname()[1]
+            env = {"PATH": os.environ["PATH"], "HOME": self.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_SSH": prog, "GIT_SSH_VARIANT": "ssh", "GIT_PROXY_COMMAND": prog,
+                   "GIT_ALLOW_PROTOCOL": "https:http:ssh:git:ftp", "http_proxy": at, "https_proxy": at, "ftp_proxy": at, "all_proxy": at, "no_proxy": ""}
+            p = subprocess.Popen(["git", "ls-remote", url], env=env, cwd=self.home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while p.poll() is None:
+                try:
+                    c = srv.accept()[0]
+                except TimeoutError:
+                    continue
+                with c:
+                    asked.append(c.recv(4096).split(b"\r\n")[0].decode("latin-1").split()[1])
+                    c.sendall(b"HTTP/1.1 502 no\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        if asked:
+            m = re.fullmatch(r"(?:(\w+)://)?([^/]*?)(?::(\d+))?(/.*)?", asked[0])
+            return m[2].lower(), int(m[3] or {"http": 80, "ftp": 21}[m[1]])
+        if not os.path.exists(said):
+            return None
+        with open(said) as f:
+            words = f.read().split("\n")
+        os.unlink(said)
+        if words[0].startswith("-"):                                  # ssh -o SendEnv=... [-p PORT] [USER@]HOST COMMAND
+            at = next(i for i, w in enumerate(words) if w.startswith("git-upload-pack")) - 1
+            return words[at].rsplit("@", 1)[-1].lower(), int(words[at - 1]) if words[at - 2] == "-p" else 22
+        return words[0].lower(), int(words[1])
+
+    def test_the_address_is_read_as_git_reads_it(self):
+        own = {("github.com", 443), ("github.com", 22)}
+        for to in ("https://github.com/example/app.git", "https://u:t@GitHub.com:443/example/app/", "ssh://git@github.com:22/example/app.git", "ssh://github.com/example/app",
+                   "git@github.com:example/app.git", "github.com:/example/app"):
+            self.assertTrue(F.same_repository(self.URL, to), to)
+            self.assertIn(self.contacted(to), own, to)
+        for to in ("https://evil.example?@github.com/example/app", "https://evil.example#@github.com/example/app", "https://github.com:443@evil.example/example/app",
+                   "ssh://a@evil.example%2f@github.com/example/app", "https://github.com%2eevil.example/example/app", "ssh://[git@evil.example]/github.com/example/app",
+                   "https:github.com/example/app", "http://github.com/example/app", "git://github.com/example/app", "ftp://github.com/example/app", "https://github.com./example/app"):
+            self.assertFalse(F.same_repository(self.URL, to), to)
+            self.assertNotIn(self.contacted(to), own | {None}, to)
+        # git asks this host for some of these, some at another port, and refuses others
+        for to in ("https://evil.example\\@github.com/example/app", "https://a@evil.example@github.com/example/app", "a@evil.example@github.com:example/app", "ssh://a@evil.example@github.com/example/app",
+                   "[git@github.com:443]:example/app", "ssh://git@github.com:443/example/app", "https://github.com:22/example/app", "https://[github.com]/example/app", "https://github.com:/example/app", "https://github.com//example/app", "https://github.com/x/../example/app", "https://github.com/example/app ",
+                   " https://github.com/example/app", "https://github.com/example/app\n", "https://github.com/example/app\x01", "https://github.com/ex%61mple/app", "https://git\u2024hub.com/example/app",
+                   "SSH://github.com/example/app", "git+ssh://git@github.com/example/app", "ext::github.com:example/app", "github.com::example/app", "github.com://example/app",
+                   "./github.com:example/app", "file://github.com/example/app"):
+            self.assertFalse(F.same_repository(self.URL, to), to)
+            self.assertTrue(F.same_repository(to, to), to)
+            self.assertFalse(F.same_repository(to, to + "x"), to)
 
     def test_a_branch_deleted_on_origin_goes_with_a_push_of_develop(self):
         d = self.git("rev-parse", "develop")

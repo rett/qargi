@@ -32,7 +32,8 @@ import signoff as S  # noqa: E402
 CHECKS = ("review", "suite", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
 SHOWN = 5                                      # the most paths, runs or projects that one text names
 FAILED_RUNS = 1                                # the most runs of the head that did not pass
-PORTS = ("", "22", "80", "443")
+ADDRESS = re.compile(r"(?:(?P<scheme>https|ssh)://(?:[\w.~+:=!$&-]*@)?(?P<host>\w(?:[\w.-]*\w)?)(?::(?P<port>[0-9]{1,5}))?/|(?:[\w.~+-]+@)?(?P<scp>\w(?:[\w.-]*\w)?):(?!:|//))"
+                     r"(?P<path>(?:(?![?#%\\])[!-~])+)", re.ASCII)
 ELSEWHERE = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE",
              "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE")            # the gates of feature.sh ask git with these, this file without them
 
@@ -65,16 +66,25 @@ def shown(url):
     return H.vis(text)[:200]
 
 
+def place(url):
+    """(host, port when it is not the scheme's own, path) of an https, ssh or scp-like address, None for any other. Only plain forms are read: git, ssh and the library that
+    speaks https each have their own reading of a second @, an escape, `?`, `#`, a backslash or a dot at the end of the host, so an address with one of them is None."""
+    m = ADDRESS.fullmatch(url)
+    if not m:
+        return None
+    host, port, path = m["host"] or m["scp"], m["port"], m["path"].rstrip("/")
+    path = path.removeprefix("/") if m["scp"] else path
+    path = path[:-4] if path.endswith(".git") else path
+    if not path or any(part in ("", ".", "..") for part in path.split("/")):
+        return None
+    return host.lower(), "" if not port or (m["scheme"], int(port)) in (("ssh", 22), ("https", 443)) else (m["scheme"], int(port)), path
+
+
 def same_repository(url, to):
-    """Is the push address TO the repository that repo.url names? The ssh, the scp-like and the https form of one address are, with a port of its own only when both have
-    it. A directory is compared as it is written."""
+    """Is the push address TO the repository that repo.url names? It is when it is written alike, or when both have a place and it is the same one."""
     if not isinstance(url, str) or not url or not to:
         return False
-    if url == to:
-        return True
-    a, b = (prefs._url(x) if re.match(r"(?!file:)[A-Za-z][A-Za-z0-9+.-]*://|[^/:]+:(?!//)", x) else None for x in (url, to))
-    port = lambda x: (re.match(r"[^/]+//[^/]*:(\d+)(/|\Z)", x) or [None, ""])[1]                  # noqa: E731
-    return a is not None and a == b and (port(url) if port(url) not in PORTS else "") == (port(to) if port(to) not in PORTS else "")
+    return url == to or place(url) is not None and place(url) == place(to)
 
 
 class Finish:

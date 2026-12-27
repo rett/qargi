@@ -773,8 +773,9 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 - A separate clone of the same origin is another repository here: a project that is stored for it is not found.
 - `review`, `suite` and `paths` say something of the feature alone. `origin` is what keeps everything else from being pushed with it: a commit that was made on develop here and never pushed, develop of an earlier finish
   that said `do not push` (`branches.push_develop` `false`), a repository whose origin has no develop yet. Each takes your words, and the reason names the commits. When origin cannot be asked, nothing is known, so that takes
-  them too. The push goes only onto the develop that was asked right before it (a lease): one that moved in between is refused. It sends no tag and no submodule, whatever git's settings say. The ssh and the
-  https form of one address are the same repository; an alias of an ssh configuration is not. A branch that would be deleted on origin while develop is not pushed takes words as well.
+  them too. The push goes only onto the develop that was asked right before it (a lease): one that moved in between is refused. It sends no tag, no submodule and no push option (`push.pushOption`), whatever git's settings say. The ssh, the
+  scp-like and the https form of one address are the same repository. An alias of an ssh configuration is not, nor are `http://` and `git://`, which are not encrypted, and an address that git, ssh and
+  the web library could read differently (a `?`, `#`, `%`, a backslash, a blank, a second `@`, brackets, a dot at the end of the host): one of those counts only when it is `repo.url` letter for letter. A branch that would be deleted on origin while develop is not pushed takes words as well.
 - In qargi's own repository a change of `lib/feature.sh`, `bin/qargi` or another file that takes part in it takes no words, since most features change one. The brief of the sign-off names each to the reviewer.
 - A finish that was cut off is completed without words when the audit log shows that this very finish was begun so and develop holds the merge it names, or when nothing moved here yet and every condition holds now.
   One that was begun with words takes words again, unless the same holds.

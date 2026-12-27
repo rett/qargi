@@ -107,6 +107,7 @@ case $verb in start|sync|merge|review|verify|finish) ;; *) [ -z "$ASSUME_UNREACH
 [ -z "$ON_DEST" ] || { . "$(dirname "$0")/suite_on.sh"; on_not_member; }
 # shellcheck disable=SC2034  # MERGE_EXPECT_TREE is read by merge_step (gitflow.sh)
 MERGE_EXPECT_TREE=$EXPECT_TREE   # it refuses a merge whose tree is not this one before it returns, so no ref moves
+PLAIN=()   # for the pushes of a finish without the owner's words: a server can act on a push option, and git push --no-push-option leaves those of the configuration in force
 RESUMING=''   # set by feature_finish_resume: the finish being completed was cut off after its push
 PDEST=''   # the push addresses of origin that the plan of finish covered (OD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 PFP=''     # and their fingerprint (OD_FP), which the check before the deletion of origin's branch compares
@@ -681,7 +682,7 @@ join_land() {
     elif ! origin_dest_held "$PDEST" "$PFP" "the deletion of feature/$n"; then echo "note: origin/feature/$n is not deleted: a push to origin does not go where the plan of the finish showed" >&2
     else
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}
-      if g push -q --no-follow-tags --force-with-lease="refs/heads/feature/$n:$rd" origin ":refs/heads/feature/$n" 2>/dev/null; then
+      if g ${PLAIN[@]+"${PLAIN[@]}"} push -q --no-follow-tags --force-with-lease="refs/heads/feature/$n:$rd" origin ":refs/heads/feature/$n" 2>/dev/null; then
         journal_reach remote "refs/heads/feature/$n" "$rd" feature:finish
         if [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/feature/$n" "$rd" "" feature:finish "$PJ_URL" ''; else echo "qargi: warning: the deletion of origin/feature/$n is not journaled ($PJ_WHY)" >&2; fi
         echo "deleted origin/feature/$n"
@@ -1001,7 +1002,7 @@ feature_finish_tail() {
       elif ! origin_dest_held "$PDEST" "$PFP" "the deletion of $BR"; then echo "note: origin/$BR is not deleted: a push to origin does not go where the plan of the finish showed" >&2
       else
         push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the line names, read with the push addresses right before the deletion
-        if g push -q --no-follow-tags --force-with-lease="refs/heads/$BR:$rdel" origin ":refs/heads/$BR" 2>/dev/null; then
+        if g ${PLAIN[@]+"${PLAIN[@]}"} push -q --no-follow-tags --force-with-lease="refs/heads/$BR:$rdel" origin ":refs/heads/$BR" 2>/dev/null; then
           journal_reach remote "refs/heads/$BR" "$rdel" feature:finish
           if [ -n "$PJ_URL" ]; then journal_line "$REPO" "refs/heads/$BR" "$rdel" "" feature:finish "$PJ_URL" ''; else echo "qargi: warning: the deletion of origin/$BR is not journaled ($PJ_WHY)" >&2; fi
           echo "deleted origin/$BR"
@@ -1398,6 +1399,7 @@ case $verb in
     busy_end; hold_end
     [ "$res" = pass ];;
   finish)
+    [ -n "$APPROVED" ] || PLAIN=(-c push.pushOption=)
     if [ -z "$DRY_RUN" ]; then marshal_gate "$NAME_ARG"
     else
       # a dry run renews no lease and takes no lock; the marshal is asked only for a branch that exists (a record of a branch that is gone is abandoned by the question)
@@ -1591,9 +1593,9 @@ case $verb in
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the journal line names, read with the push addresses right before the push
       # nothing but develop goes there (push.followTags would send tags), and without the owner's words only onto the develop that was asked right above, so that a push of
-      # somebody else in between is neither overwritten nor taken along; no submodule is pushed either
+      # somebody else in between is neither overwritten nor taken along; no submodule is pushed either, and no push option of the git configuration goes along (PLAIN)
       lease=(); [ -n "$APPROVED" ] || lease=(--recurse-submodules=no --force-with-lease="refs/heads/develop:$d0")
-      prc=0; pout=$(g push --porcelain --no-progress --atomic --no-follow-tags ${lease[@]+"${lease[@]}"} origin "$MERGED:refs/heads/develop") || prc=$?
+      prc=0; pout=$(g ${PLAIN[@]+"${PLAIN[@]}"} push --porcelain --no-progress --atomic --no-follow-tags ${lease[@]+"${lease[@]}"} origin "$MERGED:refs/heads/develop") || prc=$?
       # the receipt of the push goes into the record before anything is journaled, whatever its exit status (push_receipt)
       intent_update "feature-$NAME_ARG" '.refs[0].receipt = $a' --argjson a "$(push_receipt "$pout" refs/heads/develop "$rd0" "$MERGED")"
       if [ "$prc" != 0 ]; then
