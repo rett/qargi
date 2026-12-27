@@ -83,7 +83,7 @@ KIND=${1:-}; VERB=${2:-}; shift 2 || true
 if [ "$KIND:$VERB" = packs:manifest ]; then   # its options are --all and --json, nothing else (no option of another verb is taken and ignored)
   for _a in "$@"; do case $_a in --all|--json) ;; -*) usage_die "packs manifest [PROJECT ROLE | --all] [--json]: no option $_a";; esac; done
 fi
-COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
+COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' WORDLESS='' PLAN_ARG='' TOOL_LIST='' ARGS=()
 ALL='' COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT='' FROM_RUN='' DRAFT='' REGISTRY_ENTRY=''
 MEMBER_CHOICE=status RUNTIME_ARG=''
 while [ $# -gt 0 ]; do
@@ -94,7 +94,7 @@ while [ $# -gt 0 ]; do
     --name) need_val "$1" $#; NAME=$2; shift 2;;
     --ref) need_val "$1" $#; REF=$2; shift 2;;
     --path) need_val "$1" $#; SUBPATH=$2; shift 2;;
-    --approved) need_val "$1" $#; APPROVED=$2; shift 2;;
+    --approved) need_val "$1" $#; APPROVED=$2 WORDLESS=; [ -n "$2" ] || WORDLESS=1; shift 2;;
     --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;;
     --asked) need_val "$1" $#; ASKED=$2; shift 2;;
     --compatible) need_val "$1" $#; COMPAT_ARG=$2; shift 2;;
@@ -122,8 +122,8 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
-# need_words: the owner's words are words, blanks alone are none; every verb here checks them before anything (and need_token again)
-need_words() { [ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ] || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"; }
+# need_words: --approved without a word is a mistake here and no plan; every verb checks it before anything (and need_token again). bin/qargi hands blank words on as the empty text
+need_words() { [ -z "$WORDLESS" ] && { [ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ]; } || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"; }
 need_words
 export PLAN_ARG ASKED
 [ -z "$DRAFT" ] || { [ "${KIND:-}:${VERB:-}" = tool:lint ] || { [ "${KIND:-}:${VERB:-}" = tool:import ] && [ -z "$FROM_RUN" ]; }; } \
