@@ -4,15 +4,9 @@
   finish_auto.py --project P --repo DIR --branch feature/NAME --head SHA --develop SHA [--member feature/M:SHA]... [--stray TEXT]
                  [--push TIP [--landed SHA]] [--delete] < ADDRESSES
 
---project, --repo, --branch, --head, --member and --stray are those of `signoff.py state`; --develop is the commit of develop that the finish merges into. --push: develop
-goes to origin, whose develop is TIP, asked live by the caller just now: a commit, `absent`, or why it could not be asked. --landed: the finish was cut off after its
-push, so origin has the merge SHA already. --delete: a branch is deleted on origin. With either, standard input holds the push addresses of origin, a line each (they may
-hold a credential, so they are no argument). It prints `run<TAB>ID` (the whole-suite
-pass of the head in the history), `entry<TAB>ID...` (the sign-off, or those of the members of a join), one line `ID<TAB>ok|no<TAB>TEXT` for each condition of CHECKS,
-in that order, and `end`. A condition that cannot be told is `no`. An output of another form is a check that did not run: the caller then takes every one as `no`.
-
-`review` is something to get and not something to ask (finish-needs-review); every other one that is `no` takes the owner's words (finish-needs-words). These are the
-conditions beside the gates of every finish, which pass or refuse with words too."""
+--push: develop goes to origin, whose develop is TIP: a commit, `absent`, or why it could not be asked. --landed: the finish was cut off after its push, so origin has
+SHA. --delete: a branch is deleted on origin. Standard input: the push addresses of origin (no argument, for one may hold a credential).
+Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`. Any other output is a check that did not run."""
 import argparse
 import fnmatch
 import json

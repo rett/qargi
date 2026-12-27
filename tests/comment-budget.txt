@@ -11,7 +11,7 @@ bin/qargi share=43 long=274
 install.sh share=43 header=4799 long=433
 lib/agent.sh share=21 header=4479 long=260
 lib/agent_copies.py share=27 header=1224
-lib/always_ask.py share=33 header=1052
+lib/always_ask.py share=30
 lib/answers_lock.py share=61 header=1820
 lib/approvals.py share=24
 lib/approvals_report.py share=11 header=846
@@ -52,7 +52,7 @@ lib/env_check.py share=25 header=2794
 lib/feature.sh share=37 header=8767 long=7992
 lib/feature_purpose.py share=61 header=1446
 lib/feature_review.sh share=27 header=1619
-lib/finish_auto.py share=23 header=1503
+lib/finish_auto.py share=20
 lib/gate.py share=28 header=4792 long=863
 lib/gate_merge.py share=35 header=3995
 lib/gate_refs.py share=42 header=7749
@@ -211,7 +211,7 @@ tests/conformance/check-record/skforge.py share=29 header=2324
 tests/conformance/check-record/verify-record.py share=17 header=5943 long=464
 tests/fakeprov.sh share=46 header=2701 long=648
 tests/feature_review_setup.sh share=20
-tests/finish_auto_setup.sh share=23 long=29
+tests/finish_auto_setup.sh share=22
 tests/fixtures.sh share=54 header=1088 long=149
 tests/fixtures/fake-systemd-run share=39 header=1043
 tests/fixtures/json/scenario.sh share=28 header=1228

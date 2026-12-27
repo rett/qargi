@@ -10,10 +10,9 @@ export HOME=$T/home GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITT
 unset QARGI_CONF QARGI_STATE QARGI_HOME
 C=$HOME/.qargi/config S=$HOME/.qargi/state
 mkdir -p "$C/projects" "$C/preferences/projects" "$S" "$T/bin"
-# PUSH_MODE=lie: the atomic push of finish reaches origin and git exits 1 (the answer was lost), so the finish is cut off after its push. PUSH_MODE=race: somebody else moves
-# origin's develop to $RACE right before it. PUSH_MODE=stop: develop here cannot be moved, so a finish that pushes nothing is cut off before it. PUSH_MODE=held:
-# git removes no worktree. PUSH_MODE=cut: the verb is killed as it removes one. The path of git stands
-# in the file: some callers hand on no variable but the ones they know.
+# PUSH_MODE=lie: the atomic push of finish reaches origin and git exits 1, so the finish is cut off after its push. race: somebody else moves origin's develop to $RACE
+# right before it. stop: develop here cannot be moved, so a finish that pushes nothing is cut off. held: git removes no worktree. cut: the verb is killed as it removes one.
+# The path of git stands in the file: some callers hand on no variable but the ones they know.
 REALGIT=$(command -v git)
 { printf '#!/usr/bin/env bash\nREALGIT=%q ORIGIN=%q\n' "$REALGIT" "$T/origin.git"; cat <<'W'
 case "${PUSH_MODE:-}: $* " in
