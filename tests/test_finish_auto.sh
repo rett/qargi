@@ -25,6 +25,7 @@ printf '%s\n' "$(sed '/"revise"/d' "$HF")" > "$HF"
 plan fa
 rows='  review: accept at this head (s0000000000000002, 2026-01-01T00:00:02Z)
   suite: a pass at this head, and no run of it that did not pass
+  skips: the suite does not report lines that it did not run
   paths: none of the 1 changed path(s) is one the owner is asked about
   rule: finish is auto and autonomy is act for app
   seat: the project has no seat
@@ -122,13 +123,37 @@ saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^
 saw "^what a yes covers: the merge of feature/fb at $(tip feature/fb | cut -c1-7), on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch. Nobody has signed off this head" && ok "  and in plain words what a yes covers" || no "what a yes covers: $(out)"
 h=$(tip feature/fb) d0=$(tip develop) id=$(jq -r --arg h "$(tip feature/fb)" 'select(.entry_kind == "suite" and .head == $h and .result == "pass") | .id' "$HF" | tail -n 1); finish fb --plan "$TOK" --approved "yes"; m=$(tip develop)
 facts="app fb merge $m head $h tree $(git -C "$R" rev-parse "$m^{tree}") develop-before $d0 suite-run $id review none, with the owner's words, unmet review,rule,deploy,origin"
-[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|$facts" ] && [ "$(begun)" = 1 ] \
+[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|$facts" ] && [ "$(begun)" = 2 ] \
   && ok "with the owner's words no condition stops the finish, and the audit line says what it went by and what was not met" || no "with words: rc=$rc $(out)"
 saw "^note: feature/fb has no sign-off at its head ${h:0:7}; the owner's words let it go without a review" && ok "  and a note says that it went without a review" || no "note: $(out)"
 norules; cp "$T/answers" "$P"
 feature fc 'echo c > c.txt'; verify fc; review fc; rules person finish '"ask"'; plan fc; PUSH_MODE=lie finish fc --plan "$TOK" --approved "yes"; norules; plan fc; finish fc --plan "$TOK" --approved "go on"
 [ "$rc" = 0 ] && ! saw '^note: .*no sign-off' && [[ $(tail -n 1 "$S/audit.log" | jq -r .detail) == "app fc merge $(tip develop) "*" review "[0-9a-f]*", with the owner's words, unmet rule" ]] \
   && ok "a finish with words that was cut off says what was not met when it began" || no "completed with words: rc=$rc $(out) $(tail -n 1 "$S/audit.log")"
-rules person finish '"ask"'
+norules
+
+# --- the lines that the suite left out, held to the list of develop (docs/reference/skip-report.md)
+left() { printf '%s\n' "$@" > "$T/skips"; }      # what the next run of the suite says of itself
+list() { cat "$S/releases/"app.skips-*.json 2>/dev/null | jq -r '.skips | join(",")'; }
+answers ".test_command = \"cat $T/skips >> \\\"\$SUITE_SKIPS\\\"\""; left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' end
+feature sa 'echo a > sa.txt'; verify sa; review sa; plan sa
+saw "^needs the owner's words: skips$" && saw '^  skips: needs words: 4 line\(s\) were not run, and no list of develop says that they are not run here: acl: no tool; group: one only; zsh: none; fish: none$' \
+  && saw ', and that the lines this run did not run become the list of develop$' && refused sa finish-needs-words skips "lines not run, and no list of develop yet" || no "first list: $(out)"
+plan sa; old=$TOK; left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' 'new: x' end; verify sa; finish sa --plan "$old" --approved "yes"
+[ "$rc" = 1 ] && [ "$(code)" = plan-stale ] && saw 'skips' && [ -z "$(list)" ] && ok "  a yes covers the lines that the plan named, and no others" || no "other lines: rc=$rc $(out)"
+left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' end; verify sa; plan sa; finish sa --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(list)" = 'acl: no tool,group: one only,zsh: none,fish: none' ] && saw '^note: the 4 line\(s\) that this run did not run are the list of develop from now on' && ok "  with the owner's words they are the list" || no "list by words: rc=$rc $(list) $(out)"
+feature sb 'echo b > sb.txt'; left 'acl: no tool' 'group: one only' 'signer: uid 0 is not mapped' end; verify sb; review sb; plan sb
+refused sb finish-needs-words skips "a pass that left out a line that develop ran"
+grep -qE "skips: needs words: 1 line\(s\) were not run that ran at develop $(tip develop | cut -c1-7): signer: uid 0 is not mapped$" "$T/why" && ok "  the refusal names that line and no other" || no "skips text: $(cat "$T/why")"
+run "$DA" release verify 0.2.0; [ "$rc" = 0 ] && [ "$(list)" = 'acl: no tool,group: one only,zsh: none,fish: none' ] && saw '^note: the list of the lines that develop does not run stays what it was, .*signer: uid 0' && ok "  a run on develop does not make it part of the list either" || no "release verify: rc=$rc $(list) $(out)"
+left 'acl: no tool'; verify sb; plan sb; refused sb finish-needs-words skips "a pass without a complete report, where develop has a list"
+left 'acl: no tool' end; verify sb; plan sb; refused sb finish-needs-words skips "a report that lost more than half of the list"
+left 'acl: no tool' 'group: one only' end; verify sb; plan sb; finish sb --plan "$TOK"
+[ "$rc" = 0 ] && [ "$(tip feature/sb)" = none ] && [ "$(list)" = 'acl: no tool,group: one only' ] && ok "a pass with lines of the list alone needs no words, and the list loses what it ran" || no "fewer lines: rc=$rc $(list) $(out)"
+feature sc 'echo c > sc.txt'; verify sc; review sc; f=$(ls "$S/releases/"app.skips-*.json); cp "$f" "$T/list"; echo '{' > "$f"; plan sc
+refused sc finish-needs-words skips "a list that cannot be read"; cp "$T/list" "$f"
+plan sc; left 'acl: no tool' 'group: one only' 'signer: uid 0 is not mapped' end; verify sc; s0=$(state sc); finish sc --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(state sc)" = "$s0" ] && ok "a later run that left out more is seen by the apply" || no "later run: rc=$rc $(out)"
 
 exit $fail

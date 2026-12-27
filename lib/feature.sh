@@ -989,7 +989,7 @@ feature_finish_tail() {
       carried=$(jq -c --arg s "$MERGED" '.sha = $s' <<<"$FINISH_RECORD")
       record_put develop <<<"$carried" \
         || echo "qargi: warning: the whole-suite record of develop could not be written ($(rec develop)): the run does not carry over; qargi release verify runs the suite again" >&2
-      skips_reference_keep <<<"$carried"   # the cases this host leaves out, as of the last pass that landed on develop (lib/gitflow.sh)
+      skips_reference_keep "$APPROVED" <<<"$carried"
     fi
     intent_mark "$key" refs
   fi
@@ -1068,10 +1068,10 @@ auto_conditions() {
   fi
   if [ -n "$rdel" ] || jq -e 'any(.[]?; .rdel != "")' <<<"${JMEMB:-[]}" >/dev/null; then sent+=(--delete); fi
   [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
-  out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
+  out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" --record "$(rec "$BR")" --skips "$(skips_reference "$TESTCMD" "${SUITE_ENV_ID:-}")" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
   AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY=''
-  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite paths rule seat checks deploy origin data tool end " ]; then
-    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:10}")
+  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips paths rule seat checks deploy origin data tool end " ]; then
+    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:11}")
   else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
   for row in "${AC[@]}"; do
     case $row in *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1 AC_ENTRY=none;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
@@ -1095,7 +1095,7 @@ auto_plan() {
   if [ -n "$AC_WORDS" ]; then echo "needs the owner's words: $AC_WORDS$([ -z "$AC_REVIEW" ] || echo "; and first a review, which is not asked for but got: qargi feature review $NAME_ARG")"
   elif [ -n "$AC_REVIEW" ]; then AUTO=1; echo "needs no words of the owner but a review first, which is not asked for but got: qargi feature review $NAME_ARG"
   else AUTO=1; echo "needs no words of the owner: every condition holds now"; fi
-  [ -n "$AUTO" ] || echo "what a yes covers: the merge of $BR at ${1:0:7}, on which the whole suite passed, into develop${pushd:+, the push of develop to origin}$([ -n "$KEEP" ] || echo ", the deletion of the branch${rdel:+, on origin too}")$([ -z "$JMEMB" ] || echo ", and the same for each member named above")$([ -z "$AC_REVIEW" ] || echo ". Nobody has signed off this head: a yes would let it go without a review")"
+  [ -n "$AUTO" ] || echo "what a yes covers: the merge of $BR at ${1:0:7}, on which the whole suite passed, into develop${pushd:+, the push of develop to origin}$([ -n "$KEEP" ] || echo ", the deletion of the branch${rdel:+, on origin too}")$([ -z "$JMEMB" ] || echo ", and the same for each member named above")$([[ ,$AC_WORDS, != *,skips,* ]] || echo ", and that the lines this run did not run become the list of develop")$([ -z "$AC_REVIEW" ] || echo ". Nobody has signed off this head: a yes would let it go without a review")"
 }
 # auto_gate HEAD DEVELOP -> for an apply without the owner's words: refused in a member's run, and when a condition does not hold now (finish-needs-review: the lead gets it;
 # finish-needs-words: each reason). With words it asks nothing. It is called once the token fits, and again right before the first change that others see
@@ -1513,9 +1513,11 @@ case $verb in
     fi
     pdest='' pfp='' plabel=''
     if [ -n "$pushd" ] || [ -n "$rdel" ] || [ -n "$JRDEL" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
+    # what a yes would make the list of develop is under the token (skips_reference_keep)
+    slabel=''; ! jq -e 'has("skips") and (has("remote") | not)' "$(rec "$BR")" >/dev/null 2>&1 || [ "$(skips_local < "$(rec "$BR")" | jq -r .ok)" = true ] || slabel=$(jq -c .skips "$(rec "$BR")" | sha256sum | cut -c1-40)
     # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     trailer_plan_line "$BR" "$h"   # with the rule on, that no commit has a refused line; nothing with it off
@@ -1540,7 +1542,7 @@ case $verb in
       echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"

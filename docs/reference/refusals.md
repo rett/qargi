@@ -856,7 +856,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `project` (name), `cause` (enum:none,not-in-history).
 - Message: `feature verify --on: {project} has no list of the lines not run here that the feature can be compared with ({cause}); nothing was sent or run`
-- Next, for a lead: a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it (qargi feature verify NAME), or run qargi release verify VERSION; for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again
+- Next, for a lead: a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it on the owner's words (qargi feature verify NAME; a list with lines in it is made or gets more of them in no other way); for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again
 
 ### remote-verify-skips
 

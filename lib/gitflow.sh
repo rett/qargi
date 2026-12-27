@@ -1236,15 +1236,26 @@ rdir_put() {
 # skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and
 # the id of verify.environment, empty when off). The dot after the project keeps it apart from every record (rec: PROJECT-BRANCH.json); no release verb reads it.
 skips_reference() { printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -c1-16)"; }
-# skips_reference_keep -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on: the cases that a run
-# on this host leaves out, {sha, at, command, environment_id, skips}. Only a pass that holds `skips` is one; after any other record the reference stays what it was. It
-# decides nothing, so a file that cannot be written is a warning.
+# skips_local -> the record on standard input held to the skip reference of its identity (lib/suite_remote.py local_skips), as JSON; {"ok": false, "text"} when it cannot be
+skips_local() {
+  local j out; j=$(cat)
+  out=$(python3 -I "$(dirname "$HISTW")/suite_remote.py" local --reference "$(skips_reference "$(jq -r '.command // ""' <<<"$j")" "$(jq -r '.environment.id // ""' <<<"$j")")" <<<"$j" 2>/dev/null) || out=''
+  jq -ce 'select((.ok | type) == "boolean" and (.text | type) == "string")' <<<"$out" 2>/dev/null || jq -c '{ok: false, text: (.text? // "the list of the lines that develop did not run could not be read")}' <<<"${out:-null}"
+}
+# skips_reference_keep [WORDS] -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on (docs/reference/skip-report.md).
+# It stays what it was after a record that is no pass with `skips`, and after a pass that left out more than it has, unless the finish has WORDS, the owner's.
 skips_reference_keep() {
-  local j f
+  local j f held why
   j=$(jq -c 'select(.result == "pass" and (.skips | type) == "array") | {sha, at, command, environment_id: (.environment.id // null), skips}' 2>/dev/null) || j=''
   [ -n "$j" ] || return 0
+  held=$(jq -c '. + {environment: {id: .environment_id}}' <<<"$j" | skips_local); why=''
+  if [ "$(jq -r .ok <<<"$held")" != true ]; then
+    why=$(jq -r .text <<<"$held")
+    [ -n "${1:-}" ] || { echo "note: the list of the lines that develop does not run stays what it was, and changes only with a finish on the owner's words: $why"; return 0; }
+  fi
   f=$(skips_reference "$(jq -r '.command' <<<"$j")" "$(jq -r '.environment_id // ""' <<<"$j")")
-  rdir_put "$f" <<<"$j" || echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2
+  rdir_put "$f" <<<"$j" || { echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2; return 0; }
+  [ -z "$why" ] || echo "note: the $(jq '.skips | length' <<<"$j") line(s) that this run did not run are the list of develop from now on, on the owner's words: $why"
 }
 # skips_read FILE [GATE] -> the cases of one skip report as a JSON array of strings, in the order written and with repeats, each after "GATE: " when GATE is given; `null`
 # when it is no report: no file, a link, or a last line that is not a whole line `end` (the suite stopped before it was done). An empty line is no case. A second `end`

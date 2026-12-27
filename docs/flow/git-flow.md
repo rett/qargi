@@ -188,7 +188,7 @@ refusal changes nothing.
    [verify.environment](../reference/verify-environment.md).
    A suite may name the cases it did not run, in the file that `SUITE_SKIPS` names; the record of the run then holds them as `skips`. See
    [Skip report](../reference/skip-report.md). `feature status` and the plan of `feature finish` print how many they are, and the earlier runs of
-   the head from the [history](../reference/history.md) (a fail before the pass, say); neither refuses anything.
+   the head from the [history](../reference/history.md) (a fail before the pass, say); neither refuses a finish with your words.
    A verify whose record cannot be written (a full disk, say) exits 1 and says so. After a pass the record of an earlier run stays; after a
    fail that record is removed, or emptied where it cannot be removed, so an older pass of the same commit no longer counts.
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
@@ -755,6 +755,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 |---|---|
 | `review` | the head has a [sign-off](#the-sign-off-of-a-feature): `accept`, or `covered` for a clean join. Disputed, damaged, none and anything unknown do not count |
 | `suite` | the history holds a pass of exactly this head made on this host (one of [another host](../reference/suite-serve.md) takes your words), and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
+| `skips` | the suite left out no line that develop's last pass on this host ran, by the [skip reference](../reference/skip-report.md#the-reference). With no such list yet, it left out none, or it is a suite that reports nothing |
 | `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |
@@ -767,7 +768,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 - The plan prints each condition with its state and says whether words are needed. The apply reads them again once the token fits, under the lock, and once more after the merge is made and scanned, right before anything moves.
   So a revise, a rule or an answer that arrives after the plan counts.
 - Without a sign-off the finish is refused as `finish-needs-review`. That is something to get (`qargi feature review NAME`) and no question to the owner. Anything else that fails refuses it as
-  `finish-needs-words`, each reason named. Neither moves anything. With `--approved` none of the ten stops the finish. They are read all the same: a `note:` says when the head
+  `finish-needs-words`, each reason named. Neither moves anything. With `--approved` none of them stops the finish. They are read all the same: a `note:` says when the head
   has no sign-off, so that a yes given to the finish is not taken for a review, and the audit line names what was not met. The plan says in one line what a yes covers.
 - `paths` compares the head with the commit where the feature parted from develop. Both names of a moved file and a change of mode count; a path that was changed and changed back does not. CI definitions are not on the list, because the sign-off names and accepts each one.
 - The set-up answer is asked once, by `qargi project init`, `new` and `attach`. A project stored before that has none, so its first finish without words is refused and names the answer and the command that stores it.

@@ -2,11 +2,11 @@
 """Whether `qargi feature finish` needs the owner's words (lib/feature.sh; docs/flow/git-flow.md, Without your words). Reads only.
 
   finish_auto.py --project P --repo DIR --branch feature/NAME --head SHA --develop SHA [--member feature/M:SHA]... [--stray TEXT]
-                 [--push TIP [--landed SHA]] [--delete] < ADDRESSES
+                 --record FILE --skips FILE [--push TIP [--landed SHA]] [--delete] < ADDRESSES
 
---push: develop goes to origin, whose develop is TIP: a commit, `absent`, or why it could not be asked. --landed: the finish was cut off after its push, so origin has
-SHA. --delete: a branch is deleted on origin. Standard input: the push addresses of origin (no argument, for one may hold a credential).
-Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`. Any other output is a check that did not run."""
+--record: the last whole-suite run of the branch. --skips: the skip reference. --push: develop goes to origin, whose develop is TIP: a commit, `absent`, or why it could
+not be asked. --landed: origin has SHA already. --delete: a branch goes on origin. Input: origin's push addresses (credentials).
+Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`. Any other output is no answer."""
 import argparse
 import fnmatch
 import json
@@ -22,8 +22,9 @@ import history as H  # noqa: E402
 import paths  # noqa: E402
 import prefs  # noqa: E402
 import signoff as S  # noqa: E402
+import suite_remote as R  # noqa: E402
 
-CHECKS = ("review", "suite", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
+CHECKS = ("review", "suite", "skips", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
 SHOWN = 5                                      # the most paths, runs or projects that one text names
 FAILED_RUNS = 1                                # the most runs of the head that did not pass
 ADDRESS = re.compile(r"(?:(?P<scheme>https|ssh)://(?:[\w.~+:=!$&-]*@)?(?P<host>\w(?:[\w.-]*\w)?)(?::(?P<port>[0-9]{1,5}))?/|(?:[\w.~+-]+@)?(?P<scp>\w(?:[\w.-]*\w)?):(?!:|//))"
@@ -143,6 +144,16 @@ class Finish:
             return False, "%d whole-suite runs of this head did not pass before one did (%s)" % (len(bad), some(["%s, ran %s" % (e.get("result"), e.get("started")) for e in bad]))
         return True, "a pass at this head, and %s" % ("no run of it that did not pass" if not bad else "one run of it that did not pass")
 
+    def skips(self):
+        with open(self.a.record, encoding="utf-8") as f:
+            record = json.load(f)
+        if record.get("sha") != self.a.head or record.get("result") != "pass":
+            return False, "the record of the last whole-suite run is of no pass at this head"
+        got = R.local_skips(record, self.a.skips)
+        if got["sha"] and not S.holds(self.a.repo, got["sha"], self.a.head):
+            return False, "the list of the lines that develop did not run is of %s, which this head does not hold" % got["sha"][:7]
+        return got["ok"], got["text"]
+
     def elsewhere(self, line):
         """Does a line that cannot be read say that it is of another head, or no whole-suite run?"""
         kinds = re.findall(rb'"entry_kind":"([a-z]+)"', line)
@@ -250,7 +261,7 @@ def line(*parts):
 
 def main(argv):
     p = argparse.ArgumentParser(prog="finish_auto.py", allow_abbrev=False)
-    for w in ("project", "repo", "branch", "head", "develop"):
+    for w in ("project", "repo", "branch", "head", "develop", "record", "skips"):
         p.add_argument("--" + w, required=True)
     p.add_argument("--member", action="append", type=S.member, default=[])
     for w in ("stray", "push", "landed"):

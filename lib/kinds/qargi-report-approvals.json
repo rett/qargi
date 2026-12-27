@@ -81,7 +81,7 @@
                     "type": "object",
                     "required": ["condition", "finishes"],
                     "properties": {
-                      "condition": {"type": "string", "description": "review, suite, paths, rule, seat, checks, deploy, origin, data, tool, or unchecked when none could be read."},
+                      "condition": {"type": "string", "description": "review, suite, skips, paths, rule, seat, checks, deploy, origin, data, tool, or unchecked when none could be read."},
                       "finishes": {"type": "integer"}
                     }
                   }

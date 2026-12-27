@@ -110,7 +110,9 @@ before=$(cat "$one")
 setrel() { jq --arg c "$1" '.release.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
 setrel 'printf "no signer\nend\n" >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0
 two=$(refs | grep -vxF "$one")
-{ [ "$rc" = 0 ] && [ -f "$two" ] && jq -e '.skips == ["no signer"]' "$two" >/dev/null && [ "$(cat "$one")" = "$before" ]; } && ok "a run of develop under another command writes a file of its own and leaves the first" || no "second identity rc=$rc: $(refs) $(out)"
+{ [ "$rc" = 0 ] && [ -z "$two" ] && saw '^note: the list of the lines that develop does not run stays what it was, .*: no signer$' && [ "$(cat "$one")" = "$before" ]; } && ok "a run of develop that left lines out makes no list by itself, and says so" || no "second identity rc=$rc: $(refs) $(out)"
+setrel 'echo end >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0; two=$(refs | grep -vxF "$one")
+{ [ "$rc" = 0 ] && [ -f "$two" ] && jq -e '.skips == []' "$two" >/dev/null && [ "$(cat "$one")" = "$before" ]; } && ok "one that ran every line writes the file of its identity and leaves the first" || no "whole run rc=$rc: $(refs) $(out)"
 all=$(refs | xargs cat)
 setrel 'echo end >> "$SUITE_SKIPS"; exit 3'; run $DA release verify 0.2.0; r1=$rc
 setrel 'echo "no signer" >> "$SUITE_SKIPS"'; run $DA release verify 0.2.0
