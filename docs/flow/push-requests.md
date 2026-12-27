@@ -16,7 +16,7 @@ qargi project set PROJECT push_request '{"mailbox": "/path/mailbox"}'
 | Key of the answer `push_request` | Meaning | Default |
 |---|---|---|
 | `mailbox` | the absolute path of the directory where the answers arrive | none, needed |
-| `branch` | the request branch | `push/requests` |
+| `branch` | the request branch, a plain name such as the default | `push/requests` |
 | `next` | the branch where a merge into develop waits until origin has it; the program collects the merge there | `push/develop-next` |
 | `result` | the word in the name of an answer file, `NUMBER-WORD-NONCE.txt` | `result` |
 | `owner_first` | the paths that only the owner changes at origin, as a list | `[".github"]` |
@@ -56,7 +56,13 @@ Three things about the branch `next`, for whoever makes the merges there:
 
 The request branch is written with git plumbing. The work tree, the index and `HEAD` are not touched, the branch is never checked out,
 and it must never be merged: a commit that holds the folder of the requests is refused. Each move of it is in the ref journal, so an
-open run of a member stays valid. When a call dies between the move and its line, the next call of any of these verbs writes the line.
+open run of a member stays valid.
+
+When a call dies between a move and its line, `qargi local verify` of such a run refuses, and names the cure:
+
+- `qargi push-request answer`, or any other call of these verbs, writes the line.
+- When the answer `push_request` was unset in between, set it again and make that call. For a branch that did not exist when the run
+  began, `qargi ref note push/requests` does it too.
 
 ## The form of a request
 
@@ -86,7 +92,8 @@ A check that fails or cannot be made refuses the request, and no option waives o
 - The name after `feature/` has at most 63 characters.
 - The branch stands exactly at `new`, and every commit is named in full and is in the repository.
 - The push only moves the branch forward from `old`. A new feature branch contains origin's develop.
-- No feature branch carries a merge of develop that origin does not have yet: that merge is sent first.
+- No feature branch carries a merge of develop that origin does not have yet: that merge is sent first. This holds for develop here, for
+  the branch `next`, and for the merge of every request of develop whose answer may still change.
 - The paths of `owner_first` are exactly as origin's develop has them, and no commit to send changes them, also when a later one takes
   the change back. A change there goes out by the owner first.
 - For develop: the branch `next` stands exactly at `new`; the ref journal has the `feature finish` that put it there; `new` has two
@@ -95,7 +102,7 @@ A check that fails or cannot be made refuses the request, and no option waives o
 - The whole suite passed at the head of the feature, with the tests and the environment as they are now, as `feature finish` needs it.
 - The [secret scan](../members-and-providers/verification-lifecycle.md) of the commits to send passes, and that of the text of `--review`.
 - No commit to send has an attribution line that the project refuses (`review.trailer_policy`), and none adds a draft of a pack below
-  `.qargi-drafts/`.
+  `.qargi-drafts/`. Every commit that origin lacks is read, also one that develop here holds already or that a later one takes back.
 - No commit to send holds the path `r`, a symbolic link, a submodule, a file over 4 MiB, a file with the name of a credential store, or
   the start of a credential in a file, a path or a message. Every commit is read, not only the last.
 - No other request is without an answer (`push-request-open`), and no answer to any request waits for a person
@@ -133,7 +140,15 @@ request: the key `request` holds the nonce of the request, and qargi matches on 
 the file counts as malformed. The keys are `v` (1), `nonce`, `request`, `word`, `detail`, `kind`, `branch`, `new`, `origin`, `runs`, `failed`,
 `develop`, `develop_read_at` and `at`; all but `kind` are always there. Objects and lists are nested at most 16 deep. More than one
 answer may belong to a request; the one with the highest number counts, notes aside. When two have the same number and differ in more
-than `nonce` and `at`, nobody knows which came last: a person has to look, and neither counts as a push or a passed run.
+than `nonce` and `at`, nobody knows which came last: a person has to look, and neither counts as a push or a passed run. A failed
+run still counts as failed. A file whose content changed after it was read, or looked at, is a new answer with the same number.
+
+The program may add keys without a new `v` when they change nothing in the meaning of the others. qargi ignores a key that it does not
+know and shows it, quoted and shortened. An answer with another `v` is refused as malformed, and so is a doubled key.
+
+What an answer proves is in one place, the key `proves` of a word in `lib/push-request.json`: that origin holds the commit (`pushed`, and
+`origin-moved` as below), or how its run ended. No other word says it, whatever its `origin` names. `unclear` and an unknown word
+prove nothing, and a person's look does not change that: it only lets requests go out again.
 
 An answer is data. No word in it is an approval, and qargi prints its text quoted, with every special character escaped.
 

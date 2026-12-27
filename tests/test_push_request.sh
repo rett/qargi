@@ -148,9 +148,12 @@ grep -q 'PRIVATE KEY' "$T/o" "$T/e" && no "the key was printed" || ok "no key is
 feature fg 'mkdir .github; echo g > .github/g'; refuses push-request-shape owner-first "a change of a path that the owner sends first" feature fg
 commit_on feature/fg 'git rm -rq .github'; refuses push-request-shape owner-first "  and one that a later commit takes back" feature fg
 feature fq 'mkdir .qargi-drafts; echo d > .qargi-drafts/d'; passed fq; refuses draft-not-mergeable "" "a draft of a pack" feature fq
+commit_on feature/fq 'git rm -rq .qargi-drafts; echo q > q'; passed fq; refuses draft-not-mergeable "" "  also one that a later commit takes out" feature fq
 feature ft 'echo t > t'; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/ft
 git -C "$w" commit -q --amend -m "work" -m "Co-Authored-By: Example Agent <agent@example.com>"; git -C "$R" worktree remove --force "$w"; passed ft
-answers '.review.trailer_policy = "reject"'; refuses finish-trailer-rejected "" "an attribution line that the project refuses" feature ft; answers 'del(.review.trailer_policy)'
+answers '.review.trailer_policy = "reject"'; refuses finish-trailer-rejected "" "an attribution line that the project refuses" feature ft
+git -C "$R" branch stable feature/ft; answers '.repo.long_lived += ["stable"]'; refuses finish-trailer-rejected "" "  also in a commit that a long-lived branch here holds and origin does not" feature ft
+answers 'del(.review.trailer_policy) | .repo.long_lived -= ["stable"]'; git -C "$R" branch -qD stable
 feature fk 'ssh-keygen -q -t ed25519 -N "" -C test -f id </dev/null; rm id.pub'; k1=$(tip feature/fk); commit_on feature/fk 'rm id; echo k > k'; passed fk
 refuses push-secret-scan "" "a private key in the first of two commits" feature fk
 refuses push-secret-scan "" "  also when --old names that commit" feature fk --old "$k1"
@@ -200,7 +203,9 @@ unset NONCE; pr feature fo; [ "$rc" = 0 ] && [ "$(newest | jq -r .new)" = "$fo" 
 NONCE=$(newest | jq -r .nonce); answer pushed feature/fo "$fo"; answer run-passed feature/fo "$fo"; answer unclear feature/fo "$fo"
 refuses push-request-unclear "" "develop after an unclear answer about its feature" develop fo
 saw_look feature/fo; pr develop fo; [ "$rc" = 0 ] && [ "$(newest | jq -r .new)" = "$im" ] && ok "  after a look it goes out" || no "develop fo: rc=$rc $(out)"
-NONCE=$(newest | jq -r .nonce); answer tip-moved develop "$im"; git -C "$R" update-ref -d "$NEXT"
+old=$(newest | jq -r .nonce); NONCE=$old answer unclear develop "$im" "{\"origin\":\"$im\"}"; saw_look develop; git -C "$R" update-ref -d "$NEXT"
+feature fm 'echo m > m'; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/fm; git -C "$w" merge -q --no-edit "$im"; git -C "$R" worktree remove --force "$w"
+refuses push-request-shape develop-unpushed "a feature that holds a merge whose answer was unclear, though the branch of the merges is gone" feature fm
 
 # --- what an answer names and is not here
 pr feature fj; fj=$(tip feature/fj) NONCE=$(newest | jq -r .nonce) away=$(printf '%040d' 7); [ "$rc" = 0 ] || no "(setup) request of fj: rc=$rc $(out)"
@@ -209,14 +214,22 @@ refuses push-request-shape origin-unknown "a branch that origin has at a commit 
 feature fl 'echo l > l'; verify fl; pr feature fl; [ "$rc" = 0 ] && ok "  holds back no other feature" || no "fl: rc=$rc $(out)"
 NONCE=$(newest | jq -r .nonce); answer tip-moved feature/fl "$(tip feature/fl)"
 pr feature fj --old "$dev"; [ "$rc" = 0 ] && [ "$(newest | jq -r .old)" = "$dev" ] && ok "  and --old with what a person saw at origin is the way out" || no "fj --old: rc=$rc $(out)"
-NONCE=$(newest | jq -r .nonce); answer tip-moved feature/fj "$fj"; unset NONCE
+NONCE=$(newest | jq -r .nonce); answer tip-moved feature/fj "$fj"; NONCE=$old answer tip-moved develop "$im"; unset NONCE
+refuses push-request-suite "" "a final refusal of the merge frees the feature that holds it" feature fm
 
 # --- a call that dies after it moved the request branch
 printf '#!/usr/bin/env bash\ncase " $* " in *" update-ref "*"%s"*) %q "$@"; kill -9 "$PPID"; exit 1;; esac\nexec %q "$@"\n' "$RB" "$T/bin/git" "$T/bin/git" > "$T/hook/git"; chmod +x "$T/hook/git"
+mkdir "$T/scr"; RUN=$("$DA" local prepare --repo "$R" --base develop --slug opened --scratch "$T/scr" 2>"$T/p" | sed -n 's/^RUN=//p')
+check() { run env QARGI_VERIFY_REFS_ONLY=1 "$DA" local verify "$RUN"; }
+check; [ -n "$RUN" ] && [ "$rc" = 0 ] || no "(setup) the open run: rc=$rc $(cat "$T/p") $(out)"
 before=$(rtip); was=$PATH; PATH=$T/hook:$PATH; pr feature fl; PATH=$was; moved=$(rtip)
 lines() { jq -c --arg r "$RB" --arg o "$before" --arg n "$moved" 'select(.ref == $r and .old == $o and .new == $n)' "$S/ref-journal.jsonl" | wc -l; }
 [ "$rc" != 0 ] && [ "$moved" != "$before" ] && [ "$(lines)" = 0 ] || no "(setup) the call did not die in between: rc=$rc $(lines) $(out)"
+answers '.kept = .push_request | del(.push_request)'; check
+[ "$rc" = 2 ] && saw 'qargi push-request answer writes it' && ok "an open run of a member is refused then, and the refusal names the cure" || no "verify after a death: rc=$rc $(out)"
+answers '.push_request = .kept | del(.kept)'
 pr answer; [ "$(lines)" = 1 ] && ok "a move that a dead call made is entered in the ref journal by the next" || no "journal after a death: $(lines) $(out)"
+check; [ "$rc" = 0 ] && ok "  and the open run verifies again" || no "verify after the cure: rc=$rc $(out)"
 sent=$(newest); pr feature fl; [ "$rc" = 0 ] && [ "$(newest)" = "$sent" ] && saw 'sent 2 times' && [ "$(lines)" = 1 ] && ok "  once, and the kept request is sent again" || no "after a death: rc=$rc $(lines) $(out)"
 NONCE=$(newest | jq -r .nonce) answer tip-moved feature/fl "$(tip feature/fl)"
 

@@ -75,6 +75,8 @@ ask() {
       refuse push-request-no-finish;;
     push-request-final)
       refuse push-request-final "${f[@]}";;
+    draft-not-mergeable)
+      refuse draft-not-mergeable verb="push-request $verb" "${f[@]}";;
     push-request-none)
       refuse push-request-none;;
     *) fail "lib/push_request.py refused with $code, which has no text here";;
@@ -135,7 +137,10 @@ case $verb in
     else
       head=$(jq -r .head <<<"$plan") new=$(jq -r .new <<<"$plan")
       draft_gate "$head" "$(jq -r .dev <<<"$plan")" "push-request $verb" "feature/$NAME_ARG"
-      trailer_gate "push-request $verb" "$(jq -r .branch <<<"$plan")" "$new" "Reword them on feature/$NAME_ARG, which no long-lived branch holds, verify the new head and request it"
+      trailer_load
+      # every commit that origin lacks, also one that a long-lived branch here holds already
+      mapfile -t TRAILER_NOT < <(jq -r '.base, .dev' <<<"$plan")
+      trailer_gate "push-request $verb" "$(jq -r .branch <<<"$plan")" "$new" "Reword them on feature/$NAME_ARG, verify the new head and request it; one that a long-lived branch here holds is for the owner to settle"
       suite_gate "$head"
       [ -z "$REVIEW" ] || review_check
       secret_scan_check push-secret-scan "push-request $verb" "no request was written" "$(jq -r '"\(.branch)=\(.base)..\(.new)"' <<<"$plan")"
