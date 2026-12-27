@@ -11,8 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
 ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; the verb of a lead row asks nothing, the lead does
 KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
-SAID = ("say", "go", "lead", "tty_in", "group", "token")
-ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks"}
+SAID = ("say", "go", "lead", "tty_in", "group", "token", "part")
+ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks", "part"}
 
 
 def load(root=None):
@@ -124,7 +124,7 @@ def topic(doc):
            "Of these, %s print a plan first and apply with its token alone (--plan TOKEN): a changed plan and a member run are refused." % ", ".join(v for v, r in rows.items() if r.get("token")),
            "Asked each time, and no stored rule shortens this list (the verbs of an entry are those that take the owner's words for it):"]
     for g in doc["always"]:
-        verbs = [v for v, r in rows.items() if r.get("group") == g["id"] and class_of(doc, v) == "ask"]
+        verbs = [v + (" (%s)" % r["part"] if r.get("part") else "") for v, r in rows.items() if r.get("group") == g["id"] and class_of(doc, v) == "ask"]
         out.append("%s, because %s%s." % (g["say"][0].upper() + g["say"][1:], g["why"], ": " + ", ".join(verbs) if verbs else ""))
     rest = [v for v, r in rows.items() if not r.get("group") and class_of(doc, v) == "ask"]
     out.append("Asked by the verb in this version, though not on that list: %s." % ", ".join(rest))
