@@ -250,10 +250,10 @@ class Entry(Base):
 
     def test_blank_words_are_no_words_for_every_verb(self):
         q = self.tool()
-        for blank in (" ", "\t", "\n \t", "\x01 "):
+        for blank in (" ", "\t", "\n \t", "\x01 ", "\u00a0", "\u2003\u3000", "\u200b\u2060\ufeff", "\u00ad", "\u202e", "\ufe0f\u0301", "\u3164\uffa0\u115f", "\u2800", "\U000e0041", "\ue000", "\udcff"):
             self.assertEqual(q("backlog", "add", "--approved", blank, "--plan", " ").stdout, "[add][--approved][][--plan][ ]")
             self.assertEqual(q("backlog", "add", "--approved=" + blank).stdout, "[add][--approved=]")
-        for words in (["--approved", " yes "], ["--approved=yes"], ["--approved", "."], ["--", "--approved", " "], ["--note", "about --approved", " "], ["--approved"]):
+        for words in (["--approved", " yes "], ["--approved=yes"], ["--approved", "."], ["--approved", "\u0434\u0430"], ["--approved=\u306f\u3044"], ["--approved", "\u00a0\u00e9"], ["--approved", "\U0001f44d"], ["--", "--approved", " "], ["--note", "about --approved", " "], ["--approved"]):
             self.assertEqual(q("backlog", "add", *words).stdout, "".join("[%s]" % w for w in ["add"] + words))
 
     def test_a_command_line_that_was_cut_off_is_not_run(self):

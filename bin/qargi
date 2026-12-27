@@ -29,12 +29,20 @@ case $area in
   __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
   version|--version) printf '%s\nsource: %s\n' "$(cat "$root/VERSION")" "$root"; exit 0;;
 esac
-# Words of the owner that are blank are none: --approved with only blanks reaches every verb as the empty text, which each of them takes for no words. Decided here, once.
+# Words of the owner that show nothing are none: --approved with only blanks or invisible characters reaches every verb as the empty text, which each of them takes for no words.
+# Decided here, once. Of the letters of Unicode, the Hangul fillers and the empty Braille cell show nothing.
+_words() { # TEXT -> 0 when it has a visible character
+  local LC_ALL=C
+  case $1 in *[[:graph:]]*) return 0;; *[![:space:][:cntrl:]]*) ;; *) return 1;; esac
+  python3 -I -c 'import os, sys, unicodedata as u
+t = os.fsencode(sys.argv[1]).decode("utf-8", "ignore")
+sys.exit(not any(u.category(c)[0] not in "CZM" and c not in "\u115f\u1160\u3164\uffa0\u2800" for c in t))' "$1"
+}
 case " $* " in *" --approved"*)
   _args=() _prev='' _rest=''
   for _a in "$@"; do
     if [ -z "$_rest" ]; then
-      case $_a in --) _rest=1;; --approved=*) [[ ${_a#*=} =~ [^[:space:][:cntrl:]] ]] || _a=--approved=;; *) [ "$_prev" != --approved ] || [[ $_a =~ [^[:space:][:cntrl:]] ]] || _a='';; esac
+      case $_a in --) _rest=1;; --approved=*) _words "${_a#*=}" || _a=--approved=;; *) [ "$_prev" != --approved ] || _words "$_a" || _a='';; esac
     fi
     _args+=("$_a") _prev=$_a
   done

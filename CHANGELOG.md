@@ -87,7 +87,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The class table says of `feature finish` what it says of `upgrade`: asked when a condition fails, and by itself when all hold. The start text of a lead session, `qargi help approvals`, the hand-off note and the checkpoint recipe say so, and the start text names what `finish`, `always_ask` and `ask_paths` ask as asked by the verb.
 
 ### Fixed
-- Blank words are no words of the owner: `--approved` with only blanks reaches every verb as no approval. Before, it passed where a verb tests only for an empty text, and the audit log had the blanks.
+- Words of the owner that show nothing are none: `--approved` with only blanks or invisible characters, those of Unicode too, reaches every verb as no approval. Before, it passed where a verb tests only for an empty text, and the audit log had the blanks.
 - `qargi feature finish` sends no tag to origin with develop or with the deletion of a branch, also when git is set to push tags along (`push.followTags`): the plan names what is pushed. A marshal's record goes alone in the same way.
 - The coordinator label finds the lead's form of a verb behind the options (`qargi history --project P repair`) by the same reading as the rule `always_ask`, and takes the value of an option (a project named `repair`) for no form.
 - `qargi medium judge` works when no `qargi` is on PATH: the DONE check of the judge's run names the qargi that prepares it by its path. It was refused as no command before, and with another version on PATH the judge ran that one.
