@@ -34,7 +34,8 @@ class Base(unittest.TestCase):
         old = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.environ.update(HOME=self.home, QARGI_STATE=os.path.join(self.dir, "s"), QARGI_CONF=os.path.join(self.dir, "c"), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.net",
-                          GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.net")
+                          GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.net",
+                          GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")   # keep() makes a feature's commit again and needs the same id
         os.chdir(self.dir)
         self.git("init", "-q", "-b", "develop")
         self.commit("one", {"a.txt": "one\n"})
