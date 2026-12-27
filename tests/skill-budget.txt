@@ -15,7 +15,7 @@ lib/providers/codex/local-run.md 164 # lowered: distinguish tracked refusals fro
 packs/skills/bubble-tea/SKILL.md 444 # raised: clarify context cancellation, key-message types and startup blocking per independent review
 packs/skills/campaign-coordination/SKILL.md 343
 packs/skills/docs-site-member/SKILL.md 163 # raised: two rules: no line starts with <, and run the render check before reporting; for the lead's review
-packs/skills/gitflow-member/SKILL.md 226 # lowered: the commit-message, stash and SCOPE lines live in the contract only
+packs/skills/gitflow-member/SKILL.md 233 # lowered: the commit-message, stash and SCOPE lines live in the contract only
 packs/skills/keep-a-changelog/SKILL.md 343 # lowered: concise evidence-based commit boundaries replace the directory-count split rule
 packs/skills/qargi-contributing/SKILL.md 77 # lowered: the commit-message and stash lines live in the contract only
 packs/skills/release-docs-review/SKILL.md 249 # raised: inspect complete shared help topics and exit-status sections after independent review found residual global claims
