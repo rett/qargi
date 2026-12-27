@@ -73,20 +73,20 @@ set -u
 . "$SRC/tests/hermetic.sh"
 printf 'home=%s tmp=%s tz=%s lang=%s umask=%s gcg=%s nosys=%s branch=%s maint=%s py=%s%s term=%s\n' "\$HOME" "\$TMPDIR" "\$TZ" "\$LANG" "\$(umask)" \
   "\$GIT_CONFIG_GLOBAL" "\$GIT_CONFIG_NOSYSTEM" "\$(git config init.defaultBranch)" "\$(git config maintenance.auto)" "\$PYTHONNOUSERSITE" "\$PYTHONDONTWRITEBYTECODE" "\$TERM"
-printf 'leak=%s%s%s%s%s\n' "\${GIT_DIR-} " "\${SSH_AUTH_SOCK-} " "\${PYTHONPATH-} " "\${QARGI_PROJECT-}" "\${ANTHROPIC_API_KEY-}"
+printf 'leak=%s%s%s%s%s\n' "\${GIT_DIR-} " "\${SSH_AUTH_SOCK-} " "\${PYTHONPATH-} " "\${QARGI_PROJECT-}" "\${ANTHROPIC_API_KEY-}\${XDG_CACHE_HOME-}"
 printf 'session=%s%s%s%s\n' "\${CLAUDE_CONFIG_DIR-}" "\${CLAUDE_CODE_SHELL-}" "\${CLAUDE_CODE_SHELL_PREFIX-}" "\${CLAUDE_ENV_FILE-}"
 printf 'stubs=%s%s%s%s%s%s%s%s\n' "\${PR_TEST_NUM-}" "\${PR_TEST_RUN-}" "\${DIE_BEFORE-}" "\${DIE_AFTER-}" "\${DIE_ARM-}" "\${DIE_FLAG-}" "\${LOSE_PUSH-}" "\${TIP_OUTAGE-}"
 printf 'root=%s\n' "\$HERMETIC"
 EOF
 mkdir -p "$T/outer"
-out=$(cd "$T/outer" && env TMPDIR="$T/outer" GIT_DIR=/nowhere SSH_AUTH_SOCK=/nowhere PYTHONPATH=/nowhere ANTHROPIC_API_KEY=k QARGI_PROJECT=leaky TZ=Asia/Tokyo LC_ALL=de_DE.UTF-8 \
+out=$(cd "$T/outer" && env TMPDIR="$T/outer" XDG_CACHE_HOME=/nowhere GIT_DIR=/nowhere SSH_AUTH_SOCK=/nowhere PYTHONPATH=/nowhere ANTHROPIC_API_KEY=k QARGI_PROJECT=leaky TZ=Asia/Tokyo LC_ALL=de_DE.UTF-8 \
   CLAUDE_CONFIG_DIR=/nowhere/config CLAUDE_CODE_SHELL=/nowhere/sh CLAUDE_CODE_SHELL_PREFIX=/nowhere/prefix CLAUDE_ENV_FILE=/nowhere/env \
   PR_TEST_NUM=9 PR_TEST_RUN=bad DIE_BEFORE=a DIE_AFTER=b DIE_ARM=c DIE_FLAG=/nowhere/flag LOSE_PUSH=/nowhere/lost TIP_OUTAGE=1 bash "$T/env.sh" 2>&1)
 root=$(sed -n 's/^root=//p' <<<"$out")
 case $root in "$T"/outer/*) in_outer=1;; *) in_outer=;; esac
 grep -q "^home=$root/home tmp=$root/tmp tz=UTC lang=C\.UTF-8 umask=0022 gcg=/dev/null nosys=1 branch=master maint=false py=11 term=dumb\$" <<<"$out" \
   && ok "the environment: HOME and TMPDIR under one directory, UTC, C.UTF-8, umask 022, git without host configuration, a default branch, no maintenance in the background" || no "environment: $out"
-grep -q '^leak= *$' <<<"$out" && ok "the environment: GIT_DIR, SSH_AUTH_SOCK, PYTHONPATH and the caller's ANTHROPIC_* do not get through" || no "leaks: $out"
+grep -q '^leak= *$' <<<"$out" && ok "the environment: GIT_DIR, SSH_AUTH_SOCK, PYTHONPATH, XDG_CACHE_HOME and the caller's ANTHROPIC_* do not get through" || no "leaks: $out"
 grep -qx 'session=' <<<"$out" && ok "the environment: the variables a runtime's session sets (CLAUDE_CONFIG_DIR, CLAUDE_CODE_SHELL, CLAUDE_CODE_SHELL_PREFIX, CLAUDE_ENV_FILE) do not get through" \
   || no "session variables: $out"
 grep -qx 'stubs=' <<<"$out" && ok "the environment: the variables the release tests' stubs read (PR_TEST_*, DIE_BEFORE, DIE_AFTER, DIE_ARM, DIE_FLAG, LOSE_PUSH, TIP_OUTAGE) do not get through" \
@@ -103,11 +103,11 @@ print(os.path.dirname(d) == os.path.join(hermetic.ROOT, "tmp"), os.environ["TZ"]
       __import__("subprocess").run(["git", "config", "maintenance.auto"], capture_output=True, text=True).stdout.strip())' "$SRC/tests" 2>&1)
 [ "$out" = "True UTC C.UTF-8 0o22 /dev/null False False 1 dumb True false" ] && ok "hermetic.py: the same environment, and tempfile works in the test's own directory" || no "hermetic.py environment: $out"
 [ -z "$(ls -A "$T/outer")" ] && ok "hermetic.py: nothing is left in the caller's TMPDIR" || no "hermetic.py left: $(ls -A "$T/outer")"
-out=$(cd / && env TMPDIR="$T/outer" PR_TEST_NUM=9 PR_TEST_RUN=bad DIE_BEFORE=a DIE_AFTER=b DIE_ARM=c DIE_FLAG=/nowhere/flag LOSE_PUSH=/nowhere/lost TIP_OUTAGE=1 python3 -I -c '
+out=$(cd / && env TMPDIR="$T/outer" XDG_CACHE_HOME=/nowhere PR_TEST_NUM=9 PR_TEST_RUN=bad DIE_BEFORE=a DIE_AFTER=b DIE_ARM=c DIE_FLAG=/nowhere/flag LOSE_PUSH=/nowhere/lost TIP_OUTAGE=1 python3 -I -c '
 import sys, os
 sys.path.insert(0, sys.argv[1]); import hermetic
-print(sorted(k for k in os.environ if k.startswith(("PR_TEST_", "DIE_")) or k in ("LOSE_PUSH", "TIP_OUTAGE")))' "$SRC/tests" 2>&1)
-[ "$out" = "[]" ] && ok "hermetic.py: the variables the release tests' stubs read do not get through either" || no "hermetic.py stub variables: $out"
+print(sorted(k for k in os.environ if k.startswith(("PR_TEST_", "DIE_")) or k in ("LOSE_PUSH", "TIP_OUTAGE", "XDG_CACHE_HOME")))' "$SRC/tests" 2>&1)
+[ "$out" = "[]" ] && ok "hermetic.py: XDG_CACHE_HOME and the variables the release tests' stubs read do not get through either" || no "hermetic.py stub variables: $out"
 
 # 6b. the native stops: the first program on PATH named after a runtime's client is a native program of HERMETIC/stop, right after HERMETIC/bin,
 # that says the real tool is not available and exits 127. A local run's ladder passes over a script first on PATH and follows a plain launcher
@@ -225,6 +225,27 @@ missing-rc=1'
 [ "$rc" = 0 ] && [ "$out" = "$want" ] \
   && ok "lock helpers (shell): lock_waiters counts the writers blocked on a held lock, wait_lock_waiters returns when they are there, at once when a watched writer ended and at its deadline, hold_lock holds (bounded to 60 s) and release_lock lets go" \
   || no "lock helpers (shell): rc=$rc $out"
+# a lock whose taker has ended (`flock FD`), and a caller whose supplementary group is not mapped: the same answers in a pid and user namespace of its own
+cat > "$T/ns.sh" <<'EOF'
+#!/usr/bin/env bash
+set -u
+. "$1/tests/hermetic.sh"
+L=$HERMETIC/lockfile; exec 8>"$L"; flock 8
+flock -x "$L" true 8>&- & w1=$!
+flock -x "$L" true 8>&- & w2=$!
+wait_lock_waiters "$L" 2 $w1 $w2; echo "waiters-rc=$?"
+sleep 300 & w3=$!; LOCK_WAIT_SECS=1 wait_lock_waiters "$L" 3 $w3; echo "deadline-rc=$?"; kill $w3
+exec 8>&-; wait $w1 $w2; echo "after=$(lock_waiters "$L")"
+g=$(other_group); : > "$HERMETIC/g"; [ -z "$g" ] || chgrp "$g" "$HERMETIC/g" || echo "other_group gave $g"
+EOF
+want=$'waiters-rc=0\ndeadline-rc=1\nafter=0'
+out=$(timeout 120 bash "$T/ns.sh" "$SRC" 2>&1)
+[ "$out" = "$want" ] && ok "lock helpers (shell): the writers blocked on a lock whose taker has ended are counted" || no "a taker that ended: $out"
+ns=(bwrap --unshare-user --unshare-pid --dev-bind / / --proc /proc --)
+if "${ns[@]}" true 2>/dev/null; then
+  out=$(timeout 120 "${ns[@]}" bash "$T/ns.sh" "$SRC" 2>&1)
+  [ "$out" = "$want" ] && ok "lock helpers (shell): they are counted in a pid namespace of its own too, where /proc/locks leaves that lock out" || no "a taker that ended, in a namespace: $out"
+else echo "skip: a pid namespace of its own cannot be made here (bwrap)"; fi
 cat > "$T/lk.py" <<'EOF'
 import sys, os, fcntl, subprocess, time
 sys.path.insert(0, sys.argv[1]); import hermetic
