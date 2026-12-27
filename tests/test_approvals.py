@@ -144,7 +144,7 @@ class Reading(unittest.TestCase):
             self.assertFalse([x for x in A.still_asked(DOC) if verb in x])
         for what in ("a finish", "an upgrade"):
             self.assertIn(what + " whose conditions all hold", A.runs(DOC))
-            self.assertIn(what + " when a condition fails", A.still_asked(DOC))
+            self.assertTrue([s for s in A.still_asked(DOC) if s.startswith(what + " when a condition fails")], what)
         self.assertEqual(tuple(DOC["verbs"]["feature finish"]["checks"]), finish_auto.CHECKS)
 
     def test_what_a_table_asks_less_than_another(self):

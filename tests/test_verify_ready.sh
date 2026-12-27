@@ -65,7 +65,7 @@ run $F verify ra --checkpoint
     && saw '^  more: --checkpoint: the run goes on as a deliberate checkpoint' && ! grep -q '^qargi-refusal/1' "$T/e" && grep -q '^full suite: pass at ' "$T/o" \
     && [ "$(jq -r .result "$(rec ra)")" = pass ] && [ "$(nhist)" = $((h0 + 1)) ]; } \
   && ok "--checkpoint prints the same check as a note, runs the suite and records an ordinary pass" || no "checkpoint: rc=$rc $(out)"
-run $F finish ra
+run $F finish --without-review ra
 { [ "$rc" = 1 ] && saw 'develop has moved on since feature/ra was cut'; } && ok "and finish still refuses that head, as it did before" || no "finish after a checkpoint: rc=$rc $(out)"
 $F sync ra >/dev/null 2>&1; rm -f "$T/ran"
 run $F verify ra

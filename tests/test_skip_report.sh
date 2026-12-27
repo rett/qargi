@@ -98,7 +98,7 @@ jq 'del(.verify)' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$SE" approved
 
 # --- 6. the skip reference: written from the record of develop, one file for each identity
 refs() { find "$T/s/releases" -name 'app.skips-*.json' | sort; }
-finish() { local p; p=$($F finish "$1" 2>&1); $F finish "$1" --plan "$(tok <<<"$p")" --approved "merge it"; }   # NAME: the plan and its apply
+finish() { local p; p=$($F finish --without-review "$1" 2>&1); $F finish --without-review "$1" --plan "$(tok <<<"$p")" --approved "merge it"; }   # NAME: the plan and its apply
 DREC=$T/s/releases/app-develop.json
 [ -z "$(refs)" ] && ok "a run of a feature writes no reference" || no "early reference: $(refs)"
 setcmd 'printf "no acl\nno group\nend\n" >> "$SUITE_SKIPS"'; $F verify f >/dev/null 2>&1; run finish f
@@ -131,7 +131,7 @@ run $F verify g; r1=$rc; run $F status g
 touch "$T/good"; run $F verify g; r1=$rc; at='ran [0-9TZ:-]+; took [0-9]+s'
 run $F status g
 { [ "$r1" = 0 ] && saw '^full suite: pass at this head$' && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$"; } && ok "status prints a fail and the pass after it, at one commit" || no "fail then pass r1=$r1: $(out)"
-run $F finish g
+run $F finish --without-review g
 { [ "$rc" = 0 ] && saw "^  runs of this head, oldest first: fail \($at\), pass \($at\)$" && saw "^  lines not run: 2 \(the suite's own report\)$" && [ -n "$(tokof)" ]; } && ok "the finish plan prints both, and refuses nothing" || no "plan rc=$rc: $(out)"
 # runs of another host, of another command, and more than ten: written as the verbs write them
 h=$(git -C "$R" rev-parse feature/g); tree=$(git -C "$R" rev-parse 'feature/g^{tree}')
@@ -151,11 +151,11 @@ setcmd "test ! -e $T/red"; $F start k >/dev/null 2>&1; commit feature/k three; d
 passed() { rm -f "$T/red"; $F verify k >/dev/null 2>&1; jq -e '.result == "pass"' "$KREC" >/dev/null || no "setup: no recorded pass of k"; }
 refused() { # the finish plan, and the apply of the token TK made while the pass counted, are refused, status shows no run, and develop stays
   local why='the whole suite has no passing run at the head of feature/k' r1 r2
-  run $F finish k; r1=$rc; saw "$why" || return 1
-  run $F finish k --plan "$TK" --approved "merge it"; r2=$rc; saw "$why" || return 1
+  run $F finish --without-review k; r1=$rc; saw "$why" || return 1
+  run $F finish --without-review k --plan "$TK" --approved "merge it"; r2=$rc; saw "$why" || return 1
   run $F status k; [ "$r1" = 1 ] && [ "$r2" = 1 ] && saw '^full suite: not run on this branch$' && [ "$(git -C "$R" rev-parse develop)" = "$dev" ]
 }
-passed; run $F finish k; TK=$(tokof); [ -n "$TK" ] || no "setup: no finish token after the pass: $(out)"
+passed; run $F finish --without-review k; TK=$(tokof); [ -n "$TK" ] || no "setup: no finish token after the pass: $(out)"
 touch "$T/red"; PATH=$T/shim:$PATH run $F verify k; said=$(out)
 { [ "$rc" = 1 ] && grep -q "could not be written ($KREC): the suite failed at .* no longer counts" <<<"$said" && [ ! -e "$KREC" ] && refused; } \
   && ok "a fail that cannot be recorded removes the older pass, and finish refuses" || no "unrecorded fail: $(cat "$KREC" 2>&1) $said / $(out)"

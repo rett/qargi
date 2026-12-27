@@ -54,18 +54,18 @@ stepped() {
 
 # --- feature finish, cut off after the push
 $F start search >/dev/null 2>&1; commit_on feature/search s1.txt; $F verify search >/dev/null 2>&1
-t=$($F finish search | tok); d0=$(rev "$R" develop); s1=$(rev "$R" feature/search)
-DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-f $F finish search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+t=$($F finish --without-review search | tok); d0=$(rev "$R" develop); s1=$(rev "$R" feature/search)
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-f $F finish --without-review search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-f" ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$INTENT/app-feature-search.json" ] \
   && ok "(setup) the finish died after the push: origin has the merge, develop here does not, the intent record is there" || no "setup feature: rc=$rc origin=$(rev "$O" develop) local=$(rev "$R" develop) $(ls "$INTENT" 2>&1)"
-out=$($F finish search 2>&1); rc=$?; t2=$(tok <<<"$out")
+out=$($F finish --without-review search 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "was cut off" <<<"$out" && [ "$(rev "$R" develop)" = "$d0" ] && ok "a re-run says the finish was cut off, prints a plan token and changes nothing" || no "feature resume plan: rc=$rc $out"
 grep -q "^  merge into: develop; push: yes, to origin/develop (origin holds the merge already)$" <<<"$out" && ok "the plan of a cut-off feature finish names the merge destination and the push" || no "feature resume plan facts: $out"
 # the feature's commit was made with git (commit_on), so no journal line moved the branch from where feature start made it: the deletion still to come takes it
 grep -qxF "$(takes feature/search "$d0" "$s1")" <<<"$out" && ok "its plan lists the commit made with git on the feature branch, which the deletion still to come takes into the journal" || no "feature resume plan, journal line: $out"
-out=$($F finish search --plan 000000000000 --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan 000000000000 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(rev "$R" develop)" = "$d0" ] && ok "a wrong token completes nothing" || no "feature resume wrong token: rc=$rc $out"
-out=$($F finish search --plan "$t2" --approved "go on" 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t2" --approved "go on" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$R" feature/search)" = none ] && [ ! -e "$INTENT/app-feature-search.json" ] \
   && ok "applying the plan moves develop to what origin has, deletes the feature branch and removes the record" || no "feature resume apply: rc=$rc $out"
 [ "$(jq -rs '[.[] | select(.verb == "feature:finish")] | length' "$T/s/audit.log")" = 1 ] && ok "and the audit line is written once" || no "audit: $(cat "$T/s/audit.log")"
@@ -144,10 +144,10 @@ git -C "$R" worktree remove --force "$W"
 $F start busy >/dev/null 2>&1
 sleep 60 & sp=$!
 mkdir -p "$INTENT/app-feature-busy.json.run"; echo "$sp" > "$INTENT/app-feature-busy.json.run/pid"
-out=$($F finish busy 2>&1); rc=$?
+out=$($F finish --without-review busy 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "another finish of feature-busy is running" <<<"$out" && ok "a second finish of a name whose lock names a live process is refused" || no "lock live: rc=$rc $out"
 kill "$sp"; wait "$sp" 2>/dev/null
-out=$($F finish busy 2>&1); rc=$?
+out=$($F finish --without-review busy 2>&1); rc=$?
 [ $rc != 0 ] && ! grep -q "another finish" <<<"$out" && [ ! -d "$INTENT/app-feature-busy.json.run" ] && ok "and once that process is gone the lock is taken over and removed at exit" || no "lock dead: rc=$rc $out"
 # --- two takers of a stale lock cannot both get it: twelve verbs find a lock whose process is gone, at the same moment; one holds it (the others find its live
 # pid and stop, or, started late, find the lock freed and take it in their turn), and none enters while another holds it. The functions are the ones of

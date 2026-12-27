@@ -312,28 +312,28 @@ task() { git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXX
   echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; }
 $F start fa >/dev/null 2>&1; task ta; $F merge fa agent/ta >/dev/null 2>&1; $F verify fa >/dev/null 2>&1 || no "(setup) feature fa"
 D0=$(git -C "$R" rev-parse develop); OD0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)
-out=$($F finish fa 2>&1); t=$(tok <<<"$out")
+out=$($F finish --without-review fa 2>&1); t=$(tok <<<"$out")
 [ -n "$t" ] && grep -qxF "push addresses: '$T/origin.git' (the plan token covers these; a push to origin is refused if it goes elsewhere when it is made)" <<<"$out" \
   && ok "the plan of feature finish names the push addresses of origin" || no "feature finish plan: $out"
-git -C "$R" config remote.origin.pushurl "ssh://alice@pd.example.invalid/x.git"; ta=$($F finish fa 2>&1 | tok)
-git -C "$R" config remote.origin.pushurl "ssh://bob@pd.example.invalid/x.git"; out=$($F finish fa 2>&1); tb=$(tok <<<"$out")
-git -C "$R" config remote.origin.pushurl "https://someone:secret-tok@pd.example.invalid/x.git?access_token=fixture-only"; out2=$($F finish fa 2>&1); tc=$(tok <<<"$out2")
+git -C "$R" config remote.origin.pushurl "ssh://alice@pd.example.invalid/x.git"; ta=$($F finish --without-review fa 2>&1 | tok)
+git -C "$R" config remote.origin.pushurl "ssh://bob@pd.example.invalid/x.git"; out=$($F finish --without-review fa 2>&1); tb=$(tok <<<"$out")
+git -C "$R" config remote.origin.pushurl "https://someone:secret-tok@pd.example.invalid/x.git?access_token=fixture-only"; out2=$($F finish --without-review fa 2>&1); tc=$(tok <<<"$out2")
 git -C "$R" config --unset remote.origin.pushurl
 [ -n "$ta" ] && [ -n "$tb" ] && [ "$ta" != "$tb" ] && grep -qF "push addresses: 'ssh://bob@pd.example.invalid/x.git'" <<<"$out" \
   && [ -n "$tc" ] && ! grep -q "secret-tok\|fixture-only\|someone" <<<"$out2" && ! grep -q "secret-tok\|fixture-only" "$T/s/plans/$tc.json" \
   && ok "feature finish keeps the ssh account of a push address and neither shows nor stores its credentials" || no "feature finish push address spelling: $ta $tb $out $out2"
-git -C "$R" config remote.origin.pushurl "file://$T/h#1.git"; t=$($F finish fa 2>&1 | tok)
-git -C "$R" config remote.origin.pushurl "file://$T/h#2.git"; out=$($F finish fa --plan "$t" --approved go 2>&1); rc=$?
+git -C "$R" config remote.origin.pushurl "file://$T/h#1.git"; t=$($F finish --without-review fa 2>&1 | tok)
+git -C "$R" config remote.origin.pushurl "file://$T/h#2.git"; out=$($F finish --without-review fa --plan "$t" --approved go 2>&1); rc=$?
 git -C "$R" config --unset remote.origin.pushurl
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$D0" ] && ! has "$T/h#2.git" refs/heads/develop \
   && ok "a push address that differs from the approved one only in a part the plan does not show: feature finish refused (plan-stale, push-dest), develop not moved" || no "feature finish, address differing after a #: rc=$rc $out"
 git -C "$R" config remote.origin.pushurl "$T/other.git"
-out=$($F finish fa --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review fa --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$D0" ] \
   && ok "a push address changed after the plan of feature finish: refused (plan-stale, push-dest), develop not moved" || no "feature finish, address changed after the plan: rc=$rc $out"
 git -C "$R" config --unset remote.origin.pushurl
-out=$($F finish fa 2>&1); t=$(tok <<<"$out"); touch "$T/flag.merge"
-out=$(PATH=$T/shim:$PATH $F finish fa --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.merge"
+out=$($F finish --without-review fa 2>&1); t=$(tok <<<"$out"); touch "$T/flag.merge"
+out=$(PATH=$T/shim:$PATH $F finish --without-review fa --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.merge"
 [ $rc = 1 ] && grep -qF "qargi: the plan covered the push of develop to origin at '$T/origin.git', and a push to origin goes to '$T/other.git' now: nothing was pushed" <<<"$out" \
   && grep -qF "nothing was pushed and develop here was not moved: run qargi feature finish fa again for a plan of the push to origin as it is now" <<<"$out" \
   && [ "$(git -C "$R" rev-parse develop)" = "$D0" ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" = "$OD0" ] && ! has "$T/other.git" refs/heads/develop \
@@ -343,8 +343,8 @@ git -C "$R" config --unset remote.origin.pushurl
 # origin's develop moves to the feature's head after the fetch of the finish and before its push (a git in front of the real one does it at the merge, in origin
 # itself, so no remote-tracking ref here follows): the journal line of the push starts where the push found it, not at the remote-tracking ref of the fetch
 FH=$(git -C "$R" rev-parse feature/fa)
-out=$($F finish fa 2>&1); t=$(tok <<<"$out"); touch "$T/flag.fadv"
-out=$(PATH=$T/shim:$PATH $F finish fa --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.fadv"
+out=$($F finish --without-review fa 2>&1); t=$(tok <<<"$out"); touch "$T/flag.fadv"
+out=$(PATH=$T/shim:$PATH $F finish --without-review fa --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.fadv"
 [ $rc = 0 ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] && [ "$(git -C "$R" rev-parse develop)" != "$D0" ] \
   && ok "with origin as the plan showed it, feature finish pushes develop" || no "feature finish: rc=$rc $out"
 jq -e --arg o "$FH" --arg n "$(git -C "$R" rev-parse develop)" -s \
@@ -359,8 +359,8 @@ t1=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "
 lb=$($DA plan show "$t1" --json 2>/dev/null | jq -r '[.lines[].label] | join(" ")')
 [ -n "$t1" ] && [ "$t1" = "$t2" ] && [ "$lb" = "project branch head develop keep delete-merged origin-branch push proof" ] && ! $F finish fb --keep 2>&1 | grep -q '^push addresses:' \
   && ok "a local-only feature finish does not read the push addresses: the same token whatever they are, and the basis without push-dest" || no "local-only feature finish: $t1 $t2 [$lb]"
-t=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$T/other.git"
-out=$($F finish fb --keep --plan "$t" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
+t=$($F finish --without-review fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$T/other.git"
+out=$($F finish --without-review fb --keep --plan "$t" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
 [ $rc = 0 ] && ! grep -q "push-dest" <<<"$out" && ok "and its apply goes on with another push address, as it pushes nothing" || no "local-only feature finish apply: rc=$rc $out"
 
 # --- a push address that the ref journal spells as it spells the fetch address (it drops .git) is still another repository: $T/twin and $T/twin.git are two, so
@@ -371,7 +371,7 @@ git -C "$R" remote set-url origin "$T/twin.git"; git -C "$R" config remote.origi
 $F start fj >/dev/null 2>&1; task tj; $F merge fj agent/tj >/dev/null 2>&1; $F verify fj >/dev/null 2>&1 || no "(setup) feature fj"
 TD0=$("$RG" -C "$T/twin.git" rev-parse refs/heads/develop)
 jn0=$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)
-t=$($F finish fj 2>&1 | tok); out=$($F finish fj --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review fj 2>&1 | tok); out=$($F finish --without-review fj --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$("$RG" -C "$T/twin" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] && [ "$("$RG" -C "$T/twin.git" rev-parse refs/heads/develop)" = "$TD0" ] \
   && [ "$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = "$jn0" ] \
   && grep -q "the push of refs/heads/develop is not journaled (origin's push address is not its fetch address" <<<"$out" \
@@ -385,7 +385,7 @@ git init -q --bare "$T/other2.git"
 git -C "$R" config remote.origin.pushurl "$T/origin.git"; git -C "$R" config --add remote.origin.pushurl "$T/other2.git"
 $F start fc >/dev/null 2>&1; task tc; $F merge fc agent/tc >/dev/null 2>&1; $F verify fc >/dev/null 2>&1 || no "(setup) feature fc"
 jn0=$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)
-t=$($F finish fc 2>&1 | tok); out=$($F finish fc --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review fc 2>&1 | tok); out=$($F finish --without-review fc --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$("$RG" -C "$T/other2.git" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] \
   && [ "$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = "$jn0" ] \
   && grep -q "the push of refs/heads/develop is not journaled (the push went to 2 push addresses of origin, and a journal line names one repository)" <<<"$out" \
@@ -397,9 +397,9 @@ git -C "$R" config --unset-all remote.origin.pushurl
 git -C "$R" config remote.origin.pushurl "$T/origin.git"; git -C "$R" config --add remote.origin.pushurl "$T/other3.git"
 $F start fd >/dev/null 2>&1; task td; $F merge fd agent/td >/dev/null 2>&1; $F verify fd >/dev/null 2>&1 || no "(setup) feature fd"
 D3=$(git -C "$R" rev-parse develop)
-t=$($F finish fd 2>&1 | tok); out=$($F finish fd --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review fd 2>&1 | tok); out=$($F finish --without-review fd --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && [ -f "$T/s/finish-intent/pd-feature-fd.json" ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" != "$D3" ] || no "(setup) the finish of fd stopped at the refusing address: rc=$rc $out"
-out=$($F finish fd 2>&1); rc=$?
+out=$($F finish --without-review fd 2>&1); rc=$?
 [ $rc = 1 ] && grep -qF "is not complete at every push address of origin: the push address $T/other3.git has refs/heads/develop at nothing" <<<"$out" && ! grep -q "plan token" <<<"$out" \
   && [ "$(git -C "$R" rev-parse develop)" = "$D3" ] && [ -f "$T/s/finish-intent/pd-feature-fd.json" ] \
   && ok "a finish cut short with one push address refusing is not completed from the answer of origin's fetch address: every push address must hold the push" || no "resume with a refusing push address: rc=$rc $out"

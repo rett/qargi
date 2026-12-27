@@ -35,7 +35,7 @@ def suite(ago, project, name, eid, result="pass"):
 
 
 def NOT_SAID(n):
-    return {"unmet": [], "all_met": 0, "no_sign_off": 0, "sign_off_unknown": 0, "not_said": n}
+    return {"unmet": [], "all_met": 0, "no_sign_off": 0, "without_review": 0, "sign_off_unknown": 0, "not_said": n}
 
 
 GO = MARK + " go ahead"
@@ -118,7 +118,7 @@ class Report(Case):
                     line(5 * DAY, "feature:finish", asked("d", "m4", "rule"), "")])                    # the end of a line with words and no words: no fact is taken from it
         got = self.doc()["finishes"][0]
         self.assertEqual((got["with_words"], got["without_words"], got["asked"]), (4, 1, {
-            "unmet": [{"condition": "deploy", "finishes": 2}, {"condition": "review", "finishes": 1}], "all_met": 1, "no_sign_off": 1, "sign_off_unknown": 0, "not_said": 1}))
+            "unmet": [{"condition": "deploy", "finishes": 2}, {"condition": "review", "finishes": 1}], "all_met": 1, "no_sign_off": 1, "without_review": 0, "sign_off_unknown": 0, "not_said": 1}))
         out = self.qargi("report", "approvals")
         self.assertIn("\n  asked for: deploy 2, review 1, nothing, every condition held 1; 1 without a sign-off\n  the line of 1 finish with words does not say what it was asked for\n", out)
 
@@ -127,6 +127,13 @@ class Report(Case):
         got = self.doc()["finishes"][0]["asked"]
         self.assertEqual((got["no_sign_off"], got["sign_off_unknown"], got["not_said"]), (1, 1, 0))
         self.assertIn("; 1 without a sign-off; 1 where the line does not say whether there was one\n", self.qargi("report", "approvals"))
+
+    def test_words_for_a_finish_without_a_review_are_counted_apart(self):
+        end = asked("b", "m2", "review").replace("the owner's words,", "the owner's words for a finish without a review,")
+        self.write([line(DAY, "feature:finish", asked("a", "m1", "review"), GO), line(DAY - 9, "feature:finish", end, GO), line(DAY - 99, "feature:finish", end.replace("m2", "m3").replace(", with", ", begun with"), "")])
+        got = self.doc()["finishes"][0]
+        self.assertEqual((got["with_words"], got["asked"]["no_sign_off"], got["asked"]["without_review"], got["asked"]["not_said"]), (3, 3, 2, 0))
+        self.assertIn("; 3 without a sign-off (2 on words for exactly that)\n", self.qargi("report", "approvals"))
 
     def test_a_line_whose_end_and_words_disagree_gives_no_fact(self):
         begun = asked("a", "m1", "rule", "00aa").replace("with the owner's", "begun with the owner's")

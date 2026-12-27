@@ -68,7 +68,7 @@
 verb=${1:-}; shift || true
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="feature $verb"
-NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT='' SCRATCH=''
+NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT='' SCRATCH='' NOREVIEW=''
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
@@ -79,7 +79,7 @@ while [ $# -gt 0 ]; do
     --again) AGAIN=1; shift;;
     --scratch) need_val "$1" $#; SCRATCH=$2; shift 2;;
     --checkpoint) CHECKPOINT=1; shift;;
-    --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
+    --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --without-review) NOREVIEW=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
     -*) usage_die "unknown option $1";;
     *) if [ -z "$NAME_ARG" ]; then NAME_ARG=$1; else EXTRA=$1; fi; shift;;
   esac
@@ -100,6 +100,7 @@ export RESOLVED
 [ -z "$SCRATCH" ] || [ "$verb" = review ] || usage_die "--scratch belongs to feature review"
 [ -z "$ON_DEST" ] || [ -z "$WAIVE_SET" ] || usage_die "--waive-environment does not go with --on: a part of verify.environment is waived for a run on this host only"
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
+[ -z "$NOREVIEW" ] || [ "$verb" = finish ] || usage_die "--without-review belongs to feature finish"
 [ -z "$EXPECT_TREE" ] || [ "$verb" = merge ] || [ "$verb" = finish ] || usage_die "--expect-tree belongs to feature merge and feature finish"
 case $verb in start|sync|merge|review|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, review, verify and finish";; esac
 . "$(dirname "$0")/gitflow.sh"
@@ -1004,9 +1005,9 @@ feature_finish_tail() {
   if [ -n "$JMEMB" ] && ! intent_marked "$key" members; then join_land; intent_mark "$key" members; fi   # a join: each member whose head develop holds lands
   if ! intent_marked "$key" audit; then
     # what the finish was begun with: the gate of a completion without words has read the conditions again
-    { read -r AC_RUN; read -r AC_ENTRY; read -r AC_UNMET; read -r worded; } < <(jq -r '.ctx.facts // {} | .run // "", .review // "", .unmet // "", (.words == true)' "$(intent_file "$key")")
-    if [ -n "$APPROVED" ]; then why="with the owner's words, unmet ${AC_UNMET:-unknown}"
-    elif [ "$worded" = true ]; then why="begun with the owner's words, unmet ${AC_UNMET:-unknown}"
+    { read -r AC_RUN; read -r AC_ENTRY; read -r AC_UNMET; read -r worded; read -r WR; } < <(jq -r '.ctx.facts // {} | .run // "", .review // "", .unmet // "", (.words == true), (if .without_review == true then "true" else "" end)' "$(intent_file "$key")")
+    if [ -n "$APPROVED" ]; then why=$(auto_said "$WR")
+    elif [ "$worded" = true ]; then why="begun $(auto_said "$WR")"
     else why="by qargi's rule"; fi
     audit_log "feature:finish" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $why"
     intent_mark "$key" audit
@@ -1051,13 +1052,13 @@ feat_dry_end() {
   echo "not run in a dry run: the finish itself (the merge into develop, where a conflict is found when it is made, the push of develop and the deletion of the branches)"
   exit 0
 }
-# auto_conditions HEAD DEVELOP -> the conditions of a finish without the owner's words (lib/finish_auto.py): AC, one ID<TAB>ok|no<TAB>TEXT each, AC_WORDS, the ids that take
-# words, AC_REVIEW, set when the sign-off is missing, AC_UNMET, both or none, AC_RUN and AC_ENTRY, the suite run and the sign-off that count. An answer not
-# whole is one condition that fails.
-# What the finish sends to origin is asked here, live (push_tip, at its push addresses): pushd, rdel and the members' rdel are the caller's, and AUTO_LANDED is
-# the merge when origin has it already (feature_finish_resume).
-AUTO_LANDED=''
-AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY='' AC_UNMET=''
+# auto_conditions HEAD DEVELOP -> the conditions of a finish without the owner's words (lib/finish_auto.py): AC, one ID<TAB>ok|no<TAB>TEXT each, AC_WORDS, the ids that
+# take words, AC_REVIEW, set when the sign-off is missing, AC_SIGNED, when it is known to be there, AC_UNMET, words and review or none, AC_RUN and
+# AC_ENTRY, the run and the sign-off that count. An answer not whole is one condition that fails.
+# What the finish sends to origin is asked here, live: pushd, rdel and the members' rdel are the caller's, AUTO_LANDED is the merge when origin has it
+# already.
+AUTO_LANDED='' WR=''   # WR: true when the finish goes without a review on the owner's words for that
+AC=() AC_WORDS='' AC_REVIEW='' AC_SIGNED='' AC_RUN='' AC_ENTRY='' AC_UNMET=''
 auto_conditions() {
   local out row dests='' re=$'^run\t[^\n]*\nentry\t[^\n]*(\n[a-z]+\t(ok|no)\t[^\n]*)+\nend$'
   local -a sent=()
@@ -1069,19 +1070,25 @@ auto_conditions() {
   if [ -n "$rdel" ] || jq -e 'any(.[]?; .rdel != "")' <<<"${JMEMB:-[]}" >/dev/null; then sent+=(--delete); fi
   [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
   out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" --record "$(rec "$BR")" --skips "$(skips_reference "$TESTCMD" "${SUITE_ENV_ID:-}")" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
-  AC=() AC_WORDS='' AC_REVIEW='' AC_RUN='' AC_ENTRY=''
+  AC=() AC_WORDS='' AC_REVIEW='' AC_SIGNED='' AC_RUN='' AC_ENTRY=''
   if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips paths rule seat checks deploy origin data tool end " ]; then
     mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:11}")
   else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
   for row in "${AC[@]}"; do
-    case $row in *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1 AC_ENTRY=none;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
+    case $row in review$'\tok\t'*) AC_SIGNED=1;; *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1 AC_ENTRY=none;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
   done
   AC_UNMET=${AC_REVIEW:+review}; AC_UNMET+=${AC_WORDS:+${AC_UNMET:+,}$AC_WORDS}; AC_UNMET=${AC_UNMET:-none}
 }
-# auto_words HEAD DEVELOP -> the same for an apply with the owner's words: read for the audit line, they stop nothing
-auto_words() {
+# A finish without a review (--without-review) is asked for on its own: NRKEY is what the plan said of the missing sign-off, under the token, so that words given while there was
+# no review are none for a head that a later review sent back
+NRKEY=''
+noreview_key() { printf '%s' "${AC[0]}" | sha256sum | cut -c1-40; }
+# noreview_plan HEAD DEVELOP -> NRKEY; the option is dropped when the head has a sign-off
+noreview_plan() {
+  [ -n "$NOREVIEW" ] || return 0
   auto_conditions "$1" "$2"
-  [ -z "$AC_REVIEW" ] || echo "note: $BR has no sign-off at its head ${1:0:7}; the owner's words let it go without a review ($(auto_rows failing | sed -n 's/^  review: missing: //p'))" >&2
+  if [ -z "$AC_SIGNED" ]; then NRKEY=$(noreview_key)
+  else NOREVIEW=''; echo "note: --without-review does nothing here: the head has a sign-off" >&2; fi
 }
 # auto_rows [ID,...] -> the lines of AC as a plan or a refusal prints them; with ids those of the conditions that fail alone
 auto_rows() { printf '%s\n' "${AC[@]}" | awk -F'\t' -v only="${1:+1}" '!only || $2 == "no" { printf "  %s: %s%s\n", $1, ($2 == "ok" ? "" : $1 == "review" ? "missing: " : "needs words: "), $3 }'; }
@@ -1092,16 +1099,25 @@ auto_plan() {
   echo "without the owner's words, when all of these hold (read again at the apply; the gates above are for every finish):"
   auto_rows
   AUTO=''
-  if [ -n "$AC_WORDS" ]; then echo "needs the owner's words: $AC_WORDS$([ -z "$AC_REVIEW" ] || echo "; and first a review, which is not asked for but got: qargi feature review $NAME_ARG")"
+  [ -z "$AC_SIGNED" ] || NOREVIEW=''
+  if [ -n "$NOREVIEW" ]; then echo "asks the owner for a finish without a review: nobody has signed off ${1:0:7} of $BR${AC_WORDS:+; and for: $AC_WORDS}"
+  elif [ -n "$AC_WORDS" ]; then echo "needs the owner's words: $AC_WORDS$([ -z "$AC_REVIEW" ] || echo "; and first a review, which is not asked for but got: qargi feature review $NAME_ARG")"
   elif [ -n "$AC_REVIEW" ]; then AUTO=1; echo "needs no words of the owner but a review first, which is not asked for but got: qargi feature review $NAME_ARG"
   else AUTO=1; echo "needs no words of the owner: every condition holds now"; fi
-  [ -n "$AUTO" ] || echo "what a yes covers: the merge of $BR at ${1:0:7}, on which the whole suite passed, into develop${pushd:+, the push of develop to origin}$([ -n "$KEEP" ] || echo ", the deletion of the branch${rdel:+, on origin too}")$([ -z "$JMEMB" ] || echo ", and the same for each member named above")$([[ ,$AC_WORDS, != *,skips,* ]] || echo ", and that the lines this run did not run become the list of develop")$([ -z "$AC_REVIEW" ] || echo ". Nobody has signed off this head: a yes would let it go without a review")"
+  [ -n "$AUTO" ] || echo "what a yes covers: ${NOREVIEW:+a finish without a review: }the merge of $BR at ${1:0:7}, on which the whole suite passed, into develop${pushd:+, the push of develop to origin}$([ -n "$KEEP" ] || echo ", the deletion of the branch${rdel:+, on origin too}")$([ -z "$JMEMB" ] || echo ", and the same for each member named above")$([[ ,$AC_WORDS, != *,skips,* ]] || echo ", and that the lines this run did not run become the list of develop")"
+  # a cut-off finish is completed as it began (auto_resume_gate)
+  [ -n "$AC_SIGNED$NOREVIEW$RESUMING" ] || echo "the owner's words do not stand for the missing review; only when the owner says exactly that, a finish without a review: qargi feature finish $NAME_ARG --without-review shows its plan"
 }
 # auto_gate HEAD DEVELOP -> for an apply without the owner's words: refused in a member's run, and when a condition does not hold now (finish-needs-review: the lead gets it;
-# finish-needs-words: each reason). With words it asks nothing. It is called once the token fits, and again right before the first change that others see
+# finish-needs-words: each reason). With words only the sign-off is asked for, or what stands in for it (NRKEY). It is called once the token fits, and again right before the first change
+# that others see
 auto_gate() {
   local mrc=0
-  [ -z "$APPROVED" ] || return 0
+  if [ -n "$APPROVED" ]; then
+    auto_conditions "$1" "$2"
+    if [ -n "$AC_SIGNED" ] || [ "$(noreview_key)" = "$NRKEY" ]; then return 0; fi
+    noreview_refuse "$1"
+  fi
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$SIGNOFF")" || mrc=$?
   case $mrc in
     3) ;;
@@ -1112,8 +1128,16 @@ auto_gate() {
   if [ -z "$AC_REVIEW$AC_WORDS" ]; then return 0; fi
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
   REFUSE_MORE="$(auto_rows failing | sed '1s/^  //')"$'\n'"  $(finish_tree_done)"
+  if [ -n "$NOREVIEW" ]; then refuse finish-needs-words branch="$BR" conditions="$AC_UNMET"; fi
   if [ -n "$AC_REVIEW" ]; then refuse finish-needs-review branch="$BR" head="${1:0:12}"; else refuse finish-needs-words branch="$BR" conditions="$AC_WORDS"; fi
 }
+noreview_refuse() {
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+  REFUSE_MORE="$(auto_rows failing | sed -n '1s/^  //p')"$'\n'"  the owner's words were given for the finish, $([ -z "$NRKEY" ] && echo "not for one without a review" || echo "and what the reviews say of this head changed since the plan")"$'\n'"  $(finish_tree_done)"
+  refuse finish-needs-review branch="$BR" head="${1:0:12}"
+}
+# auto_said WITHOUT-REVIEW -> how an audit line names the words of the owner
+auto_said() { printf "with the owner's words%s, unmet %s" "${1:+ for a finish without a review}" "${AC_UNMET:-unknown}"; }
 # auto_facts MERGE OLD -> what the audit line of a finish holds beside the name: the head, the merged tree, develop before, the whole-suite run and the sign-off
 auto_facts() { printf 'merge %s head %s tree %s develop-before %s suite-run %s review %s' "$1" "$h" "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$1^{tree}")" "$2" "${AC_RUN:-unknown}" "${AC_ENTRY:-unknown}"; }
 # auto_begun -> true when the audit log says that this very finish was begun without words and develop holds the merge it names: on origin, which intent_probe and
@@ -1131,7 +1155,13 @@ auto_begun() {
 # auto_resume_gate -> for the completion of a cut-off finish without the owner's words: it was begun without them (auto_begun), or nothing moved here yet and every condition holds
 # now. Else it is refused: the owner's words were for the finish that was cut off, and nobody can tell from its record what they were
 auto_resume_gate() {
-  [ -z "$APPROVED" ] || return 0
+  if [ -n "$APPROVED" ]; then
+    # a record without the key was written when any words of the owner let a finish go without a review: it is completed as it began
+    if [ "$WR" != true ] || [ -n "$NOREVIEW" ]; then return 0; fi
+    auto_conditions "$h" "$d0"
+    [ -n "$AC_SIGNED" ] || noreview_refuse "$h"
+    return 0
+  fi
   if auto_begun; then return 0; fi
   if [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then [ -z "$pushd" ] || AUTO_LANDED=$MERGED; auto_gate "$h" "$d0"; return 0; fi
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
@@ -1189,6 +1219,7 @@ feature_finish_resume() {
   # a join: the members of the record, each asked of the marshal as at the finish
   JMEMB=$(jq -c '.ctx.members // empty' "$f")
   WTS=$(jq -c '.ctx.worktrees // {}' "$f")
+  WR=$(jq -r '.ctx.facts.without_review? // ""' "$f")
   for n in $(jq -r '.[]?.name' <<<"${JMEMB:-[]}"); do if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi; done
   tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
          | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
@@ -1206,10 +1237,11 @@ feature_finish_resume() {
   [ -n "$KEEP" ] || intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
   if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
+    if [ "$WR" = true ]; then auto_conditions "$h" "$d0"; [ -n "$AC_SIGNED" ] || NOREVIEW=1; fi
     if auto_begun; then AUTO=1; echo "needs no words of the owner: this finish was begun without them, and develop holds its merge"
     elif [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then [ -z "$pushd" ] || AUTO_LANDED=$MERGED; auto_plan "$h" "$d0"
-    else echo "needs the owner's words: the audit log does not say that this finish was begun without them"; fi
-    echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
+    else echo "needs the owner's words${NOREVIEW:+ for a finish without a review, as it began}: the audit log does not say that this finish was begun without them"; fi
+    echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
     [ -n "$DRY_RUN" ] || exit 0
   fi
   [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "record${RD_FRESH:+ push-dest}${EXPECT_TREE:+ expect-tree}" feat_resume_checks
@@ -1515,9 +1547,10 @@ case $verb in
     if [ -n "$pushd" ] || [ -n "$rdel" ] || [ -n "$JRDEL" ]; then origin_dest; pdest=$OD_DEST pfp=$OD_FP plabel=push-dest; fi
     # what a yes would make the list of develop is under the token (skips_reference_keep)
     slabel=''; ! jq -e 'has("skips") and (has("remote") | not)' "$(rec "$BR")" >/dev/null 2>&1 || [ "$(skips_local < "$(rec "$BR")" | jq -r .ok)" = true ] || slabel=$(jq -c .skips "$(rec "$BR")" | sha256sum | cut -c1-40)
+    noreview_plan "$h" "$d0"
     # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; [ -z "$NRKEY" ] || printf '%s\n' "$NRKEY"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}${NRKEY:+ without-review:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     trailer_plan_line "$BR" "$h"   # with the rule on, that no commit has a refused line; nothing with it off
@@ -1539,10 +1572,10 @@ case $verb in
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
       auto_plan "$h" "$d0"
-      echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
+      echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}${NRKEY:+ without-review}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"
@@ -1610,14 +1643,16 @@ case $verb in
       refuse plan-stale moved=push-dest
     fi
     # the conditions once more, for what arrived while the merge was made and scanned, and the line that says this finish began, before anything moves
-    if [ -z "$APPROVED" ]; then auto_gate "$h" "$d0"; why="by qargi's rule"
-    else auto_words "$h" "$d0"; why="with the owner's words, unmet ${AC_UNMET:-unknown}"; fi
+    auto_gate "$h" "$d0"
+    [ -z "$NRKEY" ] || [ -n "$AC_SIGNED" ] || WR=true
+    if [ -z "$APPROVED" ]; then why="by qargi's rule"; else why=$(auto_said "$WR"); fi
+    [ -z "$WR" ] || echo "note: $BR goes without a review, on the owner's words for that ($(auto_rows failing | sed -n '1s/^ *//p'))" >&2
     audit_log "feature:finish-begin" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $why"
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
-      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" \
+      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" --argjson noreview "${WR:-false}" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],
-        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp, facts:{run:$run, review:$review, unmet:$unmet, words:$words}} + (if $members == [] then {} else {members:$members} end) + (if $wts == {} then {} else {worktrees:$wts} end)), done:[]}')"
+        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp, facts:{run:$run, review:$review, unmet:$unmet, words:$words, without_review:$noreview}} + (if $members == [] then {} else {members:$members} end) + (if $wts == {} then {} else {worktrees:$wts} end)), done:[]}')"
     if [ -n "$pushd" ]; then
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the journal line names, read with the push addresses right before the push

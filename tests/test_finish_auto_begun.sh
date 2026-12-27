@@ -11,8 +11,10 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=finish_auto_setup.sh
 . tests/finish_auto_setup.sh
 log=$S/audit.log
-cut_off() { # NAME [OPTION...]: a finish of NAME that is cut off after its push; the plan of its completion is in $T/o, its token in TOK
-  local n=$1; shift; plan "$n"; d0=$(tip develop); PUSH_MODE=lie finish "$n" --plan "$TOK" "$@"
+cut_off() { # NAME [--without-review] [OPTION...]: a finish of NAME that is cut off after its push; the plan of its completion is in $T/o, its token in TOK
+  local n=$1 o=''; shift; [ "${1:-}" != --without-review ] || o=$1
+  # shellcheck disable=SC2086  # an option or none
+  plan "$n" $o; d0=$(tip develop); PUSH_MODE=lie finish "$n" --plan "$TOK" "$@"
   [ "$rc" = 1 ] && [ "$(otip develop)" != "$d0" ] && [ "$(tip develop)" = "$d0" ] || no "(setup) the finish of $n was not cut off after its push: rc=$rc $(out)"
   plan "$n"
 }
@@ -77,7 +79,7 @@ git -C "$R" update-ref refs/heads/develop "$(jq -r '.refs[0].new' "$S/finish-int
 norules; answers 'del(.branches.push_develop)'; git -C "$R" push -q origin develop
 
 # begun with words
-feature rc 'echo c > c.txt'; verify rc; rules person finish '"ask"'; cut_off rc --approved "yes, finish rc"
+feature rc 'echo c > c.txt'; verify rc; rules person finish '"ask"'; cut_off rc --without-review --approved "yes, finish rc"
 s0=$(state rc); finish rc --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && [ "$(state rc)" = "$s0" ] && ok "a finish that began with words is not completed without them while a condition fails" || no "with words: rc=$rc $(out)"
 # develop moved here already: the conditions cannot be read of it any more
@@ -87,11 +89,11 @@ plan rc; saw "^needs the owner's words: the audit log does not say" && s0=$(stat
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=begun"' "$T/e" && [ "$(state rc)" = "$s0" ] && ok "once develop moved here, only the line or the words complete it" || no "moved: rc=$rc $(out)"
 finish rc --plan "$TOK" --approved "yes, finish rc"; [ "$rc" = 0 ] && [ "$(tip feature/rc)" = none ] && ok "with words it is completed as before" || no "with words: rc=$rc $(out)"
 lines() { jq -r --arg n "app $1 " 'select((.verb | startswith("feature:finish")) and (.detail | startswith($n))) | "\(.verb)|\(.approved)|\(.detail | sub("^.* review "; ""))"' "$log"; }
-[ "$(lines rc)" = "feature:finish-begin|yes, finish rc|none, with the owner's words, unmet review,rule"$'\n'"feature:finish|yes, finish rc|none, with the owner's words, unmet review,rule" ] \
+[ "$(lines rc)" = "feature:finish-begin|yes, finish rc|none, with the owner's words for a finish without a review, unmet review,rule"$'\n'"feature:finish|yes, finish rc|none, with the owner's words for a finish without a review, unmet review,rule" ] \
   && ok "and both its lines have the words and what was unmet as it began" || no "lines of rc: $(lines rc)"
 feature ri 'echo i > i.txt'; verify ri; rules person finish '"ask"'; w0=$("$DA" report approvals --project app --json | jq '.finishes[0].with_words')
-cut_off ri --approved "yes, finish ri"; norules; review ri; plan ri; finish ri --plan "$TOK"
-[ "$rc" = 0 ] && [ "$(tip feature/ri)" = none ] && [ "$(lines ri)" = "feature:finish-begin|yes, finish ri|none, with the owner's words, unmet review,rule"$'\n'"feature:finish||none, begun with the owner's words, unmet review,rule" ] \
+cut_off ri --without-review --approved "yes, finish ri"; norules; review ri; plan ri; finish ri --plan "$TOK"
+[ "$rc" = 0 ] && [ "$(tip feature/ri)" = none ] && [ "$(lines ri)" = "feature:finish-begin|yes, finish ri|none, with the owner's words for a finish without a review, unmet review,rule"$'\n'"feature:finish||none, begun with the owner's words for a finish without a review, unmet review,rule" ] \
   && ok "one that began with words and is completed with the plan token alone says so, with what was unmet then" || no "begun with words: rc=$rc $(out) $(lines ri)"
 [ "$("$DA" report approvals --project app --json | jq -r '.finishes[0].with_words')" = $((w0 + 1)) ] && run "$DA" lead status app && ! saw '^  no words .*[(, ]ri[,)]' && ok "and the report counts it once, as one with words" || no "report of ri: $w0 $(out)"
 

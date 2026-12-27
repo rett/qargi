@@ -38,23 +38,23 @@ INTENT=$T/s/finish-intent
 
 # --- a push that exits non-zero: it may have reached origin (the answer was lost) or not; the record (and the release's tag) stay, and the re-run asks origin
 $F start lie >/dev/null 2>&1; commit_on feature/lie l1.txt; $F verify lie >/dev/null 2>&1
-t=$($F finish lie | tok); d0=$(rev "$R" develop)
-out=$(PUSH_MODE=lie $F finish lie --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review lie | tok); d0=$(rev "$R" develop)
+out=$(PUSH_MODE=lie $F finish --without-review lie --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$INTENT/app-feature-lie.json" ] && grep -q "origin may hold the merge anyway" <<<"$out" && ! grep -q "nothing was changed locally or on origin" <<<"$out" \
   && ok "feature: a push that reached origin but exited 1 keeps the record and says origin may hold the merge" || no "feature lie: rc=$rc $out"
-out=$($F finish lie 2>&1); rc=$?; t2=$(tok <<<"$out")
+out=$($F finish --without-review lie 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "was cut off" <<<"$out" && ok "the re-run asks origin and offers to complete the finish" || no "feature lie re-run: rc=$rc $out"
-out=$($F finish lie --plan "$t2" --approved go 2>&1); rc=$?
+out=$($F finish --without-review lie --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$INTENT/app-feature-lie.json" ] && ok "and the finish completes: develop here is what origin has, the record is gone" || no "feature lie apply: rc=$rc $out"
 $F start bad >/dev/null 2>&1; commit_on feature/bad b1.txt; $F verify bad >/dev/null 2>&1
-t=$($F finish bad | tok); d0=$(rev "$R" develop); od=$(rev "$O" develop); b1=$(rev "$R" feature/bad)
-out=$(PUSH_MODE=fail $F finish bad --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review bad | tok); d0=$(rev "$R" develop); od=$(rev "$O" develop); b1=$(rev "$R" feature/bad)
+out=$(PUSH_MODE=fail $F finish --without-review bad --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && [ "$(rev "$O" develop)" = "$od" ] && [ -f "$INTENT/app-feature-bad.json" ] && ok "feature: a push that really failed also keeps the record" || no "feature bad: rc=$rc $out"
-out=$($F finish bad 2>&1); rc=$?; t2=$(tok <<<"$out")
+out=$($F finish --without-review bad 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "stopped before anything reached origin" <<<"$out" && ! grep -q "was cut off" <<<"$out" && [ -f "$INTENT/app-feature-bad.json" ] && ok "the re-run finds origin unchanged and starts over with a fresh plan (the plan alone keeps the record)" || no "feature bad re-run: rc=$rc $out"
 grep -qxF "  journal: takes 1 commit made with git on feature/bad (${d0:0:7}..${b1:0:7}): journaled with the deletion, so a run prepared before it still verifies" <<<"$out" \
   && ok "and the fresh plan lists the commit made with git on the feature branch, which the deletion takes into the ref journal" || no "feature bad re-run, journal line: $out"
-out=$($F finish bad --plan "$t2" --approved go 2>&1); rc=$?
+out=$($F finish --without-review bad --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$O" develop)" != "$od" ] && [ ! -e "$INTENT/app-feature-bad.json" ] && ok "and that finish goes through" || no "feature bad apply: rc=$rc $out"
 rel_ready() { # VERSION: a release branch ready to finish
   commit_on develop "r$1.txt"; $REL verify "$1" >/dev/null 2>&1
@@ -88,14 +88,14 @@ chmod +x "$T/up" "$T/rp"
 git -C "$R" config remote.origin.url "$V"; git -C "$R" config remote.origin.uploadpack "$T/up"; git -C "$R" config remote.origin.receivepack "$T/rp"
 git -C "$R" config remote.origin.pushurl "$V"; git -C "$R" config --add remote.origin.pushurl "$M"
 $F start px >/dev/null 2>&1; commit_on feature/px p1.txt; $F verify px >/dev/null 2>&1
-t=$($F finish px | tok); d0=$(rev "$R" develop)
-out=$(PUSH_MODE=lie $F finish px --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review px | tok); d0=$(rev "$R" develop)
+out=$(PUSH_MODE=lie $F finish --without-review px --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && [ -f "$INTENT/app-feature-px.json" ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$M" develop)" = "$(rev "$O" develop)" ] || no "(setup) the cut-off finish of px: rc=$rc $out"
-out=$($F finish px 2>&1); rc=$?; t2=$(tok <<<"$out")
+out=$($F finish --without-review px 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "was cut off" <<<"$out" \
   && grep -qxF "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: '$M'" <<<"$out" \
   && ok "completing a cut-off finish asks origin's fetch address through origin, with its settings, and says which push address was asked without them" || no "resume through origin's settings: rc=$rc $out"
-out=$($F finish px --plan "$t2" --approved go 2>&1); rc=$?
+out=$($F finish --without-review px --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$INTENT/app-feature-px.json" ] && ok "and the finish completes" || no "resume through origin's settings, apply: rc=$rc $out"
 git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset remote.origin.uploadpack; git -C "$R" config --unset remote.origin.receivepack
 git -C "$R" config remote.origin.url "$O"
@@ -122,16 +122,16 @@ t3=$($REL finish 0.6.0 2>&1 | tok); out=$($REL finish 0.6.0 --plan "$t3" --appro
   && ok "and with origin as the plan showed it the finish completes, leaving origin's release branch for the lead to delete" || no "resume of a record without push addresses, apply: rc=$rc $out"
 # the same for a feature finish whose record names no push addresses
 $F start fy >/dev/null 2>&1; commit_on feature/fy y1.txt; $F verify fy >/dev/null 2>&1
-t=$($F finish fy | tok); d0=$(rev "$R" develop)
-out=$(PUSH_MODE=lie $F finish fy --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review fy | tok); d0=$(rev "$R" develop)
+out=$(PUSH_MODE=lie $F finish --without-review fy --plan "$t" --approved go 2>&1); rc=$?
 FF=$INTENT/app-feature-fy.json
 [ $rc != 0 ] && [ -f "$FF" ] && jq 'del(.ctx.dest, .ctx.dest_fp)' "$FF" > "$T/x.json" && mv "$T/x.json" "$FF" || no "(setup) the cut-off finish of fy: rc=$rc $out"
-out=$($F finish fy 2>&1); rc=$?; t2=$(tok <<<"$out")
+out=$($F finish --without-review fy 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -qxF "  push addresses: '$O' (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the plan token covers them)" <<<"$out" \
   && ok "a cut-off feature finish whose record names no push addresses is planned for the push addresses origin has now" || no "feature resume of a record without push addresses: rc=$rc $out"
 git -C "$R" config remote.origin.pushurl "$T/mirror.git"; git -C "$T/mirror.git" fetch -q "$O" "+refs/heads/*:refs/heads/*"
-out=$($F finish fy --plan "$t2" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
+out=$($F finish --without-review fy --plan "$t2" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$FF" ] && ok "its token covers them: with another push address the completion is refused" || no "feature resume, address changed: rc=$rc $out"
-t3=$($F finish fy 2>&1 | tok); out=$($F finish fy --plan "$t3" --approved go 2>&1); rc=$?
+t3=$($F finish --without-review fy 2>&1 | tok); out=$($F finish --without-review fy --plan "$t3" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$FF" ] && ok "and with origin as the plan showed it the feature finish completes" || no "feature resume of a record without push addresses, apply: rc=$rc $out"
 exit $fail

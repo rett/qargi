@@ -34,7 +34,7 @@ VERB = re.compile(r"[A-Za-z][A-Za-z0-9:._-]{0,79}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z")
 SECOND = re.compile(r": (stopped, the checkout is at |git did not move the checkout, )")
-END = re.compile(r", (?:by qargi's rule|((?:begun )?with the owner's words, unmet [a-z]+(?:,[a-z]+)*))\Z")
+END = re.compile(r", (?:by qargi's rule|((?:begun )?with the owner's words(?: for a finish without a review)?, unmet [a-z]+(?:,[a-z]+)*))\Z")
 # where the detail names the project, for the verbs that do not write project=NAME: the first word, or the word at this place
 FIRST = ("feature:", "history:", "release:", "branch:", "project:", "backlog:", "upstream:", "ref:", "verify:", "marshal:", "provider:enable", "provider:disable", "provider:set-option",
          "provider:unset-option", "lead-", "credential-", "canon-apply", "packs-apply-", "packs-link", "packs-unlink", "packs-archive-unmanaged")
@@ -148,7 +148,7 @@ def why(finishes):
     unmet = [(fact(f, "unmet") or "").split(",") for f in of]
     ids = [i for u in unmet for i in u if i not in ("", "none")]
     return {"unmet": [{"condition": i, "finishes": ids.count(i)} for i in sorted(set(ids), key=lambda i: (-ids.count(i), i))], "all_met": unmet.count(["none"]),
-            "no_sign_off": sum(fact(f, "review") == "none" for f in of),
+            "no_sign_off": sum(fact(f, "review") == "none" for f in of), "without_review": sum(" for a finish without a review, unmet " in (END.search(f["detail"]) or ("",))[0] for f in of),
             "sign_off_unknown": sum(fact(f, "review") is None and fact(f, "unmet") is not None for f in of), "not_said": unmet.count([""])}
 
 
@@ -281,8 +281,8 @@ def text(d):
         a = f["asked"]
         if f["with_words"] > a["not_said"]:
             unknown = "; %d where the line does not say whether there was one" % a["sign_off_unknown"] if a["sign_off_unknown"] else ""
-            out.append("  asked for: %s; %s without a sign-off%s" % (", ".join(["%s %d" % (u["condition"], u["finishes"]) for u in a["unmet"]] + ["nothing, every condition held %d" % a["all_met"]] * bool(a["all_met"])),
-                                                                      a["no_sign_off"], unknown))
+            out.append("  asked for: %s; %s without a sign-off%s%s" % (", ".join(["%s %d" % (u["condition"], u["finishes"]) for u in a["unmet"]] + ["nothing, every condition held %d" % a["all_met"]] * bool(a["all_met"])),
+                                                                      a["no_sign_off"], " (%d on words for exactly that)" % a["without_review"] if a["without_review"] else "", unknown))
         if a["not_said"]:
             out.append("  the line of %s does not say what it was asked for" % count(a["not_said"], "finish with words", "finishes with words"))
         if f["timed"]:

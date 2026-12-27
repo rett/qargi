@@ -108,8 +108,8 @@ rmdir "$S/audit.log"; mv "$S/audit.away" "$S/audit.log"; plan wp; saw "^worktree
 # --- a join: the worktree of each member
 open wg no; open wh no; "$DA" feature start wj >/dev/null 2>&1
 for m in wg wh; do "$DA" feature merge wj "feature/$m" >"$T/v" 2>&1 || no "(setup) merge of $m into the join: $(tail -3 "$T/v")"; done
-verify wj; W=$(wt wh); finish wj; TOK=$(token); h=$(tip feature/wj)
+verify wj; W=$(wt wh); finish wj --without-review; TOK=$(token); h=$(tip feature/wj)
 saw "^worktree of feature/wg: $(wt wg) is removed \(2 ignored" && saw "^worktree of feature/wh: $W is removed \(2 ignored" && ok "the plan of a join names the worktree of each member" || no "plan of the join: $(out)"
-at_merge "echo late > '$W/late.log'"; finish wj --plan "$TOK" --approved "yes, finish the join"; rm "$R/.git/hooks/commit-msg"
+at_merge "echo late > '$W/late.log'"; finish wj --without-review --plan "$TOK" --approved "yes, finish the join"; rm "$R/.git/hooks/commit-msg"
 landed "$h" && gone wg && [ -n "$(arch wg)" ] && stays wh && saw 'member feature/wh is not deleted, and so its lease is kept' && ! saw 'landed member feature/wh' && ok "one member lands and its files are archived; the one whose files changed is kept" || no "join: rc=$rc $(out)"
 exit $fail

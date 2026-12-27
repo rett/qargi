@@ -768,8 +768,11 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 - The plan prints each condition with its state and says whether words are needed. The apply reads them again once the token fits, under the lock, and once more after the merge is made and scanned, right before anything moves.
   So a revise, a rule or an answer that arrives after the plan counts.
 - Without a sign-off the finish is refused as `finish-needs-review`. That is something to get (`qargi feature review NAME`) and no question to the owner. Anything else that fails refuses it as
-  `finish-needs-words`, each reason named. Neither moves anything. With `--approved` none of them stops the finish. They are read all the same: a `note:` says when the head
-  has no sign-off, so that a yes given to the finish is not taken for a review, and the audit line names what was not met. The plan says in one line what a yes covers.
+  `finish-needs-words`, each reason named. Neither moves anything. The plan says in one line what a yes covers.
+- **The owner's words do not replace the review.** With `--approved` none of the other conditions stops the finish, and the audit line names what was not met. A head without a sign-off is refused as
+  `finish-needs-review` all the same, a join that needs a review of its own too. Only when the owner said exactly that, a finish without a review, the lead gives `--without-review`, in the plan and in the apply. The plan then
+  asks for "a finish without a review", its token covers what was missing (a token of a plan without the option does not serve, and a review that says `revise` after the plan voids the words), and it takes `--approved`.
+  On a head with a sign-off the option does nothing.
 - `paths` compares the head with the commit where the feature parted from develop. Both names of a moved file and a change of mode count; a path that was changed and changed back does not. CI definitions are not on the list, because the sign-off names and accepts each one.
 - The set-up answer is asked once, by `qargi project init`, `new` and `attach`. A project stored before that has none, so its first finish without words is refused and names the answer and the command that stores it.
 - A separate clone of the same origin is another repository here: a project that is stored for it is not found.
@@ -781,9 +784,11 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
   the web library could read differently (a `?`, `#`, `%`, a backslash, a blank, a second `@`, brackets, a dot at the end of the host): one of those counts only when it is `repo.url` letter for letter. A branch that would be deleted on origin while develop is not pushed takes words as well.
 - In qargi's own repository a change of `lib/feature.sh`, `bin/qargi` or another file that takes part in it takes no words, since most features change one. The brief of the sign-off names each to the reviewer.
 - A finish that was cut off is completed without words when the audit log shows that this very finish was begun so and develop holds the merge it names, or when nothing moved here yet and every condition holds now.
-  One that was begun with words takes words again, unless the same holds.
+  One that was begun with words takes words again, unless the same holds. One that was begun with `--without-review` takes the option again too, unless the head has a sign-off by now; one that an older qargi
+  began, whose record does not say it, is completed with words as it began.
 - The audit log has a line before anything moves (`feature:finish-begin`) and one after (`feature:finish`), each with the merge, the head, the merged tree, develop before, the suite run and the review entries (`review none` when there
   is no sign-off). Without words they are empty of them and end `by qargi's rule`. With words they hold them and end with the conditions that were not met (`with the owner's words, unmet deploy,rule`, or `unmet none`).
+  A finish with `--without-review` says `with the owner's words for a finish without a review, unmet review`.
   When a finish that was begun with words is completed with the plan token alone, its last line has no words of its own and ends `begun with the owner's words, unmet deploy,rule`: it stays a finish with words, and
   `qargi report approvals` counts it once, as one.
 - **Nobody watches CI after the push yet.** A red run on develop is found by whoever looks: look at it yourself before you start other work on develop.
