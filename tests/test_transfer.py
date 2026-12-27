@@ -245,6 +245,107 @@ class Export(Env):
         return p
 
 
+class Rules(Env):
+    """The owner's rules (qargi prefs) travel in the config part, and come in by the way each change goes."""
+    ENTRY = staticmethod(lambda v: {"value": v, "since": "2026-01-02T03:04:05Z"})
+
+    def rules(self, conf, project=None, **kv):
+        self.write(os.path.join(conf, "preferences", "projects/%s.json" % project if project else "person.json"),
+                   json.dumps({"schema": 1, "values": {k: self.ENTRY(v) for k, v in kv.items()}}))
+
+    def values(self, conf, project=None):
+        p = os.path.join(conf, "preferences", "projects/%s.json" % project if project else "person.json")
+        return {k: e["value"] for k, e in jd(p)["values"].items()} if os.path.exists(p) else None
+
+    def take(self, env, *answers):
+        a = os.path.join(self.t, "r.tar.gz")
+        if not os.path.exists(a):
+            self.export("r.tar.gz")
+        r = self.qargi(["import", a], answers=["config", "alpha"] + list(answers), env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return r.stdout
+
+    def test_what_asks_more_and_style_come_in_and_what_asks_less_stays_out(self):
+        self.rules(self.conf, questions="chat", autonomy="ask", finish="auto", always_ask=["branch prune"], note=["it's mine"], away="2020-01-01T00:00:00Z")
+        self.rules(self.conf, "alpha", finish="ask", autonomy="act", ask_paths=["deploy/*"])
+        self.rules(self.conf, "beta", finish="ask")
+        env, conf, state, _ = self.fresh_target()
+        out = self.take(env, "2", "y")
+        self.assertEqual(self.values(conf), {"questions": "chat", "autonomy": "ask", "always_ask": ["branch prune"]})
+        self.assertEqual(self.values(conf, "alpha"), {"finish": "ask", "ask_paths": ["deploy/*"]})
+        self.assertIsNone(self.values(conf, "beta"))
+        for line in ("qargi prefs set --person finish=auto\n", "qargi prefs note --person --add 'it'\"'\"'s mine'\n", "qargi prefs set --project alpha autonomy=act\n"):
+            self.assertIn(line, out)
+        self.assertIn('"prefs:import"', rd(os.path.join(state, "audit.log")))
+        self.assertIn("Nothing to do", self.take(env, "2"))
+
+    def test_no_mode_loosens_or_removes_a_rule_stored_here(self):
+        self.rules(self.conf, autonomy="act", questions="chat", always_ask=["branch prune"])
+        env, conf, state, _ = self.fresh_target()
+        mine = dict(autonomy="ask", questions="choices", finish="ask", always_ask=["upstream sync"], note=["here"])
+        for mode, questions in (("1", "choices"), ("2", "chat"), ("3", "chat")):
+            self.rules(conf, **mine)
+            self.rules(conf, "alpha", finish="ask")
+            self.take(env, mode, "y")
+            self.assertEqual(self.values(conf), dict(mine, questions=questions, always_ask=["upstream sync", "branch prune"]), mode)
+            self.assertEqual(self.values(conf, "alpha"), {"finish": "ask"})
+        self.assertTrue([f for _, _, fs in os.walk(os.path.join(state, "backups")) for f in fs if f == "person.json"])
+
+    def test_a_list_here_that_is_not_understood_stops_no_import_halfway(self):
+        self.rules(self.conf, always_ask=["branch prune"], finish="ask")
+        env, conf, _, _ = self.fresh_target()
+        for here in ("branch prune", 0):
+            self.rules(conf, always_ask=here)
+            out = self.take(env, "1", "y")
+            self.assertEqual(self.values(conf), {"always_ask": here, "finish": "ask"})
+            self.assertIn("always_ask is left out: what is stored here", out)
+
+    def test_an_absence_longer_than_the_limit_is_left_out(self):
+        self.rules(self.conf, away="2999-01-01T00:00:00Z", upgrade="ask")
+        env, conf, _, _ = self.fresh_target()
+        self.assertIn("the time of away is more than 60 days away: left out", self.take(env, "1", "y"))
+        self.assertEqual(self.values(conf), {"upgrade": "ask"})
+
+    def test_the_repository_of_a_project_with_a_strict_rule_stays(self):
+        env, conf, _, _ = self.fresh_target()
+        here, answers = os.path.join(conf, "projects", "alpha.json"), {"project": "alpha", "repo": {"path": "/mine"}}
+        for rule, mode, want in (("ask", "1", "/mine"), ("ask", "2", "/mine"), ("ask", "3", "/mine"), ("auto", "2", "/x/alpha")):
+            self.write(here, json.dumps(answers))
+            self.rules(conf, "alpha", finish=rule)
+            self.take(env, mode, "y")
+            self.assertEqual(jd(here)["repo"]["path"], want, (rule, mode))
+
+    def test_an_archive_without_the_answers_takes_no_project_with_a_strict_rule_away(self):
+        self.export("r.tar.gz")
+        a = os.path.join(self.t, "r.tar.gz")
+        with tarfile.open(a) as tf:
+            files = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile() and m.name != "config/projects/alpha.json"}
+        manifest = json.loads(files["manifest.json"])
+        del manifest["files"]["config/projects/alpha.json"]
+        files["manifest.json"] = json.dumps(manifest).encode()
+        with tarfile.open(a, "w:gz") as tf:
+            for name, data in sorted(files.items(), key=lambda f: f[0] != "manifest.json"):
+                ti = tarfile.TarInfo(name); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+        env, conf, _, _ = self.fresh_target()
+        here = os.path.join(conf, "projects", "alpha.json")
+        self.write(here, json.dumps({"project": "alpha", "repo": {"path": "/mine"}}))
+        self.rules(conf, "alpha", finish="ask")
+        self.take(env, "3", "y")
+        self.assertTrue(os.path.exists(here))
+        self.rules(conf, "alpha", finish="auto")
+        self.take(env, "3", "replace", "y")
+        self.assertFalse(os.path.exists(here))
+
+    def test_what_is_not_understood_is_left_out_with_a_note(self):
+        self.rules(self.conf, later="x", finish="sometimes", always_ask=["no verb"], upgrade="ask")
+        self.write(os.path.join(self.conf, "preferences", "projects", "alpha.json"), "[]")
+        env, conf, _, _ = self.fresh_target()
+        out = self.take(env, "1", "y")
+        self.assertEqual((self.values(conf), self.values(conf, "alpha")), ({"upgrade": "ask"}, None))
+        for want in ("the key 'later' is not known here", "the value of finish is not known", "an entry of always_ask", "not of a form"):
+            self.assertIn(want, out)
+
+
 class OptionValue(Env):
     """An option that takes a value, given last with none, is a usage error (exit 2) of export and import, never a traceback."""
     def test_an_option_given_last_without_its_value_is_a_usage_error(self):
@@ -786,6 +887,50 @@ class Import(Env):
         got, err = imported(wide, {"lead": {"push": grant}, "branches": {"push_features": "always"}}, "e.tar.gz")
         self.assertEqual((got["lead"], got["branches"]), (wide["lead"], wide["branches"]))
         self.assertNotIn("the push answers", err)
+        # the set-up answer branches.develop_deploys: no archive brings a no, and none takes the yes of this machine away
+        got, err = imported({"branches": {"develop_deploys": False}}, {}, "f.tar.gz")
+        self.assertEqual(got.get("branches", {}), {})
+        self.assertIn("would add, change or remove branches.develop_deploys, " + note, err)
+        for n, theirs in enumerate(({"branches": {"develop_deploys": False}}, {})):
+            got, err = imported(theirs, {"branches": {"develop_deploys": True}}, "g%d.tar.gz" % n)
+            self.assertEqual(got["branches"], {"develop_deploys": True})
+
+    def test_the_archive_cannot_change_the_checks_of_a_project_stored_here(self):
+        # test_command, gates and release.test_command are what a pass of the whole suite means: only project set and unset change them, with a plan token and the owner's words
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        base = jd(src)
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        mine = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        gate = [{"name": "lint", "command": "make lint", "tier": "feature"}]
+        theirs = {"test_command": "true", "gates": gate, "release": {"test_command": "true", "after_steps": ["publish"]}, "lint_command": "make lint"}
+        note = "the checks of the project (what a whole-suite run runs), which only qargi project set and unset change (a plan token and the owner's words)"
+        read = lambda d: (d.get("test_command"), d.get("gates"), (d.get("release") or {}).get("test_command"))
+
+        def imported(theirs, own, name):
+            self.write(src, json.dumps(dict(base, **theirs)))
+            if own is None:
+                os.unlink(stored)
+            else:
+                self.write(stored, json.dumps(dict(mine, **own)))
+            r = self.run_import(self.export(name), ["config", "alpha", "2", "y"], env=t)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return jd(stored), r.stderr
+
+        own = {"test_command": "make check", "gates": gate * 1 + [dict(gate[0], name="unit")], "release": {"test_command": "make all"}}
+        got, err = imported(theirs, own, "a.tar.gz")                     # each changed
+        self.assertEqual(read(got), read(own))
+        self.assertEqual((got["lint_command"], got["release"]["after_steps"]), ("make lint", ["publish"]))
+        self.assertIn("would add, change or remove test_command, gates, release.test_command, " + note, err)
+        got, err = imported({}, own, "b.tar.gz")                         # each absent in the archive
+        self.assertEqual(read(got), read(own))
+        got, err = imported(theirs, {}, "c.tar.gz")                      # none stored in a project that is stored: none is added
+        self.assertEqual(read(got), (None, None, None))
+        got, err = imported(own, own, "d.tar.gz")
+        self.assertNotIn(note, err)
+        got, err = imported(theirs, None, "e.tar.gz")                    # a project not stored here: its first set-up
+        self.assertEqual(read(got), read(theirs))
+        self.assertNotIn(note, err)
 
     def test_the_archive_cannot_set_the_render_answers(self):
         # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them

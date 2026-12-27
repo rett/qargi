@@ -167,6 +167,8 @@ words_line() {
   awk -F'\t' '$4 == "widened" { w = 1 } END { exit !w }' <<<"$rows" || return 0
   sha=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
   [ ! -e "$f" ] || src=$f
+  # asked here, since jq behind the grep does not see a file that cannot be read
+  if [ ! -r "$src" ] || { [ "$src" != /dev/null ] && [ ! -f "$src" ]; }; then ok "words" "the audit log $f could not be read, so no line of it is compared with this grant. $caveat"; return 0; fi
   text=$(jq -nrR --arg p "$PROJECT" --arg sha "$sha" --arg caveat "$caveat" '
     def shown: tostring | gsub("[\\x{0}-\\x{1f}\\x{7f}-\\x{9f}\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2066}-\\x{2069}\\x{feff}]"; "?");
     def two: split(" ")[0:2];
@@ -186,7 +188,7 @@ words_line() {
       else
         "the stored grant is not the one of the newest project:push-grant line of the audit log (" + (.ts // "" | shown)
           + "): it was changed since, outside qargi project set or by a narrowing. " + $caveat
-      end' 2>/dev/null < "$src") || { ok "words" "the audit log $f could not be read, so no line of it is compared with this grant. $caveat"; return 0; }
+      end' 2>/dev/null < <(LC_ALL=C grep -aE 'project:(push-grant|set|unset)"' "$src")) || { ok "words" "the audit log $f could not be read, so no line of it is compared with this grant. $caveat"; return 0; }
   ok "words" "$text"
 }
 
@@ -198,6 +200,7 @@ status() {
   ok "this session" "$(jq -r 'if .local then "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" else "no grant: asks before every push" end' <<<"$lp")"
   ok "flow" "$(flow_line)"
   words_line
+  python3 -B -I "$here/approvals_report.py" status "$PROJECT" || ok "no words" "what was done without words could not be read (qargi report approvals)"
   if [ "$(jq -r '.cloud // "none"' <<<"$lp")" != branches ]; then
     ok "cloud lead" "no grant: it never pushes   (create one: qargi lead grant $PROJECT)"; return 0
   fi

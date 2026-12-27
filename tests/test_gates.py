@@ -370,6 +370,16 @@ class ActorVerbTable(unittest.TestCase):
             for o in opts:
                 self.assertIn(o, flags, (area, verb, o))
 
+    def test_the_one_form_of_history_that_writes_is_the_leads(self):
+        for argv in (["history"], ["history", "--kind", "review"], ["history", "show", "0123"], ["history", "stats", "--json"], ["history", "--project", "repair"], ["history", "--project", "repair", "show"]):
+            self.assertEqual(gate(argv), (0, ""), argv)
+        for argv in (["history", "repair"], ["history", "--project", "acme", "repair"], ["history", "--", "repair"], ["history", "--json", "repair"]):
+            rc, err = gate(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("a coordinator does not run history repair;", err)
+        for (area, _), words in C.ACTOR_WORDS.items():
+            self.assertLessEqual(set(words), set(C.COMMANDS[area]["usage"][0][1]))
+
     def test_role_card_is_a_coordinator_verb_that_narrows_nothing(self):
         """`role card ROLE` only prints (nothing is written, no remote asked), so a coordinator may run it, with its options, and it names nothing the label narrows."""
         self.assertEqual(C.ACTOR_VERBS[("role", "card")], "")
@@ -432,7 +442,8 @@ class ActorVerbTable(unittest.TestCase):
     def test_the_label_is_not_an_identity_the_verbs_compare(self):
         # nothing of the marshal, the leases or the approvals reads it: only help.py (the gate and its parser), lib.sh (actor_label) and local.sh (the run's record) name it,
         # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label;
-        # owner_sig.py, release.sh and release_sign.py name it only to refuse owner signing when it is set (a coordinator session never signs with an owner key: fail closed), never to compare it
+        # owner_sig.py, release.sh and release_sign.py name it only to refuse owner signing when it is set (a coordinator session never signs with an owner key: fail closed), never to compare it;
+        # prefs.py names it only to refuse storing an owner's rule when it is set
         import glob
         users = []
         for f in glob.glob(os.path.join(glob.escape(ROOT), "lib", "*")):
@@ -441,7 +452,7 @@ class ActorVerbTable(unittest.TestCase):
                     if "QARGI_ACTOR" in h.read():
                         users.append(os.path.basename(f))
         users.sort()
-        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "release.sh", "release_sign.py"])
+        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "prefs.py", "release.sh", "release_sign.py"])
 
 
 def _read(rel):

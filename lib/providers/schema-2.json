@@ -263,7 +263,21 @@
           "additionalProperties": false,
           "properties": {
             "launch": {"type": ["string", "null"], "description": "the command that starts an interactive session on a render; {render} is the render directory. A group in [...] is kept only when the file named by its last word exists"},
-            "render_target": {"type": ["string", "null"], "description": "the --target name the packs renderer answers to; absent or null: the runtime has no packs renderer of its own, and the verb that needs one is refused with exit 3"}
+            "render_target": {"type": ["string", "null"], "description": "the --target name the packs renderer answers to; absent or null: the runtime has no packs renderer of its own, and the verb that needs one is refused with exit 3"},
+            "lead": {
+              "description": "What qargi knows of a lead session on this runtime, for the owner's rules (qargi prefs): whether its start text reaches the session by itself, and how a process a session started is told from the owner's own terminal. Absent: a session reads its rules with role card lead, and the smallest text limit of the shipped definitions holds.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["start_hook", "context_chars", "shell_markers", "programs", "verified_on", "note"],
+              "properties": {
+                "start_hook": {"type": "boolean", "description": "true: the runtime runs qargi hook session-start at a start, a resume and after a compaction, and puts what it prints before the session. false: not known to, so the view says that the session reads the rules itself"},
+                "context_chars": {"type": "integer", "description": "the most characters of start text one hook may give the session"},
+                "shell_markers": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "description": "environment variables the runtime sets in the commands of a session"},
+                "programs": {"type": "array", "items": {"type": "string"}, "description": "the names the session's own process runs under"},
+                "verified_on": {"type": ["string", "null"], "description": "the date this was seen on a real session; null: taken from the runtime's documentation"},
+                "note": {"type": "string"}
+              }
+            }
           }
         },
         "notes": {

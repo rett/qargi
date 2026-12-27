@@ -54,8 +54,14 @@ compares them with that page.
 | [`import-path-form`](#import-path-form) | acquisition | 1 | live | The path of a pack in its source is relative and stays inside the source |
 | [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
+| [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
+| [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges |
+| [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
+| [`upgrade-needs-words`](#upgrade-needs-words) | approval | 1 | live | An upgrade goes without the owner's words only when all of its conditions hold |
+| [`upgrade-rules-unread`](#upgrade-rules-unread) | approval | 1 | live | While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag |
+| [`upgrade-unsigned`](#upgrade-unsigned) | approval | 1 | live | With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag |
 | [`capability-unknown`](#capability-unknown) | capability | 1 | live | A capability verb names a capability that the records of its project hold |
 | [`capability-state`](#capability-state) | capability | 1 | live | A capability verb runs only in the states it applies to |
 | [`capability-action`](#capability-action) | capability | 1 | live | A capability decision takes an action its candidate allows, and a brief follows a decision to author |
@@ -75,6 +81,11 @@ compares them with that page.
 | [`join-too-many`](#join-too-many) | feature | 1 | live | A join feature holds two features at most |
 | [`join-member-moved`](#join-member-moved) | feature | 1 | live | A join is finished only while the head of each member feature is inside it |
 | [`join-other-feature`](#join-other-feature) | feature | 1 | live | A join holds the work of its members and of no other feature, and no member is a join itself |
+| [`signoff-behind-develop`](#signoff-behind-develop) | feature | 1 | live | A feature is reviewed when it holds develop |
+| [`signoff-revised`](#signoff-revised) | feature | 1 | live | A review that says revise stands for its head |
+| [`signoff-disputed`](#signoff-disputed) | feature | 1 | live | An accept does not outweigh a review of the same head that says revise or may say it |
+| [`signoff-history-damaged`](#signoff-history-damaged) | feature | 1 | live | A sign-off counts only beside a history that can be read whole |
+| [`signoff-not-taken`](#signoff-not-taken) | feature | 1 | live | A sign-off is written only for a whole review of exactly this head |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
@@ -134,6 +145,7 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`prefs-terminal`](#prefs-terminal) | owner-context | 2 | live | A rule that makes qargi ask less is stored at the owner's own terminal |
 | [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
 | [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
 | [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
@@ -217,7 +229,9 @@ compares them with that page.
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
+| [`repo-path-unapproved`](#repo-path-unapproved) | project-rule | 1 | live | A change of the repository of a project whose rules ask more takes a plan token and the owner's words |
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
+| [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
@@ -276,9 +290,12 @@ compares them with that page.
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
 | [`clean-report-patches`](#clean-report-patches) | state | 1 | live | A read-only run returns a report |
+| [`clean-review-open`](#clean-review-open) | state | 1 | live | An open review of a feature is ended by feature review |
 | [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
 | [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-archive-stale`](#clean-archive-stale) | state | 1 | live | What changed after its archive was made is not removed |
+| [`clean-archive-failed`](#clean-archive-failed) | state | 1 | live | A discarded run is archived before it is removed |
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
 | [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
@@ -379,6 +396,15 @@ compares them with that page.
 
 ## Class approval
 
+### always-ask
+
+- Rule: A verb of the owner's rule always_ask runs only with the owner's words.
+- Why: the owner put it on the list of what is asked in addition; the start of a session says so, and the verb keeps to it whoever runs it.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `the owner's rule always_ask names {verb}, and this call has no words of the owner; nothing was run`
+- Next, for a lead: say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)
+
 ### approval-missing
 
 - Rule: An apply that the owner must approve is given the owner's own words with --approved.
@@ -396,6 +422,51 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} was given --approved inside a member run or a nested call`
 - Next, for a lead: report the refusal and the plan token in your report; the lead applies the plan after the owner approves it
+
+### finish-needs-review
+
+- Rule: feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges.
+- Why: nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for.
+- Exit 1, live.
+- Fields: `branch` (ref), `head` (sha).
+- Message: `{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner`
+- Next, for a lead: get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner
+
+### finish-needs-words
+
+- Rule: feature finish goes without the owner's words only when all of its conditions hold.
+- Why: a finish moves the development branch that others use: without words it only goes where the review and the checks are what decides, and the owner kept no question.
+- Exit 1, live.
+- Fields: `branch` (ref), `conditions` (label-list).
+- Message: `the finish of {branch} has no words of the owner, and not every condition of one without them holds ({conditions})`
+- Next, for a lead: show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR
+
+### upgrade-needs-words
+
+- Rule: An upgrade goes without the owner's words only when all of its conditions hold.
+- Why: an upgrade puts changed rules into force for every project of this machine: without words it only goes forward on what the install follows, disturbs no suite and no member, and takes no question away.
+- Exit 1, live.
+- Fields: `conditions` (label-list).
+- Message: `this upgrade has no words of the owner, and not every condition of one without them holds ({conditions}); nothing was changed`
+- Next, for a lead: qargi upgrade with the same --branch or --tag and without --plan shows the plan and these conditions. Get the condition and apply with --plan TOKEN alone: for suite and member wait for the end, for followed and forward take the followed branch or a release tag that contains the installed commit, for tool and data call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE or QARGI_CONF. What the target asks less (table) and the owner's own rule (rule) are for the owner: show the plan and apply it with --approved and the owner's own words
+
+### upgrade-rules-unread
+
+- Rule: While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag.
+- Why: an entry this version does not know could be one that asks more, so every rule that can ask reads as asking, upgrade_signed too; storing that rule again changes nothing while the entry is there.
+- Exit 1, live.
+- Fields: none.
+- Message: `the target carries no valid signature of a key in use on this host, and the owner's rules are not understood as a whole, so upgrade_signed reads as required; nothing was changed`
+- Next, for a lead: correct what the lines below name: the owner runs the command in a terminal that no session started (qargi prefs show lists what is stored), then plan again; or upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys)
+
+### upgrade-unsigned
+
+- Rule: With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag.
+- Why: the owner asked that nothing runs as the installed tool that no accepted key has signed; words at the upgrade do not replace the signature, so the way out is the rule.
+- Exit 1, live.
+- Fields: none.
+- Message: `the target carries no valid signature of a key in use on this host, and the owner's rule upgrade_signed asks for one; nothing was changed`
+- Next, for a lead: upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)
 
 ## Class capability
 
@@ -588,6 +659,51 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `feature` (ref).
 - Message: `{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed`
 - Next, for a lead: merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work
+
+### signoff-behind-develop
+
+- Rule: A feature is reviewed when it holds develop.
+- Why: finish refuses a feature behind develop, and the sync makes another head: the review would be spent on a head that cannot be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: {branch} does not hold develop; no review was started`
+- Next, for a lead: qargi feature sync NAME, run the covering checks of the merged head, then review it
+
+### signoff-revised
+
+- Rule: A review that says revise stands for its head.
+- Why: no later accept of the same head outweighs it: asking again until a reviewer accepts would hide what the first one found.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise; no other was started`
+- Next, for a lead: settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again does not ask for another review of this head
+
+### signoff-disputed
+
+- Rule: An accept does not outweigh a review of the same head that says revise or may say it.
+- Why: asking again until a reviewer accepts would hide what the first one found, so a head with both has no sign-off; a kept report whose verdict cannot be read may be such a review.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise, or its verdict cannot be read, so an accept of that head is no sign-off`
+- Next, for a lead: read the reports that the more lines name, settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head
+
+### signoff-history-damaged
+
+- Rule: A sign-off counts only beside a history that can be read whole.
+- Why: a line that cannot be read may be the review that says revise.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: whether {branch} at {head} has a sign-off cannot be told: a part of the review history cannot be read`
+- Next, for a lead: look at what the more lines name, then qargi history repair, which moves it to a file that is kept; the sign-offs of before it count no more, so review the head again
+
+### signoff-not-taken
+
+- Rule: A sign-off is written only for a whole review of exactly this head.
+- Why: a review that did not run to its end, was of another commit, or left a changed CI definition out has not judged what would be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha), `why` (enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry).
+- Message: `{verb}: {branch} at {head} has no sign-off ({why})`
+- Next, for a lead: clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise, or its reviewer ended without a verdict that can be read and did not fail: the head needs a new commit then
 
 ### feature-merge-unverified
 
@@ -1149,6 +1265,16 @@ compares them with that page.
 - Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
 
 ## Class owner-context
+
+### prefs-terminal
+
+- Rule: A rule that makes qargi ask less is stored at the owner's own terminal.
+- Why: a session that could store it would decide itself what it is asked for; qargi prefs looks for a terminal and for a session among the processes above it, and what it cannot tell counts as a session.
+- Exit 2, live.
+- Fields: `cause` (enum:no-terminal,session,unknown).
+- Message: `this change can make qargi ask less, or puts questions to the owner, and this is not the owner's own terminal ({cause})`
+- Next, for a lead: the owner runs the command below in a terminal that no session started; a change that asks more, or is about style, needs none
+- Printed at 1 site; the catalogue lists them.
 
 ### sign-context
 
@@ -1972,15 +2098,35 @@ compares them with that page.
 - Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored
 - Printed at 2 sites; the catalogue lists them.
 
+### repo-path-unapproved
+
+- Rule: A change of the repository of a project whose rules ask more takes a plan token and the owner's words.
+- Why: a session reads the owner's rules of the projects that hold its repository (qargi prefs): with another repo.path the sessions in the old repository no longer read the ones that ask more.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of repo.path takes rules of the owner that ask more from a repository and has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored
+- Printed at 2 sites; the catalogue lists them.
+
 ### push-answer-unapproved
 
 - Rule: A widening of a push answer takes a plan token and the owner's words.
-- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
+- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
 - Exit 1, live.
 - Fields: none.
 - Message: `the widening of a push answer has no plan token and owner's words that cover it`
-- Next, for a lead: show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
+- Next, for a lead: show the plan of the eight push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
 - Printed at 2 sites; the catalogue lists them.
+
+### check-answer-unapproved
+
+- Rule: Changing what a whole-suite run checks takes a plan token and the owner's words.
+- Why: test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of the checks has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already
+- Printed at 4 sites; the catalogue lists them.
 
 ### trailer-rule-unapproved
 
@@ -2525,6 +2671,15 @@ compares them with that page.
 - Message: `{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed`
 - Next, for a lead: preserve the patches outside the run and inspect the report before cleaning
 
+### clean-review-open
+
+- Rule: An open review of a feature is ended by feature review.
+- Why: its verdict is nowhere else yet: a revise that went with its run would leave the head open to a kinder review.
+- Exit 1, live.
+- Fields: `run` (path), `name` (name).
+- Message: `{run} is an open review of feature/{name} that is not taken in yet. The run is kept`
+- Next, for a lead: qargi feature review NAME takes the report in and closes the run (--again drops it and keeps what it says); qargi local clean RUN --discard keeps the report and removes the run
+
 ### clean-report-missing
 
 - Rule: A read-only run needs a usable report.
@@ -2551,6 +2706,24 @@ compares them with that page.
 - Fields: `out` (path).
 - Message: `{out} holds no manifest`
 - Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-archive-stale
+
+- Rule: What changed after its archive was made is not removed.
+- Why: what was written while or after the archive was made is not in it, and the removal would drop it.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} changed while it was archived, so nothing was removed: something still writes to it`
+- Next, for a lead: find and end what still writes to the run, then run the same command again: it makes another archive
+
+### clean-archive-failed
+
+- Rule: A discarded run is archived before it is removed.
+- Why: a discard drops work that was never merged, and the archive is the only copy of it.
+- Exit 1, live.
+- Fields: `run` (path), `token` (token).
+- Message: `no archive of {run} could be made, so nothing was removed (the lines above say why)`
+- Next, for a lead: make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS
 
 ### clean-output-link
 

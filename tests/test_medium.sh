@@ -522,9 +522,8 @@ export QARGI_RUN_TMP=$T/rt; mkdir -p "$T/rt" "$T/scr"
 R=$T/repo; git init -q -b main "$R"; echo "# notes" > "$R/README.md"; git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@example.net commit -qm init
 jq -n --arg p "$R" '{schema:1, project:"tproj", repo:{url:"https://github.com/example/tproj", path:$p, long_lived:["main"]}, models:{provider:{local:"claude-code", cloud:"claude-platform"}}}' \
   > "$T/c/projects/tproj.json"
-JPATH=$T/tool/bin:$PATH        # the DONE of a judge's run, qargi review check ../out, names qargi, which prepare finds on PATH
 JLOG=$T/s/media/judge/judged.jsonl
-judge() { run env PATH="$JPATH" "$DA" medium judge "$@"; }
+judge() { run "$DA" medium judge "$@"; }
 jrun() { sed -n 's/^RUN=//p' <<<"$OUT"; }
 key() { # RUN: the key of the brief of RUN as a fake judge that reads the pack rebuilds it: each item of the brief matched to an anchor of the pack by its
   # content, else the candidate (the lead's state keeps no key while the judge works, so the test reads none either)
@@ -567,9 +566,14 @@ judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"
 J1=$(jrun)
 { [ "$RC" = 0 ] && [ -d "$J1" ] && has '^judge brief: medium tale 0\.1\.0, rubric fit@[0-9a-f]{12}, 3 items under neutral ids \(2 anchors and the candidate' \
   && has "^then: qargi local verify $J1 " && has "^then: qargi medium judge-record $J1\$" && noword; } && ok "medium judge prepares a run and prints RUN, the pins and how to start and record it" || { no "judge (rc=$RC)"; shown; }
+# the owner's rule always_ask is about the verb the lead runs, not about what that verb runs on the way
+mkdir -p "$T/c/preferences"; asks() { jq -n --arg v "$1" '{schema: 1, values: {always_ask: {value: [$v], since: "2026-01-01T00:00:00Z"}}}' > "$T/c/preferences/person.json"; chmod 600 "$T/c/preferences/person.json"; }
+asks "local prepare"; judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"; { [ "$RC" = 0 ] && [ -d "$(jrun)" ]; } && ok "always_ask on local prepare does not stop medium judge" || { no "judge under always_ask local prepare (rc=$RC)"; shown; }
+run "$DA" local prepare --repo "$R" --scratch "$T/scr"; { [ "$RC" = 1 ] && has 'refused \[always-ask\]'; } && ok "  while local prepare itself is refused" || { no "local prepare under always_ask (rc=$RC)"; shown; }
+rm -r "$T/c/preferences"; rm -f "$(pending)"   # the brief of the run above, which nobody judges
 TASKB=$(sed -n '/^TASK:$/,/^DONE: /p' "$J1/task.md")
-{ grep -q '^ROLE: review (class read-only)$' "$J1/task.md" && grep -q '^DONE: qargi review check \.\./out$' "$J1/task.md" && [ "$(cat "$J1/class")" = read-only ]; } \
-  && ok "the judge's run is a read-only review whose DONE is qargi review check ../out" || no "task block of the judge: $(head -3 "$J1/task.md")"
+{ grep -q '^ROLE: review (class read-only)$' "$J1/task.md" && grep -qxF "DONE: $DA review check ../out" "$J1/task.md" && [ "$(cat "$J1/class")" = read-only ]; } \
+  && ok "the judge's run is a read-only review whose DONE is review check ../out of this qargi, by its path" || no "task block of the judge: $(head -3 "$J1/task.md")"
 { grep -q '^### item-1$' <<<"$TASKB" && grep -q '^### item-3$' <<<"$TASKB" && grep -q 'on the one criterion fit' <<<"$TASKB" && grep -q '^# Fit$' <<<"$TASKB" \
   && ! grep -Eqi 'anchor|expect|candidate|good\.json|bad\.json|producer' <<<"$TASKB"; } \
   && ok "the brief holds the rubric, the judge prompt and three items under neutral ids, with no label and nothing of the producer" || { no "brief"; echo "$TASKB" | head -30; }
@@ -640,7 +644,7 @@ run "$DA" medium judge-record "$J5"
 rm -rf "$LIB/media/tale"; mv "$T/tale-kept" "$LIB/media/tale"
 
 # a record binds to the run prepared for the brief: a plain review run, or another judge's run, has no pending file of its own and records nothing
-PLAIN=$(env PATH="$JPATH" QARGI_RUN_TMP="$T/rt" "$DA" local prepare --repo "$R" --base main --scratch "$T/scr" --slug plainrev --role review 2>/dev/null | sed -n 's/^RUN=//p')
+PLAIN=$(env QARGI_RUN_TMP="$T/rt" "$DA" local prepare --repo "$R" --base main --scratch "$T/scr" --slug plainrev --role review 2>/dev/null | sed -n 's/^RUN=//p')
 run "$DA" medium judge-record "$PLAIN"
 { [ -d "$PLAIN" ] && [ "$RC" = 1 ] && has 'no judge.s brief was prepared for' && [ "$(records)" = "$n" ]; } \
   && ok "judge-record of a review run that no judge prepared records nothing" || { no "record of a plain review run (rc=$RC)"; shown; }
@@ -717,7 +721,7 @@ cmp -s "$T/log1" <(head -n 1 "$JLOG") && ok "the judge log is append-only: the f
 
 # the lead's verbs, refused to a member; a spec the schema refuses is never judged
 mkdir -p "$T/scr2"
-run env QARGI_MEMBER_RUN="$J4" PATH="$JPATH" "$DA" medium judge tale "$GOOD" --rubric fit --scratch "$T/scr2" --repo "$R"
+run env QARGI_MEMBER_RUN="$J4" "$DA" medium judge tale "$GOOD" --rubric fit --scratch "$T/scr2" --repo "$R"
 { [ "$RC" = 2 ] && has "is the lead's" && [ -z "$(ls "$T/scr2")" ]; } && ok "a member's run is refused medium judge, and nothing is prepared" || { no "member judge (rc=$RC)"; shown; }
 answer "$J4" --arg c pass --arg wrong no "$HONEST"
 run env QARGI_MEMBER_RUN="$J4" "$DA" medium judge-record "$J4"

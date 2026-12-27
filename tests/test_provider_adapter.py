@@ -9,6 +9,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(os.path.join(HERE, ".."))
 PROVIDERS = os.path.join(ROOT, "lib", "providers")
+os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 CODE = os.path.join(PROVIDERS, "claude-code", "adapter")          # the local runtime
 PLATFORM = os.path.join(PROVIDERS, "claude-platform", "adapter")  # the cloud runtime
 TEMPLATE = os.path.join(ROOT, "agents", "member.md")

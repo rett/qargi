@@ -66,7 +66,7 @@ grep -q 'unset QARGI_NO_JSON_WRAP' bin/qargi && ok "bin/qargi takes the marker o
 
 # --- 8. the shapes no cheap verb prints, with a stand-in bin/qargi beside a copy of lib/jsonplan.py: arguments with spaces, a token inside a line, stderr, a failing exit
 mkdir -p "$T/mini/bin" "$T/mini/lib"
-cp lib/jsonplan.py lib/commands.py "$T/mini/lib/"
+cp lib/jsonplan.py lib/commands.py lib/approvals.py lib/approvals.json lib/preferences.json "$T/mini/lib/"
 cat > "$T/mini/bin/qargi" <<'F'
 #!/usr/bin/env bash
 printf 'args:'; printf ' [%s]' "$@"; echo
@@ -92,6 +92,7 @@ case " $* " in
   *" exit3 "*) echo "plan token: fedcbafedcba"; echo "to stderr" >&2; exit 3;;
   *" plain "*) echo "hello";;
   *" gated "*) echo "plan token: 111111111111   (apply with: ...)";;
+  *" free "*) echo "plan token: 111111111111   (apply with: --plan 111111111111; qargi plan show 111111111111 lists what it covers)";;
 esac
 F
 chmod +x "$T/mini/bin/qargi"
@@ -111,6 +112,10 @@ OUT=$(jp release exit3 --json); RC=$?
 { [ "$RC" = 3 ] && [ "$(j .exit)" = 3 ] && [ "$(j .token)" = fedcbafedcba ] && grep -q 'to stderr' "$T/err" && ! grep -q 'to stderr' <<<"$OUT"; } && ok "the exit status of a plan is kept and stderr stays on stderr" || { no "exit3 (rc=$RC)"; echo "$OUT"; }
 OUT=$(jp upgrade gated --json)
 { [ "$(j .verb)" = upgrade ] && [ "$(j .apply)" = "qargi upgrade gated --plan 111111111111 --approved \"<the user's go-ahead>\"" ]; } && ok "a command without verbs is named alone" || { no "upgrade shape"; echo "$OUT"; }
+OUT=$(jp upgrade free --json)
+[ "$(j .apply)" = "qargi upgrade free --plan 111111111111" ] && ok "a plan of the upgrade that needs no words has no --approved in apply" || { no "upgrade without words"; echo "$OUT"; }
+OUT=$(jp packs seed free --json)
+[ "$(j .apply)" = "qargi packs seed free --plan 111111111111 --approved \"<the user's go-ahead>\"" ] && ok "every other verb keeps --approved, whatever its hint says" || { no "words of another verb"; echo "$OUT"; }
 OUT=$(jp packs seed gated --approved yes --json)
 { [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q '111111111111' <<<"$(j .output)"; } && ok "--approved with --json never yields a token to apply" || { no "--approved"; echo "$OUT"; }
 OUT=$(jp packs seed gated --plan=aaaaaaaaaaaa --json)

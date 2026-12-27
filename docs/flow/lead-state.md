@@ -118,6 +118,9 @@ any kind. `not_copied` repeats this list in every manifest.
 | the handoff stamp and the env state, `state/handoff/`, `state/env/` | regenerated; the conversation does not transfer |
 | the runs and their registry | finished or verified first (`move-check`) |
 
+What `left_out` names is not in the bundle either. For the [sign-off](git-flow.md#the-sign-off-of-a-feature) of a feature that is the record of an open review and each
+report kept beside the history, with its commit and its verdict: a sign-off counts on the seat that made it, so the new seat reviews the head again.
+
 ## Taking it in
 
 The manifest is not signed: its digests prove only that the bundle agrees with itself. So an import is a planned verb, under the rules of
@@ -144,8 +147,9 @@ carries authority:
 | an acceptance of `config/packs/accepted.json` | their number | withheld unless this seat holds the same; `qargi skill accept` |
 | the origin of a pack record | their number | marked restored, as `qargi import` does |
 | an owner answer (`owner`, `grants`, `release.tag_sign`) or a gated answer | each key | this seat's value stays (or none), the bundle's is not taken |
-| a push answer (`branches.push_features`, `branches.push_develop`: what the flow pushes to origin without the owner being asked) | each key whose value in the bundle is not this seat's, as `held: PATH (a push answer: ...)` | this seat's value stays (or none), the bundle's is not taken, also where the bundle lacks the key: only `qargi project set` changes it, a widening with a plan token and the owner's words, so a new seat gets no grant from a bundle |
+| a push answer (`branches.push_features`, `branches.push_develop`, `branches.develop_deploys`: what the flow pushes to origin without the owner being asked) | each key whose value in the bundle is not this seat's, as `held: PATH (a push answer: ...)` | this seat's value stays (or none), the bundle's is not taken, also where the bundle lacks the key: only `qargi project set` changes it, a widening with a plan token and the owner's words, so a new seat gets no grant from a bundle |
 | an answer of the attribution rule (`review.trailer_policy`, `review.reject_trailers`, `repo.long_lived`, `upstream`) while the rule is on at this seat | each key held, as `held: PATH (the attribution rule is on here: ...)` | this seat's value stays: the two `review` answers always, the other two where the bundle's would keep a branch's commits from being read; where the rule is off here the bundle's are added as any other |
+| a check of the project (`test_command`, `gates`, `release.test_command`) when the project is stored at this seat | each key whose value in the bundle is not this seat's, as `held: PATH (a check of the project: ...)` | this seat's value stays (or none): only `qargi project set` and `unset` change it, with a plan token and the owner's words; a seat that does not hold the project takes the bundle's, as its first set-up |
 | the seat marker `marshal.seat` | when the bundle holds one | never taken |
 | the push grant `lead.push` (every push answer below it), a value whose key names a secret, the user information of a URL | each one, as `dropped` | never taken: the import applies the rule of the export to the bundle's answers (one function for both), so a crafted bundle cannot bring them either |
 | an answer the guard keeps from a member (`lib/guard.py` `member_kept_answer`, the one predicate by which `qargi project set` refuses a member: the answers a lead executes, `test_command`, `gates`, `env`, `release`, `upstream`, `site`, `backlog`, `ci`, `methodology_accepted`, `verify`, `render`; the scrub and identity answers `review.*` and `git.*`; `repo.long_lived`; `runs.*`, `packs.*`, `models.*`, `profiles.NAME.runtime` and `roles.ROLE.tools`) and a path answer (`memory.tiers.NAME.path` of every tier, `backlog.file`, `backlog.archive`) | each one the import adds or changes, as `guarded answer` or `path answer`, with its whole value (a character a line never shows written as an escape), with no cap, on a fresh seat and a used one | as the merge says: this seat's value stays, the bundle's is added where this seat has none |
@@ -206,7 +210,8 @@ Before anything is written, the plan checks:
   this repository holds it before the bundle is fetched, and plan again. A file outside the layout of the ledger, and the lock of a key
   directory, are left out and named on their own;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
-  number;
+  number. An entry with the mark of a sign-off (`signoff`, [the sign-off of a feature](git-flow.md#the-sign-off-of-a-feature)) comes in
+  without the mark and is named too: a sign-off counts on the seat that made it, unless this seat holds the very line already;
 - the path answers (`memory.tiers.*.path`, `backlog.file`, `backlog.archive`): one with a `..` component anywhere, a repo tier path that is
   absolute, and an absolute one that is not below `QARGI_HOME/memory` or the repository imported into, by its written form and by its real
   path (a link out of them does not count), are refused (`lead-state-entry-refused`, `answer-path`); a relative one names a place in the

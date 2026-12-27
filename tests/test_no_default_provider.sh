@@ -10,6 +10,7 @@
 # shipped descriptors are never changed. Run: tests/test_no_default_provider.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 SRC=$PWD
@@ -29,6 +30,7 @@ DA=$TOOL/bin/qargi
 # (tests/fakeprov.sh), with a catalog of its own (models, aliases, a pattern) and a reserved name of its own
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 # Give local selection and prepare a working probe even on hosts without namespaces.
 fake_process_bwrap "$T/bin/bwrap"
 export QARGI_BWRAP=$T/bin/bwrap
@@ -413,7 +415,7 @@ out=$("$DA" project new nr --dir "$T/nr" --provider claude --provider-cloud clau
 { [ "$rc" != 0 ] && [ ! -e "$T/nr" ]; } && ok "new: --provider with --provider-cloud is refused" || no "new both forms: rc=$rc $out"
 
 # --- no fallback to claude is written in the code (the claude adapter, its shim and its descriptor are the only places that name it)
-hits=$(grep -nE '// *"claude"|default claude|load\("claude"\)|\.get\([^)]*"claude"\)|p=claude|_prov=claude|:-claude\}' lib/*.sh lib/*.py bin/qargi 2>/dev/null | grep -vE '^lib/(packs_claude\.py|guard\.py):')
+hits=$(cd "$ROOT" && grep -nE '// *"claude"|default claude|load\("claude"\)|\.get\([^)]*"claude"\)|p=claude|_prov=claude|:-claude\}' lib/*.sh lib/*.py bin/qargi 2>/dev/null | grep -vE '^lib/(packs_claude\.py|guard\.py):')
 [ -z "$hits" ] && ok "no fallback to claude in lib/*.sh, lib/*.py or bin/qargi" || no "a fallback to claude is written: $hits"
 # the check itself finds each form (a self-test with the forbidden strings built here, so this file is not a hit)
 f=$T/forbidden.sh; q='"'

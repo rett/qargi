@@ -17,16 +17,18 @@
 #                                        --timings: one `timings:` line when it ends, the seconds of each phase (checks, registry, snapshot, compare, save; for --mine added up over the
 #                                        runs, runs=N); the phases of each run are recorded in its registry line (verify_timings) whether it is given or not
 #   local.sh close RUN_DIR --applied-by-am   mark a verified run whose patches the lead applied by hand (git am) closed: not open any more, files kept
-#   local.sh clean RUN_DIR [--discard] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says); --timings: one `timings:` line,
+#   local.sh clean RUN_DIR [--discard [--plan TOKEN --approved WORDS]] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says, once
+#                                        it is archived in STATE/runs-archive; the token and the words are for one that cannot be archived); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
 #                                        a file OUT holds beside the standard set (proposed-*.diff, say), or that the saved copy of verify or a retained copy of an earlier attempt holds, is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
+#                                        the run of an open feature review is refused, with --discard its report is kept in STATE/history/signoff first (signoff_run_guard)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
-#   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN --approved WORDS]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
-#                                        token and the words, each run's out/ is archived to STATE/runs-archive/NAME.tar.gz, read back and checked, and the run is removed (clean_legacy)
+#   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
+#                                        token, each run's out/ is archived to STATE/runs-archive/NAME.tar.gz, read back and checked, and the run is removed (clean_legacy)
 #   local.sh clean --stale DAYS --scratch DIR [--yes]   list the finished runs (verified or applied) under DIR older than DAYS; with --yes clean them
-#   local.sh clean --orphans [--days N] [--plan TOKEN --approved WORDS]   list the qargi-run.* directories of the run temporary parent (/dev/shm, or QARGI_RUN_TMP)
-#                                        that no run of the registry names, each with its age; a plan and token first, then only the ones older than N days (2) are removed
+#   local.sh clean --orphans [--days N] [--plan TOKEN] [--approved WORDS]   list the qargi-run.* directories of the run temporary parent (/dev/shm, or QARGI_RUN_TMP)
+#                                        that no run of the registry names, each with its age; a plan and token first, then only the ones older than N days (2) are archived and removed
 #   local.sh report RUN [--findings] [--from FILE] [--force] < REPORT   a read-only member writes its own report: OUT/report.md (or findings.md) and a minimal manifest.json, inside OUT only
 #   local.sh list [--scratch DIR] [--actor ID] [--feature NAME] [--json]   read-only: each run (under DIR, else the registry's) with role, slug, age, applied, merged and STATE
 #                                        (prepared, waiting, running, ended or unknown: from dispatch.json and the runner's process, lib/local_list.py; display only); a run whose
@@ -652,7 +654,7 @@ KEPT_FILES='[]'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
   local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() ch=() cgl=() kf=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr='' held=''
+  local errs='' sofar='' res kj='{}' ent crc ck cand k whole fin rerr='' werr='' held=''
   local -A names=() firsts=() used=() had=() big=() warned=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
@@ -759,21 +761,14 @@ $errs"
     fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again$(discard_hint '--discard drops them with the run')"
   fi
   for i in "${!cr[@]}"; do
-    crc=0; view=''
+    crc=0
     dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
     if [ -n "${ca[i]}" ]; then
       # kept already: made durable as a copy is, since a copy killed between its rename and its directory sync left the name
       res=$(python3 -I "$(dirname "$0")/keep_files.py" sync "$KEEP_LIMIT" "$DA_STATE" "$id" "${cd[i]}" "${ch[i]}" 2>&1 </dev/null) || crc=$?
-    elif [ "${cd[i]}" = "${cr[i]}" ]; then
-      res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
-      # a copy under another name than the one it has: it is made from a hard link of that name in a directory of its own (a link is made as a link, never followed), so that the
-      # one way to write a file below runs-kept stays the one that follows no link; the directory is made beside OUT (in RUN, or in the saved copy), on the file system of the file
-      if view=$(mktemp -d "${cs[i]%/*}/.keep-view.XXXXXX" 2>/dev/null) \
-        && { [ "${cd[i]}" = "${cd[i]%/*}" ] || mkdir -p -- "$view/${cd[i]%/*}"; } && ln -P -- "${cs[i]}/${cr[i]}" "$view/${cd[i]}" 2>/dev/null; then
-        res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "$view" "${cd[i]}" 2>&1 </dev/null) || crc=$?
-      else crc=1; res='no link to it could be made beside the others of the state'; fi
-      [ -z "$view" ] || rm -rf -- "$view"
+      # the file is only read, also when it is kept under another name: a link to it would change its ctime, and with it the stamp of the archive (removal_last)
+      res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" "${cd[i]}" 2>&1 </dev/null) || crc=$?
     fi
     if [ "$crc" != 0 ]; then
       res=$(printf '%s' "$res" | LC_ALL=C tr -d '\000-\037\177')
@@ -1003,6 +998,22 @@ remove_tree() { rm -rf --one-file-system -- "$1" && gone "$1"; }
 # guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
 guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
+# signoff_run_guard RUN [KEEP]: the run of an open `qargi feature review` (a record of history/signoff names it, and its report is not taken in) holds a verdict that is
+# nowhere else yet, so it is not dropped unseen, whether it is there, gone or half removed: refused, or with KEEP (--discard) what its reviewer wrote is kept in
+# history/signoff first, where a revise counts against its head, and the verb ends when that fails. Every way of clean that takes the directory of a run ends in clean RUN,
+# which asks it in removal_first; signoff_closed RUN is the question of the ways that handle many (clean_legacy before its archive, --orphans for what a save left of a run).
+signoff_run_guard() {
+  local res name
+  set -- "$1" "${2:-}" "$DA_STATE"/history/signoff/*.json
+  [ -e "$3" ] || [ -L "$3" ] || return 0
+  res=$(python3 -I "$QARGI_TOOL/lib/signoff.py" guard --run "$1" ${2:+--keep} </dev/null) || fail "whether $1 is an open review of a feature could not be told, or its report not kept: nothing was removed"
+  name=$(jq -r '.feature // ""' <<<"$res") && [ -n "$name" ] || return 0
+  [ -n "$2" ] || refuse clean-review-open run="$(refusal_text "$1")" name="$(refusal_text "$name")"
+  if jq -e .held <<<"$res" >/dev/null; then echo "$1 is an open review of feature/$name; its verdict ($(jq -r .verdict <<<"$res")) and its report are kept: $(jq -r '.report // "in the history"' <<<"$res")"
+  else echo "$1 is an open review of feature/$name, and its reviewer left no report"; fi
+}
+# signoff_closed RUN: 0 when RUN (a directory or an id) is no open review of a feature; 1 when it is one, or that cannot be told
+signoff_closed() { ( signoff_run_guard "$1" ) >/dev/null 2>&1; }
 legacy_remove_work() {
   if [ -n "${2:-}" ]; then remove_tree "$2" || return 1; fi
   remove_tree "$1"
@@ -1764,16 +1775,101 @@ legacy_kept_line() {
   if ! tip=$(legacy_archive_tip "$d" "$base" advice 2>/dev/null); then
     printf 'kept %s: conflicting or missing legacy evidence; preserve it for inspection\n' "$d"
   elif [ "$tip" = manual ]; then
-    printf 'kept %s: legacy run closed by hand (local close --applied-by-am), refs changed or could not be compared since it was prepared; clean --applied --legacy does not plan it (no applied file): archive its out/ yourself, then qargi local clean %s --discard\n' "$d" "$d"
+    printf 'kept %s: legacy run closed by hand (local close --applied-by-am), refs changed or could not be compared since it was prepared; clean --applied --legacy does not plan it (no applied file): qargi local clean %s --discard archives it and removes it\n' "$d" "$d"
   elif merged_tip "$rp" "$tip" "" "$d"; then
-    printf 'kept %s: legacy run, refs changed or could not be compared since it was prepared; its work is merged: after its out/ is archived, qargi local clean %s --discard\n' "$d" "$d"
+    printf 'kept %s: legacy run, refs changed or could not be compared since it was prepared; its work is merged: qargi local clean %s --discard archives it and removes it\n' "$d" "$d"
   else
     printf 'kept %s: legacy run, refs changed or could not be compared; merge of applied tip %s is unconfirmed. Preserve it and inspect that commit\n' "$d" "$tip"
   fi
 }
 
-# clean_legacy SCRATCH -> clean --applied --legacy: the bulk, planned removal of the legacy runs under SCRATCH whose work is applied and merged. Without --approved it prints
-# the plan (each run, its size, what is done to it) and its token and changes nothing; with --plan TOKEN --approved WORDS it archives each run's out/ (lib/legacy_runs.py archive:
+# The one way out for a run: each of the three places of local clean that remove one (an interrupted cleanup that goes on, a run whose directory is gone, a run that is there) calls
+# removal_first LIVE before it keeps the side files, and removal_last directly before the first thing goes (the recorded intent, the renames, the deletion). LIVE is the run's
+# directory where cleanup has put it (empty: gone); RGENS (run_generations) names each further copy of its output. A check that keeps a run belongs in removal_first. The order: the
+# open review of a feature (refused, or with --discard its report kept: signoff_run_guard, which ends the verb when it cannot), the archive, the comparison, the removal.
+removal_first() {
+  signoff_run_guard "$RUN" "$DISCARD"
+  [ -z "$DISCARD" ] && [ "${RDISCARD:-}" != true ] || archive_discard "$1"
+}
+removal_last() {
+  archive_still && return 0
+  audit_log "local:clean-discard" "$RUN kept: it changed after its archive was made" || :
+  # shellcheck disable=SC2034  # refuse (lib.sh) names the verb of its contract line from it
+  QARGI_VERB="local clean"
+  refuse clean-archive-stale run="$(refusal_text "$RUN")"
+}
+# archive_still: 0 when what was archived (ARCH_OF, the arguments of lib/run_archive.py stamp) looks as it did before the archive was made (ARCH_STAMP), or nothing was to be archived
+ARCH_STAMP='' ARCH_OF=()
+archive_still() {
+  local now
+  [ -n "$ARCH_STAMP" ] || return 0
+  now=$(python3 -I "$QARGI_TOOL/lib/run_archive.py" stamp ${ARCH_OF[@]+"${ARCH_OF[@]}"}) && [ "$now" = "$ARCH_STAMP" ]
+}
+# archive_discard LIVE: before a run is discarded, what is left of it is archived (lib/run_archive.py). The output names the archive and how to restore from it. When no archive can
+# be made nothing is removed (clean-archive-failed), unless the call brings the token of the plan that this prints and the owner's words (--discard --plan TOKEN --approved WORDS).
+# The bulk legacy clean has made its own archive already, and hands over the stamp it took before it.
+archive_discard() {
+  local live=$1 out why tok pj rr i=0 t='' what=$RUN
+  if [ -n "${QARGI_ARCHIVE_RUN:-}" ]; then
+    ARCH_OF=(--gen out "$RUN/out" --gen saved "$DA_STATE/runs/${RUN##*/}"); ARCH_STAMP=${QARGI_ARCHIVE_STAMP:-none}
+    return 0
+  fi
+  ARCH_OF=(); [ -z "$live" ] || ARCH_OF+=("$live")
+  while [ "$i" -lt "${#RGENS[@]}" ]; do ARCH_OF+=(--gen "${RGENS[i]}" "${RGENS[i + 1]}"); i=$((i + 2)); done
+  reg_rp rr "$RUN"
+  if out=$(printf '%s\n' "${LRUNS[$rr]-}" | python3 -I "$QARGI_TOOL/lib/run_archive.py" run "$DA_STATE" "${RUN##*/}" ${ARCH_OF[@]+"${ARCH_OF[@]}"} 2>&1); then
+    ARCH_STAMP=${out##*stamp }
+    if [[ $out = nothing* ]]; then echo "nothing of $RUN is left to archive"; return 0; fi
+    [ "${pending_clean:-null}" = null ] || what="what an interrupted cleanup left of $RUN"
+    archive_said "$what" "$out"
+    audit_log "local:clean-discard" "$RUN archived to $ARCH_PATH; removing it" || fail "could not record discard of $RUN, nothing was removed"
+    reg_val t "$RUN" tmpdir; case $t in ''|"$RUN"/*) t='';; *) t=", nor its TMP $t";; esac
+    echo "restore it: tar -xzf $(printf %q "$ARCH_PATH") -C AN-EMPTY-DIRECTORY; ${RUN##*/}/out holds what was returned, ${RUN##*/}/clone the commits and the files as they were (git fetch DIRECTORY/clone HEAD 'refs/*:refs/restored/*' takes the commits of HEAD, of each branch and of the stash; the reflog is in clone/.git/logs. Run no other git there: its hooks and settings are the member's). Its run home and its bare copy of the repository are not in it$t. qargi never removes the archive"
+    return 0
+  fi
+  why=$(sed -n 1p <<<"$out" | cut -c1-300)
+  ARCH_STAMP=$(python3 -I "$QARGI_TOOL/lib/run_archive.py" stamp ${ARCH_OF[@]+"${ARCH_OF[@]}"}) || fail "could not read $RUN for a plan: nothing was removed"
+  reg_val pj "$RUN" project; [[ $pj =~ ^[a-z][a-z0-9]{0,23}$ ]] || pj=local
+  tok=$(printf '%s\n%s\n' "$RUN" "$ARCH_STAMP" | plan_token --basis "run:path contents:name" --verb "local clean" --target "$pj:discard")
+  if [ -n "$DISCARD" ] && [ -n "$APPROVED" ]; then
+    need_plan "$tok"
+    audit_log "local:clean-discard" "$RUN: $why; removing it with no archive" || fail "could not record discard of $RUN, nothing was removed"
+    echo "qargi: warning: $RUN is removed with no archive, by the words given: $why" >&2
+    return 0
+  fi
+  echo "plan: remove $RUN with no archive ($why): what it holds is kept nowhere else. Nothing was removed"
+  echo "plan token: $tok   (apply with: qargi local clean $RUN --discard --plan $tok --approved \"...\")"
+  # shellcheck disable=SC2034  # refuse (lib.sh) names the verb of its contract line from it
+  QARGI_VERB="local clean"
+  refuse clean-archive-failed run="$(refusal_text "$RUN")" token="$tok"
+}
+# archive_said WHAT OUTPUT: prints what lib/run_archive.py said of WHAT; ARCH_PATH is the archive
+archive_said() {
+  local line=${2%%$'\n'*} e b
+  line=${line#archive }; e=${line##* }; line=${line% *}; b=${line##* }; ARCH_PATH=${line% *}
+  echo "archived $1: $ARCH_PATH ($b bytes, $e entries)"
+  sed -n 's/^left out: /&/p' <<<"$2"
+}
+# orphan_archive PATH NAME [ID] -> 0 when PATH may go now: the run ID it is a part of is no open review of a feature, and it is archived as NAME, or holds nothing, and looks as it did before the archive was made. When it cannot be archived it
+# stays (1), unless the owner's words came with the token
+orphan_archive() {
+  local out
+  if [ -n "${3:-}" ] && ! signoff_closed "$3"; then echo "kept $1: its run $3 is an open review of a feature, or that cannot be told: qargi feature review ends one"; return 1; fi
+  ARCH_OF=(--path "$1") ARCH_STAMP=''
+  if out=$(python3 -I "$QARGI_TOOL/lib/run_archive.py" path "$DA_STATE" "$2" "$1" 2>&1); then
+    ARCH_STAMP=${out##*stamp }
+    [[ $out = nothing* ]] || { archive_said "$1" "$out"; audit_log "local:clean-orphans" "$1 archived to $ARCH_PATH; removing it" || return 1; }
+    archive_still || { echo "kept $1: it changed after its archive was made"; return 1; }
+    return 0
+  fi
+  out=$(sed -n 1p <<<"$out" | cut -c1-300)
+  if [ -z "$APPROVED" ]; then echo "kept $1: $out. Only the owner's words remove it without an archive (--approved, with a new plan)"; return 1; fi
+  audit_log "local:clean-orphans" "$1: $out; removing it with no archive" || return 1
+  echo "qargi: warning: $1 is removed with no archive, by the words given: $out" >&2
+}
+
+# clean_legacy SCRATCH -> clean --applied --legacy: the bulk, planned removal of the legacy runs under SCRATCH whose work is applied and merged. Without --plan it prints
+# the plan (each run, its size, what is done to it) and its token and changes nothing; with --plan TOKEN (the token is enough: need_go_plan) it archives each run's out/ (lib/legacy_runs.py archive:
 # STATE/runs-archive/NAME.tar.gz, read back and checked against the files before anything is removed) and then removes the run as clean RUN --discard does. A run that is not
 # legacy, not applied, not merged, of a repository URL, or has a runner or member alive, or a run of another directory, is not in the plan and is never touched.
 # Planning is read-only. The child repeats product and merge checks under
@@ -1853,12 +1949,12 @@ clean_legacy() {
   [ -n "$pj" ] || pj=local
   tok=$({ printf '%s\n' "$scr" "$DA_STATE/runs-archive"; for i in "${!elig[@]}"; do printf '%s %s %s %s\n' "${elig[i]}" "${szs[i]}" "${ents[i]}" "${fps[i]}"; done; } \
         | plan_token --basis "scratch:path archive:path runs:path" --verb "local clean" --target "$pj:legacy")
-  if [ -z "$APPROVED" ]; then
+  if [ -z "$PLAN_ARG$APPROVED" ]; then
     echo "plan: for each run above, archive its out/ (with its records, bundle, the lead's saved copy and its registry line) to $DA_STATE/runs-archive/NAME.tar.gz, read the archive back and check its size and its list of files, and only then remove the run if its worktree is clean and its commits can be inspected. The archive excludes the clone. Dirty or uninspectable runs are kept. So are runs with commits on HEAD or other local branches outside the collected history. ${#elig[@]} run(s), nothing changed"
-    echo "plan token: $tok   (apply with: qargi local clean --applied --legacy --scratch $SCR --plan $tok --approved \"...\")"
+    echo "plan token: $tok   (apply with: qargi local clean --applied --legacy --scratch $SCR --plan $tok)"
     exit 0
   fi
-  need_plan "$tok"   # the token is always needed
+  need_go_plan "$tok" "local clean"   # the token is always needed, and enough: each run is merged, and archived before it goes
   err=$BULK_DIR/err
   for d in "${elig[@]}"; do
     reg_rp rr "$d"
@@ -1867,12 +1963,14 @@ clean_legacy() {
     if out=$(
       lc_lock "$d" >/dev/null 2>&1 || { echo "kept $d: its lock is held by another verb, or cannot be opened"; exit 1; }
       if sva=$(saved_aside "${d##*/}"); then echo "kept $d: its saved copy is aside in $sva (a save cut off), so not archived: qargi local clean $d puts it back first"; exit 1; fi
+      signoff_closed "$d" || { echo "kept $d: it is an open review of a feature, or that cannot be told: qargi local clean $d says which"; exit 1; }
+      ast=$(python3 -I "$QARGI_TOOL/lib/run_archive.py" stamp --gen out "$d/out" --gen saved "$DA_STATE/runs/${d##*/}") || { echo "kept $d: it could not be read"; exit 1; }
       if ! arch=$(printf '%s\n' "${LRUNS[$rr]}" | python3 -I "$(dirname "$0")/legacy_runs.py" archive "$DA_STATE" "$d" 2>"$err"); then
         echo "kept $d: not archived, so not removed: $(sed -n 1p "$err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; exit 1
       fi
       arch=${arch#archive }; afiles=${arch##* }; rest=${arch% *}; abytes=${rest##* }; apath=${rest% *}
       audit_log "local:clean-legacy" "$d archived to $apath ($abytes bytes, $afiles entries); removing it"   # the line is there before the removal, so a run that was removed is in the log even when the verb is interrupted
-      if why=$(QARGI_ARCHIVE_RUN="$d" "$0" clean "$d" --discard 2>"$err" </dev/null); then
+      if why=$(QARGI_ARCHIVE_RUN="$d" QARGI_ARCHIVE_STAMP="$ast" "$0" clean "$d" --discard 2>"$err" </dev/null); then
         echo "archived $d: $apath ($abytes bytes, $afiles entries)"; echo "$why"
       else
         grep '^qargi-refusal/1 ' "$err" >&2 || :
@@ -2743,7 +2841,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
   clean)
     own_repo_env   # as verify: the refs, the merge checks and the journal's keys are of the repository the registry records
     # after the series is collected and verified: remove the run (clone, bare copy, output, wrapper) and its temporary directory.
-    #   clean RUN [--discard]            one run; --discard drops it on purpose, whatever verify says and whatever it holds
+    #   clean RUN [--discard]            one run; --discard drops it on purpose, whatever verify says and whatever it holds, once it is archived (archive_discard)
     #   clean --applied --scratch DIR    every run directly under DIR whose work is recorded applied (RUN/applied) and merged
     #   clean --stale DAYS --scratch DIR [--yes]   the finished runs (RUN/verified or RUN/applied) older than DAYS: a plan, removed only with --yes
     CLEAN_RUN='' DISCARD='' ALL='' SCR='' STALE='' YES='' ORPH='' DAYS='' PLAN_ARG='' APPROVED='' LEGACY=''
@@ -2765,14 +2863,16 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       esac
     done
     [ -n "$ORPH" ] || [ -z "$DAYS" ] || usage_die "clean: --days is for --orphans"
-    [ -n "$ORPH" ] || [ -n "$LEGACY" ] || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "clean: --plan and --approved are for --orphans and --applied --legacy"
+    [ -n "$ORPH$LEGACY$DISCARD" ] || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "clean: --plan and --approved are for --orphans, --applied --legacy and --discard"
     [ -z "$LEGACY" ] || [ -n "$ALL" ] || usage_die "clean: --legacy is for --applied (qargi local clean --applied --legacy --scratch DIR)"
+    # what removes something is the lead's, in every form: only the plans (--orphans, --legacy without --plan, --stale without --yes) are left to a member
+    if [ -n "$CLEAN_RUN$YES$PLAN_ARG$APPROVED" ] || { [ -n "$ALL" ] && [ -z "$LEGACY" ]; }; then lead_apply "local clean"; fi
     [ -z "$TIMINGS" ] || trap on_exit EXIT
     if [ -n "$ORPH" ]; then
       # the private temporary directories prepare makes (qargi-run.XXXXXX under /dev/shm, or QARGI_RUN_TMP) that no run of the lead's registry names: a prepare that
       # failed after making one, a registry line that was dropped, a state directory that was replaced. Each is listed with its age and whether the registry names it.
-      # Only an unnamed one that is older than N days (default 2) and has nothing in it newer than that is ever removed, and only behind a plan token and the lead's
-      # words. A named directory is never removed here, live or not: clean RUN removes it with its run.
+      # Only an unnamed one that is older than N days (default 2) and has nothing in it newer than that is ever removed, behind the token of the plan, and each is
+      # archived first (orphan_archive). A named directory is never removed here, live or not: clean RUN removes it with its run.
       [ -z "$ALL$CLEAN_RUN$DISCARD$STALE$YES$SCR$LEGACY" ] || usage_die "clean --orphans takes no RUN dir, no --applied, --legacy, --discard, --stale, --yes and no --scratch"
       DAYS=${DAYS:-2}
       case $DAYS in ''|*[!0-9]*|0) usage_die "clean --orphans --days needs a whole number of days, at least 1 (a directory prepare made a moment ago is not yet named), got '$DAYS'";; esac
@@ -2800,13 +2900,14 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
                if [ "${#aorph[@]}" != 0 ]; then printf 'state\n'; printf '%s\n' "${aorph[@]}"; fi
                if [ "${#sorph[@]}" != 0 ]; then printf 'runs\n'; printf '%s\n' "${sorph[@]}"; fi
                if [ "${#porph[@]}" != 0 ]; then printf 'published\n'; printf '%s\n' "${porph[@]}"; fi; } | plan_token)
-      if [ -z "$APPROVED" ]; then
+      if [ -z "$PLAN_ARG$APPROVED" ]; then
         if [ "$sn" = 0 ]; then echo "plan: remove ${#orph[@]} orphaned director(ies) under $oroot (the ones marked orphan above); nothing changed"
         else echo "plan: remove $(( ${#orph[@]} + sn )) orphaned $onoun: ${#orph[@]} under $oroot and $sn under the state directory (the ones marked orphan above); nothing changed"; fi
-        echo "plan token: $otok   (apply with: qargi local clean --orphans --days $DAYS --plan $otok --approved \"...\")"
+        echo "Each is archived first ($DA_STATE/runs-archive, read back before anything goes); one that cannot be archived is kept, unless the owner's words are given with --approved. A directory of a qargi with another state directory (QARGI_STATE), or one a process still works in, is listed as an orphan too: look before you apply"
+        echo "plan token: $otok   (apply with: qargi local clean --orphans --days $DAYS --plan $otok)"
         exit 0
       fi
-      need_plan "$otok"   # the token is always needed (need_plan ignores QARGI_NESTED)
+      need_go_plan "$otok" "local clean"   # the token is always needed (need_plan ignores QARGI_NESTED)
       rm_n=0; rk_n=0
       for ent in "${orph[@]}"; do
         e=${ent% *}; reg_load
@@ -2814,6 +2915,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         rp=$(realpath -- "$e" 2>/dev/null) || rp=''
         named=''; for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do reg_val t "$d" tmpdir; if [ -n "$t" ] && [ "$(readlink -m -- "$t")" = "$e" ]; then named=$d; fi; done
         if [ -L "$e" ] || [ "$rp" != "$e" ] || [ "$(dirname -- "$rp")" != "$oroot" ] || [ -n "$named" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
+        orphan_archive "$rp" "${rp##*/}" || { rk_n=$((rk_n + 1)); continue; }
         if guard_gone '' remove_tree "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${aorph[@]+"${aorph[@]}"}; do
@@ -2821,6 +2923,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         # checked again at the moment of removal: still a real directory directly under the state, and no live run of the registry accounts for it now
         live=$(apply_dir_run "$e") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
+        orphan_archive "$e" "${e##*/}" "$(apply_dir_id "${e##*/}")" || { rk_n=$((rk_n + 1)); continue; }
         if apply_tmp_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${sorph[@]+"${sorph[@]}"}; do
@@ -2831,6 +2934,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ] || [ "$(stat -c %Y -- "$e" 2>/dev/null)" != "${ent##* }" ]; then
           echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue
         fi
+        ean=${e##*/}; orphan_archive "$e" "${ean#.}" "$id" || { rk_n=$((rk_n + 1)); continue; }
         if guard_gone '' saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${porph[@]+"${porph[@]}"}; do
@@ -2840,6 +2944,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         id=${e%/*}; id=${id##*/}
         live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
         if [ -L "$e" ] || [ ! -f "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
+        orphan_archive "$e" "$id${e##*/}" "$id" || { rk_n=$((rk_n + 1)); continue; }
         prc=0; pub_stray_rm "$e" "${ent##* }" || prc=$?
         case $prc in
           0) echo "removed $e"; rm_n=$((rm_n + 1));;
@@ -2921,7 +3026,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     if [ -n "$ALL" ]; then
       [ -z "$CLEAN_RUN$DISCARD" ] || usage_die "clean --applied takes no RUN dir and no --discard: it cleans only what is applied and merged"
       [ -d "$SCR" ] || usage_die "clean --applied needs --scratch DIR, the directory the runs were prepared in"
-      [ -z "$APPROVED$PLAN_ARG" ] || [ -n "$LEGACY" ] || usage_die "clean: --plan and --approved are for --orphans and --applied --legacy"
+      [ -z "$APPROVED$PLAN_ARG" ] || [ -n "$LEGACY" ] || usage_die "clean: --plan and --approved are for --orphans, --applied --legacy and --discard"
       bulk_begin   # share the snapshot cache and merge timings with cleanup children
       [ -z "$TIMINGS" ] || : > "$BULK_DIR/merged" || fail "cannot start timing merge checks"
       if [ -n "$LEGACY" ]; then clean_legacy "$SCR"; fi
@@ -2940,7 +3045,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         if legacy_refs_verdict "$d"; then
           # State the prerequisites once, before any of the per-run discard commands.
           if [ -z "$legacy_warned" ]; then
-            echo "For every legacy run below, archiving out/ excludes the clone. Before any --discard, confirm all processes have stopped and preserve wanted clone work outside RUN and TMP. Discard only with authorization to lose the remaining work and evidence."
+            echo "For every legacy run below: before any --discard, confirm all processes have stopped and preserve wanted work of its TMP, which no archive holds. The discard archives the rest of the run, its clone included."
             legacy_warned=1
           fi
           legacy_kept_line "$d"
@@ -2962,6 +3067,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     RUN=$(readlink -m -- "${RUN%/*}")/${RUN##*/}   # resolve the parent, never a replacement at RUN itself
     actor_run_check "local clean" "$RUN" || exit $?   # a coordinator label: the run this clean removes (the path as resolved just above) is of its feature
     lc_ready "$RUN" ready-clean || exit 3
+    [ -n "$DISCARD" ] || signoff_run_guard "$RUN"   # with --discard: removal_first
     if [ -n "${QARGI_ARCHIVE_RUN:-}" ]; then
       [ "$QARGI_ARCHIVE_RUN" = "$RUN" ] && [ -d "$RUN" ] && [ "$LC_SCHEMA" != true ] \
         && [ -n "${QARGI_SNAP_CACHE:-}" ] && [ -f "$DA_STATE/runs-archive/${RUN##*/}.tar.gz" ] \
@@ -3004,6 +3110,8 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
           check_apply_merge "$APPLIED_AUTH" resume
         fi
         [ -z "$RREPORT" ] || clean_report "$RREPORT"
+        # what is left of a discard that was cut off: its archive holds it, or a new one does, before more goes
+        removal_first "$RINSPECT"
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
         # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
         # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision. A plain resume that keeps again by
@@ -3023,6 +3131,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
         else
           keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
         fi
+        removal_last
         lc clean-stage "$RUN" >/dev/null || exit 3
         clean_lc clean-work "$RUN" >/dev/null || exit $?
         scrub_ok_drop "$RUN"
@@ -3091,7 +3200,9 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       tm_lap checks
       # the saved copy goes with the run, and its OUT may hold the only copy of a member's side file (a proposed diff): kept like a live OUT, before any cleanup is recorded
       run_generations "$RUN" || exit 3
+      removal_first ""
       keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
+      removal_last
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
         clean_lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null || exit $?
@@ -3184,9 +3295,11 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     tm_lap checks
     # what the member left in OUT beside the standard set is copied to the state before OUT is removed, with what the saved generations of it hold (they go with the run)
     run_generations "$RUN" || exit 3
+    removal_first "$RUN"
     keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
     # The run's snapshot is the last record of the commits its accepted refs named: they go to the audit log before the first removal.
     if [ "$vrc" = 0 ] && [ -z "$DISCARD" ]; then lost_refs "$RUN" "$vout"; fi
+    removal_last
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
       clean_lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null || exit $?
@@ -3518,6 +3631,8 @@ $vout}"
       fi
       [ "$drc" = 0 ] || exit "$drc"
     fi
+    # another run in an open review of a feature would take the place of the report that is there: feature review --again keeps that one and prepares a run of its own
+    for a in "$@"; do [ "$a" != --again ] || signoff_run_guard "$RUN"; done
     DRY=''
     for a in "$@"; do [ "$a" != --dry-run ] || DRY=1; done
     if [ -z "$DRY" ]; then

@@ -74,20 +74,20 @@ set -u
 printf 'home=%s tmp=%s tz=%s lang=%s umask=%s gcg=%s nosys=%s branch=%s maint=%s py=%s%s term=%s\n' "\$HOME" "\$TMPDIR" "\$TZ" "\$LANG" "\$(umask)" \
   "\$GIT_CONFIG_GLOBAL" "\$GIT_CONFIG_NOSYSTEM" "\$(git config init.defaultBranch)" "\$(git config maintenance.auto)" "\$PYTHONNOUSERSITE" "\$PYTHONDONTWRITEBYTECODE" "\$TERM"
 printf 'leak=%s%s%s%s%s\n' "\${GIT_DIR-} " "\${SSH_AUTH_SOCK-} " "\${PYTHONPATH-} " "\${QARGI_PROJECT-}" "\${ANTHROPIC_API_KEY-}"
-printf 'session=%s%s%s%s\n' "\${CLAUDE_CONFIG_DIR-}" "\${CLAUDE_CODE_SHELL-}" "\${CLAUDE_CODE_SHELL_PREFIX-}" "\${CLAUDE_ENV_FILE-}"
+printf 'session=%s%s%s%s%s\n' "\${CLAUDECODE-}" "\${CLAUDE_CONFIG_DIR-}" "\${CLAUDE_CODE_SHELL-}" "\${CLAUDE_CODE_SHELL_PREFIX-}" "\${CLAUDE_ENV_FILE-}"
 printf 'stubs=%s%s%s%s%s%s%s%s\n' "\${PR_TEST_NUM-}" "\${PR_TEST_RUN-}" "\${DIE_BEFORE-}" "\${DIE_AFTER-}" "\${DIE_ARM-}" "\${DIE_FLAG-}" "\${LOSE_PUSH-}" "\${TIP_OUTAGE-}"
 printf 'root=%s\n' "\$HERMETIC"
 EOF
 mkdir -p "$T/outer"
 out=$(cd "$T/outer" && env TMPDIR="$T/outer" GIT_DIR=/nowhere SSH_AUTH_SOCK=/nowhere PYTHONPATH=/nowhere ANTHROPIC_API_KEY=k QARGI_PROJECT=leaky TZ=Asia/Tokyo LC_ALL=de_DE.UTF-8 \
-  CLAUDE_CONFIG_DIR=/nowhere/config CLAUDE_CODE_SHELL=/nowhere/sh CLAUDE_CODE_SHELL_PREFIX=/nowhere/prefix CLAUDE_ENV_FILE=/nowhere/env \
+  CLAUDECODE=1 CLAUDE_CONFIG_DIR=/nowhere/config CLAUDE_CODE_SHELL=/nowhere/sh CLAUDE_CODE_SHELL_PREFIX=/nowhere/prefix CLAUDE_ENV_FILE=/nowhere/env \
   PR_TEST_NUM=9 PR_TEST_RUN=bad DIE_BEFORE=a DIE_AFTER=b DIE_ARM=c DIE_FLAG=/nowhere/flag LOSE_PUSH=/nowhere/lost TIP_OUTAGE=1 bash "$T/env.sh" 2>&1)
 root=$(sed -n 's/^root=//p' <<<"$out")
 case $root in "$T"/outer/*) in_outer=1;; *) in_outer=;; esac
 grep -q "^home=$root/home tmp=$root/tmp tz=UTC lang=C\.UTF-8 umask=0022 gcg=/dev/null nosys=1 branch=master maint=false py=11 term=dumb\$" <<<"$out" \
   && ok "the environment: HOME and TMPDIR under one directory, UTC, C.UTF-8, umask 022, git without host configuration, a default branch, no maintenance in the background" || no "environment: $out"
 grep -q '^leak= *$' <<<"$out" && ok "the environment: GIT_DIR, SSH_AUTH_SOCK, PYTHONPATH and the caller's ANTHROPIC_* do not get through" || no "leaks: $out"
-grep -qx 'session=' <<<"$out" && ok "the environment: the variables a runtime's session sets (CLAUDE_CONFIG_DIR, CLAUDE_CODE_SHELL, CLAUDE_CODE_SHELL_PREFIX, CLAUDE_ENV_FILE) do not get through" \
+grep -qx 'session=' <<<"$out" && ok "the environment: the variables a runtime's session sets (CLAUDECODE, CLAUDE_CONFIG_DIR, CLAUDE_CODE_SHELL, CLAUDE_CODE_SHELL_PREFIX, CLAUDE_ENV_FILE) do not get through" \
   || no "session variables: $out"
 grep -qx 'stubs=' <<<"$out" && ok "the environment: the variables the release tests' stubs read (PR_TEST_*, DIE_BEFORE, DIE_AFTER, DIE_ARM, DIE_FLAG, LOSE_PUSH, TIP_OUTAGE) do not get through" \
   || no "stub variables: $out"
@@ -150,6 +150,15 @@ p = os.environ["PATH"].split(os.pathsep)
 r = subprocess.run(["codex", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 print(p[:2] == [os.path.join(hermetic.ROOT, "bin"), os.path.join(hermetic.ROOT, "stop")], sorted(os.listdir(p[1])) == hermetic.stop_names(), r.returncode != 0)' "$SRC/tests" 2>&1)
 [ "$out" = "True True True" ] && ok "hermetic.py: the same native stops, right after ROOT/bin on PATH" || no "hermetic.py native stops: $out"
+
+# 6c. a qargi of the host is not on PATH, and what lies beside it still is
+mkdir -p "$T/host bin"; printf '#!/bin/sh\necho host\n' > "$T/host bin/qargi"; cp "$T/host bin/qargi" "$T/host bin/beside"; chmod 755 "$T/host bin/"*
+out=$(cd / && env TMPDIR="$T/outer" PATH="$T/host bin:$PATH" bash -c 'set -u; . "$1/tests/hermetic.sh"; echo "[$(type -P qargi)] $(beside) ${_path-unset}"' _ "$SRC" 2>&1)
+[ "$out" = "[] host unset" ] && ok "hermetic.sh: the qargi of the host is hidden, the program beside it is not" || no "hermetic.sh hides qargi: $out"
+out=$(cd / && env TMPDIR="$T/outer" PATH="$T/host bin:$PATH" python3 -I -c 'import shutil, subprocess, sys
+sys.path.insert(0, sys.argv[1]); import hermetic
+print(shutil.which("qargi"), subprocess.run(["beside"], stdout=subprocess.PIPE, text=True).stdout.strip())' "$SRC/tests" 2>&1)
+[ "$out" = "None host" ] && ok "hermetic.py: the same" || no "hermetic.py hides qargi: $out"
 
 # 7. spawn_bg records the pid of a background process and kill_bg (the EXIT trap of hermetic.sh) kills it by pid
 cat > "$T/bg.sh" <<EOF

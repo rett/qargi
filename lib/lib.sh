@@ -961,8 +961,50 @@ need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always c
   moved=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/refusal.py" basis moved "$PLAN_ARG" "$1" 2>/dev/null) && [ -n "$moved" ] || moved=unrecorded
   refuse plan-stale "moved=$moved" ${tokarg[@]+"${tokarg[@]}"}
 }
+# member_call -> 0 when this call is a member's, 1 when it is the lead's, 2 when that cannot be told. A member started by `qargi local run` carries QARGI_MEMBER_RUN;
+# one that works in the lead's own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare`
+# made (the clone, OUT or the run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made (a read of the
+# registry, a TMP that cannot be resolved, a test that does not run) is 2, which the caller refuses (member_call_refuse): never the lead's on a doubt, and never a
+# member's check passed on a read that failed. The in-run test answers "not in a run" with its own status, 10: python's own failures (an import or runtime
+# error exits 1) are never read as that answer.
+member_call() {
+  local mrc=0 here t tmps
+  local -a tl=()
+  [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 10)' "$QARGI_TOOL/lib" 2>/dev/null || mrc=$?
+  case $mrc in 0) return 0;; 10) ;; *) return 2;; esac
+  here=$(pwd -P 2>/dev/null) || return 2
+  [ -f "$DA_STATE/local-runs.jsonl" ] || return 1
+  # the TMPs of the registry, read whole first and split in memory (a here-string longer than a pipe goes through a temporary file, whose write can fail and
+  # leave no TMP to compare): a read that fails is a test that cannot be made, never a registry with no TMP in it
+  tmps=$(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  tl=($tmps)
+  for t in ${tl[@]+"${tl[@]}"}; do
+    t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || return 2
+    case $here in "$t"|"$t"/*) return 0;; esac
+  done
+  return 1
+}
+# member_call_refuse VERB: the refusal of a call member_call cannot classify (status 2); nothing was done
+member_call_refuse() { fail "$1: cannot tell whether this call is a member's or the lead's (the lead's registry of runs or its TMP directories cannot be read): nothing was done"; }
+# lead_apply VERB: an apply that no owner's words stand before is the lead's: a member's call is refused (member-lead-verb, exit 2), and so is one that cannot be told from a
+# member's. The guard of a runtime refuses these verbs too, but not every member has one.
+lead_apply() {
+  local mc=0
+  member_call || mc=$?
+  case $mc in 1) return 0;; 0) QARGI_VERB=$1; echo "qargi: $1 is the lead's, and this is a member run; nothing was changed" >&2; refuse member-lead-verb;; *) member_call_refuse "qargi $1";; esac
+}
+# need_go_plan TOKEN VERB: the check of an apply of class go (lib/approvals.json): the token of the plan, as need_plan checks it, and no words of the owner. Words that are given
+# are taken and go into the audit line; without them the line has none.
+need_go_plan() {
+  lead_apply "$2"
+  need_plan "$1"
+}
 # push_answer_token NAME PATH VERB: the plan token of a widening of the push answers of the project NAME (lib/gated_answers.py PUSH_ANSWERS) by qargi project
-# VERB of PATH. Standard input holds the seven rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
+# VERB of PATH. Standard input holds the eight rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
 # and, of each row, the answer and its old and new value: the rows the plan shows. Another value, a narrowing moved in or a stored value changed meanwhile
 # give other rows and another token
 push_answer_token() {

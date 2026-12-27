@@ -328,7 +328,7 @@ CRED=("$DA" credential setup lead-push alpha2 --from-file "$T/tokfile")
 # old and its new value), so the token covers what the grant does to them
 t=$("${CRED[@]}" 2>&1 | tok)
 want "$T/w" '%s\n' alpha2 example/x "$T/c/credentials/alpha2-lead-push" $'lead.push.local\tfalse\tfalse' $'lead.push.cloud\t"none"\t"branches"' $'lead.push.branch_pattern\t"agent/*"\t"agent/*"' \
-  $'lead.push.merge\t"ask"\t"ask"' $'lead.push.release\t"ask"\t"ask"' $'branches.push_features\t"never"\t"never"' $'branches.push_develop\ttrue\ttrue'
+  $'lead.push.merge\t"ask"\t"ask"' $'lead.push.release\t"ask"\t"ask"' $'branches.push_features\t"never"\t"never"' $'branches.push_develop\ttrue\ttrue' $'branches.develop_deploys\tnull\tnull'
 site "$t" "credential setup" "alpha2:example/x" "project:name repository:name credential-file:path push-answers:name" "$T/w" "credential setup"
 ! grep -rq SECRETVALUE "$PLANS" && ok "(the token of the credential is no part of the plan: the record holds the name, the repository, the file and the push answers)" || no "the secret is in a plan record"
 

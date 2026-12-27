@@ -12,6 +12,7 @@ PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_local_run.sh [all|${PARTS// /|}]" >&2; exit 2; }
 part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 require_sandbox=${QARGI_TEST_REQUIRE_SANDBOX:-0}
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -25,16 +26,17 @@ export QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T TMPDIR=$T/tmp
 mkdir -p "$T/tmp" "$T/bin" "$T/c/projects"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 # the shipped codex declares that its sandbox hides /dev (dispatch.hidden_paths), and this test's directory may lie there (a TMPDIR under /dev/shm):
 # the test runs a copy of the tool whose codex hides CXHID, a directory of the test, in its place, so what it shows of codex holds wherever it runs
 CXHID=$(realpath "$T")/cxhid
-copy_tool . "$T/tool"
+copy_tool "$ROOT" "$T/tool"
 # Only the offline fake claims verified overrides; the shipped runtime stays unverified.
 # The shipped codex declares dispatch.version_argv, which makes every run start the client once more to ask its version; the stubs of the cases below act on
 # every start, so the copy of the tool does not declare it (a run that asks the version is the case of fakever, below, and of tests/test_member_skills.py).
 # The shipped codex declares its sign-in as a private copy; the cases of this file are about the link of a run home (its lock, the file a runtime puts in place
 # of it, a write through it), so the copy of the tool declares it as a plain link. A private copy is tested in tests/test_signin_copy.sh.
-jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | del(.dispatch.version_argv) | .dispatch.hidden_paths.prefixes = [$h] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02" | .capabilities.per_dispatch_effort_override.verified_on = "2026-11-02"' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
+jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | del(.dispatch.version_argv) | .dispatch.hidden_paths.prefixes = [$h] | .capabilities.per_dispatch_model_override.verified_on = "2026-11-02" | .capabilities.per_dispatch_effort_override.verified_on = "2026-11-02"' "$ROOT/lib/providers/codex.json" > "$T/tool/lib/providers/codex.json"
 CX=$T/tool/lib/providers/codex.json
 DA=$T/tool/bin/qargi
 LC="git -c user.name=t -c user.email=t@example.net"
@@ -84,7 +86,7 @@ argv0_of() { jq -r '.dispatch.argv | if type == "array" and (.[0] | type) == "st
 # the runtimes, in the library (no record: used as they are); the one with a barrier is verified for read_only_barrier
 LIB=$T/c/packs/providers
 mk() { # name definition-json -> the library definition, pinned when its command is a fake
-  mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I tests/handseal.py "$LIB/$1"   # a library pack counts only once sealed
+  mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I "$ROOT/tests/handseal.py" "$LIB/$1"   # a library pack counts only once sealed
   pin_fake "$1" "$(argv0_of "$1")"; }
 M='{"pattern":"^fake-.+$","tiers":{"*":{"model":"fake-m-1","alias":null,"verified_on":null,"source":"test"}},"effort":{"low":"l","medium":"m","high":"h","xhigh":null,"max":null}}'
 ROCELL='{"value":"yes","verified_on":"2026-11-02","source":"test","note":"sandbox flags"}'
@@ -106,7 +108,7 @@ mk fakeobj "$(jq -n --argjson m "$M" '{schema:2,kind:"provider",provider:"fakeob
   dispatch:{mode:"command",argv:["fakellm","-p","{prompt_file}",{"class":"read-only","then":["--ro"]},"--out","{out}"],prompt:{via:"file"},output:{format:"text"}}}')"
 verify_ro() { # NAME -> the verification record of read_only_barrier for the definition as it is now
   python3 -I - "$1" <<'PY'
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 n = sys.argv[1]
 P.record_verification(n, {"read_only_barrier": {"hash": P.definition_hash(n), "by": "attest", "at": "2026-11-02", "note": "test"}})
@@ -114,7 +116,7 @@ PY
 }
 verify_controls() { # Offline fakes only: their argv tests verify the control mappings.
   python3 -I - "$1" <<'PY'
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 n = sys.argv[1]
 P.record_verification(n, {k: {"hash": P.definition_hash(n), "by": "attest", "at": "2026-11-02", "note": "fake argv"}
@@ -137,7 +139,7 @@ old_request() { # Trusted fixture of a schema-1 lifecycle record from before com
   # prepared_request_cases.py checks that current records refuse drift.
   python3 -I - "$RUN" <<'PY'
 import json, os, sys
-sys.path.insert(0, "lib")
+sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import attempts as A
 s = A.Store(sys.argv[1])
 p = s.path + "/state.json"
@@ -279,7 +281,7 @@ out=$(FAKE_MODE=record $DA local run "$RUN" --again 2>&1); rc=$?
 cp "$T/box.sh.keep" "$HOME/pinned/box.sh"
 unpin_program "$T/c/projects/rproj.json" fakebox
 unset QARGI_BWRAP
-if why=$(python3 -I -c 'import sys; sys.path.insert(0,"lib"); import member_sandbox as m
+if why=$(python3 -I -c 'import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib"); import member_sandbox as m
 ok, why = m.probe("process")
 print(why)
 sys.exit(not ok)'); then
@@ -312,7 +314,7 @@ sys.exit(not ok)'); then
   wait "$SPAWNED_PID" 2>/dev/null || :
   # A good real probe must never fall back to unboxed writes to follow a plain link.
   mkdir -p "$HOME/.box-members"
-  python3 tests/dummy_signin.py > "$HOME/.box-members/auth.json"
+  python3 "$ROOT/tests/dummy_signin.py" > "$HOME/.box-members/auth.json"
   mk plainbox "$(jq '.provider="plainbox" | .dispatch.home={env:"BOX_HOME",dir:".box",
     link:[{from:"~/.box-members/auth.json",to:"auth.json"}]}' "$LIB/fakebox/definition.json")"
   verify_controls plainbox
@@ -322,7 +324,7 @@ sys.exit(not ok)'); then
   { [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && grep -qF 'private copy' <<<"$out" &&
     [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && [ ! -e "$HOME/.box-members/.qargi-run.lock" ]; } \
     && ok "real process box refuses a plain link before an attempt or sign-in lock" || no "plain link: rc=$rc $out"
-  mk copybox "$(jq --arg src "$HOME/.box-members/auth.json" --slurpfile cx lib/providers/codex.json '
+  mk copybox "$(jq --arg src "$HOME/.box-members/auth.json" --slurpfile cx "$ROOT/lib/providers/codex.json" '
     .provider="copybox" | .dispatch.home.link[0].private=($cx[0].dispatch.home.link[0].private | del(.refresh)) |
     .dispatch.argv[2]=("test ! -e " + ($src | @sh) + " && test ! -L \"$BOX_HOME/auth.json\" && grep -q qargi-no-refresh \"$BOX_HOME/auth.json\"")
     ' "$LIB/plainbox/definition.json")"
@@ -588,7 +590,7 @@ for m in usage usagectl usagenone usage80 usagelong; do
   { [ "$rc" = 0 ] && grep -qxF "$want" <<<"$out" && ! grep -q $'\e' <<<"$out"; } && ok "usage rule with a model pointer, $m: $want" || no "MODEL_REPORTED $m: rc=$rc $out $(cat "$T/err")"
 done
 python3 - <<'PY' && ok "MODEL_REPORTED=none says when the member was not started, when the transcript could not be read, and that no model was asked for" || no "model_line without a transcript"
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import local_run as L
 rule = {"usage": {"model": "/model"}, "model": "m-1"}
 got = [L.model_line(rule, {}, False), L.model_line(rule, {"usage": None}, True), L.model_line(dict(rule, model=""), {"usage": {"model": "x" * 81}}, True)]
@@ -788,7 +790,7 @@ mk fakeclaim "$(jq -n --argjson m "$M" --argjson c "$ROCELL" '{schema:2,kind:"pr
 verify_ro fakeclaim
 accept_writes fakeclaim   # its write runs go on unboxed, as the fakes' above (the box is absent here); a read-only run never does
 setprov fakeclaim; prep_unheld_review rv2c; task
-[ "$(python3 -I lib/provider.py effective fakeclaim local read_only_barrier 2>&1)" = no ] && ok "fail-open claim: the attested claim with nothing behind it reads as no" || no "fail-open setup: $(python3 -I lib/provider.py effective fakeclaim local read_only_barrier 2>&1)"
+[ "$(python3 -I "$ROOT/lib/provider.py" effective fakeclaim local read_only_barrier 2>&1)" = no ] && ok "fail-open claim: the attested claim with nothing behind it reads as no" || no "fail-open setup: $(python3 -I "$ROOT/lib/provider.py" effective fakeclaim local read_only_barrier 2>&1)"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'fakeclaim' <<<"$out" && grep -q 'on local' <<<"$out" && grep -q 'barrier.kind is none' <<<"$out" && grep -q 'qargi provider accept fakeclaim --surface local --no-barrier --project rproj' <<<"$out" && ! grep -q '^ARGV=' <<<"$out"; } \
   && ok "a read-only run of a runtime that claims a barrier it does not have is refused (exit 2) with the accept command" || no "fail-open claim, dry: rc=$rc $out"
@@ -869,7 +871,7 @@ mk skillext "$(jq -n '{schema:2,kind:"extension",extension:"skillext",descriptio
   adds:{capabilities:{skills:{value:"yes",note:"n"}},resources:{skills:{project_dir:".ext/skills",items:"dir-per-item",entry:"SKILL.md",format:"skill-md",link:{project:"dir-symlink",user:"none"}}}}}')"
 attest_ext() { # EXT BASE -> the verification record of read_only_barrier, bound to the extension on the base
   python3 -I - "$1" "$2" <<'PY'
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 x, b = sys.argv[1:3]
 P.record_verification(x, {"read_only_barrier": {"hash": P.extension_hash(x, b, "local"), "by": "attest", "at": "2026-11-02", "note": "test"}})
@@ -878,7 +880,7 @@ PY
 attest_ext sandext fakenobar
 accept_writes fakenobar
 jq '.models.provider = "fakenobar" | .models.extensions = ["sandext", "skillext"]' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
-[ "$(python3 -I lib/provider.py effective fakenobar local read_only_barrier --project rproj 2>&1)" = yes ] && ok "extension barrier: the composition counts the attested barrier as yes" || no "extension barrier setup: $(python3 -I lib/provider.py effective fakenobar local read_only_barrier --project rproj 2>&1)"
+[ "$(python3 -I "$ROOT/lib/provider.py" effective fakenobar local read_only_barrier --project rproj 2>&1)" = yes ] && ok "extension barrier: the composition counts the attested barrier as yes" || no "extension barrier setup: $(python3 -I "$ROOT/lib/provider.py" effective fakenobar local read_only_barrier --project rproj 2>&1)"
 prep "$T/r" rv3 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'sandext' <<<"$out" && ! grep -q '^ARGV=' <<<"$out"; } && ok "a read-only run whose barrier an extension provides and a local run does not apply is refused (dry run)" || no "extension barrier, dry: rc=$rc $out"
@@ -1072,7 +1074,7 @@ jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && m
 # copies in the library, attested: with the read-only group the barrier holds (partial, with its note); without it a read-only run is refused
 fi
 # (a fixture of the codex and report parts: it runs in every part)
-mk codexro "$(jq --slurpfile cx lib/providers/codex.json '.provider = "codexro" | del(.resources.contract_addenda) |
+mk codexro "$(jq --slurpfile cx "$ROOT/lib/providers/codex.json" '.provider = "codexro" | del(.resources.contract_addenda) |
   .dispatch.home.link = $cx[0].dispatch.home.link' "$CX")"
 mk codexnoro "$(jq '.provider = "codexnoro" | del(.resources.contract_addenda) | .dispatch.argv |= map(select((type == "object" and .class == "read-only") | not))' "$CX")"
 verify_controls codexro; verify_ro codexnoro
@@ -1234,7 +1236,7 @@ grep -qF "  residue: $HD/auth.json.from-run (a file the runtime wrote in place o
 rm -f "$HD/auth.json.from-run"; reset_src; printf 'sign-in-written-anew-v4\n' > "$HD/auth.json"
 got=$(python3 -I - "$RUN" "$MEM/auth.json" <<'PY' 2>&1
 import os, sys
-sys.path.insert(0, "lib")
+sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import local_run as L
 run, src = sys.argv[1], sys.argv[2]
 home = {"path": os.path.join(run, "home", ".codex"), "dir": ".codex", "links": [("auth.json", src)], "residue": []}
@@ -1420,7 +1422,7 @@ rm -f "$MEM/auth.json" "$MEM/other.json"; mv "$MEM/auth.orig" "$MEM/auth.json"; 
 # run and, for the run's role (the lead's registry) and class, the tools a member may call in each server's enabled_tools. The dry run names the file,
 # the tools and the baseline. A run with no MCP server and a run with one get the same settings.
 tomljson() { python3 -I -c 'import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], "rb")), sort_keys=True))' "$1"; }
-BASE=$(jq -cS .dispatch.run_config.baseline lib/providers/codex.json)
+BASE=$(jq -cS .dispatch.run_config.baseline "$ROOT/lib/providers/codex.json")
 settings() { tomljson "$1" | jq -cS 'del(.mcp_servers)'; }     # what the file sets besides the MCP servers
 setprov codex; prep "$T/r" mc1; task
 CFG=$RUN/home/.codex/config.toml
@@ -1467,8 +1469,8 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
   && ok "a link in place of the run's MCP file is replaced by the file, and what it pointed to is untouched" || no "mcp planted link: rc=$rc $out; victim=$(cat "$T/victim2")"
 # the read-only class: the declared reads only
 cp "$CX" "$T/plain.json"
-jq --slurpfile cx lib/providers/codex.json '.dispatch.home.link = $cx[0].dispatch.home.link' "$T/plain.json" > "$CX"
-python3 tests/dummy_signin.py > "$MEM/auth.json"
+jq --slurpfile cx "$ROOT/lib/providers/codex.json" '.dispatch.home.link = $cx[0].dispatch.home.link' "$T/plain.json" > "$CX"
+python3 "$ROOT/tests/dummy_signin.py" > "$MEM/auth.json"
 jq '.models.accept_no_barrier = {local: {by: "owner", at: "2026-11-11", reason: "test"}}' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 prep "$T/r" mc2 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -1489,8 +1491,8 @@ jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && m
 # the clone's .agents/skills), and the run's configuration turns the bundled skills off. The fake codex lists every skill it could load.
 # (codex is pinned in rproj to a script that hands over to $T/bin/codex: the fake below takes its place for this run, and the fake before comes back after)
 mkdir -p "$T/skillbin" "$HOME/.codex/skills" "$HOME/.agents/skills" "$T/r/.agents/skills"
-ln -s "$PWD/skills/qargi-flow" "$HOME/.codex/skills/qargi-flow"; ln -s "$PWD/skills/qargi-verify" "$HOME/.agents/skills/qargi-verify"
-ln -s "$PWD/skills/qargi-task" "$T/r/.agents/skills/qargi-task"
+ln -s "$ROOT/skills/qargi-flow" "$HOME/.codex/skills/qargi-flow"; ln -s "$ROOT/skills/qargi-verify" "$HOME/.agents/skills/qargi-verify"
+ln -s "$ROOT/skills/qargi-task" "$T/r/.agents/skills/qargi-task"
 cat > "$T/skillbin/codex" <<'SH'
 #!/usr/bin/env bash
 cat > /dev/null
@@ -1700,7 +1702,7 @@ rm -f "$T/bin/codex"
 # --- a read-only run whose report is the runtime's last message is packaged by the lead: report.md and the minimal manifest, from the run's record ---
 # End to end with the conformance stub of codex in place of the command (its last message is a review report with Findings and a verdict), on the
 # attested copy codexro: what the stub writes is chosen by $T/stub-final (a file, or empty for none); $T/stub-patch makes it leave a patch in OUT.
-STUBX=$PWD/tests/providers/codex/stub
+STUBX=$ROOT/tests/providers/codex/stub
 cat > "$T/bin/codex" <<SH
 #!/usr/bin/env bash
 c='' a=("\$@")
@@ -1713,14 +1715,14 @@ SH
 chmod 755 "$T/bin/codex"
 save_path=$PATH
 export PATH=$HOME/review:$PATH QARGI_BWRAP=$T/box/bwrap
-python3 tests/dummy_signin.py > "$MEM/auth.json"
+python3 "$ROOT/tests/dummy_signin.py" > "$MEM/auth.json"
 setprov codexro; prep "$T/r" pk1 review; task
 BSHA=$(git -C "$T/r" rev-parse main)
 out=$($DA local run "$RUN" --effort low 2>&1); rc=$?
 scan=$(jq -r .secret_scan "$RUN/dispatch.json")
 { [ "$scan" = "secret-scan pass 0 commits, 0 allowed" ] && grep -Fxq "SECRET_SCAN=$scan" <<<"$out" && jq -e --arg line "SECRET_SCAN=$scan" '.stdin | split("## Recorded by qargi for this run") | last | split("\n") | index($line) != null' "$T/review-prompts" >/dev/null; } \
   && ok "the no-write reviewer gets the recorded range verdict in the prompt" || no "review scan: $scan"
-{ [ "$rc" = 0 ] && cmp -s tests/providers/codex/final-message.md "$OUT/report.md" && grep -q "^MANIFEST=$OUT/manifest.json (written by the lead: status DONE" <<<"$out" \
+{ [ "$rc" = 0 ] && cmp -s "$ROOT/tests/providers/codex/final-message.md" "$OUT/report.md" && grep -q "^MANIFEST=$OUT/manifest.json (written by the lead: status DONE" <<<"$out" \
   && [ "$(jq -r .manifest.state "$RUN/dispatch.json")" = written ]; } && ok "e2e: a read-only codex run (the stub) returns its report as OUT/report.md and the lead writes OUT/manifest.json" || no "e2e run: rc=$rc $out"
 jq -e --arg b "$BSHA" --arg id "${RUN##*/}" --arg scan "$scan" '.status == "DONE" and .commits == [] and .done.exit_code == null and .touched_paths == [] and .scope == []
   and .gates == [{name:"secret-scan",command:("qargi secret-scan --project rproj --range " + $b + "..HEAD"),result:"pass",exit_code:0,verdict_line:$scan}]
@@ -1796,7 +1798,7 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -r .status "$OUT/manifest.json")" = BLOCKED ] && grep -q 'status BLOCKED' <<<"$out"; } && ok "a report that begins with BLOCKED is packaged as status BLOCKED" || no "blocked: rc=$rc $out"
 rm -f "$T/stub-final" "$T/badverdict.md"
 got=$(python3 -I - <<'PY'
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import local_run as L
 yes = ["BLOCKED", "BLOCKED: the clone cannot be read", "**BLOCKED**", "# BLOCKED", "## BLOCKED - no contract", "> BLOCKED", "`BLOCKED`", "_BLOCKED_",
        "Status: BLOCKED", "status:BLOCKED", "**Status:** BLOCKED", "# Status: BLOCKED", "\n\n  **BLOCKED**\nwhy"]
@@ -1895,7 +1897,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 out=$($DA review check "$OUT" --allow-empty 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF "FAIL $CLONE holds 1 uncommitted change(s) to tracked files (tracked.txt) and OUT holds no patches: that is a refusal, not a finished task" <<<"$out"; } \
   && ok "review check fails a DONE manifest with no commits whose clone holds the change uncommitted, --allow-empty or not" || no "review check uncommitted: rc=$rc $out"
-cp "$OUT/report.md" "$T/wu-report.keep"; cp tests/providers/codex/final-message.md "$OUT/report.md"
+cp "$OUT/report.md" "$T/wu-report.keep"; cp "$ROOT/tests/providers/codex/final-message.md" "$OUT/report.md"
 out=$($DA review check "$OUT" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF "FAIL $CLONE holds 1 uncommitted change(s) to tracked files (tracked.txt)" <<<"$out"; } \
   && ok "and a report with Findings and a verdict does not make it a report-only run that passes" || no "report-only uncommitted: rc=$rc $out"
@@ -1944,13 +1946,13 @@ exec "$REALGIT" "\$@"
 SH
 chmod 755 "$T/fgit/git"; : > "$T/fgit.log"; printf 'c\n' > "$CLONE/tracked.txt"
 printf '\n[filter "evil"]\n clean = touch %s; cat\n[filter "a.b"]\n process = touch %s\n' "$T/filter-ran" "$T/filter-ran" >> "$CLONE/.git/config"
-got=$(PATH="$T/fgit:$PATH" python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; print(L.worktree_changes(sys.argv[1]))' "$CLONE" 2>&1)
+got=$(PATH="$T/fgit:$PATH" python3 -I -c 'import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib"); import local_run as L; print(L.worktree_changes(sys.argv[1]))' "$CLONE" 2>&1)
 st=$(grep '^ARGS .*status' "$T/fgit.log")
 { [ "$got" = "(['tracked.txt'], [])" ] && [ -n "$st" ] && grep -qx 'core.fsmonitor=false' "$T/fgit.config" && grep -qx 'core.hookspath=/dev/null' "$T/fgit.config" \
   && ! grep -q '^filter\.' "$T/fgit.config" && grep -q "^WT=$CLONE GD=$QARGI_STATE/inspect\..* NOSYS=1 GLOBAL=/dev/null LOCKS=0$" "$T/fgit.log" && [ ! -e "$T/filter-ran" ]; } \
   && ok "the lead's Git inspects private metadata with no member filters, fsmonitor, hooks or inherited configuration" || no "worktree git: $got $(cat "$T/fgit.log")"
 printf '\n[filter "x=y"]\n clean = touch %s; cat\n' "$T/filter-ran" >> "$CLONE/.git/config"
-got=$(PATH="$T/fgit:$PATH" python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; print(L.worktree_changes(sys.argv[1]))' "$CLONE" 2>&1)
+got=$(PATH="$T/fgit:$PATH" python3 -I -c 'import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib"); import local_run as L; print(L.worktree_changes(sys.argv[1]))' "$CLONE" 2>&1)
 [ "$got" = "(['tracked.txt'], [])" ] && [ ! -e "$T/filter-ran" ] \
   && ok "a driver name with equals is safely omitted from the private inspection config" || no "filter name with equals: $got $(cat "$T/fgit.log")"
 # Cleanup inspects the current clone, even when dispatch recorded something else.
@@ -2052,7 +2054,7 @@ got=$(python3 -I - "$RUN" "$T" <<'PY' 2>&1
 import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[2], "tool", "lib"))
 import local_run as L
-sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+sys.path.insert(0, os.path.join(os.environ["CHECKOUT"], "tests"))
 from attempt_fixture import as_run, wire
 wire(L)
 as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
@@ -2077,7 +2079,7 @@ if IR_MODE=stubborn ir_start; then
     || no "stubborn child: $(jq -c . "$RUN/dispatch.json")"
 else no "stubborn: the member did not start: $(cat "$T/ir.out")"; fi
 # a group that cannot be emptied is never said to be stopped: the count of what is left is said (group_left stands in for processes that survive KILL)
-got=$(python3 -I -c 'import subprocess, sys; sys.path.insert(0, "lib"); import local_run as L
+got=$(python3 -I -c 'import subprocess, sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib"); import local_run as L
 p = subprocess.Popen(["sleep", "30"], start_new_session=True); L.group_left = lambda pg: [pg, 1]
 n = L.kill_group(p, grace=0.1, kill_watch=0.1); print(n, p.wait(5), L.stopped_text(n), "|", L.stopped_text(1), "|", L.stopped_text(0))' 2>&1)
 [ "$got" = "2 -15 the member's process group remains busy or unknown after TERM and KILL | the member's process group remains busy or unknown after TERM and KILL | the member's process group was stopped" ] \
@@ -2099,7 +2101,7 @@ if wait_until '[ -s "$T/ir-child" ] && [ -s "$T/ir-member" ] && [ "$(jq -r .memb
 else no "relative run: the member did not start: $(cat "$T/ir.out")"; fi
 (cd "$(dirname "$RUN")" && exec python3 -I -c 'import time; time.sleep(30)' local_run.py "./$(basename "$RUN")" > /dev/null 2>&1) & rel=$!
 wait_until 'tr "\0" "\n" < /proc/$rel/cmdline 2>/dev/null | grep -qx local_run.py' 10
-got=$(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; p = int(sys.argv[1]); print(L.proc_of_run(p, sys.argv[2], "runner"), L.proc_of_run(p, sys.argv[2] + "x", "runner"))' "$rel" "$RUN" 2>&1)
+got=$(python3 -I -c 'import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib"); import local_run as L; p = int(sys.argv[1]); print(L.proc_of_run(p, sys.argv[2], "runner"), L.proc_of_run(p, sys.argv[2] + "x", "runner"))' "$rel" "$RUN" 2>&1)
 kill "$rel" 2>/dev/null; wait "$rel" 2>/dev/null
 [ "$got" = "True False" ] && ok "a runner whose command line holds a relative run path is found from its working directory, not the checker's" || no "relative cmdline: $got"
 # the bound: the same, as failed and timed out
@@ -2225,7 +2227,7 @@ jq -n --argjson m "$M" '{schema:2,kind:"provider",provider:"fakepack",family:nul
   dispatch:{mode:"command",argv:["bin/pack-llm","--model","{model}"],prompt:{via:"stdin"},output:{format:"text"}}}' > "$LIB/fakepack/definition.json"
 seal() { # NAME approved-executables-json -> the pack record
   python3 -I - "$LIB/$1" "$2" <<'PY'
-import sys, json, hashlib, os; sys.path.insert(0, "lib")
+import sys, json, hashlib, os; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 d, ex = sys.argv[1], json.loads(sys.argv[2])
 rec = {"kind": "provider", "sealed": True, "sha256": P.tree_hash(d), "approved": True, "source": "test",
@@ -2336,7 +2338,7 @@ setprov fakecmd
 got=$(env FAKE_MODE=sleep python3 -I - "$T/tool/lib" "$RUN" <<'PY' 2>&1
 import os, sys; sys.path.insert(0, sys.argv[1])
 import local_run as L
-sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+sys.path.insert(0, os.path.join(os.environ["CHECKOUT"], "tests"))
 from attempt_fixture import wire
 wire(L)
 import json
@@ -2362,7 +2364,7 @@ import json, os, subprocess, sys
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 import local_run as L
-sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+sys.path.insert(0, os.path.join(os.environ["CHECKOUT"], "tests"))
 from attempt_fixture import wire, attempt
 wire(L)
 run = os.path.realpath(sys.argv[2])
@@ -2541,7 +2543,7 @@ out=$($DA local run "$RUN" --dry-run --task "$T/other-task.md" 2>&1); rc=$?; [ "
 
 got=$(python3 -I - "$T/r" "$T" <<'PY'
 import os, shutil, subprocess, sys
-sys.path.insert(0, os.path.abspath("lib"))
+sys.path.insert(0, os.path.join(os.environ["CHECKOUT"], "lib"))
 import local_run as L
 source, root = sys.argv[1:]
 clone = os.path.join(root, "inspect")
@@ -2596,8 +2598,8 @@ PY
 ); rc=$?
 [ "$rc" = 0 ] && [ "$got" = 'inspection: PASS' ] && ok "clone inspection refuses redirection, special files and corrupt HEAD without running helpers" || no "clone inspection: rc=$rc $got"
 
-python3 tests/inspection_cases.py && ok "private Git inspection: PASS" || no "private Git inspection"
-python3 tests/prepared_request_cases.py && ok "prepared command requests: PASS" || no "prepared command requests"
+python3 "$ROOT/tests/inspection_cases.py" && ok "private Git inspection: PASS" || no "private Git inspection"
+python3 "$ROOT/tests/prepared_request_cases.py" && ok "prepared command requests: PASS" || no "prepared command requests"
 fi
 rm -rf "$T"
 exit $fail

@@ -97,8 +97,8 @@ grep -q "^  task run: ver (review, 2026-01-01T00:00:00Z), verified" "$T/o" && ok
 ! grep -q "^  task run: merged " "$T/o" && grep -q "^  task runs cleaned: merged$" "$T/o" && ok "feature: a cleaned run is no open task: listed only on the cleaned line" || no "SPEC task cleaned: $(grep -n 'task run' "$T/o")"
 grep -q "^    [0-9a-f]\{7\} feature/f1 b.txt" "$T/o" && grep -q "^    [0-9a-f]\{7\} feature/f1 a.txt" "$T/o" && ok "feature: the commits ahead are listed" || no "SPEC commits ahead: $(sed -n '/== features/,/== marshal/p' "$T/o")"
 grep -q "lead: alice" "$T/o" && grep -q "LIVE" "$T/o" && grep -q "status: active" "$T/o" && ok "record: lead, lease and status" || no "SPEC record: lead/lease/status: $(sed -n '/== marshal/,/== packs/p' "$T/o")"
-grep -q "^- Approvals and plan tokens do not carry over" "$T/o" && grep -q "^- A plan token is single-use" "$T/o" && grep -q "^- Owner-only verbs stay owner-only" "$T/o" \
-  && grep -q '^- Check `git status` and the branch' "$T/o" && grep -q "^- Do not push, merge, tag or run a gated verb" "$T/o" && ok "do not assume: the fixed list" || no "SPEC do not assume: $(sed -n '/== do not assume/,$p' "$T/o")"
+grep -q "^- An approval you were told about was for one action and is used up. The owner.s lasting rules are not in this note" "$T/o" && grep -q "^- A plan token is single-use" "$T/o" && grep -q "^- What is asked each time, whatever this note says: qargi help approvals" "$T/o" \
+  && grep -q '^- Check `git status` and the branch' "$T/o" && grep -q "^- Do what the rules let run by itself" "$T/o" && ok "do not assume: the fixed list" || no "SPEC do not assume: $(sed -n '/== do not assume/,$p' "$T/o")"
 grep -q "qargi marshal status --all --history" "$T/o" && ok "read first: the status command with history" || no "SPEC read first: status --history: $(sed -n '/== read first/,/== do not/p' "$T/o")"
 
 # --- the record is DATA, under its line, without control characters
@@ -432,7 +432,7 @@ done
 H; rc=$?
 sz=$(wc -c < "$T/o")
 [ $rc = 0 ] && [ "$sz" -le 16384 ] && grep -q "^\[truncated: the note is capped at 16 KiB" "$T/o" && ok "cap: the text is cut at 16 KiB with a marker ($sz bytes)" || no "SPEC cap: rc=$rc size=$sz"
-tail -n 12 "$T/o" | grep -q "^== do not assume" && grep -q "^- Do not push, merge, tag or run a gated verb" "$T/o" && ok "cap: the closing 'do not assume' list is kept" || no "SPEC cap lost the closing list"
+tail -n 12 "$T/o" | grep -q "^== do not assume" && grep -q "^- Do what the rules let run by itself" "$T/o" && ok "cap: the closing 'do not assume' list is kept" || no "SPEC cap lost the closing list"
 H --json; rc=$?
 sz=$(wc -c < "$T/o")
 [ $rc = 0 ] && [ "$sz" -le 16384 ] && jq -e '.truncated == true and (.do_not_assume | length >= 5)' "$T/o" >/dev/null && ok "cap: the JSON stays valid and under 16 KiB, flagged truncated ($sz bytes)" || no "SPEC JSON cap: rc=$rc size=$sz"

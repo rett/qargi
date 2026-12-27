@@ -173,6 +173,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     the pure reader, python3 lib/run_plan.py, stays open as lib/backlog_graph.py does);
     `qargi history` (it reads the history of the whole-suite runs and the review reports of the lead and writes nothing, but the command is the lead's under the current policy,
     as backlog graph is; also through lib/history.py and lib/history_write.py, which append to the history);
+    `qargi feature review` and lib/signoff.py, which writes the mark of a sign-off;
+    `qargi prefs` (the owner's lasting rules, for the lead's session and the owner's terminal; also through lib/prefs.py, which refuses a member's run itself);
     `qargi suite` (run takes the slot of the queue of the whole-suite runs and runs a command in it, status reads the queue, serve runs the suite for another host and signs
     the result with the lead's key; all are the lead's under the current policy, as backlog graph is; also through lib/suite.sh, lib/suite_queue.py, lib/suite_serve.sh and
     lib/suite_remote.py, the scripts behind them);
@@ -461,7 +463,7 @@ UNREADABLE = "$`{}*?[]"                                     # in a word: a varia
 EXECUTED_ANSWERS = ("release", "test_command", "gates", "env", "upstream", "site", "backlog", "ci", "methodology_accepted", "verify", "render")   # the answers the lead later runs, passes to a process, fetches from or builds from (release site), or decides with (ci.not_gates takes a CI job out of the gate comparison, methodology_accepted a deviation out of the open ones, verify.environment is the environment the lead's whole-suite runs start under and a loosening of it takes the owner's words, render the owner's pinned key the render gate trusts and the broker's key and command it runs): a member may not set them (project set)
 PROFILE_RUNTIME_PATH = re.compile(r"profiles|profiles\.[^.]+|profiles\.[^.]+\.runtime(?:\..*)?")   # profiles.<name>.runtime: which runtime a profile's member runs on (it selects among the runtimes the owner approved); a whole profile, or all of them, holds it
 ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")   # roles.<role>.tools: what env apply installs and local prepare checks out; a whole role, or all of them, holds it
-PUSH_ANSWER_PATH = re.compile(r"lead|lead\.push(?:\..*)?|branches|branches\.push_features|branches\.push_develop")   # the push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop) and the objects that hold them: what is pushed to origin without the owner being asked; a widening takes a plan token and the owner's words (lib/project.sh), a member changes none in either direction. lead.model, lead.effort, lead.context_window and branches.delete_merged stay open
+PUSH_ANSWER_PATH = re.compile(r"lead|lead\.push(?:\..*)?|branches|branches\.push_features|branches\.push_develop|branches\.develop_deploys")   # the push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop) and the objects that hold them: what is pushed to origin without the owner being asked; a widening takes a plan token and the owner's words (lib/project.sh), a member changes none in either direction. lead.model, lead.effort, lead.context_window and branches.delete_merged stay open
 TRAILER_BRANCH_PATH = re.compile(r"repo|repo\.long_lived(?:\..*)?")   # the branches whose commits no finish reads for an attribution line (lib/gated_answers.py TRAILER_ANSWERS; review and upstream, the others of the rule, are kept whole above and below), and the object that holds them. repo.url and repo.path stay open
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
@@ -590,7 +592,7 @@ SKILL_VERBS = {"new", "import", "seal", "remove", "unlink", "link", "enable", "d
 SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marshal.sh", "feature.sh", "provider.py", "provider.sh",
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
-           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "review.sh", "transfer.py",
+           "install.sh", "install_record.py", "history.py", "history_write.py", "signoff.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "review.sh", "transfer.py",
            "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py",
            "medium.py", "generator.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
@@ -602,7 +604,7 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
 # qargi review, transfer.py is qargi export and import and medium.py is qargi medium (its judge verbs are the lead's), read as AREA VERB)
-OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
+OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "signoff.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "medium.py", "generator.py")   # names a project may use too: only the file of the tool is the script (own_script)
 # artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 # render_verbs.py is qargi render (every verb the lead's, read as AREA VERB); render_adapter.py is the broker command it runs, refused by name like
@@ -625,6 +627,7 @@ SCRIPTS, OWN_ONLY = SCRIPTS + ("grant.sh", "grant.py", "grant_ledger.py", "grant
 # lead.sh is qargi lead and lead_state.py the script behind lead state export|import and lead move-check (read as AREA VERB: state is the lead's, usage,
 # compact-check and move-check only read); refused by name whether the file exists yet or not
 SCRIPTS = SCRIPTS + ("lead.sh", "lead_state.py")
+SCRIPTS, OWN_ONLY = SCRIPTS + ("prefs.py",), OWN_ONLY + ("prefs.py",)
 # cred.sh is qargi credential (read as AREA VERB: setup stores the lead's write token and records the cloud lead's push grant, check only probes a token);
 # refused by name whether the file exists yet or not
 SCRIPTS = SCRIPTS + ("cred.sh",)
@@ -817,7 +820,7 @@ def member_kept_answer(path):
     if ROLE_TOOLS_PATH.fullmatch(path):
         return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
     if PUSH_ANSWER_PATH.fullmatch(path):
-        return "qargi project set of %s changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report" % path
+        return "qargi project set of %s changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop, branches.develop_deploys: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report" % path
     if TRAILER_BRANCH_PATH.fullmatch(path):
         return "qargi project set of %s changes the long-lived branches, whose commits no finish reads for an attribution line (repo.long_lived: adding one weakens review.trailer_policy, which takes a plan token and the owner's words), and is not available to an agent: propose the value in your report" % path
     return None
@@ -4924,14 +4927,14 @@ def _protected_roots():
     # the library where the data lives, the default and the QARGI_HOME one beside an override
     # Besides the library, only the credentials, the install records of each configuration directory (install.json, the manifests in
     # install.d/ and the lock install.lock beside it) and the allowlists of qargi secret-scan (secret-scan/PROJECT.allow: an entry a member
-    # wrote there would let its own finding pass the scan):
+    # wrote there would let its own finding pass the scan) and the owner's lasting rules (preferences/, qargi prefs):
     # not the rest of <conf> (instances, agents, projects, profiles), which qargi verbs a member runs legitimately change.
     # The user's skills and agents directories are the ones the definitions name. No resource names a plugins directory yet, so the one
     # of Claude Code is kept here.
     roots = set(resource_dirs()[1]) | {os.path.join(home, ".claude", "plugins")}
     # (the live configuration directory is one of these: QARGI_CONF, QARGI_HOME/config or ~/.qargi/config)
     for conf in conf_dirs(P, home):
-        roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan"))
+        roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan", "preferences"))
     roots.add(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "anthropic"))   # the ant profiles and logins
     # the installed copy of the tool: ~/.claude/skills/qargi-* are links into it, and a write through such a link resolves
     # here, so it must be a root itself (it holds the skills, the member definition and the roles a member is launched with)
@@ -8719,6 +8722,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["skill", "unaccept" if "unaccept" in words[:2] else "accept"]
     if name in ("history.py", "history_write.py"):       # the script behind the verb and the one that appends to it: any use is the verb
         words = ["history"] + words
+    if name == "signoff.py":                            # the script behind feature review, which writes the mark of a sign-off: any use is the verb
+        words = ["feature", "review"] + words
+    if name == "prefs.py":                               # the store of the owner's rules: any use of the script is the verb
+        words = ["prefs"] + words
     if name in ("suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py"):   # the script behind the verb, the one that takes the slot and the two of suite serve: any use is the verb
         words = ["suite"] + words
     if name == "marshal_handoff.py":
@@ -8808,6 +8815,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # has no write verb and stays open; the command is reserved for the lead under the current CLI policy, and a verb added to flow later gets no member permission.
         return OwnReason("qargi flow %s is a read-only query reserved for the lead under the current CLI policy; "
                          "report the plan findings in your task output" % (verb or "(no verb)"))
+    if area == "prefs":
+        return OwnReason("qargi prefs %s reads or stores the owner's lasting rules, which are for the lead's session and the owner's terminal; "
+                         "report in your task output what the owner should decide" % (verb or "(no verb)"))
     if area == "history":
         # qargi history only reads the history file, and lib/history.py and lib/history_write.py are the scripts behind it, which a member does not run: the second appends to the lead's history.
         return OwnReason("qargi history is a read-only query reserved for the lead under the current CLI policy (the history of the whole-suite runs and the review reports is the lead's evidence); "

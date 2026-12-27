@@ -963,7 +963,7 @@ class Catalogue(unittest.TestCase):
     def test_the_class_holds_the_codes_of_the_module_and_no_other(self):
         self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"),
                          sorted((self.raised | self.elsewhere) - {"sign-context"}))
-        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["sign-context"])
+        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["prefs-terminal", "sign-context"])   # prefs-terminal: qargi prefs
 
 
 if __name__ == "__main__":

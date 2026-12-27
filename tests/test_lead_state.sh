@@ -116,6 +116,7 @@ hist() { # ID VERB: one line of a history, an entry of the kind qargi-history-en
 }
 H1=$(hist 00000000000000a1 "feature verify")
 echo "$H1" > "$A/s/history/app.jsonl"
+mkdir -p "$A/s/history/signoff"; jq -n '{project: "app", verdict: "revise", base_sha: ("a" * 40), run: "qargi.kkkkkk"}' > "$A/s/history/signoff/app-f1.qargi.kkkkkk.kept.json"
 echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":["sign","tag"],"done":{"sign":"x","tag":"y"}}' > "$A/s/release/app-1.0.0.cut.json"
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
 echo '{}' > "$A/c/projects/app-release.json"  # a stray answers file cannot claim app's finish intent
@@ -202,6 +203,8 @@ lo 'marshal\.seat' && lo 'lead\.push' && lo '/api/auth_token' && lo 'user inform
   && ok "export: the seat marker, the push grant, a secret-named answer and a URL's user information left out and named" || no "left_out answers: $(jq -c .left_out "$M")"
 lo '^config/packs/media/m1$' && lo 'state/ref-journal\.jsonl' && lo 'state/marshal/app\.remote' && lo 'roles/build/\.cache$' \
   && ok "export: a medium, the ref journal, the fetch stamp and a memory dot file left out and named" || no "left_out state: $(jq -c .left_out "$M")"
+jq -e '.left_out | map(select(.what == "state/history/signoff/app-f1.qargi.kkkkkk.kept.json" and (.why | test("verdict revise")))) | length == 1' "$M" >/dev/null \
+  && ok "export: a review kept beside the history is left out and named, with its verdict" || no "left_out kept review: $(jq -c .left_out "$M")"
 lo 'paths, host and user names in the records' && ok "export: says the records may name paths, the host and the user (they are copied as facts)" || no "no records disclosure: $(jq -c .left_out "$M")"
 [ "$(jq -r '.audit | "\(.sha256) \(.bytes)"' "$M")" = "$(sha256sum < "$A/s/audit.log" | cut -d' ' -f1) $(wc -c < "$A/s/audit.log")" ] && ok "export: the audit log as its sha256 and length only" || no "audit: $(jq -c .audit "$M")"
 BA=$X/b1/config/projects/app.json
@@ -533,7 +536,10 @@ fresh_seat n5; copy_bundle
 add_entry records/features/app-bogus.json records state/features/app-bogus.json '{"record":1,"status":"active"}'
 add_entry "records/$LDIR/0002.pass.json" checks "state/$LDIR/0002.pass.json" "$(cat "$A/s/$LEDGER_REC")"
 add_entry "records/$LDIR/0002.pass.json.sig" checks "state/$LDIR/0002.pass.json.sig" "$(cat "$A/s/$LEDGER_REC.sig")"
-printf '%s\n' "$H1" '{"verb":"feature verify"}' "$(hist 00000000000000b2 "feature verify" | jq -c '.project = "zed"')" "$(hist 00000000000000c3 "release verify")" \
+SIGNED=$(jq -cS -n --arg h "$(printf '1%.0s' {1..40})" '{schema: 1, kind: "qargi-history-entry", entry_kind: "review", id: "00000000000000d4", project: "app", time: "2026-01-02T03:04:05Z",
+  run: "qargi.aaaaaa", slug: "signoff-f1", verdict: "accept", report_sha256: ("f" * 64), base: "feature/f1", base_sha: $h, role: "review", class: "read-only", profile: "advisor", runtime: "unknown", model: "unknown",
+  vendor: null, tests_run: null, signoff: {head: $h, tree: $h, base: $h, ci_files: []}}')
+printf '%s\n' "$H1" '{"verb":"feature verify"}' "$(hist 00000000000000b2 "feature verify" | jq -c '.project = "zed"')" "$(hist 00000000000000c3 "release verify")" "$SIGNED" \
   > "$T/cb/records/history/app.jsonl"
 rehash "$T/cb"
 CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
@@ -551,11 +557,12 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && jq -e '[.import.left_out[].what] | index("state/check-records/check-record-1/") != null' "$S_/s/lead-state/"import-*.json >/dev/null \
   && ok "crafted (N5, M2): a ledger record that does not verify leaves the whole ledger out (records, signatures, logs and HEAD), in one line that points at move-check and the gate's docs" \
   || no "N5 ledger forged: $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
-[ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' "$H1" "$(hist 00000000000000c3 "release verify")")" ] \
+[ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' "$H1" "$(hist 00000000000000c3 "release verify")" "$(jq -cS 'del(.signoff)' <<<"$SIGNED")")" ] \
+  && grep -qF '  left out: state/history/app.jsonl line 5: the mark of a sign-off (' "$T/plan" \
   && grep -qF '  left out: state/history/app.jsonl line 2 (not an entry of the kind qargi-history-entry' "$T/plan" \
   && grep -qF '  left out: state/history/app.jsonl line 3 (an entry of another project)' "$T/plan" \
   && jq -e '[.import.left_out[].what] | (index("state/history/app.jsonl line 2") != null) and (index("state/features/app-bogus.json") != null)' "$S_/s/lead-state/"import-*.json >/dev/null \
-  && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record" \
+  && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record; the mark of a sign-off is taken off its entry" \
   || no "N5 history: $(cat "$S_/s/history/app.jsonl") $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 # M2: a seat that holds a ledger of its own takes none of the bundle's: a ledger is one chain under its HEAD, and two are never merged
 fresh_seat m2own; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"
@@ -899,8 +906,9 @@ n1_answers() { # the crafted answers of $T/cb: what never travels, executed answ
      "$X/b1/config/projects/app.json" > "$T/cb/config/projects/app.json"
   rehash "$T/cb"
 }
-n1_plan() { # PLAN: every executed answer with its value, the dropped ones named, the 25 other keys all named
-  grep -qF '  guarded answer to add: gates = [{"command": "make lint", "name": "lint"}]' "$1" && grep -qF '  guarded answer to add: env.FOO = "bar\nstep marshal (withhold): forged"' "$1" \
+n1_plan() { # PLAN [HELD]: every executed answer with its value, the dropped ones named, the 25 other keys all named
+  if [ -n "${2:-}" ]; then grep -qF '  held: gates (a check of the project: ' "$1" && ! grep -q 'guarded answer to add: gates' "$1"
+  else grep -qF '  guarded answer to add: gates = [{"command": "make lint", "name": "lint"}]' "$1"; fi && grep -qF '  guarded answer to add: env.FOO = "bar\nstep marshal (withhold): forged"' "$1" \
     && grep -qF '  guarded answer to add: release.build = "make dist"' "$1" && grep -qF '  guarded answer to add: site.build = "make site"' "$1" \
     && grep -qF '  guarded answer to add: upstream.url = "https://example.net/up/x"' "$1" && ! grep -q '^step marshal (withhold): forged' "$1" \
     && grep -qF '  dropped: the answer lead.push (the push grant' "$1" && grep -qF '  dropped: the answer /api/password (its key names a secret' "$1" \
@@ -918,8 +926,8 @@ imp SX "$T/cb" --repo "$R_"; rc=$?
 fresh_seat n1u; mkdir -p "$S_/c/projects"
 jq -n --arg r "$R_" --arg id "$PID" '{schema:1, project:"app", id:$id, repo:{url:"https://github.com/acme/app", path:$r}, test_command:"make check"}' > "$S_/c/projects/app.json"
 imp SX "$T/cb" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && n1_plan "$T/plan" && ! grep -q 'guarded answer to add: test_command' "$T/plan" && n1_stored "$S_/c/projects/app.json" && [ "$(jq -r .test_command "$S_/c/projects/app.json")" = "make check" ] \
-  && ok "crafted (N1), used seat: the same drops, every executed answer it adds shown with its value, its own test_command kept and not shown" \
+[ "$rc" = 0 ] && n1_plan "$T/plan" held && ! grep -q 'guarded answer to add: test_command' "$T/plan" && jq -e 'has("gates") | not' "$S_/c/projects/app.json" >/dev/null && n1_stored "$S_/c/projects/app.json" && [ "$(jq -r .test_command "$S_/c/projects/app.json")" = "make check" ] \
+  && ok "crafted (N1), used seat: the same drops, every executed answer it adds shown with its value, its own test_command kept and not shown, and no gates added to a project that is stored" \
   || no "N1 used: rc=$rc $(sed -n '/step answers/,/step library/p' "$T/plan" | head -30)"
 # M1: the plan shows with its value every answer the guard keeps from a member (lib/guard.py member_kept_answer, the predicate of qargi project
 # set), not only the ones a lead executes, and every memory tier's path: the scrub command review check runs, a role's tools, the refs runs accepts

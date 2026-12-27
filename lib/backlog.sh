@@ -7,7 +7,7 @@
 #   backlog.sh add ID TEXT [--detail TEXT] [--project P]
 #                                              append the item `- [ID] TEXT` (the detail as indented lines) at the end of the list: of the section when
 #                                              backlog.section is set, else of the file. An id that is no slug, or is taken anywhere in the file, is refused.
-#   backlog.sh done ID [ID...] --evidence TEXT [--project P] [--plan T --approved W]
+#   backlog.sh done ID [ID...] --evidence TEXT [--project P] [--plan T] [--approved W]
 #                                              move the items, with the evidence and the date, to NAME-archive-YYYY-MM.md beside the backlog file
 #                                              (appended; created when absent) and remove them from the backlog. One plan and one token for the whole
 #                                              batch, the same evidence archived with each id: nothing is deleted without them. The plan shows the
@@ -74,8 +74,10 @@ case $verb in
     plan=$(python3 -I "$BL" plan "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
     tok=$(python3 -I "$BL" token "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
     printf '%s\n' "$plan"
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi backlog done $SHOWN --evidence \"...\" --plan $tok --approved \"...\")"; exit 0; fi
-    need_plan "$tok"   # a caller that is itself approved has not approved this plan: the token is always needed
-    python3 -I "$BL" apply "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"} || exit 1
-    audit_log "backlog:done" "$PROJ $SHOWN";;
+    if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi backlog done $SHOWN --evidence \"...\" --plan $tok)"; exit 0; fi
+    need_go_plan "$tok" "backlog done"   # a caller that is itself approved has not approved this plan: the token is always needed
+    said=$(python3 -I "$BL" apply "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
+    printf '%s\n' "$said"
+    into=${said%%$'\n'*}; into=${into#*: moved to }   # the archive file, which holds the items: the audit line names it
+    audit_log "backlog:done" "$PROJ $SHOWN moved to ${into% and removed from "$BF"}";;
 esac

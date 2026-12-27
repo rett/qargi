@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a session or a task is told about the memory tiers. Read-only: nothing here writes to a tier or to any store.
 
-  python3 -I tiercontext.py hook   --project P [--role R]                  JSON {context, files, tiers, cloud_why}
+  python3 -I tiercontext.py hook   --project P [--role R] [--cap N]        JSON {context, files, tiers, cloud_why, why}; at most N characters (default CAP)
   python3 -I tiercontext.py packet --project P --role R [--repo-tier DIR] [--checkout REPO]   the dispatch context packet
   python3 -I tiercontext.py repo-rel --project P                           the repo tier's path inside the checkout
 
@@ -20,6 +20,7 @@ if HERE not in sys.path:
 import canon, membackend, paths, tiers
 
 PER_FILE = 4000
+PART_MIN = 1000                                                    # a file that does not fit whole is cut to the room that is left when this much of it fits
 CAP = 16000
 PACKET_CAP = 3000
 CALL_TIMEOUT = 4
@@ -422,7 +423,8 @@ def _where(where, path):
 
 
 def compose(c, cap=CAP, per_file=PER_FILE):
-    """-> (text, number of files loaded). The whole text stays within cap; what does not fit is listed after the files."""
+    """-> (text, number of files loaded). The whole text stays within cap. The files keep their order: the first that does not fit whole is cut to the room that is
+    left, when at least PART_MIN characters of it fit; it and the later ones are listed after the files otherwise."""
     head = _head(c)
     secs = [(f, _section(c, f, per_file)) for f in c["files"]]
     nl = ["not loaded (%s): %s %s" % (why, t, p) for t, p, why in c["notloaded"]]
@@ -437,6 +439,12 @@ def compose(c, cap=CAP, per_file=PER_FILE):
     while len(text) > cap and keep:
         dropped.insert(0, keep.pop())
         text = build()
+    if dropped and len(text) <= cap:
+        f = dropped.pop(0)[0]
+        fits = min(per_file, cap - len(build()) - 2 - len(_section(c, f, 0)))          # the section of 0 characters is the heading and the marker
+        if fits >= PART_MIN:
+            keep.append((f, _section(c, f, fits)))
+            text = build()
     return text, len(keep)
 
 
@@ -486,9 +494,9 @@ def _grant(prj, role):
         lp = {}
     if lp.get("local"):
         return ("\n\nPush grant (the project's stored answers): you may push branches named %s and open pull requests without asking each time, "
-                "when you lead. You still need the person's explicit approval for each merge and each release (\"merge it\", \"release it\"), and you never push any other branch or a tag. "
+                "when you lead. A release needs the person's own words each time (\"release it\"), and so does a merge that `qargi help approvals` names (\"merge it\"); you never push any other branch or a tag. "
                 "Workers never push." % lp.get("branch_pattern", "agent/*"))
-    return "\n\nNo push grant is stored for this project: ask before every push."
+    return "\n\nNo push grant is stored for this project: push nothing by hand without asking; the verbs push what the project's answers say (`qargi help approvals`)."
 
 
 def _args(argv, flags):
@@ -507,7 +515,7 @@ def main(argv):
     if not argv or argv[0] not in ("hook", "packet", "repo-rel"):
         print(usage, file=sys.stderr)
         return 2
-    a = _args(argv[1:], ("--project", "--role", "--repo-tier", "--checkout", "--ant"))
+    a = _args(argv[1:], ("--cap", "--project", "--role", "--repo-tier", "--checkout", "--ant"))
     if a is None or "--project" not in a:
         print(usage, file=sys.stderr)
         return 2
@@ -528,9 +536,13 @@ def main(argv):
     if argv[0] == "hook":
         c = collect(answers, prj, role, ant, time.time() + 10)
         c["grant"] = _grant(prj, role)
-        text, n = compose(c)
+        cap = int(a["--cap"]) if a.get("--cap", "").isdigit() else CAP
+        text, n = compose(c, cap=cap)
+        why = ""
+        if len(text) > cap:                                        # the head alone is too long for the room the runtime leaves
+            text, n, why = "", 0, "no room for them in the start text"
         used = {f[0] for f in c["files"][:n]} - {"reference"}      # the files that fit are the first n; the reference store is not a tier
-        print(json.dumps({"context": text, "files": n, "tiers": len(used), "cloud_why": c["cloud_why"]}))
+        print(json.dumps({"context": text, "files": n, "tiers": len(used), "cloud_why": c["cloud_why"], "why": why}))
         return 0
     c = collect(answers, prj, role, ant, time.time() + 6, repo_tier=a.get("--repo-tier"), checkout=a.get("--checkout"), light=True)
     if not a.get("--checkout"):

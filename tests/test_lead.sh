@@ -4,11 +4,13 @@
 # Run: tests/test_lead.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_CONF=$T/c QARGI_STATE=$T/s FAKE=$T/fake
 mkdir -p "$T/c/projects" "$T/s" "$T/bin" "$FAKE"
 TOK=github_pat_11AAAAAA0abcdefghijklmnopqrstuvwxyz0123456789SECRETVALUE
@@ -73,7 +75,7 @@ touch "$FAKE/noauth"; : > "$FAKE/ant.log"
 out=$($DA lead status alpha 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud lead.*no grant" <<<"$out" && ! grep -q "not logged in" <<<"$out" && [ ! -s "$FAKE/ant.log" ] \
   && ok "status of a project with no cloud grant needs no cloud login and asks no cloud" || no "status without a login: rc=$rc $out"
-grep -qxF "  flow      feature branches: not pushed by start, merge and sync (branches.push_features never); develop: pushed by feature finish, under its plan and your words" <<<"$out" \
+grep -qxF "  flow      feature branches: not pushed by start, merge and sync (branches.push_features never); develop: pushed by feature finish, under its plan and your rules for a finish (qargi help approvals)" <<<"$out" \
   && ok "status has the flow line: feature branches and develop, as the flow reads them" || no "flow line: $out"
 grep -qxF "  words     no project:push-grant line of the audit log matches this grant: it was stored before the push answers took a plan and the owner's words, or written outside qargi project set. $CAVEAT" <<<"$out" \
   && ok "a grant stored with no project:push-grant line is named as such, with the caveat" || no "words none: $out"
@@ -171,7 +173,7 @@ grep -qxF "  words     the stored grant is not the one of the newest project:pus
 # caveat and approves nothing (the status changes nothing and exits 0); a character a line never shows is printed as ?
 S2=$T/s2; mkdir -p "$S2"
 jq -n '{schema:1,project:"gamma",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},branches:{push_features:"always",push_develop:false}}' > "$T/c/projects/gamma.json"
-pol=$(python3 -I lib/gated_answers.py push-policy "$T/c/projects/gamma.json"); psha=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
+pol=$(python3 -I "$ROOT/lib/gated_answers.py" push-policy "$T/c/projects/gamma.json"); psha=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
 { echo 'not a line of JSON'
   jq -nc '{ts:"2026-12-24T10:00:00Z", verb:"project:unset", detail:"gamma branches.push_features (was: \"never\")", approved:"go"}'
   jq -nc --arg s "$psha" '{ts:"2026-12-24T10:00:00Z", verb:"project:push-grant", detail:("gamma branches.push_features (policy " + $s + ": x)"), approved:"yes\u202e, \"push\" them"}'

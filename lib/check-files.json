@@ -1,0 +1,23 @@
+{
+ "about": "Which changed paths define or run checks (lib/signoff.py). Each entry is a regular expression searched in the whole path. `ci`: a definition of what a hosting service runs; a sign-off counts only when its report names and accepts each changed one. A new kind of definition is one more line. `tests`: a test file; the brief of the sign-off names it.",
+ "ci": [
+  "^\\.(github|gitlab|gitea|forgejo)($|/(?!.*\\.md$))",
+  "^\\.[^/]+/(workflows|actions)(/|$)",
+  "^\\.[^/]*(ci|build|pipelines?)[^/]*(/|$)",
+  "^\\.(woodpecker|tekton|semaphore|harness|drone|teamcity|cirrus)([./]|$)",
+  "^\\.[^/]+\\.ya?ml$",
+  "(^|/)([^/]*[-_.])?[Jj]enkinsfile([-_.][^/]*)?$",
+  "(^|/)\\.?(appveyor|codemagic|bitrise|wercker)\\.ya?ml$",
+  "(^|/)(cloudbuild|buildspec)[^/]*\\.(ya?ml|json)$",
+  "^ci(/.*\\.(ya?ml|sh|py)$|$)",
+  "(^|/)[^/]*(pipelines?|[-_.]ci)(/[^/]+)?\\.ya?ml$",
+  "(^|/)[^/]*[-_.]ci[-_.][^/]*\\.ya?ml$",
+  "(^|/)action\\.ya?ml$"
+ ],
+ "tests": [
+  "(^|/)(tests?|specs?|__tests__|testdata)/",
+  "(^|/)test_[^/]*$",
+  "(^|/)[^/]*[-_.](test|spec)s?\\.[^/]+$",
+  "(^|/)conftest\\.py$"
+ ]
+}

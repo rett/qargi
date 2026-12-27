@@ -549,9 +549,9 @@ for path in hidden:
         warning, command, _ = out.partition(f'qargi local clean {self.run} --discard')
         self.assertTrue(command, out)
         self.assertIn('its work is merged', warning)
-        self.assertIn('out/ excludes the clone', warning)
-        self.assertIn('preserve wanted clone work outside RUN and TMP', warning)
-        self.assertIn('only with authorization', warning)
+        self.assertIn('which no archive holds', warning)
+        self.assertIn('confirm all processes have stopped', warning)
+        self.assertIn('archives the rest of the run, its clone included', warning)
         self.assertEqual(work.read_bytes(), b'wanted')
 
     def test_legacy_stale_and_applied_batches_and_retained_evidence(self):
@@ -1581,8 +1581,8 @@ if '-o' in sys.argv:
         self.cmd("local", "clean", self.run)
 
     def test_a_keep_view_a_killed_clean_left_is_ignored_by_apply_from_saved_and_clean(self):
-        # a clean killed while it kept a file under a second name leaves its .keep-view.XXXXXX (a hard link of the file) beside the OUT it
-        # copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
+        # a clean of an earlier version, killed while it kept a file under a second name, left its .keep-view.XXXXXX
+        # (a hard link of the file) beside the OUT it copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
         # the side file and removes the view with the copy it is in.
         self.prepare()
         self.collect()

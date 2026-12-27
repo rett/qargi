@@ -147,7 +147,10 @@ class Shipped(Tree):
         self.assertNotIn("adapter", cx)                                                             # data only: no code of its own
         self.assertEqual(cx["resources"]["mcp"], {"file": "config.toml", "format": "toml", "root_pointer": "/mcp_servers", "entry": {"url": "{url}"},   # the tools held per server
                                                   "permission_rule": "mcp__{server}__{tool}", "name_key": "nonword-underscore", "tool_lists": {"allow": "/enabled_tools"}})
-        self.assertEqual((cx["session"], cx["renderers"]), ({"render_target": "codex"}, {"packs": {"label": "Codex"}}))   # no launch line: a session is not started on the render
+        lead = cx["session"]["lead"]                                    # what a lead session reads at its start: no start hook is claimed, nothing was seen on a real one
+        self.assertEqual((lead["start_hook"], lead["verified_on"]), (False, None))
+        self.assertEqual(({k: v for k, v in cx["session"].items() if k != "lead"}, cx["renderers"]),
+                         ({"render_target": "codex"}, {"packs": {"label": "Codex"}}))   # no launch line: a session is not started on the render
         self.assertEqual(P.cap("codex", "local", "mcp"), "unverified")
         self.assertEqual(cx["barrier"], {"kind": "sandbox-args"})
         self.assertTrue(P.has_class_args(cx["dispatch"]))

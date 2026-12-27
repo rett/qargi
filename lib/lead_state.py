@@ -47,7 +47,7 @@ import lock and the lock of the project's answers of lib/answers_lock.py, the pa
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
 acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
 taken only relative, or absolute below QARGI_HOME/memory or the repository, never with `..` (path_answer_ok); the gated
-and owner answers, the push answers (branches.push_features and branches.push_develop; lead.push never travels), the attribution rule when it is on here and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
+and owner answers, the push answers (branches.push_features, branches.push_develop and branches.develop_deploys; lead.push never travels), the attribution rule when it is on here and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
@@ -116,6 +116,7 @@ NOT_CARRIED = (
     ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
     ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
     ("state", "suite-remote", "the whole-suite runs this machine made for other hosts and their signed results (qargi suite serve): each host has taken what it asked for"),
+    ("state", "rules-delivered", "when a session here was last given the owner's rules (qargi prefs show)"),
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),
     ("state", "scrub_ok", "the scrub marks of runs taken in on this machine"),
@@ -126,6 +127,7 @@ NOT_CARRIED = (
     ("state", "definitions", "the cloud definitions read on this machine"),
     ("state", "sign-requests", "the open requests for the owner's signature made on the signing machine (qargi release sign-tag --request, release sign "
      "--request): the signature is taken in on this seat (--signature FILE), or the request is made again on the new seat"),
+    ("config", "preferences", "the owner's lasting rules: qargi export and import carry them, but for what asks less, which the owner stores at a terminal (qargi prefs)"),
     ("config", "roles", "the role definitions of this machine: the new seat's install provides them"),
     ("config", "methodologies", "the methodologies of this machine: the new seat's install provides them"),
     ("config", "profiles", "the profiles of this machine (qargi export carries them)"),
@@ -935,6 +937,11 @@ class Export:
         hist = os.path.join(state, "history", P + ".jsonl")
         if os.path.lexists(hist):
             self.add("checks", "state/history/%s.jsonl" % P, hist)
+        import signoff
+        kept = os.path.join(state, "history", "signoff")
+        for n in sorted(os.listdir(kept)) if os.path.isdir(kept) else []:
+            if n.startswith(P + "-") and n.endswith(".json"):
+                self.left_out("state/history/signoff/" + n, signoff.not_carried(os.path.join(kept, n)))
         ledger = os.environ.get("GATE_LEDGER")
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
             self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead move-check names it)")
@@ -1804,7 +1811,7 @@ class Import:
 
     def plan_history(self, f, data):
         """The history's lines this seat lacks, each a valid entry of the kind qargi-history-entry of this project; any other line is left out
-        and named by its number."""
+        and named by its number. The mark of a sign-off (`signoff`, lib/signoff.py) never comes in: its entry does, without it."""
         t = self.target(f)
         have = self.have(t) or b""
         mine = set(have.splitlines())
@@ -1815,8 +1822,13 @@ class Import:
             why = history_problem(ln, self.project)
             if why:
                 left.append(("%s line %d" % (f["rel"], n), why))
-            else:
-                good.append(ln)
+                continue
+            e = json.loads(ln)
+            if "signoff" in e and ln not in mine:          # a line this seat holds already is its own, mark and all
+                del e["signoff"]
+                ln = json.dumps(e, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+                left.append(("%s line %d: the mark of a sign-off" % (f["rel"], n), "a sign-off counts on the seat whose qargi feature review wrote it; the entry comes in without it"))
+            good.append(ln)
         add = [ln for ln in good if ln not in mine]
         act = "same" if not add else ("write" if not os.path.lexists(t) else "extend")
         return Item(f, t, b"".join(ln + b"\n" for ln in good), act, lines=add, left=left)
@@ -2718,10 +2730,14 @@ def answer_changes(stored, merged):
 
 
 def held_why(key, T, rule_on=False):
+    if key == T.REPO_PATH:
+        return "the owner's rules of the project ask more: only qargi project set changes its repository, with a plan token and the owner's words"
     if key in T.OWNER_HELD:
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.PUSH_HELD:
         return "a push answer: only qargi project set changes it, a widening with a plan token and the owner's words"
+    if key in T.CHECK_HELD:
+        return "a check of the project: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.TRAILER_HELD and rule_on:
         return "the attribution rule is on here: only qargi project set changes it, a weakening with a plan token and the owner's words"
     if key in T.PROVIDER_KEYS:

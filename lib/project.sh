@@ -37,9 +37,9 @@
 #                                         what they mean (owner-answer-unapproved), at the leaf and at the object that holds it, also for a
 #                                         first value and for turning release.tag_sign off, and are refused in a member run; init, new and
 #                                         attach store no file whose owner answers mean something else than the stored ones. The push answers
-#                                         (lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop;
+#                                         (lead.push.local, cloud, branch_pattern, merge and release, branches.push_features, push_develop and develop_deploys;
 #                                         lib/gated_answers.py PUSH_ANSWERS) say what is pushed to origin without the owner being asked each
-#                                         time: a change that widens one, at the leaf or at lead, lead.push or branches, prints a plan of all seven
+#                                         time: a change that widens one, at the leaf or at lead, lead.push or branches, prints a plan of all eight
 #                                         and is refused (push-answer-unapproved) unless --plan names its token and --approved holds the owner's
 #                                         words, and then writes a second audit line, project:push-grant; a narrowing is plain and says what
 #                                         narrowed; a member run sets none of them, in either direction (member-lead-verb, exit 2); init, new and
@@ -49,9 +49,15 @@
 #                                         on (trailer-rule-unapproved): the policy to any value but reject, a key out of review.reject_trailers, a
 #                                         branch into repo.long_lived or upstream.into that a finish read until now; the audit line is
 #                                         project:trailer-rule-weakened; switching it on and a stricter rule are plain; a member run changes the
-#                                         review answers of the rule in neither direction; init, new and attach store no file that weakens it
+#                                         review answers of the rule in neither direction; init, new and attach store no file that weakens it.
+#                                         test_command, gates and release.test_command (lib/gated_answers.py CHECK_ANSWERS) say what a
+#                                         whole-suite run runs: every change of one, a first value given here too, takes a plan token and the owner's
+#                                         words (check-answer-unapproved; audit line project:checks-changed) and is refused in a member run; init
+#                                         --force stores them only as they are; attach --force shows a change in its own plan
+#                                         repo.path: a change of it takes a plan token and the owner's words while the owner's rules of the
+#                                         project ask more (repo-path-unapproved, lib/prefs.py); init keeps it then
 #   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
-#                                         that take a plan token; the options are for verify.environment, the owner answers, the push answers and the attribution rule only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
+#                                         that take a plan token; the options are for verify.environment, the owner answers, the push answers, the attribution rule and the checks only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
 #                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
 #                                         review.*, backlog.*) is the same as not set; unset removes the key itself
 #   project.sh new NAME [--methodology M] [--dir D] [--url U] [--deployment ID] [--param k=v] [--plan T --approved W]
@@ -396,13 +402,15 @@ if branch_name(pk):
     if pk in FLOW_NAMES or pk.startswith(FLOW_PREFIXES): bad.append("repo.parking_branch: %s is a git-flow branch; use a branch of its own such as scratch" % pk)
     if isinstance(ll, list) and pk in ll: bad.append("repo.parking_branch: %s is also in repo.long_lived; the parking branch is reset to develop, so it is not long-lived" % pk)
     if isinstance(det, list) and pk in det: bad.append("repo.parking_branch: %s is also in repo.detached" % pk)
-# branches.delete_merged, branches.push_features and branches.push_develop: what the flow does on origin (lib/feature.sh)
+# branches.delete_merged, branches.push_features and branches.push_develop: what the flow does on origin (lib/feature.sh); branches.develop_deploys: whether a push of develop
+# deploys or publishes something, the set-up answer a finish without the owner's words needs (lib/finish_auto.py)
 brs = c.get("branches", {})
-need(isinstance(brs, dict), "branches: an object like {delete_merged: local, push_features: never, push_develop: true}")
+need(isinstance(brs, dict), "branches: an object like {delete_merged: local, push_features: never, push_develop: true, develop_deploys: true}")
 if isinstance(brs, dict):
     for k in brs:
-        if k not in ("delete_merged", "push_features", "push_develop"): bad.append("branches.%s: unknown key (delete_merged, push_features, push_develop)" % k)
+        if k not in ("delete_merged", "push_features", "push_develop", "develop_deploys"): bad.append("branches.%s: unknown key (delete_merged, push_features, push_develop, develop_deploys)" % k)
     need(isinstance(brs.get("push_develop", True), bool), "branches.push_develop: true (default: feature finish pushes develop when the repository has an origin) or false (develop stays local)")
+    need(isinstance(brs.get("develop_deploys", True), bool), "branches.develop_deploys: true (a push of develop deploys or publishes something: every feature finish asks the owner) or false (it does not); no value: not answered, which asks too")
     need(brs.get("delete_merged", "local") in ("local", "local+remote"), "branches.delete_merged: local (default) or local+remote (feature finish also deletes the branch on origin)")
     need(brs.get("push_features", "never") in ("never", "when-shared", "always"), "branches.push_features: never (default), when-shared (only a branch origin already has) or always")
 # git.author: the identity qargi review apply gives the applied commits (a string 'Name <email>'; unset: the repository's user.name and user.email)
@@ -1106,13 +1114,13 @@ owner_answer_gate() {
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-# The push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features and push_develop)
-# say what is pushed to origin without the owner being asked each time. A change that widens one takes a plan token over the seven rows the plan shows and
+# The push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features, push_develop and develop_deploys)
+# say what is pushed to origin without the owner being asked each time. A change that widens one takes a plan token over the eight rows the plan shows and
 # the owner's words, in set and unset alike, at the leaf and at the object that holds it (lead, lead.push, branches), judged key by key on the effective
 # value (an absent answer counts as its default); a change that widens nothing is plain for the lead; a member run changes none of them, in either
 # direction; a whole answers file (init, new, attach) holds them as stored or narrower
-push_path() { case $1 in lead|lead.push|lead.push.*|branches|branches.push_features|branches.push_develop) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a push answer
-push_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 7) }'; }   # the seven rows of push-changed on standard input, each of four fields
+push_path() { case $1 in lead|lead.push|lead.push.*|branches|branches.push_features|branches.push_develop|branches.develop_deploys) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a push answer
+push_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 8) }'; }   # the eight rows of push-changed on standard input, each of four fields
 push_rows_changes() { # [KIND]: the rows of KIND (none given: every row that changes) on standard input as "PATH OLD -> NEW, ..."
   awk -F'\t' -v k="${1:-}" '(k == "" ? $4 != "unchanged" : $4 == k) { printf "%s%s %s -> %s", (n++ ? ", " : ""), $1, $2, $3 }'
 }
@@ -1130,7 +1138,7 @@ push_member_refuse() {
   esac
 }
 # push_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH push_path names, after validate. A change that widens no push answer
-# passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the seven rows ($PLAN_ARG) and
+# passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the eight rows ($PLAN_ARG) and
 # the owner's words are given ($APPROVED); it sets PUSH_WIDE (the widened rows), PUSH_CHANGES (every changed row) and PUSH_SHA (the first 12 hex of the
 # sha256 of the push-policy line of NEWFILE, the bytes answers_put stores) for the audit line project:push-grant. Otherwise it prints the plan and the
 # token (the last line of standard output) and the refusal on standard error, and returns 1
@@ -1166,6 +1174,14 @@ push_record() { # NAME PATH: after the answers are stored, the audit line of a w
     echo "push answers of $1: narrower ($PUSH_NARROW); a narrowing takes no plan token"
   fi
 }
+# deploys_ask NAME: the set-up question about branches.develop_deploys, printed once the answers of NAME are stored without a value for it, with the command of
+# each answer. A project without a develop branch has no feature finish, so it is not asked
+deploys_ask() {
+  jq -e '((.branches // {}) | has("develop_deploys") | not) and ((.repo.long_lived // ["master", "develop"]) | index("develop") != null)' "$PROJ_DIR/$1.json" >/dev/null 2>&1 || return 0
+  echo "question for the owner, once: does a push to the develop branch of $1 deploy or publish anything? Until it is answered every feature finish asks for the owner's words."
+  echo "  yes: qargi project set $1 branches.develop_deploys true"
+  echo "  no:  qargi project set $1 branches.develop_deploys false   (prints a plan, which the owner's words apply)"
+}
 # push_refuse NEWFILE [STOREDFILE]: the check of the push answers on the routes that store a whole answers file (init, new, attach, beside owner_refuse): the
 # file holds them as stored or narrower (none stored: the defaults). A widening is refused (push-answer-unapproved, return 1); in a member run any change of
 # them is refused (member-lead-verb, exit 2); a narrowing sets PUSH_NOTE, the note the verb prints once the file is stored
@@ -1184,6 +1200,58 @@ push_refuse() {
     return 1
   fi
   PUSH_NOTE="note: the answers narrow the push answers of $n ($changes)"
+}
+# The repository of a project whose rules ask more (lib/prefs.py leftover): a session reads the rules of the projects that hold its repository, so a change of
+# repo.path takes them from the sessions in the old one. While there is such a rule, set and unset take a plan token and the owner's words for it and a whole
+# answers file (init) keeps the path; without one a moved checkout is a plain command. A member run is refused (member-lead-verb, exit 2).
+# repo_path_move NAME NEWFILE: sets MOVE_OLD, MOVE_NEW and MOVE_KEYS when NEWFILE makes such a change (all empty: none); 1 when it cannot be told
+repo_path_move() {
+  local row rc=0
+  MOVE_OLD='' MOVE_NEW='' MOVE_KEYS=''
+  [ -f "$PROJ_DIR/$1.json" ] || return 0
+  row=$(python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _moves "$1" "$2") || rc=$?
+  [ "$rc" != 2 ] || exit 2
+  [ "$rc" = 0 ] || { echo "qargi: whether the change takes the owner's rules of $1 from its repository could not be told; nothing changed" >&2; return 1; }
+  [ -z "$row" ] || IFS=$'\t' read -r MOVE_OLD MOVE_NEW MOVE_KEYS <<<"$row"
+}
+# check_peers NAME NEWFILE: sets PEERS when NEWFILE brings the project NAME onto a repository that another stored project holds with other checks (lib/gated_answers.py
+# check-peers), as "PROJECT PATH its value, here the new one; ..." (empty: none): a verify and a finish by the checks of NAME would then go round the ones the owner approved.
+# 1 when it cannot be told
+check_peers() {
+  local rows
+  PEERS=''
+  rows=$(python3 -I "$OWNER_PY" check-peers "$1" "$2" "$PROJ_DIR/$1.json") || return 1
+  [ -z "$rows" ] || PEERS=$(awk -F'\t' '{ printf "%s%s %s %s, here %s", (n++ ? "; " : ""), $1, $2, $3, $4 }' <<<"$rows")
+}
+# repo_path_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of repo or repo.path, after validate: the two things such a change can do, in one plan with one token
+repo_path_gate() {
+  local tok
+  repo_path_move "$1" "$3" || return 1
+  check_peers "$1" "$3" || { echo "qargi: nothing changed" >&2; return 1; }
+  [ -n "$MOVE_OLD$PEERS" ] || return 0
+  [ -z "$PEERS" ] || check_member_refuse "$4" "$2" "$1"
+  tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$1" "$2" "$MOVE_OLD" "$(jq -r '.repo.path // "none"' "$3")" "$MOVE_KEYS" "$PEERS" \
+        | plan_token --basis "project:name path:name old-repository:path new-repository:path rules:name checks:name" --verb "project $4" --target "$1:$2")
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi
+  if [ -n "$MOVE_OLD" ]; then
+    echo "plan: project $4 $1 $2 takes the owner's rules of $1 that ask more ($MOVE_KEYS) from the sessions in $MOVE_OLD; the repository would be: $MOVE_NEW"
+    echo "qargi: repo-path-unapproved: $2 would change the repository of $1, whose rules ask more ($MOVE_KEYS); it takes a plan token and the owner's words; nothing changed" >&2
+  fi
+  if [ -n "$PEERS" ]; then
+    echo "plan: project $4 $1 $2 brings $1 onto a repository that is held with other checks ($PEERS): qargi feature verify and finish with --project $1 would run the ones of $1"
+    echo "qargi: check-answer-unapproved: $2 would bring $1 onto a repository that is held with other checks ($PEERS); it takes a plan token and the owner's words; nothing changed" >&2
+  fi
+  if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
+  if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
+  else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
+  return 1
+}
+# repo_path_refuse NAME NEWFILE: the check of init, beside owner_refuse; attach shows the change in its own plan, which takes the owner's words
+repo_path_refuse() {
+  repo_path_move "$1" "$2" || return 1
+  [ -n "$MOVE_OLD" ] || return 0
+  echo "qargi: repo-path-unapproved: the answers would change the repository of $1 from $MOVE_OLD to $MOVE_NEW, and its rules ask more ($MOVE_KEYS), which no whole answers file does: leave repo.path as it is stored, and change it with qargi project set $1 repo.path DIR, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
 }
 # The attribution rule (review.trailer_policy reject; lib/gated_answers.py TRAILER_ANSWERS has the four answers it is read from and what weakens it). A
 # change that weakens it while it is on takes a plan token over the four rows the plan shows and the owner's words, in set and unset alike; switching it
@@ -1269,6 +1337,78 @@ trailer_refuse() {
   echo "qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of $n ($weak), which no whole answers file does: hold these answers as they are stored or stricter, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
+# The checks of a project (lib/gated_answers.py CHECK_ANSWERS: test_command, gates, release.test_command) are what a pass of the whole suite means. Every change of one takes a
+# plan token over the three rows the plan shows and the owner's words, in set and unset alike, at the leaf and at the object that holds it, a first value included; a member run
+# changes none; init --force stores them only as they are stored; attach --force, whose plan shows them, stores a detected test command under its own token and words. The first
+# set-up of a project (init, new, attach with nothing stored) and a file that changes none of them are plain
+check_path() { case $1 in test_command|test_command.*|gates|gates.*|release|release.test_command|release.test_command.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a check
+# check_rows NEWFILE STOREDFILE -> CHECK_ROWS: the three rows of check-changed; CHECK_CHANGES: the rows that change as "PATH OLD -> NEW, ..." (empty: none)
+check_rows() {
+  CHECK_ROWS=$(python3 -I "$OWNER_PY" check-changed "$1" "$2") \
+    && awk -F'\t' 'NF != 4 || ($4 != "changed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 3) }' <<<"$CHECK_ROWS" || return 1
+  CHECK_CHANGES=$(trailer_rows_changes <<<"$CHECK_ROWS")
+}
+# check_member_refuse VERB OBJECT NAME: in a member run, refuse qargi project VERB of OBJECT, which changes a check, with one line of why and member-lead-verb (exit 2); a
+# check that cannot tell is refused with exit 2 (fail closed). Returns 0 outside a member run
+check_member_refuse() {
+  local mrc=0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+  case $mrc in
+    3) return 0;;
+    0) echo "qargi: project $1 of $2 is not available in a member run: it changes what the whole-suite runs of the project check; propose the value in your report" >&2
+       QARGI_VERB="project $1" PROJECT=$3 refuse member-lead-verb;;
+    *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes what the whole-suite runs of the project check" >&2; exit 2;;
+  esac
+}
+# check_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH check_path names, after validate. A change of no check passes and prints nothing (CHECK_CHANGES
+# is empty). A change passes only when --plan names the token of the three rows ($PLAN_ARG) and the owner's words are given ($APPROVED). Otherwise it prints the plan and the
+# token (the last line of standard output) and the refusal on standard error, and returns 1
+check_answer_gate() {
+  local tok
+  check_rows "$3" "$PROJ_DIR/$1.json" || { echo "qargi: the checks of $1 could not be compared; nothing changed" >&2; return 1; }
+  [ -n "$CHECK_CHANGES" ] || return 0
+  check_member_refuse "$4" "$2" "$1"
+  tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$CHECK_ROWS"; } | plan_token --basis "project:name path:name checks:name" --verb "project $4" --target "$1:$2")
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi   # an empty token is no plan: it never equals an empty --plan
+  echo "plan: project $4 $1 $2 changes the checks of $1 (what a whole-suite run of a feature or a release runs):"
+  awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s\n", $1, $2, $3 }' <<<"$CHECK_ROWS"
+  echo "qargi: check-answer-unapproved: $2 would change the checks of $1 ($(awk -F'\t' '$4 == "changed" { printf "%s%s", (n++ ? ", " : ""), $1 }' <<<"$CHECK_ROWS")); a change takes a plan token and the owner's words; nothing changed" >&2
+  if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values). A set of a whole object that also changes an answer with a plan of its own is made one answer at a time" >&2; fi
+  # the token is the last line of standard output, a line of its own, as for the push answers; the refusal stays on standard error
+  if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
+  else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
+  return 1
+}
+check_record() { # NAME WHAT: after the answers are stored, the audit line of a change of the checks and the line that says what changed
+  [ -n "$CHECK_CHANGES" ] || return 0
+  audit_log "project:checks-changed" "$1 $2 ($CHECK_CHANGES)"
+  echo "checks of $1: changed with the owner's words ($CHECK_CHANGES); audit line project:checks-changed"
+}
+# peers_refuse NEWFILE: the check of check_peers on the routes that store a whole answers file: none of them brings other checks onto a held repository, the owner's words or not
+peers_refuse() {
+  local n
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  check_peers "$n" "$1" || { echo "qargi: nothing stored" >&2; return 1; }
+  [ -n "$PEERS" ] || return 0
+  echo "qargi: check-answer-unapproved: $n would hold a repository that is held with other checks ($PEERS), which no whole answers file does: store $n with the same checks (qargi project init $n --answers FILE), and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
+# check_refuse NEWFILE [STOREDFILE [planned]]: the checks on the routes that store a whole answers file (init, new, attach, beside trailer_refuse). A member run stores no file that
+# changes one (exit 2). With none stored the set-up's own approval covers them; a stored one is changed only by the call that says planned (attach --force, whose approved plan
+# shows them), else the file is refused (check-answer-unapproved, return 1). CHECK_CHANGES is empty unless a stored project's checks change
+check_refuse() {
+  local n old=${2:-}
+  [ -f "$old" ] || old=/dev/null
+  peers_refuse "$1" || return 1
+  check_rows "$1" "$old" || { echo "qargi: the checks of the project could not be compared with the stored ones; nothing stored" >&2; return 1; }
+  [ -n "$CHECK_CHANGES" ] || return 0
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  check_member_refuse "$verb" "$n" "$n"
+  if [ "$old" = /dev/null ]; then CHECK_CHANGES=''; return 0; fi
+  [ "${3:-}" != planned ] || return 0
+  echo "qargi: check-answer-unapproved: the answers would change the checks of $n ($CHECK_CHANGES), which no whole answers file does: hold test_command, gates and release.test_command as they are stored, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  return 1
+}
 verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words
   [ "$VENV_WRITE" = 0 ] || venv_py approved set "$1" "$VENV_NEW" --by "$3" --state "$DA_STATE" >/dev/null \
     || die "$1: the answers are stored, but the approved declaration could not be recorded; the next verify refuses until it is: qargi project set $1 verify.environment JSON"
@@ -1332,6 +1472,8 @@ PY
     owner_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     push_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     trailer_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    repo_path_refuse "$n" "$ans" || exit 1
+    check_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
     ans_stage
@@ -1341,20 +1483,23 @@ PY
     verify_env_commit "$n" init
     echo "project $n stored in $PROJ_DIR/$n.json"
     [ -z "$PUSH_NOTE" ] || echo "$PUSH_NOTE"
+    deploys_ask "$n"
     no_provider "$PROJ_DIR/$n.json" || true
     jq -r '"lead context window: " + (if (.lead.context_window // null) == null then "derived from the model of the session (qargi project set \($n) lead.context_window TOKENS to fix it)" else "\(.lead.context_window) tokens" end)' --arg n "$n" "$PROJ_DIR/$n.json"
     jq -r '.roles | to_entries[] | "  role \(.key): base \(.value.base), push \(.value.push.mode)" + (if .value.push.branch_pattern then " (\(.value.push.branch_pattern))" else "" end) + ", \(.value.model // "provider tier")/\(.value.effort)"' "$PROJ_DIR/$n.json";;
   new)
     # a new project: its directory, a git repository on the methodology's branches and the generic files; the plan first
     n=${1:-}; shift || true; valid_project "$n" || usage_die "new needs a project name (lower-case letters and digits)"
-    meth=gitflow dir='' url='' dep='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED='' PARAMS=()
+    meth=gitflow dir='' url='' dep='' deploys='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED='' PARAMS=()
     while [ $# -gt 0 ]; do
-      case $1 in --methodology) need_val "$1" $#; meth=$2; shift 2;; --dir) need_val "$1" $#; dir=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --deployment) need_val "$1" $#; dep=$2; shift 2;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
+      case $1 in --methodology) need_val "$1" $#; meth=$2; shift 2;; --dir) need_val "$1" $#; dir=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --deployment) need_val "$1" $#; dep=$2; shift 2;; --develop-deploys) need_val "$1" $#; deploys=$2; shift 2;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --param) need_val "$1" $#; PARAMS+=(--param "$2"); shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
     export PLAN_ARG   # need_plan reads it
     lib=$(dirname "$0")
+    case $deploys in ''|yes|no) ;; *) usage_die "--develop-deploys takes yes (a push to develop deploys or publishes something) or no";; esac
+    [ -z "$deploys" ] || [ -n "$url" ] || usage_die "--develop-deploys is stored with the answers, which needs --url too (without it: answer it after qargi project attach)"
     [ -n "$dir" ] || dir=$PWD/$n
     dir=${dir/#\~/$HOME}; case $dir in /*) ;; *) dir=$PWD/$dir;; esac
     [ -d "$(dirname "$dir")" ] || die "$(dirname "$dir") does not exist: create it first, or give --dir"
@@ -1375,13 +1520,19 @@ print(M.flow(sys.argv[2]))
 PY
     ) || exit 1
     flow=${long#*$'\n'}; long=${long%%$'\n'*}
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$dir" "$meth" "$url" "$dep" "$prov" "$provl" "$provc" "$(jq -S -c . <<<"$files")" \
-          | plan_token --basis "directory:path methodology:name url:name deployment:name provider:name provider-local:name provider-cloud:name files:name" --verb "project new" --target "$n:$(printf '%s' "${dir//[[:cntrl:]]/?}" | cut -c1-200)")
+    [ -z "$deploys" ] || [[ " $long " == *" develop "* ]] || usage_die "--develop-deploys: the $meth methodology has no develop branch"
+    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$dir" "$meth" "$url" "$dep" "$prov" "$provl" "$provc" "$(jq -S -c . <<<"$files")" ${deploys:+"$deploys"} \
+          | plan_token --basis "directory:path methodology:name url:name deployment:name provider:name provider-local:name provider-cloud:name files:name${deploys:+ develop-deploys:name}" --verb "project new" --target "$n:$(printf '%s' "${dir//[[:cntrl:]]/?}" | cut -c1-200)")
     echo "new project $n with the $meth methodology at $dir"
     echo "  git repository with the branches: $long (the first is the initial one; work starts on the last)"
     echo "  files:"; jq -r '.[].dest | "    " + .' <<<"$files"
     if [ -n "$url" ]; then echo "  qargi answers stored for $url (outside the repository)"; else echo "  no --url: the answers are stored later, when the remote exists: qargi project attach $dir --url URL"; fi
     echo "  deployment: ${dep:-not chosen (see below)}"
+    case $deploys in
+      yes) echo "  a push to develop deploys or publishes something: every feature finish asks for the owner's words";;
+      no) echo "  a push to develop deploys and publishes nothing: a feature finish whose conditions hold pushes it without asking";;
+      *) [ -z "$url" ] || [[ " $long " != *" develop "* ]] || echo "  question for the owner, once: does a push to develop deploy or publish anything? answer it with --develop-deploys yes|no (not answered: every feature finish asks)";;
+    esac
     echo "  provider: $ptxt"
     reads_warn "${provl:-$prov}" "  " "$n"
     echo
@@ -1421,6 +1572,11 @@ PY
       owner_refuse "$f" || { rm -f "$f"; exit 1; }    # nor an owner answer
       push_refuse "$f" || { rm -f "$f"; exit 1; }     # nor a push answer wider than the defaults
       trailer_refuse "$f" || { rm -f "$f"; exit 1; }  # nothing is stored, so there is no rule to weaken; a member run is refused
+      # the set-up answer comes after push_refuse: this plan shows it, its token covers it and the words of this call are for it
+      if [ -n "$deploys" ]; then
+        jq --arg d "$deploys" '.branches = ((.branches // {}) + {develop_deploys: ($d == "yes")})' "$f" > "$f.d" && mv -f "$f.d" "$f" || { rm -f "$f" "$f.d"; fail "the answer about develop could not be added; nothing stored"; }
+      fi
+      check_refuse "$f" || { rm -f "$f"; exit 1; }    # the first set-up: covered by the plan of this verb; a member run is refused
       answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
@@ -1433,6 +1589,10 @@ PY
       verify_env_commit "$n" new
       echo "project $n stored in $PROJ_DIR/$n.json"
       [ -z "$PUSH_NOTE" ] || echo "$PUSH_NOTE"
+      if [ "$deploys" = no ]; then
+        pol=$(python3 -I "$OWNER_PY" push-policy "$PROJ_DIR/$n.json") && audit_log "project:push-grant" "$n branches.develop_deploys (policy $(printf '%s' "$pol" | sha256sum | cut -c1-12): branches.develop_deploys null -> false)"
+      fi
+      deploys_ask "$n"
       no_provider "$PROJ_DIR/$n.json" || true
     fi
     if [ -n "$dep" ]; then echo; python3 -I "$lib/methodology.py" deployment "$meth" "$dep"; fi
@@ -1492,7 +1652,17 @@ PY
         ans=$(jq -c --argjson v "$(jq -c .ok <<<"$pm")" '.models = ((.models // {}) | if type == "object" then . else {} end) + {provider: $v}' <<<"$ans")
       fi
     fi
-    tok=$(jq -S -c . <<<"$ans" | plan_token)
+    # a stored project whose checks this plan changes: shown with the old value, and in the token
+    CHECK_CHANGES=''
+    if [ -z "$stored" ] || [ -n "$force" ]; then ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f" && peers_refuse "$f" || { rm -f "$f"; exit 1; }; rm -f "$f"; fi
+    if [ -n "$stored" ] && [ -n "$force" ]; then
+      ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f" && check_rows "$f" "$sf" || { rm -f "$f"; fail "the checks of $n could not be compared with the stored ones; nothing stored"; }
+      rm -f "$f"
+    fi
+    MOVE_OLD='' moved=''
+    if [ -n "$stored" ] && [ -n "$force" ]; then repo_path_move "$n" /dev/stdin <<<"$ans" || exit 1; fi
+    [ -z "$MOVE_OLD" ] || moved="the rules of $n that ask more ($MOVE_KEYS) would no longer be read by the sessions in $MOVE_OLD: the owner's words are for that too"
+    tok=$({ jq -S -c . <<<"$ans"; [ -z "$CHECK_CHANGES" ] || printf '%s\n' "$CHECK_CHANGES"; [ -z "$moved" ] || printf '%s\n' "$moved"; } | plan_token)
     jq -r '"project \(.answers.project) from \(.found.path)\nread from: \(.found.ref | if . == "" then "no commit" else . end) (\(.found.ref_why); the checked-out branch is \(.found.current_branch | if . == "" then "none" else . end), the working tree is not read)\nmethodology: \(.methodology)\nremote (origin as read): \(.found.remote // "none")" + (if (.found.remote // "") != "" and .found.url != .found.remote then "\nrepo.url (normalised to https, no .git, no credentials): \(.found.url)" else "" end) + "\nlong-lived branches: \(.answers.repo.long_lived | join(", "))\nversion: \(.found.version.file // "not found") \(.found.version.value // "")\ntags: \(.found.tags.count) (\(.found.tags.pattern | if . == "" then "no semantic pattern" else . end))\nchangelog: \(.found.changelog.file // "none")\ntest command: \(.found.test_command | if . == "" then "not found" else . end)\nCI workflows: \(.found.ci_workflows | if length == 0 then "none" else join(", ") end)"' <<<"$det"
     [ -z "$stored" ] || gates_lines "$sf"   # the stored answers' gates: they replace the detected test command in the verify verbs
     if [ -n "$stored" ]; then
@@ -1526,6 +1696,7 @@ PY
       fi
     done < <(pymod provider skills-dirs $pv 2>/dev/null </dev/null)
     qs=$(jq -r --arg st "$stored" 'if $st == "" then .questions[] else empty end' <<<"$det")
+    [ -z "$APPROVED" ] || qs=$(grep -v '^branches\.develop_deploys: ' <<<"$qs") || true   # deploys_ask asks it at the end, with the commands
     if [ -n "$qs" ]; then echo; echo "questions:"; sed 's/^/  - /' <<<"$qs"; fi
     echo
     if [ -n "$stored" ] && [ -z "$force" ]; then
@@ -1535,7 +1706,9 @@ PY
     fi
     if [ -z "$APPROVED" ]; then
       echo "stored answers would be:"; jq . <<<"$ans"
+      [ -z "$moved" ] || echo "$moved"
       reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")" "" "$n"
+      [ -z "$CHECK_CHANGES" ] || echo "this changes the checks of $n, what a whole-suite run runs: $CHECK_CHANGES. The words that approve this plan approve that too"
       no_provider /dev/stdin "$n" <<<"$ans" || true   # attach does not guess a provider and stores none
       echo "plan token: $tok   (store with: qargi project attach $dir --plan $tok --approved \"...\"${force:+ --force})"
       exit 0
@@ -1548,6 +1721,7 @@ PY
     owner_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }    # the same for the owner answers
     push_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }     # and the push answers: --force keeps the stored grant, which passes
     trailer_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }  # and the attribution rule: the long-lived branches are what detection found
+    check_refuse "$f" "$sf" planned || { rm -f "$f"; exit 1; }   # a stored check that changes is in the plan the owner's words are for; a member run is refused
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
     mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" || { rm -f "$f"; fail "could not make $PROJ_DIR; nothing stored"; }
@@ -1558,8 +1732,10 @@ PY
     answers_put "$sf" "$ANS_TMP" || fail "the answers of $n could not be stored; $sf is as it was"
     verify_env_commit "$n" attach
     audit_log "project:attach" "$n"
+    check_record "$n" "attach --force"
     echo "project $n stored in $sf (approved: $APPROVED)"
     [ -z "$PUSH_NOTE" ] || echo "$PUSH_NOTE"
+    deploys_ask "$n"
     no_provider "$sf" || true;;
   adopt)
     # an attached repository: create what the methodology has and the repository lacks, only where nothing exists yet; the plan first
@@ -1661,7 +1837,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does); $path takes neither";; esac
+    case $path in verify|verify.*|repo.path|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does), and to the checks test_command, gates and release.test_command (every change does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
     # the id of the project is made once by qargi and no verb changes it
@@ -1720,6 +1896,8 @@ PY
     if push_path "$path"; then push_member_refuse set "$path" "$n"; fi
     # nor the attribution rule, in either direction; of repo.long_lived and upstream only a change that weakens it, which the gate below finds
     case $path in review|review.trailer_policy|review.trailer_policy.*|review.reject_trailers|review.reject_trailers.*) trailer_member_refuse set "$path" "$n";; esac
+    # nor what a whole-suite run runs; of release as a whole only a change of it, which the gate below finds
+    case $path in release) ;; *) if check_path "$path"; then check_member_refuse set "$path" "$n"; fi;; esac
     # The answers that decide what an agent may run on and whether it may run without a read-only barrier or member sandbox are
     # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
     # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
@@ -1764,6 +1942,8 @@ PY
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" set || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
+    case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" set || exit 1;; esac
+    if check_path "$path"; then check_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"
@@ -1772,6 +1952,7 @@ PY
     if owned_path "$path"; then owned_record "$n" "$path" "$val"; fi
     if push_path "$path"; then push_record "$n" "$path"; fi
     if trailer_path "$path"; then trailer_record "$n" "$path"; fi
+    if check_path "$path"; then check_record "$n" "$path"; fi
     trailer_plain_note "$n" "$path"
     [ -z "$carry" ] || echo "note: models.provider was the single name '$carry'; it is now one name per surface, and the surface you did not set keeps '$carry'"
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac
@@ -1785,7 +1966,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does); $path takes neither";; esac
+    case $path in verify|verify.*|repo.path|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does) and to the checks test_command, gates and release.test_command (removing one does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     # the check answers 0 (a member run) or 3 (not one); any other status (python missing, the module unreadable, a traceback) is a failure to tell,
     # and an unknown caller is refused (fail closed), with python's own message left on stderr
@@ -1813,6 +1994,8 @@ PY
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" unset || exit $?; fi
     if push_path "$path"; then push_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
+    case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" unset || exit 1;; esac
+    if check_path "$path"; then check_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
     if owned_path "$path"; then owned_drop "$n"; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac
@@ -1821,6 +2004,7 @@ PY
     echo "was: $was"
     if push_path "$path"; then push_record "$n" "$path"; fi
     if trailer_path "$path"; then trailer_record "$n" "$path"; fi
+    if check_path "$path"; then check_record "$n" "$path"; fi
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac;;
   link|unlink)
     # the project's resources, linked from where qargi keeps them: the plan first (one token for all), the change only for that plan. A link
@@ -1923,6 +2107,9 @@ PY
     orc=0; owned_py has "$n" || orc=$?
     case $orc in 0) echo "  the approved copy of runs.owned_refs is forgotten with it (approved/owned-refs.json)";; 1) ;; *) fail "the approved copy of runs.owned_refs of $n could not be read; nothing was removed";; esac
     jq -r '.suite_signers | if . == null then empty else "  the signers accepted for whole-suite runs on another host, removed: \(.path)" end' <<<"$scan"
+    jq -r 'if .rules == null then empty elif .rules.keep | not then "  the owner'"'"'s rules for the project, removed: \(.rules.file)"
+      else "  the owner'"'"'s rules for the project stay: \(.rules.file) (" + (if .rules.keys == [] then "the file cannot be read" else "taking \(.rules.keys | join(", ")) away could make qargi ask less" end) + "); a project stored again under this name has them; to drop them the owner runs, in a terminal: "
+        + (if .rules.keys == [] then "rm \(.rules.file | @sh)" else "qargi prefs unset --project \(.project) \(.rules.keys | @sh)" end) end' <<<"$scan"
     jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository'"'"'s exclude file (a runtime that keeps its member files there)" end' <<<"$scan"
     echo "  not touched: the repository's branches, history and files except the member files above (no git operation changes anything); the marshal records, the audit log, the project's memory, the rendered packs and member render, the stored plans"
     jq -r '.stays[] | "  stays: \(.) (a file of the marshal of \($n); the removal leaves it)"' --arg n "$n" <<<"$scan"
@@ -1996,6 +2183,7 @@ PY
     orc=0; owned_py forget "$n" || orc=$?
     case $orc in 0|1) ;; *) remove_stopped "the approved copy of runs.owned_refs could not be forgotten (approved/owned-refs.json)";; esac
     rm -f "$DA_STATE/marshal/$n.suite-signers" || remove_stopped "the suite signers $DA_STATE/marshal/$n.suite-signers could not be removed"
+    { python3 -I "$(dirname "$(readlink -f "$0")")/prefs.py" _removed "$n" "$APPROVED" && rm -f "$DA_STATE/rules-delivered/$n.json"; } || remove_stopped "the owner's rules for the project could not be removed"
     rm -f "$PROJ_DIR/$n.json" || remove_stopped "the stored answers $PROJ_DIR/$n.json could not be removed"
     audit_log "project:remove" "$n ($nm member(s)) removed"
     echo "removed project $n: its stored answers and $nm member(s)"

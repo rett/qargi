@@ -7843,15 +7843,41 @@ class HistoryScripts(HookCase):
         self.refused("python3 history.py --json", self.WHY, cwd=lib)
         self.refused("python3 lib/history_write.py suite", self.WHY, cwd=os.path.dirname(lib))
 
+    def test_refuses_the_writer_of_the_sign_off_mark(self):
+        """lib/signoff.py is what `qargi feature review` writes the mark of a sign-off with: any use of the tool's own file is that verb, the lead's."""
+        for c in ("python3 -I %s/signoff.py take --project demo", "python3 %s/signoff.py record x --run y", "bash -c 'python3 -I %s/signoff.py state'"):
+            self.refused(c % self.LIB, "qargi feature review writes the feature marshal")
+
     def test_a_history_py_that_is_not_the_tools_is_not_refused(self):
         os.makedirs(os.path.join(self.clone, "lib"))
-        for name in ("history.py", "history_write.py"):
+        for name in ("history.py", "history_write.py", "signoff.py"):
             with open(os.path.join(self.clone, "lib", name), "w") as f:
                 f.write("")
-        for c in ("python3 lib/history.py --json", "python3 -I lib/history_write.py suite", "cd lib && python3 history.py", "cat %s/history.py" % self.LIB,
+        for c in ("python3 lib/history.py --json", "python3 -I lib/history_write.py suite", "python3 -I lib/signoff.py take", "cd lib && python3 history.py", "cat %s/history.py" % self.LIB,
                   "grep -n def %s/history_write.py" % self.LIB, "echo python3 %s/history.py" % self.LIB, "python3 -m unittest tests/test_history.py"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+class PrefsScript(HookCase):
+    """`qargi prefs` keeps the owner's lasting rules, which a member neither reads nor stores: the verb, lib/prefs.py behind it, and the files are refused."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+    refused = LibraryScripts.refused
+    LIB = LibraryScripts.LIB
+    WHY = "the owner's lasting rules"
+
+    def test_refuses_every_verb_and_the_script(self):
+        for c in ("qargi prefs show", "qargi prefs set --person autonomy=ask", "qargi prefs", "V=set; qargi prefs $V --person finish=auto",
+                  "python3 -I %s/prefs.py set --person finish=auto" % self.LIB):
+            self.refused(c, self.WHY)
+
+    def test_a_prefs_py_that_is_not_the_tools_is_not_refused(self):
+        r = self.bash("python3 prefs.py", cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_write_to_the_store_is_refused(self):
+        r = self.bash("echo x > ~/.qargi/config/preferences/person.json")
+        self.assertEqual(r.returncode, 2, r.stderr)
 
 
 class SuiteScripts(HookCase):
@@ -11501,9 +11527,9 @@ class LeadStateIsTheLeads(HookCase):
         self.assertIn(words, r.stderr, c)
 
     def test_the_push_answers_and_the_verbs_of_the_cloud_grant_are_the_leads(self):
-        push = "changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report"
+        push = "changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop, branches.develop_deploys: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report"
         for path, c in (("lead.push.local", "qargi project set demo lead.push.local true"), ("lead", "qargi project set demo lead '{\"push\": {\"local\": true}}'"),
-                        ("branches", "qargi project set demo branches '{\"push_features\": \"always\"}'"), ("branches.push_develop", "qargi project set demo branches.push_develop false"),
+                        ("branches", "qargi project set demo branches '{\"push_features\": \"always\"}'"), ("branches.push_develop", "qargi project set demo branches.push_develop false"), ("branches.develop_deploys", "qargi project set demo branches.develop_deploys false"),
                         ("lead.push", "qargi project set demo lead.push '{\"cloud\": \"none\"}'"), ("lead.push.credential_file", "qargi project set demo lead.push.credential_file /x/f"),
                         ("branches.push_features", "bash lib/project.sh set demo branches.push_features never"), ("lead.push.cloud", "bash -c 'qargi project set demo lead.push.cloud branches'")):
             self.refused(c, "qargi project set of %s %s" % (path, push))
@@ -11534,7 +11560,7 @@ class LeadStateIsTheLeads(HookCase):
                             LIBDIR], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         paths, holders = json.loads(r.stdout)
-        self.assertEqual(len(paths), 7)
+        self.assertEqual(len(paths), 8)
         kept = self.J.m.member_kept_answer
         for p in paths + holders + ["lead.push.local.x", "lead.push.vault_id"]:
             self.assertIn("changes what is pushed to origin", kept(p) or "", p)

@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app QARGI_LEAD=lead-one
 mkdir -p "$HOME" "$T/c/projects" "$T/bin" "$T/mem"
@@ -94,7 +95,11 @@ out=$(bldone add-cache --evidence "merged in feature/cache, suite green" 2>&1); 
 [ "$(sum "$MEM")" = "$before" ] && [ ! -e "$ARCH" ] && ! grep -q 'backlog:done' "$T/s/audit.log" 2>/dev/null && ok "the plan deletes and writes nothing" || no "plan changed something"
 out=$(bldone add-cache --evidence "merged in feature/cache, suite green" --json 2>&1)
 jq -e '.verb == "backlog done" and (.token | test("^[0-9a-f]+$")) and (.plan | contains("[add-cache]")) and (.apply | contains("--evidence"))' <<<"$out" >/dev/null && ok "done --json gives the plan and its token" || no "done json: $out"
-out=$(bldone add-cache --evidence "merged in feature/cache, suite green" --plan "$t" 2>&1); [ -n "$(tok <<<"$out")" ] && [ "$(sum "$MEM")" = "$before" ] && ok "a token without the approval is the plan again" || no "token alone: $out"
+jq -e '.apply | test("--plan [0-9a-f]{12}$")' <<<"$out" >/dev/null && ok "and its apply line asks for no words" || no "done json apply: $out"
+out=$(QARGI_MEMBER_RUN=$T/some-run bldone add-cache --evidence "merged in feature/cache, suite green" --plan "$t" 2>&1); rc=$?
+[ $rc = 2 ] && grep -q 'member-lead-verb' <<<"$out" && [ "$(sum "$MEM")" = "$before" ] && [ ! -e "$ARCH" ] && ok "a member run is refused the apply" || no "member done rc=$rc: $out"
+out=$(bldone add-cache --evidence "merged in feature/cache, suite green" --plan 000000000000 2>&1); rc=$?
+[ $rc != 0 ] && grep -q 'the plan changed or --plan is missing' <<<"$out" && [ "$(sum "$MEM")" = "$before" ] && ok "a wrong token with no words is refused, not planned again" || no "wrong token, no words rc=$rc: $out"
 out=$(bldone add-cache --evidence "merged in feature/cache, suite green" --plan 000000000000 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'the plan changed or --plan is missing' <<<"$out" && [ "$(sum "$MEM")" = "$before" ] && [ ! -e "$ARCH" ] && ok "a wrong token is refused and nothing changes" || no "wrong token rc=$rc: $out"
 out=$(QARGI_NESTED=1 bldone add-cache --evidence "merged in feature/cache, suite green" --approved go 2>&1); rc=$?
@@ -116,13 +121,13 @@ out=$(bldone add-cache --evidence "merged in feature/cache, suite green" --plan 
 ! grep -q 'add-cache' "$MEM" && grep -q '^- plain item without an id$' "$MEM" && grep -q '^\* \[star-item\]' "$MEM" && grep -q '^  - a nested bullet' "$MEM" \
   && ok "the item is gone from the backlog and the rest is as it was" || no "backlog after: $(cat "$MEM")"
 [ "$(cat "$ARCH")" = "$(printf '# backlog archive 2026-11\n\n### 2026-11-08: add-cache\n\n- [add-cache] Cache the lookups\n\nEvidence: merged in feature/cache, suite green')" ] && ok "the archive is created with a heading, the date, the item as written and the evidence" || no "archive: $(cat "$ARCH")"
-[ "$(jq -rs '[.[] | select(.verb == "backlog:done")] | map(.detail + "|" + .approved) | join(",")' "$T/s/audit.log")" = "app add-cache|yes, archive add-cache" ] && ok "the apply leaves an audit line" || no "audit: $(cat "$T/s/audit.log")"
+[ "$(jq -rs '[.[] | select(.verb == "backlog:done")] | map(.detail + "|" + .approved) | join(",")' "$T/s/audit.log")" = "app add-cache moved to $ARCH|yes, archive add-cache" ] && ok "the apply leaves an audit line" || no "audit: $(cat "$T/s/audit.log")"
 bldone add-cache --evidence x >/dev/null 2>&1 && no "a done item is still there" || ok "the same id is not found again"
 # an item with continuation lines and nested bullets goes with all of them; a second done in the month appends to the same archive; another month is another file
 write_backlog
 sed -i 's/^- \[fix-names\] a second item.*/- [fix-names-2] a second item that uses a taken id/' "$MEM"
 out=$(bldone fix-names --evidence "renamed" 2>&1); t=$(tok <<<"$out")
-bldone fix-names --evidence "renamed" --plan "$t" --approved go >/dev/null 2>&1
+bldone fix-names --evidence "renamed" --plan "$t" >/dev/null 2>&1
 exp=$(printf '# Backlog\n\n## Now\n\n- [add-cache] Cache the lookups\n- plain item without an id\n- [x] a task-list box, not an id\n* [star-item] a starred item\n\n## Later\n\n```text\n- [in-fence] not an item, it is inside a code block\n```\n\n- [fix-names-2] a second item that uses a taken id\n- [late-one] The last one\n_')
 [ "$(cat "$MEM"; echo _)" = "$exp" ] && ok "the item goes with its continuation and nested bullet, and one blank line is left where it stood" || no "after fix-names: $(cat "$MEM")"
 grep -q '^### 2026-11-08: fix-names$' "$ARCH" && grep -q '^  second line of the item$' "$ARCH" && grep -q '^  - a nested bullet that belongs to it$' "$ARCH" && [ "$(grep -c '^### ' "$ARCH")" = 2 ] \
@@ -237,10 +242,10 @@ out=$(bldone aa-one cc-three --evidence "shipped together" 2>&1); rc=$?; t=$(tok
 [ $rc = 0 ] && [ -n "$t" ] && [ "$(grep -c '^plan token:' <<<"$out")" = 1 ] && grep -q '^done 2 items (\[aa-one\], \[cc-three\]): move them out of' <<<"$out" && grep -q '^  | - \[aa-one\] first$' <<<"$out" \
   && grep -q '^  | - \[cc-three\] third$' <<<"$out" && grep -q 'qargi backlog done aa-one cc-three --evidence' <<<"$out" && ok "a batch has one plan listing every item, and one token" || no "batch plan rc=$rc: $out"
 cp "$AF" "$T/add.before"
-out=$(bldone aa-one cc-three --evidence "shipped together" --plan "$t" --approved go 2>&1); rc=$?
+out=$(bldone aa-one cc-three --evidence "shipped together" --plan "$t" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(printf '%s\n' "$out" | grep -c '^done \[')" = 2 ] && [ "$(cat "$AF")" = "$(printf -- '- [bb-two] second\n  more\n- [dd-four] fourth')" ] && ok "the apply removes every item of the batch and no other" || no "batch apply rc=$rc: $out; $(cat "$AF")"
 [ "$(grep -c '^### ' "$AARCH")" = 2 ] && [ "$(grep -c '^Evidence: shipped together$' "$AARCH")" = 2 ] && grep -q '^### 2026-11-08: aa-one$' "$AARCH" && grep -q '^### 2026-11-08: cc-three$' "$AARCH" && ok "the same evidence is archived with each id" || no "batch archive: $(cat "$AARCH")"
-[ "$(jq -rs '[.[] | select(.verb == "backlog:done")] | last | .detail' "$T/s/audit.log")" = "app aa-one cc-three" ] && ok "one audit line names the batch" || no "batch audit: $(tail -1 "$T/s/audit.log")"
+[ "$(jq -rs '[.[] | select(.verb == "backlog:done")] | last | .detail + "|" + .approved' "$T/s/audit.log")" = "app aa-one cc-three moved to $AARCH|" ] && ok "one audit line names the batch, and has no words when none were given" || no "batch audit: $(tail -1 "$T/s/audit.log")"
 # a token for one id does not apply the batch; a missing, repeated or comma-joined id refuses all and changes nothing
 printf -- '- [aa-one] first\n- [bb-two] second\n' > "$AF"; cp "$AF" "$T/add.before"; rm -f "$AARCH"
 t1=$(tok <<<"$(bldone aa-one --evidence e 2>&1)")

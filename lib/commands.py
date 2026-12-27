@@ -7,6 +7,16 @@ Argument and option value types drive completion: project (left out inside the p
 the verbs that remove a project take it), instance, team, role, session, pack-skill,
 pack-tool, member, file, dir, none, or a tuple of fixed words."""
 
+import os
+import sys
+
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import approvals as _APPROVALS  # noqa: E402  the class table of the verbs that ask the owner (lib/approvals.json), for the topic `approvals`
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferences.json"), encoding="utf-8") as _f:
+    _PREFERENCES = __import__("json").load(_f)["keys"]                   # the keys of the owner's rules, for qargi help prefs
+
 TAGLINE = "A gathering place for agent work: dispatch, review, remember."
 
 INTRO = (
@@ -26,8 +36,6 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 def _provider_models():
     """The model ids and aliases of the shipped runtimes (lib/provider.py, their catalogs followed), for completion."""
-    import os, sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import provider as P
     out = []
     for n in P.names(P.PROVIDERS):
@@ -67,6 +75,10 @@ OPTION_GATE = opt("--option", "with --runtime: a run option of that runtime's de
 ASKED_WORDS = opt("--asked", "your request, in your words (with --runtime)", "WORDS")
 PLAN = opt("--plan", "the plan token printed by the same command without --approved", "TOKEN")
 APPROVED = opt("--approved", "your go-ahead for exactly that plan, in your words", "WORDS")
+# the two options of a verb whose token is enough (class go of lib/approvals.json, need_go_plan of lib/lib.sh)
+GO_PLAN = opt("--plan", "the plan token printed by the same command without it; the token is enough to apply", "TOKEN")
+GO_APPROVED = opt("--approved", "not needed; words given with --plan are written to the audit log", "WORDS")
+GO_NOTE = "The token of the plan is enough to apply: no words are asked for. A changed plan has another token, and a member run is refused. "
 DRY = opt("--dry-run", "print what the apply would do and change nothing: the plan with its token, then each refusal the apply would meet, ending with 'dry-run: N would refuse; nothing was changed'")
 DRY_NOTE = ("--dry-run changes nothing: no ref, no push, no pull request, no audit line, no lock and no file in the state directory (QARGI_DRY=1 inside the verb: a helper that writes, "
             "or a git or gh command that is not a read, stops it with exit 70, a defect of the verb). It prints the plan with the same token the plain plan has, and ends with 'invalidated by: ...', "
@@ -92,6 +104,8 @@ GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb,
                              "any other verb only as its last line, the token line in full, so a --dry-run, which ends with its own report, gives none); never supplies --plan or --approved")]
 
 PROJECT_OPT = opt("--project", "the project, instead of the one inferred from here", "PROJECT", "project")
+PERSON_OPT = opt("--person", "the person's rules, which hold in every project")
+RULES_OPT = opt("--project", "the rules of one stored project", "NAME", "project")
 MEMBER_PROJECT_OPT = opt("--project", "the project the member belongs to (default: the one in effect when it has the member, else the only project that has it)", "PROJECT", "project")
 AS_OPT = opt("--as", "act as this lead identity (default: the identity in QARGI_LEAD, else the anonymous one: the instance id of this qargi state)", "ID")
 FLOW_UNREACHABLE_OPT = opt("--assume-unreachable-ok", "go on although the shared marshal cannot be asked because its remote cannot be reached (without it that is a refusal, exit 3, nothing changed); recorded as marshal:unreachable-ok in the audit log")
@@ -158,16 +172,19 @@ OWNER_ANSWERS_NOTE = ("The owner answers say who the owner is to qargi and what 
                       "holds it (owner, grants, release), also a first value and turning release.tag_sign off, is refused with a plan token (owner-answer-unapproved, exit 1, nothing "
                       "changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2); one that changes nothing of what they mean (an absent "
                       "answer counts as its default, so release.tag_sign false where it is absent) is plain.")
+REPO_PATH_NOTE = ("While the owner's rules of the project (qargi prefs) ask more than the built-in ones do, a change of repo.path takes a plan token and the owner's words (repo-path-unapproved, "
+                  "exit 1, nothing changed): a session in the old repository would no longer read them. "
+                  "So does a change that brings the project onto a repository that another stored project holds with other checks (check-answer-unapproved). Else it is plain.")
 PUSH_ANSWERS_NOTE = ("The push answers say what is pushed to origin without the owner being asked each time: lead.push.local, lead.push.cloud, lead.push.branch_pattern, "
-                     "lead.push.merge, lead.push.release, branches.push_features and branches.push_develop. One gets wider only with the owner's words: a set or unset that "
+                     "lead.push.merge, lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys. One gets wider only with the owner's words: a set or unset that "
                      "widens one, at the leaf or as a whole lead, lead.push or branches object (judged key by key; an absent answer counts as its default), prints a plan of "
-                     "all seven (PATH: OLD -> NEW (widened), (narrowed), with what the new value grants on the line below, or VALUE (unchanged)) and its token as the last line of standard output, and is refused "
-                     "(push-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the seven rows "
+                     "all eight (PATH: OLD -> NEW (widened), (narrowed), with what the new value grants on the line below, or VALUE (unchanged)) and its token as the last line of standard output, and is refused "
+                     "(push-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the eight rows "
                      "shown, so another value or a stored answer changed meanwhile needs a new plan. An applied widening prints 'push answers of NAME: widened with the "
                      "owner's words (...)' and writes a second audit line, project:push-grant, with the words and the push answers it stored (qargi lead status reads it, "
                      "as a record, never as an approval). A change that widens nothing (lead.push.local false, lead.push.cloud none, merge or release never, "
-                     "branches.push_features towards never, branches.push_develop false, a branch_pattern narrower than agent/*, credential_file or vault_id alone) is "
-                     "plain and says what narrowed; unset of branches.push_develop while false is stored widens it. A member run is refused any change of them, in "
+                     "branches.push_features towards never, branches.push_develop false, branches.develop_deploys true, a branch_pattern narrower than agent/*, credential_file or vault_id alone) is "
+                     "plain and says what narrowed; unset of branches.push_develop while false is stored widens it, and so do branches.develop_deploys false and its unset while true is stored. A member run is refused any change of them, in "
                      "either direction (member-lead-verb, exit 2). A new project gets its first grant this way, after it is stored.")
 TRAILER_FINISH_NOTE = ("With review.trailer_policy reject it reads the commits of the branch that no long-lived branch (repo.long_lived) nor, in a fork, the upstream line holds, and "
                        "refuses (exit 1, code finish-trailer-rejected) when a message has an attribution line: Co-Authored-By, a line that starts with Generated with or Generated by, or a "
@@ -189,6 +206,13 @@ TRAILER_RULE_NOTE = ("The attribution rule is review.trailer_policy reject. Weak
                      "any weakening (member-lead-verb, exit 2).")
 TRAILER_FILE_NOTE = ("A file that weakens the stored attribution rule (see project set) is refused too (trailer-rule-unapproved, exit 1, nothing stored); with none stored, or a "
                      "stored rule that is off, there is nothing to weaken. A member run stores no file that changes review.trailer_policy or review.reject_trailers (exit 2).")
+CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and release.test_command: what a whole-suite run of a feature or a release runs, and so what a pass means. "
+                      "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the three answers and its token as the last line of standard output "
+                      "and is refused (check-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the rows shown. "
+                      "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none. A member run is refused (exit 2).")
+CHECK_FILE_NOTE = ("A project is not stored with other checks than the projects that hold the same repository already (check-answer-unapproved, exit 1, nothing stored): a worktree or a link is the same one, a separate clone of the same origin counts as another. "
+                   "The checks (test_command, gates and release.test_command; see project set) must be in the file as they are stored: a file that changes one is refused "
+                   "(check-answer-unapproved, exit 1, nothing stored). With no answers stored for the project they are part of its set-up; a member run stores none (exit 2).")
 PUSH_FILE_NOTE = ("The push answers (see project set) must be in the file as they are stored or narrower (none stored: their defaults): a file that widens one is "
                   "refused (push-answer-unapproved, exit 1, nothing stored), a narrower one is stored with the line note: the answers narrow the push answers of NAME (...), "
                   "and in a member run a file that changes one either way is refused (member-lead-verb, exit 2). A first grant is never in the file: widen it after "
@@ -220,6 +244,15 @@ OTHER_RUNS_NOTE = ("Before it starts it warns on standard error, and goes on, wh
                    "of the repository with a file changed in the last QARGI_ACTIVE_MINUTES minutes (default 10), or a tests/run.sh process in the repository (Linux); a run of this user that holds or waits in the queue of the whole-suite runs is named by the queue (below), not warned about.")
 RELEASE_TAG_LINE_NOTE = ("The tag line says whether the tag is or will be signed by the owner (release.tag_sign), and whether an owner key is in use on this host; it is shown, "
                          "and changes no refusal. ")
+FINISH_AUTO_NOTE = ("--plan TOKEN with no --approved applies the plan without the owner's words when all of these hold; the plan prints each with its state and says whether words are needed, and the apply reads them "
+                    "again once the token fits and once more right before anything moves: review, the head has a sign-off (qargi feature review), its own or, for a clean join, one of each member; suite, the history holds a pass of the head made on this host and at most "
+                    "one run of it that did not pass, a cut-off one included; paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
+                    "is act for the person and every stored project of the repository (qargi help prefs); seat, no managed seat leads the project; checks, no other stored project of the repository has another test_command, gates or "
+                    "release.test_command; deploy, the answer branches.develop_deploys is false; origin, origin's develop, asked live, is the develop the feature is merged into, so the push sends the feature and the merge and nothing else, and a push goes to the repository of the answer repo.url; data and tool, the installed qargi judges with its own configuration and state. CI definitions are not asked about: the sign-off names and accepts each. "
+                    "With no sign-off it is refused as finish-needs-review: get the review, which is no question to the owner. Anything else that fails refuses it as finish-needs-words (both exit 1, nothing moved), with each reason named. "
+                    "The gates below refuse with words too. Its audit lines (feature:finish-begin before anything moves, feature:finish after) hold empty words, 'by qargi's rule', the merge, the head, the tree, develop before, the suite run and the review. "
+                    "A finish that was cut off is completed without words when that first line shows it was begun so and develop holds its merge, or when nothing moved here yet and every condition holds. A member's run is refused. "
+                    "Nobody watches CI after the push yet: look at the runs on develop yourself. The conditions and their limits: docs/flow/git-flow.md, Without your words. ")
 RELEASE_TAG_OWNER_NOTE = "With release.tag_sign the tag is taken by its object id: refs/tags/VERSION, read with replace objects off, must be an annotated tag that verifies by its id now as the owner's signed tag of VERSION on its commit (against the owner signers file as it is now) and be the object the owner receipt records when there is one (tag-foreign otherwise); while an owner-signed finish of VERSION is prepared, signed and not pushed, or past an attempted push, the tag is refused. "
 TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no GitHub release (asked with a read-only gh release view, through QARGI_GH, default gh; "
             "a gh that is missing or not logged in is a note) and about a tagged commit that lacks .github/workflows/release.yml while the branch has it, because "
@@ -231,7 +264,7 @@ GROUPS = [
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
-    ("Lead and credentials", ["lead", "credential", "owner", "hook"]),
+    ("Lead and credentials", ["lead", "prefs", "credential", "owner", "hook"]),
     ("Export and import", ["export", "import"]),
     ("Other", ["upgrade", "help", "version"]),
 ]
@@ -257,13 +290,15 @@ COMMANDS = {
                                "a file that changes either is refused (render-answer-unapproved, exit 1, nothing stored); change them with qargi project set NAME render.owner|render.broker VALUE, which takes a plan token and the owner's words. "
                                "The owner answers (owner.*, release.tag_sign, grants.*; see project set) must mean in the file what they mean as stored (an absent answer counts as its default; none stored: "
                                "every one at its default): a file that changes one is refused (owner-answer-unapproved, exit 1, nothing stored); change them with qargi project set|unset, which takes a plan token and the owner's words. "
-                               + PUSH_FILE_NOTE + " " + TRAILER_FILE_NOTE + " The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
+                               "With --force, repo.path stays as stored while the owner's rules of the project (qargi prefs) ask more (repo-path-unapproved, exit 1, nothing stored); change it with qargi project set. "
+                               + PUSH_FILE_NOTE + " " + TRAILER_FILE_NOTE + " " + CHECK_FILE_NOTE + " While branches.develop_deploys has no value it prints the set-up question about it and the command of each answer. The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
                         [opt("--methodology", "the methodology (default gitflow; plain for a project whose output is documents)", "NAME", "methodology"), opt("--dir", "where to create it (default ./NAME; must be absent or empty)", "DIR", "dir"),
                          opt("--param", "a methodology parameter as name=value (repeat), for example test_command; gates=JSON declares gates, which are stored in the answers too when --url is given", "NAME=VALUE"),
                          opt("--url", "the repository URL; with it the qargi answers are stored too", "URL"),
                          opt("--deployment", "a deployment option to record and explain (see qargi methodology deployment)", "ID"),
+                         opt("--develop-deploys", "the set-up answer branches.develop_deploys, with --url: does a push to the develop branch deploy or publish something? yes: every feature finish asks for the owner's words; no: a finish whose conditions hold runs by itself", "yes|no", ("yes", "no")),
                          opt("--provider", "the provider the project's agents run on (models.provider, with its models); not stored when omitted (qargi provider list)", "NAME"),
                          opt("--provider-local", "the runtime of the local surface (models.provider.local); use it with --provider-cloud instead of --provider", "NAME"),
                          opt("--provider-cloud", "the runtime of the cloud surface (models.provider.cloud)", "NAME"), PLAN, APPROVED],
@@ -271,7 +306,8 @@ COMMANDS = {
                               "directory, runs git init, writes the generic files in a first commit and creates the long-lived branches. With --url (the answers are stored) a --provider or --provider-local runtime that does not confine reads (a command runtime whose definition has no dispatch.reads that confines them) adds the warning line members on NAME can read ... reads are not confined to the plan; it asks for no phrase. Nothing is pushed and no remote "
                               "is created: say where it goes with git. The files mention no tool of yours. They include an AGENTS.md with a Development environment section and a Makefile "
                               "with stub bootstrap and doctor targets (the doctor fails until you fill it in); see qargi help environment. With --methodology plain the repository has the one branch main and holds README.md, CONTRIBUTING.md, AGENTS.md, artifacts/ and BACKLOG.md: no develop, no VERSION, no changelog, no CI and no Makefile (the answers stored with --url name BACKLOG.md as the backlog file). --json prints the plan and its token as one object; the token approves the same plan. "
-                              "The answers stored with --url hold no push answer wider than the defaults (see project init): the first grant is a qargi project set with the owner's words, after they are stored."),
+                              "The answers stored with --url hold no push answer wider than the defaults (see project init) but the one that --develop-deploys no gives, which the plan shows and its token covers: any other first grant is a qargi project set with the owner's words, after they are stored. "
+                              "Without --develop-deploys the plan and the end print the question, once: a feature finish asks for the owner's words until it is answered."),
                         examples=["qargi project new acme --param test_command='make test'", "qargi project new acme --dir ~/src/acme --url https://github.com/me/acme", "qargi project new notes --methodology plain --url https://github.com/me/notes"]),
             "attach": verb("Attach to an existing repository: read it, show the answers and the gaps, store on approval", [("[DIR]", "dir")],
                            [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
@@ -296,7 +332,8 @@ COMMANDS = {
                                  "--provider NAME, and without it the output says so; with --force --provider fills in a provider that is not set and never replaces one. "
                                  "A runtime that does not confine reads, named with --provider or --provider-local, adds the line warning: members on NAME can read the real ~/.codex ... reads are not confined; it asks for no phrase. "
                                  "The push answers it would store are checked as for project init: as stored or narrower, and with --force the stored grant is kept, which passes. So is the attribution rule: --force takes the long-lived branches it "
-                                 "detects, and is refused when one is new to a rule that is on (trailer-rule-unapproved).")),
+                                 "detects, and is refused when one is new to a rule that is on (trailer-rule-unapproved). "
+                                 "When --force would change the stored test command, the plan shows the old and the new one and its token covers both.")),
             "adopt": verb("Adopt an attached repository: create the missing long-lived branches and the missing methodology files on a branch to review", [("NAME", "project")],
                           [opt("--methodology", "the methodology (default: the project's, else gitflow)", "NAME", "methodology"),
                            opt("--show", "also print everything the plan token covers: the refs it starts from, the branches, and the full content of each file to write (changes nothing; not with --plan)"), PLAN, APPROVED],
@@ -349,7 +386,7 @@ COMMANDS = {
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
-                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " " + PUSH_ANSWERS_NOTE + " " + TRAILER_RULE_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them), to the push answers (lead, lead.push or a key below it, branches, branches.push_features and branches.push_develop), to the answers of the attribution rule (review, review.trailer_policy, review.reject_trailers, repo, repo.long_lived, and upstream or a key below it) and to render.owner and render.broker only; any other path refuses them (exit 2)."),
+                              + VERIFY_ENV_ANSWER + " " + OWNER_ANSWERS_NOTE + " " + PUSH_ANSWERS_NOTE + " " + TRAILER_RULE_NOTE + " " + CHECK_ANSWERS_NOTE + " " + REPO_PATH_NOTE + " --plan and --approved apply to this answer (verify, verify.environment or a key below it), to the owner answers (owner, grants, release or a key below them), to the push answers (lead, lead.push or a key below it, branches, branches.push_features, branches.push_develop and branches.develop_deploys), to the answers of the attribution rule (review, review.trailer_policy, review.reject_trailers, repo, repo.long_lived, and upstream or a key below it), to the checks (test_command, gates, release.test_command, or release as a whole), to repo.path and to render.owner and render.broker only; any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
             "unset": verb("Remove one answer", [("NAME", "project"), ("PATH", "key")], [PLAN, APPROVED],
@@ -361,7 +398,7 @@ COMMANDS = {
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
                                 + VERIFY_ENV_UNSET + " The owner answers (owner.*, release.tag_sign, grants.*) are removed as project set changes them: a removal of one, or of the object that holds it, "
-                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1)."),
+                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1). So does a removal of a check that is set: test_command, gates, release.test_command, or a release that holds one (check-answer-unapproved, exit 1). " + REPO_PATH_NOTE),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
                          desc=("The answers go to standard output as JSON (so they can be piped). When the project declares gates, which replace the test command in feature verify and release verify, "
@@ -394,6 +431,8 @@ COMMANDS = {
                                  "the approved verify.environment declaration the state keeps for the project (verify-env.json), so that a project made again under the name is not compared with it, "
                                  "the approved copy of runs.owned_refs (approved/owned-refs.json), "
                                  "and the signers the owner accepted for its whole-suite runs on another host (qargi marshal signers add --suite), so that the acceptance does not pass to a project made again under the name. "
+                                 "The owner's rules for the project (qargi prefs) go too, but only when that makes qargi ask no less: otherwise they stay, the plan says which and why and how the owner drops them, "
+                                 "and a project stored again under the name has them. "
                                  "With --plan TOKEN and --approved WORDS it reads what could hold the removal back once more (a hold that appeared since the plan refuses the apply as the plan does, and so does a change of what the token covers) and the approved declarations, writes the audit line project:remove with the words (begun) and only then removes the members one by one, the approved declaration and copy, the suite signers and the stored answers, and ends with a second line (removed). A step that fails part way leaves what was removed removed and the stored answers in place, writes a line that says after how many members it stopped, and exits 1; a new plan then lists what is left. It touches the repository only through the member files the plan lists (a runtime that keeps them in the checkout, link none, for example a member file in the runtime's agents directory: the apply deletes those files "
                                  "and takes out the exact line qargi wrote for each in the repository's exclude file, through lib/checkout_exclude.py; a member file the repository tracks is "
                                  "neither deleted nor its line touched, and refuses the plan and the apply with checkout-tracked-conflict, exit 1, before anything changes) and runs no git command that changes anything: no branch, no commit, no other file of the work tree. The marshal records, the audit log, the project's memory, the rendered packs and member render, and the stored plans stay (the plan lists the marshal's own files that are there, the switch file and the allowed signers, as stays lines). "
@@ -513,7 +552,8 @@ COMMANDS = {
                                "it may write (OUT and TMP), how to write its report, how to test patches in a copy, and what is refused. The lead's card lists the gated verbs by area, the verbs only a terminal runs, "
                                "that a token dies when what it hashed changes (qargi release fix VERSION --record and the dry run before asking), whose words --approved is, and the line 'members STALE or DRIFT as of TIME', "
                                "read from STATE/agent-states.json, which qargi agent list writes (no stored reading, no line); a line that names a rule whose code is not live in the catalogue is left out. "
-                               "The task block carries the member card, and the lead's session-start hook loads the lead card; a runtime with no start hook runs qargi role card lead. "
+                               "The task block carries the member card, and the lead's session-start hook loads the lead card; a runtime with no start hook runs qargi role card lead, which prints the owner's rules (qargi prefs) before the card, "
+                               "for --project or the project in effect; the JSON object holds the card alone, and a member's run gets the card alone. "
                                "--project is where the lead card reads the stored member states. Exit status: 0; 1 for a role or a run that is not there; 2 for a usage error."),
                          examples=["qargi role card lead", "qargi role card review --run RUN", "qargi role card build --json"]),
         },
@@ -523,8 +563,8 @@ COMMANDS = {
         "desc": ("A feature branch is cut from develop and can be as broad as a theme. The lead merges the verified series of each related "
                  "task into it with --no-ff; tasks get targeted checks only. When the feature is complete the whole suite runs once on it and it is "
                  "merged into develop with --no-ff and deleted. The merges are made in temporary worktrees and a branch moves only after every merge "
-                 "succeeded, so your checkout is never touched and a conflict changes nothing. Merging into develop and pushing need the plan token "
-                 "and an approval."),
+                 "succeeded, so your checkout is never touched and a conflict changes nothing. Merging into develop and pushing it need the plan token, "
+                 "and the owner's words unless every condition of a finish without them holds."),
         "scripts": ["feature.sh"],
         "verbs": {
             "start": verb("Cut feature/NAME from develop", [("NAME", "none")], [PROJECT_OPT, opt("--purpose", "what the feature is about; related work only goes into one feature", "TEXT"),
@@ -548,9 +588,9 @@ COMMANDS = {
                          desc=("With the answer release.changelog.numbered true it then checks the changelog for duplicate item numbers and warns (exit status unchanged); "
                                "feature finish refuses them. See qargi changelog. A merge whose tree adds or changes a path under .qargi-drafts/ against the feature "
                                "(a conflict resolved by hand with --resolved included) is refused (exit 1, code draft-not-mergeable) and the feature does not move. " + TRAILER_RESOLVED_NOTE + FLOW_UNREACHABLE_NOTE)),
-            "merge": verb("Merge a verified task branch into feature/NAME with --no-ff", [("NAME", "none"), ("BRANCH", "branch")], [PROJECT_OPT, PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT],
+            "merge": verb("Merge a verified task branch into feature/NAME with --no-ff", [("NAME", "none"), ("BRANCH", "branch")], [PROJECT_OPT, GO_PLAN, GO_APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT],
                           desc=("NAME may be a detached long-lived branch of the answers (repo.detached) instead of a feature: BRANCH must then be an agent/* branch, "
-                                "and the merge, local only, prints a plan and token like a merge into develop (--plan, --approved). A detached branch never meets develop, master, "
+                                "and the merge, local only, prints a plan first and applies with its token (--plan; no words are asked for, and a member run is refused). A detached branch never meets develop, master, "
                                 "release, hotfix or feature branches: a merge between them, in either direction and by name or by history, is refused here, in sync, in finish and in release finish. "
                                 "For a feature, --plan and --approved are not used. When the registry of local runs names a run of BRANCH (its slug) that still exists and has no passing "
                                 "local verify, the merge is refused (exit 1, code feature-merge-unverified, with the runs and the qargi local verify command for each) and nothing is changed; "
@@ -560,7 +600,24 @@ COMMANDS = {
                                 "The merge as built is held to the same rule before the target moves: a merge whose tree adds or changes such a path against the target "
                                 "(a conflict resolved by hand with --resolved included) is refused the same way, nothing moved, and a kept resolution is named. " + TRAILER_RESOLVED_NOTE + JOIN_MERGE_NOTE + " " + EXPECT_TREE_NOTE + " " + FLOW_UNREACHABLE_NOTE)),
             "status": verb("Show the feature: commits ahead of develop and whether the whole suite passed at its head", [("NAME", "none")], [PROJECT_OPT],
-                           desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME. It prints the newest review entry of the history whose base is the feature (a note, as in feature verify), and for each open feature whose record is a pass at its head whether develop is still inside that head ('develop has moved on by N commit(s) since its verified head' when it is not: a sync and a new run are due). A result of a run on another host (feature verify --on) names that host and says whether the pass counts. For a join it lists each member with its head: inside the join, moved since it was merged, or without a branch, and says when finish would refuse it."),
+                           desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME. It says whether the head has a sign-off (the 'sign-off:' lines, see qargi feature review), the newest review entry of the history whose base is the feature (a note, as in feature verify), and for each open feature whose record is a pass at its head whether develop is still inside that head ('develop has moved on by N commit(s) since its verified head' when it is not: a sync and a new run are due). A result of a run on another host (feature verify --on) names that host and says whether the pass counts. For a join it lists each member with its head: inside the join, moved since it was merged, or without a branch, and says when finish would refuse it."),
+            "review": verb("Get the independent sign-off of the feature's head: one command for the brief, the review run, its report and the history entry", [("NAME", "none")],
+                           [PROJECT_OPT, opt("--again", "ask another reviewer: close an open review of the feature (what it says is kept), or have a head that is signed off looked at again; refused on a head with a review that says revise"),
+                            opt("--scratch", "where the review run is prepared (default ~/.cache/qargi-runs)", "DIR", "dir"), FLOW_UNREACHABLE_OPT],
+                           desc=("Reviews exactly the head of feature/NAME. It writes the brief from git and the records (the head, the diff stat, the state of the suite and, by name, each changed CI definition, test file "
+                                 "and file that the test command, a gate or a CI definition names), prepares a report-only run on the profile advisor, starts it when the runtime of the project is one that qargi local run starts, "
+                                 "checks the report as qargi review check does, writes the review entry of the history, keeps the report under STATE/history/signoff and closes the run. An accept gets the mark signoff, "
+                                 "which binds the head, its tree and the commit of develop the review began at (it counts while develop still holds that commit). With a runtime that works in your own session it prints the path of the task block to hand to the member and exits 4; the same command then takes the report in. "
+                                 "Exit status: 0 the head has a sign-off (one it had before included, and a clean join, below), 1 it has none (a revise, an accept beside a revise, or a refusal), 4 it waits for the member. "
+                                 "A feature that changes CI definitions is signed off only by a report whose section '# Check definitions' names and accepts each one, compared with git, both names of a moved file included, each with one changed line of that file "
+                                 "copied and words of its own; the brief says how. That shows that the reader opened each change, not that it judged well. "
+                                 "A review that did not start, died, left no readable report, left a CI definition out or was of a head that moved leaves no mark (exit 1, code signoff-not-taken): the lines say why, and the same command goes on. "
+                                 "A review that says revise stands for its head (code signoff-revised): only a new commit that settles the finding, with a review of its own, ends that; --again is refused there too, and an accept beside a revise is no sign-off (code signoff-disputed). What a reviewer wrote is in the history or kept beside it before its run is dropped, and one whose verdict cannot be read counts like a revise; when its reviewer failed, as the lifecycle record of the run says, --again asks another one, and only an accept later than that counts. qargi local clean refuses the run of an open review (code clean-review-open), and keeps its report when it is given --discard. While a part of the review history cannot be read, no head has a sign-off (code signoff-history-damaged, qargi history repair). A feature behind develop is synced first (code signoff-behind-develop). "
+                                 "A clean join needs no review of its own: every merge on its first-parent line since develop is one of a member or of develop that git makes the same way without help, and each member has a sign-off at the head that was merged. "
+                                 "A conflict resolved by hand, a commit of its own or a CI definition that two members changed makes it need one at its own head. "
+                                 "Only this verb writes the mark: a qargi review check by hand, a member and an import of a lead-state bundle never do. It is no signature: who can write the lead's state can write it. "
+                                 "The sign-off is shown by feature status, feature verify and the plan of feature finish. A finish without the owner's words needs it (code finish-needs-review); one with them does not. " + FLOW_UNREACHABLE_NOTE),
+                           examples=["qargi feature review login", "qargi feature review login --again"]),
             "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")],
                            [PROJECT_OPT, opt("--on", "run the suite on another host, asked over ssh: DEST is a destination of ssh that needs no question (a host of its configuration, USER@HOST or ssh://USER@HOST:PORT)", "DEST"),
                             opt("--again", "with --on: run the commit there again, also when a pass is recorded here or a result is stored there"),
@@ -573,7 +630,7 @@ COMMANDS = {
                                  "before anything reached origin or moved here is stale (finish removes it and makes all of its checks), and all the checks are made. A check that fails "
                                  "refuses the run (exit 1, code verify-not-finishable), naming each failed check and what clears it: nothing is run, queued or recorded, no lock is taken and no waiver is spent. "
                                  "With --checkpoint the same lines are a note and the run goes on; its pass is an ordinary pass, and feature finish makes all of its checks again. "
-                                 "Then it prints the newest review entry of the history whose base is the feature, a note ('review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)', or that there is none). "
+                                 "Then it prints whether the head has a sign-off (qargi feature review) and the newest review entry of the history whose base is the feature, a note ('review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)', or that there is none). "
                                  "The record holds the tree of the checkout the suite ran on, read with replace objects off, which feature finish holds the merge to. A checkout whose tree "
                                  "is not established (a checkout hook changed tracked files, git status failed in it, or its tree could not be read) is refused before the suite runs "
                                  "(exit 1, code verify-tree-unknown): nothing is run or recorded, an earlier record of the branch stays as it was, and a waiver given for the run is spent. "
@@ -582,7 +639,9 @@ COMMANDS = {
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
                            [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
-                                 "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. "
+                                 "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. " + FINISH_AUTO_NOTE + "The worktree that qargi made for the feature goes with its branch: the ignored and untracked files in it are counted in the plan, covered by its token and archived in "
+                                "STATE/runs-archive first; when they cannot be archived or changed since the plan, or git cannot remove the worktree (locked, a submodule checked out in it) or another worktree of the repository lies in it, the worktree and the branch stay, the finish goes through and says so. "
+                                "With the answer release.changelog.numbered true it also refuses a changelog with duplicate item numbers (qargi changelog renumber). Pushes develop if the repository has an origin. "
                                  "Origin's develop is asked live with git ls-remote and never fetched, in the plan, the apply and --dry-run alike: a tip this repository does not have, "
                                  "or one develop does not contain, is refused (exit 1, code finish-develop-behind-origin, nothing fetched or changed); fetch and reconcile develop first. With the answer branches.delete_merged "
                                  "local+remote (default local) it also deletes the feature branch on origin when origin has it (asked live) and holds nothing the feature lacks; the plan shows "
@@ -601,7 +660,7 @@ COMMANDS = {
                                  "before anything is recorded, pushed or moved. "
                                  + TRAILER_FINISH_NOTE + TRAILER_MERGES_NOTE + TRAILER_PLAN_NOTE + ", and its token covers the rule and its keys. A finish that was cut off after its push is completed "
                                  "without the check. The rule, what is never read and how a commit is reworded: docs/flow/git-flow.md, Attribution lines. "
-                                 "The plan also prints the newest review entry of the history whose base is the feature ('review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)', or that there is none), a note that changes no check and no token. "
+                                 "The plan also prints whether the head has a sign-off (qargi feature review) and the newest review entry of the history whose base is the feature ('review: accept at COMMIT by SLUG, N commit(s) behind (a note: no sign-off, refuses nothing)', or that there is none), a note that changes no check and no token. "
                                  "The plan prints a proof line, 'proof line: [qargi-proof] v1 tree ...', which finish writes into the body of its merge into develop (the message is exactly five lines, whatever merge.log says), "
                                  "or 'proof line: none (the reason)' when the verify record is not one qargi stands behind (it names no tree, another tree than the head's, or another command or verify.environment); "
                                  "the plan token covers the line. CI runs only the fast tier for that push when .github/proof.py accepts a line that says run command and names a command listed in .github/proof-commands.txt, "
@@ -627,7 +686,7 @@ COMMANDS = {
                                  + FLOW_UNREACHABLE_NOTE + " " + DRY_NOTE +
                                  " For finish it also renews no lease of the feature's lead (the marshal is asked without --renew and with --no-fetch), takes no lock and writes no intent file; a finish that was cut off is shown as it would be completed, "
                                  "with its record left as it is; an open run of the feature is a refusal (feature-runs-open) that it lists beside the ones that follow. Not for the other feature verbs (exit 2)."),
-                           examples=["qargi feature finish login --dry-run", "qargi feature finish login --dry-run --plan TOKEN",
+                           examples=["qargi feature finish login --dry-run", "qargi feature finish login --dry-run --plan TOKEN", "qargi feature finish login --plan TOKEN",
                                      'qargi feature finish login --expect-tree "$(git rev-parse feature/login^{tree})"']),
         },
     },
@@ -768,20 +827,21 @@ COMMANDS = {
                  "the reason. A remote branch is deleted as a lease on the tip the plan showed."),
         "scripts": ["branch.sh"],
         "verbs": {
-            "prune": verb("List, or with the token and an approval delete, the merged agent/* and feature/* branches and their worktrees; --agents deletes the merged agent/* ones at once", [],
+            "prune": verb("List, or with the token delete, the merged agent/* and feature/* branches and their worktrees; --agents deletes the merged agent/* ones at once", [],
                           [PROJECT_OPT, opt("--remote", "also the merged agent/* and feature/* branches on origin (fetches first)"),
                            opt("--agents", "only the merged agent/* branches of this repository, deleted at once with no --plan, --approved or --remote: plan lines printed, journaled, one audit line; the lead's"),
-                           PLAN, APPROVED, DRY],
-                          desc=("A branch is merged when it was merged with --no-ff into develop, into a branch of repo.long_lived or repo.detached or the remote-tracking branch origin/BRANCH of a detached one "
+                           GO_PLAN, GO_APPROVED, DRY],
+                          desc=(GO_NOTE + "A branch is merged when it was merged with --no-ff into develop, into a branch of repo.long_lived or repo.detached or the remote-tracking branch origin/BRANCH of a detached one "
                                 "(a detached branch that origin changes only through a pull request lags behind it locally; fetch first, --remote does), or, for an agent branch, into an open feature. "
-                                "A branch that only sits at a tip was never merged and is kept. " + DRY_NOTE + " For prune it asks origin, with --remote, with git ls-remote: a branch of origin whose tip this repository does not have "
+                                "A branch that only sits at a tip was never merged and is kept. A worktree goes once the files in it that git does not keep (ignored, untracked or hidden by an index flag) are archived in <state>/runs-archive: "
+                                "the plan names their number and size; when they cannot be archived or changed since the plan, or git cannot remove the worktree (locked, a submodule checked out in it) or another worktree of the repository lies in it, the branch and the worktree are kept with the reason. " + DRY_NOTE + " For prune it asks origin, with --remote, with git ls-remote: a branch of origin whose tip this repository does not have "
                                 "is kept ('its tip is not fetched') where the apply, which fetches first, might prune it. "
-                                "--agents is local only and the exception to the gate: it takes no --plan, --approved or --remote (a usage error, exit 2) and deletes only merged agent/* branches, never a feature branch. "
+                                "--agents is local only and takes no token: it takes no --plan, --approved or --remote (a usage error, exit 2) and deletes only merged agent/* branches, never a feature branch. "
                                 "It prints what it deletes (the lines of the plan: each branch, the commit and the branch it was merged into, the worktree qargi made that goes with it, the commits made with git "
                                 "that the journal takes in, and the branches kept with the reason), then for each branch brings the commits made with git on it into the ref journal first (so a run prepared before them still verifies), "
                                 "deletes it only if it is still at the tip the plan showed, and journals the deletion; one audit line records it. A member run, or a call nested in an approved apply, is refused (exit 2). "
                                 "With --dry-run it prints the plan and deletes nothing."),
-                          examples=["qargi branch prune", "qargi branch prune --agents", "qargi branch prune --dry-run", "qargi branch prune --remote --plan TOKEN --approved \"yes, prune them\""]),
+                          examples=["qargi branch prune", "qargi branch prune --agents", "qargi branch prune --dry-run", "qargi branch prune --remote --plan TOKEN"]),
         },
     },
     "changelog": {
@@ -817,13 +877,13 @@ COMMANDS = {
             "review": verb("List the upstream commits not yet in the local branch, with the files each one touches; a commit that touches a file the overlay changed is marked", [],
                            [PROJECT_OPT, opt("--limit", "show at most N commits, newest first (default 30)", "N")],
                            desc="The overlay is what develop changed since it parted from the upstream line (their merge base). Reads the last fetch (qargi upstream status); changes nothing."),
-            "sync": verb("Fast-forward the local branch to the fetched upstream branch (--ff-only), with the token and an approval", [], [PROJECT_OPT, PLAN, APPROVED],
-                         desc=("Refused when the branch has commits of its own (not a fast-forward): it carries the upstream line only. Creates the branch at the upstream tip "
+            "sync": verb("Fast-forward the local branch to the fetched upstream branch (--ff-only), with the token", [], [PROJECT_OPT, GO_PLAN, GO_APPROVED],
+                         desc=(GO_NOTE + "Refused when the branch has commits of its own (not a fast-forward): it carries the upstream line only. Creates the branch at the upstream tip "
                                "when it does not exist yet. The move is journaled; nothing is pushed and nothing is merged into develop: the next step is printed. With "
                                "upstream.overlay_check set, the command then runs on a trial merge of the branch into develop in a temporary worktree (the fast-forward "
                                "stands either way; a failure or a merge conflict exits 1). An upstream line that adds or changes a path under .qargi-drafts/ against the branch (every path when the "
                                "branch is made anew) is refused (exit 1, code draft-not-mergeable), before the plan and again with a token, and the branch does not move."),
-                         examples=["qargi upstream sync", "qargi upstream sync --plan TOKEN --approved \"yes, take the upstream commits\""]),
+                         examples=["qargi upstream sync", "qargi upstream sync --plan TOKEN"]),
         },
     },
     "campaign": {
@@ -901,16 +961,16 @@ COMMANDS = {
                               "the section), is refused (exit 1) and the file is not touched. TEXT is one line; --detail may span lines. The item is written at once (no plan: it adds a line and "
                               "removes nothing) and an audit line is kept. Lead only: a member's guard refuses every backlog verb but list; report the item in the task output instead."),
                         examples=["qargi backlog add fix-names \"Rename the two helpers that share a name\"", "qargi backlog add fix-names \"Rename the helpers\" --detail \"They differ in case only.\""]),
-            "done": verb("Move items, with the evidence and the date, to the archive file beside the backlog and remove them from the backlog, with the token and an approval", [("ID", "none"), ("[ID...]", "none")],
-                         [PROJECT_OPT, opt("--evidence", "the words that show the items are done (they are archived with each item and the date)", "TEXT"), PLAN, APPROVED],
-                         desc=("Several ids make one batch: one plan listing every item, one token for the whole batch, and the same evidence archived with each id; the batch applies together "
+            "done": verb("Move items, with the evidence and the date, to the archive file beside the backlog and remove them from the backlog, with the token", [("ID", "none"), ("[ID...]", "none")],
+                         [PROJECT_OPT, opt("--evidence", "the words that show the items are done (they are archived with each item and the date)", "TEXT"), GO_PLAN, GO_APPROVED],
+                         desc=(GO_NOTE + "Several ids make one batch: one plan listing every item, one token for the whole batch, and the same evidence archived with each id; the batch applies together "
                                "(the archive is written once, then the backlog), and an id that is not there, is used by more than one item, or is named twice refuses the whole batch with no plan. "
                                "The plan shows the items and the file they go to. Applied, each item (as written, with its indented lines), the date and the evidence are appended to "
                                "NAME-archive-YYYY-MM.md in the directory of the backlog file, or where backlog.archive says (NAME is the backlog file's name without .md; the archive is created when absent), "
                                "and then the items are removed from the backlog. Nothing is deleted without the plan. Refused when the id is not there, or is used by more than one item "
                                "(make the ids unique first). Not available in a member run."),
                          examples=["qargi backlog done fix-names --evidence \"merged, suite green\"", "qargi backlog done fix-names add-cache --evidence \"merged in feature/names, suite green\"",
-                                   "qargi backlog done fix-names --evidence \"merged, suite green\" --plan TOKEN --approved \"yes\""]),
+                                   "qargi backlog done fix-names --evidence \"merged, suite green\" --plan TOKEN"]),
         },
     },
     "flow": {
@@ -941,12 +1001,12 @@ COMMANDS = {
         "summary": "The history of the whole-suite runs, the suite run checks and the review reports of a project: evidence, newest first, and the figures of its runs",
         "desc": ("Every run of qargi feature verify and qargi release verify leaves one entry in the history of its project when it ends, pass or fail (and as interrupted when the verb is "
                  "stopped before it had a verdict), every qargi suite run in a project leaves one of the kind check (with --at REV: the commit, its tree, the command, the result, the exit status and the log) or hand (without it: the command, the result and the exit status), and every qargi review check of a report-only run of the lead's registry leaves one for the report. Entries of kind check and hand are evidence; no verb accepts them as a verdict: they write no record of a branch, are no attempt of a verify, and feature finish, release start and release finish refuse a head that has only such lines as they refuse one with no run. The file is STATE/history/PROJECT.jsonl: "
-                 "one JSON object a line, appended and never rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
+                 "one JSON object a line, appended; no entry is ever rewritten (mode 600 in a directory of mode 700). An entry is evidence and no gate: no verb decides from it, and what a verify means "
                  "is still the record of the branch. A suite entry names the verb, the feature or version, the branch, the head and the tree of the head, the command and the id of verify.environment it ran under, "
                  "each gate with its result and seconds, the result, the times, the failing tests (the lines the failure report prints, at most 200), the load average at the start and the end, the attempt "
                  "(1 plus the earlier runs of the same head, tree and command) and the path of its log, kept under STATE/suite-logs/runs/ID.log (the newest 20 runs of a project, the logs of checks apart, and the latest pass of each branch). "
                  "A review entry names the run, the verdict word, the sha256 of the report (never its text), the base, and the role, class, profile, runtime, model and vendor (the family the runtime's descriptor gives) "
-                 "as the lead's registry records them, unknown for a profile, runtime or model it does not record. Lead only under the current member guard, as qargi backlog graph is. The page docs/reference/history.md describes the file; "
+                 "as the lead's registry records them, unknown for a profile, runtime or model it does not record; the one that qargi feature review wrote for an accept has the mark signoff, shown as accept (sign-off). Lead only under the current member guard, as qargi backlog graph is. The page docs/reference/history.md describes the file; "
                  "qargi help json qargi-history-entry and qargi-history show the fields. "
                  "stats prints the figures of the suite entries, read only (nothing is written, no record, cache, ref or lock file): the runs, hours and median seconds by result and in total, the hours of queue wait, "
                  "the runs, passes, fails, interruptions and hours of each verb and name (a feature or a release; in text the 10 with the most hours), the superseded passes (a pass of a name that a later pass of the same verb "
@@ -954,9 +1014,13 @@ COMMANDS = {
                  "and environment id) that already had a fail and how many of them passed, the same by tree, the heads with more than one interruption, the passes, median, 90th percentile and last three seconds of each command "
                  "identity and environment id, and, for a run with declared gates, the passes, fails and median seconds of each gate and the fails of a gate that ran after a slower gate had ended in the same run. Each id counts "
                  "once, only suite entries count (the check and hand entries are counted apart: their runs, hours and median seconds by result, evidence in --json, and a last block in text), and a percentile is the nearest-rank one. An entry that lacks the field a figure needs (an older version may lack environment_id, gates, tree or queue_wait_s) is left out of that "
-                 "figure and counted as without, never guessed. It reads the same file as the list, with the same skipped lines, project and member guard."),
+                 "figure and counted as without, never guessed. It reads the same file as the list, with the same skipped lines, project and member guard. "
+                 "repair moves what cannot be read out of the way: each line that is no entry (a line that a crash cut off), each review entry without a verdict and each record kept beside the history that cannot be read goes to a file of its own below "
+                 "STATE/history/repaired, is printed, and is logged in the audit log. It works under the lock of the file and leaves blanks in the place of a line, so an entry that another verb adds meanwhile is not lost. "
+                 "A line that says it is a run of the suite, a check or a hand run never kept a sign-off from counting. When anything else was moved it may have been a review that says revise, "
+                 "so the sign-offs the history held then count no more and such a head needs a new qargi feature review. It asks nothing and is the lead's: a member and a coordinator are refused."),
         "scripts": ["history.py"],
-        "usage": [("ACTION", ("show", "stats"), True), ("ID", "none", True)],
+        "usage": [("ACTION", ("show", "stats", "repair"), True), ("ID", "none", True)],
         "opts": [PROJECT_OPT,
                  opt("--kind", "only entries of this kind: suite, review, check or hand (a list, not show or stats)", "KIND", ("suite", "review", "check", "hand")),
                  opt("--head", "only entries of this commit, a prefix of 4 to 64 hex digits of the head of a suite or check entry or the base of a review entry (a list, not show or stats)", "SHA"),
@@ -964,7 +1028,7 @@ COMMANDS = {
                  opt("--limit", "at most N entries, 1 to 1000 (default 20; a list, not show or stats)", "N"),
                  opt("--since", "only the suite entries that started at or after DATE, a date YYYY-MM-DD or a UTC time YYYY-MM-DDTHH:MM:SSZ (default: all; stats only)", "DATE"),
                  opt("--json", "print one document of the kind qargi-history (qargi help json qargi-history): project, matched, skipped and the entries; with show, the entry as stored (qargi-history-entry); with stats, the figures (qargi-history-stats)")],
-        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history --kind review --base feature/login --limit 1", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json"],
+        "examples": ["qargi history", "qargi history --kind suite --head 1a2b3c4d --limit 5", "qargi history --kind review --base feature/login --limit 1", "qargi history show 0123456789abcdef --json", "qargi history stats --since 2026-12-01", "qargi history stats --json", "qargi history repair"],
     },
     "suite": {
         "summary": "The queue of the whole-suite runs of this user: take the slot, see who holds it",
@@ -1937,15 +2001,23 @@ COMMANDS = {
                  "with no refresh for --stale-after), the idle sessions split by why they stopped when that is recorded, and the time "
                  "from creation to close. A second section lists local runs from the run directories qargi local prepare made: finished "
                  "(manifest DONE or BLOCKED), no manifest and still changing, or no manifest and quiet for --local-stale-after "
-                 "(possibly stalled). The output says what it cannot tell you; it never prints a session's note or request."),
-        "scripts": ["report.py"],
+                 "(possibly stalled). The output says what it cannot tell you; it never prints a session's note or request. "
+                 "approvals reads the audit log instead and counts, for each verb and project, the lines with the owner's words, how many of those repeat words used before (a count: no word is printed, nor a "
+                 "hash of one) and the lines without words. For feature finish it gives the finishes without and with words, those begun and not completed, and the time from the passing suite run to the "
+                 "finish, called at most this long waiting, since the reviews are in it. A verb whose words mostly repeat is named as a candidate for a change of class (qargi help approvals); nothing is "
+                 "changed. A line that cannot be read is counted and named by its number, a rotated log beside the file is named and not read, and the output says what is not measured. It exits 1 when the "
+                 "log cannot be read. docs/flow/owner-rules.md says what each count means."),
+        "scripts": ["report.py", "approvals_report.py"],
+        "usage": [("WHAT", ("approvals",), True)],
         "opts": [opt("--since", "only sessions and runs started on or after this date (2026-10-01)", "DATE"),
                  opt("--instance", "only this instance's sessions (leaves the local runs out)", "NAME", "instance"),
                  opt("--stale-after", "a running or idle-pending cloud session unseen for this long looks stale (default 2h)", "DURATION"),
                  opt("--local-stale-after", "a local run without a manifest and without file changes for this long is possibly stalled (default 30m)", "DURATION"),
                  opt("--runs-root", "also scan DIR/qargi.* for local runs the registry does not list (or set QARGI_RUNS_ROOT)", "DIR", "dir"),
-                 opt("--json", "print the figures as JSON")],
-        "examples": ["qargi report", "qargi report --since 2026-10-01 --instance acme-build --json"],
+                 opt("--days", "with approvals: the lines of the last N days, 1 to 3650 (default 30)", "N"),
+                 opt("--project", "with approvals: only the lines that name this project", "PROJECT", "project"),
+                 opt("--json", "print the figures as JSON; with approvals one document of the kind qargi-report-approvals (qargi help json qargi-report-approvals)")],
+        "examples": ["qargi report", "qargi report --since 2026-10-01 --instance acme-build --json", "qargi report approvals --days 14", "qargi report approvals --project acme --json"],
     },
     "watch": {
         "summary": "Wait for a cloud session to stop; prints one line when it does",
@@ -1978,27 +2050,34 @@ COMMANDS = {
     },
     "upgrade": {
         "summary": "Move the installed tool to a newer branch or tag of its origin",
-        "desc": ("Works on the root-owned checkout install.sh recorded (for example /opt/qargi). Without --approved it fetches the target and prints the plan: "
+        "desc": ("Works on the root-owned checkout install.sh recorded (for example /opt/qargi). Without --plan it fetches the target and prints the plan: "
                  "the installed commit and the target commit, the mode (fast-forward or checkout), the version, for a tag its object and its signature, the "
                  "commits (how many are new, the newest 30 of them, and how many the installed checkout has and the target does not) and the files that would change, and the runtimes recorded for the install, which install.sh --user of the new checkout refreshes. Then it "
                  "prints a plan token. The signature line says signed (the key, and the line of the owner signers file that lists it for git), unsigned, cannot be checked "
                  "here (no key in use on this host: it has no usable owner signers file, or it lists no key for git, so the tag is not checked), does not verify (with the reason) or not checked (with the "
-                 "reason), and that the apply does not refuse it. A branch has none: the line is left out and nothing about its commits is checked. The signature is shown, never enforced: an unsigned tag can be applied. "
+                 "reason), and that the apply does not refuse it (unless the owner's rule upgrade_signed is required). A branch has none: the line is left out and nothing about its commits is checked. Without that rule the signature is shown, never enforced: an unsigned tag can be applied. "
                  "Local edits of tracked files in the installed checkout are neither covered nor removed: a note: line counts them. "
                  "Lines that start with note: are reminders and are not under the token. The token covers what every other line is made from (qargi plan show TOKEN lists it); of the signature "
                  "it covers the answer with its code, and for a signed tag the key and the content of the owner signers file. An apply whose plan differs is refused (plan-stale) and names "
-                 "what moved. With --plan TOKEN --approved \"...\" it takes a lock (a second apply waits for the first, then reads everything anew), checks that the installed checkout has not moved and "
+                 "what moved. With --plan TOKEN alone the upgrade goes without the owner's words when all of these hold, and is refused otherwise (upgrade-needs-words, exit 1, with each condition that fails and nothing changed): "
+                 "tool (the installed qargi runs it, not another checkout), data (QARGI_STATE and QARGI_CONF are not set or name the places of the installed tool, and QARGI_HOME or HOME does not lead away from the home of the account, when that has the same tool installed), forward (the target contains the installed commit), followed (it is the tip of the branch the install follows, which is the branch checked out there when it tracks the branch of its name on origin, or a release tag: a tag named as the version of its commit, which origin has not replaced since it was fetched), "
+                 "suite (no whole-suite run holds or waits for the slot of this machine), member (no member runs here, of any project: a live runner or member, or an attempt that has started and has no end; a run that is only prepared, or has ended, does not count, "
+                 "and a member inside the lead's own session is not seen), table (the class table and the built-in rules of the target, read as data, ask no less than the installed ones: qargi help approvals; its code is not compared) and rule (the owner's rules let it: upgrade is auto and the person's autonomy is act; the autonomy of a project does not count: qargi help prefs). "
+                 "The plan says in note: lines what holds now, and the apply reads them again right before it changes anything. The audit line then names the old and the new commit, that there were no words, and the command that goes back. "
+                 "With --approved \"...\" too, the owner's words, the conditions do not count. "
+                 "With the owner's rule upgrade_signed set to required, a target other than a tag signed with a key in use on this host is refused, with words too (upgrade-unsigned, exit 1; upgrade-rules-unread when the rule reads so because the rules file holds something that is not understood: the refusal names it and its repair). "
+                 "An apply takes a lock (a second apply waits for the first, then reads everything anew), checks that the installed checkout has not moved and "
                  "moves it to exactly the commit the plan named: a branch on the current branch goes forward only (fast-forward), another branch is checked out at that commit, a tag is "
                  "checked out detached. If the checkout is then not exactly there, it stops, says where it is and runs nothing of it. install.sh --user then runs as you; an apply with no runtime recorded for the install is refused before anything is fetched. "
                  "When the installed tool is already at the target, the line that says so names the command that finishes an install that was cut short. "
                  "The git commands that write into the checkout run through sudo (QARGI_SUDO names another command). So does the compile of its lib/ to bytecode. install.sh --user also adds missing baseline packs to your library, unlinked; a constant line of the plan says what approving runs. Then the version now installed checks every stored project (qargi doctor --stored, offline, for at most 5 minutes) and prints its rows, "
                  "each warning with the command that clears it; when that check cannot run, a note says so and the upgrade has still succeeded. It is not part of the plan or its token. Last come, one line each, "
                  "the skills of your library that qargi ships and whose copy differs from the shipped one, with the command that takes the shipped text (it only reports; "
-                 "see qargi help skill check). A member or agent cannot use it."),
+                 "see qargi help skill check). A member or agent cannot use it (member-lead-verb, exit 2)."),
         "scripts": ["upgrade.sh"],
         "opts": [opt("--branch", "the branch to move to (default: the installed checkout's current branch)", "BRANCH"),
                  opt("--tag", "a tag to check out instead", "TAG"), PLAN, APPROVED],
-        "examples": ["qargi upgrade --branch develop", "qargi upgrade --branch develop --plan 1a2b3c4d5e6f --approved \"upgrade to develop\"", "qargi upgrade --tag v0.2.0"],
+        "examples": ["qargi upgrade --branch develop", "qargi upgrade --branch develop --plan 1a2b3c4d5e6f", "qargi upgrade --branch develop --plan 1a2b3c4d5e6f --approved \"upgrade to develop\"", "qargi upgrade --tag v0.2.0"],
     },
     "methodology": {
         "summary": "List and inspect the development and release methodologies",
@@ -2175,6 +2254,38 @@ COMMANDS = {
                             opt("--result", "the outcome", "RESULT", ("pass", "fail")), opt("--cost-cents", "what it cost, in cents", "N"),
                             opt("--cleanup", "what was cleaned up afterwards", "TEXT"), opt("--note", "anything else worth keeping", "TEXT"), PLAN, APPROVED],
                            desc="Asked each time: without the facts it prints what it needs and why. A failed result removes the earlier record."),
+        },
+    },
+    "prefs": {
+        "summary": "The owner's lasting rules, read by every lead session at its start",
+        "desc": ("A rule is stored once, for the person (every project) or for one project, and stays until it is changed. The project's value wins over the person's, the person's over the "
+                 "built-in one; lists and notes add up. Where several stored projects hold the repository, a session reads the strictest value over all of them. The keys: " + "; ".join(
+                     "%s (%s)" % (k, "%s; built in %s" % (" or ".join(s["values"]), s["default"]) if s["kind"] == "choice" else s["title"][0].lower() + s["title"][1:]) for k, s in _PREFERENCES.items()) + ". "
+                 "Without the owner's words a feature finish goes only when its conditions hold: finish and autonomy do not ask and no path of ask_paths is changed (qargi help feature finish). "
+                 "A verb that always_ask names, for the person or a project that the call names or that holds the current directory, is refused without the owner's words also where it needs none "
+                 "(always-ask, exit 1): show the owner what it is to do, then the same call with --approved and their words, which the audit log keeps. "
+                 "A lead stores a rule after the owner says it in the chat, when it makes qargi ask more or is about style. What makes qargi ask less is stored only after a yes at the owner's own terminal "
+                 "(prefs-terminal, exit 2, with the command to run there): the strict value of a choice taken back, its loose value written down, a word taken off a list, every change of a note (it can say anything) and "
+                 "every key this version does not know. For a project the change is judged on the project's own rules, so its loose value needs the terminal also where the person has none. "
+                 "A value that is not known reads as the one that asks most, and a file that cannot be read makes every normal operation read as asked, and upgrade_signed as required. "
+                 "No rule passes a failed or missing check, none is an approval of an act, and none shortens what is asked each time (qargi help approvals). It does not prove who stored it: a lead runs as your user, so it "
+                 "could write the file by hand or start a process that looks like your terminal; a change made here has a line in the audit log (the keys and which way they went, never the values). "
+                 "A member's run is refused every one of these verbs (member-lead-verb, exit 2)."),
+        "scripts": ["prefs.py"],
+        "verbs": {
+            "show": verb("Print the rules in effect, where each comes from, and what a rule does not prove", [], [RULES_OPT, PERSON_OPT],
+                         desc="Without an option: the project in effect, else the person's rules."),
+            "set": verb("Store values: KEY=VALUE for a choice, KEY+=WORD and KEY-=WORD for a list", [("KEY=VALUE", "none")], [PERSON_OPT, RULES_OPT],
+                        desc="Takes one or more. All of a call is stored or none of it. always_ask takes the verbs qargi help approvals names, ask_paths takes path patterns without blanks (* any text, ? one character, [ab] one of those, and a path as it is written).",
+                        examples=["qargi prefs set --person autonomy=ask", "qargi prefs set --project notes finish=ask 'ask_paths+=deploy/*'", "qargi prefs set --person 'always_ask+=branch prune'"]),
+            "unset": verb("Take a key back to not set", [("KEY", "none")], [PERSON_OPT, RULES_OPT],
+                          desc="Takes one or more keys. It also takes away a key this version does not know (at the terminal), and works for the rules a removed project left."),
+            "note": verb("Keep up to two lines of your own that every session reads (at your terminal)", [],
+                         [PERSON_OPT, RULES_OPT, opt("--add", "add a line of at most 100 characters", "LINE"), opt("--remove", "take away note number N", "N"), opt("--clear", "take away every note")],
+                         desc="A note adds to the rules and never takes a question away; sessions are told so. It is kept at the terminal only, because qargi cannot tell what a sentence permits."),
+            "setup": verb("Go through the choices one by one (at your terminal)", [], [PERSON_OPT, RULES_OPT], desc="Enter keeps a value; nothing is stored before the last answer. No project needs it: the built-in rules hold without it."),
+            "away": verb("Say until when you are away; sessions then collect their questions", [], [opt("--until", "HH:MM (its next time) or YYYY-MM-DDTHH:MM, local time, at most 60 days ahead", "TIME"), opt("--back", "you are back")],
+                         desc="Without an option it prints the time. A question waits; none goes away."),
         },
     },
     "noticed": {
@@ -2381,15 +2492,15 @@ COMMANDS = {
                                 "A hint to use qargi ref record --rewrite BRANCH OLD NEW --why ... requires the latest review:apply entry for that branch to match the private tip, identical trees and no recorded rewrite. Not available in a member run."),
                           examples=["qargi local close ./run --applied-by-am"]),
             "clean": verb("Remove a collected, verified run and its temporary directory", [("RUN_DIR", "dir", True)],
-                          [opt("--discard", "drop the run on purpose, including untracked files and uncommitted tracked changes. Also drops a run whose output holds no manifest, whose commits were never merged or whose ref comparison fails (verify's outcome is printed as a warning)"),
+                          [opt("--discard", "drop the run on purpose, including untracked files and uncommitted tracked changes, once all of it is archived in <state>/runs-archive. Also drops a run whose output holds no manifest, whose commits were never merged or whose ref comparison fails (verify's outcome is printed as a warning)"),
                            opt("--applied", "clean every run under --scratch whose work is recorded applied (review apply) and merged into a branch other than agent/*; the others are kept and named, one line each (a warning precedes any legacy discard advice), and the exit status is 1 when an applied run was kept"),
-                           opt("--legacy", "with --applied: the bulk, planned removal of the legacy runs (made by a qargi before the lifecycle) whose work is applied and merged: a plan and a token, then with --plan and --approved each run's out/ is archived to <state>/runs-archive/NAME.tar.gz, read back, and the run removed only if its clone passes inspection as clean; the archive excludes the clone. A run that is open (not applied, not merged), has a member alive or is not legacy is never touched"),
+                           opt("--legacy", "with --applied: the bulk, planned removal of the legacy runs (made by a qargi before the lifecycle) whose work is applied and merged: a plan and a token, then with --plan each run's out/ is archived to <state>/runs-archive/NAME.tar.gz, read back, and the run removed only if its clone passes inspection as clean; the archive excludes the clone. A run that is open (not applied, not merged), has a member alive or is not legacy is never touched"),
                            opt("--stale", "list the finished runs (RUN/verified or RUN/applied exists) under --scratch that are at least DAYS days old, from the run's start (a run with no start time is named as skipped); with --yes clean each of them by the rules below, and keep and name those clean refuses; a run still in progress is never listed", "DAYS"),
                            opt("--yes", "with --stale: clean the runs it lists (without it nothing changes)"),
-                           opt("--orphans", "list the qargi-run.XXXXXX directories under /dev/shm (or QARGI_RUN_TMP) that no run of your registry names, and what killed verbs left in your state for runs that are finished (cleaned, or not in your registry), each with its age and whether it is named; a plan and a token, nothing removed"),
+                           opt("--orphans", "list the qargi-run.XXXXXX directories under /dev/shm (or QARGI_RUN_TMP) that no run of your registry names, and what killed verbs left in your state for runs that are finished (cleaned, or not in your registry), each with its age and whether it is named; a plan and a token, nothing removed. With --plan each is archived, then removed"),
                            opt("--days", "with --orphans: remove only the orphans older than DAYS days, and with nothing in them newer (default 2, at least 1)", "DAYS"),
-                           opt("--plan", "with --orphans, or --applied --legacy: the plan token printed by the same command without --approved", "TOKEN"),
-                           opt("--approved", "with --orphans or --applied --legacy, and --plan: your go-ahead for exactly that plan, in your words; recorded in the audit log", "WORDS"),
+                           opt("--plan", "with --orphans or --applied --legacy: the plan token printed by the same command without it; the token is enough. With RUN --discard: the token of the plan for a run that cannot be archived", "TOKEN"),
+                           opt("--approved", "with --plan: your words, recorded in the audit log. Needed only to remove without an archive what could not be archived (RUN --discard, --orphans)", "WORDS"),
                            opt("--scratch", "with --applied or --stale: the directory the runs were prepared in; only the run directories directly under it are looked at", "DIR", "dir"),
                            opt("--timings", "print one timings: line with seconds for checks, removal and prune. Bulk cleanup adds registry and totals the phases of completed runs (runs=N). With --applied, merged reports time spent checking private applied tips, including negative results, separately from checks. With --legacy this includes planning and any rechecks before removal. It appears only when a merge check ran. Each run's clean_timings still includes merge time in checks")],
                           desc=("A run whose refs changed since its passing verify is kept as evidence (the rules of local verify). The refs are those of the run's own repository, whatever GIT_DIR and the like say (prepare and verify too); git's configuration, "
@@ -2404,6 +2515,10 @@ COMMANDS = {
                                 "find out first which tool writes the refs. qargi local verify never reads the answer of today, so it keeps reporting those refs as changed. "
                                 "Clean refuses uncommitted tracked changes and non-ignored untracked files, even after apply and merge, during bulk cleanup and on resume. It reports both counts, including changes inside populated submodules. Empty uninitialized submodule directories are allowed. Unknown worktree state stops ordinary cleanup. "
                                 "Preserve the work outside RUN and TMP first. Never run Git in a write member's clone. Retry after the clone is clean. Only an explicit clean RUN --discard can drop this work, with a warning and an audit log entry. A plain cleanup cannot resume as a discard. "
+                                "Every form that removes something is the lead's: a member run is refused (member-lead-verb, exit 2) and gets the plans only. "
+                                "--discard first archives the run to <state>/runs-archive/ID-DIGEST.tar.gz: what it returned, its clone with the commits and the uncommitted, untracked and ignored files, and the saved copies of its output. The archive is private, read back and compared before anything is removed, "
+                                "and the output names it and the command that restores it; qargi never removes it. The run's TMP is not in it, nor its home (copies of sign-ins) and the bare copy of your repository. "
+                                "What changes until the removal is not removed (clean-archive-stale, exit 1): run it again. When no archive can be made (more than 512 MiB, a file that cannot be read, a full disk), nothing is removed: the verb prints a plan with the reason and is refused (clean-archive-failed, exit 1), and --plan TOKEN --approved WORDS removes the run without one. "
                                 "Lifecycle clean records ownership and atomically renames saved output and attempt state before recording cleaned in the registry and deleting them. Rerun clean after interruption; recorded deletion is idempotent even after partial marker or state removal. Unknown or replaced tombstones refuse cleanup. Cleaned registry rows remain as recovery evidence. "
                                 "Clean of a lifecycle run writes an outcome receipt below <state>/attempts/.receipts/ before it removes anything, and the receipt stays when the run is gone "
                                 "(docs/members-and-providers/verification-lifecycle.md describes it). When the receipt cannot be written, clean refuses (exit 3) with nothing removed and the run still usable, "
@@ -2433,13 +2548,13 @@ COMMANDS = {
                                 "--applied and --stale --yes work through many runs at once and do the repeated work once: the registry is read once, the refs of the repository and of its origin are asked once for all the runs "
                                 "(the answer is the one of the moment the verb began), and a legacy run whose ref comparison fails is decided without a clean of its own. "
                                 "A legacy run (made by a qargi before the lifecycle: its registry line has no lifecycle marker) that --applied keeps because its refs changed since it was prepared, or could not be compared, "
-                                "is named in one line. Merge advice checks the private applied tip. If its merge is unconfirmed, inspect that commit before using qargi feature merge. Preserve a run with conflicting evidence. Archiving out/ excludes the clone. Confirm all processes have stopped, archive out/ and preserve wanted clone work outside RUN and TMP. Use qargi local clean RUN --discard only with authorization to lose the remaining work and evidence. "
+                                "is named in one line. Merge advice checks the private applied tip. If its merge is unconfirmed, inspect that commit before using qargi feature merge. Preserve a run with conflicting evidence. Archiving out/ excludes the clone. Confirm all processes have stopped, archive out/ and preserve wanted clone work outside RUN and TMP, or use qargi local clean RUN --discard, which archives the clone too. "
                                 "--applied --legacy --scratch DIR is the bulk form of that command, a plan first: it lists the legacy runs under DIR that are applied and merged, with their sizes, and prints a token; nothing changes. "
-                                "With --plan TOKEN --approved WORDS it archives the out/ of each run (with its records, its bundle, the saved copy in the state and its registry line) to <state>/runs-archive/NAME.tar.gz, "
+                                "With --plan TOKEN it archives the out/ of each run (with its records, its bundle, the saved copy in the state and its registry line) to <state>/runs-archive/NAME.tar.gz, "
                                 "reads the archive back in full and checks its size and its list of files against the run's files, then removes the run as clean RUN --discard does, except that it keeps a dirty or uninspectable clone and its run. An archive that is there already is "
                                 "reused when it matches and never replaced when it does not (that run is kept), and a run whose archive cannot be made is kept. A run that is not legacy, is not applied or not merged (open work), "
                                 "is of a repository URL, or has a runner or a member alive (its dispatch.json, or a process that carries QARGI_MEMBER_RUN for it) is not in the plan and is never touched; each run is checked again "
-                                "when the plan is applied, and the removal is in the audit log with your words. A member cannot run it (it is a lead verb, and a coordinator label refuses --legacy); --legacy is for --applied only. "
+                                "when the plan is applied, and the removal is in the audit log. A member cannot run it (it is a lead verb, and a coordinator label refuses --legacy); --legacy is for --applied only. "
                                 "--stale DAYS --scratch DIR is a plan first: it prints each finished run older than DAYS days and changes nothing; with --yes each is cleaned exactly as clean RUN would, "
                                 "so a stale run whose commits were never applied or merged is kept and named (exit status 1), never dropped. It is refused without --scratch, "
                                 "takes no RUN_DIR, no --applied, no --legacy and no --discard, and --yes is for --stale only. "
@@ -2453,22 +2568,22 @@ COMMANDS = {
                                 "--orphans is for what no run owns: prepare makes a qargi-run.XXXXXX directory under /dev/shm (QARGI_RUN_TMP moves it) for each run, and clean RUN removes only the one your registry names for that run, "
                                 "so a prepare that failed halfway, a dropped record or a replaced state directory leaves one behind. --orphans lists every such directory with its age (from its modification time) and says whether a run of "
                                 "the registry names it, live or not; a link and a file are named and left. Only the registry of this state directory is consulted: the runs of another state directory "
-                                "on the host (another QARGI_STATE or QARGI_HOME) are not, so their directories look orphaned once they are older than --days; check the age and the directory before you approve. Without --approved it prints the plan and its token and removes nothing. "
-                                "With --plan TOKEN --approved WORDS it removes only the directories that no registry names, that are older than --days (default 2, at least 1) and have nothing in them newer; "
-                                "each is checked again at the moment of removal, a directory that appeared or changed since the plan makes the token stale, and the removal is in the audit log with your words. "
+                                "on the host (another QARGI_STATE or QARGI_HOME) are not, so their directories look orphaned once they are older than --days; check the age and the directory before you apply. Without --plan it prints the plan and its token and removes nothing. "
+                                "With --plan TOKEN it removes only the directories that no registry names, that are older than --days (default 2, at least 1) and have nothing in them newer; "
+                                "each is checked again at the moment of removal, a directory that appeared or changed since the plan makes the token stale, and the removal is in the audit log. Each is archived in <state>/runs-archive first, as --discard does; one that cannot be archived is kept, unless --approved brings your words. "
                                 "A named directory is never removed by it, whatever its age. "
                                 "It also lists what a killed verb left in the state directory, under the same age rule and the same plan: the temporary directories of review apply "
                                 "(apply-in.*, apply-wt.*) and of its take-in scrub (scrub-wt.RUN-ID.*), what a save of local verify left beside the saved copies (runs/.save.*, runs/.retired.*), "
                                 "and the temporary files of a publication cut off in a saved copy (runs/RUN-ID/.refs.before.pub.*, .applied.pub.*, .verified.pub.*). Each is removed only when "
                                 "the run whose id is in its path is finished (cleaned, or not in the registry); one of a run that is not cleaned is kept, and so is one whose name carries no run id, "
                                 "except an apply-in.* or apply-wt.* directory, which is removed once it is old enough. A link at the state's runs/ is named and nothing through it "
-                                "is listed, and a file or a directory of runs/ whose modification time changed since the plan is kept at its removal. It takes no RUN_DIR, --applied, --legacy, --discard, --stale, --yes or --scratch; --days is for it only, and --plan and --approved are for it and for --applied --legacy. "
+                                "is listed, and a file or a directory of runs/ whose modification time changed since the plan is kept at its removal. It takes no RUN_DIR, --applied, --legacy, --discard, --stale, --yes or --scratch; --days is for it only. "
                                 "A clean marks the run's record cleaned and removes its saved copy. "
                                 "It records the seconds of each phase in the run's line of the registry (clean_timings: checks, which include the comparison of the refs, removal, prune), which stays after the run is gone (a legacy run whose directory is already gone has its line dropped by clean, so nothing is recorded for it); --timings prints them."),
                           examples=["qargi local clean --applied --scratch /tmp/scratch", "qargi local clean --applied --legacy --scratch /tmp/scratch",
-                                    "qargi local clean --applied --legacy --scratch /tmp/runs --plan TOKEN --approved \"go\"",
+                                    "qargi local clean --applied --legacy --scratch /tmp/runs --plan TOKEN", "qargi local clean /tmp/scratch/qargi.ABC123 --discard",
                                     "qargi local clean --stale 14 --scratch /tmp/scratch", "qargi local clean --stale 14 --scratch /tmp/scratch --yes",
-                                    "qargi local clean --orphans --days 3", "qargi local clean --orphans --days 3 --plan TOKEN --approved \"remove them\""]),
+                                    "qargi local clean --orphans --days 3", "qargi local clean --orphans --days 3 --plan TOKEN"]),
             "report": verb("A read-only member's own way to write its report: standard input, or a file under OUT, as RUN/out/report.md with a minimal manifest.json", [("RUN", "dir", True)],
                            [opt("--findings", "write RUN/out/findings.md instead of report.md"), opt("--from", "read the report from this file under OUT (a relative name is relative to OUT) instead of standard input", "FILE", "file"),
                             opt("--force", "replace a report that is there already")],
@@ -2742,7 +2857,7 @@ COMMANDS = {
                            opt("--allow-more-repos", "accept a token that can also write to other repositories"), ASKED, PLAN, APPROVED],
                           desc=("Checks the token itself against GitHub (fine-grained, this repository only, no Administration), stores it mode 600, "
                                 "creates a vault with a bearer credential, attaches it to the lead's deployment and records the grant. The grant (lead.push.cloud branches, "
-                                "with the defaults it fills in) widens the push answers (qargi help project set): after its own line the plan shows all seven as the grant "
+                                "with the defaults it fills in) widens the push answers (qargi help project set): after its own line the plan shows all eight as the grant "
                                 "leaves them, and its token covers them; the apply plans them again before the token is checked, so a push answer changed since the plan is "
                                 "plan-stale with no token file written and no vault asked, and the grant is recorded through the gate of qargi project set with the words "
                                 "of --approved, the owner's own (audit line project:push-grant). A rotation widens nothing and passes plain. If the answers change while "
@@ -2909,7 +3024,7 @@ COMMANDS = {
     },
     "export": {
         "summary": "Save a project's setup, definitions and memories to one file",
-        "desc": ("Writes one archive of the parts you select: config (project answers, instances, profiles, the skill and tool library), "
+        "desc": ("Writes one archive of the parts you select: config (project answers, the owner's rules for the person and the projects, instances, profiles, the skill and tool library), "
                  "definitions (the cloud agents, deployments and environment as they are now, secrets removed), memories (every note of the "
                  "memory and reference stores), state (session tracker, audit log) and credentials (token files; only in an encrypted "
                  "archive). It asks what to include and for an optional password; with one, the whole archive is encrypted by gpg (AES-256) and "
@@ -2950,7 +3065,10 @@ COMMANDS = {
                  "written under its lock, and its transaction (the lock, the intents and staged records of .txn/, a record's temporary file) is never restored: a note "
                  "names what is left out. Nor is a medium or generator pack (packs/media/, packs/generators/) restored, changed or removed, "
                  "whatever its record approves: a note names what is left out, and qargi packs seed brings in the ones qargi ships. Memory "
-                 "notes go to the stores named in the project's answers. The plan names each change of runs.owned_refs with the old and the new list; an import approves none and removes the approved copy of a project whose answer, id or repo.path it changes "
+                 "notes go to the stores named in the project's answers. The owner's rules (qargi prefs) come in key by key: what asks more or is about style is taken (merge keeps a choice stored here), what "
+                 "can ask less, and every note, is left out with the command for the owner's terminal, and no mode removes a rule stored here. "
+                 "The answers come from the terminal, or from the file QARGI_TTY_IN names when that is set: so a confirmation does not show that a person typed it, and a lead asks the owner before it runs this. "
+                 "The plan names each change of runs.owned_refs with the old and the new list; an import approves none and removes the approved copy of a project whose answer, id or repo.path it changes "
                  "(it stores nothing when it cannot), so a plain local clean of a finished run uses "
                  "a changed one only after qargi project set (see local clean). An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options, models.accept_no_barrier, models.accept_no_sandbox or models.reads_ack (they take a plan token and an approval: qargi provider enable, disable, accept, including qargi provider accept NAME --surface local --no-sandbox), nor "
@@ -2961,10 +3079,11 @@ COMMANDS = {
                  "or the key is left out, and a note says so. Import also preserves models.runtime_exec in full, even when absent from the archive. Only qargi provider accept --executable or --clear changes these pins. The owner answers (every key under owner and grants, and release.tag_sign) are held to the stored value in both directions: "
                  "an archive may neither add nor change nor drop one (dropping release.tag_sign or grants.epoch weakens the project as adding one does), so they keep the stored value "
                  "whatever the archive holds, also where it lacks the key, and none is added; only qargi project set and unset change them (a plan token and the owner's words, "
-                 "as docs/flow/owner-keys.md says), and a note says so. The push answers (lead.push and every key below it, branches.push_features and branches.push_develop: "
+                 "as docs/flow/owner-keys.md says), and a note says so. The push answers (lead.push and every key below it, branches.push_features, branches.push_develop and branches.develop_deploys: "
                  "what is pushed to origin without the owner being asked each time) are held the same way: they keep the stored value whatever the archive holds, also where "
                  "it lacks the key, and none is added, so a new machine gets no push grant from an archive; only qargi project set and unset change them (a widening with "
-                 "a plan token and the owner's words), and a note says so. While the stored attribution rule is on (review.trailer_policy reject), an archive does not weaken it: "
+                 "a plan token and the owner's words), and a note says so. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
+                 "whatever the archive holds; a project that is not stored here takes the archive's. While the stored attribution rule is on (review.trailer_policy reject), an archive does not weaken it: "
                  "review.trailer_policy and review.reject_trailers keep the stored value, also where the archive lacks them, and repo.long_lived and upstream keep it when "
                  "the archive's would name a branch whose commits a finish reads now; a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
                  "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
@@ -3062,7 +3181,7 @@ COMMANDS = {
                                 "(each with the owner verb that makes it here), each link to add is named, the approval of a pack record, the seal of a provider pack and an acceptance are "
                                 "withheld unless this seat holds the same (the rules of qargi import), a file the bundle would add to a pack this seat holds approved or sealed is left out, "
                                 "the origins are marked restored, the owner answers, the gated answers and the push answers branches.push_features and "
-                                "branches.push_develop keep this seat's values, and so do the answers of an attribution rule that is on here (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
+                                "branches.push_develop and branches.develop_deploys keep this seat's values, and so do the answers of an attribution rule that is on here (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
                                 "the seat marker is never taken, a project id that differs from this seat's or that another project holds is refused (project-id-change, project-id-taken). "
                                 "A marshal record is named with its lead and status; one whose lead is this seat's comes in without lead or lease, and one that is no record, a history line "
                                 "that is no entry, a note no memory tier of this seat holds and a file outside the layout of the ledger are left out and named. "
@@ -3097,7 +3216,10 @@ COMMANDS = {
                                  "by themselves (branches.push_features, branches.push_develop); words, only for push answers wider than the defaults, what the newest "
                                  "project:push-grant line of the audit log says of them: the words it recorded when it stored the grant that is stored now, that the "
                                  "stored grant is not the one it recorded, or that no such line is recorded. That line is a record to read, never an approval: whoever "
-                                 "writes the log, or imports an archive, can add one. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push "
+                                 "writes the log, or imports an archive, can add one; "
+                                "rules, the owner's rules in effect in short (qargi prefs show has them all); no words, the finishes and the pushes of the project and the upgrades of qargi made without the "
+                                "owner's words since the last recorded start, resume or compaction of a session of the project, or in the last 7 days when none is recorded (the line says which). It reads "
+                                "the last 4 MiB of the audit log and of the ref journal and says when there was more. Then the cloud lead's grant with its token file, vault, agent, GitHub tool, Push "
                                  "rules, deployment and members. Only those cloud lines ask the cloud: a project with no cloud grant needs no login.")),
             "revoke": verb("Take the grant away", [("PROJECT", "project:teams")],
                            desc=("Removes the tool and the Push rules, detaches and archives the credential, deletes the token file. Revoke the token on GitHub yourself. "
@@ -3106,8 +3228,9 @@ COMMANDS = {
     },
     "hook": {
         "summary": "Hooks that a runtime's session calls",
-        "desc": ("session-start loads the lead role's READMEs and indexes from both stores (about 4 KB) for the project whose repository the "
-                 "session is in, and the push grant. Register it as a SessionStart hook; it prints nothing outside a registered project. "
+        "desc": ("session-start prints the owner's rules first (qargi prefs; at a start, a resume and after a compaction alike), then the lead role's READMEs and indexes of the memory tiers for the project whose repository the "
+                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (session.lead.context_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
+                 "the open features and the tiers get what the rest leaves, and what does not fit is listed. Register it as a SessionStart hook; it prints nothing outside a registered project, but for one strict line in a repository that could be that of a project whose rules ask more and whose own repository is gone. "
                  "Whether the project's runtime has such a hook, and how a session gets its lead identity from it, is in the runtime's notes: qargi provider notes identity."),
         "scripts": ["hook.sh"],
         "verbs": {
@@ -3255,7 +3378,7 @@ PACK_VERBS = {
     "disable": verb("Opt a role out of a pack", [("PROJECT", "project"), ("ROLE", "role"), ("NAME", "pack")]),
     "effective": verb("List what a role gets", [("PROJECT", "project"), ("ROLE", "role")]),
     "check": verb("Review, drift and missing packs of a role", [("PROJECT", "project"), ("ROLE", "role")]),
-    "remove": verb("Delete a pack", [("NAME", "pack")], desc="Refused while it is linked."),
+    "remove": verb("Delete a pack", [("NAME", "pack")], desc="Refused while it is linked. The pack and its record are archived first in <state>/runs-archive, read back, and named in the output with the command that restores them; when that cannot be done, nothing is removed."),
 }
 USER_OPT = opt("--user", "record it for every project instead of this one")
 SKILL_VERBS = dict(PACK_VERBS)
@@ -3403,7 +3526,7 @@ COMMANDS["medium"] = {
                             "brief holds the rubric, the prompt, the anchors and the candidate, shuffled under neutral ids (item-1, item-2 ...), "
                             "without labels, and the closed answer schema: per item its id, a score per criterion, the verdict pass or block and quotes from the "
                             "item. It holds nothing of how the spec was made. The run is prepared through qargi local prepare, role review (read-only), DONE "
-                            "qargi review check ../out, with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
+                            "qargi review check ../out (the qargi that prepares the run, by its path), with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
                             "works: the order comes from a seed that is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the "
                             "pending file (STATE/media/judge/pending, named by an HMAC of the run's path) keeps the pins, the nonce, the candidate's text and a "
                             "commitment to the key; judge-record rebuilds the key and records only when it matches. A process of the lead's user can still read "
@@ -3711,6 +3834,8 @@ ACTOR_OPTS = {
     ("packs", "outdated"): ("--online",),                                                # it asks each origin for its ref (the lead's, audited)
     ("packs", "check"): ("--archive-unmanaged",),                                        # its plan and apply move files out of a checkout
 }
+# ACTOR_WORDS     (area, verb) of a verb whose first word may be a name, an option or an action -> the actions of it that are the lead's (the form of a reader that writes)
+ACTOR_WORDS = {("history", ""): ("repair",)}
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
 TOPICS = {
@@ -3766,10 +3891,11 @@ TOPICS = {
         ]),
     "approvals": ("Plans, tokens and your go-ahead", [
         "A command that requires a plan token prints a plan first. The plan ends with a plan token, a hash of what would be done.",
-        "To apply, run the same command with --plan TOKEN --approved \"your words\". If the plan changed in between, the token no longer "
+        "qargi report approvals counts, from the audit log, how often each verb had your words, repeated ones or none.",
+        "To apply, run the same command with --plan TOKEN, and with --approved \"your words\" where the verb asks for them (below: which do). If the plan changed in between, the token no longer "
         "matches and nothing happens.",
         "Add --json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command "
-        "line to run once the person has agreed (the call as given, without --json, plus --plan TOKEN and --approved with a placeholder for the person's own words). "
+        "line to run once the person has agreed (the call as given, without --json, plus --plan TOKEN, and --approved with a placeholder for the person's own words where the verb asks for them). "
         "The token is never searched for in the text: skill|tool import, seal and update write it to a structured result (--plan-out, in a private directory "
         "--json makes, or the FILE the call gives), read only when the call succeeded and wrote it then, and any other verb gives one only when its last line is the token line in full. "
         "A verb that gave no token (it ran, or refused, or printed the token elsewhere) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error "
@@ -3787,20 +3913,22 @@ TOPICS = {
         "The rules. The token covers the plan the person saw, and an apply refuses when the plan is no longer that one. The --approved text is "
         "recorded, not verified: it is not proof that a person agreed. Never allow-list a gated verb in the runtime's settings: the permission "
         "prompt is the person's real control. A member never applies: it reports the plan and its token, and the lead shows them to the person "
-        "(what the member's guard refuses: qargi help guard)."]),
+        "(what the member's guard refuses: qargi help guard).",
+        "Words in the chat cover the acts they name, in this session. Nothing said passes a failed or missing check: that is something to get, not to ask for."]
+        + _APPROVALS.topic(_APPROVALS.load())),
     "guard": ("What a member's guard refuses", [
-        "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user. qargi local verify compares snapshots.",
+        "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user; local verify compares snapshots.",
         "It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "
-        "discover install; import; packs apply, seed, link, unlink, member-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, repo.long_lived, roles, lead.push, branches.push_features, branches.push_develop), init, new, remove, link and unlink; "
+        "discover install; import; packs apply, seed, link, unlink, member-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, repo.long_lived, roles, lead.push, branches.push_features, branches.push_develop, branches.develop_deploys), init, new, remove, link and unlink; "
         "provider new, import, seal, remove, enable, disable, attest, accept, check and adapter-run (the rest "
         "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
-        "upstream status, sync; backlog done; ref record; memory init, "
+        "upstream status, sync; backlog done; prefs; ref record; memory init, "
         "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "
-        "It refuses the tool's install.sh and lib/install_record.py (its engine) in any use. "
+        "It refuses install.sh and lib/install_record.py (its engine) in any use. "
         "The install record is install.json, install.d and install.lock. "
         "Reading stays allowed except the lead's signing key and credentials/grantee_*. It refuses git push, send-email, imap-send, p4 submit, daemon, remote changes, -c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host.",
         "A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh "
@@ -3855,7 +3983,7 @@ TOPICS = {
         "The branch pattern is no barrier: it reaches a lead as an instruction, and only branch protection on origin enforces it. The cloud lead's token can write to every branch "
         "that origin does not protect.",
         "The scoped cloud GitHub tool excludes release creation. Release publication remains a lead operation under the release gates.",
-        "A push answer (lead.push.local, cloud, branch_pattern, merge and release; branches.push_features and push_develop) gets wider only with a plan token and the owner's words "
+        "A push answer (lead.push.local, cloud, branch_pattern, merge and release; branches.push_features, push_develop and develop_deploys) gets wider only with a plan token and the owner's words "
         "(qargi help project set): a narrowing is plain, a member changes none of them, an answers file of project init, new or attach never widens them, and qargi import and "
         "lead state import keep this seat's. A new project gets its grant after it is stored. qargi lead status shows them, and what the audit log holds of the grant stored: a record to read, never an approval.",
         "This guards against slips, not against a lead who goes around it. Not held are a hand edit of the answers file, a git push by hand, other answers "
@@ -3947,6 +4075,7 @@ ENVIRONMENT = [
 
 FILES = [
     ("~/.qargi/config/projects/NAME.json", "the answers about a project"),
+    ("~/.qargi/config/preferences/", "the owner's lasting rules: person.json and projects/NAME.json, mode 600 (qargi prefs)"),
     ("~/.qargi/config/instances.json", "the registry of instances"),
     ("~/.qargi/config/profiles/NAME.md", "a repository's gates and review rules, given to agents with a task"),
     ("~/.qargi/config/packs/", "the library of skills and tools, and their links"),
