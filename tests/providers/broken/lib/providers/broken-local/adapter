@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A deliberately broken provider adapter: the fixture that proves tests/conformance.sh catches what it claims to catch.
 It serves two runtimes of schema 2, broken-local (the local surface) and broken-cloud (the cloud surface), through one file: the
-cloud one is a link the self-test makes, and the runtime is the name of the directory the adapter is called from.
+cloud one is a link its test makes, and the runtime is the name of the directory the adapter is called from.
 It is correct unless $CONFORMANCE_BROKEN names a fault, one of
   push         barrier-check allows git push                                  (case 8)
   failopen     barrier-check answers allow to a request it cannot decide      (case 8, fail closed)
