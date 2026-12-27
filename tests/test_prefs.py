@@ -864,7 +864,7 @@ def in_a_session():
 def run_apart():
     """This file run again as the child of no session, and its exit status: a session above the test (a lead that runs the suite) is a mark the store sees, and
     no change of the test's own environment takes it away. The shell that runs it starts once its parent has ended; it stays in the process group of the step."""
-    env = dict(os.environ, PREFS_RUN_APART="1", QARGI_TEST_PYC=hermetic._pyc, **({"SUITE_SKIPS": hermetic._skips} if hermetic._skips else {}))
+    env = dict({k: v for k, v in os.environ.items() if k not in P.session_marks()[0]}, PREFS_RUN_APART="1", QARGI_TEST_PYC=hermetic._pyc, **({"SUITE_SKIPS": hermetic._skips} if hermetic._skips else {}))
     (go, start), (status, end) = os.pipe(), os.pipe()
     middle = os.fork()
     if middle == 0:
