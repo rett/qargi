@@ -413,6 +413,8 @@ if isinstance(brs, dict):
     need(isinstance(brs.get("develop_deploys", True), bool), "branches.develop_deploys: true (a push of develop deploys or publishes something: every feature finish asks the owner) or false (it does not); no value: not answered, which asks too")
     need(brs.get("delete_merged", "local") in ("local", "local+remote"), "branches.delete_merged: local (default) or local+remote (feature finish also deletes the branch on origin)")
     need(brs.get("push_features", "never") in ("never", "when-shared", "always"), "branches.push_features: never (default), when-shared (only a branch origin already has) or always")
+import push_request as _pushreq
+bad += _pushreq.config_problems(c)
 # git.author: the identity qargi review apply gives the applied commits (a string 'Name <email>'; unset: the repository's user.name and user.email)
 # review.keep_author: true keeps the member's author on the applied commits instead (default false)
 gt = c.get("git", {})

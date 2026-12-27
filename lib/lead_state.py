@@ -116,6 +116,7 @@ NOT_CARRIED = (
     ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
     ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
     ("state", "suite-remote", "the whole-suite runs this machine made for other hosts and their signed results (qargi suite serve): each host has taken what it asked for"),
+    ("state", "push-requests", "the push requests sent from this machine and their answers (qargi push-request): settle them before the move; to send one again, copy its files by hand"),
     ("state", "rules-delivered", "when a session here was last given the owner's rules (qargi prefs show)"),
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),

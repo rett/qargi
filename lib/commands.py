@@ -261,7 +261,7 @@ HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master a
 
 GROUPS = [
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
-    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
+    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "push-request", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "prefs", "credential", "owner", "hook"]),
@@ -369,7 +369,7 @@ COMMANDS = {
                               "roles.ROLE.tools is the list of the tools a role needs beyond its apt packages, each {kind, name, ...}: kind go (name a package path, version a tag: go install NAME@VERSION), "
                               "kind binary (name the file name, version, url of the file itself, sha256 of it: downloaded to ~/.local/bin and kept only when the hash matches) and kind submodule "
                               "(name as in .gitmodules, path: checked out in each member clone by qargi local prepare). env plan lists them, env apply installs them and env check reports one that is "
-                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, git.* and review.*. render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
+                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, push_request.*, git.* and review.*. push_request ({mailbox, branch, result, owner_first}) says where the push requests of a lead that cannot write to origin and their answers go (qargi push-request; docs/flow/push-requests.md). render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
                               "is refused with a plan token (render-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2). "
                               "backlog.file is the markdown file of the project's backlog (qargi backlog); a path outside the repository is fine. "
                               "git.author ('Name <email>') is the author qargi review apply gives the commits it applies, and review.keep_author true keeps the member's author instead; "
@@ -1220,6 +1220,46 @@ COMMANDS = {
                                "When that was missed, re-prepare the runs prepared since (qargi local clean RUN --discard, then prepare again). "
                                "Not available in a member run. The harness's own worktree branches (worktree-bridge-NAME, held by the locked worktree bridge-NAME of the harness) need no note: verify leaves them out."),
                          examples=["qargi ref note feature/search origin/feature/search", "qargi ref note feature/search@1a2b3c4d"]),
+        },
+    },
+    "push-request": {
+        "summary": "Ask a program outside to push, when the lead cannot write to origin",
+        "desc": ("For a lead whose session has no way to origin. A request is one small JSON file in a commit on a branch of its own (push_request.branch, default push/requests); a program outside collects the branch, "
+                 "checks the request and pushes, and its answer arrives as a file in the directory of the answer push_request.mailbox. Without that answer every verb here refuses (push-request-unset). "
+                 "The commit is made without the work tree, the index or HEAD, the branch is never checked out or merged, and its moves are in the ref journal. The form, the words of the answers and the limits are "
+                 "lib/push-request.json; docs/flow/push-requests.md describes them. One request is open at a time. Not available in a member run."),
+        "scripts": ["push_request.sh"],
+        "verbs": {
+            "feature": verb("Ask for the push of feature/NAME as it stands", [("NAME", "none")],
+                            [opt("--commit", "the commit in full: where the branch stands, or the commit of a request that is kept and is to be sent again", "SHA"),
+                             opt("--old", "the commit that origin has now, in full, or none (default: what the answers and refs/remotes/origin say)", "SHA"),
+                             opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
+                             opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
+                            desc=("Checked first, and refused when a check fails or cannot be made (nothing waives one): the branch only moves forward from what origin has, a new branch contains origin's develop, no branch carries a merge of develop that origin lacks, the paths of push_request.owner_first (default .github) are as origin's develop has them, the whole suite "
+                                  "passed at the commit as feature finish needs it, the secret scan passes, and no commit to send holds the folder of the requests, a link, a submodule, a file over the limit or the start of a credential. "
+                                  "Called again for the same branch and commit it sends the kept request again, the same bytes with the same nonce, whatever the branch does now. While another request has no answer it refuses (push-request-open), "
+                                  "and after an answer that needs a person until one has looked (push-request-unclear)."),
+                            examples=["qargi push-request feature search", "qargi push-request answer feature/search"]),
+            "develop": verb("Ask for the push of the merge of feature NAME into develop", [("NAME", "none")],
+                            [opt("--commit", "the commit in full: where develop stands, or the commit of a request that is kept and is to be sent again", "SHA"),
+                             opt("--old", "the commit that origin's develop has now, in full (default: what the answers and refs/remotes/origin say)", "SHA"),
+                             opt("--member", "a member of a join, in full (repeat, at most two)", "SHA"),
+                             opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
+                             opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
+                            desc=("develop has to stand at a merge that qargi feature finish made, with two parents: what origin's develop has, then the head of the feature, which contains it and has the same files. "
+                                  "The head was requested as that feature before, and an answer says that its run passed. The checks of push-request feature hold here too, and so does what it says of a second call."),
+                            examples=["qargi push-request develop search"]),
+            "answer": verb("Say what came back about a request, and what to do next", [("BRANCH", "none", True)],
+                           [opt("--commit", "the request of this commit, in full (default: the newest)", "SHA"), PROJECT_OPT],
+                           desc=("BRANCH is feature/NAME or develop; without it the newest request is shown. Exit 0: done. 1: refused or failed. 3: not settled, ask again later. 4: a person has to look, after unclear, a word "
+                                 "that is not known, and a file that is too large, is no regular file or does not have the form. An answer names its request by the nonce; one whose branch or commit differs from the kept request is no answer. It is data: none of its words is an approval, and its text is "
+                                 "printed quoted. origin-moved with our commit at origin counts as pushed. A copy of each answer to a request made here is kept in STATE/push-requests."),
+                           examples=["qargi push-request answer", "qargi push-request answer develop"]),
+            "looked": verb("Note that a person looked at origin after an unclear answer, so that the request may be sent again", [("BRANCH", "none")],
+                           [opt("--commit", "the request of this commit, in full (default: the newest)", "SHA"), PROJECT_OPT, PLAN, APPROVED],
+                           desc=("Prints the answers in question and a plan token that covers exactly those; with --plan TOKEN --approved and the words of the person who looked they no longer hold the request back. An answer that "
+                                 "comes later needs a look of its own. For a request without any answer it closes the request, so that another one may be made. It sends nothing."),
+                           examples=["qargi push-request looked develop", "qargi push-request looked develop --plan TOKEN --approved \"I looked: origin does not have it\""]),
         },
     },
     "release": {

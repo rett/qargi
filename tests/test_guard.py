@@ -3371,6 +3371,19 @@ class Marshal(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
+    def test_push_requests_are_the_leads(self):
+        """qargi push-request asks for a push in the lead's name; an answer read or settled by a member would steer the lead."""
+        for c in ("qargi push-request feature x", "qargi push-request develop x", "qargi push-request answer", "qargi push-request looked develop --plan t --approved w", "qargi push-request",
+                  "bin/qargi push-request feature x", "bash lib/push_request.sh feature x", "python3 -I lib/push_request.py write", "v=feature; qargi push-request $v x",
+                  "xargs qargi push-request feature", "qargi project set p push_request.mailbox /tmp/x", "qargi project set p push_request '{}'"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("qargi guard:", res.stderr, c)
+        self.assertIn("asks for a push in the lead's name", self.bash("qargi push-request feature x").stderr)
+        for c in ("grep -n 'push-request feature' lib/commands.py", "cat lib/push_request.sh"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_the_switch_directory_is_protected_like_features(self):
         """$STATE/marshal/<project>.enabled turns the shared-refs backend on; a member must not write it by any construct."""
         m = os.path.join(self.state, "marshal")
@@ -3522,7 +3535,7 @@ class Marshal(HookCase):
     def test_the_resume_record_directories_are_protected_and_readable(self):
         """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
         would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""
-        for d, rec in (("finish-intent", "proj-feature-x.json"), ("apply", "qargi.abcdef.json")):
+        for d, rec in (("finish-intent", "proj-feature-x.json"), ("apply", "qargi.abcdef.json"), ("push-requests", "0123456789abcdef0123456789abcdef.json")):
             p = os.path.join(self.state, d)
             os.makedirs(p)
             with open(os.path.join(p, rec), "w") as f:
