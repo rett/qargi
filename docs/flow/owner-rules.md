@@ -84,10 +84,11 @@ owner's words, how many of those repeat words used before, and the lines without
 - A line is not a call: a verb can write several. The line that begins a finish and the second line of an upgrade that stopped are in no row.
 - Words repeat when an earlier line of the whole log has the same ones, of any verb and project. Lines less than a minute apart count as one call.
 - For `feature finish` it says how many went without and with words, and how many were begun and not completed. The time from the passing suite run to the finish is
-  "at most this long waiting", because the reviews are in it.
+  "at most this long waiting", because the reviews are in it. For the finishes with words it counts the conditions that were not met ([Without your words](git-flow.md#without-your-words)),
+  those that needed no words, and those without a sign-off. A line written before the finish named them is counted as one that does not say.
 - A verb with at least 5 repeats that are at least half of its lines with words is named as a candidate for another class. The owner decides; nothing is changed.
 - A damaged line is counted, named by its number and in no other count. A rotated log beside the file is named and not read.
-- Not measured: how often a question was put and its first option taken, whether an answer changed the work, why a finish was asked, and what was done without qargi.
+- Not measured: how often a question was put and its first option taken, whether an answer changed the work, and what was done without qargi.
 
 `qargi lead status` shows the rules in effect in short, and what was done without words since the last recorded start, resume or compaction of a session of the
 project: its finishes, its pushes by verbs that need none, and the upgrades of qargi. When no start is recorded it covers the last 7 days and says so. It reads only

@@ -32,7 +32,7 @@ The verdict passes no failed check and is no approval: never put it in `--approv
 
 ## After the run
 
-- **Pass**: `qargi feature finish NAME` at once, then `--plan TOKEN` alone. `finish-needs-review`: get the review. Ask the owner only at `finish-needs-words`, naming its reasons. A merge into develop in between costs you a sync, a sign-off and a run.
+- **Pass**: `qargi feature finish NAME` at once, then `--plan TOKEN` alone. `finish-needs-review`: get the review. Ask the owner only at `finish-needs-words`, naming its reasons and whether the head has a sign-off. A merge into develop in between costs you a sync, a sign-off and a run.
 - **Fail**: the verify names the failing tests and the log. Look at the failure first; you may run the same head again. A fix (a task, taken in like any other) is a changed head: it needs its affected checks and a review of the new head, then verify again. The finish needs a passing run at the current head.
 - **Refused before the suite started**: nothing ran; clear the cause, verify the same head.
   - `suite-queue-busy`, a `verify.environment` part: clear what the refusal names.
