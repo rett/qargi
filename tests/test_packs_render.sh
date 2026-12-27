@@ -312,7 +312,7 @@ TOOL=$T/tool; mkdir -p "$TOOL"
 copy_tool "$ROOT" "$TOOL"
 FX=$TOOL/bin/qargi
 mkfake() { # name jq-filter: a runtime made from claude-code's definition
-  jq --arg n "$1" '.provider = $n | .family = null | .adapter = null | .adapter_verbs = [] | .resources.skills.project_dir = ".fk/skills" | .resources.skills.user_dir = "~/.fk/skills"
+  jq --arg n "$1" '.provider = $n | .family = null | del(.lead_session) | .adapter = null | .adapter_verbs = [] | .resources.skills.project_dir = ".fk/skills" | .resources.skills.user_dir = "~/.fk/skills"
     | .resources.skills.exclusion = null | .resources.settings.files = [{scope:"user",path:"~/.fk/settings.json",format:"json"}] | .session.render_target = "fk-render"
     | .session.launch = "fk run --render {render}[ --servers {render}/conf/servers.json]" | '"$2" "$ROOT/lib/providers/claude-code.json" > "$TOOL/lib/providers/$1.json"
 }

@@ -460,7 +460,7 @@ out=$($DA skill accept alpha mine 2>&1); rc=$?
 # --- schema 2 providers: the exclusion forms (settings-key with a nested pointer and a TOML file, config-list, deny-list, none, adapter)
 # and the acceptances (a record names its resource and provider; one that lacks either counts for no provider). Definitions
 # are schema 2 files of the tool copy, made from claude's own; qargi only reads the configuration files, and the test checks that.
-python3 -I -c 'import sys, json; sys.path.insert(0, sys.argv[1] + "/lib"); import provider; d = provider.definition("claude-code", "local"); d["adapter"] = None; print(json.dumps(d))' "$ROOT" > "$T/v2base.json"
+python3 -I -c 'import sys, json; sys.path.insert(0, sys.argv[1] + "/lib"); import provider; d = provider.definition("claude-code", "local"); d["adapter"] = None; d.pop("lead_session", None); print(json.dumps(d))' "$ROOT" > "$T/v2base.json"
 mkv2() { jq --arg n "$1" ".provider = \$n | .resources.skills.project_dir = \".sk/skills\" | .resources.skills.user_dir = \"~/.sk/skills\" | $2" "$T/v2base.json" > "$TOOL/lib/providers/$1.json"; }
 SF='.resources.settings.files = [{scope:"user",path:"~/.tk/settings.json",format:"json"},{scope:"project",path:".tk/settings.toml",format:"toml"}]'
 mkv2 tomlkey "$SF | .resources.skills.exclusion = {form:\"settings-key\",files:[\"user\",\"project\"],pointer:\"/ui/hidden\",shape:\"map\",off:\"gone\"}"

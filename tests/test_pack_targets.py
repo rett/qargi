@@ -47,6 +47,7 @@ class Targets(unittest.TestCase):
         self.providers = self.tool / "lib" / "providers"
         self.base = json.loads((self.providers / "claude-code.json").read_text())
         self.base["resources"].pop("contract_addenda", None)
+        self.base.pop("lead_session", None)       # the runtimes below are made without some of the resources it points into (settings files, the shell's file variable)
         self.runtime("first", ".first")
         self.runtime("second", ".second")
         self.answers = {"schema": 1, "project": "alpha", "repo": {"path": str(self.repo)},

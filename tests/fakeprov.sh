@@ -5,8 +5,9 @@
 # a jq filter. Needs jq. SRC is the checkout, TOOL a copy of it (TOOL/lib/providers is written).
 #
 #   fake_runtime SRC TOOL NAME SURFACE [FILTER]
-#       TOOL/lib/providers/NAME.json: the shipped runtime of SURFACE named NAME, in no family, then FILTER (jq, run on the whole
-#       definition). The adapter directory is copied under the new name (the adapter finds its definition by its directory name); a
+#       TOOL/lib/providers/NAME.json: the shipped runtime of SURFACE named NAME, in no family and without its lead_session (the start
+#       hook names the settings files and the shell variable of the shipped runtime, which a fake may change; a FILTER may set it), then
+#       FILTER (jq, run on the whole definition). The adapter directory is copied under the new name (the adapter finds its definition by its directory name); a
 #       FILTER that sets .adapter to null leaves it out, and the adapter_verbs with it.
 #   fake_catalog SRC TOOL NAME [FILTER]
 #       TOOL/lib/providers/catalogs/NAME.json: the claude catalog under the family name NAME, then FILTER.
@@ -56,7 +57,7 @@ PY
 fake_runtime() {
   local src=$1 tool=$2 name=$3 surface=$4 filter=${5:-.} base
   case $surface in local) base=claude-code;; cloud) base=claude-platform;; *) echo "fake_runtime: surface local or cloud" >&2; return 2;; esac
-  jq --arg n "$name" ".provider = \$n | .family = null | ($filter) | if .adapter == null then del(.adapter_verbs) else . end" \
+  jq --arg n "$name" ".provider = \$n | .family = null | del(.lead_session) | ($filter) | if .adapter == null then del(.adapter_verbs) else . end" \
     "$src/lib/providers/$base.json" > "$tool/lib/providers/$name.json.new" || { rm -f "$tool/lib/providers/$name.json.new"; return 1; }
   mv "$tool/lib/providers/$name.json.new" "$tool/lib/providers/$name.json"
   rm -rf "${tool:?}/lib/providers/$name"

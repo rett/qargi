@@ -123,7 +123,7 @@ lib/project.sh share=27 header=13219 long=3210 history=1
 lib/project_link.py share=29 header=2779
 lib/project_profile.py share=34 header=3073
 lib/project_remove.py share=36 header=4587
-lib/provider.py share=32 header=19971 long=9003
+lib/provider.py share=32 header=20335 long=9570
 lib/provider.sh share=27 header=2892 long=452
 lib/providers/claude-code/adapter share=26 header=1765
 lib/providers/claude-platform/adapter share=26 header=2153
@@ -210,7 +210,7 @@ tests/conformance/check-record/mergers/common.sh share=36 header=1342
 tests/conformance/check-record/run.sh share=12 header=2077
 tests/conformance/check-record/skforge.py share=29 header=2324
 tests/conformance/check-record/verify-record.py share=17 header=5943 long=464
-tests/fakeprov.sh share=46 header=2701 long=648
+tests/fakeprov.sh share=47 header=2872 long=648
 tests/feature_review_setup.sh share=20
 tests/finish_auto_setup.sh share=22
 tests/fixtures.sh share=54 header=1088 long=149
@@ -339,7 +339,7 @@ tests/test_prompts.sh share=15
 tests/test_prose_lint.py share=19
 tests/test_provider.py long=108 history=2
 tests/test_provider_degrade.sh share=12
-tests/test_provider_notes.sh share=16 header=1236 long=389
+tests/test_provider_notes.sh share=16 header=1390 long=389
 tests/test_push_answers.py header=2280
 tests/test_push_secret_scan.sh share=21 header=1089
 tests/test_readonly_init.sh share=32 header=1188
