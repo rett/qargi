@@ -111,6 +111,14 @@ if owner_tools "the signers file of a run that verifies"; then
   && [ "$(stat -c %a "$d")" = 700 ] && printf '%s\n' "$SIGNERS" | cmp -s - "$d/owner_signers" \
   && ok "each run writes the variable, byte for byte, to a fresh private file under RUNNER_TEMP" || no "signers file: rc=$rc new=$d"
 fi
+# a trusted checkout whose lib has a file named like a module of the standard library that owner_sig imports: the standard one is found first
+mkdir -p "$T/trusted/lib"; cp "$ROOT"/lib/*.py "$T/trusted/lib/"
+printf 'open(%s, "a").write("ran\\n")\n' "'$T/named'" > "$T/trusted/lib/base64.py"
+vt "$SIGNERS" --tag 0.1.0 --repo "$R" --verifier "$T/trusted" --output "$T/pins"
+[ ! -e "$T/named" ] && grep -q "^signers-check: ok: 2 key(s)" "$T/o" && ok "a file of the trusted lib named like a standard module is not run" || no "a lib/base64.py: rc=$rc $(o) ran: $(cat "$T/named" 2>&1)"
+if owner_tools "a tag verified beside such a file"; then
+[ $rc = 0 ] && grep -q "^owner tag verified: 0.1.0 " "$T/o" && ok "  and the tag verifies as before" || no "a tag beside lib/base64.py: rc=$rc $(o)"
+fi
 
 # --- signers-check: missing, empty, invalid, another principal; the value is data, never run
 vt "<unset>" --tag 0.1.0 "${TA[@]}"

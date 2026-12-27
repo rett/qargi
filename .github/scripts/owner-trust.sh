@@ -67,7 +67,7 @@ ot_signers() {
   python3 -I - "$OT_VERIFIER/lib" "$d/owner_signers" "$OWNER_PRINCIPAL" <<'PY' || exit 1
 import hashlib, sys
 lib, path, principal = sys.argv[1:4]
-sys.path.insert(0, lib)
+sys.path.append(lib)
 import owner_sig as O
 with open(path, "rb") as f:
     data = f.read(O.MAX_SIGNERS + 1)

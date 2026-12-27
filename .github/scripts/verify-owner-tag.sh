@@ -70,7 +70,7 @@ ot_signers
 python3 -I - "$OT_VERIFIER/lib" "$OT_SIGNERS" "$git_dir" "$oid" "$tag" "$commit" "$OWNER_PRINCIPAL" "$OWNER_APPLICATION" <<'PY' || exit 1
 import sys
 lib, signers_path, git_dir, oid, tag, commit, principal, application = sys.argv[1:9]
-sys.path.insert(0, lib)
+sys.path.append(lib)
 import owner_sig as O
 with open(signers_path, "rb") as f:
     data = f.read(O.MAX_SIGNERS + 1)
