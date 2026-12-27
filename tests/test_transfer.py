@@ -909,7 +909,7 @@ class Import(Env):
                 with self.subTest(sent=sent, here=here, mode=mode):
                     self.write(src, json.dumps(dict(base, **({"push_request": sent} if sent else {}))))
                     self.write(stored, json.dumps(dict(mine, **({"push_request": here} if here else {}))))
-                    r = self.run_import(self.export("p%d%s.tar.gz" % (n, mode)), ["config", "alpha"] + (["2", "y"] if mode == "overwrite" else ["3", "replace", "y"]), env=t)
+                    r = self.run_import(self.export("p%d%s.tar.gz" % (n, mode)), ["config", "alpha"] + (["2", "y"] if mode == "overwrite" else ["3", "y"]), env=t)
                     self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
                     got = jd(stored)
                     self.assertEqual(got["repo"], {"path": "/x/alpha"})

@@ -21,8 +21,9 @@ qargi project set PROJECT push_request '{"mailbox": "/path/mailbox"}'
 | `result` | the word in the name of an answer file, `NUMBER-WORD-NONCE.txt` | `result` |
 | `owner_first` | the paths that only the owner changes at origin, as a list | `[".github"]` |
 
-Without the answer every verb refuses (`push-request-unset`). `qargi project validate` checks its form. A member cannot set it, and
-cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it: another machine has its own mailbox. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
+Without the answer every verb refuses (`push-request-unset`). `qargi project validate` checks its form. A member cannot set it,
+and cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it: another machine has its
+own mailbox. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
 
 The mailbox has to be read-only inside the session, for the lead and for the members: qargi believes a file there that has the form and
 names a request that was made here. Nothing in qargi keeps a program that can write there from putting an answer into it.
@@ -186,8 +187,9 @@ qargi push-request looked develop                                     # prints t
 qargi push-request looked develop --plan TOKEN --approved "the words of the person who looked"
 ```
 
-Until then no request goes out, of whatever branch. The look covers exactly the answers shown; a later one needs a look of its own. It
-sends nothing: run `push-request develop NAME` again after it. `looked` also closes a request that never got an answer, so that another one can be made.
+Until then no request goes out, of whatever branch. The look covers exactly the answers shown; a later one needs a look of its
+own. It sends nothing: run `push-request develop NAME` again after it. `looked` also closes a request that never got an answer, so
+that another one can be made.
 
 ## Limits
 
