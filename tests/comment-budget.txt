@@ -1,5 +1,6 @@
-# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink:
-# after a cut run `python3 tests/comment_lint.py --lower`. A file that is not here keeps the caps.
+# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink.
+# A branch that cuts comments leaves this file alone; after the merges the lead runs `python3 tests/comment_lint.py --lower`.
+# A file that is not here keeps the caps.
 # share: percent of the file that is comment. header: characters of the file header. long: characters beyond the cap, summed over the
 # other comments. history: words that tell history.
 .github/carry.py share=35 header=3696
