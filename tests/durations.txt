@@ -316,3 +316,4 @@
 1 python3 tests/test_approvals.py
 50 python3 tests/test_prefs.py
 6 python3 tests/test_comment_lint.py
+1 python3 tests/test_tree_clean.py

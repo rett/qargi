@@ -21,8 +21,10 @@
 # secret. Any other line of a go.sum is still read by this rule, a checksum line in a file of any other name is too, and every
 # other rule reads go.sum whole. gitleaks gives a line after the first with the newline that ends the line before it, hence the
 # optional \n at the start of the shape; the shape is anchored at both ends, so nothing may stand before or after it.
-# One rule's text is written another way with the same meaning: the regex of aws-amazon-bedrock-api-key-short-lived is a literal
-# that would match itself, so its last letter is a one-letter class ([t]); the file then holds no match of its own rules.
+# Three rules are written another way with the same meaning. The regex of aws-amazon-bedrock-api-key-short-lived is a literal
+# that would match itself, so its last letter is a one-letter class ([t]); the file then holds no match of its own rules. The
+# regex and the keyword of anthropic-admin-api-key and anthropic-api-key do not spell the start of a key, which
+# tests/test_tree_clean.py refuses in every file: one letter is a class ([a]) in the regex and an escape (\u0061) in the keyword.
 # A new gitleaks release is taken in by regenerating this file from its default configuration with the same changes.
 
 # This file has been auto-generated. Do not edit manually.
@@ -120,14 +122,14 @@ keywords = ["alibaba"]
 [[rules]]
 id = "anthropic-admin-api-key"
 description = "Detected an Anthropic Admin API Key, risking unauthorized access to administrative functions and sensitive AI model configurations."
-regex = '''\b(sk-ant-admin01-[a-zA-Z0-9_\-]{93}AA)(?:[\x60'"\s;]|\\[nr]|$)'''
-keywords = ["sk-ant-admin01"]
+regex = '''\b(sk-ant-[a]dmin01-[a-zA-Z0-9_\-]{93}AA)(?:[\x60'"\s;]|\\[nr]|$)'''
+keywords = ["sk-ant-\u0061dmin01"]
 
 [[rules]]
 id = "anthropic-api-key"
 description = "Identified an Anthropic API Key, which may compromise AI assistant integrations and expose sensitive data to unauthorized access."
-regex = '''\b(sk-ant-api03-[a-zA-Z0-9_\-]{93}AA)(?:[\x60'"\s;]|\\[nr]|$)'''
-keywords = ["sk-ant-api03"]
+regex = '''\b(sk-ant-[a]pi03-[a-zA-Z0-9_\-]{93}AA)(?:[\x60'"\s;]|\\[nr]|$)'''
+keywords = ["sk-ant-\u0061pi03"]
 
 [[rules]]
 id = "artifactory-api-key"

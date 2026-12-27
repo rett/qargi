@@ -37,7 +37,7 @@ class Base(unittest.TestCase):
 
 class Notes(Base):
     def test_ingest_records_once_and_redacts(self):
-        d = self.run_dir("r1", ["the lint config ignores tests/", "token sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX was in the log", {"file": "a.py"}])
+        d = self.run_dir("r1", ["the lint config ignores tests/", "token sk-ant-" "api03-ABCDEFGHIJKLMNOPQRSTUVWX was in the log", {"file": "a.py"}])
         self.assertIn("3 new", self.ingest("sesn_1", d).stdout)
         self.assertIn("nothing new", self.ingest("sesn_1", d).stdout)          # idempotent
         text = json.dumps(self.events())
