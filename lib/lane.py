@@ -3,8 +3,7 @@
 
   lane.py list            one block for each lock file of the runtimes the stored projects declare (the plain links of dispatch.home, and the private
                           links that declare a refresh): the lock, its state, the holder and the waiters. Nothing is written and no lock is kept: the state is read
-                          from /proc/locks, and where that cannot decide (a device it names cannot be compared with stat's, as on btrfs; the file unreadable) the lock
-                          file is probed for a moment (see held()). The holder is read from the record only when the lock file is held.
+                          from /proc/locks, and where that cannot decide the lock file is probed for a moment (see held()). The holder is read from the record only when the lock file is held.
 
 The lane is the flock of lib/local_run.py (LOCK_NAME). Beside it two kinds of small files, all mode 600, advisory only (the flock stays the authority):
 
@@ -289,12 +288,9 @@ def match_flock(text, st_dev, ino):
 
 
 def probe(path):
-    """Is the flock on the lock file at path held? Asked of the kernel with a non-blocking exclusive flock on a descriptor of its own (O_RDONLY, close-on-exec): it
-    is refused (EWOULDBLOCK) when another open file description holds the lock, so True; granted, the probe lock is let go and the descriptor closed on the spot
-    (it is never kept, so it holds nothing past this call), so False. None when the file cannot be opened (it is opened without following a link and without
-    blocking, and refused when it is not a regular file: the directory is one other processes of the user can write, so a FIFO put there must not hang a listing) or the kernel gives another answer. For that moment a
-    run that tries the lock without waiting is refused as it would be by a holder: the one that really takes it uses a descriptor of its own, and a run that waits
-    or polls (the queue of the whole-suite runs does) tries again."""
+    """Is the flock on the lock file at path held? Asked with a shared flock that does not wait, on a descriptor of its own: refused is True, granted is False and
+    let go at once. Shared, so that two probes never take each other for a holder. A run that tries its exclusive flock at that very moment is refused, so every
+    taker of a lock probed here tries again before it says busy (suite_queue.try_flock). None when the file cannot be opened or is no regular file."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOCTTY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
@@ -303,7 +299,7 @@ def probe(path):
         if not stat.S_ISREG(os.fstat(fd).st_mode):      # a FIFO or a device put in the place of the file by another process of the user is no lock file
             return None
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError as e:
             return True if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK) else None
         try:
@@ -316,16 +312,23 @@ def probe(path):
 
 
 PROC_LOCKS = "/proc/locks"
+PID_NS = "/proc/self/ns/pid"
+PID_NS_INIT = 0xEFFFFFFC               # PID_NS_INIT_INO of linux/nsfs.h: the inode number of the initial pid namespace
+
+
+def lists_every_lock():
+    """Does /proc/locks list every flock? Only in the initial pid namespace: elsewhere the kernel leaves out a lock whose taking process has ended or is outside
+    the namespace. False as well when this cannot be told (no /proc, or the /proc of another namespace, where `self` names nothing)."""
+    try:
+        return os.stat(PID_NS).st_ino == PID_NS_INIT
+    except OSError:
+        return False
 
 
 def held(path, proc=None):
-    """Is the flock on the lock file at path held by some process? True, False, UNKNOWN (the lock file cannot be opened, and /proc/locks could not compare the
-    device) or None (the same, and /proc/locks cannot be read); False when the file is not there. First /proc/locks is read by the device and the inode number
-    (match_flock): an entry of that file is held, and a comparable device with no entry of it is free, both without taking any lock (the kernel lists a lock of
-    a process outside the pid namespace too, with the pid 0, so no entry is no lock). Only when it cannot decide (the device cannot be compared with stat's, as
-    on btrfs; /proc/locks unreadable) is the lock file probed with a non-blocking flock on a descriptor of its own (probe), which decides held or free. So on
-    a file system whose device can be compared (ext4, tmpfs) no lock is ever taken. `proc` names the file of the kernel's locks (PROC_LOCKS; a test gives a
-    synthetic one)."""
+    """Is the flock on the lock file at path held by some process? True, False (also when the file is not there), UNKNOWN or None (it cannot be told: the lock file
+    cannot be opened). An entry of the file in /proc/locks is held, and no entry is free where the table lists every lock (lists_every_lock); what the table
+    cannot decide is probed. `proc` names another file than PROC_LOCKS."""
     try:
         st = os.stat(path)
     except OSError:
@@ -335,8 +338,12 @@ def held(path, proc=None):
             found = match_flock(f.read(), st.st_dev, st.st_ino)
     except OSError:
         found = None
-    if found is True or found is False:
-        return found
+    if found is True:
+        return True
+    if found is False:
+        if lists_every_lock():
+            return False
+        found = None
     p = probe(path)
     return found if p is None else p
 

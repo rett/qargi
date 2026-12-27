@@ -30,7 +30,7 @@ lib/changelog.sh share=48 header=899
 lib/changelog_numbers.py share=41 header=1971 long=151
 lib/changelog_section.sh share=44
 lib/check_record.py share=28 header=11879 long=551
-lib/checkout_exclude.py share=38 header=5240
+lib/checkout_exclude.py share=37 header=5194
 lib/cloud.py share=24 header=1404
 lib/codex_version.py share=45
 lib/collect.sh share=34
@@ -70,16 +70,16 @@ lib/journal_keys.py share=57 header=2334 long=360
 lib/jsonkind.py share=18 header=4200
 lib/jsonplan.py share=50 header=3050
 lib/keep_files.py share=36 header=4550
-lib/lane.py share=41 header=1918 long=1337
+lib/lane.py share=38 header=1807 long=401
 lib/lead.sh share=23 header=1908 long=347
 lib/lead_state.py share=22 header=8540 long=1836
 lib/lead_usage.py share=24 header=3713 long=72
 lib/legacy_runs.py share=30 header=2481 long=61
 lib/lib.sh share=51 long=10428
 lib/linker.py share=27 header=7710 long=362
-lib/local.sh share=37 header=10603 long=20841
+lib/local.sh share=37 header=10603 long=20829
 lib/local_list.py share=35 header=2077
-lib/local_run.py share=32 header=27084 long=9543
+lib/local_run.py share=32 header=27044 long=9388
 lib/marshal.sh share=38 header=9249
 lib/marshal_handoff.py share=31 header=6075 long=1800
 lib/marshal_refs.py share=38 header=3698 long=1258
@@ -163,7 +163,7 @@ lib/skill_meta.py share=20 header=2397
 lib/suite.sh share=42 header=3462 long=26
 lib/suite_env.py share=24 header=4058
 lib/suite_on.sh share=22 header=949
-lib/suite_queue.py share=41 header=11348 long=216
+lib/suite_queue.py share=41 header=11137 long=216
 lib/suite_queue.sh share=54 header=2938 long=224
 lib/suite_remote.py share=23 header=3970
 lib/suite_serve.sh share=36 header=2212
@@ -220,7 +220,7 @@ tests/live/claude_addir_smoke.sh share=25
 tests/live/codex_qualify.py share=29 header=13883 long=1164 history=3
 tests/live/codex_qualify.sh share=87 header=2657
 tests/owner_sig_harness.py share=34 header=3177
-tests/providers/broken/lib/providers/broken-local/adapter share=21 header=1637
+tests/providers/broken/lib/providers/broken-local/adapter share=21 header=1636
 tests/providers/lib/stub.py share=52 header=1565
 tests/run.sh share=38 header=5927 long=1274
 tests/sk_forge.py share=20 header=2311
@@ -378,7 +378,7 @@ tests/test_suite_check.sh share=17
 tests/test_suite_env.py long=392
 tests/test_suite_env_flow.sh share=14 long=701 history=1
 tests/test_suite_on.sh share=12 header=1021
-tests/test_suite_queue.py share=12 long=62 history=1
+tests/test_suite_queue.py share=11 long=56 history=1
 tests/test_suite_quiet.sh share=17 header=995
 tests/test_suite_serve.sh share=11
 tests/test_taskblock.sh share=17 long=269

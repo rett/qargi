@@ -907,9 +907,7 @@ class Expected(Base):
 
 
 class Probe(Base):
-    """Where /proc/locks cannot decide (a device it names cannot be compared with stat's, as on btrfs; /proc/locks unreadable), the lock file is probed with a
-    non-blocking flock on a descriptor of its own: held when another process holds the lock, free otherwise, and the file is left unlocked by the probe. A missing
-    entry does not trigger the probe: where the device can be compared no entry is free, and no lock is taken (test_no_entry_in_the_locks_is_free_and_takes_no_lock)."""
+    """What held() makes of the kernel's lock table, synthetic here, and of a probe where the table cannot decide."""
 
     HOLD = ("import fcntl, os, sys\nfd = os.open(sys.argv[1], os.O_RDONLY)\nfcntl.flock(fd, fcntl.LOCK_EX)\nprint('locked', flush=True)\nsys.stdin.readline()\n")
 
@@ -965,19 +963,63 @@ class Probe(Base):
         self.assertIs(Q.L.held(self.lock), False)
         self.assertTrue(self.unlocked())
 
-    def test_no_entry_in_the_locks_is_free_and_takes_no_lock(self):
-        """A device that can be compared and no entry of the file: the kernel lists every flock (a holder outside the pid namespace with the pid 0), so it is free."""
+    def table(self, *inodes):
+        dev = os.stat(self.lock).st_dev
         with open(self.proc, "w") as f:
-            f.write("1: FLOCK  ADVISORY  WRITE 4242 %02x:%02x:%d 0 EOF\n" % (os.major(os.stat(self.lock).st_dev), os.minor(os.stat(self.lock).st_dev), os.stat(self.lock).st_ino + 1))
-        with mock.patch.object(Q.L, "probe", side_effect=AssertionError("a lock was taken where /proc/locks decided")):
+            f.writelines("1: FLOCK  ADVISORY  WRITE 4242 %02x:%02x:%d 0 EOF\n" % (os.major(dev), os.minor(dev), n) for n in inodes)
+
+    def test_no_entry_in_the_locks_of_the_initial_pid_namespace_is_free_and_takes_no_lock(self):
+        ino = os.stat(self.lock).st_ino
+        with mock.patch.object(Q.L, "probe", side_effect=AssertionError("a lock was taken where /proc/locks decided")), \
+                mock.patch.object(Q.L, "lists_every_lock", return_value=True):
+            self.table(ino + 1)
             self.assertIs(Q.L.held(self.lock), False)
-            with open(self.proc, "w"):
-                pass
+            self.table()
             self.assertIs(Q.L.held(self.lock), False)
-            with open(self.proc, "w") as f:
-                f.write("1: FLOCK  ADVISORY  WRITE 4242 %02x:%02x:%d 0 EOF\n" % (os.major(os.stat(self.lock).st_dev), os.minor(os.stat(self.lock).st_dev), os.stat(self.lock).st_ino))
+            self.table(ino)
             if os.major(os.stat(self.lock).st_dev):
                 self.assertIs(Q.L.held(self.lock), True)
+
+    def test_no_entry_in_the_locks_of_another_pid_namespace_is_probed(self):
+        self.table()
+        with mock.patch.object(Q.L, "lists_every_lock", return_value=False):
+            self.assertIs(Q.L.held(self.lock), False)
+            self.child()
+            self.assertIs(Q.L.held(self.lock), True)
+            with mock.patch.object(Q.L, "probe", return_value=None):
+                self.assertIsNone(Q.L.held(self.lock), "neither the table nor the probe can say")
+            if os.major(os.stat(self.lock).st_dev):
+                self.table(os.stat(self.lock).st_ino)
+                with mock.patch.object(Q.L, "probe", side_effect=AssertionError("an entry is held, whatever the namespace")):
+                    self.assertIs(Q.L.held(self.lock), True)
+
+    def test_the_initial_pid_namespace_is_known_by_its_fixed_inode_number(self):
+        with open("/usr/include/linux/nsfs.h") if os.path.exists("/usr/include/linux/nsfs.h") else io.StringIO() as f:
+            m = re.search(r"PID_NS_INIT_INO\s*=\s*(0x[0-9A-Fa-f]+)", f.read())
+        if m:
+            self.assertEqual(int(m[1], 16), Q.L.PID_NS_INIT)
+        with mock.patch.object(Q.L, "PID_NS", os.path.join(self.tmp, "none")):
+            self.assertIs(Q.L.lists_every_lock(), False, "no /proc")
+        with mock.patch.object(Q.L, "PID_NS", self.lock):
+            self.assertIs(Q.L.lists_every_lock(), False, "another number")
+
+    def test_a_lock_whose_taking_process_has_ended_is_held_in_a_pid_namespace_of_its_own(self):
+        """The real table: `flock FD` takes the lock and ends, the shell keeps the descriptor. Outside a namespace of its own the entry stays, inside it is gone."""
+        code = ("import sys; sys.path.insert(0, %r); import lane; from unittest import mock\n"
+                "p = sys.argv[1]; now = lane.held(p)\nwith mock.patch.object(lane, 'lists_every_lock', return_value=True):\n    print(now, lane.held(p))\n") % LIB
+        script = 'exec 8<"$1"; flock 8; exec "$2" -I -c "$3" "$1" 8<&8'
+        cmd = ["bash", "-c", script, "bash", self.lock, sys.executable, code]
+        box = ["bwrap", "--unshare-user", "--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc", "--"]
+        if subprocess.run(box + ["true"], capture_output=True).returncode != 0:
+            self.skipTest("this host cannot make a pid namespace with bwrap")
+        r = subprocess.run(box + cmd, capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (0, "True False\n"), r.stderr)
+
+    def test_two_probes_at_once_do_not_take_each_other_for_a_holder(self):
+        fd = os.open(self.lock, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_SH)                      # as another probe holds it
+        self.assertIs(Q.L.probe(self.lock), False)
 
     def test_the_probe_does_not_open_a_fifo_or_a_link(self):
         """The directory of a lock file can be written by other processes of the user: a FIFO in its place must not hang a listing, a link is not followed."""
