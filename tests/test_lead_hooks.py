@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The lead_session of a runtime definition (lib/providers/schema-2.json $defs/lead_session; lib/provider.py lead_session_of and the rules of
-_lead_session_problems): the values the shipped definitions carry, and each rule broken once, on a copy of the shipped definition. Data and
-validation only: no verb reads the object yet.
+_lead_session_problems): the values the shipped definitions carry, and each rule broken once, on a copy of the shipped definition.
 Run: python3 tests/test_lead_hooks.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import copy, json, os, shutil, sys, tempfile, unittest
@@ -61,20 +60,38 @@ class Shipped(unittest.TestCase):
     def test_the_run_events_are_the_seven_verbs_of_the_hook_in_the_order_of_supervise(self):
         ev = CODE["lead_session"]["run_events"]
         self.assertEqual([e["verb"] for e in ev], list(supervise.EVENTS))
-        self.assertEqual([e["verb"] for e in ev], list(P.RUN_EVENT_VERBS))
         self.assertEqual({e["event"]: e["verb"] for e in ev}, {"SubagentStart": "subagent-start", "SubagentStop": "subagent-stop", "PostToolUse": "tool-use",
                          "PostToolUseFailure": "tool-failure", "Notification": "notification", "StopFailure": "stop-failure", "PreCompact": "pre-compact"})
         self.assertEqual({e["timeout"] for e in ev}, {5})
 
-    def test_codex_has_no_start_hook_no_run_events_and_no_cap(self):
-        self.assertEqual(CODEX["lead_session"], {"start_hook": None, "run_events": [], "context_cap_chars": None})
+    def test_the_schema_and_hook_sh_take_exactly_the_verbs_of_supervise(self):
+        self.assertEqual(P.schema2()["$defs"]["lead_session"]["properties"]["run_events"]["items"]["properties"]["verb"]["enum"], list(supervise.EVENTS))
+        with open(os.path.join(LIB, "hook.sh")) as f:
+            arm = [l.strip() for l in f if l.startswith("  subagent-start|")]
+        self.assertEqual(arm, ["|".join(supervise.EVENTS) + ")"])
 
-    def test_it_agrees_with_what_the_start_text_reads(self):
-        """session.lead (lib/prefs.py) and lead_session name the start hook and the cap twice."""
-        for d in (CODE, CODEX):
-            read, data = d["session"]["lead"], d["lead_session"]
-            self.assertEqual(read["start_hook"], data["start_hook"] is not None)
-            self.assertIn(data["context_cap_chars"], (None, read["context_chars"]))
+    def test_the_printed_hooks_are_the_run_events_of_the_definition(self):
+        self.addCleanup(setattr, P, "lead_session_of", P.lead_session_of)
+        P.lead_session_of = lambda name: {"run_events": [{"event": "Other", "verb": "tool-use", "timeout": 9}]}
+        self.assertEqual(supervise.hooks_snippet("q"), {"hooks": {"Other": [{"hooks": [{"type": "command", "command": "q hook tool-use", "timeout": 9}]}]}})
+        P.lead_session_of = lambda name: {}
+        self.assertRaisesRegex(ValueError, "cannot be read", supervise.hooks_snippet)
+
+    def test_codex_claims_no_start_hook_and_no_run_events(self):
+        ls = CODEX["lead_session"]
+        self.assertEqual((ls["start_hook"], ls["run_events"], ls["context_cap_chars"], ls["shell_markers"], ls["programs"]), (None, [], 7500, [], ["codex"]))
+        self.assertIn("estimate", ls["cap_source"])
+
+    def test_what_shows_a_session_is_required_and_is_a_list_of_names(self):
+        for key in ("shell_markers", "programs"):
+            for v in (None, "claude", [""], [7]):
+                d = code()
+                if v is None:
+                    del d["lead_session"][key]
+                else:
+                    d["lead_session"][key] = v
+                got = fails(d, "claude-code")
+                self.assertTrue(got and all("lead_session" in m and key in m for m in got), (key, v, got))
 
     def test_both_shipped_definitions_are_valid(self):
         self.assertEqual(fails(code(), "claude-code"), [])
@@ -198,7 +215,7 @@ class Rules(unittest.TestCase):
     def test_a_run_event_verb_must_be_one_of_the_seven(self):
         d = code()
         d["lead_session"]["run_events"][0]["verb"] = "session-start"
-        self.one(d, "lead_session.run_events[0].verb: 'session-start' is not a run-event verb of qargi hook (subagent-start, subagent-stop, tool-use,")
+        self.one(d, "lead_session.run_events[0].verb: 'session-start' is not one of subagent-start, subagent-stop, tool-use,")
 
     def test_a_run_event_verb_is_listed_once(self):
         d = code()

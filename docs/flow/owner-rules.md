@@ -61,8 +61,8 @@ is stored only after a yes at the owner's own terminal. Anywhere else it is refu
   be told from a member's counts as one.
 
 The owner's own terminal is a terminal with no session above it: none of the processes above the call is a program of a runtime
-(`session.lead.programs` of the definitions in `lib/providers/`), and none has a variable set that a runtime gives the commands of a session
-(`session.lead.shell_markers`, and `QARGI_LEAD`, `QARGI_MEMBER_RUN`, `QARGI_NESTED`, `QARGI_ACTOR`). So a pseudo-terminal that a session makes is
+(`lead_session.programs` of the definitions in `lib/providers/`), and none has a variable set that a runtime gives the commands of a session
+(`lead_session.shell_markers`, and `QARGI_LEAD`, `QARGI_MEMBER_RUN`, `QARGI_NESTED`, `QARGI_ACTOR`). So a pseudo-terminal that a session makes is
 refused. A terminal server that a session started is refused too: open another terminal. The refusal names the definition a mark comes from. A runtime pack that is not sealed or was changed is not used, but its
 programs and variables still show a session. When a definition cannot be read at all, nothing can be told: the refusal names it and how to take it out.
 
@@ -102,7 +102,7 @@ the last 4 MiB of the audit log and of the ref journal. The log is a record and 
 
 A runtime that runs qargi's start hook (`qargi hook session-start`) puts the rules before the session at a start, at a resume and after a compaction,
 as the first thing of the start text. A runtime for which no start hook is known to work reads them with `qargi role card lead`, which prints the rules
-and then the lead card; the lead skills tell the session to run it first. Which runtime is which is data: `session.lead` of its definition.
+and then the lead card; the lead skills tell the session to run it first. Which runtime is which is data: `lead_session` of its definition.
 `qargi prefs show` prints that for each runtime, and when the rules were last given in the project and whether they have changed since. Cloud sessions,
 members, and a session outside the repository of a stored project do not get them.
 Real paths are compared, so a symbolic link to the repository counts as the repository, and a work tree of it counts as inside it when `repo.path` is the root of a
@@ -124,7 +124,7 @@ does not class is not declared free. The text also names what is on the list of 
 among them a change of `budget_cents`, linking or removing a skill or a tool, storing a whole answers file with `qargi project init`, and any push, and a
 merge into a long-lived branch, made by hand with git. The project's `lead.push` grant covers only pushes of its branch pattern, never a merge. What a verb asks for by itself is not listed there but in
 `qargi help approvals`. Verbs of one kind share one text in the table, so a new verb does not make the rules longer. The built-in rules take about 2000 characters
-(a test keeps them under 2050), and with stored rules at most 4200; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`session.lead.context_chars`):
+(a test keeps them under 2050), and with stored rules at most 4200; long lists are shortened with a count. The whole start text stays within the limit of the runtime (`lead_session.context_cap_chars`):
 the open features and the memory tiers get what is left. A note that does not fit whole is cut to that room when 1000 characters of it fit, with a line that
 says how long it is and where to read it, and is listed as not loaded otherwise. When the rules cannot be put together, one line tells the session to ask before every operation that
 changes something others use.

@@ -6,7 +6,7 @@
 # or `qargi memory get STORE_ID /path.md`. Prints the JSON a SessionStart hook returns; nothing outside a registered project,
 # but for the strict line when the repository could be that of a project whose rules ask more and whose own repository is gone (lib/prefs.py lost).
 # The owner's rules come first (lib/prefs.py block: at a start, a resume and after a compaction alike), and the whole text stays within the limit of the runtime
-# (session.lead.context_chars of its definition, QARGI_LEAD_RUNTIME or the runtimes known to run this hook): the marshal block and the tiers get what is left.
+# (lead_session.context_cap_chars of its definition, QARGI_LEAD_RUNTIME or those known to run this hook): the marshal block and the tiers get what is left.
 # After the tiers and the marshal block comes the role's card (lib/rolecard.py card ROLE --project P: the rules that refuse late, and the
 # members STALE or DRIFT as of the last `qargi agent list`; 2 s, 1600 characters, control characters taken out; left out when it fails, is slow or is too long).
 # It always exits 0: when tiercontext.py fails, takes over 12 s or finds no file, the context is the marshal block and the card alone and the

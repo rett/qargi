@@ -263,21 +263,7 @@
           "additionalProperties": false,
           "properties": {
             "launch": {"type": ["string", "null"], "description": "the command that starts an interactive session on a render; {render} is the render directory. A group in [...] is kept only when the file named by its last word exists"},
-            "render_target": {"type": ["string", "null"], "description": "the --target name the packs renderer answers to; absent or null: the runtime has no packs renderer of its own, and the verb that needs one is refused with exit 3"},
-            "lead": {
-              "description": "What qargi knows of a lead session on this runtime, for the owner's rules (qargi prefs): whether its start text reaches the session by itself, and how a process a session started is told from the owner's own terminal. Absent: a session reads its rules with role card lead, and the smallest text limit of the shipped definitions holds.",
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["start_hook", "context_chars", "shell_markers", "programs", "verified_on", "note"],
-              "properties": {
-                "start_hook": {"type": "boolean", "description": "true: the runtime runs qargi hook session-start at a start, a resume and after a compaction, and puts what it prints before the session. false: not known to, so the view says that the session reads the rules itself"},
-                "context_chars": {"type": "integer", "description": "the most characters of start text one hook may give the session"},
-                "shell_markers": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "description": "environment variables the runtime sets in the commands of a session"},
-                "programs": {"type": "array", "items": {"type": "string"}, "description": "the names the session's own process runs under"},
-                "verified_on": {"type": ["string", "null"], "description": "the date this was seen on a real session; null: taken from the runtime's documentation"},
-                "note": {"type": "string"}
-              }
-            }
+            "render_target": {"type": ["string", "null"], "description": "the --target name the packs renderer answers to; absent or null: the runtime has no packs renderer of its own, and the verb that needs one is refused with exit 3"}
           }
         },
         "notes": {
@@ -609,9 +595,10 @@
       }
     },
     "lead_session": {
-      "description": "How a lead session on this runtime starts and what qargi learns of it as data: the hook that runs when a session starts (start_hook), the hook events that only record a run (run_events) and the size of the text a start hook may return (context_cap_chars, cap_source: where that figure was read). Absent: the runtime has no start hook and no cap. A start_hook, run_events or context_cap_chars of null or [] says the same for that part. A value that qargi has read only in the runtime's documentation says so in its verified_on (null) and source. Not available to an extension. provider check fails: an env_file that is not one of resources.shell.file_env, a settings scope that is not a scope of resources.settings.files, a pointer that is not a JSON pointer, an entry without a hooks list whose items each have a text command, an entry whose command lacks {qargi} or `hook session-start`, an input.max_bytes that is not a whole number from 1024 to 1048576, a run event whose verb is not one of the run-event verbs of qargi hook or is listed twice, a run event whose timeout is not a whole number of seconds from 1 to 600, a cap that is not a whole number from 2000 to 100000 or null.",
+      "description": "How a lead session on this runtime starts and what qargi learns of it as data: the hook that runs when a session starts (start_hook), the hook events that only record a run (run_events) and the size of the text a start hook may return (context_cap_chars, cap_source: where that figure was read). shell_markers and programs tell a process that a session started from the owner's own terminal (qargi prefs). Absent: nothing is known; a session reads the owner's rules with role card lead, and the smallest cap of the other definitions holds. A start_hook, run_events or context_cap_chars of null or [] says so for that part. A value that qargi has read only in the runtime's documentation says so in its verified_on (null) and source. Not available to an extension. provider check fails: an env_file that is not one of resources.shell.file_env, a settings scope that is not a scope of resources.settings.files, a pointer that is not a JSON pointer, an entry without a hooks list whose items each have a text command, an entry whose command lacks {qargi} or `hook session-start`, an input.max_bytes that is not a whole number from 1024 to 1048576, a run event whose verb is not one of the run-event verbs of qargi hook or is listed twice, a run event whose timeout is not a whole number of seconds from 1 to 600, a cap that is not a whole number from 2000 to 100000 or null.",
       "type": "object",
       "additionalProperties": false,
+      "required": ["start_hook", "run_events", "context_cap_chars", "shell_markers", "programs"],
       "properties": {
         "start_hook": {
           "description": "The hook that runs when a session starts, in the runtime's own settings files. event is the hook event's name, settings the scopes (of resources.settings.files) whose files may hold it, pointer where the event's entries are in a settings file, sources the sources of a start the event names (a matcher of the entry may leave some out), disable_pointer the key that turns every hook off. entry is the hook entry to merge, in which {qargi} is the qargi command and {runtime} the runtime's name. input says where the hook's JSON input has the session id and the source, and the most bytes read from it. env_file is the variable that names the file whose lines the session's shell runs before each command. output says where the hook's JSON output has the visible message, the text for the model and the event's name. verified_on is the date a real session was seen to do all this (null: not seen), source what the rest rests on.",
@@ -659,13 +646,16 @@
             "required": ["event", "verb", "timeout"],
             "properties": {
               "event": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$"},
-              "verb": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"},
+              "verb": {"enum": ["subagent-start", "subagent-stop", "tool-use", "tool-failure", "notification", "stop-failure", "pre-compact"]},
               "timeout": {"type": "integer"}
             }
           }
         },
         "context_cap_chars": {"type": ["integer", "null"], "description": "the most characters of text a start hook may return before the runtime replaces the text by a file path and its beginning; null: no cap is known"},
-        "cap_source": {"type": "string", "minLength": 1, "description": "where the cap was read, and whether a real session showed it"}
+        "cap_source": {"type": "string", "minLength": 1, "description": "where the cap was read, and whether a real session showed it"},
+        "shell_markers": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "description": "environment variables the runtime sets in the commands of a session"},
+        "programs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "the names the session's own process runs under"},
+        "note": {"type": "string", "minLength": 1, "description": "what else is known, or why a part is not claimed"}
       }
     },
     "res_shell": {

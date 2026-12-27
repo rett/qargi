@@ -397,11 +397,13 @@ def session_marks():
     for name, file, twice, read in provider.every_definition():
         try:
             for doc in read().values():
-                lead = (doc.get("session") or {}).get("lead") or {}
+                lead = doc.get("lead_session", {})
+                if not isinstance(lead, dict) or "lead" in (doc.get("session") or {}):
+                    raise ValueError("what shows a session of it stands in no lead_session")
                 for into, key in ((marks, "shell_markers"), (programs, "programs")):
-                    words = lead.get(key, [])
+                    words = lead[key] if lead else []
                     if not isinstance(words, list) or not all(isinstance(w, str) and w for w in words):
-                        raise ValueError("session.lead.%s is no list of names" % key)
+                        raise ValueError("lead_session.%s is no list of names" % key)
                     for w in words:
                         into.setdefault(w, "the runtime definition %s" % file)
         except Exception as e:  # noqa: BLE001  whatever is wrong with one definition is said of that one
@@ -739,16 +741,16 @@ def block_or_line(project=None):
 
 
 def leads(skipped=None):
-    """{runtime: its session.lead or None} of the runtimes a session can run on. A definition that is not used (not sealed, changed, not readable, defined twice)
+    """{runtime: its lead_session or None} of the runtimes a session can run on. A definition that is not used (not sealed, changed, not readable, defined twice)
     is left out, and its name is added to SKIPPED."""
     import provider
     out = {}
     for name in provider.names():
         try:
             for surface in provider.surfaces_of(name):
-                session = provider.definition(name, surface).get("session")
-                if session and not out.get(name):
-                    out[name] = session.get("lead")
+                doc = provider.definition(name, surface)
+                if doc.get("session") and not out.get(name):
+                    out[name] = provider.lead_session_in(doc) or None
         except (provider.ProviderError, OSError, ValueError, AttributeError, TypeError):
             out.pop(name, None)
             if skipped is not None:
@@ -761,10 +763,10 @@ CAP_UNKNOWN = 7500                                                   # no defini
 
 def start_cap(runtime=None):
     """The most characters the start text of a session may have: that of RUNTIME, else the smallest of the runtimes known to run the start hook."""
-    have = {n: l for n, l in leads().items() if l}
+    have = {n: l for n, l in leads().items() if l and l["context_cap_chars"] is not None}
     if runtime in have:
-        return have[runtime]["context_chars"]
-    least = [l["context_chars"] for l in have.values() if runtime or l["start_hook"]] or [l["context_chars"] for l in have.values()]
+        return have[runtime]["context_cap_chars"]
+    least = [l["context_cap_chars"] for l in have.values() if runtime or l["start_hook"]] or [l["context_cap_chars"] for l in have.values()]
     return min(least, default=CAP_UNKNOWN)
 
 
@@ -808,7 +810,7 @@ def delivery(projects):
     have = leads(skipped)
     for name, lead in sorted(have.items()):
         if lead and lead["start_hook"]:
-            seen = "seen on a real session %s" % lead["verified_on"] if lead["verified_on"] else "by its documentation"
+            seen = "seen on a real session %s" % lead["start_hook"]["verified_on"] if lead["start_hook"]["verified_on"] else "by its documentation"
             out.append("  %s: at a start, a resume and after a compaction, when the start hook is set up (%s)" % (name, seen))
         else:
             out.append("  %s: no start hook is known to work; the session reads them with qargi role card lead" % name)

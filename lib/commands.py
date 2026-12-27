@@ -3236,7 +3236,7 @@ COMMANDS = {
     "hook": {
         "summary": "Hooks that a runtime's session calls",
         "desc": ("session-start prints the owner's rules first (qargi prefs; at a start, a resume and after a compaction alike), then the lead role's READMEs and indexes of the memory tiers for the project whose repository the "
-                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (session.lead.context_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
+                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (lead_session.context_cap_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
                  "the open features and the tiers get what the rest leaves, and what does not fit is listed. Register it as a SessionStart hook; it prints nothing outside a registered project, but for one strict line in a repository that could be that of a project whose rules ask more and whose own repository is gone. "
                  "Whether the project's runtime has such a hook, and how a session gets its lead identity from it, is in the runtime's notes: qargi provider notes identity."),
         "scripts": ["hook.sh"],
