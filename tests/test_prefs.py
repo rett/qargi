@@ -169,7 +169,10 @@ class ALead(Case):
                      ("note", "--person", "--remove", "1"), ("setup", "--person")):
             err = self.refused(*argv)
             self.assertIn("in a terminal no session started: qargi prefs " + argv[0], err)
-            self.assertIn("(no-terminal)", err)
+            self.assertRegex(err, r"\((no-terminal|session)\)")                  # a session above this test is found first
+            r = subprocess.run(OWNER + list(argv), env=self.env, cwd=self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, (argv, r.stderr))
+            self.assertIn("(no-terminal)", r.stderr)
 
     def test_all_of_a_call_or_none(self):
         self.refused("set", "--person", "questions=chat", "finish=auto")
