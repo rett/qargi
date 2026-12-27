@@ -377,6 +377,9 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
         questions.append("repo.long_lived: no master, main, trunk or develop branch was found; name the branches no agent may touch")
     if not cmd:
         questions.append("test_command: no test command was recognised; name the command that runs the whole suite")
+    if "develop" in long_lived:
+        questions.append("branches.develop_deploys: does a push to develop deploy or publish anything? Ask the owner once and store it with qargi project set %s "
+                         "branches.develop_deploys true|false; until then every feature finish asks for the owner's words" % pname)
     # there is no default provider: the models are the named provider's, or the roles name none and a question says why
     default_model = None
     if provider:

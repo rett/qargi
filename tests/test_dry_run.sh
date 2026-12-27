@@ -100,6 +100,9 @@ dry env QARGI_MARSHAL_NOW=$fclock $F finish fa --dry-run
 s0=$(snap); env QARGI_MARSHAL_NOW=$fclock $F finish fa >/dev/null 2>&1; [ "$s0" != "$(snap)" ] && ok "(control) the same moment, without --dry-run, renews the lease: the snapshot does see a write" || no "(control) the plain finish plan left the snapshot as it was"
 [ "$(tok < "$T/do")" = "$pt" ] && ok "the token of the dry run is the plain plan's" || no "finish dry token: $(tok < "$T/do") against $pt"
 dry $F finish fa --dry-run --plan "$pt"
+[ "$rc" = 1 ] && contract | grep -q '"code":"finish-needs-review",.*"detail":"dry=1 ' && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
+  && ok "with the token and no words the dry run judges the conditions of a finish without them" || no "finish dry run, no words: rc=$rc $(cat "$T/do" "$T/de")"
+dry $F finish fa --dry-run --plan "$pt" --approved go
 [ "$rc" = 0 ] && grep -q "the plan $pt is the one shown: the apply of finish would go on" "$T/do" && grep -q "^not run in a dry run: the finish itself" "$T/do" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && [ "$(git -C "$R" rev-parse develop)" != "$(git -C "$R" rev-parse feature/fa)" ] \
   && ok "with the token that was shown the dry run says the apply would go on, and merges, pushes and deletes nothing" || no "finish dry run with the token: rc=$rc $(cat "$T/do" "$T/de")"
 dry $F finish fa --keep --dry-run --plan "$pt"
@@ -148,7 +151,7 @@ dry $F finish fa --dry-run
 # with the token of its plan the dry run does what the completion checks first, the tree gate included (feat_resume_checks, finish_tree_gate): every git it reaches
 # there reads and is on the allow-list, so it reports that the apply would go on, and no defect (exit 70)
 ct=$($F finish fa 2>&1 | tok)
-dry $F finish fa --dry-run --plan "$ct"
+dry $F finish fa --dry-run --plan "$ct" --approved go
 [ -n "$ct" ] && [ "$rc" = 0 ] && grep -q "the plan $ct is the one shown: the apply of finish would go on" "$T/do" && ! grep -q 'defect' "$T/de" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] \
   && [ "$s0" = "$s1" ] && [ -f "$T/s/finish-intent/fin-feature-fa.json" ] \
   && ok "a finish that was cut off, with the token of its plan: the dry run passes the tree gate, says the apply would go on, 0 would refuse, nothing changed" || no "finish dry run, cut off with the token: rc=$rc $(cat "$T/do" "$T/de")"
@@ -331,7 +334,7 @@ c=$(grep -m1 '^qargi-refusal/1 ' <<<"$out")
 dry $F finish fa --dry-run
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open","exit":1,"verb":"feature finish".*"detail":"dry=1 count=4 runs=sha256:[0-9a-f]{12}"' && grep -q "^plan token: " "$T/do" && grep -q "^invalidated by: " "$T/do" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "feature finish --dry-run with runs open: the refusal is listed with dry=1 and the plan goes on to its token, 1 would refuse, exit 1, nothing changed" || no "feature-runs-open dry run: rc=$rc $(cat "$T/do" "$T/de")"
-ft=$(tok < "$T/do"); dry $F finish fa --dry-run --plan "$ft"
+ft=$(tok < "$T/do"); dry $F finish fa --dry-run --plan "$ft" --approved go
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open".*"detail":"dry=1 count=4 ' && ! grep -q "is the one shown" "$T/do" && grep -q "^not run in a dry run: the finish itself" "$T/do" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "feature finish --dry-run --plan with a refusal counted: it does not say the apply would go on" || no "dry run with the token and a refusal: rc=$rc $(cat "$T/do" "$T/de")"
 # a feature with no passing run and a run open: both are listed, 2 would refuse

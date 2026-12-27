@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# `qargi feature finish NAME --plan TOKEN` without the owner's words (lib/feature.sh auto_gate, lib/finish_auto.py): it merges, pushes develop and removes the branch
+# when every condition holds at the apply, and each condition that fails alone refuses it, with finish-needs-review for a missing sign-off and finish-needs-words for
+# the rest, while develop, origin and the feature stay where they are; with the owner's words each of these finishes goes on as before. What arrives between the
+# plan and the apply counts, and what arrives while the merge is made does too. Offline: a bare repository is the origin. Scratch homes only.
+# Run: tests/test_finish_auto.sh
+# shellcheck disable=SC2154  # rc and fail are set by finish_auto_setup.sh and fixtures.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+# shellcheck source=finish_auto_setup.sh
+. tests/finish_auto_setup.sh
+
+feature fa 'echo a > a.txt'; verify fa
+# --- the plan names each condition with its state, and what is missing is got, not asked for
+plan fa
+[ "$rc" = 0 ] && saw '^  review: missing: none at this head' && saw '^needs no words of the owner but a review first, which is not asked for but got: qargi feature review fa$' \
+  && saw "^plan token: $TOK   \(apply with: qargi feature finish fa --plan $TOK\)$" && ok "the plan says that only a review is missing, and how it is got" || no "plan with no review: rc=$rc $(out)"
+refused fa finish-needs-review "" "no sign-off"
+grep -q 'more: review: missing: none at this head' "$T/why" && ! grep -q 'needs words' "$T/why" && grep -q 'next: get the review, which is no question to the owner' "$T/why" && ok "the refusal names the review and asks the owner nothing" || no "text: $(cat "$T/why")"
+review fa revise; refused fa finish-needs-review "" "a review that says revise"
+review fa; refused fa finish-needs-review "" "an accept beside a revise of the same head"
+printf '%s\n' "$(sed '/"revise"/d' "$HF")" > "$HF"
+plan fa
+rows='  review: accept at this head (s0000000000000002, 2026-01-01T00:00:02Z)
+  suite: a pass at this head, and no run of it that did not pass
+  paths: none of the 1 changed path(s) is one the owner is asked about
+  rule: finish is auto and autonomy is act for app
+  seat: the project has no seat
+  checks: no other stored project of this repository has other checks
+  deploy: a push to develop deploys and publishes nothing (branches.develop_deploys)
+  origin: origin'\''s develop is the one the feature is merged into, and a push goes to the project'\''s repository
+  data: the rules, the history and the repository are the ones of this user
+  tool: the installed qargi judges'
+[ "$(sed -n "/^without the owner's words, when all of these hold/,/^needs no words/p" "$T/o" | sed '1d;$d')" = "$rows" ] && saw '^needs no words of the owner: every condition holds now$' \
+  && ok "the plan prints each condition with its state, and that no words are needed" || no "plan: rc=$rc $(out)"
+cp "$HF" "$T/hist"; cp "$P" "$T/answers"
+
+# --- each condition alone, with the token of the plan above: what changed since is seen
+h=$(tip feature/fa)
+failed_run() { head -n 1 "$T/suite" | jq -c --arg r "$1" --arg i "$2" '.result = $r | .id = $i' >> "$HF"; }
+grep '"entry_kind":"suite"' "$HF" > "$T/suite"
+failed_run fail 00000000000000f1; finish fa --plan "$TOK" --dry-run
+[ "$rc" = 0 ] && saw '^  suite: a pass at this head, and one run of it that did not pass$' && saw 'the apply of finish would go on' && ok "one failed run of the head beside its pass is no question" || no "one failed run: rc=$rc $(out)"
+failed_run fail 00000000000000f2; refused fa finish-needs-words suite "two failed runs of the head"
+cp "$T/hist" "$HF"; failed_run fail 00000000000000f1; failed_run interrupted 00000000000000f3; refused fa finish-needs-words suite "a failed and a cut-off run of the head"
+cp "$T/hist" "$HF"; printf '{"attempt":1,"entry_kind":"suite","res' >> "$HF"; refused fa finish-needs-words suite "a line of the history that cannot be read"
+jq -c 'if .entry_kind == "suite" then .host = "other-host" else . end' "$T/hist" > "$HF"; refused fa finish-needs-words suite "a pass of another host alone"
+grep -v '"entry_kind":"suite"' "$T/hist" > "$HF"; refused fa finish-needs-words suite "a history without the pass"
+cp "$T/hist" "$HF"
+rules person ask_paths '["a.*"]'; refused fa finish-needs-words paths "a path of the owner's ask_paths"
+grep -q "paths: needs words: it changes a.txt (the owner's rule ask_paths 'a\.\*')" "$T/why" && ok "  the refusal names the path and the rule" || no "path text: $(cat "$T/why")"
+norules
+for w in person app; do for k in finish autonomy; do rules "$w" "$k" '"ask"'; refused fa finish-needs-words rule "the rule $k=ask of $w"; norules; done; done
+rules person finish '"sometimes"'; refused fa finish-needs-words rule "a value of finish that is not understood"; norules
+printf '{' > "$C/preferences/person.json"; refused fa finish-needs-words rule "a rules file that cannot be read"
+grep -q 'the way out: correct or remove the file' "$T/why" && ok "  the refusal says how the rules are repaired" || no "repair text: $(cat "$T/why")"; norules
+answers '.marshal.seat = {mode: "managed"}'; refused fa finish-needs-words seat "a project with a seat"; cp "$T/answers" "$P"
+answers 'del(.branches)'; refused fa finish-needs-words deploy "the set-up answer is not given"
+grep -q 'qargi project set app branches.develop_deploys false' "$T/why" && ok "  the refusal names the one answer and the command that stores it" || no "deploy text: $(cat "$T/why")"
+answers '.branches.develop_deploys = true'; refused fa finish-needs-words deploy "a push to develop deploys"; cp "$T/answers" "$P"
+# the words of the owner that show nothing are none
+rules person finish '"ask"'; s0=$(state fa); finish fa --plan "$TOK" --approved "$(printf ' \t\n ')"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && [ "$(state fa)" = "$s0" ] && ok "an approval of blanks alone is no approval" || no "blank words: rc=$rc $(out)"
+finish fa --plan "$TOK" --approved $'\xc2\xa0\xe2\x80\x8b'; [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && [ "$(state fa)" = "$s0" ] && ok "nor is one of a no-break and a zero-width space" || no "invisible words: rc=$rc $(out)"
+# a refusal comes before the merge is made, and a dry run with the token meets it too
+printf '#!/bin/sh\n: > "%s"\n' "$T/merged" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
+finish fa --plan "$TOK"; [ "$rc" = 1 ] && [ ! -e "$T/merged" ] && ok "a condition that fails stops the finish before the merge is made" || no "merge made: rc=$rc $(out)"
+finish fa --plan "$TOK" --dry-run; [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && ok "a dry run with the token says so too" || no "dry run: rc=$rc $(out)"
+rm -f "$R/.git/hooks/commit-msg"; norules
+# another stored project of the repository, and one of another repository
+git init -q "$T/far"; jq --arg p "$T/far" '.project = "zz" | .repo.path = $p | .test_command = "false" | .branches.develop_deploys = true' "$T/answers" > "$C/projects/zz.json"; rules zz finish '"ask"'
+finish fa --plan "$TOK" --dry-run; [ "$rc" = 0 ] && saw '^  rule: finish is auto and autonomy is act for app$' && saw 'the apply of finish would go on' && ok "a stored project of another repository has no say" || no "unrelated project: $(out)"
+norules
+other() { jq --arg p "$1" ".project = \"zz\" | .repo.path = \$p | $2" "$T/answers" > "$C/projects/zz.json"; }
+other "$R" .; finish fa --plan "$TOK" --dry-run; [ "$rc" = 0 ] && saw 'rule: finish is auto and autonomy is act for app, zz' && ok "a second project with the same checks changes nothing" || no "second project: $(out)"
+for c in '.test_command = "false"' '.gates = [{"name": "a", "command": "true"}]' '.release.test_command = "x"'; do other "$R" "$c"; refused fa finish-needs-words checks "a second project of the repository with $c"; done
+git -C "$R" worktree add -q "$T/wt" -b elsewhere develop; other "$T/wt" '.test_command = "false"'; refused fa finish-needs-words checks "the second project is stored for another work tree"
+other "$R" '.branches.develop_deploys = true'; refused fa finish-needs-words deploy "the second project says that a push deploys"
+other "$R" .; rules zz finish '"ask"'; refused fa finish-needs-words rule "the rule finish=ask of the second project"; norules
+printf '{' > "$C/projects/zz.json"; refused fa finish-needs-words checks "the answers of a stored project cannot be read"
+rm "$C/projects/zz.json"; git -C "$R" worktree remove --force "$T/wt"
+# data kept elsewhere, and another checkout than the installed one
+cp -r "$HOME/.qargi" "$T/copy"; refused fa finish-needs-words data "the configuration is another one" QARGI_CONF="$T/copy/config"
+printf '{"tool_root": "/nonexistent/tool"}' > "$C/install.json"; refused fa finish-needs-words tool "the installed tool is another checkout" QARGI_CONF="$C" QARGI_STATE="$S"; rm "$C/install.json"
+refused fa finish-needs-words data "GIT_DIR is set" GIT_DIR="$R/.git"
+# two at once: the review goes first, and the refusal names the other one too
+rules person finish '"ask"'; review fa revise; s0=$(state fa); finish fa --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && grep -q 'rule: needs words: ' "$T/e" && [ "$(state fa)" = "$s0" ] && ok "a missing review goes before the words, and both are named" || no "two: $(out)"
+cp "$T/hist" "$HF"; norules
+# a member run
+s0=$(state fa); run env QARGI_MEMBER_RUN=1 "$DA" feature finish fa --plan "$TOK"
+[ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state fa)" = "$s0" ] && ok "a member run is refused" || no "member: rc=$rc $(out)"
+# a revise that arrives while the merge is made
+printf '#!/bin/sh\ncat "%s" >> "%s"\n' "$T/late" "$HF" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
+review fa revise; tail -n 1 "$HF" > "$T/late"; cp "$T/hist" "$HF"; s0=$(state fa); finish fa --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && [ "$(state fa)" = "$s0" ] && [ "$(wc -l < "$HF")" -gt "$(wc -l < "$T/hist")" ] && ok "a revise that arrives while the merge is made stops the finish before anything moves" || no "late revise: rc=$rc $(out)"
+rm "$R/.git/hooks/commit-msg"; cp "$T/hist" "$HF"
+# another token, no token
+finish fa --plan 000000000000; [ "$rc" = 1 ] && [ "$(code)" = plan-stale ] && [ "$(state fa)" = "$s0" ] && ok "a wrong token is refused" || no "token: rc=$rc $(out)"
+
+# --- all hold: it runs without words, and the audit lines say what it went by
+d0=$(tip develop); finish fa --plan "$TOK"
+m=$(tip develop); facts="app fa merge $m head $h tree $(git -C "$R" rev-parse "$m^{tree}") develop-before $d0 suite-run $(jq -r .id "$T/suite") review 0000000000000002, by qargi's rule"
+[ "$rc" = 0 ] && [ "$m" != "$d0" ] && [ "$(otip develop)" = "$m" ] && [ "$(tip feature/fa)" = none ] && [ "$(git -C "$R" rev-parse "$m^2")" = "$h" ] && ok "with every condition the finish merges, pushes develop and removes the branch without words" || no "finish: rc=$rc $(out)"
+[ "$(jq -r 'select(.verb | startswith("feature:finish")) | .verb + "|" + .approved + "|" + .detail' "$S/audit.log")" = "feature:finish-begin||$facts"$'\n'"feature:finish||$facts" ] \
+  && ok "the audit log has the finish before and after it, with no words and what it went by" || no "audit: $(grep finish "$S/audit.log")"
+
+# --- a head or a develop that moves after the plan
+feature fb 'echo b > b.txt'; verify fb; review fb; plan fb
+commit_on feature/fb 'echo more > b.txt'; s0=$(state fb); finish fb --plan "$TOK"
+[ "$rc" = 1 ] && saw 'the whole suite has no passing run at the head of feature/fb' && [ "$(state fb)" = "$s0" ] && ok "a head that moved after the plan is refused, as with words" || no "moved head: rc=$rc $(out)"
+verify fb; finish fb --plan "$TOK"; [ "$rc" = 1 ] && [ "$(code)" = plan-stale ] && [ "$(state fb)" = "$s0" ] && ok "the token of the old head does not cover the new one" || no "old token: rc=$rc $(out)"
+plan fb; saw '^  review: missing: ' && refused fb finish-needs-review "" "the sign-off was of the head before"
+review fb; plan fb; commit_on develop 'echo d > d.txt'; s0=$(state fb); finish fb --plan "$TOK"
+[ "$rc" = 1 ] && saw 'develop has moved on' && [ "$(state fb)" = "$s0" ] && ok "a develop that moved after the plan is refused, as with words" || no "moved develop: rc=$rc $(out)"
+"$DA" feature sync fb >/dev/null 2>&1; verify fb; review fb
+# with words nothing of this is asked: no sign-off, the rule ask, no set-up answer
+printf '%s\n' "$(sed '/"entry_kind":"review"/d' "$HF")" > "$HF"; rules person finish '"ask"'; answers 'del(.branches)'; plan fb
+saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
+finish fb --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|app fb" ] && [ "$(begun)" = 1 ] \
+  && ok "with the owner's words the finish is what it was: no condition, and the audit line of before" || no "with words: rc=$rc $(out)"
+norules; cp "$T/answers" "$P"
+
+exit $fail

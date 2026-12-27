@@ -188,7 +188,7 @@ class LeadStatus(Case):
         self.assertEqual(line, "  no words  since %s, the last recorded start, resume or compaction of a session of alpha: 1 finish (three); 2 pushes by verbs that need no words "
                                "(1 branch prune, 1 feature push); 1 upgrade; 1 finish begun and not completed (four)" % R.utc(NOW - 8 * DAY + 30))
         self.assertIn("\n            6 damaged lines not counted (qargi report approvals reads the whole audit log)\n", out)
-        self.assertRegex(out, r"\n  rules     normal operations: act; finishing a feature: auto[^;]*; upgrading qargi: auto \(qargi prefs show --project alpha\)\n")
+        self.assertRegex(out, r"\n  rules     normal operations: act; finishing a feature: auto; upgrading qargi: auto \(qargi prefs show --project alpha\)\n")
 
     def test_no_recorded_start_is_said(self):
         self.assertIn(", the last 7 days, as no start of a session is recorded: 0 finishes; 0 pushes; 0 upgrades", self.said()[1])

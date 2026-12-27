@@ -119,30 +119,6 @@ wt_made() { # PATH -> 0 for a worktree qargi made: under the root, and neither t
   case $p in "$(wt_path "$REPO")"/*) return 1;; esac
   wt_in_root "$1"
 }
-# wt_files WORKTREE -> the files the removal would drop unseen: untracked, ignored, assume-unchanged, skip-worktree. 1, with git's reason, when git says that it left something out: it
-# skips a directory it cannot open, and still exits 0
-wt_files() {
-  local said
-  { said=$({ LC_ALL=C git -C "$1" ls-files -z --others && LC_ALL=C git -C "$1" ls-files -z -v | sed -zn 's/^[a-zS] //p'; } 2>&1 >&3); } 3>&1 && [ -z "$said" ] && return 0
-  echo "not archived: git cannot list its files: ${said%%$'\n'*}" >&2; return 1
-}
-# wt_said TEXT -> the reason why not, of what wt_files and lib/run_archive.py said together
-wt_said() { local l; l=$(grep -m1 '^not archived: ' <<<"$1") || l="not archived: ${1%%$'\n'*}"; echo "$l"; }
-# wt_count WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when they cannot be archived
-wt_count() { local out; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { wt_said "$out"; return 1; }; echo "$out"; }
-# wt_archive BRANCH WORKTREE COUNTED -> 0 when the worktree may go: the files wt_count counted for the plan are in an archive and are still the same. Else the reason, and 1
-wt_archive() {
-  local out n=${3%% *} name=worktree-${1//[!A-Za-z0-9._-]/-}
-  if [ "$n" != 0 ]; then
-    out=$(set -o pipefail; { wt_files "$2" | python3 -I "$QARGI_TOOL/lib/run_archive.py" files "$DA_STATE" "${name:0:120}" "$2"; } 2>&1) || { wt_said "$out"; return 1; }
-    if [[ $out = "archive "* ]]; then
-      out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}
-      audit_log "branch:prune-worktree" "$PROJ $1: $n ignored or untracked file(s) of $2 archived to $out; removing it" || { echo "the audit log could not be written"; return 1; }
-      echo "archived the $n ignored or untracked file(s) of $2: $out (tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY unpacks them)" >&2
-    fi
-  fi
-  [ "$(wt_count "$2")" = "$3" ] || { echo "its ignored or untracked files changed since the plan"; return 1; }
-}
 LOCAL=() REM=() KEPT=()   # tab-separated. LOCAL: branch, sha, merged into, worktree to remove (or empty), what wt_count says of it; REM: branch, sha, merged into
 while IFS= read -r ref; do
   b=${ref#refs/heads/}
@@ -159,7 +135,7 @@ while IFS= read -r ref; do
     if [ -n "$REACH_NONE" ]; then KEPT+=("$b: its journal does not reach ${sha:0:7} ($REACH_NONE); the gated prune deletes it"); continue; fi
   fi
   wf=''
-  if [ -n "$w" ] && ! wf=$(wt_count "$w"); then KEPT+=("$b: the ignored or untracked files of its worktree $w cannot be archived: ${wf#not archived: }"); continue; fi
+  if [ -n "$w" ] && ! wf=$(wt_count "$w"); then KEPT+=("$b and its worktree $w: $wf"); continue; fi
   LOCAL+=("$b$TAB$sha$TAB$into$TAB$w$TAB$wf")
 done < <(g for-each-ref --format='%(refname)' "${pats[@]}")
 
@@ -186,8 +162,8 @@ if [ -n "$AGENTS" ]; then echo "prune the merged agent branches of $PROJ: ${#LOC
 else echo "prune the merged branches of $PROJ: ${#LOCAL[@]} local, ${#REM[@]} on origin"; fi
 for e in "${LOCAL[@]}"; do
   IFS=$TAB read -r b sha into w wf <<<"$e"
-  read -r wn wb _ <<<"$wf"; [ "${wn:-0}" = 0 ] || wn="$wn ignored or untracked file(s) in it, $wb bytes, are archived first"
-  echo "  delete local $b (${sha:0:7}, merged into $into)${w:+; remove its worktree $w}$([ "${wn:-0}" = 0 ] || echo " ($wn)")"
+  wn=$(wt_kept_line "$wf")
+  echo "  delete local $b (${sha:0:7}, merged into $into)${w:+; remove its worktree $w}${wn:+ ($wn)}"
   journal_reach_plan local "refs/heads/$b" "$sha" '    '   # the commits made with git on it that the deletion takes into the journal: how many, from where to where
 done
 for e in "${REM[@]}"; do
@@ -218,9 +194,8 @@ n=0 m=0 gone=''   # gone: each deleted branch and its tip, for the audit line: `
 for e in "${LOCAL[@]}"; do
   IFS=$TAB read -r b sha _ w wf <<<"$e"
   if [ -n "$w" ]; then
-    why=$(wt_archive "$b" "$w" "$wf") || { echo "qargi: warning: kept $b and its worktree $w: $why" >&2; continue; }
-    wt_drop "$b"
-    [ ! -e "$w" ] || { echo "qargi: warning: kept $b: its worktree $w is still there" >&2; continue; }
+    why=$(wt_archive "$b" "$w" "$wf" branch:prune-worktree) || { echo "qargi: warning: kept $b and its worktree $w: $why" >&2; continue; }
+    wt_drop "$b" "$w" || { echo "qargi: warning: kept $b and its worktree $w: $WT_WHY" >&2; continue; }
   fi
   # journal_reach first: a branch the lead committed on with git since the journal's last line of it is brought up to the pruned tip, so the deletion is found from there
   if g update-ref -d "refs/heads/$b" "$sha"; then journal_reach local "refs/heads/$b" "$sha" branch:prune; journal_ref "$REPO" "refs/heads/$b" "$sha" "" branch:prune; n=$((n + 1)); gone+=" $b=$sha"; echo "deleted $b"

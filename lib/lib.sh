@@ -1004,7 +1004,7 @@ need_go_plan() {
   need_plan "$1"
 }
 # push_answer_token NAME PATH VERB: the plan token of a widening of the push answers of the project NAME (lib/gated_answers.py PUSH_ANSWERS) by qargi project
-# VERB of PATH. Standard input holds the seven rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
+# VERB of PATH. Standard input holds the eight rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
 # and, of each row, the answer and its old and new value: the rows the plan shows. Another value, a narrowing moved in or a stored value changed meanwhile
 # give other rows and another token
 push_answer_token() {

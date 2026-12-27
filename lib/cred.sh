@@ -7,7 +7,7 @@
 #   cred.sh setup lead-push PROJECT ...           store, check and wire the cloud lead's write token (see below)
 #
 # setup records the cloud lead's push grant (lead.push.cloud branches), a widening of the push answers (lib/gated_answers.py PUSH_ANSWERS): its plan
-# shows all seven of them and its token covers them, the grant is recorded through the gate of project set with the caller's --approved, which holds
+# shows all eight of them and its token covers them, the grant is recorded through the gate of project set with the caller's --approved, which holds
 # the owner's words, and a member run is refused before anything is read or made.
 #
 # Prefer a fine-grained, read-only token (contents: read): the policy is that agents never
@@ -47,7 +47,7 @@ case $verb in
     # from an argument), checked against GitHub (fine-grained, this repository only, no administration),
     # stored in a file only you can read, put in a vault of its own as a bearer credential for the GitHub
     # tool, attached to the lead's deployment, and recorded in the project's answers. Without --approved it
-    # only checks and prints the plan: the plan shows the seven push answers as the grant would leave them,
+    # only checks and prints the plan: the plan shows the eight push answers as the grant would leave them,
     # and its token covers them, so an apply after one of them changed is plan-stale before anything is made.
     # The grant widens lead.push.cloud, so it is recorded by project set with the token of the push answers
     # (lib/lib.sh push_answer_token) and this call's --approved: the owner's words, never text qargi wrote.
@@ -115,7 +115,7 @@ case $verb in
     echo "token: ok, fine-grained, can push to $slug, $admin_note; checked $(printf '%s\n' $others | grep -c .) other repositories: $([ "$nw" = 0 ] && echo "it can write to none" || echo "it can write to$writable"); Pull requests write cannot be checked without opening one"
     if [ "$nw" -gt 0 ] && [ -z "$MORE" ]; then die "the token can also write to:$writable. Limit it to $slug (or accept this knowingly with --allow-more-repos)"; fi
     dest=$DA_CONF/credentials/$PROJECT-lead-push
-    # grant_rows: the seven push answers (gated_answers.py push-changed) of the stored answers as the grant leaves them (cloud branches, and the
+    # grant_rows: the eight push answers (gated_answers.py push-changed) of the stored answers as the grant leaves them (cloud branches, and the
     # branch pattern, merges and releases it fills in when absent) against the stored answers as they are now. The token file and the vault id
     # are not push answers, so the rows are known before the vault is
     grant_rows() {
@@ -123,10 +123,10 @@ case $verb in
       jq '.lead = ((.lead // {}) | .push = ((.push // {}) + {cloud: "branches"} | . + {branch_pattern: (.branch_pattern // "agent/*"), merge: (.merge // "ask"), release: (.release // "ask")}))' \
         "$PCFG" > "$tmp/granted.json" 2>/dev/null || return 1
       r=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-changed "$tmp/granted.json" "$PCFG") || return 1
-      awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 7) }' <<<"$r" || return 1
+      awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 8) }' <<<"$r" || return 1
       printf '%s\n' "$r"
     }
-    # the plan's token: the project, the repository, the token file, then the seven rows as the plan shows them (each answer, its old and its new value)
+    # the plan's token: the project, the repository, the token file, then the eight rows as the plan shows them (each answer, its old and its new value)
     grant_token() { { printf '%s\n%s\n%s\n' "$PROJECT" "$slug" "$dest"; cut -f1-3 <<<"$rows"; } | plan_token --basis "project:name repository:name credential-file:path push-answers:name" --verb "credential setup" --target "$PROJECT:$slug"; }
     rows=$(grant_rows) || fail "the push answers of $PROJECT could not be compared; nothing changed"
     text=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-text <<<"$rows") || fail "the push answers of $PROJECT could not be shown; nothing changed"

@@ -75,7 +75,7 @@ touch "$FAKE/noauth"; : > "$FAKE/ant.log"
 out=$($DA lead status alpha 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud lead.*no grant" <<<"$out" && ! grep -q "not logged in" <<<"$out" && [ ! -s "$FAKE/ant.log" ] \
   && ok "status of a project with no cloud grant needs no cloud login and asks no cloud" || no "status without a login: rc=$rc $out"
-grep -qxF "  flow      feature branches: not pushed by start, merge and sync (branches.push_features never); develop: pushed by feature finish, under its plan and your words" <<<"$out" \
+grep -qxF "  flow      feature branches: not pushed by start, merge and sync (branches.push_features never); develop: pushed by feature finish, under its plan and your rules for a finish (qargi help approvals)" <<<"$out" \
   && ok "status has the flow line: feature branches and develop, as the flow reads them" || no "flow line: $out"
 grep -qxF "  words     no project:push-grant line of the audit log matches this grant: it was stored before the push answers took a plan and the owner's words, or written outside qargi project set. $CAVEAT" <<<"$out" \
   && ok "a grant stored with no project:push-grant line is named as such, with the caveat" || no "words none: $out"

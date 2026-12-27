@@ -916,15 +916,15 @@ GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no
               "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
               "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
               "owner", "grants", "release.tag_sign",   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
-              "lead.push", "branches.push_features", "branches.push_develop",   # the push answers (lib/gated_answers.py PUSH_ANSWERS): a widening in project set or unset takes a plan token and the owner's words
+              "lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys",   # the push answers (lib/gated_answers.py PUSH_ANSWERS): a widening in project set or unset takes a plan token and the owner's words
               "review.trailer_policy", "repo.long_lived", "upstream",   # with review.reject_trailers the attribution rule (TRAILER_HELD, below)
               "test_command", "gates", "release.test_command")   # the checks (lib/gated_answers.py CHECK_ANSWERS): every change in project set or unset takes a plan token and the owner's words
 OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
 PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
 # the push answers, held whole the same way: what is pushed to origin without the owner being asked each time (lead.push.local, cloud, branch_pattern, merge and
-# release, branches.push_features and push_develop). The stored value stays in both directions, also where the archive lacks the key (an absent push_develop is
+# release, branches.push_features, push_develop and develop_deploys). The stored value stays in both directions, also where the archive lacks the key (an absent push_develop is
 # true, wider than a stored false), and none stored means none is taken: a new machine gets no grant from an archive, the owner sets it again with words
-PUSH_HELD = ("lead.push", "branches.push_features", "branches.push_develop")
+PUSH_HELD = ("lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys")
 HELD_WHOLE = OWNER_HELD + PIN_HELD + PUSH_HELD
 # The attribution rule (lib/gated_answers.py TRAILER_ANSWERS): while the stored rule is on, weakening it takes a plan token and the owner's words in project set
 # and unset, so an archive never does. The stored review.trailer_policy and review.reject_trailers stay as they are, also where the archive lacks them; the
@@ -1018,7 +1018,7 @@ def gate_answers(archive):
     safe direction (an absent release.tag_sign is an unsigned release tag): they keep the stored value whatever the archive holds, also where it lacks the key or
     the object that holds it (_held_exact). models.runtime_exec (PIN_HELD: the program, and script, the owner pinned for a runtime's members, stored by provider
     accept --executable or removed by --clear) is held whole the same way: a dropped pin sends the launch back to PATH, which is wider than the approved file.
-    So are the push answers (PUSH_HELD: lead.push, branches.push_features, branches.push_develop), which only qargi project set and unset change, a widening
+    So are the push answers (PUSH_HELD: lead.push, branches.push_features, branches.push_develop, branches.develop_deploys), which only qargi project set and unset change, a widening
     with a plan token and the owner's words: an archive brings no grant, and drops none either.
     The attribution rule (TRAILER_HELD) is not weakened by an archive while the stored one is on (_trailer_hold).
     The checks (CHECK_HELD: test_command, gates, release.test_command) of a project stored here stay as they are, also where the archive lacks them; a project that is not stored takes the archive's.

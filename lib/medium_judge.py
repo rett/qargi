@@ -606,7 +606,8 @@ def cmd_judge(args):
         with open(brief_file, "w", encoding="utf-8") as f:
             f.write(brief)
         slug = "judge-%s-%s" % (rubric_id[:26].rstrip("-"), secrets.token_hex(3))
-        cmd = [os.path.join(os.path.dirname(HERE), "bin", "qargi"), "local", "prepare", "--repo", repo, "--base", base, "--slug", slug,
+        # the script and not bin/qargi, as qargi feature review does: the owner's rule always_ask is about the verb the lead runs, and that one was judged
+        cmd = [os.path.join(HERE, "local.sh"), "prepare", "--repo", repo, "--base", base, "--slug", slug,
                "--scratch", scratch, "--role", "review", "--task-file", brief_file, "--done", DONE]
         if "--profile" in opts:
             cmd += ["--profile", opts["--profile"]]

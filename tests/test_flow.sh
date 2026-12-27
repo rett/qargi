@@ -649,7 +649,7 @@ echo more >> "$WT8/run.log"; $B prune --plan "$t" >/dev/null 2>&1 && no "a token
 # what cannot be archived is said by the plan: the branch and its worktree are kept there already, with the reason
 wt_kept() { # TEXT PATTERN
   out=$($B prune 2>&1)
-  { grep -qE "^  kept feature/f1: the ignored or untracked files of its worktree $WT8 cannot be archived: $2" <<<"$out" && ! grep -q 'delete local feature/f1' <<<"$out"; } && ok "$1" || no "$1: $out"
+  { grep -qE "^  kept feature/f1 and its worktree $WT8: its ignored or untracked files cannot be archived: $2" <<<"$out" && ! grep -q 'delete local feature/f1' <<<"$out"; } && ok "$1" || no "$1: $out"
 }
 git clone -q --shared "$R8" "$WT8/build/nested" 2>/dev/null
 wt_kept "the plan keeps a worktree with a repository whose objects lie elsewhere" ".*alternates' keeps a part of a repository outside of it"
@@ -743,7 +743,10 @@ w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q --detach "$w" develop
 awk '{ print } $0 == "## [Unreleased]" { getline; print; print "### Removed"; print "- entry from develop during the release"; print "" }' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
 git -C "$w" commit -q -am "an entry on develop during the release"; git -C "$R9" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R9" worktree remove --force "$w"
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
+WR=$T/s/worktrees/app9/release/0.2.0; git -C "$R9" worktree add -q "$WR" release/0.2.0; git -C "$R9" worktree lock "$WR"; r9=$(git -C "$R9" rev-parse release/0.2.0)
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$(git -C "$R9" rev-parse -q --verify refs/heads/release/0.2.0)" = "$r9" ] && [ "$(git -C "$WR" symbolic-ref --short HEAD)" = release/0.2.0 ] && grep -q "kept release/0.2.0 and its worktree $WR: it is locked" <<<"$out" && ! grep -q 'deleted release/0.2.0' <<<"$out" \
+  && ok "release finish keeps the branch with a worktree that git does not remove, and says so" || no "locked release worktree: $out"
 [ $rc = 0 ] && git -C "$R9" merge-base --is-ancestor "0.2.0" develop && ok "release finish: the release merges back into develop although both changed the top of the unreleased section" || no "union release finish rc=$rc: $out"
 nomarks develop && once develop '## [0.2.0] - 2026-01-02' && once develop '- entry from develop during the release' && once develop '- entry from ua' && ok "and develop's changelog holds the dated heading and each entry once, with no conflict marker" || no "union release develop: $(cl9 develop)"
 cl9 develop > "$T/cl9"; sect=$(bash "$ROOT/lib/changelog_section.sh" 0.2.0 "$T/cl9")

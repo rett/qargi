@@ -71,7 +71,7 @@ slow() { printf '%s\n' "$2" > "$T/slow/$(printf '%s' "$T/m/$1/home" | tr / _)"; 
 unslow() { rm -f "$T/slow/$(printf '%s' "$T/m/$1/home" | tr / _)"; }
 
 make_machine a; make_machine b
-fb off0 f1 f2 f3 f4 f5 r6 r8 r8u tk tw1 tw2 tb fin fa off1 off2 off3 gh1 loc1 mr1 pc1
+fb off0 f1 f2 f3 f4 f5 r6 r8 r8u tk tw1 tw2 tb fin fintag fa off1 off2 off3 gh1 loc1 mr1 pc1
 TTL=900
 
 # ============================================================ (1) off by default
@@ -257,6 +257,13 @@ XE a marshal finish fin --as alice; rc=$?
   && ok "finish: features/fin is gone and done/fin is a child of the last feature commit" || no "SPEC finish (rc=$rc): features $(oref refs/qargi/r2/features/fin), done parent $(OG rev-parse -q --verify refs/qargi/r2/done/fin^ 2>&1) vs $LASTFIN: $(out)"
 XE b marshal status --all --brief >/dev/null
 [ -z "$(lref b refs/qargi/r2/features/fin)" ] && [ -n "$(lref b refs/qargi/r2/done/fin)" ] && ok "finish: B's next fetch prunes features/fin and brings done/fin" || no "SPEC fetch +refs/qargi/*:refs/qargi/* --prune; B has: $(lref b refs/qargi/ | grep fin)"
+# a record goes alone: push.followTags of the owner's git does not send an annotated tag along with it
+XE a marshal claim fintag --as alice >/dev/null 2>&1
+git -C "$T/m/a/app" config push.followTags true; git -C "$T/m/a/app" tag -a -m x follows refs/qargi/r2/features/fintag 2>"$T/e"
+XE a marshal set fintag --as alice --note two; rc=$?
+[ $rc = 0 ] && git -C "$T/m/a/app" rev-parse -q --verify refs/tags/follows >/dev/null && [ "$(oref refs/tags/follows)" = none ] \
+  && ok "a record goes alone: no tag follows it to the origin" || no "a tag must not follow a record (rc=$rc, tag $(oref refs/tags/follows)): $(out)"
+git -C "$T/m/a/app" config --unset push.followTags; git -C "$T/m/a/app" tag -d follows >/dev/null 2>&1
 # atomic: a pre-receive hook that rejects done/* leaves both refs as they were
 XE a marshal claim fa --as alice >/dev/null 2>&1
 FA=$(oref refs/qargi/r2/features/fa)

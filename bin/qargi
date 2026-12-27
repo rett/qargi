@@ -29,11 +29,41 @@ case $area in
   __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
   version|--version) printf '%s\nsource: %s\n' "$(cat "$root/VERSION")" "$root"; exit 0;;
 esac
+# Words of the owner that show nothing are none: --approved with only blanks or invisible characters reaches every verb as the empty text, which each of them takes for no words.
+# Decided here, once. Of the letters of Unicode, the Hangul fillers and the empty Braille cell show nothing.
+_words() { # TEXT -> 0 when it has a visible character
+  local LC_ALL=C
+  case $1 in *[[:graph:]]*) return 0;; *[![:space:][:cntrl:]]*) ;; *) return 1;; esac
+  python3 -I -c 'import os, sys, unicodedata as u
+t = os.fsencode(sys.argv[1]).decode("utf-8", "ignore")
+sys.exit(not any(u.category(c)[0] not in "CZM" and c not in "\u115f\u1160\u3164\uffa0\u2800" for c in t))' "$1"
+}
+case " $* " in *" --approved"*)
+  _args=() _prev='' _rest=''
+  for _a in "$@"; do
+    if [ -z "$_rest" ]; then
+      case $_a in --) _rest=1;; --approved=*) _words "${_a#*=}" || _a=--approved=;; *) [ "$_prev" != --approved ] || _words "$_a" || _a='';; esac
+    fi
+    _args+=("$_a") _prev=$_a
+  done
+  set -- "${_args[@]}";;
+esac
 # The coordinator label (QARGI_ACTOR; qargi help coordinator): a session that carries one is narrowed to a coordinator's verbs, and a value that is not a label
 # is a usage error, whatever the verb. Decided here, once, from the verb table (lib/help.py actor_gate), before any route below, so a refused verb has changed
 # nothing. Unset or empty costs nothing: no process is started.
 if [ -n "${QARGI_ACTOR:-}" ]; then
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["actor-gate"] + sys.argv[2:]))' "$lib" "$area" "$@" || exit $?
+fi
+# The owner's rule always_ask (qargi help prefs): a verb on that list that would run without the owner's words is refused without them. Decided here, once, for every
+# verb and before any route below (lib/always_ask.py), and only when a rules file holds the key or cannot be read as one that does not: else one jq is all it costs, or nothing.
+_rules=()
+for _d in ${QARGI_CONF:+"$QARGI_CONF"} ${QARGI_HOME:+"$QARGI_HOME/config"} "$root/.qargi/config" ${HOME:+"$HOME/.qargi/config"}; do
+  for _f in "$_d/preferences/person.json" "$_d"/preferences/projects/*.json; do if [ -e "$_f" ] || [ -L "$_f" ]; then _rules+=("$_f"); fi; done
+done
+if [ "${#_rules[@]}" != 0 ] && ! jq -es --argjson n "${#_rules[@]}" 'length == $n and all(.[]; type == "object" and (.values | type) == "object" and (.values | has("always_ask") | not))' "${_rules[@]}" >/dev/null 2>&1; then
+  mapfile -d '' -t _pre < <(python3 -I -c "$PYMOD_SRC" "$lib" always_ask "$area" "$@" && printf 'go on\0')   # nothing after a refusal, whose text is on stderr
+  if [ "${#_pre[@]}" -lt 2 ] || [ "${_pre[-1]}" != "go on" ]; then exit 1; fi
+  set -- "${_pre[@]:1:${#_pre[@]}-2}"
 fi
 # Campaign documents have native reports and a pure supplied-file check, and so has a run plan (flow). Route
 # before even the JSON wrapper imports metadata, and before project/cloud setup.

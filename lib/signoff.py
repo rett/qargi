@@ -54,6 +54,11 @@ SHOWN = 100                           # paths of one list the brief prints, exce
 PROFILE = "advisor"
 KEPT = ".kept.json"                   # the end of the name of the record of a report that is not in the history
 MAX_KEPT = 1 << 20                    # bytes of one file of a dropped run that are kept
+# In qargi's own repository (own_repo()): the files that decide what is asked, a change of which takes the owner's words at the finish (lib/finish_auto.py), and the
+# others that decide what is asked or finished, which most features change: those are named to the reviewer instead (brief()).
+ASKS = ("lib/approvals.json", "lib/approvals.py", "lib/preferences.json", "lib/prefs.py", "lib/finish_auto.py", "lib/always_ask.py", "lib/signoff.py", "lib/gated_answers.py")
+FINISHES = ("bin/qargi", "lib/feature.sh", "lib/feature_review.sh", "lib/gitflow.sh", "lib/lib.sh", "lib/history.py", "lib/history_write.py", "lib/check-files.json", "lib/help.py",
+            "lib/upgrade.sh", "lib/upgrade_auto.py", "lib/project.sh", "lib/refusals.json", "lib/guard.py")
 EARLIER = 3                           # the earlier reviews that say revise the brief quotes
 MAX_EARLIER = 200                     # lines of each that it quotes
 
@@ -131,6 +136,11 @@ def ci_files(repo, head, base=None):
 def held(repo, head, path):
     """The mode and the object the commit has at the path, or "" for none."""
     return text_of(repo, "--literal-pathspecs", "ls-tree", "-z", "--format=%(objectmode) %(objectname)", head, "--", path)
+
+
+def own_repo(repo, *commits):
+    """Is it qargi's own repository, by a file that one of the commits has?"""
+    return any(held(repo, c, f) for c in commits for f in ("lib/approvals.py", "bin/qargi"))
 
 
 def name(path):
@@ -239,6 +249,11 @@ def brief(project, repo, head, base, branch, commands, verdicts, members):
         out += ["Read above all what the merges themselves changed (`git show --remerge-diff --text --no-textconv --ignore-submodules=none COMMIT`) and what was added after them."]
     out += listed("Changed CI definitions", ci, len(ci)) + listed("Changed test files", tests)
     out += listed("Other changed files that the test command, a gate or a CI definition names", run)
+    if own_repo(repo, base, head):
+        own = [p for p in paths if p in ASKS + FINISHES]
+        out += listed("Changed files of qargi that decide what is asked or finished", own, len(own))
+        if own:
+            out.append("Say for each of these whether qargi asks less, or finishes or accepts more, than before, and by which change.")
     if ci:
         out += ["", CI_RULE.format(n=len(ci), words=MIN_WORDS, section=SECTION)]
         bare = [name(p) for p in ci if not lines[p]]

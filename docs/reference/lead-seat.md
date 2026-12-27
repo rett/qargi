@@ -920,8 +920,8 @@ hosting service (R101). What a lead pushes, the relay pushes for it, on a reques
 writes into its spool and that the relay answers with a result below the projection directory.
 
 What a verb pushes by itself is decided by the project's push answers (`lead.push`,
-`branches.push_features`, `branches.push_develop`). They are the owner's: a widening takes a plan
-token and the owner's words, a member changes none of them, and `qargi lead state import` keeps this
+`branches.push_features`, `branches.push_develop`, `branches.develop_deploys`). They are the owner's:
+a widening takes a plan token and the owner's words, a member changes none of them, and `qargi lead state import` keeps this
 seat's (`lead.push` never travels in a bundle), so a seat a lead moves to gets no push grant from
 the bundle.
 

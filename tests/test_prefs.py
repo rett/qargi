@@ -112,14 +112,12 @@ class BuiltIn(Case):
         for key, value in (("questions", "choices"), ("wording", "default"), ("autonomy", "act"), ("finish", "auto"), ("upgrade", "auto"), ("upgrade_signed", "any")):
             self.assertEqual(self.reads(key), (value, "built in"))
         out = self.ok("show")
-        self.assertRegex(out, r"finish +auto +built in: .*\[no verb reads it yet\]")
+        self.assertRegex(out, r"finish +auto +built in: without a question when its conditions hold")
+        self.assertNotIn("no verb reads", out)
         self.assertRegex(out, r"autonomy +act +built in: ")
         for limit in P.LIMITS:
             self.assertIn(limit, out)
         self.assertEqual(self.files(), {})
-
-    def test_the_keys_that_are_marked_as_read_by_no_verb(self):
-        self.assertEqual([k for k, s in P.keys().items() if not s.get("read", True)], ["finish", "always_ask", "ask_paths"])
 
     def test_every_ordered_key_ends_with_its_strict_value_and_starts_with_its_built_in_one(self):
         for k in P.ordered():
@@ -306,6 +304,7 @@ class ALead(Case):
                            (("set", "--person", "later=x"), "is no key"), (("unset", "--person", "later"), "is no key"), (("set", "--person", "always_ask=x"), "is a list"),
                            (("set", "--person", "always_ask+=no such"), "is no verb"), (("set", "--person", "always_ask+=feature finish"), "finish=ask"),
                            (("set", "--person", "ask_paths+=a b"), "is no path pattern"), (("set", "--person", "ask_paths+=!a"), "is no path pattern"),
+                           (("set", "--person", "ask_paths+=/"), "names no path"), (("set", "--project", "demo", "ask_paths+=./"), "names no path"), (("set", "--person", "ask_paths+="), "names no path"),
                            (("set", "--person", "note=x"), "prefs note"), (("away", "--until", "25:99"), "is no time"), (("away", "--until", "2020-01-01T10:00"), "in the past"),
                            (("set", "--person"), "name what to store"), (("bogus",), "usage")):
             r = self.run_(*argv)
@@ -466,8 +465,9 @@ class Delivery(Case):
         self.ok("set", "--person", "finish=ask", "wording=plain", "always_ask+=branch prune")
         self.ok("set", "--project", "demo", "ask_paths+=deploy/*")
         rules = P.block("demo")
-        for want in ("finishing a feature (person 2", "qargi branch prune (person 2", "a change under deploy/* (project 2", "What the owner reads: plain words"):
+        for want in ("finishing a feature (person 2", "qargi branch prune (person 2", "a finish that changes deploy/* (project 2", "What the owner reads: plain words"):
             self.assertIn(want, rules)
+        self.assertIn("Asked by the verb, by the owner's rule: finishing a feature (", rules)
         self.assertNotIn("\n\n", rules)
         for text in (self.hook(), self.card("--project", "demo"), self.card(cwd=self.repo), self.hook(args=(), cwd=self.repo)):
             self.assertTrue(text.startswith(rules + "\n\n"), text[:300])
@@ -491,7 +491,7 @@ class Delivery(Case):
         for want in ("What no line names is not declared free", "Asked each time, whatever another line says", "sending a render"):
             self.assertIn(want, text)
         line = next(x for x in text.split("\n") if x.startswith("Do by yourself"))
-        self.assertNotIn("finish", line)
+        self.assertIn("a finish whose conditions all hold", line)
         old, A.load = A.load, lambda root=None: None
         try:
             text = P.block("demo")
@@ -524,7 +524,6 @@ class Delivery(Case):
         self.ok("set", "--person", "upgrade=ask", "upgrade_signed=required")
         text = P.block()
         self.assertRegex(text, r"Asked by the verb, by the owner's rule: upgrading qargi \(person \d{4}-\d\d-\d\d\)\.\nAn upgrade goes only to a signed tag, by the owner's rule \(person ")
-        self.assertNotIn("Asked in addition", text)
 
     def test_the_repair_that_is_named_works_when_it_is_run(self):
         entry = {"since": "2026-01-02T03:04:05Z"}
@@ -544,7 +543,7 @@ class Delivery(Case):
         self.assertIsNone(P.repair())
 
     def test_the_persons_autonomy_asks_for_the_upgrade_and_a_projects_does_not(self):
-        line = "Asked by the verb, by the owner's rule: upgrading qargi"
+        line = "upgrading qargi"
         self.ok("set", "--project", "demo", "autonomy=ask")
         self.assertNotIn(line, P.block("demo"))
         self.ok("set", "--person", "autonomy=ask")
