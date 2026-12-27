@@ -118,6 +118,13 @@ case $area in
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show history;; esac
     done
     exec python3 -B -I "$lib/history.py" "$@";;
+  report) # approvals prints its own --json document, so it goes before the JSON wrapper
+    if [ "${1:-}" = approvals ]; then
+      for _a in "$@"; do
+        case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show report;; esac
+      done
+      exec python3 -B -I "$lib/approvals_report.py" "$@"
+    fi;;
   suite) # The queue of the whole-suite runs (qargi suite run -- COMMAND, qargi suite status): it names the project itself and prints its own --json document. What follows -- is the command's own
          # (its --json or --help included), so this is before the JSON wrapper and the help forms below; only a -h or --help before the -- is the help of the verb.
     _v=${1:-}; case $_v in -h|--help) _v='';; esac

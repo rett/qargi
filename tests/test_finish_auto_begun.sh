@@ -17,14 +17,27 @@ cut_off() { # NAME [OPTION...]: a finish of NAME that is cut off after its push;
   plan "$n"
 }
 
-feature ra 'echo a > a.txt'; verify ra; review ra; cut_off ra
+# lib/approvals_report.py reads the lines that the finish writes: counted JSON FINISHES-LINE OF LEAD STATUS
+counted() {
+  local got; got=$("$DA" report approvals --project app --json | jq -r '.finishes[0] | "\(.without_words) \(.with_words) \(.not_completed) \(.timed) \(.no_suite_run)"')
+  run "$DA" lead status app; [ "$got" = "$1" ] && saw "^  no words .*[:;] $2(;|\$)" && saw '^  rules .*; finishing a feature: (auto|ask);'
+}
+facts() { # NAME: what the report takes from the last line without words is the merge, the suite run and the head of that finish
+  local id; id=$(jq -r --arg n "$1" 'select(.entry_kind == "suite" and .result == "pass" and .name == $n) | .id' "$HF" | tail -n 1)
+  [ -n "$id" ] && [ "$(python3 -I -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import approvals_report as R
+d = [json.loads(x) for x in open(sys.argv[2])][-1]; print(d["verb"], R.project_of(d), *(R.fact(d, w) for w in ("merge", "head", "suite-run")))' "$ROOT/lib" "$log")" = "feature:finish app $(tip develop) $2 $id" ]
+}
+
+feature ra 'echo a > a.txt'; verify ra; review ra; ha=$(tip feature/ra); cut_off ra
 saw '^needs no words of the owner: this finish was begun without them, and develop holds its merge$' && saw "^plan token: $TOK   \(apply with: qargi feature finish ra --plan $TOK\)$" && ok "the plan of the completion says that it needs no words" || no "plan: $(out)"
+counted "0 0 1 0 0" '1 finish begun and not completed \(ra\)' && ok "the report counts the line of a finish that has begun" || no "report of a begun finish: $(out)"
 rules person finish '"ask"'; answers '.branches.develop_deploys = true'
 m=$(otip develop); finish ra --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip develop)" = "$m" ] && [ "$(tip feature/ra)" = none ] && [ "$(begun)" = 1 ] && grep -q "\"approved\":\"\".*" "$log" \
   && [ "$(jq -r 'select(.verb == "feature:finish") | .detail' "$log")" = "$(jq -r 'select(.verb == "feature:finish-begin") | .detail' "$log")" ] \
   && ok "a finish that began without words is completed without them, also when a rule asks by then, and says what it went by" || no "completed: rc=$rc $(out) $(grep finish "$log")"
 norules; answers '.branches.develop_deploys = false'
+counted "1 0 0 1 0" '1 finish \(ra\)' && facts ra "$ha" && ok "and of the finish, with its merge and its suite run" || no "report of a finish: $(out) $(tail -n 1 "$log")"
 
 # no line of the audit log shows it
 feature rb 'echo b > b.txt'; verify rb; review rb; cut_off rb; cp "$log" "$T/log"
@@ -81,9 +94,10 @@ join() { # JOIN A B: two signed features and the join of them
 }
 join j1 ja jb; plan j1
 saw '^  review: a clean join, covered by its members' && ok "the plan of a clean join shows that its members cover it" || no "plan of the join: $(out)"
-finish j1 --plan "$TOK"
+hj=$(tip feature/j1); finish j1 --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip feature/j1)$(tip feature/ja)$(tip feature/jb)" = nonenonenone ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tail -n 1 "$log" | jq -r '.detail | capture("review (?<r>.*), by").r | split(" ") | length')" = 2 ] \
   && ok "a clean join of two signed features is finished without words, and the audit line has both reviews" || no "join: rc=$rc $(out)"
+facts j1 "$hj" && ok "and the report reads that line too" || no "report of the join: $(tail -n 1 "$log")"
 join j2 jc jd; commit_on feature/j2 'echo own > own.txt'; verify j2; plan j2; refused j2 finish-needs-review "" "a join with work of its own and no review of it"
 review j2; plan j2; finish j2 --plan "$TOK"; [ "$rc" = 0 ] && [ "$(tip feature/j2)" = none ] && ok "with its own sign-off it is finished" || no "join with work: rc=$rc $(out)"
 join j3 je jf; rules person ask_paths '["je.txt"]'; plan j3; refused j3 finish-needs-words paths "a guarded path that a member of the join changed"; norules
