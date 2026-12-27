@@ -78,8 +78,8 @@ has $FL '`qargi feature review NAME` writes the brief, gets an independent repor
 step4=$(grep '^4\. ' $FS)
 grep -qE 'load `checkpoint\.md`.*`qargi feature sync NAME`.*advisor sign-off of exactly that head.*`qargi feature verify NAME`.*`qargi feature finish NAME` at once' <<<"$step4" \
   && ok "step 4 of qargi-flow loads checkpoint.md and orders sync, sign-off, verify, finish" || no "step 4 of qargi-flow does not give the order sync, sign-off, verify, finish: $step4"
-has $FR 'it runs after your verdict' && has lib/signoff.py 'Do not run the whole suite' && has $FL 'The verdict is advice only: it neither passes a failed check nor fails a passing one' && has $FL 'Quote it verbatim' \
-  && ok "the brief of the sign-off says that the whole suite runs after the verdict, and the verdict stays advice, quoted verbatim" || no "the sign-off recipe: the suite runs after the verdict, advice only, quoted verbatim"
+has $FR 'it runs after your verdict' && has lib/signoff.py 'Do not run the whole suite' && has $FL 'The verdict passes no failed check and is no approval' \
+  && ok "the brief of the sign-off says that the whole suite runs after the verdict, and the verdict passes no failed check" || no "the sign-off recipe: the suite runs after the verdict, which passes no check"
 has $FS 'Never start a whole run on a head that was not reviewed, and never rehearse the whole suite' \
   && ok "no whole run on an unreviewed head, no rehearsal" || no "the rules on whole runs in qargi-flow"
 # after a failed whole-suite run the lead may run the same head again: no text of the flow asks for a new commit first
@@ -89,10 +89,10 @@ for f in $FS $FL docs/flow/git-flow.md; do
 done
 bad=$(grep -rliE 'never run a failed head|failed head is not run again' skills docs || true)
 [ -z "$bad" ] && ok "no text of the flow forbids a second whole run of a failed head" || no "a second whole run of a failed head is forbidden in: $bad"
-# --approved holds the owner's own words: the verdict goes into the message that asks the owner
+# --approved holds the owner's own words, never the verdict, and the owner is asked only where the finish says so
 bad=$(grep -rlE 'audited `--approved`' skills docs || true)
-has $FL 'Quote it verbatim in the message that asks the owner for the finish, never in `--approved`' && [ -z "$bad" ] \
-  && ok "the advisor's verdict goes into the message that asks the owner, never into --approved" || no "the place of the advisor's verdict: $bad"
+has $FL 'never put it in `--approved`' && has $FL '`finish-needs-review`: get the review. Ask the owner only at `finish-needs-words`' && [ -z "$bad" ] \
+  && ok "the advisor's verdict never goes into --approved, and the owner is asked only at finish-needs-words" || no "the place of the advisor's verdict: $bad"
 ! has $FL 'spawn it on that file' && ! has $FS 'spawn it on that file' && ok "the advisor is not spawned on a bare file" || no "qargi-flow still spawns the advisor on a file with no run"
 # a reviewer's DONE is the check with --lead (a revise verdict is a good report, exit 1 without it), and a verdict is never changed to pass a check
 for f in contract/read-only.md skills/qargi-task/SKILL.md; do

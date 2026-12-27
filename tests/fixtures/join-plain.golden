@@ -42,6 +42,18 @@ review: no review entry based on feature/plain in the history
     SHA add p1.txt
   files changed: 1 file changed, 1 insertion(+)
     p1.txt
+without the owner's words, when all of these hold (read again at the apply; the gates above are for every finish):
+  review: missing: none at this head: qargi feature review plain
+  suite: a pass at this head, and no run of it that did not pass
+  paths: none of the 1 changed path(s) is one the owner is asked about
+  rule: finish is auto and autonomy is act for app
+  seat: the project has no seat
+  checks: no other stored project of this repository has other checks
+  deploy: needs words: whether a push to develop deploys or publishes something is not answered: ask the owner once, then qargi project set app branches.develop_deploys false (it does not; a plan for the owner's words) or true (it does)
+  origin: needs words: a push to origin goes to TMP/origin.git, and the repository of the project is https://github.com/acme/app (repo.url)
+  data: needs words: QARGI_CONF is TMP/c, and the installed tool keeps it in TMP/home/.qargi/config; QARGI_STATE is TMP/s, and the installed tool keeps it in TMP/home/.qargi/state
+  tool: the installed qargi judges
+needs the owner's words: deploy,origin,data; and first a review, which is not asked for but got: qargi feature review plain
 plan token: SHA   (apply with: qargi feature finish plain --plan SHA --approved "...")
 rc=0
 ### plan record

@@ -54,8 +54,11 @@ compares them with that page.
 | [`import-path-form`](#import-path-form) | acquisition | 1 | live | The path of a pack in its source is relative and stays inside the source |
 | [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
+| [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
+| [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges |
+| [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
 | [`upgrade-needs-words`](#upgrade-needs-words) | approval | 1 | live | An upgrade goes without the owner's words only when all of its conditions hold |
 | [`upgrade-rules-unread`](#upgrade-rules-unread) | approval | 1 | live | While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag |
 | [`upgrade-unsigned`](#upgrade-unsigned) | approval | 1 | live | With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag |
@@ -393,6 +396,15 @@ compares them with that page.
 
 ## Class approval
 
+### always-ask
+
+- Rule: A verb of the owner's rule always_ask runs only with the owner's words.
+- Why: the owner put it on the list of what is asked in addition; the start of a session says so, and the verb keeps to it whoever runs it.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `the owner's rule always_ask names {verb}, and this call has no words of the owner; nothing was run`
+- Next, for a lead: say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)
+
 ### approval-missing
 
 - Rule: An apply that the owner must approve is given the owner's own words with --approved.
@@ -410,6 +422,24 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} was given --approved inside a member run or a nested call`
 - Next, for a lead: report the refusal and the plan token in your report; the lead applies the plan after the owner approves it
+
+### finish-needs-review
+
+- Rule: feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges.
+- Why: nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for.
+- Exit 1, live.
+- Fields: `branch` (ref), `head` (sha).
+- Message: `{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner`
+- Next, for a lead: get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner
+
+### finish-needs-words
+
+- Rule: feature finish goes without the owner's words only when all of its conditions hold.
+- Why: a finish moves the development branch that others use: without words it only goes where the review and the checks are what decides, and the owner kept no question.
+- Exit 1, live.
+- Fields: `branch` (ref), `conditions` (label-list).
+- Message: `the finish of {branch} has no words of the owner, and not every condition of one without them holds ({conditions})`
+- Next, for a lead: show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR
 
 ### upgrade-needs-words
 
@@ -2081,11 +2111,11 @@ compares them with that page.
 ### push-answer-unapproved
 
 - Rule: A widening of a push answer takes a plan token and the owner's words.
-- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
+- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
 - Exit 1, live.
 - Fields: none.
 - Message: `the widening of a push answer has no plan token and owner's words that cover it`
-- Next, for a lead: show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
+- Next, for a lead: show the plan of the eight push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
 - Printed at 2 sites; the catalogue lists them.
 
 ### check-answer-unapproved

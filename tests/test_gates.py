@@ -371,9 +371,9 @@ class ActorVerbTable(unittest.TestCase):
                 self.assertIn(o, flags, (area, verb, o))
 
     def test_the_one_form_of_history_that_writes_is_the_leads(self):
-        for argv in (["history"], ["history", "--kind", "review"], ["history", "show", "0123"], ["history", "stats", "--json"]):
+        for argv in (["history"], ["history", "--kind", "review"], ["history", "show", "0123"], ["history", "stats", "--json"], ["history", "--project", "repair"], ["history", "--project", "repair", "show"]):
             self.assertEqual(gate(argv), (0, ""), argv)
-        for argv in (["history", "repair"], ["history", "--project", "acme", "repair"]):
+        for argv in (["history", "repair"], ["history", "--project", "acme", "repair"], ["history", "--", "repair"], ["history", "--json", "repair"]):
             rc, err = gate(argv)
             self.assertEqual(rc, 2, argv)
             self.assertIn("a coordinator does not run history repair;", err)

@@ -483,7 +483,7 @@ def marshal_push(repo, remote, updates, atomic=False):
             return "unreachable", "refused to push %r" % clean(str(ref))
         leases.append("--force-with-lease=%s:%s" % (ref, expect))
         specs.append("%s:%s" % (new, ref))
-    args = ["push", '--porcelain', '--no-verify'] + (['--atomic'] if atomic else []) + leases + [remote] + specs
+    args = ["push", '--porcelain', '--no-verify', '--no-follow-tags', '--recurse-submodules=no'] + (['--atomic'] if atomic else []) + leases + [remote] + specs
     rc, out, err, timed_out = run_git(repo, args, timeout_secs())
     if rc == 0:
         return "ok", ""

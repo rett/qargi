@@ -11,6 +11,7 @@ LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
 import approvals as A  # noqa: E402
 import commands as C  # noqa: E402
+import finish_auto  # noqa: E402
 import rolecard as RC  # noqa: E402
 
 DOC = A.load()
@@ -135,16 +136,16 @@ class Table(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
-    def test_today_the_finish_still_asks_the_upgrade_when_a_condition_fails_and_the_go_steps_do_not(self):
-        self.assertIn("feature finish with its push", A.still_asked(DOC))
+    def test_today_the_finish_and_the_upgrade_ask_when_a_condition_fails_and_the_go_steps_do_not(self):
         for verb in ("feature finish", "upgrade"):
             self.assertEqual(A.class_of(DOC, verb), "ask")
         for verb in ("branch prune", "upstream sync", "backlog done", "feature merge"):
             self.assertEqual(A.class_of(DOC, verb), "go")
             self.assertFalse([x for x in A.still_asked(DOC) if verb in x])
-        self.assertFalse([x for x in A.runs(DOC) if "finish" in x])
-        self.assertIn("an upgrade whose conditions all hold", A.runs(DOC))
-        self.assertIn("an upgrade when a condition fails", A.still_asked(DOC))
+        for what in ("a finish", "an upgrade"):
+            self.assertIn(what + " whose conditions all hold", A.runs(DOC))
+            self.assertIn(what + " when a condition fails", A.still_asked(DOC))
+        self.assertEqual(tuple(DOC["verbs"]["feature finish"]["checks"]), finish_auto.CHECKS)
 
     def test_what_a_table_asks_less_than_another(self):
         """One change each way: what asks less is named, what asks the same or more is not."""
@@ -159,7 +160,7 @@ class Reading(unittest.TestCase):
                 (lambda d, v: (v.pop("track"), d["reads"].append("track")), "track asks less"), (lambda d, v: d["unclassed"].remove("mark") or d["reads"].append("mark"), "mark asks less"),
                 (lambda d, v: v.pop("track"), "track left the table"), (lambda d, v: (v.pop("track"), d["unclassed"].append("track")), "track left the table"),
                 (lambda d, v: d["reads"].remove("doctor"), "doctor left the table"), (lambda d, v: v["track"].update(group=None), "track differs in group"),
-                (lambda d, v: v["upgrade"]["checks"].remove("suite"), "upgrade differs in checks"), (lambda d, v: v["upgrade"].pop("checks"), "upgrade differs in checks"),
+                (lambda d, v: v["upgrade"]["checks"].remove("suite"), "upgrade differs in checks"), (lambda d, v: v["feature finish"]["checks"].remove("review"), "feature finish differs in checks"), (lambda d, v: v["upgrade"].pop("checks"), "upgrade differs in checks"),
                 (lambda d, v: v["feature verify"].update(go="any"), "feature verify differs in go"), (lambda d, v: v["tool unlink"].pop("lead"), "tool unlink differs in lead"),
                 (lambda d, v: v["feature finish"].update({"class": "lead"}), "feature finish asks less"), (lambda d, v: v["branch prune"].pop("token"), "branch prune differs in token"), (lambda d, v: v["feature verify"].update({"class": "lead"}), "feature verify asks less"),
                 (lambda d, v: v["upgrade"].update({"class": "lead"}), "upgrade asks less"), (lambda d, v: v["release publish"].update(lead="x"), "release publish differs in lead"),

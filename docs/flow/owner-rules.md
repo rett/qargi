@@ -22,9 +22,19 @@ The keys, their values and their order are data: `lib/preferences.json`.
 | `note` | two lines of 100 characters | none | person, project | no order: every change counts as less |
 | `away` | a time, at most 60 days ahead | none | person | style: a question waits, none goes away |
 
-The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up. No verb reads `finish`,
-`always_ask` and `ask_paths` yet, and the view says so: `qargi feature finish` still asks, whatever is stored. The start text of a
-session names them, so that the lead keeps to them.
+The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up.
+
+`qargi feature finish` reads `finish`, `autonomy` and `ask_paths`, the strictest over the person and every stored project of the repository. With `finish` at `auto` and
+`autonomy` at `act` a finish goes without the owner's words when its other conditions hold ([Without your words](git-flow.md#without-your-words)); with either at `ask`, or when the
+feature changes a path that `ask_paths` names, it takes them. A pattern names a path, everything under a directory, or, without a slash, a file or directory of that name anywhere; `*` stands for any text, a slash included,
+`?` for one character and `[ab]` for one of those in it. A path as it is written always names itself, brackets included (`app/[id]/page.tsx`). `**` is no more than `*`, so `docs/**/x.md` does not name `docs/x.md`; `**/x.md` names every `x.md`.
+`/`, `./` and other patterns of dots and slashes name nothing and are refused: for every path there is `finish=ask`.
+
+`always_ask` holds for every verb, at the one place all of them pass (`lib/always_ask.py`, called by `bin/qargi`). A verb on the list that runs without the owner's words, in whole or in one
+form, is refused without them (`always-ask`, exit 1, nothing was run). A form that is a word of its own (`history repair`) is found wherever the word is. The verb is the one that was called: what it runs itself on the way is not judged again. With `--approved WORDS` it runs, and the words are a line `always-ask` of the audit log when the verb
+does not record them itself. Only the plan of a verb that shows one first, a dry run and the help pass without words. The lists of the person, of each project that the call names and of those that hold the current directory count.
+A rules file that cannot be read could name any verb, so until it is repaired every such verb is refused without words. The verbs that ask by themselves (`qargi help approvals`) are not touched, and a member's run is judged by its guard.
+The start text of a session names the entries.
 
 `qargi upgrade` reads `upgrade`, `upgrade_signed` and the `autonomy` of the person. With `upgrade` at `auto` and `autonomy` at `act` an upgrade goes without the
 owner's words when its other conditions hold ([Without your words](../install-and-upgrade/README.md#without-your-words)); with either at `ask` each one takes them.

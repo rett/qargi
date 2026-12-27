@@ -21,7 +21,7 @@ looks like a token):
   no token: the call is wrapped with a null token and its whole text in output.
 
 COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
-approval, only the person's words do. A verb that has a form whose token is enough (token or go in its row of lib/approvals.json; the upgrade is one) prints a hint that names the token and no
+approval, only the person's words do. A verb that has a form whose token is enough (token or go in its row of lib/approvals.json; the upgrade and the finish of a feature are two) prints a hint that names the token and no
 --approved; COMMAND LINE has none then either. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
 wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
 --target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH); a flag written before such a verb

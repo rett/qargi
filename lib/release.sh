@@ -1392,13 +1392,16 @@ release_finish_tail() {
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then
     # the lead's own commits on the branch (a fix, the entries of a hotfix) moved it with git, so the journal is first brought up to the released head
     # (journal_reach): a run prepared before such a commit then finds the deletion too
-    if [ "$(sha_of "$BR")" = "$h" ]; then wt_drop "$BR"; g update-ref -d "refs/heads/$BR" "$h"; journal_reach local "refs/heads/$BR" "$h" "$KIND:finish"; journal_ref "$REPO" "refs/heads/$BR" "$h" "" "$KIND:finish"
+    if [ "$(sha_of "$BR")" = "$h" ]; then
+      brwt=$(wt_of "$BR")
+      if wt_drop "$BR"; then g update-ref -d "refs/heads/$BR" "$h"; journal_reach local "refs/heads/$BR" "$h" "$KIND:finish"; journal_ref "$REPO" "refs/heads/$BR" "$h" "" "$KIND:finish"
+      else echo "qargi: warning: kept $BR and its worktree $brwt: $WT_WHY. The $KIND is done and needs neither: remove the worktree, then delete the branch (git branch -D $BR)" >&2; fi
     elif branch_exists "$BR"; then echo "note: $BR is at $(sha_of "$BR") now, not at the released ${h:0:7}: it is not deleted" >&2; fi
     intent_mark "$key" branch
   fi
   if ! intent_marked "$key" audit; then audit_log "release:finish" "$PROJ $VER$(checks_audit)"; intent_mark "$key" audit; fi
   [ -z "$IGNORED" ] || echo "checks ignored on your word: $IGNORE_CHECKS"
-  echo "merged $BR into master (tagged $VER), then tag $VER (the master merge commit ${nm:0:7}) into $second (${ns:0:7})${KEEP:+; kept $BR}$([ -n "$KEEP" ] || echo "; deleted $BR")"
+  echo "merged $BR into master (tagged $VER), then tag $VER (the master merge commit ${nm:0:7}) into $second (${ns:0:7})${KEEP:+; kept $BR}$([ -n "$KEEP" ] || branch_exists "$BR" || echo "; deleted $BR")"
   [ "$second" != develop ] || parking_follow
   if [ -n "$PUSHED" ]; then
     if [ -z "$KEEP" ] && [ -n "$rb0" ]; then

@@ -133,6 +133,15 @@ full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow
 full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/gitflow.sh lib/history.py lib/lead_usage.py lib/refusals.json
 # What counts as a sign-off (lib/signoff.py), on scratch repositories and written histories: recorded on a second host, not the reference machine.
 fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check-files.json lib/history.py lib/reports.py tests/test_signoff.py
+# The finish without the owner's words (lib/finish_auto.py): its answers on scratch repositories and written histories, and the verb itself, one refusal for each condition that
+# fails alone and the completion of a finish that was cut off. Recorded on a second host, not the reference machine.
+fast | par | 300 | 13 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
+full | par | 900 | 178 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
+full | par | 900 | 171 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json lib/approvals_report.py tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
+full | par | 900 | 157 | bash tests/test_finish_auto_origin.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/signoff.py lib/prefs.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_origin.sh
+full | par | 600 | 180 | bash tests/test_finish_worktree.sh | lib/feature.sh lib/gitflow.sh lib/run_archive.py lib/legacy_runs.py tests/finish_auto_setup.sh tests/test_finish_worktree.sh
+# The rule always_ask through bin/qargi for every verb of the class table that runs without words. Recorded on a second host, not the reference machine.
+full | par | 300 | 17 | python3 tests/test_always_ask.py | bin/qargi lib/help.py lib/always_ask.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/commands.py lib/refusals.json tests/test_always_ask.py
 # The sign-off of a feature (qargi feature review), in four steps that share tests/feature_review_setup.sh: each review by the stand-in runtime is a whole local run
 # (prepare, run, verify, check, clean). Not measured on the reference machine but on a second host that carried other work; re-recorded at the next whole run.
 full | par | 900 | 148 | bash tests/test_feature_review.sh | lib/feature.sh lib/feature_review.sh lib/signoff.py lib/check-files.json lib/history.py lib/history_write.py lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/attempts.py lib/refusals.json tests/fakeprov.sh tests/feature_review_setup.sh tests/test_feature_review.sh
@@ -336,9 +345,9 @@ fast | par | 300 | 16 | python3 tests/test_sign_check.py | bin/qargi-sign-check 
 # validated, and every change of their meaning gated at leaf, parent and whole-file writes, also when nothing was stored: 87s as its builder
 # measured; budget 90s.
 full | par | 300 | 90 | python3 tests/test_owner_answers.py | lib/gated_answers.py lib/project.sh lib/release_sign.py lib/owner_sig.py lib/commands.py tests/hermetic.py
-# Push answers (lib/gated_answers.py PUSH_ANSWERS): the seven paths with their defaults and orders, push_policy, push_changed (widened, narrowed,
+# Push answers (lib/gated_answers.py PUSH_ANSWERS): the eight paths with their defaults and orders, push_policy, push_changed (widened, narrowed,
 # unchanged; the branch pattern; a value outside its order) and the verbs push-policy and push-changed: 2.0s on the test host at load 8.7
-# (not the reference machine). With the gate of project set, unset, init, new and attach (the plan of the seven rows and its token, the owner's
+# (not the reference machine). With the gate of project set, unset, init, new and attach (the plan of the eight rows and its token, the owner's
 # words, the audit line project:push-grant, a member run refused both ways): 50.3s on the test host at load 12 beside one other step (not the
 # reference machine); budget ceil(50.3 * 1.10) = 56s.
 fast | par | 300 | 56 | python3 tests/test_push_answers.py | lib/gated_answers.py lib/project.sh lib/lib.sh lib/refusals.json tests/hermetic.py

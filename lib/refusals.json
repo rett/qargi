@@ -1,6 +1,16 @@
 {
   "schema": 1,
   "codes": {
+    "always-ask": {
+      "rule": "A verb of the owner's rule always_ask runs only with the owner's words",
+      "why": "the owner put it on the list of what is asked in addition; the start of a session says so, and the verb keeps to it whoever runs it",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "the owner's rule always_ask names {verb}, and this call has no words of the owner; nothing was run",
+      "next": {"lead": "say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)", "host": "say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)"}
+    },
     "verify-env-invalid": {
       "rule": "The verify.environment answer is a valid declaration",
       "why": "the launcher judges the declaration, so one list says what is valid; a declaration with a problem would start the suite under something other than what was written",
@@ -620,6 +630,26 @@
       "fields": {"verb": "verb", "branch": "ref", "tree": "sha", "expected": "sha", "against": "enum:head,record-tree"},
       "message": "{verb}: the merge of {branch} into develop has the tree {tree}, not {expected} ({against}); this run moved nothing",
       "next": {"lead": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here", "host": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here"}
+    },
+    "finish-needs-review": {
+      "rule": "feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges",
+      "why": "nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "head": "sha"},
+      "message": "{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner",
+      "next": {"lead": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner", "host": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner"}
+    },
+    "finish-needs-words": {
+      "rule": "feature finish goes without the owner's words only when all of its conditions hold",
+      "why": "a finish moves the development branch that others use: without words it only goes where the review and the checks are what decides, and the owner kept no question",
+      "class": "approval",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "conditions": "label-list"},
+      "message": "the finish of {branch} has no words of the owner, and not every condition of one without them holds ({conditions})",
+      "next": {"lead": "show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR", "host": "show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR"}
     },
     "finish-suite-unproven": {
       "rule": "feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges",
@@ -3433,13 +3463,13 @@
     },
     "push-answer-unapproved": {
       "rule": "A widening of a push answer takes a plan token and the owner's words",
-      "why": "lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features and branches.push_develop say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give",
+      "why": "lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give",
       "class": "project-rule",
       "exit": 1,
       "status": "live",
       "fields": {},
       "message": "the widening of a push answer has no plan token and owner's words that cover it",
-      "next": {"lead": "show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower", "host": "show the plan of the seven push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower"},
+      "next": {"lead": "show the plan of the eight push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower", "host": "show the plan of the eight push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower"},
       "sites": [
         {"verbs": ["project set", "project unset"], "text": "qargi: push-answer-unapproved: PATH would widen the push answers of PROJECT (N); a widening takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: push-answer-unapproved: the answers would widen N of PROJECT (what is pushed to origin without the owner being asked each time), which no whole answers file stores: hold the push answers as they are stored or narrower (out of the file when none is stored), and widen them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}

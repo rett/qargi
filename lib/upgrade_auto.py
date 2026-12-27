@@ -12,7 +12,6 @@ The runs, the suites and the rules are read where the installed tool keeps its d
 inside the lead's own session leaves no process and no attempt there, so it is not seen."""
 import json
 import os
-import pwd
 import re
 import subprocess
 import sys
@@ -33,13 +32,9 @@ def some(items):
 class Call:
     def __init__(self, root, old, new, branch, kind, target):
         self.root, self.old, self.new, self.branch, self.kind, self.target = root, old, new, branch, kind, target
-        self.elsewhere = []
+        self.elsewhere = paths.elsewhere(root)
         for name, sub in (("QARGI_CONF", "config"), ("QARGI_STATE", "state")):
-            live, given = os.path.join(paths.live_root(), sub), os.environ.get(name)
-            if given and os.path.realpath(given) != os.path.realpath(live):
-                self.elsewhere.append("%s is %s, and the installed tool keeps it in %s" % (name, given, live))
-            os.environ[name] = os.path.realpath(live)
-        self.elsewhere += self.own_home()
+            os.environ[name] = os.path.realpath(os.path.join(paths.live_root(), sub))
         self.state = os.environ["QARGI_STATE"]
         r = subprocess.run(["git", "rev-parse", "--local-env-vars"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
         for name in r.stdout.split():                                # GIT_DIR and the like win over -C
@@ -48,25 +43,6 @@ class Call:
     def git(self, *args):
         r = subprocess.run(["git", "--no-replace-objects", "-c", "safe.directory=" + self.root, "-C", self.root, *args], stdin=subprocess.DEVNULL, capture_output=True)
         return r.returncode, r.stdout
-
-    def own_home(self):
-        """QARGI_HOME and HOME move the live place itself. The home of the user's passwd entry has a record of this tool too: its suites, runs, rules and audit log are not read."""
-        try:
-            own = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".qargi")
-        except KeyError:
-            return []
-        if os.path.realpath(own) == os.path.realpath(paths.live_root()):
-            return []
-        try:
-            with open(os.path.join(own, "config", "install.json"), encoding="utf-8") as f:
-                tool = json.load(f)["tool_root"]
-            if os.path.realpath(tool) != os.path.realpath(self.root):
-                return []
-        except (FileNotFoundError, NotADirectoryError):
-            return []
-        except (OSError, ValueError, KeyError, TypeError):
-            return ["%s has a record of an installed tool that cannot be read, and QARGI_HOME or HOME names %s" % (own, paths.live_root())]
-        return ["QARGI_HOME or HOME names %s, and this tool is installed for %s too" % (paths.live_root(), own)]
 
     def data(self):
         return some(self.elsewhere) or None
