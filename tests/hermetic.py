@@ -115,7 +115,7 @@ for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TE
     del os.environ[_k]
 # the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one;
 # and the variables the release tests' stubs read (tests/fixtures/release/gh, tests/test_release_tag_sign.sh), as in tests/hermetic.sh
-for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
+for _k in ("CLAUDECODE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
            "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE"):
     os.environ.pop(_k, None)
 # the skip report of the step: the variable is taken out of the environment, so that nothing the test starts writes there, and each skip unittest counts is a line
