@@ -611,11 +611,19 @@ finish_worktrees() {
   WTS='{}' WTLINES=''
   for b in "$@"; do
     w=$(wt_of "$b")
-    [ -n "$w" ] && [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || continue
+    [ -n "$w" ] && ! wt_dirty "$w" >/dev/null || continue
     why=''; wf=$(wt_count "$w") || { why=$wf; wf=''; }
     WTS=$(jq -c --arg b "$b" --arg w "$w" --arg f "$wf" --arg y "$why" '.[$b] = {path: $w, files: $f, why: $y}' <<<"$WTS")
     WTLINES+="worktree $b $w ${wf:-kept}"$'\n'
   done
+}
+# finish_worktree_fate WORKTREE FILES -> what finish does with the worktree now: 0 with its files in FW when it goes, 1 with the reason in FW when it stays. FILES: what the plan of the
+# finish counted; empty for a worktree that is not in it, or that it kept: only one without such files goes then
+finish_worktree_fate() {
+  ! FW=$(wt_dirty "$1") || return 1
+  FW=$(wt_count "$1") || return 1
+  if [ -n "$2" ]; then [ "$FW" = "$2" ] || { FW='its ignored or untracked files changed since the plan'; return 1; }
+  elif [ "${FW%% *}" != 0 ]; then FW="the plan of this finish did not cover the ${FW%% *} ignored or untracked file(s) in it"; return 1; fi
 }
 finish_worktree_lines() {
   local b w wf why step
@@ -626,7 +634,7 @@ finish_worktree_lines() {
       step=members; [ "$b" != "$BR" ] || step=branch
       if intent_marked "$key" "$step"; then wf=- why='the finish kept both'
       elif [ "$(wt_of "$b")" != "$w" ]; then wf=- why='it holds another branch now, or none'
-      elif why=$(wt_dirty "$w") || { [ "$wf" != - ] && why=$(wt_stuck "$w"); }; then wf=-; fi
+      elif finish_worktree_fate "$w" "${wf#-}"; then wf=$FW; else wf=- why=$FW; fi
     fi
     if [ "$wf" = - ]; then echo "worktree of $b: $w stays, and so does the branch here: $why"
     else wf=$(wt_kept_line "$wf"); echo "worktree of $b: $w is removed${wf:+ ($wf)}"; fi
@@ -642,12 +650,8 @@ finish_worktree_go() {
     why='it is still there, but holds another branch now, or none' next="and remove it yourself if nothing needs it, then qargi branch prune --project $PROJ, which deletes the branch"
   fi
   wf=$(jq -r --arg b "$1" --arg w "$w" '.[$b] // {} | if .path == $w then .files else "" end' <<<"$WTS")
-  # empty also for a worktree made after the plan and for a record from before the files were counted: only one without such files goes then
-  if [ -z "$wf" ] && [ -z "$why" ]; then
-    if ! wf=$(wt_count "$w"); then why=$wf
-    elif [ "${wf%% *}" != 0 ]; then why="the plan of this finish did not cover the ${wf%% *} ignored or untracked file(s) in it"; fi
-  fi
-  if [ -z "$why" ] && ! why=$(wt_dirty "$w") && why=$(wt_archive "$1" "$w" "$wf" feature:finish-worktree); then
+  if [ -z "$why" ] && ! finish_worktree_fate "$w" "$wf"; then why=$FW; fi
+  if [ -z "$why" ] && why=$(wt_archive "$1" "$w" "$FW" feature:finish-worktree); then
     ! wt_drop "$1" "$w" || return 0
     why=$WT_WHY
   fi
@@ -679,7 +683,7 @@ join_land() {
       w=$(held "feature/$n")
       # a branch that is not deleted stays open: it keeps its lease, as a member that moved does (only --keep keeps the branch and releases the lease)
       if [ -n "$w" ] && ! wt_in_root "$w"; then echo "note: member feature/$n is checked out in $w: it is not deleted, and so its lease is kept" >&2; continue
-      elif [ -n "$w" ] && [ -n "$(git -C "$w" status --porcelain 2>/dev/null)" ]; then echo "note: member feature/$n is checked out in $w, which has uncommitted changes: it is not deleted, and so its lease is kept" >&2; continue
+      elif [ -n "$w" ] && wt_dirty "$w" >/dev/null; then echo "note: member feature/$n is checked out in $w, which has uncommitted changes: it is not deleted, and so its lease is kept" >&2; continue
       elif ! finish_worktree_go "feature/$n"; then echo "note: member feature/$n is not deleted, and so its lease is kept" >&2; continue
       else
         g update-ref -d "refs/heads/feature/$n" "$cur"
@@ -1184,7 +1188,7 @@ feature_finish_resume() {
   RESUMING=1
   # a join: the members of the record, each asked of the marshal as at the finish
   JMEMB=$(jq -c '.ctx.members // empty' "$f")
-  WTS=$(jq -c '.ctx.worktrees // {}' "$f")   # not counted again: files that changed since the plan keep their worktree
+  WTS=$(jq -c '.ctx.worktrees // {}' "$f")
   for n in $(jq -r '.[]?.name' <<<"${JMEMB:-[]}"); do if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi; done
   tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
          | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")

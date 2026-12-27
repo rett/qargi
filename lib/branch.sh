@@ -127,7 +127,7 @@ while IFS= read -r ref; do
   into=$(merged_into "$sha" "$kind"); [ -n "$into" ] || continue
   w=$(held "$b")
   if [ -n "$w" ] && ! wt_made "$w"; then KEPT+=("$b: checked out in $w, which qargi did not make"); continue; fi
-  if [ -n "$w" ] && [ -n "$(git -C "$w" status --porcelain 2>/dev/null)" ]; then KEPT+=("$b: its worktree $w has uncommitted changes"); continue; fi
+  if [ -n "$w" ] && wt_dirty "$w" >/dev/null; then KEPT+=("$b: its worktree $w has uncommitted changes"); continue; fi
   if [ -n "$AGENTS" ]; then
     # --agents deletes branches only: no worktree is removed (git status does not list ignored files, so a clean worktree may hold some), and a branch the journal does not reach keeps its deletion for the gated prune
     if [ -n "$w" ]; then KEPT+=("$b: held by worktree $w; the gated prune removes it"); continue; fi

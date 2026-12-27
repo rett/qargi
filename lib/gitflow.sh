@@ -498,19 +498,30 @@ wt_of() { local w; w=$(held "$1"); [ -n "$w" ] && wt_in_root "$w" && echo "$w"; 
 need_free_wt() {
   local w; w=$(wt_of "$1")
   if [ -n "$w" ]; then
-    [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || die "$1 is checked out in $w, which has uncommitted changes: commit or discard them there first"
+    ! wt_dirty "$w" >/dev/null || die "$1 is checked out in $w, which has uncommitted changes: commit or discard them there first"
     return 0
   fi
   need_free "$1"
 }
-# wt_dirty WORKTREE -> 0 with the reason when it has uncommitted changes, which may be the files that a removal cut off half way deleted
-wt_dirty() { [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ] || return 1; echo "it has uncommitted changes, or a removal of it was cut off and had deleted files (git status in it lists them, git restore FILE brings one back)"; }
+# wt_dirty WORKTREE -> 0 with the reason when it has uncommitted changes, which may be the files that a removal cut off half way deleted. Without a .git file git would answer
+# for a repository above the directory: such a worktree is not dirty but stuck (wt_torn)
+wt_dirty() { [ -e "$1/.git" ] && [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ] || return 1; echo "it has uncommitted changes, or a removal of it was cut off and had deleted files (git status in it lists them, git restore FILE brings one back)"; }
 # wt_follow BRANCH NEW -> after BRANCH moved to NEW by update-ref: the clean worktree under the root that holds it is brought along
-wt_follow() { local w; w=$(wt_of "$1"); [ -z "$w" ] || git -C "$w" reset -q --hard "$2" || echo "qargi: warning: could not bring the worktree $w up to date with $1" >&2; }
+wt_follow() { local w; w=$(wt_of "$1"); [ -z "$w" ] || { ! wt_torn "$w" >/dev/null && git -C "$w" reset -q --hard "$2"; } || echo "qargi: warning: could not bring the worktree $w up to date with $1" >&2; }
+# wt_torn WORKTREE -> 0 with the reason, and the way back that loses nothing, when git does not know the directory as a worktree although the repository lists it. One
+# whose directory is gone is not: git removes it from the list, and nothing can be lost
+wt_torn() {
+  local r; r=$(printf %q "$REPO")
+  if [ ! -e "$1" ]; then return 1
+  elif [ ! -e "$1/.git" ]; then echo "its .git file is gone, as after a removal that was cut off, so git can say nothing of the files in it (git -C $r worktree repair writes it again and deletes nothing)"
+  elif ! git -C "$1" rev-parse --absolute-git-dir >/dev/null 2>&1; then echo "its .git file does not lead to the repository (git -C $r worktree repair writes it again and deletes nothing)"
+  else return 1; fi
+}
 # wt_stuck WORKTREE -> 0 with the reason, and what clears it, when git would not remove the worktree, or would take another worktree of the repository with it. Asked before a removal:
 # one that fails half way has deleted files already
 wt_stuck() {
   local l d in='' q; q=$(printf %q "$1")
+  ! wt_torn "$1" || return 0
   while IFS= read -r l; do
     case $l in
       "worktree $1") in=1;;
@@ -549,7 +560,7 @@ wt_files() {
 # wt_said TEXT -> the reason why not, of what wt_files and lib/run_archive.py said together
 wt_said() { local l; l=$(grep -m1 '^not archived: ' <<<"$1") || l="not archived: ${1%%$'\n'*}"; echo "$l"; }
 # wt_count WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when the worktree cannot go: wt_stuck, or files that cannot be archived
-wt_count() { local out; ! wt_stuck "$1" || return 1; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { out=$(wt_said "$out"); echo "its ignored or untracked files cannot be archived: ${out#not archived: }"; return 1; }; echo "$out"; }
+wt_count() { local out; [ -e "$1" ] || { echo "its directory is gone (git -C $(printf %q "$REPO") worktree prune takes it off the list)"; return 1; }; ! wt_stuck "$1" || return 1; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { out=$(wt_said "$out"); echo "its ignored or untracked files cannot be archived: ${out#not archived: }"; return 1; }; echo "$out"; }
 # wt_archive BRANCH WORKTREE COUNTED AUDIT-VERB -> 0 when the worktree may go: the files wt_count counted for the plan are in an archive and are still the same. Else the reason, and 1
 wt_archive() {
   local out n=${3%% *} name=worktree-${1//[!A-Za-z0-9._-]/-}

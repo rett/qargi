@@ -516,7 +516,7 @@ join_blocker() {
   h=$(held "$1"); [ -n "$h" ] || return 0
   w=$(wt_of "$1")
   if [ -z "$w" ]; then echo "$1 is checked out in $h, which is not a worktree qargi made under its root: the join will be refused until it is checked out elsewhere (leave the branch there, or remove that worktree)"; return 0; fi
-  [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || echo "$1 is checked out in $w, which has uncommitted changes: the join will be refused until they are committed or discarded"
+  ! wt_dirty "$w" >/dev/null || echo "$1 is checked out in $w, which has uncommitted changes: the join will be refused until they are committed or discarded"
 }
 open_release() { g for-each-ref --format='%(refname:short)' "refs/heads/${RELPREFIX}*"; }   # the open release branches
 # suite_verdict BRANCH -> SV_TEXT, the last whole-suite run recorded for the branch ("pass at this head (command: C; ran AT)"; empty when none was

@@ -84,6 +84,17 @@ plan wt; saw "^worktree of feature/wt: $W stays, and so does the branch here: it
 finish wt --plan "$TOK"; landed "$h" && stays wt && [ ! -e "$S/finish-intent/app-feature-wt.json" ] && saw "kept feature/wt and its worktree $W: it has uncommitted changes" && saw "then qargi branch prune" && ok "  the completion ends the finish and keeps both" || no "completion after a kill half way: rc=$rc $(out)"
 git -C "$W" restore VERSION; run "$DA" branch prune --project app; t=$(token); run "$DA" branch prune --project app --plan "$t"
 [ "$rc" = 0 ] && gone wt && for a in $(arch wt); do tar -tzf "$a"; done | grep -q 'run.log$' && ok "  the step it names removes both, and the first archive has what git deleted" || no "prune after a kill half way: rc=$rc $(out)"
+# a removal cut off so late that the .git file went too: git lists the worktree and can say nothing of what is left in it; a repository above it must not answer instead
+torn='its \.git file is gone, as after a removal that was cut off' fix="git -C $R worktree repair"
+open wq; W=$(wt wq); plan wq; h=$(tip feature/wq); PUSH_MODE=torn finish wq --plan "$TOK"; rm "$W/.git"; echo kept > "$W/left.log"; git init -q "$S/worktrees/app"
+plan wq; saw "^worktree of feature/wq: $W stays, and so does the branch here: $torn.*\($fix writes it again" && ok "a worktree without its .git file: the plan of the completion says that both stay, and what brings it back" || no "plan without .git: $(out)"
+finish wq --plan "$TOK"; landed "$h" && [ "$(tip feature/wq)" = "$h" ] && [ -f "$W/left.log" ] && saw "kept feature/wq and its worktree $W: $torn" && ok "  the completion ends the finish and does so" || no "completion without .git: rc=$rc $(out)"
+run "$DA" branch prune --project app; [ "$rc" = 0 ] && saw "^  kept feature/wq and its worktree $W: $torn" && ! saw "delete local feature/wq" && ok "  branch prune keeps both and names it too" || no "prune without .git: rc=$rc $(out)"
+$fix; git -C "$W" restore VERSION; run "$DA" branch prune --project app; t=$(token); run "$DA" branch prune --project app --plan "$t"
+[ "$rc" = 0 ] && gone wq && for a in $(arch wq); do tar -tzf "$a"; done | grep -q 'left.log$' && ok "  after the command it names, prune archives what was left and removes both" || no "prune after the repair: rc=$rc $(out)"
+open wr; W=$(wt wr); rm "$W/.git"; plan wr; h=$(tip feature/wr)
+saw "^worktree of feature/wr: $W stays, and so does the branch here: $torn" && finish wr --plan "$TOK" && landed "$h" && [ "$(tip feature/wr)" = "$h" ] && [ -f "$W/run.log" ] && ok "  and the plan of a finish not begun yet says it as well" || no "finish without .git: rc=$rc $(out)"
+rm -rf "$S/worktrees/app/.git"; $fix; git -C "$R" worktree remove --force "$W"
 open wo; W=$(wt wo); plan wo; h=$(tip feature/wo); PUSH_MODE=lie finish wo --plan "$TOK"; git -C "$W" checkout -q --detach; plan wo
 saw "^worktree of feature/wo: $W stays, and so does the branch here: it holds another branch now, or none$" && ok "a worktree that left its branch since: the plan of the completion does not say that it goes" || no "plan of a detached one: $(out)"
 finish wo --plan "$TOK"; landed "$h" && [ "$(tip feature/wo)" = "$h" ] && [ -f "$W/run.log" ] && saw "kept feature/wo and its worktree $W: it is still there, but holds another branch now, or none" && ok "  and the completion keeps both and says so" || no "completion of a detached one: rc=$rc $(out)"
