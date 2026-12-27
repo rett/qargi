@@ -2268,7 +2268,7 @@ COMMANDS = {
                  "(prefs-terminal, exit 2, with the command to run there): the strict value of a choice taken back, its loose value written down, a word taken off a list, every change of a note (it can say anything) and "
                  "every key this version does not know. For a project the change is judged on the project's own rules, so its loose value needs the terminal also where the person has none. "
                  "A value that is not known reads as the one that asks most, and a file that cannot be read makes every normal operation read as asked, and upgrade_signed as required. "
-                 "No rule passes a failed or missing check, none is an approval of an act, and none shortens what is asked each time (qargi help approvals). It does not prove who stored it: a lead runs as your user, so it "
+                 "prefs show says for each key whether a verb holds it or the session is only told it: autonomy is held for a finish and an upgrade alone. No rule passes a failed or missing check, none is an approval of an act, and none shortens what is asked each time (qargi help approvals). It does not prove who stored it: a lead runs as your user, so it "
                  "could write the file by hand or start a process that looks like your terminal; a change made here has a line in the audit log (the keys and which way they went, never the values). "
                  "A member's run is refused every one of these verbs (member-lead-verb, exit 2)."),
         "scripts": ["prefs.py"],

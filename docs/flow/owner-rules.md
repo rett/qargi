@@ -9,18 +9,21 @@ collected; what its verb needs no words for runs by itself once its checks pass.
 
 The keys, their values and their order are data: `lib/preferences.json`.
 
-| Key | Values | Built in | For | Asks less, not set, asks more |
-|---|---|---|---|---|
-| `questions` | `choices`, `chat` | `choices` | person, project | style |
-| `wording` | `default`, `plain` | `default` | person, project | style |
-| `autonomy` | `act`, `ask` | `act` | person, project | `act`, not set, `ask` |
-| `finish` | `auto`, `ask` | `auto` | person, project | `auto`, not set, `ask` |
-| `upgrade` | `auto`, `ask` | `auto` | person | `auto`, not set, `ask` |
-| `upgrade_signed` | `any`, `required` | `any` | person | `any`, not set, `required` |
-| `always_ask` | verbs that `qargi help approvals` names, at most 40 | none | person, project | a word added asks more, a word gone asks less |
-| `ask_paths` | path patterns without blanks, at most 20 | none | person, project | a word added asks more, a word gone asks less |
-| `note` | two lines of 100 characters | none | person, project | no order: every change counts as less |
-| `away` | a time, at most 60 days ahead | none | person | style: a question waits, none goes away |
+| Key | Followed by | Values | Built in | For | Asks less, not set, asks more |
+|---|---|---|---|---|---|
+| `questions` | told to the session | `choices`, `chat` | `choices` | person, project | style |
+| `wording` | told to the session | `default`, `plain` | `default` | person, project | style |
+| `autonomy` | held for a finish and an upgrade, told for the rest | `act`, `ask` | `act` | person, project | `act`, not set, `ask` |
+| `finish` | held by the verb | `auto`, `ask` | `auto` | person, project | `auto`, not set, `ask` |
+| `upgrade` | held by the verb | `auto`, `ask` | `auto` | person | `auto`, not set, `ask` |
+| `upgrade_signed` | held by the verb | `any`, `required` | `any` | person | `any`, not set, `required` |
+| `always_ask` | held by every verb on it | verbs that `qargi help approvals` names, at most 40 | none | person, project | a word added asks more, a word gone asks less |
+| `ask_paths` | held by a finish | path patterns without blanks, at most 20 | none | person, project | a word added asks more, a word gone asks less |
+| `note` | told to the session | two lines of 100 characters | none | person, project | no order: every change counts as less |
+| `away` | told to the session | a time, at most 60 days ahead | none | person | style: a question waits, none goes away |
+
+Held means that a verb refuses what the rule does not allow. Told means that the session gets the rule as text at its start, and nothing checks that it follows it. `qargi prefs show` says it for each key.
+`autonomy` is both. With `ask`, `qargi feature finish` and `qargi upgrade` take your words; every other verb runs as before, and the session is only told to ask you first. To have a verb refuse without your words, put it on `always_ask`.
 
 The project's value wins over the person's, and the person's over the built-in one. Lists and notes add up.
 
