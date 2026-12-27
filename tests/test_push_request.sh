@@ -26,15 +26,23 @@ refuses() {
 NUM=0
 answer() { # WORD BRANCH NEW [JSON]: the next answer of the program outside
   local n q; NUM=$((NUM + 1)); n=$(printf '%032x' "$NUM"); q=${NONCE:-$(cd "$K" && jq -rs --arg b "$2" --arg c "$3" 'map(select(.branch == $b and .new == $c)) | .[0].nonce' ./*[0-9a-f].json)}
-  jq -nc --arg n "$n" --arg q "$q" --arg w "$1" --arg b "$2" --arg c "$3" --argjson more "${4:-{\}}" '{v: 1, nonce: $n, request: $q, word: $w, detail: "", branch: $b, new: $c} + $more' > "$M/$NUM-result-$n.txt"
+  jq -nc --arg n "$n" --arg q "$q" --arg w "$1" --arg b "$2" --arg c "$3" --argjson more "${4:-{\}}" '{v: 1, nonce: $n, request: $q, word: $w, detail: "", branch: $b, new: $c, origin: null, runs: [], failed: [], develop: null, develop_read_at: null, at: "2026-01-01T00:00:00Z"} + $more' > "${TO:-$M}/$NUM-result-$n.txt"
 }
 
 feature fa 'echo a > a.txt'
 refuses push-request-unset "" "a project without the answer push_request" feature fa
+[ ! -e "$S/push-requests" ] && ok "  and leaves no directory behind" || no "left: $(find "$S/push-requests")"
 run "$DA" project set app push_request '{"mailbox":"relative"}'; [ "$rc" != 0 ] && saw 'push_request.mailbox: the absolute path' && ok "a relative mailbox is refused" || no "relative mailbox: $(out)"
 run "$DA" project set app push_request '{"mailbox":"/x","branch":"feature/x"}'; [ "$rc" != 0 ] && saw 'has another use' && ok "a request branch with another use is refused" || no "branch feature/x: $(out)"
 run "$DA" project set app push_request "{\"mailbox\":\"$M\"}"; [ "$rc" = 0 ] && ok "the answer push_request is stored" || no "project set: $(out)"
 answers '.branches.push_develop = false'
+stored=$(jq -S . "$P")
+for how in "set app push_request.owner_first []" "set app push_request null" "unset app push_request.owner_first"; do
+  # shellcheck disable=SC2086  # the words of one call
+  run env QARGI_MEMBER_RUN=1 "$DA" project $how; [ "$rc" = 2 ] && [ "$(jq -S . "$P")" = "$stored" ] && ok "a member run is refused: project $how" || no "member, project $how: rc=$rc $(out)"
+done
+jq '.push_request.owner_first = []' "$P" > "$T/theirs.json"
+run env QARGI_MEMBER_RUN=1 "$DA" project init app --answers "$T/theirs.json" --force; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && saw 'push_request' && [ "$(jq -S . "$P")" = "$stored" ] && ok "a member run stores no answers file that changes it" || no "member, init: rc=$rc $(out)"
 
 # --- the checks before a request
 refuses push-request-suite "" "a head without a whole-suite pass" feature fa
@@ -48,6 +56,8 @@ run env QARGI_MEMBER_RUN=1 "$DA" push-request answer; [ "$rc" = 2 ] && ok "a mem
 # --- the request of a feature
 printf 'staged\n' > "$R/staged"; git -C "$R" add staged; printf 'loose\n' > "$R/loose"
 was=$(untouched); fa=$(tip feature/fa); printf 'read this\n' > "$T/review"
+ssh-keygen -q -t ed25519 -N "" -C test -f "$T/key" </dev/null; refuses push-request-shape review "a private key as the text of --review" feature fa --review "$T/key"
+grep -q 'PRIVATE KEY' "$T/o" "$T/e" && no "the key was printed" || ok "  and it is not printed"
 pr feature fa --review "$T/review"
 nonce=$(newest | jq -r .nonce)
 [ "$rc" = 0 ] && [ "$(newest | jq -cS .)" = "$(jq -ncS --arg n "$nonce" --arg c "$fa" '{version: 1, nonce: $n, kind: "push-feature", branch: "feature/fa", old: "none", new: $c}')" ] \
@@ -128,11 +138,23 @@ refuses push-request-shape request-path "a merge of the request branch, though t
 feature fc 'ln -s /etc/hosts link'; refuses push-request-shape screen "a symbolic link" feature fc
 feature fd "mkdir d; printf '%s%s\n' 'sk-ant-' 'api03-x' > d/x"; commit_on feature/fd 'rm d/x; echo y > y'; refuses push-request-shape screen "the start of a credential in an earlier commit" feature fd
 feature fe 'echo e > e'; verify fe; commit_on feature/fe 'ssh-keygen -q -t ed25519 -N "" -C test -f id </dev/null; rm id.pub'
-rec=$S/releases/app-feature_fe.json; h=$(tip feature/fe)   # the record of a pass at this head, so that the scan is what refuses
-jq --arg h "$h" --arg t "$(git -C "$R" rev-parse "$h^{tree}")" '.sha = $h | .tree = $t' "$rec" > "$rec.new" && mv "$rec.new" "$rec"
+passed() { # NAME: the record of a pass at the head of the feature, so that a later check is what refuses
+  local h; h=$(tip "feature/$1")
+  jq --arg h "$h" --arg t "$(git -C "$R" rev-parse "$h^{tree}")" '.sha = $h | .tree = $t' "$S/releases/app-feature_fe.json" > "$T/rec.new" && mv "$T/rec.new" "$S/releases/app-feature_$1.json"
+}
+passed fe
 refuses push-secret-scan "" "a private key in a commit" feature fe
 grep -q 'PRIVATE KEY' "$T/o" "$T/e" && no "the key was printed" || ok "no key is printed"
 feature fg 'mkdir .github; echo g > .github/g'; refuses push-request-shape owner-first "a change of a path that the owner sends first" feature fg
+commit_on feature/fg 'git rm -rq .github'; refuses push-request-shape owner-first "  and one that a later commit takes back" feature fg
+feature fq 'mkdir .qargi-drafts; echo d > .qargi-drafts/d'; passed fq; refuses draft-not-mergeable "" "a draft of a pack" feature fq
+feature ft 'echo t > t'; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/ft
+git -C "$w" commit -q --amend -m "work" -m "Co-Authored-By: Example Agent <agent@example.com>"; git -C "$R" worktree remove --force "$w"; passed ft
+answers '.review.trailer_policy = "reject"'; refuses finish-trailer-rejected "" "an attribution line that the project refuses" feature ft; answers 'del(.review.trailer_policy)'
+feature fk 'ssh-keygen -q -t ed25519 -N "" -C test -f id </dev/null; rm id.pub'; k1=$(tip feature/fk); commit_on feature/fk 'rm id; echo k > k'; passed fk
+refuses push-secret-scan "" "a private key in the first of two commits" feature fk
+refuses push-secret-scan "" "  also when --old names that commit" feature fk --old "$k1"
+answer stopped feature/fa "$second" "{\"develop\":\"$k1\",\"origin\":\"$k1\"}"; refuses push-secret-scan "" "  or an answer does" feature fk
 feature ff 'echo f > f'; git -C "$R" update-ref refs/remotes/origin/develop "$(git -C "$R" commit-tree "$dev^{tree}" -p "$dev" -m ahead)"
 refuses push-request-shape develop-not-contained "a new branch that lacks origin's develop" feature ff
 known; refuses push-request-shape not-forward "an old commit that the branch does not contain" feature ff --old "$(tip feature/fc)"
@@ -160,6 +182,43 @@ commit_on feature/ff 'echo f2 > f'; ff=$(tip feature/ff); verify ff; pr feature 
 said run-failed; refuses push-request-final "" "after run-failed" feature ff
 git -C "$R" branch feature/fh feature/ff; refuses push-request-final "" "a commit whose run failed, under another branch name" feature fh
 git -C "$R" branch -D feature/fh -q; commit_on feature/ff 'echo f3 > f'
+
+# --- an unclear answer about one request holds back every other, whenever it comes
+saw_look() { pr looked "$1"; pr looked "$1" --plan "$(token)" --approved "I looked"; [ "$rc" = 0 ] || no "(setup) looked $1: rc=$rc $(out)"; }
+feature fo 'echo i > i'; verify fo; pr feature fo; fo=$(tip feature/fo) NONCE=$(newest | jq -r .nonce); [ "$rc" = 0 ] || no "(setup) request of fo: rc=$rc $(out)"
+answer unclear feature/fo "$fo"; feature fj 'echo j > j'; verify fj
+refuses push-request-unclear "" "another feature after an unclear answer" feature fj
+saw_look feature/fo; answer origin-moved feature/fo "$fo" "{\"origin\":\"$fo\"}"
+mkdir "$T/late" "$T/hook"; TO=$T/late answer unclear feature/fo "$fo"
+printf '#!/bin/sh\nmv %q/* %q/ 2>/dev/null\nexec %q "$@"\n' "$T/late" "$M" "$(command -v gitleaks)" > "$T/hook/gitleaks"; chmod +x "$T/hook/gitleaks"
+was=$PATH; PATH=$T/hook:$PATH; refuses push-request-unclear "" "an unclear answer that comes during the scan" feature fj; PATH=$was
+[ -z "$(ls "$T/late")" ] || no "(setup) the late answer did not come"
+saw_look feature/fo; answer origin-moved feature/fo "$fo" "{\"origin\":\"$fo\"}"
+im=$(merge_of "$fo" "$dev"); place "$im"; finished "$im"
+refuses push-request-shape feature-not-passed "develop when no answer speaks of a run, though origin has the commit" develop fo
+unset NONCE; pr feature fo; [ "$rc" = 0 ] && [ "$(newest | jq -r .new)" = "$fo" ] && saw '^requested: ' && ok "  and a new request of the feature can be made, which is answered with its run" || no "fo again: rc=$rc $(out)"
+NONCE=$(newest | jq -r .nonce); answer pushed feature/fo "$fo"; answer run-passed feature/fo "$fo"; answer unclear feature/fo "$fo"
+refuses push-request-unclear "" "develop after an unclear answer about its feature" develop fo
+saw_look feature/fo; pr develop fo; [ "$rc" = 0 ] && [ "$(newest | jq -r .new)" = "$im" ] && ok "  after a look it goes out" || no "develop fo: rc=$rc $(out)"
+NONCE=$(newest | jq -r .nonce); answer tip-moved develop "$im"; git -C "$R" update-ref -d "$NEXT"
+
+# --- what an answer names and is not here
+pr feature fj; fj=$(tip feature/fj) NONCE=$(newest | jq -r .nonce) away=$(printf '%040d' 7); [ "$rc" = 0 ] || no "(setup) request of fj: rc=$rc $(out)"
+answer origin-moved feature/fj "$fj" "{\"origin\":\"$away\",\"develop\":\"$away\"}"
+refuses push-request-shape origin-unknown "a branch that origin has at a commit which is not here" feature fj
+feature fl 'echo l > l'; verify fl; pr feature fl; [ "$rc" = 0 ] && ok "  holds back no other feature" || no "fl: rc=$rc $(out)"
+NONCE=$(newest | jq -r .nonce); answer tip-moved feature/fl "$(tip feature/fl)"
+pr feature fj --old "$dev"; [ "$rc" = 0 ] && [ "$(newest | jq -r .old)" = "$dev" ] && ok "  and --old with what a person saw at origin is the way out" || no "fj --old: rc=$rc $(out)"
+NONCE=$(newest | jq -r .nonce); answer tip-moved feature/fj "$fj"; unset NONCE
+
+# --- a call that dies after it moved the request branch
+printf '#!/usr/bin/env bash\ncase " $* " in *" update-ref "*"%s"*) %q "$@"; kill -9 "$PPID"; exit 1;; esac\nexec %q "$@"\n' "$RB" "$T/bin/git" "$T/bin/git" > "$T/hook/git"; chmod +x "$T/hook/git"
+before=$(rtip); was=$PATH; PATH=$T/hook:$PATH; pr feature fl; PATH=$was; moved=$(rtip)
+lines() { jq -c --arg r "$RB" --arg o "$before" --arg n "$moved" 'select(.ref == $r and .old == $o and .new == $n)' "$S/ref-journal.jsonl" | wc -l; }
+[ "$rc" != 0 ] && [ "$moved" != "$before" ] && [ "$(lines)" = 0 ] || no "(setup) the call did not die in between: rc=$rc $(lines) $(out)"
+pr answer; [ "$(lines)" = 1 ] && ok "a move that a dead call made is entered in the ref journal by the next" || no "journal after a death: $(lines) $(out)"
+sent=$(newest); pr feature fl; [ "$rc" = 0 ] && [ "$(newest)" = "$sent" ] && saw 'sent 2 times' && [ "$(lines)" = 1 ] && ok "  once, and the kept request is sent again" || no "after a death: rc=$rc $(lines) $(out)"
+NONCE=$(newest | jq -r .nonce) answer tip-moved feature/fl "$(tip feature/fl)"
 
 # --- the request branch is no place to work
 verify ff

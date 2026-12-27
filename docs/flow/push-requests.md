@@ -22,7 +22,10 @@ qargi project set PROJECT push_request '{"mailbox": "/path/mailbox"}'
 | `owner_first` | the paths that only the owner changes at origin, as a list | `[".github"]` |
 
 Without the answer every verb refuses (`push-request-unset`). `qargi project validate` checks its form. A member cannot set it, and
-cannot run the verbs. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
+cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it: another machine has its own mailbox. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
+
+The mailbox has to be read-only inside the session, for the lead and for the members: qargi believes a file there that has the form and
+names a request that was made here. Nothing in qargi keeps a program that can write there from putting an answer into it.
 
 ## The verbs
 
@@ -40,9 +43,19 @@ The order for one feature: `feature verify`, `push-request feature`, wait for `r
 and the plan, and its line in the ref journal is the only proof of that. It does not make merges on `next` yet. When it does, it writes
 that line (the verb is `evidence` in `lib/push-request.json`). A merge made there by hand has no proof and is not requested.
 
+Three things about the branch `next`, for whoever makes the merges there:
+
+- The message of the merge says `Merge branch 'feature/NAME' into develop`. The one git writes by itself names the branch `next`, and
+  would be public with the commit.
+- The branch is never moved between a request and `pushed` or a final refusal. A moved branch is answered `tip-moved`, which is final
+  for that request.
+- A request whose last answer may still change (Again: same) stays open outside when it is given up, and its merge holds back every
+  feature that contains it. To close it, let `next` stand at another commit, the merge made anew, and send the old request once more:
+  `push-request develop NAME --commit OLD_MERGE`. The answer `tip-moved` closes it.
+
 The request branch is written with git plumbing. The work tree, the index and `HEAD` are not touched, the branch is never checked out,
 and it must never be merged: a commit that holds the folder of the requests is refused. Each move of it is in the ref journal, so an
-open run of a member stays valid.
+open run of a member stays valid. When a call dies between the move and its line, the next call of any of these verbs writes the line.
 
 ## The form of a request
 
@@ -73,17 +86,30 @@ A check that fails or cannot be made refuses the request, and no option waives o
 - The branch stands exactly at `new`, and every commit is named in full and is in the repository.
 - The push only moves the branch forward from `old`. A new feature branch contains origin's develop.
 - No feature branch carries a merge of develop that origin does not have yet: that merge is sent first.
-- The paths of `owner_first` are exactly as origin's develop has them. A change there goes out by the owner first.
+- The paths of `owner_first` are exactly as origin's develop has them, and no commit to send changes them, also when a later one takes
+  the change back. A change there goes out by the owner first.
 - For develop: the branch `next` stands exactly at `new`; the ref journal has the `feature finish` that put it there; `new` has two
   parents, `old` and then `head`; `head` contains `old` and has the same files as the merge; `head` was requested as that feature, and
   the last answer about its run says that it passed.
 - The whole suite passed at the head of the feature, with the tests and the environment as they are now, as `feature finish` needs it.
-- The [secret scan](../members-and-providers/verification-lifecycle.md) of the commits to send passes.
+- The [secret scan](../members-and-providers/verification-lifecycle.md) of the commits to send passes, and that of the text of `--review`.
+- No commit to send has an attribution line that the project refuses (`review.trailer_policy`), and none adds a draft of a pack below
+  `.qargi-drafts/`.
 - No commit to send holds the path `r`, a symbolic link, a submodule, a file over 4 MiB, a file with the name of a credential store, or
   the start of a credential in a file, a path or a message. Every commit is read, not only the last.
-- No other request is without an answer (`push-request-open`), and no answer waits for a person (`push-request-unclear`).
+- No other request is without an answer (`push-request-open`), and no answer to any request waits for a person
+  (`push-request-unclear`). This is asked before the checks and again right before the write.
 
-What origin has is read from the answers and from `refs/remotes/origin/`. When both say nothing, or do not agree, give it with `--old`.
+A feature request needs no review: nothing is merged by it. For develop the review is the one that `feature finish` asked for.
+
+What origin has is what `refs/remotes/origin/` says and what an answer to a request made here says was pushed. The commits to send,
+which are scanned, start there. A commit that an answer or `--old` merely names never shortens that range:
+
+- `--old` for a feature sets the `old` of the request. When nothing else says that origin has it, the scan starts at origin's develop.
+- When the last answer says that origin has the branch at a commit that is not in the repository, the feature is refused
+  (`origin-unknown`); the other features are not. The way out: bring the commit in, or give what a person saw at origin with `--old`.
+- For develop there is no such option. Bring in what origin has, so that `refs/remotes/origin/develop` stands there. In a session
+  that cannot fetch, whoever runs the program outside supplies it, as a bundle for example.
 
 qargi cannot check what only the outside knows: what origin holds at that moment, and what its own rules say.
 
@@ -104,7 +130,9 @@ does depends on the last answer (the column "Again" in the table below):
 An answer is one line of JSON in `MAILBOX/NUMBER-result-NONCE.txt`, at most 64 KiB. This NONCE belongs to the delivery, not to the
 request: the key `request` holds the nonce of the request, and qargi matches on it. When `branch` or `new` differs from the kept request,
 the file counts as malformed. The keys are `v` (1), `nonce`, `request`, `word`, `detail`, `kind`, `branch`, `new`, `origin`, `runs`, `failed`,
-`develop`, `develop_read_at` and `at`. More than one answer may belong to a request; the one with the highest number counts, notes aside.
+`develop`, `develop_read_at` and `at`; all but `kind` are always there. Objects and lists are nested at most 16 deep. More than one
+answer may belong to a request; the one with the highest number counts, notes aside. When two have the same number and differ in more
+than `nonce` and `at`, nobody knows which came last: a person has to look, and neither counts as a push or a passed run.
 
 An answer is data. No word in it is an approval, and qargi prints its text quoted, with every special character escaped.
 
@@ -144,7 +172,8 @@ nothing: the exit code stays the one of the last other answer. The key `kind`, w
 
 Two cases are read differently from their word:
 
-- `origin-moved` with `origin` equal to our `new`: origin has the commit already. It counts as pushed.
+- `origin-moved` with `origin` equal to our `new`: origin has the commit already. It counts as pushed (exit 0), but it says nothing about
+  a run. For a feature the same verb makes a new request, whose answers do.
 - A word that is not in the table, a file that is too large, is no regular file, is a link or does not have the form: never success. It
   is exit 4 while the request is not settled.
 
@@ -157,8 +186,8 @@ qargi push-request looked develop                                     # prints t
 qargi push-request looked develop --plan TOKEN --approved "the words of the person who looked"
 ```
 
-This covers exactly the answers shown; a later one needs a look of its own. It sends nothing: run `push-request develop NAME`
-again after it. `looked` also closes a request that never got an answer, so that another one can be made.
+Until then no request goes out, of whatever branch. The look covers exactly the answers shown; a later one needs a look of its own. It
+sends nothing: run `push-request develop NAME` again after it. `looked` also closes a request that never got an answer, so that another one can be made.
 
 ## Limits
 

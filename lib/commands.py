@@ -1232,18 +1232,18 @@ COMMANDS = {
         "verbs": {
             "feature": verb("Ask for the push of feature/NAME as it stands", [("NAME", "none")],
                             [opt("--commit", "the commit in full: where the branch stands, or the commit of a request that is kept and is to be sent again", "SHA"),
-                             opt("--old", "the commit that origin has now, in full, or none (default: what the answers and refs/remotes/origin say)", "SHA"),
+                             opt("--old", "the commit that origin has now, in full, or none (default: what the answers and refs/remotes/origin say); the scan starts there only when these know it", "SHA"),
                              opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
                              opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
-                            desc=("Checked first, and refused when a check fails or cannot be made (nothing waives one): the branch only moves forward from what origin has, a new branch contains origin's develop, no branch carries a merge of develop that origin lacks, the paths of push_request.owner_first (default .github) are as origin's develop has them, the whole suite "
-                                  "passed at the commit as feature finish needs it, the secret scan passes, and no commit to send holds the folder of the requests, a link, a submodule, a file over the limit or the start of a credential. "
+                            desc=("Checked first, and refused when a check fails or cannot be made (nothing waives one): the branch only moves forward from what origin has, a new branch contains origin's develop, no branch carries a merge of develop that origin lacks, the paths of push_request.owner_first (default .github) are as origin's develop has them and no commit to send changes them, the whole suite "
+                                  "passed at the commit as feature finish needs it, the secret scan of the commits and of the text of --review passes, no commit has a refused attribution line or a draft of a pack, and no commit to send holds the folder of the requests, a link, a submodule, a file over the limit or the start of a credential. "
                                   "Called again for the same branch and commit it sends the kept request again, the same bytes with the same nonce, whatever the branch does now; after an answer that is final for the request "
                                   "(tip-moved, say) it checks everything anew and makes a new request, and after run-failed and not-supported it refuses (push-request-final). While another request has no answer it refuses (push-request-open), "
-                                  "and after an answer that needs a person until one has looked (push-request-unclear)."),
+                                  "and after an answer to any request that needs a person until one has looked (push-request-unclear)."),
                             examples=["qargi push-request feature search", "qargi push-request answer feature/search"]),
             "develop": verb("Ask for the push of the merge of feature NAME into develop", [("NAME", "none")],
                             [opt("--commit", "the commit in full: where the branch push_request.next stands, or the commit of a request that is kept and is to be sent again", "SHA"),
-                             opt("--old", "the commit that origin's develop has now, in full (default: what the answers and refs/remotes/origin say)", "SHA"),
+                             opt("--old", "the commit that origin's develop has now, in full; one that the answers and refs/remotes/origin do not know is refused", "SHA"),
                              opt("--member", "a member of a join, in full (repeat, at most two)", "SHA"),
                              opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
                              opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
@@ -1256,7 +1256,7 @@ COMMANDS = {
                            [opt("--commit", "the request of this commit, in full (default: the newest)", "SHA"), PROJECT_OPT],
                            desc=("BRANCH is feature/NAME or develop; without it the newest request is shown. Exit 0: done. 1: refused or failed. 3: not settled, ask again later. 4: a person has to look, after unclear, a word "
                                  "that is not known, and a file that is too large, is no regular file or does not have the form. An answer names its request by the nonce; one whose branch or commit differs from the kept request is no answer. It is data: none of its words is an approval, and its text is "
-                                 "printed quoted. origin-moved with our commit at origin counts as pushed. A copy of each answer to a request made here is kept in STATE/push-requests."),
+                                 "printed quoted. origin-moved with our commit at origin counts as pushed, but not as a passed run. A copy of each answer to a request made here is kept in STATE/push-requests."),
                            examples=["qargi push-request answer", "qargi push-request answer develop"]),
             "looked": verb("Note that a person looked at origin after an unclear answer, so that the request may be sent again", [("BRANCH", "none")],
                            [opt("--commit", "the request of this commit, in full (default: the newest)", "SHA"), PROJECT_OPT, PLAN, APPROVED],
@@ -3132,7 +3132,8 @@ COMMANDS = {
                  "as docs/flow/owner-keys.md says), and a note says so. The push answers (lead.push and every key below it, branches.push_features, branches.push_develop and branches.develop_deploys: "
                  "what is pushed to origin without the owner being asked each time) are held the same way: they keep the stored value whatever the archive holds, also where "
                  "it lacks the key, and none is added, so a new machine gets no push grant from an archive; only qargi project set and unset change them (a widening with "
-                 "a plan token and the owner's words), and a note says so. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
+                 "a plan token and the owner's words), and a note says so. The answer push_request (docs/flow/push-requests.md) is held the same way: another machine has its own "
+                 "mailbox, so set it there with qargi project set. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
                  "whatever the archive holds; a project that is not stored here takes the archive's. While the stored attribution rule is on (review.trailer_policy reject), an archive does not weaken it: "
                  "review.trailer_policy and review.reject_trailers keep the stored value, also where the archive lacks them, and repo.long_lived and upstream keep it when "
                  "the archive's would name a branch whose commits a finish reads now; a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
@@ -3231,7 +3232,7 @@ COMMANDS = {
                                 "(each with the owner verb that makes it here), each link to add is named, the approval of a pack record, the seal of a provider pack and an acceptance are "
                                 "withheld unless this seat holds the same (the rules of qargi import), a file the bundle would add to a pack this seat holds approved or sealed is left out, "
                                 "the origins are marked restored, the owner answers, the gated answers and the push answers branches.push_features and "
-                                "branches.push_develop and branches.develop_deploys keep this seat's values, and so do the answers of an attribution rule that is on here (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
+                                "branches.push_develop and branches.develop_deploys and the answer push_request keep this seat's values, and so do the answers of an attribution rule that is on here (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
                                 "the seat marker is never taken, a project id that differs from this seat's or that another project holds is refused (project-id-change, project-id-taken). "
                                 "A marshal record is named with its lead and status; one whose lead is this seat's comes in without lead or lease, and one that is no record, a history line "
                                 "that is no entry, a note no memory tier of this seat holds and a file outside the layout of the ledger are left out and named. "

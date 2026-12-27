@@ -162,7 +162,7 @@ echo 'hidden' > "$A/home/.qargi/memory/projects/app/roles/build/.cache"
 # placeholder in a command, and an owner answer
 jq '.marshal = {seat:{mode:"managed", assignment_dir:"/x/seat/assign", projection_dir:"/x/seat/proj"}}
   | .lead = {push:{key:"/x/seat/push_key"}} | .api = {auth_token:"abc123"} | .upstream = {url:"https://bob:pw@example.net/up/app"}
-  | .test_command = "make -C /dev/null check" | .lint_command = "echo ${REPO} is literal" | .owner = {name:"o1"}' "$A/c/projects/app.json" > "$T/ans" && cp "$T/ans" "$A/c/projects/app.json"
+  | .test_command = "make -C /dev/null check" | .lint_command = "echo ${REPO} is literal" | .owner = {name:"o1"} | .push_request = {mailbox:"/their/mail"}' "$A/c/projects/app.json" > "$T/ans" && cp "$T/ans" "$A/c/projects/app.json"
 
 # ---- export ------------------------------------------------------------------------------------------------------------------------
 X=$T/x; mkdir -p "$X"
@@ -344,6 +344,7 @@ grep -q "accepted marks withheld: 1" "$P" && ok "import plan: the accepted marks
 grep -qF "link to add: s1 at scope project project app" "$P" && ok "import plan: each link to add shown" || no "plan links: $(grep -n link "$P")"
 grep -qF "approval withheld: config/packs/skills/s1/.pack.json (approve it here: qargi skill seal s1)" "$P" && grep -qF "seal withheld: config/packs/providers/p1/.pack.json (seal it here: qargi provider seal p1)" "$P" \
   && grep -qF "acceptances withheld: 1 of config/packs/accepted.json" "$P" && ok "import plan: each approval, seal and acceptance withheld is shown" || no "plan library: $(sed -n '/step library/,/step marshal/p' "$P")"
+grep -qF "held: push_request (where the push requests of this seat go" "$P" && ok "import plan: push_request held" || no "plan push_request: $(sed -n '/step answers/,/step library/p' "$P")"
 grep -qF "held: owner (an owner answer" "$P" && ok "import plan: the owner answer held" || no "plan held: $(sed -n '/step answers/,/step library/p' "$P")"
 grep -q "archived as facts in $B/s/lead-state/imported/" "$P" && ok "import plan: the release records archived where no release verb reads them" || no "plan release: $(sed -n '/step release/,/step checks/p' "$P")"
 grep -q "^  create refs/heads/agent/a1 " "$P" && grep -q "^  create refs/heads/feature/f2 " "$P" && ok "import plan: the refs it makes" || no "plan refs: $(sed -n '/step repo/,/step answers/p' "$P")"
@@ -372,8 +373,8 @@ al=$(tail -1 "$B/s/audit.log" 2>/dev/null)
 BB=$B/c/projects/app.json
 [ "$(jq -r .repo.path "$BB")" = "$R2" ] && ok "import: the answers name the new clone" || no "answers: $(cat "$BB" 2>&1)"
 [ "$(jq -r .lint_command "$BB")" = 'echo ${REPO} is literal' ] && [ "$(jq -r .test_command "$BB")" = 'make -C /dev/null check' ] && ok "import: a literal \${REPO} in a command stays literal; the command naming /dev/null as it was" || no "commands: $(jq -c '[.test_command,.lint_command]' "$BB")"
-jq -e '(has("owner") | not) and ((.marshal // {}) | has("seat") | not)' "$BB" >/dev/null && [ "$(jq -r .id "$BB")" = "$PID" ] \
-  && ok "import: the owner answer and the seat marker are not taken; the project id is" || no "answers held: $(cat "$BB")"
+jq -e '(has("owner") or has("push_request") | not) and ((.marshal // {}) | has("seat") | not)' "$BB" >/dev/null && [ "$(jq -r .id "$BB")" = "$PID" ] \
+  && ok "import: the owner answer, push_request and the seat marker are not taken; the project id is" || no "answers held: $(cat "$BB")"
 cmp -s "$A/s/features/app-f1.json" "$B/s/features/app-f1.json" && cmp -s "$A/s/history/app.jsonl" "$B/s/history/app.jsonl" \
   && cmp -s "$A/c/packs/skills/s1/SKILL.md" "$B/c/packs/skills/s1/SKILL.md" && cmp -s "$A/home/.qargi/memory/projects/app/roles/build/note.md" "$B/home/.qargi/memory/projects/app/roles/build/note.md" \
   && ok "import: records, history, pack files and memory byte for byte at their places" || no "import: a file differs or is missing: $(find "$B" -path "$R2" -prune -o -type f -print | head -30)"

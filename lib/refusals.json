@@ -3625,7 +3625,7 @@
       }
     },
     "push-request-unclear": {
-      "rule": "after an unclear answer nothing is sent again before a person has looked",
+      "rule": "after an unclear answer nothing is sent, of whatever branch, before a person has looked",
       "why": "nobody knows whether origin took the commit; a word that this version does not know and an answer that cannot be read are no better",
       "class": "feature",
       "exit": 1,

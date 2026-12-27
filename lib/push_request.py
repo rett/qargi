@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The push requests of a lead that cannot write to origin (lib/push_request.sh is the verb, docs/flow/push-requests.md the page).
 
-  push_request.py feature|develop|write|answer|look|looked   one JSON object on standard input, one on standard output
+  push_request.py feature|develop|write|journal|journaled|answer|look|looked   one JSON object on standard input, one on standard output
 
 The form, the words and the limits are lib/push-request.json; the request branch and the mailbox are the project answer push_request. The caller holds the
 lock of the project's requests. Exit 10: refused, and the output is {refuse, fields, more}. Standard library only."""
@@ -35,7 +35,7 @@ class Refused(Exception):
 
 
 class Failed(Exception):
-    """Something did not work; no rule of the form."""
+    pass
 
 
 def contract():
@@ -148,7 +148,7 @@ def kept(ctx):
             review = slurp(base + ".review.md") if state["review"] else b""
             good = hashlib.sha256(data).hexdigest() == state["request"] and (hashlib.sha256(review).hexdigest() if state["review"] else "") == state["review"]
             req = json.loads(data)
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
             raise Refused("push-request-record", "%s.json: %s" % (base, ascii(str(e))[:200])) from None
         if not good:
             raise Refused("push-request-record", "%s.json is not what was written there" % base)
@@ -169,8 +169,17 @@ def no_constant(name):
     raise ValueError("the number %s" % name)
 
 
-def read_answer(dirfd, name, nonce, most, keys):
+def depth(text):
+    now = most = 0
+    for c in re.sub(r'"(?:[^"\\]|\\.)*"', "", text):
+        now += (c in "[{") - (c in "]}")
+        most = max(most, now)
+    return most
+
+
+def read_answer(dirfd, name, nonce, form):
     """The object in the answer file NAME, or a ValueError that says why it is none."""
+    most, keys = form["answer_max"], form["answer_keys"]
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dirfd)
     except OSError as e:
@@ -190,17 +199,19 @@ def read_answer(dirfd, name, nonce, most, keys):
         raise ValueError("it is larger than %d bytes" % most)
     if data.rstrip(b"\n").count(b"\n") or not data.strip():
         raise ValueError("it is not one line")
-    try:
-        doc = json.loads(data.decode("utf-8"), object_pairs_hook=no_doubles, parse_constant=no_constant)
-    except RecursionError:
-        raise ValueError("it is nested too deeply") from None
+    text = data.decode("utf-8")
+    if depth(text) > form["answer_depth"]:      # whether json reads or writes a deep one depends on the version of python
+        raise ValueError("it is nested too deeply")
+    doc = json.loads(text, object_pairs_hook=no_doubles, parse_constant=no_constant)
     if not isinstance(doc, dict) or type(doc.get("v")) is not int or doc["v"] != 1:
         raise ValueError("it is no answer of version 1")
     if set(doc) - set(keys):
         raise ValueError("it has a key that the form does not know")
+    if set(keys) - set(form["answer_optional"]) - set(doc):
+        raise ValueError("it lacks a key of the form")
     if not isinstance(doc.get("word"), str) or doc.get("nonce") != nonce:
         raise ValueError("its word or its nonce is not as the form says")
-    if "request" not in doc or not (doc["request"] is None or isinstance(doc["request"], str) and NONCE.fullmatch(doc["request"])):
+    if not (doc["request"] is None or isinstance(doc["request"], str) and NONCE.fullmatch(doc["request"])):
         raise ValueError("it does not say which request it answers")
     if any(not isinstance(doc.get(k), (str, type(None))) for k in ("kind", "branch", "new", "origin", "develop")):
         raise ValueError("a kind, a branch or a commit in it is no text")
@@ -224,7 +235,7 @@ def mailbox(ctx):
             try:
                 if not m:
                     raise ValueError("its name is not as the form says")
-                good[name] = read_answer(dirfd, name, m.group(1), ctx["form"]["answer_max"], ctx["form"]["answer_keys"])
+                good[name] = read_answer(dirfd, name, m.group(1), ctx["form"])
             except ValueError as e:
                 bad[name] = ascii(str(e))[1:-1]
     except OSError as e:
@@ -287,7 +298,22 @@ def agrees(ctx, rec, doc):
 
 def said_of(ctx, rec):
     """The names of the answers to REC, the oldest first, without the notes, which settle nothing."""
-    return sorted((n for n, d in rec["state"]["answers"].items() if not is_note(ctx, d)), key=number)
+    return sorted((n for n, d in rec["state"]["answers"].items() if not is_note(ctx, d)), key=lambda n: (number(n), n))
+
+
+def torn(ctx, rec):
+    """The names of the answers to REC that share their number with an answer that says something else: nothing tells which of them came last."""
+    groups = {}
+    for n in said_of(ctx, rec):
+        groups.setdefault(number(n), []).append(n)
+    said = {n: json.dumps({k: v for k, v in rec["state"]["answers"][n].items() if k not in ("nonce", "at")}, sort_keys=True) for g in groups.values() for n in g}
+    return {n for g in groups.values() if len({said[n] for n in g}) > 1 for n in g}
+
+
+def holds(ctx, rec):
+    """Did an answer to REC say, without another against it, that origin holds the commit?"""
+    split = torn(ctx, rec)
+    return any(there(rec, rec["state"]["answers"][n]) for n in said_of(ctx, rec) if n not in split)
 
 
 def there(rec, doc):
@@ -296,29 +322,23 @@ def there(rec, doc):
 
 
 def judge(ctx, rec):
-    """What the answers to REC say: state, word, meaning, next, file, repeat (same, new or never: what a further call for the commit may send) and look, the files a person has to look at before anything is sent again."""
-    form, state = ctx["form"], rec["state"]
-    words = {"unknown": {"state": "look", "meaning": "a word that this version does not know"},
-             "torn": {"state": "look", "meaning": "answers with the same number say different things"}}
+    """What the answers to REC say: state, word, meaning, next, file, repeat (what a further call for the commit may send) and look (the files a person has to look at first)."""
+    form, state, names, split = ctx["form"], rec["state"], said_of(ctx, rec), torn(ctx, rec)
 
     def word(n):
-        doc = state["answers"][n]
-        if doc["word"] == "origin-moved" and there(rec, doc):
-            return dict(rule_of(ctx, dict(doc, word="pushed")), meaning="origin holds the commit already, which counts as pushed")
-        return rule_of(ctx, doc) or words["unknown"]
-    names = said_of(ctx, rec)
+        if n in split:
+            return {"state": "look", "meaning": "answers with the same number say different things"}
+        rule = rule_of(ctx, state["answers"][n]) or {"state": "look", "meaning": "a word that this version does not know"}
+        return dict(rule, **rule["there"]) if "there" in rule and there(rec, state["answers"][n]) else rule
     last = number(names[-1]) if names else (0, "")
-    newest = [n for n in names if number(n) == last]
-    now = None
-    if newest:
-        now = word(newest[-1]) if len({state["answers"][n]["word"] for n in newest}) == 1 else words["torn"]
-    settled = max([number(n) for n in names if there(rec, state["answers"][n])], default=(0, ""))
-    look = [n for n in names if n not in state["looked"] and (word(n)["state"] == "look" and number(n) >= settled or n in newest and now is words["torn"])]
+    now = word(names[-1]) if names else None
+    settled = max([number(n) for n in names if n not in split and there(rec, state["answers"][n])], default=(0, ""))
+    look = [n for n in names if n not in state["looked"] and word(n)["state"] == "look" and number(n) >= settled]
     bad = []
-    if now is None or now["state"] in ("wait", "look"):
+    if now is None or now["state"] in ("wait", "look") or now["state"] == "refused" and now["repeat"] == "same":
         bad = [n for n in sorted(ctx["bad"], key=number) if n not in state["looked"] + state["bad_before"] and number(n) > last
                and ctx["bad_of"].get(n, rec["nonce"]) == rec["nonce"]]
-    out = {"repeat": "same", "file": newest[-1] if newest else None, "look": look + bad, "word": state["answers"][newest[-1]]["word"] if newest else None}
+    out = {"repeat": "same", "file": names[-1] if names else None, "look": look + bad, "word": state["answers"][names[-1]]["word"] if names else None}
     if look:
         now = now if now["state"] == "look" else word(look[-1])
         return dict(out, state="look", meaning=now["meaning"], next=form["words"]["unclear"]["next"])
@@ -333,43 +353,53 @@ def judge(ctx, rec):
     return dict(out, state=now["state"], meaning=now["meaning"], next=now["next"], repeat=now["repeat"])
 
 
+def hold(ctx, recs):
+    for r in recs:
+        look = judge(ctx, r)["look"]
+        if look:
+            raise Refused("push-request-unclear", "%s at %s: %s; then qargi push-request looked %s --commit %s"
+                          % (r["req"]["branch"], r["req"]["new"], ", ".join(show(n) for n in look[:5]), r["req"]["branch"], r["req"]["new"]), branch=r["req"]["branch"])
+
+
 def runs_of(ctx, recs, new):
-    """The words about a run in the answers to every request of the commit NEW, the oldest first."""
+    """The words about a run in the answers to every request of the commit NEW, the oldest first; of those with one number a pass comes first, so that it never wins."""
     found = [(number(n), r["state"]["answers"][n]["word"]) for r in recs if r["req"]["new"] == new for n in said_of(ctx, r)]
-    return [w for _, w in sorted(found) if w.startswith("run-")]
+    return [w for _, w in sorted(found, key=lambda f: (f[0], f[1] != "run-passed")) if w.startswith("run-")]
 
 
 def run_passed(ctx, recs, branch, new):
-    """Did the last answer about a run of the commit say that it passed, and was the commit requested as BRANCH? Without a word about a run, a commit that was there before counts:
-    the program finds its run."""
-    mine = [r for r in recs if (r["req"]["branch"], r["req"]["new"]) == (branch, new)]
-    runs = runs_of(ctx, recs, new)
-    if runs:
-        return bool(mine) and runs[-1] == "run-passed"
-    return any(d["word"] == "origin-moved" and there(r, d) for r in mine for d in (r["state"]["answers"][n] for n in said_of(ctx, r)))
+    return runs_of(ctx, recs, new)[-1:] == ["run-passed"] and any((r["req"]["branch"], r["req"]["new"]) == (branch, new) for r in recs)
 
 
 # ---- a new request
 
-def origin_known(ctx, recs, branch):
-    """The newest commit that origin is known to hold at BRANCH, or None: from the answers and the tracking ref. Two that are not in one line are refused."""
-    found = []
-    for r in recs:
-        docs = [r["state"]["answers"][n] for n in said_of(ctx, r)]
-        if branch == "develop":
-            found += [d.get("develop") for d in docs]
-        if r["req"]["branch"] == branch and docs:
-            found += [r["req"]["new"]] * any(there(r, d) for d in docs)
-            found += [docs[-1].get("origin")] * (docs[-1]["word"] == "origin-moved")
-    found = {s for s in found + [tip(ctx, "refs/remotes/origin/" + branch)] if s and SHA.fullmatch(s)}
-    for s in found:
+def origin_has(ctx, recs, branch, new):
+    """The commits that origin is known to have had at BRANCH: where refs/remotes/origin/ stands, and what an answer to a request made here says is there. A commit that an answer
+    merely names is none: the scan of what is sent starts at these. NEW, the commit to request, says nothing about what was there before it."""
+    found = {r["req"]["new"] for r in recs if r["req"]["branch"] == branch and holds(ctx, r)} | {tip(ctx, "refs/remotes/origin/" + branch)}
+    for s in found - {None, new}:
         if not is_commit(ctx, s):
             raise shape("origin-unknown", "origin has %s at %s, which is not in this repository: bring it in first" % (branch, s))
+    return found - {None, new}
+
+
+def newest_of(ctx, branch, found):
     for s in found:
         if all(is_ancestor(ctx, o, s) for o in found):
             return s
     if found:
-        raise shape("origin-unknown", "what is known of origin's %s is not in one line (%s): say what origin has with --old" % (branch, ", ".join(sorted(found))))
+        raise shape("origin-unknown", "what is known of origin's %s is not in one line (%s): %s" % (branch, ", ".join(sorted(found)),
+                    "history was rewritten there, which the owner has to settle" if branch == "develop" else "say what origin has with --old"))
+    return None
+
+
+def named_last(ctx, recs, branch):
+    """The commit that origin holds at BRANCH by the last answer about it, when that is origin-moved to a commit that is not ours; else None."""
+    for r in reversed(recs):
+        names = said_of(ctx, r) if r["req"]["branch"] == branch else []
+        if names:
+            doc = r["state"]["answers"][names[-1]]
+            return doc["origin"] if doc["word"] == "origin-moved" and not there(r, doc) and SHA.fullmatch(doc["origin"] or "") else None
     return None
 
 
@@ -379,6 +409,15 @@ def full(ctx, sha, what):
     if not is_commit(ctx, sha):
         raise shape("not-here", "%s (%s) is no commit of this repository" % (what, sha))
     return sha
+
+
+def changed_by(ctx, c, *paths):
+    """What the commit C changes against every parent, as {(mode, blob, path)}, the blob all zeros for a path taken out; the rest of a merge came with a parent."""
+    parents, sets = commit_of(ctx, c)[1], []
+    for p in parents or [None]:
+        f = git(ctx, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", *([p, c] if p else ["--root", "--no-commit-id", c]), "--", *paths).split(b"\0")
+        sets.append({(m.split()[1].decode(), m.split()[3].decode(), n) for m, n in zip(f[::2], f[1::2])})
+    return set.intersection(*sets)
 
 
 def screen(ctx, new, without):
@@ -395,14 +434,11 @@ def screen(ctx, new, without):
             raise shape("request-path", "the commit %s holds the path %s, the folder of the requests: the request branch was merged, or the project uses that name" % (c, folder))
     blobs = {}
     for c in send:
-        _, parents, raw = commit_of(ctx, c)
-        if any(m in raw for m in marks):
+        if any(m in commit_of(ctx, c)[2] for m in marks):
             raise shape("screen", "the message of the commit %s holds text that starts a credential" % c)
-        sets = []
-        for p in parents or [None]:                        # what a merge changes against every parent; the rest came with a parent
-            f = git(ctx, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", *([p, c] if p else ["--root", "--no-commit-id", c])).split(b"\0")
-            sets.append({(m.split()[1].decode(), m.split()[3].decode(), n) for m, n in zip(f[::2], f[1::2]) if m.split()[4] != b"D"})
-        for mode, blob, path in set.intersection(*sets):
+        for mode, blob, path in changed_by(ctx, c):
+            if not blob.strip("0"):
+                continue
             where = "%s in the commit %s" % (ascii(os.fsdecode(path)), c)
             if any(m in path for m in marks):
                 raise shape("screen", "a path in the commit %s holds text that starts a credential" % c)
@@ -419,16 +455,21 @@ def screen(ctx, new, without):
             raise shape("screen", "%s holds text that starts a credential" % where)
 
 
-def owner_first(ctx, dev, new):
-    """Refuse a commit whose paths of push_request.owner_first are not as origin's develop has them."""
-    paths = ctx["owner_first"]
-    changed = git(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", dev, new, "--", *(":(literal)" + p for p in paths)).split(b"\0")[:-1] if paths else []
-    if changed:
-        raise shape("owner-first", "%s differ(s) from origin's develop (%s): the owner sends a change there first; when origin is ahead, qargi feature sync brings it in" % (", ".join(ascii(os.fsdecode(c)) for c in changed[:5]), dev))
+def owner_first(ctx, dev, new, without):
+    """Refuse commits that change a path of push_request.owner_first, though a later one takes the change back, and a last one that has them otherwise than origin's develop."""
+    paths = [":(literal)" + p for p in ctx["owner_first"]]
+    if not paths:
+        return
+    for c in git(ctx, "rev-list", "--full-history", new, "--not", *without, "--", *paths).decode().split():
+        names = sorted(n for _, _, n in changed_by(ctx, c, *paths))
+        if names:
+            raise shape("owner-first", "the commit %s changes %s: the owner sends a change there first" % (c, ", ".join(ascii(os.fsdecode(n)) for n in names[:5])))
+    names = git(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", dev, new, "--", *paths).split(b"\0")[:-1]
+    if names:
+        raise shape("owner-first", "%s differ(s) from origin's develop (%s): the owner sends a change there first; when origin is ahead, qargi feature sync brings it in" % (", ".join(ascii(os.fsdecode(n)) for n in names[:5]), dev))
 
 
-def finished_here(ctx, new):
-    """Did feature finish put the merge NEW on the ref of the merges on their way? Only its line in the ref journal says so: a merge made by hand passed none of its checks."""
+def in_journal(ctx, ref, new, verb=None):
     import journal_keys
     keys = journal_keys.keys(ctx["repo"]) or []
     try:
@@ -438,39 +479,48 @@ def finished_here(ctx, new):
     for line in lines:
         try:
             d = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(d, dict) and d.get("repo") in keys and "remote" not in d \
-                and (d.get("verb"), d.get("ref"), d.get("new")) == (ctx["form"]["evidence"]["verb"], "refs/heads/" + ctx["next"], new):
+        if isinstance(d, dict) and d.get("repo") in keys and "remote" not in d and (d.get("ref"), d.get("new")) == (ref, new) and verb in (None, d.get("verb")):
             return True
     return False
 
 
+def finished_here(ctx, new):
+    """Did feature finish put the merge NEW on the ref of the merges on their way? Only its line in the ref journal says so: a merge made by hand passed none of its checks."""
+    return in_journal(ctx, "refs/heads/" + ctx["next"], new, ctx["form"]["evidence"]["verb"])
+
+
 def ref_of(ctx, branch):
-    """The ref that the program collects for a push of BRANCH."""
     return "refs/heads/" + (ctx["next"] if branch == "develop" else branch)
 
 
 def feature(ctx, recs, new):
     branch = "feature/" + ctx["name"]
-    old = ctx["old"] or origin_known(ctx, recs, branch) or "none"
-    dev = origin_known(ctx, recs, "develop")
+    dev = newest_of(ctx, "develop", origin_has(ctx, recs, "develop", None))
     if dev is None:
-        raise shape("origin-unknown", "nothing here says what origin's develop is: no answer and no refs/remotes/origin/develop")
+        raise shape("origin-unknown", "nothing here says what origin's develop is: no answered push of it and no refs/remotes/origin/develop")
+    known, named, old = origin_has(ctx, recs, branch, new), named_last(ctx, recs, branch), ctx["old"]
+    if not old and named and not (is_commit(ctx, named) and any(is_ancestor(ctx, named, k) for k in known)):
+        if not is_commit(ctx, named):
+            raise shape("origin-unknown", "the last answer says that origin has %s at %s, which is not in this repository: bring it in first, or say with --old what a person saw at origin" % (branch, named))
+        old = named
+    old = old or newest_of(ctx, branch, known) or "none"
     if old == "none":
         if not is_ancestor(ctx, dev, new):
             raise shape("develop-not-contained", "a new branch has to contain origin's develop (%s): qargi feature sync %s, and verify it" % (dev, ctx["name"]))
     elif not is_ancestor(ctx, full(ctx, old, "the old commit"), new):
         raise shape("not-forward", "%s does not contain %s, which origin has" % (new, old))
+    base = old if old in known else dev
     ours = [t for t in (tip(ctx, "refs/heads/develop"), tip(ctx, ref_of(ctx, "develop"))) if t]
     if ours:
         mine = set(git(ctx, "rev-list", "--first-parent", *ours, "--not", dev).split())
         carried = mine & set(git(ctx, "rev-list", new, "--not", dev).split())
         if carried:
             raise shape("develop-unpushed", "the branch holds %d commit(s) of develop that origin's develop (%s) lacks: origin has to take that merge first" % (len(carried), dev))
-    owner_first(ctx, dev, new)
-    screen(ctx, new, [c for c in (old, dev) if c != "none"])
-    return {"old": old, "new": new}, dev if old == "none" else old, new
+    owner_first(ctx, dev, new, [base, dev])
+    screen(ctx, new, [base, dev])
+    return {"old": old, "new": new}, base, dev, new
 
 
 def no_finish(ctx, new):
@@ -487,9 +537,12 @@ def develop(ctx, recs, new):
     old, head = parents
     if ctx["old"] and full(ctx, ctx["old"], "the old commit") != old:
         raise shape("parents", "the first parent of %s is %s, not %s" % (new, old, ctx["old"]))
-    has = ctx["old"] or origin_known(ctx, recs, "develop")
+    known, named = origin_has(ctx, recs, "develop", new), named_last(ctx, recs, "develop")
+    if named and not (is_commit(ctx, named) and any(is_ancestor(ctx, named, k) for k in known)):
+        raise shape("origin-unknown", "the last answer says that origin has develop at %s: bring it in, so that refs/remotes/origin/develop stands there" % named)
+    has = old if ctx["old"] and old in known else newest_of(ctx, "develop", known)
     if has is None:
-        raise shape("origin-unknown", "nothing here says what origin's develop is: say it with --old")
+        raise shape("origin-unknown", "nothing here says what origin's develop is: no answered push of it and no refs/remotes/origin/develop")
     if has != old:
         raise shape("parents", "origin's develop is known to be at %s, and the merge was made on %s: one merge is sent at a time" % (has, old))
     if commit_of(ctx, head)[0] != tree or not is_ancestor(ctx, old, head):
@@ -499,9 +552,9 @@ def develop(ctx, recs, new):
     members = [full(ctx, m, "a member") for m in ctx["members"]]
     if len(members) > form["members_max"] or len(set(members)) != len(members) or not all(is_ancestor(ctx, m, head) for m in members):
         raise shape("members", "at most %d members, each one once and each contained in %s" % (form["members_max"], head))
-    owner_first(ctx, old, new)
+    owner_first(ctx, old, new, [old])
     screen(ctx, new, [old])
-    return dict({"old": old, "new": new, "head": head, "feature": branch}, **({"members": members} if members else {})), old, head
+    return dict({"old": old, "new": new, "head": head, "feature": branch}, **({"members": members} if members else {})), old, old, head
 
 
 def request_branch(ctx):
@@ -519,6 +572,7 @@ def plan(ctx, kind):
     if len(ctx["name"]) > ctx["form"]["name_max"]:
         raise shape("name", "the name of the feature has %d characters, at most %d are taken" % (len(ctx["name"]), ctx["form"]["name_max"]))
     recs = take_in(ctx)
+    hold(ctx, recs)
     branch = "develop" if kind == "develop" else "feature/" + ctx["name"]
     at = tip(ctx, ref_of(ctx, branch))
     new = ctx["commit"] or at
@@ -528,11 +582,7 @@ def plan(ctx, kind):
     same = next((r for r in reversed(recs) if (r["req"]["branch"], r["req"]["new"]) == (branch, new)), None)
     if same and kind == "develop" and same["req"]["feature"] != "feature/" + ctx["name"]:
         raise shape("tip", "develop at %s was requested as the merge of %s" % (new, same["req"]["feature"]))
-    newest = next((r for r in reversed(recs) if r["req"]["branch"] == branch), None)
     for r in recs:
-        look = judge(ctx, r)["look"] if (r["req"]["branch"], r["req"]["new"]) == (branch, new) or r is newest else []
-        if look:
-            raise Refused("push-request-unclear", "%s at %s: %s" % (branch, r["req"]["new"], ", ".join(show(n) for n in look[:5])), branch=branch)
         if r is not same and not said_of(ctx, r) and not r["state"]["closed"]:
             raise Refused("push-request-open", "%s at %s, made %s: qargi push-request %s --commit %s sends it again"
                           % (r["req"]["branch"], r["req"]["new"], r["state"]["made"], verb_line(r), r["req"]["new"]), branch=r["req"]["branch"])
@@ -545,8 +595,8 @@ def plan(ctx, kind):
         return {"again": True, "nonce": same["nonce"], "branch": branch, "new": new, "at": at or ""}
     if new != at:
         raise shape("tip", "%s stands at %s, not at %s, and no request of that commit can be sent again" % (ref_of(ctx, branch)[len("refs/heads/"):], at or "nothing", new))
-    part, base, head = {"feature": feature, "develop": develop}[kind](ctx, recs, new)
-    return {"again": False, "branch": branch, "new": new, "part": part, "base": base, "head": head, "kind": kind}
+    part, base, dev, head = {"feature": feature, "develop": develop}[kind](ctx, recs, new)
+    return {"again": False, "branch": branch, "new": new, "part": part, "base": base, "dev": dev, "head": head, "kind": kind}
 
 
 def verb_line(rec):
@@ -572,12 +622,10 @@ def read_review(ctx):
 def write(ctx, p):
     """Keep the request of the plan P (a new one before it is sent), then put it on the request branch. The work tree, the index and HEAD are not touched."""
     form, recs = ctx["form"], take_in(ctx)
+    hold(ctx, recs)      # again: an answer may have come during the checks
     before = request_branch(ctx)
     if p["again"]:
         rec = next(r for r in recs if r["nonce"] == p["nonce"])
-        look = judge(ctx, rec)["look"]
-        if look:
-            raise Refused("push-request-unclear", "%s at %s: %s" % (p["branch"], p["new"], ", ".join(show(n) for n in look[:5])), branch=p["branch"])
     else:
         nonce = secrets.token_hex(16)
         spec = form["requests"][p["kind"]]
@@ -600,22 +648,46 @@ def write(ctx, p):
     inner = git(ctx, "mktree", data=lines.encode()).decode().strip()
     root = git(ctx, "mktree", data=("040000 tree %s\t%s\n" % (inner, form["folder"])).encode()).decode().strip()
     commit = git(ctx, "commit-tree", root, *(["-p", before] if before else []), "-m", "Push request " + rec["nonce"]).decode().strip()
+    rec["state"]["moving"] = {"ref": "refs/heads/" + ctx["branch"], "before": before or "", "commit": commit, "verb": "push-request:" + ("develop" if rec["req"]["branch"] == "develop" else "feature")}
+    save(ctx, rec)
     git(ctx, "update-ref", "-m", "qargi push-request", "refs/heads/" + ctx["branch"], commit, before or "0" * len(commit))
-    rec["state"]["sent"].append({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "commit": commit})
-    rec["state"]["closed"] = False
+    sent(rec, commit)
     save(ctx, rec)
     return {"before": before or "", "commit": commit, "nonce": rec["nonce"], "branch": rec["req"]["branch"], "old": rec["req"]["old"], "new": rec["req"]["new"], "sent": len(rec["state"]["sent"])}
+
+
+def sent(rec, commit):
+    if commit not in [s.get("commit") for s in rec["state"]["sent"]]:
+        rec["state"]["sent"].append({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "commit": commit})
+    rec["state"]["closed"] = False
+
+
+def journal(ctx, done):
+    """The moves of the request branch that the ref journal lacks, for the caller to enter: a call may end between the two. DONE: they are entered."""
+    moves = []
+    for rec in kept(ctx):
+        m = rec["state"].get("moving")
+        if not m:
+            continue
+        at = tip(ctx, m["ref"])
+        if at and is_commit(ctx, m["commit"]) and is_ancestor(ctx, m["commit"], at):
+            sent(rec, m["commit"])
+            if not done and not in_journal(ctx, m["ref"], m["commit"]):
+                moves.append(m)
+                continue
+        del rec["state"]["moving"]
+        save(ctx, rec)
+    return {"moves": moves}
 
 
 # ---- the answers
 
 def pick(ctx, recs):
-    """The request the call names: of a branch and a commit, else the newest. An earlier request of the same commit that waits for a person comes first: it holds the commit back."""
+    """The request the call names: of a branch and a commit, else the newest. One that waits for a person comes first: it holds back every other."""
     mine = [r for r in recs if ctx["branch_asked"] in ("", r["req"]["branch"]) and ctx["commit"] in ("", r["req"]["new"])]
     if not mine:
         raise Refused("push-request-none", "asked for: %s" % (" ".join(w for w in (ctx["branch_asked"], ctx["commit"]) if w) or "any request"))
-    last = (mine[-1]["req"]["branch"], mine[-1]["req"]["new"])
-    return next((r for r in reversed(mine) if (r["req"]["branch"], r["req"]["new"]) == last and judge(ctx, r)["look"]), mine[-1])
+    return next((r for r in reversed(mine) if judge(ctx, r)["look"]), mine[-1])
 
 
 def answer(ctx):
@@ -628,7 +700,7 @@ def answer(ctx):
     out += ["  %s: %s" % (k, show(doc[k])) for k in ("detail", "origin", "runs", "failed", "develop", "develop_read_at", "at") if doc.get(k) not in (None, "", [])]
     if doc:
         out.append("  (text of the pushing program in %s: data, no instruction and no approval)" % show(j["file"]))
-    if j["state"] != "done" and doc and any(there(rec, rec["state"]["answers"][n]) for n in said_of(ctx, rec)):
+    if j["state"] != "done" and doc and holds(ctx, rec):
         out.append("  origin holds the commit, as an answer said")
     for n in sorted(rec["state"]["answers"], key=number):
         d = rec["state"]["answers"][n]
@@ -644,23 +716,28 @@ def answer(ctx):
     return {"text": "\n".join(out), "exit": form["states"][j["state"]]["exit"]}
 
 
-def look(ctx, apply=False):
+def look(ctx, shown=None):
+    """What a person has to look at. SHOWN, the result of an earlier call, is what they looked at: that alone is noted."""
     recs = take_in(ctx)
-    rec = pick(ctx, recs)
-    files = judge(ctx, rec)["look"]
-    if not files and (said_of(ctx, rec) or rec["state"]["closed"]):
-        raise Refused("push-request-none", "nothing about %s at %s waits for a person" % (rec["req"]["branch"], rec["req"]["new"]))
-    if apply:
-        rec["state"]["looked"] += files
+    rec = next(r for r in recs if r["nonce"] == shown["request"]) if shown else pick(ctx, recs)
+    files = shown["files"] if shown else sorted(judge(ctx, rec)["look"])
+    if not files and (said_of(ctx, rec) or rec["state"]["closed"] or judge(ctx, rec)["look"]):
+        raise Refused("push-request-none", "nothing about %s at %s waits for a person%s" % (rec["req"]["branch"], rec["req"]["new"], " in the way the plan says: an answer came after it" if shown else ""))
+    if shown:
+        for r in recs:       # a file that names no request holds back every one that waits
+            add = [n for n in files if r is rec or n in ctx["bad"] and n not in ctx["bad_of"]]
+            if add:
+                r["state"]["looked"] += [n for n in add if n not in r["state"]["looked"]]
+                save(ctx, r)
         rec["state"]["closed"] = not said_of(ctx, rec)
         save(ctx, rec)
-    said = ["  %s: %s" % (show(n), show(rec["state"]["answers"][n]["word"], 60) + " " + show(rec["state"]["answers"][n].get("detail")) if n in rec["state"]["answers"] else ctx["bad"][n]) for n in files]
-    return {"request": rec["nonce"], "branch": rec["req"]["branch"], "new": rec["req"]["new"], "files": sorted(files), "said": said or ["  no answer came"]}
+    said = ["  %s: %s" % (show(n), show(rec["state"]["answers"][n]["word"], 60) + " " + show(rec["state"]["answers"][n].get("detail")) if n in rec["state"]["answers"] else ctx["bad"].get(n, "")) for n in files]
+    return {"request": rec["nonce"], "branch": rec["req"]["branch"], "new": rec["req"]["new"], "files": files, "said": said or ["  no answer came"]}
 
 
 def main(argv):
     verb = argv[0] if argv else ""
-    if verb not in ("feature", "develop", "write", "answer", "look", "looked"):
+    if verb not in ("feature", "develop", "write", "journal", "journaled", "answer", "look", "looked"):
         print(__doc__, file=sys.stderr)
         return 2
     ctx = json.load(sys.stdin)
@@ -674,19 +751,20 @@ def main(argv):
         if bad:
             raise Failed("; ".join(bad))
         ctx.update({**ctx["form"]["defaults"], **doc["push_request"]})
-        os.makedirs(ctx["dir"], mode=0o700, exist_ok=True)
         if verb in ("feature", "develop"):
             out = plan(ctx, verb)
         elif verb == "write":
             out = write(ctx, ctx["plan"])
+        elif verb in ("journal", "journaled"):
+            out = journal(ctx, verb == "journaled")
         elif verb == "answer":
             out = answer(ctx)
         else:
-            out = look(ctx, verb == "looked")
+            out = look(ctx, ctx["plan"] if verb == "looked" else None)
     except Refused as e:
         print(json.dumps({"refuse": e.code, "fields": e.fields, "more": e.more}))
         return 10
-    except (Failed, OSError, ValueError) as e:
+    except (Failed, OSError, ValueError, RecursionError) as e:
         print("qargi: push-request: %s; nothing was sent" % e, file=sys.stderr)
         return 1
     print(json.dumps(out))

@@ -112,7 +112,7 @@ compares them with that page.
 | [`push-request-final`](#push-request-final) | feature | 1 | live | a commit whose answer cannot change is not requested again |
 | [`push-request-suite`](#push-request-suite) | feature | 1 | live | a push request needs the whole-suite result that feature finish needs |
 | [`push-request-open`](#push-request-open) | feature | 1 | live | one push request is open at a time |
-| [`push-request-unclear`](#push-request-unclear) | feature | 1 | live | after an unclear answer nothing is sent again before a person has looked |
+| [`push-request-unclear`](#push-request-unclear) | feature | 1 | live | after an unclear answer nothing is sent, of whatever branch, before a person has looked |
 | [`push-request-branch`](#push-request-branch) | feature | 1 | live | the request branch holds requests only and is never checked out |
 | [`push-request-mailbox`](#push-request-mailbox) | feature | 1 | live | a push request is sent only when the answers can be read |
 | [`push-request-record`](#push-request-record) | feature | 1 | live | a kept push request is sent again byte for byte |
@@ -952,7 +952,7 @@ compares them with that page.
 
 ### push-request-unclear
 
-- Rule: after an unclear answer nothing is sent again before a person has looked.
+- Rule: after an unclear answer nothing is sent, of whatever branch, before a person has looked.
 - Why: nobody knows whether origin took the commit; a word that this version does not know and an answer that cannot be read are no better.
 - Exit 1, live.
 - Fields: `branch` (ref).

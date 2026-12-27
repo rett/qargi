@@ -40,6 +40,7 @@ QARGI_VERB="push-request $verb"
 lead_apply "push-request $verb"
 project_load "push-request $verb"
 [ -z "$REVIEW" ] || REVIEW=$(readlink -m -- "$REVIEW")
+jq -e '.push_request | type == "object"' "$af" >/dev/null 2>&1 || refuse push-request-unset
 DIR=$DA_STATE/push-requests/$PROJ
 mkdir -p "$DIR" && chmod 700 "$DIR" || fail "could not make $DIR"
 
@@ -94,7 +95,35 @@ suite_gate() {
   refuse push-request-suite branch="feature/$NAME_ARG" head="${head:0:12}"
 }
 
+# review_check: from here on REVIEW is a copy, so that the text that was scanned is the text that is sent
+review_check() {
+  local out rc=0
+  REVIEW_DIR=$(mktemp -d "${TMPDIR:-/tmp}/qargi-review.XXXXXX") || fail "no temporary directory could be made; nothing was sent"
+  trap 'on_exit; rm -rf -- "$REVIEW_DIR"' EXIT
+  head -c "$(($(jq -r .review_max "$QARGI_TOOL/lib/push-request.json") + 1))" -- "$REVIEW" > "$REVIEW_DIR/review.md" \
+    || { REFUSE_MORE="$REVIEW cannot be read"; refuse push-request-shape verb="push-request $verb" cause=review; }
+  out=$(cd "$REPO" && python3 -I "$QARGI_TOOL/lib/secret_scan.py" --project "$PROJ" --tree "$REVIEW_DIR" 2>&1 </dev/null) || rc=$?
+  out=$(printf '%s\n' "$out" | grep -E '^secret-scan[ :]' | tail -n 1)
+  if [ "$rc" != 0 ] || [[ $out != "secret-scan pass "* ]]; then
+    REFUSE_MORE="the text of --review: ${out:-the secret scan exited $rc and printed no verdict line}"
+    refuse push-request-shape verb="push-request $verb" cause=review
+  fi
+  REVIEW=$REVIEW_DIR/review.md
+}
+
+# journal_moves: enter every move of the request branch that the ref journal lacks, also one that an earlier call made and died after
+journal_moves() {
+  local ref before commit by
+  ask journal
+  while IFS=$'\t' read -r ref before commit by; do
+    [ -n "$ref" ] || continue
+    journal_ref "$REPO" "$ref" "${before#-}" "$commit" "$by"
+  done < <(jq -r '.moves[] | [.ref, (if .before == "" then "-" else .before end), .commit, .verb] | join("\t")' <<<"$OUT")
+  ask journaled
+}
+
 lock_open 8 "$DIR/.lock"; flock 8 || fail "could not take the lock $DIR/.lock; nothing was sent"; lock_ok 8 "$DIR/.lock"
+journal_moves
 case $verb in
   feature|develop)
     # a finished feature has no lease to ask for
@@ -104,13 +133,17 @@ case $verb in
       [ -z "$OLD$REVIEW" ] && [ "${#MEMBERS[@]}" = 0 ] || echo "note: the kept request is sent as it was made; --old, --member and --review are not read" >&2
       [ "$(jq -r .at <<<"$plan")" = "$(jq -r .new <<<"$plan")" ] || echo "note: the branch that the program collects does not stand at this commit now: this only fetches the answer to a request that it has read" >&2
     else
-      suite_gate "$(jq -r .head <<<"$plan")"
+      head=$(jq -r .head <<<"$plan") new=$(jq -r .new <<<"$plan")
+      draft_gate "$head" "$(jq -r .dev <<<"$plan")" "push-request $verb" "feature/$NAME_ARG"
+      trailer_gate "push-request $verb" "$(jq -r .branch <<<"$plan")" "$new" "Reword them on feature/$NAME_ARG, which no long-lived branch holds, verify the new head and request it"
+      suite_gate "$head"
+      [ -z "$REVIEW" ] || review_check
       secret_scan_check push-secret-scan "push-request $verb" "no request was written" "$(jq -r '"\(.branch)=\(.base)..\(.new)"' <<<"$plan")"
     fi
     ask write "$plan"
     rb=$(jq -r '.push_request.branch // empty' "$af"); rb=${rb:-$(jq -r .defaults.branch "$QARGI_TOOL/lib/push-request.json")}
-    IFS=$'\t' read -r commit nonce branch old new sent before < <(jq -r '[.commit, .nonce, .branch, .old, .new, .sent, .before] | map(tostring) | join("\t")' <<<"$OUT")
-    journal_ref "$REPO" "refs/heads/$rb" "$before" "$commit" "push-request:$verb"
+    IFS=$'\t' read -r commit nonce branch old new sent < <(jq -r '[.commit, .nonce, .branch, .old, .new, .sent] | map(tostring) | join("\t")' <<<"$OUT")
+    journal_moves
     audit_log "push-request:$verb" "$PROJ $branch $old..$new nonce $nonce sent $sent"
     if [ "$sent" = 1 ]; then echo "requested: $branch from $old to $new"; else echo "requested again, the same bytes: $branch at $new (sent $sent times)"; fi
     echo "request $nonce on $rb at $commit"
@@ -127,7 +160,7 @@ case $verb in
     if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi push-request looked $NAME_ARG${COMMIT:+ --commit $COMMIT} --plan $tok --approved \"...\")"; exit 0; fi
     need_plan "$tok"
     [ -n "$APPROVED" ] || fail "push-request looked needs --approved with the words of the person who looked at origin; nothing was changed"
-    ask looked
+    ask looked "$looked"
     audit_log "push-request:looked" "$PROJ $(jq -r '"\(.branch) \(.new) request \(.request)"' <<<"$OUT")"
     echo "noted: a person looked. The same request may be sent again now";;
 esac

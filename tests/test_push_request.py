@@ -16,6 +16,11 @@ EXITS = {"pushed": 0, "run-started": 3, "run-passed": 0, "malformed": 1, "not-su
          "no-run": 1, "run-failed": 1, "run-broken": 1, "run-waits": 3, "review-open": 3, "develop-open": 3, "unclear": 4, "not-read": 3, "stopped": 3}
 
 
+def whole(**keys):
+    """An answer with every key of the form."""
+    return dict(dict.fromkeys(P.contract()["answer_keys"]), v=1, detail="d", kind="push-feature", runs=[], failed=[], at="2026-01-01T00:00:00Z", **keys)
+
+
 class Answers(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -38,7 +43,7 @@ class Answers(unittest.TestCase):
 
     def put(self, number, word="pushed", raw=None, name=None, **more):
         nonce = "%032x" % number
-        doc = dict({"v": 1, "nonce": nonce, "request": "1" * 32, "word": word, "detail": "d", "branch": "feature/x", "new": NEW}, **more)
+        doc = dict(whole(nonce=nonce, request="1" * 32, word=word, branch="feature/x", new=NEW), **dict({"kind": None}, **more))
         name = name or "%d-result-%s.txt" % (number, nonce)
         with open(os.path.join(self.box, name), "wb") as f:
             f.write(raw if raw is not None else (json.dumps(doc) + "\n").encode())
@@ -57,18 +62,22 @@ class Answers(unittest.TestCase):
             self.assertIn(rule["meaning"], out["text"])
             self.assertIn("next: " + rule["next"], out["text"])
             if code == 4:
-                P.look(self.ctx(), True)
+                P.look(self.ctx(), P.look(self.ctx()))
 
     def test_no_answer_waits(self):
         self.assertEqual(self.answer()["exit"], 3)
 
     def test_what_is_no_answer_is_never_success(self):
-        good = {"v": 1, "nonce": "%032x" % 7, "request": "1" * 32, "word": "pushed", "branch": "feature/x", "new": NEW}
+        good = whole(nonce="%032x" % 7, request="1" * 32, word="pushed", branch="feature/x", new=NEW)
+        self.put(7, raw=json.dumps(good).encode())
+        ctx = self.ctx()
+        self.assertEqual((len(P.mailbox(ctx)[0]), P.mailbox(ctx)[1]), (1, {}))
         line = json.dumps(good)
         for what, raw in (("empty", b""), ("two lines", (line + "\n" + line + "\n").encode()), ("not JSON", b"pushed\n"), ("a list", b"[]\n"), ("a doubled key", (line[:-1] + ', "word": "pushed"}').encode()),
                           ("an unknown key", json.dumps(dict(good, approved=True)).encode()), ("another version", json.dumps(dict(good, v=2)).encode()), ("a true version", json.dumps(dict(good, v=True)).encode()),
                           ("another nonce", json.dumps(dict(good, nonce="f" * 32)).encode()), ("no request", json.dumps({k: v for k, v in good.items() if k != "request"}).encode()), ("a request that is no nonce", json.dumps(dict(good, request="1")).encode()), ("a word that is no text", json.dumps(dict(good, word=["pushed"])).encode()),
-                          ("too large", json.dumps(dict(good, detail="x" * 70000)).encode()), ("bytes that are no text", line.encode()[:-1] + b', "detail": "\xff"}'), ("NaN", line.encode()[:-1] + b', "runs": NaN}')):
+                          ("too large", json.dumps(dict(good, detail="x" * 70000)).encode()), ("bytes that are no text", line.encode()[:-1] + b', "detail": "\xff"}'), ("NaN", line.encode()[:-1] + b', "runs": NaN}'),
+                          *(("without " + k, json.dumps({x: v for x, v in good.items() if x != k}).encode()) for k in good if k != "kind")):
             with self.subTest(what):
                 self.put(7, raw=raw)
                 out = self.answer()
@@ -140,7 +149,7 @@ class Answers(unittest.TestCase):
     def test_an_answer_that_disagrees_holds_only_the_request_it_names(self):
         self.request("2" * 32, new="c" * 40, made="2026-01-02T00:00:00Z")
         self.put(1, new=OLD)
-        self.assertEqual(self.answer()["exit"], 3)
+        self.assertEqual(P.answer(self.ctx(commit="c" * 40))["exit"], 3)
 
     def test_what_became_of_the_branch_is_a_note_of_the_request_of_develop_alone(self):
         head, dev = {"branch": "feature/x", "new": NEW}, {"request": "2" * 32, "kind": "push-develop"}
@@ -175,10 +184,29 @@ class Answers(unittest.TestCase):
                 got = P.judge(ctx, P.take_in(ctx)[0])["repeat"]
                 self.assertEqual(got, "never" if word in ("run-failed", "not-supported") else "new" if word in final or detail in ("secret-found", "name-found", "encoding") else "same")
 
-    def test_origin_moved_with_our_commit_sends_no_new_request(self):
+    def test_deep_nesting_is_malformed_in_every_version_of_python(self):
+        line = json.dumps(whole(nonce="%032x" % 7, request="1" * 32, word="pushed", branch="feature/x", new=NEW))[:-1]
+        for deep in (P.contract()["answer_depth"], 900, 5000, 30000):
+            for a, b in (("[", "]"), ('{"a":', "}")):
+                raw = line.replace('"runs": []', '"runs": ' + a * deep + "1" + b * deep) + "}"
+                if len(raw) > 65536:
+                    continue
+                with self.subTest(deep=deep, a=a):
+                    self.put(7, raw=raw.encode())
+                    out = self.answer()
+                    self.assertEqual(out["exit"], 4)
+                    self.assertIn("nested too deeply", out["text"])
+        self.assertEqual([P.depth(t) for t in ('{"a": "[[[\\"[["}', "[[1], [2, [3]]]", "1")], [1, 3, 0])
+
+    def test_origin_moved_with_our_commit_is_no_pass_and_allows_a_new_request(self):
         self.put(1, "origin-moved", origin=NEW)
         ctx = self.ctx()
-        self.assertEqual(P.judge(ctx, P.take_in(ctx)[0])["repeat"], "same")
+        recs = P.take_in(ctx)
+        self.assertEqual((P.judge(ctx, recs[0])["repeat"], P.judge(ctx, recs[0])["state"]), ("new", "done"))
+        self.assertFalse(P.run_passed(ctx, recs, "feature/x", NEW))
+        self.put(2, "run-passed")
+        ctx = self.ctx()
+        self.assertTrue(P.run_passed(ctx, P.take_in(ctx), "feature/x", NEW))
 
     def test_an_answer_is_matched_by_the_nonce_of_the_request(self):
         self.put(1, "pushed", request="9" * 32)
@@ -193,7 +221,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.answer()["exit"], 4)
         self.assertEqual(P.look(self.ctx())["files"], [self.name(1)])
         self.assertEqual(self.answer()["exit"], 4)
-        P.look(self.ctx(), True)
+        P.look(self.ctx(), P.look(self.ctx()))
         self.assertEqual(self.answer()["exit"], 3)
         self.put(3, "unclear")
         self.assertEqual(self.answer()["exit"], 4)
@@ -208,6 +236,80 @@ class Answers(unittest.TestCase):
         self.put(5, "run-failed", nonce="%032x" % 6, name="5-result-%032x.txt" % 6)
         self.assertEqual(self.answer()["exit"], 4)
 
+    def twice(self, number, one, two):
+        for i, (word, more) in enumerate((one, two)):
+            nonce = "%032x" % (number * 100 + i)
+            self.put(number, word, nonce=nonce, name="%d-result-%s.txt" % (number, nonce), **more)
+
+    def test_two_answers_with_one_number_are_compared_whole(self):
+        for number, one, two in ((900, ("origin-moved", {"origin": OLD}), ("origin-moved", {"origin": NEW})), (901, ("origin-moved", {"origin": NEW}), ("origin-moved", {"origin": OLD})),
+                                 (902, ("scan", {"detail": "encoding"}), ("scan", {"detail": "slow"}))):
+            with self.subTest(number):
+                self.twice(number, one, two)
+                self.assertEqual([self.answer()["exit"] for _ in range(3)], [4, 4, 4])
+                P.look(self.ctx(), P.look(self.ctx()))
+        self.twice(903, ("pushed", {"at": "a"}), ("pushed", {"at": "b"}))
+        self.assertEqual(self.answer()["exit"], 0)
+
+    def test_answers_that_disagree_put_no_commit_at_origin_and_count_as_no_pass(self):
+        self.twice(5, ("pushed", {}), ("tip-moved", {}))
+        ctx = self.ctx()
+        self.assertFalse(P.holds(ctx, P.take_in(ctx)[0]))
+        self.put(9, "run-waits")
+        self.assertEqual(self.answer()["exit"], 4)
+        self.twice(10, ("run-failed", {}), ("run-passed", {}))
+        self.twice(11, ("run-passed", {}), ("run-failed", {}))
+        ctx = self.ctx()
+        self.assertFalse(P.run_passed(ctx, P.take_in(ctx), "feature/x", NEW))
+        self.assertEqual(P.runs_of(ctx, P.take_in(ctx), NEW)[-1], "run-failed")
+
+    def test_a_pass_and_a_failure_with_one_number_in_two_requests_are_no_pass(self):
+        self.request("2" * 32)
+        for one, two in (("run-passed", "run-failed"), ("run-failed", "run-passed")):
+            self.put(5, one, nonce="%032x" % 51, name="5-result-%032x.txt" % 51)
+            self.put(5, two, nonce="%032x" % 52, name="5-result-%032x.txt" % 52, request="2" * 32)
+            ctx = self.ctx()
+            self.assertFalse(P.run_passed(ctx, P.take_in(ctx), "feature/x", NEW))
+            for f in os.listdir(self.dir):
+                if f.endswith(".state.json"):
+                    state = json.loads(P.slurp(os.path.join(self.dir, f)))
+                    P.put(os.path.join(self.dir, f), json.dumps(dict(state, answers={})).encode())
+
+    def test_every_request_that_waits_for_a_person_holds_all(self):
+        self.request("2" * 32, "feature/y", "c" * 40)
+        ctx = self.ctx()
+        P.hold(ctx, P.take_in(ctx))
+        for number, more in ((1, {"word": "unclear"}), (2, {"word": "unheard"}), (3, {"new": OLD}), (4, {"raw": b"x"})):
+            with self.subTest(more):
+                self.put(number, **more)
+                ctx = self.ctx()
+                with self.assertRaises(P.Refused) as e:
+                    P.hold(ctx, P.take_in(ctx))
+                self.assertEqual(e.exception.code, "push-request-unclear")
+                P.look(self.ctx(), P.look(self.ctx()))
+                ctx = self.ctx()
+                P.hold(ctx, P.take_in(ctx))
+
+    def test_a_file_that_cannot_be_read_holds_after_a_word_that_leaves_the_request_open(self):
+        self.put(1, "no-run")
+        self.put(2, raw=b"x\n")
+        self.assertEqual(self.answer()["exit"], 4)
+
+    def test_looked_notes_what_was_shown_and_nothing_else(self):
+        self.put(1, "unclear")
+        shown = P.look(self.ctx())
+        self.put(2, "unclear", detail="later")
+        P.look(self.ctx(), shown)
+        self.assertEqual(self.answer()["exit"], 4)
+        self.assertEqual(P.look(self.ctx())["files"], [self.name(2)])
+
+    def test_looked_closes_nothing_when_an_answer_came_after_the_plan(self):
+        shown = P.look(self.ctx())
+        self.put(1, "unclear")
+        with self.assertRaises(P.Refused):
+            P.look(self.ctx(), shown)
+        self.assertEqual(self.answer()["exit"], 4)
+
     def test_an_answer_outlives_the_mailbox(self):
         name = self.put(1, "pushed")
         self.answer()
@@ -217,10 +319,10 @@ class Answers(unittest.TestCase):
     def test_a_bad_file_from_before_the_request_does_not_hold_it(self):
         name = self.put(3, raw=b"x\n")
         self.request("2" * 32, new="c" * 40, made="2026-01-02T00:00:00Z", bad_before=[name])
-        self.assertEqual(self.answer()["exit"], 3)
+        self.assertEqual(P.answer(self.ctx(commit="c" * 40))["exit"], 3)
 
     def test_looked_closes_a_request_without_any_answer(self):
-        P.look(self.ctx(), True)
+        P.look(self.ctx(), P.look(self.ctx()))
         self.assertEqual(self.answer()["exit"], 1)
         with self.assertRaises(P.Refused):
             P.look(self.ctx())
