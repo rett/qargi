@@ -2,7 +2,7 @@
 # Sourced by every shell test, right after `set -u`. Makes the test independent of the caller. The environment is the caller's with an
 # allowlist applied as explicit exports and unsets (a full `env -i` would drop what the tests need to find their tools, the PATH
 # search for git, jq and python3 and the shell's own variables, and every test would then have to rebuild it): no ANTHROPIC_* or QARGI_*
-# variable gets through, nor the variables a session of the first runtime sets for the commands it starts (CLAUDE_CONFIG_DIR, its sign-in
+# variable gets through, nor the variables a session of the first runtime sets (CLAUDECODE; CLAUDE_CONFIG_DIR, its sign-in
 # and settings; CLAUDE_CODE_SHELL and CLAUDE_CODE_SHELL_PREFIX, the shell and the wrapper of its commands; CLAUDE_ENV_FILE, a file its
 # hooks append to; and the variables the release tests' stubs read, which a test gives to one command: PR_TEST_*, DIE_BEFORE, DIE_AFTER, DIE_ARM,
 # DIE_FLAG, LOSE_PUSH and TIP_OUTAGE, so a caller that has one set does not bend a stub that was given none; and SUITE_SKIPS, the skip report of the step: what a
@@ -29,7 +29,7 @@
 # T=$(mktemp -d) and w=$(mktemp -d "$T/w.XXXXXX") come back empty and the test goes on in /, in $HOME or in the checkout it runs from.
 _pyc=${QARGI_TEST_PYC:-}   # the bytecode cache of the suite run (tests/run.sh), or empty
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*|PR_TEST_*) unset "$_v";; esac; done
-unset _v CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE SUITE_SKIPS XDG_CACHE_HOME
+unset _v CLAUDECODE CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE DIE_BEFORE DIE_AFTER DIE_ARM DIE_FLAG LOSE_PUSH TIP_OUTAGE SUITE_SKIPS XDG_CACHE_HOME
 mktemp() {
   command mktemp "$@" && return 0
   printf 'hermetic test: mktemp %s failed (TMPDIR=%s): the test stops before it works outside its temporary directory\n' "$*" "${TMPDIR:-unset}" >&2
