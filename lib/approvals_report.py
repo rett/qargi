@@ -148,7 +148,8 @@ def why(finishes):
     unmet = [(fact(f, "unmet") or "").split(",") for f in of]
     ids = [i for u in unmet for i in u if i not in ("", "none")]
     return {"unmet": [{"condition": i, "finishes": ids.count(i)} for i in sorted(set(ids), key=lambda i: (-ids.count(i), i))], "all_met": unmet.count(["none"]),
-            "no_sign_off": sum(fact(f, "review") == "none" for f in of), "not_said": unmet.count([""])}
+            "no_sign_off": sum(fact(f, "review") == "none" for f in of),
+            "sign_off_unknown": sum(fact(f, "review") is None and fact(f, "unmet") is not None for f in of), "not_said": unmet.count([""])}
 
 
 class Finishes:
@@ -279,8 +280,9 @@ def text(d):
                 + ("; %d begun and not completed" % f["not_completed"] if f["not_completed"] else "")]
         a = f["asked"]
         if f["with_words"] > a["not_said"]:
-            out.append("  asked for: %s; %s without a sign-off" % (", ".join(["%s %d" % (u["condition"], u["finishes"]) for u in a["unmet"]] + ["nothing, every condition held %d" % a["all_met"]] * bool(a["all_met"])),
-                                                                    a["no_sign_off"]))
+            unknown = "; %d where the line does not say whether there was one" % a["sign_off_unknown"] if a["sign_off_unknown"] else ""
+            out.append("  asked for: %s; %s without a sign-off%s" % (", ".join(["%s %d" % (u["condition"], u["finishes"]) for u in a["unmet"]] + ["nothing, every condition held %d" % a["all_met"]] * bool(a["all_met"])),
+                                                                      a["no_sign_off"], unknown))
         if a["not_said"]:
             out.append("  the line of %s does not say what it was asked for" % count(a["not_said"], "finish with words", "finishes with words"))
         if f["timed"]:

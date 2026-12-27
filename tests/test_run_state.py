@@ -225,6 +225,12 @@ class Stages(Case):
         # a member's file never stages a lifecycle run: no manifest, no marker
         self.assertEqual(by[s["prepared"]].stage, "prepared")
 
+    def test_an_apply_that_is_only_built_is_not_merged(self):
+        run = self.lifecycle("qargi.Bui123")
+        self.registry()
+        self.applied(run, self.on_main, "built")               # its tip is on a long-lived branch already
+        self.assertEqual([r[1:6:4] for r in self.gate()], [(run, "applied, not merged")])
+
     def test_the_project_and_base_selection_comes_before_any_read(self):
         s = self.build()
         seen = []

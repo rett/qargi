@@ -71,7 +71,7 @@
             "asked": {
               "type": "object",
               "description": "What the finishes with words were asked for, from their lines.",
-              "required": ["unmet", "all_met", "no_sign_off", "not_said"],
+              "required": ["unmet", "all_met", "no_sign_off", "sign_off_unknown", "not_said"],
               "properties": {
                 "unmet": {
                   "type": "array",
@@ -88,6 +88,7 @@
                 },
                 "all_met": {"type": "integer", "description": "Finishes with words that needed none."},
                 "no_sign_off": {"type": "integer", "description": "Finishes with words whose head had no sign-off."},
+                "sign_off_unknown": {"type": "integer", "description": "Finishes with words whose line says what they were asked for and not whether the head had a sign-off: the conditions could not be read."},
                 "not_said": {"type": "integer", "description": "Finishes with words whose line does not say it: an older qargi, or an interrupted finish of one."}
               }
             }

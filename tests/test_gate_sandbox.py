@@ -496,6 +496,8 @@ class LinkedWorktree(unittest.TestCase):
     def test_the_view_hides_it_wherever_it_lies(self):
         """With no shared area and no home above it (mocked: where the test directory lies would otherwise hide it), the main working
         tree gets a tmpfs of its own; without main_worktree it would stay visible."""
+        if G.inside(self.d, "/dev"):
+            self.skipTest("the temporary directory is below /dev, which the view replaces as a whole")
         priv = os.path.join(self.d, "priv")
         pw = mock.Mock(pw_dir=os.path.join(self.d, "home"))
 
