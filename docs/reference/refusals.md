@@ -108,6 +108,8 @@ compares them with that page.
 | [`finish-remote-unproven`](#finish-remote-unproven) | feature | 1 | live | feature finish takes a pass from another host only while its record says what was signed there and the owner still accepts the key |
 | [`push-request-unset`](#push-request-unset) | feature | 1 | live | a push request needs the project answer push_request |
 | [`push-request-shape`](#push-request-shape) | feature | 1 | live | a push request is written only for commits that the program outside takes by the form |
+| [`push-request-no-finish`](#push-request-no-finish) | feature | 1 | live | a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way |
+| [`push-request-final`](#push-request-final) | feature | 1 | live | a commit whose answer cannot change is not requested again |
 | [`push-request-suite`](#push-request-suite) | feature | 1 | live | a push request needs the whole-suite result that feature finish needs |
 | [`push-request-open`](#push-request-open) | feature | 1 | live | one push request is open at a time |
 | [`push-request-unclear`](#push-request-unclear) | feature | 1 | live | after an unclear answer nothing is sent again before a person has looked |
@@ -908,9 +910,27 @@ compares them with that page.
 - Rule: a push request is written only for commits that the program outside takes by the form.
 - Why: what is refused there comes back late and without the session's context, so everything that can be checked here is checked before anything is written; a check that fails or cannot be made refuses, and nothing waives it.
 - Exit 1, live.
-- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,not-finished,feature-not-passed,members,request-path,screen,review,size).
+- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size).
 - Message: `{verb}: the commits do not fit a push request ({cause}); nothing was sent`
 - Next, for a lead: mend what the line above names, verify the feature again when its commits changed, and run {verb} again
+
+### push-request-no-finish
+
+- Rule: a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way.
+- Why: the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none.
+- Exit 1, live.
+- Fields: none.
+- Message: `nothing shows that feature finish made this merge; nothing was sent`
+- Next, for a lead: qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand
+
+### push-request-final
+
+- Rule: a commit whose answer cannot change is not requested again.
+- Why: a commit whose run failed stays failed under every branch name and with every new request, and a request that the program does not support stays unsupported.
+- Exit 1, live.
+- Fields: `branch` (ref), `word` (enum:run-failed,not-supported).
+- Message: `{branch}: this commit was answered {word}, which a further request does not change; nothing was sent`
+- Next, for a lead: do what the line under more says; a new commit is verified and requested
 
 ### push-request-suite
 

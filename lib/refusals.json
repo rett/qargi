@@ -3556,12 +3556,41 @@
       "status": "live",
       "fields": {
         "verb": "verb",
-        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,not-finished,feature-not-passed,members,request-path,screen,review,size"
+        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size"
       },
       "message": "{verb}: the commits do not fit a push request ({cause}); nothing was sent",
       "next": {
         "lead": "mend what the line above names, verify the feature again when its commits changed, and run {verb} again",
         "host": "mend what the line above names, verify the feature again when its commits changed, and run {verb} again"
+      }
+    },
+    "push-request-no-finish": {
+      "rule": "a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way",
+      "why": "the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "nothing shows that feature finish made this merge; nothing was sent",
+      "next": {
+        "lead": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand",
+        "host": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand"
+      }
+    },
+    "push-request-final": {
+      "rule": "a commit whose answer cannot change is not requested again",
+      "why": "a commit whose run failed stays failed under every branch name and with every new request, and a request that the program does not support stays unsupported",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref",
+        "word": "enum:run-failed,not-supported"
+      },
+      "message": "{branch}: this commit was answered {word}, which a further request does not change; nothing was sent",
+      "next": {
+        "lead": "do what the line under more says; a new commit is verified and requested",
+        "host": "do what the line under more says; a new commit is verified and requested"
       }
     },
     "push-request-suite": {

@@ -28,12 +28,13 @@ class Answers(unittest.TestCase):
     def ctx(self, **more):
         return dict({"dir": self.dir, "mailbox": self.box, "result": "result", "form": P.contract(), "branch_asked": "", "commit": ""}, **more)
 
-    def request(self, nonce, branch="feature/x", new=NEW, made="2026-01-01T00:00:00Z", bad_before=()):
-        req = {"version": 1, "nonce": nonce, "kind": "push-feature", "branch": branch, "old": OLD, "new": new}
+    def request(self, nonce, branch="feature/x", new=NEW, made="2026-01-01T00:00:00Z", bad_before=(), **more):
+        self.seq = getattr(self, "seq", 0) + 1
+        req = dict({"version": 1, "nonce": nonce, "kind": "push-feature", "branch": branch, "old": OLD, "new": new}, **more)
         data = (json.dumps(req) + "\n").encode()
         P.put(os.path.join(self.dir, nonce + ".json"), data)
         P.save(self.ctx(), {"nonce": nonce, "state": {"made": made, "request": P.hashlib.sha256(data).hexdigest(), "review": "", "sent": [{}], "answers": {}, "looked": [],
-                                                      "bad_before": list(bad_before), "closed": False}})
+                                                      "bad_before": list(bad_before), "seq": self.seq, "closed": False}})
 
     def put(self, number, word="pushed", raw=None, name=None, **more):
         nonce = "%032x" % number
@@ -125,7 +126,7 @@ class Answers(unittest.TestCase):
 
     def test_an_answer_that_disagrees_with_its_request_is_malformed(self):
         for more in ({"new": OLD}, {"branch": "develop"}, {"new": None}, {"branch": None}, {"word": "origin-moved", "origin": NEW, "new": None}, {"word": "run-passed", "new": OLD},
-                     {"word": "run-waits", "new": OLD}, {"word": "branch-deleted", "branch": "feature/other"}):
+                     {"word": "run-waits", "new": OLD}, {"word": "branch-deleted"}, {"kind": "push-develop"}):
             with self.subTest(more):
                 self.put(1, **more)
                 out = self.answer()
@@ -141,13 +142,43 @@ class Answers(unittest.TestCase):
         self.put(1, new=OLD)
         self.assertEqual(self.answer()["exit"], 3)
 
-    def test_what_became_of_the_branch_is_a_note_and_settles_nothing(self):
-        self.put(1, "pushed")
-        self.put(2, "run-failed")
-        self.put(3, "branch-kept", detail="not\x1b merged")
+    def test_what_became_of_the_branch_is_a_note_of_the_request_of_develop_alone(self):
+        head, dev = {"branch": "feature/x", "new": NEW}, {"request": "2" * 32, "kind": "push-develop"}
+        self.request("2" * 32, "develop", "d" * 40, kind="push-develop", feature="feature/x", head=NEW)
+        self.put(1, "pushed", request="2" * 32, branch="develop", new="d" * 40)
+        self.put(2, "run-failed", request="2" * 32, branch="develop", new="d" * 40)
+        self.put(3, "branch-kept", detail="not\x1b merged", origin="d" * 40, **head, **dev)
         out = self.answer()
         self.assertEqual(out["exit"], 1)
         self.assertIn('note "branch-kept": the merged feature branch stays at origin "not\\u001b merged"', out["text"])
+        for n, more in enumerate((dict(dev, branch="develop", new="d" * 40), dict(dev, branch="feature/x", new="d" * 40), dict(dev, branch="feature/y", new=NEW),
+                                  dict(head, request="1" * 32), dict(head, request="2" * 32, kind="push-feature")), 10):
+            with self.subTest(more):
+                name = self.put(n, "branch-deleted", **more)
+                ctx = self.ctx()
+                self.assertFalse(any(name in r["state"]["answers"] for r in P.take_in(ctx)))
+                self.assertIn(name, ctx["bad"])
+
+    def test_a_note_alone_leaves_the_request_open(self):
+        self.request("2" * 32, "develop", "d" * 40, kind="push-develop", feature="feature/x", head=NEW)
+        self.put(1, "branch-deleted", request="2" * 32, kind="push-develop")
+        self.assertEqual(self.answer()["exit"], 3)
+
+    def test_what_a_further_call_may_send_after_each_word(self):
+        final = {"malformed", "tip-moved", "shape", "not-forward", "origin-moved"}
+        n = 0
+        for word, detail in [(w, "d") for w in EXITS if w != "unclear"] + [("scan", d) for d in ("secret-found", "name-found", "encoding", "Secret-found", "secret-found ", None, ["encoding"])]:
+            with self.subTest(word=word, detail=detail):
+                n += 1
+                self.put(n, word, detail=detail)
+                ctx = self.ctx()
+                got = P.judge(ctx, P.take_in(ctx)[0])["repeat"]
+                self.assertEqual(got, "never" if word in ("run-failed", "not-supported") else "new" if word in final or detail in ("secret-found", "name-found", "encoding") else "same")
+
+    def test_origin_moved_with_our_commit_sends_no_new_request(self):
+        self.put(1, "origin-moved", origin=NEW)
+        ctx = self.ctx()
+        self.assertEqual(P.judge(ctx, P.take_in(ctx)[0])["repeat"], "same")
 
     def test_an_answer_is_matched_by_the_nonce_of_the_request(self):
         self.put(1, "pushed", request="9" * 32)
@@ -195,21 +226,20 @@ class Answers(unittest.TestCase):
             P.look(self.ctx())
 
     def test_the_run_of_a_feature_counts_by_its_last_word(self):
-        rec = P.take_in(self.ctx())[0]
-        self.assertFalse(P.run_passed(self.ctx(), rec))
+        self.assertFalse(P.run_passed(self.ctx(), P.take_in(self.ctx()), "feature/x", NEW))
         self.put(1, "pushed")
-        self.assertFalse(P.run_passed(self.ctx(), P.take_in(self.ctx())[0]))
+        self.assertFalse(P.run_passed(self.ctx(), P.take_in(self.ctx()), "feature/x", NEW))
         self.put(2, "run-passed")
-        self.assertTrue(P.run_passed(self.ctx(), P.take_in(self.ctx())[0]))
+        self.assertTrue(P.run_passed(self.ctx(), P.take_in(self.ctx()), "feature/x", NEW))
         self.put(3, "run-failed")
-        self.assertFalse(P.run_passed(self.ctx(), P.take_in(self.ctx())[0]))
+        self.assertFalse(P.run_passed(self.ctx(), P.take_in(self.ctx()), "feature/x", NEW))
 
 
 class Config(unittest.TestCase):
     def test_the_answer_push_request(self):
         self.assertEqual(P.config_problems({}), [])
         self.assertEqual(P.config_problems({"push_request": {"mailbox": "/a/b", "branch": "ask/out", "result": "reply", "owner_first": ["ci", ".github/x"]}}), [])
-        for bad in ("x", {}, {"mailbox": "a"}, {"mailbox": "/a/../b"}, {"mailbox": "/a", "other": 1}, {"mailbox": "/a", "result": "a-b"}, {"mailbox": "/a", "result": ".*"}, {"mailbox": "/a", "owner_first": "ci"}, {"mailbox": "/a", "owner_first": ["../x"]},
+        for bad in ("x", {}, {"mailbox": "a"}, {"mailbox": "/a/../b"}, {"mailbox": "/a", "other": 1}, {"mailbox": "/a", "result": "a-b"}, {"mailbox": "/a", "next": "develop"}, {"mailbox": "/a", "next": "push/requests"}, {"mailbox": "/a", "next": "push/requests/x"}, {"mailbox": "/a", "branch": "push/develop-next"}, {"mailbox": "/a", "result": ".*"}, {"mailbox": "/a", "owner_first": "ci"}, {"mailbox": "/a", "owner_first": ["../x"]},
                     *({"mailbox": "/a", "branch": b} for b in ("develop", "master", "feature/x", "agent/x", "scratch", "a..b", "-x", "a b", "x.lock", "docs"))):
             self.assertTrue(P.config_problems({"push_request": bad, "repo": {"detached": ["docs"]}}), bad)
 

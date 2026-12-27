@@ -70,6 +70,10 @@ ask() {
       refuse push-request-mailbox;;
     push-request-record)
       refuse push-request-record;;
+    push-request-no-finish)
+      refuse push-request-no-finish;;
+    push-request-final)
+      refuse push-request-final "${f[@]}";;
     push-request-none)
       refuse push-request-none;;
     *) fail "lib/push_request.py refused with $code, which has no text here";;
@@ -98,6 +102,7 @@ case $verb in
     ask "$verb"; plan=$OUT
     if [ "$(jq -r .again <<<"$plan")" = true ]; then
       [ -z "$OLD$REVIEW" ] && [ "${#MEMBERS[@]}" = 0 ] || echo "note: the kept request is sent as it was made; --old, --member and --review are not read" >&2
+      [ "$(jq -r .at <<<"$plan")" = "$(jq -r .new <<<"$plan")" ] || echo "note: the branch that the program collects does not stand at this commit now: this only fetches the answer to a request that it has read" >&2
     else
       suite_gate "$(jq -r .head <<<"$plan")"
       secret_scan_check push-secret-scan "push-request $verb" "no request was written" "$(jq -r '"\(.branch)=\(.base)..\(.new)"' <<<"$plan")"

@@ -25,7 +25,7 @@ refuses() {
 }
 NUM=0
 answer() { # WORD BRANCH NEW [JSON]: the next answer of the program outside
-  local n q; NUM=$((NUM + 1)); n=$(printf '%032x' "$NUM"); q=$(cd "$K" && jq -rs --arg b "$2" --arg c "$3" 'map(select(.branch == $b and .new == $c)) | .[0].nonce' ./*[0-9a-f].json)
+  local n q; NUM=$((NUM + 1)); n=$(printf '%032x' "$NUM"); q=${NONCE:-$(cd "$K" && jq -rs --arg b "$2" --arg c "$3" 'map(select(.branch == $b and .new == $c)) | .[0].nonce' ./*[0-9a-f].json)}
   jq -nc --arg n "$n" --arg q "$q" --arg w "$1" --arg b "$2" --arg c "$3" --argjson more "${4:-{\}}" '{v: 1, nonce: $n, request: $q, word: $w, detail: "", branch: $b, new: $c} + $more' > "$M/$NUM-result-$n.txt"
 }
 
@@ -74,18 +74,31 @@ pr answer; [ "$rc" = 0 ] && saw 'run of the commit passed' && ok "run-passed: ex
 pr feature fa; [ "$rc" = 0 ] && [ "$(newest | jq -r '.old + " " + .new')" = "$fa $second" ] && ok "the next request has the pushed commit as old" || no "second: rc=$rc $(out)"
 answer pushed feature/fa "$second"
 
-# --- develop
-refuses push-request-shape parents "develop where no merge was made" develop fa
-plan fa; finish fa --plan "$TOK" --approved "yes, finish it"
-[ "$rc" = 0 ] && [ "$(otip develop)" != "$(tip develop)" ] || no "(setup) finish: rc=$rc $(out)"
+# --- develop: the merge stands on a ref of its own, and develop here is not read
+NEXT=refs/heads/push/develop-next odev=$(otip develop)
+place() { git -C "$R" update-ref "$NEXT" "$1"; }                                          # COMMIT
+merge_of() { git -C "$R" commit-tree "$1^{tree}" -p "$2" -p "$1" -m "${3:-merge}"; }    # HEAD OLD [MESSAGE]
+finished() { # COMMIT: the journal line that a finish will write for a merge on the ref; no verb writes it yet
+  grep '"push-request:feature"' "$S/ref-journal.jsonl" | tail -1 | jq -c --arg r "$NEXT" --arg c "$1" '.verb = "feature:finish-next" | .ref = $r | .old = ("0" * 40) | .new = $c' >> "$S/ref-journal.jsonl"
+}
+refuses push-request-no-finish "" "develop where no merge waits" develop fa
+dev=$(merge_of "$second" "$odev"); place "$dev"
+refuses push-request-no-finish "" "a merge that no finish made" develop fa
+finished "$dev"
 refuses push-request-shape feature-not-passed "develop before the run of the feature passed" develop fa
-feature fz 'echo z > z.txt'; refuses push-request-shape develop-unpushed "a feature that carries a merge of develop which origin lacks" feature fz
-answer run-passed feature/fa "$second"; dev=$(tip develop) odev=$(otip develop)
+feature fz 'echo z > z.txt'
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/fz; git -C "$w" merge -q --no-edit "$dev"; git -C "$R" worktree remove --force "$w"
+refuses push-request-shape develop-unpushed "a feature that carries a merge which waits for origin" feature fz
+answer run-passed feature/fa "$second"
+one=$(git -C "$R" commit-tree "$second^{tree}" -p "$odev" -m one); place "$one"; finished "$one"; refuses push-request-shape parents "a commit with one parent" develop fa
+turned=$(merge_of "$odev" "$second"); place "$turned"; finished "$turned"; refuses push-request-shape parents "the parents in the wrong order" develop fa
+other=$(git -C "$R" commit-tree "$odev^{tree}" -p "$odev" -p "$second" -m other); place "$other"; finished "$other"; refuses push-request-shape head-differs "a merge with other files than the head" develop fa
+place "$dev"; [ "$(tip develop)" = "$odev" ] || no "(setup) develop here moved"
 refuses push-request-shape parents "develop with an old commit that is not the first parent" develop fa --old "$fa"
 refuses push-request-shape members "a member twice" develop fa --member "$fa" --member "$fa"
 pr develop fa --member "$fa"; dn=$(newest | jq -r .nonce)
 [ "$rc" = 0 ] && [ "$(newest | jq -cS .)" = "$(jq -ncS --arg n "$dn" --arg o "$odev" --arg c "$dev" --arg h "$second" --arg m "$fa" '{version: 1, nonce: $n, kind: "push-develop", branch: "develop", old: $o, new: $c, head: $h, feature: "feature/fa", members: [$m]}')" ] \
-  && ok "the request of develop has the merge, its two parents in order and the feature" || no "develop: rc=$rc $(out) $(newest)"
+  && [ "$(tip develop)" = "$odev" ] && ok "the request of develop has the merge, its two parents in order and the feature" || no "develop: rc=$rc $(out) $(newest)"
 newest > "$T/sent"
 
 # --- unclear: held until a person has looked
@@ -102,11 +115,12 @@ pr looked develop; tk=$(token); pr looked develop --plan "$tk" --approved "I loo
 pr develop fa; [ "$rc" = 0 ] && newest | cmp -s - "$T/sent" && ok "after a person looked the same bytes are sent again" || no "after looked: rc=$rc $(out)"
 answer origin-moved develop "$dev" "{\"origin\":\"$dev\"}"; pr answer develop; [ "$rc" = 0 ] && saw 'counts as pushed' && ok "origin-moved with our commit at origin is read as pushed" || no "origin-moved: rc=$rc $(out)"
 
-answer branch-deleted develop "$dev" "{\"branch\":\"feature/fa\",\"new\":\"$second\"}"
+answer branch-deleted develop "$dev" "{\"branch\":\"feature/fa\",\"new\":\"$second\",\"kind\":\"push-develop\"}"
 pr answer develop; [ "$rc" = 0 ] && saw 'note "branch-deleted"' && ok "a word on the merged branch is a note of the request of develop" || no "branch-deleted: rc=$rc $(out)"
 long=$(printf 'a%.0s' $(seq 64)); refuses push-request-shape name "a name with more than 63 characters" feature "$long"
 
 # --- what a commit to send may not hold; nothing of it reaches the request branch
+git -C "$R" update-ref refs/heads/develop "$dev" "$odev"; git -C "$R" update-ref -d "$NEXT"
 known() { git -C "$R" update-ref refs/remotes/origin/develop "$dev"; }; known
 feature fb 'echo x > x.txt'; git -C "$R" branch -f agent/m "$(rtip)"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/fb; git -C "$w" merge -q --allow-unrelated-histories -m "wrong merge" agent/m; git -C "$w" rm -rq r; git -C "$w" commit -q -m "take r out"; git -C "$R" worktree remove --force "$w"
@@ -122,6 +136,30 @@ feature fg 'mkdir .github; echo g > .github/g'; refuses push-request-shape owner
 feature ff 'echo f > f'; git -C "$R" update-ref refs/remotes/origin/develop "$(git -C "$R" commit-tree "$dev^{tree}" -p "$dev" -m ahead)"
 refuses push-request-shape develop-not-contained "a new branch that lacks origin's develop" feature ff
 known; refuses push-request-shape not-forward "an old commit that the branch does not contain" feature ff --old "$(tip feature/fc)"
+
+# --- after an answer: the same request, a new one, or none
+verify ff; pr feature ff; ff=$(tip feature/ff); [ "$rc" = 0 ] || no "(setup) request of ff: rc=$rc $(out)"
+again() { # same|new WHAT: the next call for ff sends the kept request, or a new one that was checked anew
+  local was; was=$(newest | jq -r .nonce); pr feature ff
+  if [ "$rc" = 0 ] && [ "$(newest | jq -r .new)" = "$ff" ] && if [ "$1" = same ]; then [ "$(newest | jq -r .nonce)" = "$was" ]; else [ "$(newest | jq -r .nonce)" != "$was" ]; fi; then ok "$2: $1 request"; else no "$2: rc=$rc $(out)"; fi
+}
+said() { NONCE=$(newest | jq -r .nonce) answer "$1" feature/ff "$ff" "${2:-{\}}"; }
+said no-run; again same "after no-run"
+said scan '{"detail":"too slow"}'; again same "after a scan with another detail"
+said tip-moved; again new "after tip-moved"
+said scan '{"detail":"encoding"}'; again new "after a scan with a final detail"
+said malformed; again new "after malformed"
+rec=$S/releases/app-feature_ff.json; cp "$rec" "$T/rec"; said shape; jq '.result = "fail"' "$T/rec" > "$rec"; refuses push-request-suite "" "a new request is checked anew" feature ff; cp "$T/rec" "$rec"
+again new "after shape"
+[ "$(find "$K" -name '*.json' ! -name '*.state.json' -exec jq -r 'select(.branch == "feature/ff") | .nonce' {} + | sort -u | wc -l)" = 5 ] && ok "every request is kept" || no "kept: $(ls "$K")"
+answer unclear feature/ff "$ff" ; refuses push-request-unclear "" "a late unclear answer to an earlier request of the commit holds it" feature ff
+pr answer feature/ff; [ "$rc" = 4 ] && ok "  and answer shows that one" || no "answer after a late unclear: rc=$rc $(out)"
+pr looked feature/ff; pr looked feature/ff --plan "$(token)" --approved "I looked"
+said not-supported; refuses push-request-final "" "after not-supported" feature ff
+commit_on feature/ff 'echo f2 > f'; ff=$(tip feature/ff); verify ff; pr feature ff; [ "$rc" = 0 ] || no "(setup) second request of ff: rc=$rc $(out)"
+said run-failed; refuses push-request-final "" "after run-failed" feature ff
+git -C "$R" branch feature/fh feature/ff; refuses push-request-final "" "a commit whose run failed, under another branch name" feature fh
+git -C "$R" branch -D feature/fh -q; commit_on feature/ff 'echo f3 > f'
 
 # --- the request branch is no place to work
 verify ff
