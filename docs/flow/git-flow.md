@@ -781,8 +781,10 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 - In qargi's own repository a change of `lib/feature.sh`, `bin/qargi` or another file that takes part in it takes no words, since most features change one. The brief of the sign-off names each to the reviewer.
 - A finish that was cut off is completed without words when the audit log shows that this very finish was begun so and develop holds the merge it names, or when nothing moved here yet and every condition holds now.
   One that was begun with words takes words again, unless the same holds.
-- The audit log has a line before anything moves (`feature:finish-begin`) and one after (`feature:finish`), with empty words, `by qargi's rule`, the merge, the head, the merged tree, develop before, the suite run and the review entries.
-  A finish with words has only the second line. It holds the words, the same facts with `review none` when there is no sign-off, and the conditions that were not met (`with the owner's words, unmet deploy,rule`, or `unmet none`).
+- The audit log has a line before anything moves (`feature:finish-begin`) and one after (`feature:finish`), each with the merge, the head, the merged tree, develop before, the suite run and the review entries (`review none` when there
+  is no sign-off). Without words they are empty of them and end `by qargi's rule`. With words they hold them and end with the conditions that were not met (`with the owner's words, unmet deploy,rule`, or `unmet none`).
+  When a finish that was begun with words is completed with the plan token alone, its last line has no words of its own and ends `begun with the owner's words, unmet deploy,rule`: it stays a finish with words, and
+  `qargi report approvals` counts it once, as one.
 - **Nobody watches CI after the push yet.** A red run on develop is found by whoever looks: look at it yourself before you start other work on develop.
 - `qargi prefs set --person finish=ask` brings the question back for every project, `--project NAME finish=ask` for one.
 

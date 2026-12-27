@@ -61,7 +61,7 @@
           "required": ["project", "with_words", "without_words", "not_completed", "timed", "median_seconds", "longest_seconds", "no_suite_run", "asked"],
           "properties": {
             "project": {"type": ["string", "null"]},
-            "with_words": {"type": "integer"},
+            "with_words": {"type": "integer", "description": "A finish begun with words and completed without them after an interruption is one of these."},
             "without_words": {"type": "integer"},
             "not_completed": {"type": "integer", "description": "The features whose finish was begun and has no line of its end."},
             "timed": {"type": "integer", "description": "The finishes for which the passing suite run is in the history."},

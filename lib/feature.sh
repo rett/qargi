@@ -967,7 +967,7 @@ finish_tree_refuse() {
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
 feature_finish_tail() {
-  local key=feature-$NAME_ARG carried remote
+  local key=feature-$NAME_ARG carried remote worded why
   # the gate ran in this run, on the finish and on every completion, before any step that is left: the snapshot it passed is the record carried to develop
   [ -n "$FINISH_RECORD" ] || fail "defect: feature finish reached its remaining steps without the tree gate (finish_tree_gate): nothing more was done"
   remote=$(jq -r 'if has("remote") then "yes" else "" end' <<<"$FINISH_RECORD") || fail "the whole-suite record of $BR could not be read: nothing more was done"
@@ -999,7 +999,12 @@ feature_finish_tail() {
   fi
   if [ -n "$JMEMB" ] && ! intent_marked "$key" members; then join_land; intent_mark "$key" members; fi   # a join: each member whose head develop holds lands
   if ! intent_marked "$key" audit; then
-    audit_log "feature:finish" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $([ -n "$APPROVED" ] && echo "with the owner's words, unmet ${AC_UNMET:-unknown}" || echo "by qargi's rule")"
+    # what the finish was begun with: the gate of a completion without words has read the conditions again
+    { read -r AC_RUN; read -r AC_ENTRY; read -r AC_UNMET; read -r worded; } < <(jq -r '.ctx.facts // {} | .run // "", .review // "", .unmet // "", (.words == true)' "$(intent_file "$key")")
+    if [ -n "$APPROVED" ]; then why="with the owner's words, unmet ${AC_UNMET:-unknown}"
+    elif [ "$worded" = true ]; then why="begun with the owner's words, unmet ${AC_UNMET:-unknown}"
+    else why="by qargi's rule"; fi
+    audit_log "feature:finish" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $why"
     intent_mark "$key" audit
   fi
   hold_end
@@ -1117,7 +1122,6 @@ auto_begun() {
     fromjson? | select(type == "object" and .verb == "feature:finish-begin" and .approved == "" and (.detail | type) == "string" and (.detail | startswith($p))
       and (.detail[($p | length):] | test("^[0-9a-z]+ review [0-9a-z]+( [0-9a-z]+)*, by qargi\u0027s rule$")))' | tail -n 1) || return 1
   [ -n "$line" ] || return 1
-  AC_RUN=$(jq -r '.detail | capture(" suite-run (?<r>\\S+)").r // ""' <<<"$line"); AC_ENTRY=$(jq -r '.detail | capture(" review (?<r>[^,]+), by qargi").r // ""' <<<"$line")
   [ -n "$pushd" ] || [ "$(sha_of develop)" = "$MERGED" ]
 }
 # auto_resume_gate -> for the completion of a cut-off finish without the owner's words: it was begun without them (auto_begun), or nothing moved here yet and every condition holds
@@ -1180,7 +1184,6 @@ feature_finish_resume() {
   RESUMING=1
   # a join: the members of the record, each asked of the marshal as at the finish
   JMEMB=$(jq -c '.ctx.members // empty' "$f")
-  { read -r AC_RUN; read -r AC_ENTRY; read -r AC_UNMET; } < <(jq -r '.ctx.facts // {} | .run // "", .review // "", .unmet // ""' "$f")
   WTS=$(jq -c '.ctx.worktrees // {}' "$f")   # not counted again: files that changed since the plan keep their worktree
   for n in $(jq -r '.[]?.name' <<<"${JMEMB:-[]}"); do if [ -z "$DRY_RUN" ]; then marshal_gate "$n"; elif [ -n "$(sha_of "feature/$n")" ]; then marshal_dry "$n"; fi; done
   tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } | tee "$PSF" \
@@ -1600,16 +1603,15 @@ case $verb in
       REFUSE_MORE="nothing was pushed and develop here was not moved: run qargi feature finish $NAME_ARG again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
     fi
-    # without the owner's words: the conditions once more, for what arrived while the merge was made and scanned, and the line that says this finish began, before anything moves
-    if [ -z "$APPROVED" ]; then
-      auto_gate "$h" "$d0"
-      audit_log "feature:finish-begin" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), by qargi's rule"
-    else auto_words "$h" "$d0"; fi
+    # the conditions once more, for what arrived while the merge was made and scanned, and the line that says this finish began, before anything moves
+    if [ -z "$APPROVED" ]; then auto_gate "$h" "$d0"; why="by qargi's rule"
+    else auto_words "$h" "$d0"; why="with the owner's words, unmet ${AC_UNMET:-unknown}"; fi
+    audit_log "feature:finish-begin" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $why"
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
-      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" \
+      --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],
-        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp, facts:{run:$run, review:$review, unmet:$unmet}} + (if $members == [] then {} else {members:$members} end) + (if $wts == {} then {} else {worktrees:$wts} end)), done:[]}')"
+        ctx:({head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest, dest_fp:$dfp, facts:{run:$run, review:$review, unmet:$unmet, words:$words}} + (if $members == [] then {} else {members:$members} end) + (if $wts == {} then {} else {worktrees:$wts} end)), done:[]}')"
     if [ -n "$pushd" ]; then
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
       push_journal_url ${OD_RAW[@]+"${OD_RAW[@]}"}   # the repository the journal line names, read with the push addresses right before the push

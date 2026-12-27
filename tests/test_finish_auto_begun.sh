@@ -86,6 +86,14 @@ jq '.done = ["journal", "refs"]' "$S/finish-intent/app-feature-rc.json" > "$T/i"
 plan rc; saw "^needs the owner's words: the audit log does not say" && s0=$(state rc) && finish rc --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=begun"' "$T/e" && [ "$(state rc)" = "$s0" ] && ok "once develop moved here, only the line or the words complete it" || no "moved: rc=$rc $(out)"
 finish rc --plan "$TOK" --approved "yes, finish rc"; [ "$rc" = 0 ] && [ "$(tip feature/rc)" = none ] && ok "with words it is completed as before" || no "with words: rc=$rc $(out)"
+lines() { jq -r --arg n "app $1 " 'select((.verb | startswith("feature:finish")) and (.detail | startswith($n))) | "\(.verb)|\(.approved)|\(.detail | sub("^.* review "; ""))"' "$log"; }
+[ "$(lines rc)" = "feature:finish-begin|yes, finish rc|none, with the owner's words, unmet review,rule"$'\n'"feature:finish|yes, finish rc|none, with the owner's words, unmet review,rule" ] \
+  && ok "and both its lines have the words and what was unmet as it began" || no "lines of rc: $(lines rc)"
+feature ri 'echo i > i.txt'; verify ri; rules person finish '"ask"'; w0=$("$DA" report approvals --project app --json | jq '.finishes[0].with_words')
+cut_off ri --approved "yes, finish ri"; norules; review ri; plan ri; finish ri --plan "$TOK"
+[ "$rc" = 0 ] && [ "$(tip feature/ri)" = none ] && [ "$(lines ri)" = "feature:finish-begin|yes, finish ri|none, with the owner's words, unmet review,rule"$'\n'"feature:finish||none, begun with the owner's words, unmet review,rule" ] \
+  && ok "one that began with words and is completed with the plan token alone says so, with what was unmet then" || no "begun with words: rc=$rc $(out) $(lines ri)"
+[ "$("$DA" report approvals --project app --json | jq -r '.finishes[0].with_words')" = $((w0 + 1)) ] && run "$DA" lead status app && ! saw '^  no words .*[(, ]ri[,)]' && ok "and the report counts it once, as one with words" || no "report of ri: $w0 $(out)"
 
 # --- joins
 join() { # JOIN A B: two signed features and the join of them

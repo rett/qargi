@@ -88,8 +88,9 @@ open wo; W=$(wt wo); plan wo; h=$(tip feature/wo); PUSH_MODE=lie finish wo --pla
 saw "^worktree of feature/wo: $W stays, and so does the branch here: it holds another branch now, or none$" && ok "a worktree that left its branch since: the plan of the completion does not say that it goes" || no "plan of a detached one: $(out)"
 finish wo --plan "$TOK"; landed "$h" && [ "$(tip feature/wo)" = "$h" ] && [ -f "$W/run.log" ] && saw "kept feature/wo and its worktree $W: it is still there, but holds another branch now, or none" && ok "  and the completion keeps both and says so" || no "completion of a detached one: rc=$rc $(out)"
 git -C "$R" worktree remove --force "$W"
-# the audit log takes no line from the merge on; with words, since a finish without them writes a line before anything moves
-open wp; W=$(wt wp); plan wp; h=$(tip feature/wp); at_merge "mv '$S/audit.log' '$S/audit.away'; mkdir '$S/audit.log'"; finish wp --plan "$TOK" --approved "yes, finish wp"; rm "$R/.git/hooks/commit-msg"
+# the audit log takes no line from the push on, after the one that says that the finish began
+open wp; W=$(wt wp); plan wp; h=$(tip feature/wp); at_merge "mv '$S/audit.log' '$S/audit.away'; mkdir '$S/audit.log'"; mv "$R/.git/hooks/commit-msg" "$R/.git/hooks/pre-push"
+finish wp --plan "$TOK" --approved "yes, finish wp"; rm "$R/.git/hooks/pre-push"
 [ "$rc" != 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && stays wp && [ -f "$W/run.log" ] && saw "kept feature/wp and its worktree $W: the audit log could not be written" && ok "an archive that the audit log cannot name removes nothing" || no "no audit log: rc=$rc $(out)"
 rmdir "$S/audit.log"; mv "$S/audit.away" "$S/audit.log"; plan wp; saw "^worktree of feature/wp: $W stays, and so does the branch here: the finish kept both$" && finish wp --plan "$TOK" --approved "yes, finish wp" && landed "$h" && stays wp && ok "  the completion ends the finish, and says that they stay" || no "completion without the line: rc=$rc $(out)"
 

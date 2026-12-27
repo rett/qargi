@@ -122,6 +122,20 @@ class Report(Case):
         out = self.qargi("report", "approvals")
         self.assertIn("\n  asked for: deploy 2, review 1, nothing, every condition held 1; 1 without a sign-off\n  the line of 1 finish with words does not say what it was asked for\n", out)
 
+    def test_a_finish_has_two_lines_and_counts_once(self):
+        other = MARK + " finish it"
+        begun = asked("a", "m1", "deploy", "00aa").replace("with the owner's", "begun with the owner's")
+        self.write([line(9 * DAY, "feature:finish-begin", asked("a", "m1", "deploy", "00aa"), GO), line(8 * DAY, "feature:finish", begun),            # completed by the plan token alone, a day later
+                    line(7 * DAY + 300, "feature:finish-begin", asked("b", "m2", "rule", "00aa"), other), line(7 * DAY, "feature:finish", asked("b", "m2", "rule", "00aa"), other),   # a push of 5 min
+                    line(6 * DAY, "feature:finish-begin", asked("c", "m3", "rule", "00aa"), GO), line(5 * DAY, "feature:finish-begin", auto("alpha", "d", "m4", "x"))])
+        d = self.doc()
+        got = d["finishes"][0]
+        self.assertEqual([(r["verb"], r["lines"], r["with_words"], r["repeated"], r["without_words"]) for r in d["rows"]], [("feature:finish", 2, 2, 0, 0)])
+        self.assertEqual((got["with_words"], got["without_words"], got["not_completed"]), (2, 0, 2))
+        self.assertEqual(got["asked"]["unmet"], [{"condition": "deploy", "finishes": 1}, {"condition": "rule", "finishes": 1}])
+        said = self.qargi("lead", "status", "alpha")
+        self.assertRegex(said, r"\n  no words .*: 0 finishes; .*; 1 finish begun and not completed \(d\)\n")
+
     def test_the_text_says_the_same(self):
         self.write(LOG)
         out = self.qargi("report", "approvals")

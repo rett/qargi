@@ -84,7 +84,8 @@ to a file that cannot be read is refused; the file is left as it is.
 `qargi report approvals [--days N] [--project P] [--json]` counts from the audit log and changes nothing. For each verb and project it gives the lines with the
 owner's words, how many of those repeat words used before, and the lines without words. The words are never printed, nor a hash of them.
 
-- A line is not a call: a verb can write several. The line that begins a finish and the second line of an upgrade that stopped are in no row.
+- A line is not a call: a verb can write several. The line that begins a finish and the second line of an upgrade that stopped are in no row. A finish that was begun with words
+  and completed without them after it was cut off is one with words.
 - Words repeat when an earlier line of the whole log has the same ones, of any verb and project. Lines less than a minute apart count as one call.
 - For `feature finish` it says how many went without and with words, and how many were begun and not completed. The time from the passing suite run to the finish is
   "at most this long waiting", because the reviews are in it. For the finishes with words it counts the conditions that were not met ([Without your words](git-flow.md#without-your-words)),
