@@ -1480,6 +1480,7 @@ case $verb in
   finish)
     lead_apply "feature finish"
     [ -n "$APPROVED" ] || PLAIN=(-c push.pushOption=)
+    export QARGI_FINISHING=$NAME_ARG
     if [ -z "$DRY_RUN" ]; then marshal_gate "$NAME_ARG"
     else
       # a dry run renews no lease and takes no lock; the marshal is asked only for a branch that exists (a record of a branch that is gone is abandoned by the question)
@@ -1679,9 +1680,8 @@ case $verb in
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
     if [ -n "$FR" ]; then
       [ "$MERGED" != "$d0" ] || fail "develop holds $BR already, so there is no merge to request; nothing was changed"
-      [ -z "$FR_STALE" ] || fr_move "$FR_STALE" '' feature:finish-next-gone
       fr_write "$h" "$d0" "$(jq -nc --arg keep "$KEEP" --arg k "$k" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" \
-        --argjson noreview "${WR:-false}" --arg skips "${APPROVED:+$slabel}" '{keep:$keep, k:$k, members:$members, worktrees:$wts, facts:{run:$run, review:$review, unmet:$unmet, words:$words, without_review:$noreview, skips:$skips}}')"
+        --argjson noreview "${WR:-false}" --arg skips "${APPROVED:+$slabel}" --arg asked "${APPROVED:+$(auto_rows failing)}" '{keep:$keep, k:$k, members:$members, worktrees:$wts, facts:{run:$run, review:$review, unmet:$unmet, words:$words, without_review:$noreview, skips:$skips, asked:$asked}}')"
       fr_place; fr_send; hold_end; fr_waits; exit 0
     fi
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \

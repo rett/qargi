@@ -62,7 +62,7 @@ pr develop fa --commit "$ME"; [ "$rc" = 0 ] && saw 'the same bytes' && ok "  the
 # --- origin has it: the tests of the project changed meanwhile, which says nothing about a merge that is there
 answers '.test_command = "echo other"'; outside
 run "$DA" feature finish fa --dry-run; [ "$rc" = 0 ] && [ "$(tip develop)" = "$d0" ] && saw 'develop goes forward' && ok "a dry run says what the answer does" || no "dry, second half: rc=$rc $(out)"
-finish fa; [ "$rc" = 0 ] && landed fa "$ME" && ok "pushed: develop here goes to the merge, and the branches, the record and the feature are gone" || no "land: rc=$rc $(still fa) $(out)"
+finish fa; [ "$rc" = 0 ] && landed fa "$ME" && ! saw 'finish of feature/fa waits' && ok "pushed: develop here goes to the merge, and the branches, the record and the feature are gone" || no "land: rc=$rc $(still fa) $(out)"
 answers '.test_command = "true"'
 [ "$(grep -c '"verb":"feature:finish"' "$S/audit.log")" = 1 ] && grep '"verb":"feature:finish"' "$S/audit.log" | grep -q "merge $ME .*by qargi's rule" && ok "  with one audit line" || no "audit: $(tail -3 "$S/audit.log")"
 finish fa; [ "$rc" = 1 ] && ok "  and there is nothing left to finish" || no "again: rc=$rc $(out)"
@@ -97,7 +97,7 @@ finish fc --origin-has --plan "$TOK"; [ "$rc" != 0 ] && [ "$(tip develop)" = "$d
 git -C "$O" fetch -q "$R" "$ME"; git -C "$O" update-ref refs/heads/develop "$ME"
 finish fc --origin-has --plan "$TOK" --approved "I looked, it is there"; [ "$rc" = 0 ] && landed fc "$ME" && ok "  with them it lands" || no "has: rc=$rc $(out)"
 ready fd 'echo d > d.txt'; half fd; outside unclear; plan fd --origin-lacks; finish fd --origin-lacks --plan "$TOK" --approved "I looked, it is not there"
-[ "$rc" = 1 ] && [ "$(tip develop) $(tip "$NX") $(rec_of fd .phase)" = "$(otip develop) none none" ] && ok "  --origin-lacks drops it" || no "lacks: rc=$rc $(out)"
+[ "$rc" = 0 ] && [ "$(tip develop) $(tip "$NX") $(rec_of fd .phase)" = "$(otip develop) none none" ] && ok "  --origin-lacks drops it" || no "lacks: rc=$rc $(out)"
 
 # --- origin went on without us
 half fd; fd=$ME; other=$(git -C "$O" commit-tree "$(otip develop)^{tree}" -p "$(otip develop)" -m "from elsewhere"); git -C "$O" update-ref refs/heads/develop "$other"; outside
@@ -114,8 +114,8 @@ git -C "$R" update-ref refs/heads/develop "$ME"; finish fd; [ "$rc" = 0 ] && lan
 # --- the run of develop failed after the push
 answer run-failed develop "$ME"; broken=$ME
 ready fe 'echo e > e.txt'; halts fe develop-run-failed "" "another feature while the run of develop has failed"
-plan fe --fixes-develop; saw 'mends develop' && finish fe --fixes-develop --plan "$TOK"; ME=$(tip "$NX"); [ "$rc" = 0 ] || no "(setup) fe: rc=$rc $(out)"
-outside; finish fe; [ "$rc" = 0 ] && landed fe "$ME" && saw "tell the owner: feature/fe mends develop, whose run failed at ${broken:0:12}" && ok "  the one that mends it goes, and the owner gets a report" || no "fixes: rc=$rc $(out)"
+plan fe --fixes-develop; saw 'is said to mend develop' && finish fe --fixes-develop --plan "$TOK"; ME=$(tip "$NX"); [ "$rc" = 0 ] || no "(setup) fe: rc=$rc $(out)"
+outside; finish fe; [ "$rc" = 0 ] && landed fe "$ME" && saw "tell the owner: feature/fe is said to mend develop, whose run failed at ${broken:0:12}" && ok "  the one that mends it goes, and the owner gets a report" || no "fixes: rc=$rc $(out)"
 ready ff 'echo f > f.txt'; halts ff develop-run-failed "" "  before its run has passed"
 answer run-passed develop "$ME"; half ff; ok "  after that every feature goes again"
 

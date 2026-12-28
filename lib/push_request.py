@@ -579,8 +579,11 @@ def journaled(ctx, ref):
 
 
 def finished_here(ctx, new):
-    """Only the ref journal says that feature finish put the merge NEW on its way, and nothing since: a merge made by hand passed none of its checks."""
-    return journaled(ctx, "refs/heads/" + ctx["next"])[-1:] == [(ctx["form"]["evidence"]["verb"], new)]
+    """Only the ref journal says that feature finish put the merge NEW on its way, and that it did not move since: a merge made by hand passed none of its checks."""
+    lines = journaled(ctx, "refs/heads/" + ctx["next"])
+    while lines and lines[-1] == ("ref:note", new):
+        lines.pop()
+    return lines[-1:] == [(ctx["form"]["evidence"]["verb"], new)]
 
 
 def ref_of(ctx, branch):
@@ -688,11 +691,11 @@ def plan(ctx, kind):
     if was and was["repeat"] == "never":
         raise Refused("push-request-final", "%s: %s" % (new, was["next"]), branch=branch, word="ended" if same["state"].get("ended") else was["word"])
     if was and was["repeat"] == "same":
-        return {"again": True, "nonce": same["nonce"], "branch": branch, "new": new, "at": at or ""}
+        return {"again": True, "sent": len(same["state"]["sent"]), "nonce": same["nonce"], "branch": branch, "new": new, "at": at or ""}
     if new != at:
         raise shape("tip", "%s stands at %s, not at %s, and no request of that commit can be sent again" % (ref_of(ctx, branch)[len("refs/heads/"):], at or "nothing", new))
     part, base, dev, head = {"feature": feature, "develop": develop}[kind](ctx, recs, new)
-    return {"again": False, "branch": branch, "new": new, "part": part, "base": base, "dev": dev, "head": head, "kind": kind}
+    return {"again": False, "sent": 0, "branch": branch, "new": new, "part": part, "base": base, "dev": dev, "head": head, "kind": kind}
 
 
 def waiting(ctx, recs, same=None):

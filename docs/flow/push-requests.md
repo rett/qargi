@@ -69,13 +69,24 @@ The **second half** is the same command. It needs no plan token and no new yes: 
 | Answer | The finish |
 |---|---|
 | `pushed`, or `origin-moved` with the merge at origin | lands: develop here goes forward to the merge, then the branch, the records and the audit line, and `next` is removed |
-| `shape`, `not-forward`, `run-failed`, and `scan` with `secret-found`, `name-found` or `encoding` | drops the merge (exit 1): `next` is removed, nothing else has changed |
+| `shape`, `not-forward`, and `scan` with `secret-found`, `name-found` or `encoding` | drops the merge (exit 1): `next` is removed, nothing else has changed |
 | `tip-moved`, `malformed` | sends a new request for the same merge |
 | `origin-moved` with another commit | waits until that commit is here; then lands when it holds the merge, else drops it |
 | any other word that may still change, or no answer | stays open; `qargi push-request develop NAME --commit MERGE` sends the same request again |
+| `run-failed` without `pushed` | stays open (exit 4) until a person has looked at origin: only a merge that was pushed has a run |
 | `not-supported` | stays open and sends nothing |
 | `unclear`, a word or a file that cannot be read | stays open (exit 4) until a person has looked at origin |
 
+A request that goes out for the first time, or anew after `tip-moved` or `malformed`, is no reading of an answer. Before it the whole gate of
+the first half runs again: the review, the rules, the conditions, develop here and at origin, open runs. The owner's words of the first
+half stand only for the failed conditions they were given for, letter for letter. When it does not hold, nothing is sent: the finish
+prints a plan token for the new words (with `--without-review` when a review is what lacks), and `--give-up` leads out.
+`push-request develop` does not make such a request while the finish waits.
+
+- **Nothing is dropped on a doubt.** Origin may hold the merge after `unclear` (also when somebody looked), after a word about its run while
+  no `pushed` came, after answers that contradict each other, and after a file that cannot be read. From then on no later word drops the
+  merge, `--give-up` is refused, and only three things end the finish: a `pushed`, origin's develop brought in with the merge, or the words
+  of a person who looked. A `pushed` that comes late lands it.
 - **A person looked.** `feature finish NAME --origin-has` lands the merge, `--origin-lacks` drops it. Each prints a plan token and takes
   `--approved` with the words of the person who looked.
 - **Giving up.** `feature finish NAME --give-up` drops a merge that was never requested. A request that is still open outside has to be
@@ -83,14 +94,16 @@ The **second half** is the same command. It needs no plan token and no new yes: 
   `feature finish NAME` drops the merge; when origin took it before, it lands.
 - **A failed run of develop.** After `pushed`, a `run-failed` undoes nothing. The start of every session shows it, and no other feature is
   finished until it is mended, on a feature that contains the merge and is finished with `--fixes-develop`. That takes the usual review and
-  tests and no question to the owner, who gets a report. Once the run of a merge above the failed one has passed, the features go again.
+  tests and no question to the owner, who gets a report. qargi cannot tell whether the feature mends anything. When develop was mended at
+  origin by hand, sync, and finish the next feature with `--fixes-develop` although it mends nothing: the run of its merge is what counts. Once the run of a merge above the failed one has passed, the features go again.
 - **Cut off.** The record of the finish (`STATE/finish-intent/`) says how far it is and holds the bytes of the merge commit, so the next
   call goes on from there. In a workspace that was made anew, where only the state survived, it makes the same commit again.
 - **develop here moved meanwhile.** The finish never resets it. It names the commits that origin lacks and stays open (`develop-next-moved`).
 - **Something else stands on `next`.** A merge that develop holds, or whose finish was closed, is explained and removed. Anything else is
   refused (`develop-next-unknown`) and never overwritten.
 
-While a finish waits, `marshal claim`, `take` and `takeover` of its feature are refused, whatever its lease says. The handoff, `feature
+While a finish waits, `marshal claim`, `take` and `takeover` of its feature are refused, whatever its lease says, and so is `project unset`
+of `push_request`. The handoff, `feature
 list`, `feature status` and the start of a session name it, and another session completes it with the same command. `lead state export`,
 and an upgrade to a version that does not know the record, are refused (`finish-request-waits`).
 

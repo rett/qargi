@@ -77,7 +77,7 @@ fr_plan() {
 fr_plan_lines() {
   echo "push: none from here; the merge goes on $FR_NEXT and a request asks the program outside to push it (push_request; branches.push_develop is not read). develop here moves when an answer says that origin holds the merge"
   [ -z "$FR_STALE" ] || echo "  $FR_NEXT stands at ${FR_STALE:0:12} ($FR_WHY): it is removed first"
-  [ "$FR_MENDS" = '[]' ] || echo "  mends develop, whose run failed at $(jq -r 'map(.[0:12]) | join(", ")' <<<"$FR_MENDS")"
+  [ "$FR_MENDS" = '[]' ] || echo "  is said to mend develop (--fixes-develop), whose run failed at $(jq -r 'map(.[0:12]) | join(", ")' <<<"$FR_MENDS")"
 }
 
 # fr_move OLD NEW VERB: the branch of the waiting merge; empty for none
@@ -94,13 +94,19 @@ fr_line() {
   [ "$last" = "$2" ] || journal_ref "$REPO" "refs/heads/$FR_NEXT" "$1" "$2" "$3"
 }
 
-# fr_write HEAD DEVELOP CTX
+# fr_write HEAD DEVELOP CTX. pushed and refs are for a qargi that does not know this record: it asks origin, finds neither value of develop, and stops instead of removing the record
 fr_write() {
-  local raw
+  local raw was="$FR_STALE $FR_MENDS"
+  mkdir -p "$FR_DIR" && chmod 700 "$FR_DIR" || fail "could not make $FR_DIR"
+  lock_open 6 "$FR_DIR/.begin"; flock 6 || fail "could not take the lock $FR_DIR/.begin; nothing was changed"; lock_ok 6 "$FR_DIR/.begin"
+  fr_plan "$1" "$2"
+  [ "$FR_STALE $FR_MENDS" = "$was" ] || refuse plan-stale moved=request
+  [ -z "$FR_STALE" ] || fr_move "$FR_STALE" '' feature:finish-next-gone
   raw=$(GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$MERGED" | base64 -w 0) && [ -n "$raw" ] || fail "the merge ${MERGED:0:12} could not be read: nothing was changed"
   intent_write "$FR_KEY" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --arg d0 "$2" --arg m "$MERGED" --arg h "$1" --arg raw "$raw" --argjson suite "$FINISH_RECORD" --argjson mends "$FR_MENDS" --argjson ctx "$3" \
     '{schema:3, verb:"feature:finish", mode:"request", phase:"made", project:$project, name:$name, pushed:true, old:$d0, merge:$m, head:$h, raw:$raw, nonce:"", decoy:"", suite:$suite, mends:$mends,
-      refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$d0, new:$m, receipt:{state:"unknown"}}], ctx:$ctx, done:[]}')"
+      refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:"a finish that waits for a program outside", new:"", receipt:{state:"unknown"}}], ctx:$ctx, done:[]}')"
+  exec 6>&-
 }
 
 fr_place() {
@@ -118,7 +124,7 @@ fr_send() {
   local -a args=(develop "$NAME_ARG" --project "$PROJ" --commit "$MERGED")
   for m in $(jq -r '.[]?.head | select(. != "")' <<<"${JMEMB:-[]}"); do args+=(--member "$m"); done
   [ -z "$ASSUME_UNREACHABLE" ] || args+=(--assume-unreachable-ok)
-  out=$("$QARGI_TOOL/lib/push_request.sh" "${args[@]}") || rc=$?
+  out=$(QARGI_FINISH_SENDS=$MERGED "$QARGI_TOOL/lib/push_request.sh" "${args[@]}") || rc=$?
   if [ "$rc" != 0 ]; then
     echo "qargi: the merge ${MERGED:0:12} is kept and was not requested. When the cause above is gone, qargi feature finish $NAME_ARG goes on; --give-up gives it up" >&2
     exit "$rc"
@@ -136,9 +142,37 @@ fr_waits() {
   echo "next: qargi feature finish $NAME_ARG reads the answer and goes on"
 }
 
+# fr_gate -> the gate of the first half once more, before a request that was never sent or has to be made anew. The owner's words stand for the failed conditions they were given for, letter for letter
+fr_gate() {
+  local rows open tok suite fixes=false
+  [ "$FR_MENDS" = '[]' ] || fixes=true
+  graft_gate; open_run_gate "$NAME_ARG"; join_finish_gate "$h"
+  fr_ask plan --arg head "$h" --arg develop "$d0" --argjson fixes "$fixes" --arg merge "$MERGED"; FR_KNOWN=$(fr_get .known)
+  auto_conditions "$h" "$d0"
+  rows=$(auto_rows failing)
+  open=$(grep -vxF -f <(intent_get "$FR_KEY" '.ctx.facts.asked // ""') <<<"$rows")
+  if [ -z "$open" ]; then [ -z "$PLAN_ARG$APPROVED" ] || echo "note: this finish was allowed when it began; --plan and --approved are not read" >&2; return 0; fi
+  suite=$(intent_get "$FR_KEY" '.suite | tojson') slabel=''
+  case ,$AC_WORDS, in *,skips,*) slabel=$(skips_digest <<<"$suite");; esac
+  REFUSE_MORE="since this finish began:"$'\n'"$rows"
+  if [ -n "$AC_REVIEW" ] && [ -z "$NOREVIEW" ]; then refuse finish-needs-review branch="$BR" head="${h:0:12}"; fi
+  [ -n "$AC_REVIEW" ] || NOREVIEW=''
+  tok=$(printf '%s\n' "$PROJ" "$MERGED" "$rows" "$slabel" | plan_token --basis "project:name merge:sha $(sed 's/.*/condition:name/' <<<"$rows" | paste -sd' ') skips:sha" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+  if [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; then
+    echo "what a yes covers: the request to push the merge ${MERGED:0:12} of $BR into develop${NOREVIEW:+, without a review,} although:"$'\n'"$rows"
+    echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${NOREVIEW:+ --without-review} --plan $tok --approved \"...\")"
+    refuse finish-needs-words branch="$BR" conditions="$AC_UNMET"
+  fi
+  need_plan "$tok"
+  [ -n "$APPROVED" ] || refuse finish-needs-words branch="$BR" conditions="$AC_UNMET"
+  audit_log "feature:finish-begin" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $(auto_said "$NOREVIEW")"
+  intent_update "$FR_KEY" '.ctx.facts += {words: true, unmet: $u, asked: $a, without_review: $n, skips: $s, run: $r, review: $e}' --arg u "$AC_UNMET" --arg a "$rows" \
+    --argjson n "$(fr_bool "$NOREVIEW")" --arg s "$slabel" --arg r "$AC_RUN" --arg e "$AC_ENTRY"
+}
+
 fr_resume() {
-  local f phase is x said
-  f=$(intent_file "$FR_KEY")
+  local f phase is x said drop
+  f=$(intent_file "$FR_KEY") drop=$(intent_get "$FR_KEY" '.dropping // ""')
   d0=$(jq -r .old "$f") MERGED=$(jq -r .merge "$f") h=$(jq -r .head "$f") phase=$(jq -r .phase "$f") DECOY=$(jq -r .decoy "$f") FR_MENDS=$(jq -c .mends "$f")
   KEEP=$(jq -r .ctx.keep "$f") k=$(jq -r .ctx.k "$f") JMEMB=$(jq -c '.ctx.members // empty' "$f") WTS=$(jq -c '.ctx.worktrees // {}' "$f")
   rd0='' pushd='' rdel='' PDEST='' PFP='' pushwhy='the program outside pushes it'
@@ -147,7 +181,6 @@ fr_resume() {
     [ -z "$DRY_RUN" ] || { echo "develop here holds it; steps already done: $(jq -r '.done | join(", ")' "$f")"; exit 0; }
     fr_land
   fi
-  [ -z "$PLAN_ARG$APPROVED" ] || [ -n "$ENDED" ] || echo "note: this finish was allowed when it began; --plan and --approved are not read" >&2
   for x in $(jq -r '.[]?.name' <<<"${JMEMB:-[]}"); do [ -n "$DRY_RUN" ] || marshal_gate "$x"; done
   if [ -z "$DRY_RUN" ] && ! g cat-file -e "$MERGED^{commit}" 2>/dev/null; then
     fr_ask make --arg raw "$(jq -r .raw "$f")"
@@ -158,16 +191,19 @@ fr_resume() {
     [ -n "$DRY_RUN" ] || fr_land
     exit 0
   fi
-  fr_ask verdict --arg merge "$MERGED" --argjson closing "$(fr_bool "$DECOY")"
+  fr_ask verdict --arg merge "$MERGED" --argjson closing "$(fr_bool "$DECOY")" --argjson sent "$([ "$phase" = sent ] && echo true || echo false)"
   said=$FRO is=$(fr_get .is)
   fr_get '.lines[]'
+  case $is in none|anew) [ -n "$GIVEUP$ENDED$drop$DECOY" ] || { ( fr_gate ) || { x=$?; echo "qargi: the merge ${MERGED:0:12} is kept and was not requested; --give-up gives it up" >&2; exit "$x"; }; };;
+    *) [ -z "$PLAN_ARG$APPROVED" ] || [ -n "$ENDED" ] || echo "note: this finish was allowed when it began; --plan and --approved are not read" >&2;; esac
   if [ -n "$DRY_RUN" ]; then echo "here: $(case $is in land) echo "develop goes forward to the merge, and the finish is completed";; drop) echo "the merge is dropped";; *) echo "nothing moves in develop";; esac)"; exit 0; fi
   [ -z "$ENDED" ] || fr_end "$is" "$said"
   case $is in
     land) fr_land;;
-    drop) fr_drop "$(jq -r .word <<<"$said")";;
-    look) exit 4;;
+    drop) fr_drop "${drop:-$(jq -r .word <<<"$said")}";;
+    look) [ -z "$GIVEUP" ] || echo "note: it cannot be given up, as origin may hold the merge" >&2; exit 4;;
   esac
+  if [ -n "$drop" ] && [ "$(jq -r .giveup <<<"$said")" != no ]; then fr_drop "$drop"; fi
   [ -z "$GIVEUP" ] || fr_give_up "$said"
   # a workspace that was made anew may lack the branch
   if [ "$is" != stuck ]; then fr_place; fi
@@ -188,8 +224,8 @@ fr_end() {
   if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG --origin-$ENDED --plan $tok --approved \"...\")"; exit 0; fi
   need_plan "$tok"
   [ -n "$APPROVED" ] || fail "--origin-$ENDED needs --approved with the words of the person who looked at origin; nothing was changed"
-  fr_ask end --arg merge "$MERGED" --arg ended "$ENDED"
   audit_log "feature:finish-looked" "$PROJ $NAME_ARG merge $MERGED origin-$ENDED"
+  fr_ask end --arg merge "$MERGED" --arg ended "$ENDED"
   if [ "$ENDED" = has ]; then fr_land; else fr_drop origin-lacks; fi
 }
 
@@ -197,7 +233,7 @@ fr_end() {
 fr_give_up() {
   case $(jq -r .giveup <<<"$1") in
     now) fr_drop given-up;;
-    no) fail "this finish cannot be given up now, see the line next above; nothing was changed";;
+    no) fail "this finish cannot be given up now, as origin may hold the merge: see the line next above, or end it with --origin-has or --origin-lacks once a person has looked there; nothing was changed";;
   esac
   if [ -z "$DECOY" ]; then
     fr_place
@@ -221,14 +257,15 @@ fr_leave() {
 }
 
 fr_drop() { # WORD
+  intent_update "$FR_KEY" '.dropping = $w' --arg w "$1"
   fr_ask close --arg merge "$MERGED" --arg word "$1" --argjson commits "$(jq -nc --arg m "$MERGED" --arg d "$DECOY" '[$m, $d] | map(select(. != ""))')"
   fr_leave
   merge_forget "$k"
   APPROVED=''; audit_log "feature:finish-dropped" "$PROJ $NAME_ARG merge $MERGED head $h ($1)"
   intent_clear "$FR_KEY"
-  echo "dropped the merge ${MERGED:0:12} of feature/$NAME_ARG ($1): develop here was not moved, and the branch, its review and its whole-suite pass are as they were"
-  [ "$1" = given-up ] || exit 1
-  exit 0
+  echo "dropped the merge ${MERGED:0:12} of feature/$NAME_ARG ($1): develop here was not moved, and $(if branch_exists "$BR"; then echo "the branch, its review and its whole-suite pass are as they were"; else echo "there is no $BR here; its head was ${h:0:12}"; fi)"
+  case $1 in given-up|origin-lacks) exit 0;; esac
+  exit 1
 }
 
 fr_land() {
@@ -253,6 +290,6 @@ fr_land() {
   RESUMING=1 APPROVED='' FR_LAND=1
   hold_begin "$NAME_ARG"
   feature_finish_tail
-  [ "$FR_MENDS" = '[]' ] || echo "tell the owner: feature/$NAME_ARG mends develop, whose run failed at $(jq -r 'map(.[0:12]) | join(", ")' <<<"$FR_MENDS"). The run of ${MERGED:0:12} shows whether it does"
+  [ "$FR_MENDS" = '[]' ] || echo "tell the owner: feature/$NAME_ARG is said to mend develop, whose run failed at $(jq -r 'map(.[0:12]) | join(", ")' <<<"$FR_MENDS"). The run of ${MERGED:0:12} shows whether it does"
   exit 0
 }

@@ -193,7 +193,8 @@
 1 python3 tests/test_push_request.py
 180 bash tests/test_finish_request.sh
 109 bash tests/test_finish_request_death.sh
-52 bash tests/test_finish_request_waits.sh
+106 bash tests/test_finish_request_doubt.sh
+56 bash tests/test_finish_request_waits.sh
 1 python3 tests/test_finish_request.py
 2 python3 tests/test_owner_first.py
 17 bash tests/test_gate.sh

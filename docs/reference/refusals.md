@@ -928,7 +928,7 @@ compares them with that page.
 - Why: the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none.
 - Exit 1, live.
 - Fields: none.
-- Message: `nothing shows that feature finish made this merge; nothing was sent`
+- Message: `only feature finish sends this merge, and nothing shows that it did all of its checks for this request; nothing was sent`
 - Next, for a lead: run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand
 
 ### push-request-final
@@ -1046,7 +1046,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `commit` (sha).
 - Message: `the branch of the waiting merge stands at {commit}, which no finish here explains; nothing was changed`
-- Next, for a lead: find out who put that commit there, keep it on a branch of its own if it is wanted, and remove the branch of the waiting merge; then run the finish again
+- Next, for a lead: see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again
 
 ### develop-next-moved
 

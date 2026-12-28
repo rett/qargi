@@ -3571,7 +3571,7 @@
       "exit": 1,
       "status": "live",
       "fields": {},
-      "message": "nothing shows that feature finish made this merge; nothing was sent",
+      "message": "only feature finish sends this merge, and nothing shows that it did all of its checks for this request; nothing was sent",
       "next": {
         "lead": "run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand",
         "host": "run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand"
@@ -3762,8 +3762,8 @@
       },
       "message": "the branch of the waiting merge stands at {commit}, which no finish here explains; nothing was changed",
       "next": {
-        "lead": "find out who put that commit there, keep it on a branch of its own if it is wanted, and remove the branch of the waiting merge; then run the finish again",
-        "host": "find out who put that commit there, keep it on a branch of its own if it is wanted, and remove the branch of the waiting merge; then run the finish again"
+        "lead": "see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again",
+        "host": "see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again"
       }
     },
     "develop-next-moved": {
