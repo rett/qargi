@@ -15,7 +15,7 @@ import push_request as P  # noqa: E402
 
 # what the finish does after each word: the table of docs/flow/push-requests.md
 DOES = {"pushed": "land", "run-started": "open", "run-passed": "open", "malformed": "anew", "not-supported": "stuck", "tip-moved": "anew", "shape": "drop", "not-forward": "drop", "scan": "open",
-        "origin-moved": "look", "owner-first": "open", "no-run": "open", "run-failed": "drop", "run-broken": "open", "run-waits": "open", "review-open": "open", "develop-open": "open",
+        "origin-moved": "look", "owner-first": "open", "no-run": "open", "run-failed": "look", "run-broken": "open", "run-waits": "open", "review-open": "open", "develop-open": "open",
         "unclear": "look", "not-read": "open", "stopped": "open"}
 
 
@@ -110,30 +110,68 @@ class Verdict(unittest.TestCase):
                 self.put(later)
                 self.assertEqual(self.says()["is"], "land")
 
+    def look(self):
+        """What push-request looked notes: a person looked at the answers that wait for one."""
+        ctx = self.ctx()
+        for rec in P.take_in(ctx):
+            rec["state"]["looked"] += P.judge(ctx, rec)["look"]
+            P.save(ctx, rec)
+
     def test_nothing_is_dropped_after_an_answer_that_left_it_open_whether_origin_has_the_merge(self):
-        for first in ("unclear", "unheard"):
-            for final in ("shape", "not-forward", "run-failed"):
+        for first in ("unclear", "unheard", "run-started", "run-passed", "run-broken", "run-waits", "run-failed", "a file that cannot be read"):
+            for final, does in (("shape", "look"), ("not-forward", "look"), ("run-failed", "look"), ("tip-moved", "anew"), ("malformed", "anew"), ("not-supported", "stuck"), ("no-run", "open")):
                 with self.subTest(first=first, final=final):
                     self.setUp()
-                    self.put(first)
-                    ctx = self.ctx(ended="x")
-                    rec = P.take_in(ctx)[0]
-                    rec["state"]["looked"] = P.judge(ctx, rec)["look"]
-                    P.save(ctx, rec)
+                    if first in P.contract()["words"] or first == "unheard":
+                        self.put(first)
+                    else:
+                        self.put("pushed", v=2)
+                    self.look()
                     self.put(final)
                     said = self.says()
-                    self.assertEqual((said["is"], said["giveup"]), ("look", "no"))
+                    self.assertEqual((said["is"], said["giveup"]), ("look" if first == "run-failed" else does, "no"))
+                    self.assertEqual(self.says(closing=True)["is"], "look" if first == "run-failed" or does == "anew" else does)
+        self.setUp()
+        self.put("unclear")
+        self.look()
+        self.put("origin-moved", origin=self.beside)
+        self.assertEqual(self.says()["is"], "look")
         self.setUp()                                           # one number, two words: neither proves a push, and neither lets the merge go
         self.put("pushed", number=1)
         self.request("2" * 32)
         self.put("shape", number=2)
         self.assertEqual(self.says()["is"], "land")
 
-    def test_an_answer_that_another_contradicts_needs_a_person(self):
-        self.put("pushed", number=1)
-        self.seq += 1
-        self.put("shape", number=1)
-        self.assertEqual(self.says()["is"], "look")
+    def test_answers_that_contradict_each_other_need_a_person_also_after_a_look(self):
+        for words in (("pushed", "shape"), ("shape", "pushed"), ("origin-moved", "tip-moved"), ("tip-moved", "origin-moved")):
+            with self.subTest(words):
+                self.setUp()
+                self.put(words[0], number=1, origin=self.merge)
+                self.seq += 1
+                self.put(words[1], number=1, origin=self.merge)
+                self.assertEqual(self.says()["is"], "look")
+                self.look()
+                self.assertEqual((self.says()["is"], self.says()["exit"], self.says()["giveup"]), ("look", 4, "no"))
+                self.put("pushed")
+                self.assertEqual(self.says()["is"], "land")
+
+    def test_a_pushed_that_comes_after_the_word_of_the_run_lands_it(self):
+        self.put("run-failed")
+        self.assertEqual((self.says()["is"], self.says()["exit"], self.says()["giveup"]), ("look", 4, "no"))
+        self.put("pushed")
+        self.assertEqual(self.says()["is"], "land")
+
+    def test_a_request_that_is_gone_or_was_never_sent(self):
+        for n in os.listdir(self.dir):
+            os.unlink(os.path.join(self.dir, n))
+        self.assertEqual((self.says(sent=True)["is"], self.says(sent=True)["giveup"]), ("look", "no"))
+        self.assertEqual((self.says(sent=False)["is"], self.says(sent=False)["giveup"]), ("none", "now"))
+        self.request("3" * 32)
+        ctx = self.ctx()
+        rec = P.take_in(ctx)[0]
+        rec["state"]["sent"] = []
+        P.save(ctx, rec)
+        self.assertEqual((self.says()["is"], self.says()["giveup"]), ("none", "close"))
 
     def test_a_request_that_was_given_up_is_closed_by_tip_moved_alone(self):
         self.put("owner-first")

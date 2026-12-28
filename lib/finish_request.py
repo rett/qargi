@@ -19,6 +19,7 @@ import push_request as P  # noqa: E402
 
 SCHEMA = 3      # of the finish record; 1 is the finish that pushes, 2 the owner-signed one of a release
 PHASES = ("made", "placed", "sent", "landed")
+LOOK = "a person looks at origin's develop, then this finish ends with --origin-has or --origin-lacks"
 
 
 def record(path):
@@ -57,7 +58,7 @@ def waits(state, project, name=None):
     bad = []
     out = ["the finish of feature/%s waits for origin (%s): qargi feature finish %s reads the answer and goes on" % (n, d["phase"], n) for n, d in open_finishes(state, project, bad)
            if name in (None, n) or any(m.get("name") == name for m in (d.get("ctx") or {}).get("members") or [])]
-    return out + ["the finish of feature/%s has a record that this version cannot use (%s)" % (n, why) for n, why in bad if name in (None, n)]
+    return out + ["the finish of feature/%s has a record that this version cannot use (%s)" % (n, why) for n, why in bad if name in (None, n) and os.path.isdir(os.path.join(state, "push-requests", project))]
 
 
 def notes(ctx):
@@ -84,6 +85,12 @@ def closed(ctx, sha):
     return os.path.join(ctx["dir"], "closed-%s.json" % sha)
 
 
+def busy(ctx):
+    for name, doc in open_finishes(ctx["state"], ctx["home"]):
+        if name != ctx["name"]:
+            raise P.Refused("develop-next-busy", "the merge %s of feature/%s waits (%s): qargi feature finish %s goes on with it" % (doc["merge"], name, doc["phase"], name), branch="feature/" + name)
+
+
 def stale(ctx, at):
     """Why the commit AT, where the ref of the merges stands, may be taken away, or a refusal: nobody but a finish puts something there."""
     dev = P.tip(ctx, "refs/heads/develop")
@@ -91,6 +98,7 @@ def stale(ctx, at):
         return "develop here holds it"
     if os.path.isfile(closed(ctx, at)):
         return "its finish was closed"
+    busy(ctx)      # it may have begun since the first look
     raise P.Refused("develop-next-unknown", "%s stands at %s, which no finish here explains" % (ctx["next"], at), commit=at[:12])
 
 
@@ -98,11 +106,9 @@ def plan(ctx):
     for cause, text in P.clashes(json.loads(P.slurp(ctx["answers"])), ctx["state"]):
         raise P.Refused("finish-request-setting", text, cause=cause)
     recs, branch, head, dev = P.take_in(ctx), "feature/" + ctx["name"], ctx["head"], ctx["develop"]
-    for name, doc in open_finishes(ctx["state"], ctx["home"]):
-        if name != ctx["name"]:
-            raise P.Refused("develop-next-busy", "the merge %s of feature/%s waits (%s): qargi feature finish %s goes on with it" % (doc["merge"], name, doc["phase"], name), branch="feature/" + name)
+    busy(ctx)
     P.hold(ctx, recs)
-    P.waiting(ctx, recs)
+    P.waiting(ctx, recs, next((r for r in reversed(recs) if ctx.get("merge") and r["req"]["new"] == ctx["merge"]), None))
     known, named = P.origin_has(ctx, recs, "develop", None), P.named_last(ctx, recs, "develop")
     has = P.newest_of(ctx, "develop", known)
     if has is None:
@@ -118,20 +124,39 @@ def plan(ctx):
         raise P.Refused("develop-run-failed", "%s does not contain %s" % (branch, bad[0]), commit=bad[0][:12])
     if not P.run_passed(ctx, recs, branch, head):
         raise P.shape("feature-not-passed", "no answer says that %s was pushed at %s and passed its run: qargi push-request feature %s asks for it" % (branch, head, ctx["name"]))
-    at = P.tip(ctx, "refs/heads/" + ctx["next"])
+    at = None if ctx.get("merge") else P.tip(ctx, "refs/heads/" + ctx["next"])
     return {"known": has, "next": at or "", "why": stale(ctx, at) if at else "", "mends": bad}
+
+
+def doubt(ctx, mine):
+    """Why origin may hold the merge that the requests MINE sent, though nothing proves it; "" for none. Only a pushed merge has a run."""
+    for r in mine:
+        state, torn = r["state"], P.torn(ctx, r)
+        for n in P.said_of(ctx, r):
+            rule = P.rule_of(ctx, state["answers"][n], r["req"]["new"]) or {"state": "look"}
+            if n in torn or rule["state"] == "look" or rule.get("proves"):
+                return "the answer %s leaves open whether origin holds the merge" % P.show(state["answers"][n]["word"], 60)
+        if state["looked"] or state["closed"]:
+            return "a person looked because nobody could tell whether origin holds the merge"
+        seen = {P.content(n) for n in state["bad_before"]}
+        if any(P.content(n) not in seen and ctx["bad_of"].get(n, r["nonce"]) == r["nonce"] for n in ctx["bad"]):
+            return "an answer that cannot be read may be the one that says that origin holds the merge"
+    return ""
 
 
 def verdict(ctx):
     """What becomes of the merge: land, drop, anew (a new request), open, stuck, look, or none (it was never requested)."""
     recs, merge, form = P.take_in(ctx), ctx["merge"], ctx["form"]
     mine = [r for r in recs if (r["req"]["branch"], r["req"]["new"]) == ("develop", merge)]
+    if not mine and ctx.get("sent"):
+        return {"is": "look", "exit": 4, "word": "", "nonce": "", "giveup": "no", "lines": ["the merge was requested, and the kept request is gone", "next: " + LOOK]}
     if not mine:
         return {"is": "none", "exit": 3, "word": "", "nonce": "", "giveup": "now", "lines": ["the merge was not requested yet"]}
     rec = mine[-1]
+    if not any(P.said_of(ctx, r) or r["state"]["sent"] or r["state"].get("ended") for r in mine):
+        return {"is": "none", "exit": 3, "word": "", "nonce": rec["nonce"], "giveup": "close", "lines": ["the request was made and never sent"]}
     j = P.judge(ctx, rec)
     names = P.said_of(ctx, rec)
-    rules = [P.rule_of(ctx, r["state"]["answers"][n], merge) or {} for r in mine for n in P.said_of(ctx, r)]
     out = {"word": j["word"] or "", "nonce": rec["nonce"], "giveup": "close" if j["open"] else "now", "exit": form["states"][j["state"]]["exit"],
            "lines": ["answer: %s%s" % (P.show(j["word"], 60) + ": " if j["word"] else "", j["meaning"])]}
 
@@ -140,24 +165,33 @@ def verdict(ctx):
     if any(P.held(ctx, r) for r in mine):
         return dict(out, **{"is": "land", "exit": 0, "lines": ["origin holds the merge, as %s said" % ("a person" if rec["state"].get("ended") else "an answer")]})
     if rec["state"].get("ended"):
-        return dict(out, **{"is": "drop", "exit": 1, "lines": ["origin does not hold the merge and will not, as a person said"]})
+        return dict(out, **{"is": "drop", "exit": 0, "word": "origin-lacks", "lines": ["origin does not hold the merge and will not, as a person said"]})
     looks = [n for r in mine for n in P.judge(ctx, r)["look"]]
     if looks:
         return is_("look", "a person looks at origin first (%s); then end this finish with what they saw: --origin-has or --origin-lacks" % ", ".join(P.show(n) for n in looks[:5]), 4)
-    kind = "drop" if merge in ctx["failed"] else rules and names and (P.rule_of(ctx, rec["state"]["answers"][names[-1]], merge) or {}).get("finish") or "open"
+    why = doubt(ctx, mine)
+    if why:
+        out["giveup"] = "no"
+    if merge in ctx["failed"] or names and names[-1] in P.torn(ctx, rec):
+        return is_("look", "%s: %s" % (why or "the run of the merge failed", LOOK), 4)
+    kind = names and (P.rule_of(ctx, rec["state"]["answers"][names[-1]], merge) or {}).get("finish") or "open"
     if kind == "anew" and ctx["closing"]:
         kind = "drop"
     if kind == "moved":
         at = rec["state"]["answers"][names[-1]]["origin"]
         if not P.SHA.fullmatch(at or ""):
-            return is_("look", "the answer does not say where origin's develop is: a person looks there, then --origin-has or --origin-lacks", 4)
+            return is_("look", "the answer does not say where origin's develop is: " + LOOK, 4)
         if not P.is_commit(ctx, at):
             return is_("open", "bring in %s, where origin's develop is, so that it is known whether it holds the merge; then the same command" % at, 3, "no")
-        return is_("land", code=0) if P.is_ancestor(ctx, merge, at) else is_("drop", "bring develop here to what origin holds, qargi feature sync %s, verify and request it, then finish again" % ctx["name"])
-    if kind == "drop" and any(r.get("proves") == "push" or r.get("state", "look") == "look" for r in rules):
-        return is_("look", "an answer before it left open whether origin holds the merge: a person looks there, then --origin-has or --origin-lacks", 4)
+        if P.is_ancestor(ctx, merge, at):
+            return is_("land", code=0)
+        if not why:
+            return is_("drop", "bring develop here to what origin holds, qargi feature sync %s, verify and request it, then finish again" % ctx["name"])
+    if why and kind in ("drop", "moved"):
+        return is_("look", "%s: %s" % (why, LOOK), 4)
     if kind == "open":
-        step = "qargi push-request develop %s --commit %s sends the same request again when its cause is gone; --give-up gives this finish up" % (ctx["name"], merge)
+        step = "qargi push-request develop %s --commit %s sends the same request again when its cause is gone; " % (ctx["name"], merge)
+        step += "%s, so it is not given up; a person who looks at origin ends it with --origin-has or --origin-lacks" % why if why else "--give-up gives this finish up"
         return is_("open", j["next"] + ". " + step if names else step.replace("when its cause is gone", "when no answer comes for long"), 3)
     return is_(kind)
 
