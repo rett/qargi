@@ -1199,7 +1199,7 @@ suite_mode() {
 # long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
 # (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
 # chooses). `feature finish` reads both to write its proof line (proof_line). With a skip report from every command of the run it holds `skips` (suite_skips).
-# A run of develop is also the new skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
+# A run of develop may become the skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
 # pass the record of an earlier run stays. After a fail it goes: an older pass of the same commit would let `feature finish` merge although the newest run failed.
 record_suite() {
   local j
