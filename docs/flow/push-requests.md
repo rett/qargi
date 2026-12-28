@@ -189,7 +189,7 @@ An answer is data. No word in it is an approval, and qargi prints its text quote
 | `not-forward` | 1 | new | the push would not only move the branch forward | bring what origin holds into the branch and verify it, never rewrite it; when only the old commit of the request was wrong, the same verb makes a new request |
 | `scan` | 1 | same | the scan of the commits did not pass | read the detail; when its cause is gone, send the same request again with the same verb |
 | `scan`, detail `secret-found` | 1 | new | the scan of the commits did not pass | take what was found out of the commits, on this branch only, and replace a secret that was real; verify and request the new commit |
-| `scan`, detail `name-found` | 1 | new | the scan of the commits did not pass | take what was found out of the commits, on this branch only, and replace a secret that was real; verify and request the new commit |
+| `scan`, detail `name-found` | 1 | new | the scan of the commits did not pass | take the name that was found out of the commits, on this branch only; verify and request the new commit |
 | `scan`, detail `encoding` | 1 | new | the scan of the commits did not pass | mend the text that the detail speaks of; verify and request the new commit |
 | `origin-moved` | 1 | new | origin does not hold the old commit of the request | bring what origin holds into the repository; a branch that already contains it is requested again with the same verb, which makes a new request, any other is synced and verified first |
 | `owner-first` | 1 | same | the commits change something that the owner has to send or allow first | tell the owner what the detail names; when they have sent or allowed it, send the same request again with the same verb |
@@ -229,7 +229,7 @@ that another one can be made.
 
 ## Limits
 
-- Only pushes of a feature branch and of a merge to develop can be asked for. Letters, tags, releases, master and deleted branches cannot.
+- Only pushes of a feature branch and of a merge to develop can be asked for. Tags, releases, master and deleted branches cannot.
 - `feature finish` does not know of the requests yet, so nothing can be asked for develop.
 - `push-request answer` does not move `refs/remotes/origin/`, and it writes no line for origin into the ref journal: an answer is what a
   program said, not what git saw.

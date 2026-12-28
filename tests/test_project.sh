@@ -269,14 +269,14 @@ chkm "env command not a string"     '.env={doctor_command:["make"]}' 'env.doctor
 chkm "env command with a newline"   '.env={bootstrap_command:"a\nb"}' 'env.bootstrap_command: '
 chkm "env known_failures not a list" '.env={known_failures:"x"}' 'env.known_failures: '
 # models.accept_no_barrier: what `qargi provider accept` records, exactly {by, at, reason} per surface
-ACC='{by:"rett",at:"2026-10-31T12:00:00Z",reason:"review on cloud, no barrier, my call"}'
+ACC='{by:"owner",at:"2026-10-31T12:00:00Z",reason:"review on cloud, no barrier, my call"}'
 chk  "accept_no_barrier recorded"   0 ".models.accept_no_barrier.cloud=$ACC"
 chk  "accept_no_barrier, both"      0 ".models.accept_no_barrier={cloud:$ACC,local:$ACC}"
 chk  "models.provider alone is fine" 0 '.models.provider={local:"claude-code",cloud:"claude-platform"}'
 chkm "accept_no_barrier not an object" '.models.accept_no_barrier="yes"' 'models.accept_no_barrier: '
 chkm "accept_no_barrier unknown surface" ".models.accept_no_barrier.moon=$ACC" 'models.accept_no_barrier.moon: '
 chkm "accept_no_barrier record is a string" '.models.accept_no_barrier.cloud="yes"' 'models.accept_no_barrier.cloud: '
-chkm "accept_no_barrier missing reason" '.models.accept_no_barrier.cloud={by:"rett",at:"2026-10-31T12:00:00Z"}' 'models.accept_no_barrier.cloud: '
+chkm "accept_no_barrier missing reason" '.models.accept_no_barrier.cloud={by:"owner",at:"2026-10-31T12:00:00Z"}' 'models.accept_no_barrier.cloud: '
 chkm "accept_no_barrier extra field" ".models.accept_no_barrier.cloud=($ACC + {extra:1})" 'models.accept_no_barrier.cloud: '
 chkm "accept_no_barrier empty by"   ".models.accept_no_barrier.cloud=($ACC | .by=\"\")" 'models.accept_no_barrier.cloud.by: '
 chkm "accept_no_barrier bad time"   ".models.accept_no_barrier.cloud=($ACC | .at=\"yesterday\")" 'models.accept_no_barrier.cloud.at: '
@@ -308,7 +308,7 @@ chkm "runtime_exec script no sha"   "$REXE_KEY | $RX.script={path:\"/opt/fake/li
 chkm "runtime_exec five flags"      "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"-a\",\"-b\",\"-c\",\"-d\",\"-e\"]}" 'models.runtime_exec.local.codex.script.flags: '
 chkm "runtime_exec a long flag"     "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"--eval\"]}" 'models.runtime_exec.local.codex.script.flags: '
 # models.reads_ack.local.RUNTIME: the owner's acknowledgement of read exposure, exactly {by, at}, local only (written by the accept --reads and the extra-runtime enable)
-RACK='{by:"rett",at:"2026-12-12T12:00:00Z"}'
+RACK='{by:"owner",at:"2026-12-12T12:00:00Z"}'
 chk  "reads_ack recorded"           0 ".models.reads_ack.local.codex=$RACK"
 chk  "reads_ack, two runtimes"      0 ".models.reads_ack.local={codex:$RACK,\"other-cx\":$RACK}"
 chkm "reads_ack not an object"      '.models.reads_ack="yes"' 'models.reads_ack: '
