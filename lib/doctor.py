@@ -671,6 +671,94 @@ def make_member_doctor():
     print("%s: member-sandbox: %s" % ("ok" if ok else "expected", detail))
 
 
+def managed_sources(spec):
+    """([places looked at], [(place, value of the key)], [what could not be read]) of barrier.managed_settings on this platform."""
+    import guard
+
+    looked, values, problems = [], [], []
+
+    def read(path, undocumented=False):
+        try:
+            with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise ValueError("no regular file")
+                doc = json.load(f)
+            value = guard.pointer(doc, spec["key"]) if isinstance(doc, dict) else doc
+            if not isinstance(doc, dict) or not (value is None or isinstance(value, bool)):
+                raise ValueError("not in the expected form")
+        except (OSError, ValueError, TypeError, RecursionError) as e:
+            if isinstance(e, FileNotFoundError) and not os.path.islink(path):
+                return
+            problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
+            return
+        if undocumented and value is not True:
+            problems.append("the layout of %s is not documented" % clean(path, 160))
+        values.append((path, value))
+
+    for source in spec["sources"]:
+        if source.get("os") not in (None, sys.platform):
+            continue
+        if "unseen" in source:
+            problems.append("%s is not looked at" % clean(source["unseen"], 160))
+            continue
+        path = os.path.expanduser(source.get("path") or source["dir"])
+        moved = os.environ.get(source.get("home_env") or "")
+        if moved:
+            path = os.path.join(moved, os.path.basename(path))
+        looked.append(path)
+        if "path" in source:
+            read(path, source.get("layout") == "undocumented")
+            continue
+        try:
+            entries = sorted(e for e in os.listdir(path) if e.endswith(".json") and not e.startswith("."))
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
+            continue
+        for entry in entries:
+            read(os.path.join(path, entry))
+    return looked, values, problems
+
+
+def managed_hooks(runtime):
+    """The managed-hooks row of a local runtime, or None where no member is held by a hook of its own file."""
+    import guard
+    import provider as P
+    try:
+        doc = P.definition(runtime, "local")
+    except P.ProviderError:
+        return None                                      # the member-sandbox row says that the runtime cannot be used
+    barrier = doc.get("barrier") or {}
+    if barrier.get("kind") != "hook" or (doc.get("dispatch") or {}).get("mode") != "in-session":
+        return None
+    name, who, spec = "managed-hooks", clean(runtime), barrier.get("managed_settings")
+    if not spec:
+        return check(name, "unknown", "%s: its definition does not say where managed settings keep a member's own hook from running (barrier.managed_settings)" % who)
+    try:
+        looked, values, problems = managed_sources(spec)
+    except (KeyError, TypeError, AttributeError):
+        return check(name, "unknown", "%s: barrier.managed_settings of its definition cannot be used" % who)
+    key = clean(spec["key"].strip("/"), 80)
+    on = [clean(path, 160) for path, value in values if value is True]
+    if on:
+        hook = barrier.get("hook") or {}
+        env = hook.get("project_dir_env")
+        return check(name, "warn", "%s: %s in %s lets only managed hooks run, so the hook in a member's own file does not run and qargi holds no member with it"
+                     % (who, key, ", ".join(on)),
+                     ["fix, either (nothing is run for you):",
+                      "  a managed hook that passes every call whose input has %s to `qargi __guard --managed%s`, the input unchanged%s, and gives back its exit "
+                      "status and output; qargi cannot see whether one does, so this row stays" % (
+                          clean((hook.get("member_pointer") or "the member's name").strip("/")), "" if runtime == guard.DEFAULT_RUNTIME else " --provider " + who,
+                          " and %s kept in the environment" % clean(env) if env else ""),
+                      "  or take %s out of the managed settings" % key,
+                      "  until then dispatch no member on this runtime here"])
+    if problems or not looked:
+        return check(name, "unknown", "%s: not known whether managed settings keep a member's own hook from running: %s"
+                     % (who, "; ".join(problems) or "the definition names no place for this platform"))
+    return check(name, "ok", "%s: %s is not on in the managed settings looked at (%s)" % (who, key, ", ".join(clean(p, 160) for p in looked)))
+
+
 def member_requirement(isolation, per_call):
     """With no selected runtimes, report the host probe alone. Otherwise every required shape must work."""
     if not isolation:
@@ -678,13 +766,14 @@ def member_requirement(isolation, per_call):
         return check("member-sandbox", "ok" if ok else "warn", detail)
     unavailable = [row for row in isolation if row["level"] != "strong"]
     if unavailable:
-        status = "fail" if any(row["level"] == "none" for row in unavailable) else "expected"
+        found = {row["status"] for row in unavailable}
+        status = next(s for s in ("fail", "warn", "unknown", "expected") if s in found)
         return check("member-sandbox", status, "; ".join(row["detail"] for row in unavailable))
     return check("member-sandbox", "ok", "; ".join(row["detail"] for row in isolation))
 
 
-def member_isolation(project, runtimes, per_call):
-    """Use the declared process shape for command runtimes and the per-call result for in-session ones."""
+def member_isolation(project, runtimes, per_call, managed):
+    """Use the declared process shape for command runtimes and the per-call result for in-session ones. managed: {runtime: its managed-hooks row}."""
     import member_sandbox as MS
     import provider as P
 
@@ -721,14 +810,23 @@ def member_isolation(project, runtimes, per_call):
         if level == "weak" and not record:  # the exception disappeared between reads
             level = read_only
         status = {"strong": "ok", "weak": "expected", "none": "fail"}[level]
+        unheld = managed.get(runtime, {}).get("status")
+        if unheld in ("warn", "unknown") and "strong" in (level, read_only):
+            # The probe shows what the host can do. The member's own hook is what holds a call to it.
+            level, read_only = ("unknown" if x == "strong" else x for x in (level, read_only))
+            status = unheld
         detail = "%s: %s" % (clean(runtime), level)
         if level != read_only:
             detail += " for write runs, %s for read-only runs" % read_only
-            if read_only == "strong":
+            if read_only in ("strong", "unknown"):
                 why = "the exception lets write runs work outside the per-call sandbox"
+        if "unknown" in (level, read_only):
+            detail += (" (the per-call shell sandbox passes its probe, but %s: see managed-hooks)"
+                       % ("a member's own hook, which holds its calls to it, does not run" if unheld == "warn"
+                          else "it is not known whether a member's own hook, which holds its calls to it, runs"))
         if level == "strong":
             detail += " (process sandbox, %s network)" % sandbox["net"] if sandbox else " (per-call shell sandbox, no network)"
-        else:
+        elif level != "unknown":
             detail += " (%s)" % why
             if record:
                 detail += ". Accepted for write runs only on %s by %s at %s" % (clean(runtime), clean(record["by"]), record["at"])
@@ -805,7 +903,8 @@ def check_member_sandbox(project):
             resolution_error = e
 
     per_call = member_probe()
-    nested, isolation = member_isolation(project, runtimes, per_call)
+    managed = {r: row for r in (runtimes if project else P.names()) if (row := managed_hooks(r))}
+    nested, isolation = member_isolation(project, runtimes, per_call, managed)
     if resolution_error:
         member = check("member-sandbox", "fail", "cannot resolve local runtimes: " + clean(resolution_error))
     else:
@@ -818,7 +917,7 @@ def check_member_sandbox(project):
         leaks = check("member-sandbox-leaks", "unknown", "not checked: the per-call view could not be set up")
     lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"
                  % P.LEAD_RUNTIME_ENV)
-    return [member, *member_checkouts(), nested, leaks, lead, *isolation]
+    return [member, *managed.values(), *member_checkouts(), nested, leaks, lead, *isolation]
 
 
 # ---------------------------------------------------------------------------------------------------------------- verify-environment

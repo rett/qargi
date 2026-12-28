@@ -126,6 +126,31 @@ directories the runtimes declare, outside its clone (for Claude Code `~/.claude/
 `~/.claude/agents` and `~/.claude/plugins`); the `skills/` and `.claude/skills` directories of the repository in
 the member's clone stay writable, since they are the work product.
 
+## Where only managed hooks run
+
+An administrator can let only the hooks of managed settings run (for Claude Code `"allowManagedHooksOnly": true`). The hook in a member's own
+file then does not run, and nothing in the session says so: the member can run a bare shell command, outside the sandbox. `qargi doctor` shows
+this as a warning in its row `managed-hooks`.
+
+On such a host a managed hook has to pass the members' calls on. Match every tool, and for each call whose input has `agent_type`:
+
+1. run `qargi __guard --managed`, for another runtime than Claude Code with `--provider NAME`; no other option is taken;
+2. give it the hook's input unchanged on standard input, and keep `CLAUDE_PROJECT_DIR` in its environment;
+3. return its exit status and its output, and treat any failure to run it as a refusal. The hook needs `onFailure: "block"` and a timeout of at least 10 seconds.
+
+The call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook. A
+call is refused with the code [`member-managed`](../reference/refusals.md#member-managed) when it names no member, when the registry cannot be read, or when no project has a member
+of that name. That holds for the runtime's own agent types too (`Explore`, `general-purpose`): nothing would confine them, so a session on such a host cannot use them. A session started as an agent (`claude --agent NAME`) carries the field as well and is judged as that member. A call made in a run
+of another project, of a role the member does not have or, for a read-only member, of the write class is refused as `member-box-run`.
+
+When several projects have a member of the same name, the directory the session was started in decides (`CLAUDE_PROJECT_DIR`): it must lie in the `repo.path` of
+exactly one of them, or in the directory qargi makes its worktrees in (`worktrees.root`); of two nested repositories the inner one counts. The runtime sets the variable for its hooks and a member's
+`cd` does not change it, while the `cwd` of a call follows the member. A session started in a worktree elsewhere is refused for such a name: start it in the repository, or give the
+members names of their own. Under `--managed` a member may also not change what decides this: the files `agents.json`, `projects/` and `roles/` of the
+configuration directory, `qargi agent add` and `rename`, `qargi project attach` and `adopt`, and the answers `repo.path` and `worktrees`.
+
+The definition of a runtime says all of this as data: `barrier.hook.member_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.managed_settings` for doctor.
+
 ## What the guard is
 
 The guard refuses a call

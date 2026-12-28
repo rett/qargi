@@ -276,8 +276,21 @@
         "search": ["Grep", "Glob"]
       },
       "glob_pointers": {"Glob": ["/tool_input/pattern"]},
+      "member_pointer": "/agent_type",
+      "project_dir_env": "CLAUDE_PROJECT_DIR",
       "deny": {"exit": 2, "stream": "stderr"},
       "allow": {"exit": 0}
+    },
+    "managed_settings": {
+      "key": "/allowManagedHooksOnly",
+      "sources": [
+        {"os": "linux", "path": "/etc/claude-code/managed-settings.json"},
+        {"os": "linux", "dir": "/etc/claude-code/managed-settings.d"},
+        {"os": "darwin", "path": "/Library/Application Support/ClaudeCode/managed-settings.json"},
+        {"os": "darwin", "dir": "/Library/Application Support/ClaudeCode/managed-settings.d"},
+        {"os": "darwin", "unseen": "a device management profile (com.anthropic.claudecode)"},
+        {"path": "~/.claude/remote-settings.json", "home_env": "CLAUDE_CONFIG_DIR", "layout": "undocumented"}
+      ]
     }
   },
   "session": {

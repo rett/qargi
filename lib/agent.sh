@@ -80,24 +80,11 @@ class Fail(Exception):
 
 
 def render_runtime(prov, project=None):
-    """The runtime whose definition renders the members of PROV: PROV itself when its definition carries renderers.agent, else the one
-    local runtime of the family PROV names that does. Fail when there is none, or more than one. With a project the definition is the
-    composed one: a renderer an enabled extension adds counts, and a conflict or a changed extension of the project is raised
-    (ProviderError), not hidden."""
-    def has(n):
-        try:
-            P.definition(n, "local")                    # a runtime that does not load is no candidate (whatever it is)
-        except P.ProviderError:
-            return False
-        return bool(((P.composed(n, "local", project).get("renderers") or {}).get("agent")))
-    if has(prov):
-        return prov
-    found = [n for n in P.names() if n != prov and has(n) and P.definition(n, "local").get("family") == prov]
-    if len(found) > 1:
-        raise Fail("the family '%s' has more than one local runtime with a member renderer (%s); name one of them" % (prov, ", ".join(found)))
-    if not found:
-        raise Fail("the provider '%s' has no member renderer (its definition names no renderers.agent), so it cannot serve members" % prov)
-    return found[0]
+    """The runtime whose definition renders the members of PROV (lib/provider.py member_runtime). Fail when there is none, or more than one."""
+    try:
+        return P.member_runtime(prov, project)
+    except P.NoMemberRuntime as e:
+        raise Fail(str(e))
 
 
 def guard_command(rt, cls, project=None, abilities=()):

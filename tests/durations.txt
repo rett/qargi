@@ -223,6 +223,7 @@
 8 bash tests/test_methodology.sh
 37 python3 tests/test_help.py
 20 python3 tests/test_guard_grant.py
+14 python3 tests/test_guard_managed.py
 2 bash tests/test_watch.sh
 18 bash tests/test_nested_plan.sh
 34 python3 tests/test_packs_check.py

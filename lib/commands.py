@@ -1671,6 +1671,8 @@ COMMANDS = {
                  "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
                  "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
                  "a warning when the ssh-keygen found is not root's, unknown when there is none. "
+                 "managed-hooks: whether this host's managed settings let only managed hooks run, so that the hook in a member's own file does not (one row per runtime that has such hooks; its definition names the places and the key): "
+                 "a warning with what to do when they do, unknown when a place cannot be read or is not looked at, ok with the places looked at. While it is not ok no row says strong for that runtime. "
                  "member-sandbox-checkouts: printed only when a registered checkout is not a directory, cannot be resolved, is not an absolute path or is the filesystem root, as fail: it names the project and the setting (repo.path or worktrees.root), or the open run, "
                  "and what is wrong with the path, never the path itself, and for a path that cannot be resolved the fix offers to make it reachable again; it does not cover a checkout that contains a run's directories or TMP; unknown when the registered checkouts cannot be read. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
@@ -4092,6 +4094,7 @@ SUBTOPICS = {
         "refuse a member's run themselves, on every runtime, before any plan, request or write with member-lead-verb (exit 2). QARGI_NESTED cannot replace a token. "
         "A sandbox holds a member of a runtime that has no hook when local dispatch reports SANDBOX=strong. Codex shell commands have no network, though the client does. "
         "In-session shell calls use the CARD envelope with qargi __box for per-call isolation. Host file tools rely on path checks. See docs/members-and-providers/member-sandbox.md for write exceptions.",
+        "Where only managed hooks run, such a hook passes each member call to qargi __guard --managed [--provider NAME] (docs/members-and-providers/README.md; qargi doctor: managed-hooks).",
         "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with --set-origin; "
         "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
         "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py, refusal.py basis store|scratch (STATE/plans) and "

@@ -234,6 +234,10 @@ class NoProvider(ProviderError):
     """The project's answers name no provider (models.provider): exit status 2. There is no default provider."""
 
 
+class NoMemberRuntime(ProviderError):
+    """No one runtime renders the members of a provider."""
+
+
 class Unsupported(ProviderError):
     """The provider has no such facility (a null layout field, or a capability that is not verified): exit status 3."""
 
@@ -2866,6 +2870,27 @@ def resolve_runtime(name, surface, root=None, library=None):
     ONE runtime (shipped or library) of the surface; (3) otherwise Refused, saying what is available. Naming is explicit; nothing here
     picks a default."""
     return _resolve(name, surface, root, library)[0]
+
+
+def member_runtime(prov, project=None):
+    """The runtime whose definition renders the members of PROV: PROV itself when its definition carries renderers.agent, else the one
+    local runtime of the family PROV names that does. NoMemberRuntime when there is none, or more than one. With a project the definition is
+    the composed one: a renderer an enabled extension adds counts, and a conflict or a changed extension of the project is raised
+    (ProviderError), not hidden."""
+    def has(n):
+        try:
+            definition(n, "local")                      # a runtime that does not load is no candidate (whatever it is)
+        except ProviderError:
+            return False
+        return bool(((composed(n, "local", project).get("renderers") or {}).get("agent")))
+    if has(prov):
+        return prov
+    found = [n for n in names() if n != prov and has(n) and definition(n, "local").get("family") == prov]
+    if len(found) > 1:
+        raise NoMemberRuntime("the family '%s' has more than one local runtime with a member renderer (%s); name one of them" % (prov, ", ".join(found)))
+    if not found:
+        raise NoMemberRuntime("the provider '%s' has no member renderer (its definition names no renderers.agent), so it cannot serve members" % prov)
+    return found[0]
 
 
 def render_runtime(project, target=None, root=None, library=None, conf=None, qualify=True):

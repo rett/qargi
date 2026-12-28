@@ -127,6 +127,7 @@ compares them with that page.
 | [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
 | [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
 | [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
+| [`member-managed`](#member-managed) | guard | 2 | live | Under a managed hook every call is tied to one registered member, or refused |
 | [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
 | [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
 | [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
@@ -1075,7 +1076,7 @@ compares them with that page.
 - Fields: none.
 - Message: `a member may not work in this run`
 - Next, for a lead: name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP
-- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
 
 ### member-box-path
 
@@ -1096,6 +1097,16 @@ compares them with that page.
 - Message: `a hook command that names no project may not run in a member's run`
 - Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
 - Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+
+### member-managed
+
+- Rule: Under a managed hook every call is tied to one registered member, or refused.
+- Why: where managed settings let only the administrator's hooks run, the member's own hook command, which names its project, roles and class, does not run; the managed hook knows the member by name alone, so a name the registry does not settle would leave the call held by nothing.
+- Exit 2, live.
+- Fields: none.
+- Message: `a managed hook's call cannot be tied to one registered member`
+- Next, for a lead: report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project (qargi doctor checks the host)
+- Printed at 8 sites; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state
 

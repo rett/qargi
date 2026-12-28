@@ -714,6 +714,7 @@ ONLINE ="--online"                                           # the option that l
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
+MANAGED_VERBS = {("agent", "add"), ("agent", "rename"), ("project", "attach"), ("project", "adopt")}   # under --managed the registry of members and the repository of a project say whose the call is
 LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
 ATTEMPTS_READ = ("check-tmp", "lock-match", "lock-check", "base-sha", "applied", "current", "clean-legacy-report", "clean-product", "product-matches", "verify-product",
                  "clean-check", "clean-check-discard", "clean-pending", "clean-outputs", "legacy-check", "saved-copy", "compare-input", "show", "gate")   # lib/attempts.py READ_COMMANDS: any command added later changes a run's record
@@ -821,6 +822,8 @@ def member_kept_answer(path):
         return "qargi project set of %s changes the tools the lead later installs and checks out (roles.<role>.tools: go install, a downloaded binary, a submodule) and is not available to an agent: propose the entry in your report" % path
     if PUSH_ANSWER_PATH.fullmatch(path):
         return "qargi project set of %s changes what is pushed to origin without the owner being asked (lead.push, branches.push_features, branches.push_develop, branches.develop_deploys: a widening takes a plan token and the owner's words) and is not available to an agent: propose the value in your report" % path
+    if MANAGED[0] and re.fullmatch(r"repo\.path|worktrees(?:\..*)?", path):
+        return "qargi project set of %s changes which sessions are the project's, which a managed hook tells its members by, and is not available to an agent: propose the value in your report" % path
     if TRAILER_BRANCH_PATH.fullmatch(path):
         return "qargi project set of %s changes the long-lived branches, whose commits no finish reads for an attribution line (repo.long_lived: adding one weakens review.trailer_policy, which takes a plan token and the owner's words), and is not available to an agent: propose the value in your report" % path
     return None
@@ -3038,6 +3041,7 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
     "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
     "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
+    "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project (qargi doctor checks the host)",
     "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
@@ -4935,6 +4939,8 @@ def _protected_roots():
     # (the live configuration directory is one of these: QARGI_CONF, QARGI_HOME/config or ~/.qargi/config)
     for conf in conf_dirs(P, home):
         roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan", "preferences"))
+        if MANAGED[0]:                                       # what --managed tells the member, its project and its class by
+            roots.update(os.path.join(conf, name) for name in ("agents.json", "projects", "roles"))
     roots.add(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "anthropic"))   # the ant profiles and logins
     # the installed copy of the tool: ~/.claude/skills/qargi-* are links into it, and a write through such a link resolves
     # here, so it must be a root itself (it holds the skills, the member definition and the roles a member is launched with)
@@ -8986,7 +8992,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if area == "marshal" and verb not in MARSHAL_READ:
         return MarshalReason("qargi marshal %s changes the feature marshal and is not available to an agent (only status, check and handoff without --write are); %s"
                              % (verb or "(no verb)", MARSHAL_NOTE))
-    if (area, verb) in LEAD_VERBS or area == "task":
+    if (area, verb) in LEAD_VERBS or area == "task" or MANAGED[0] and (area, verb) in MANAGED_VERBS:
         return ("qargi %s%s is the lead's (it prepares, verifies or removes runs and agents, or dispatches work, with the lead's credentials and its own record) and is not "
                 "available to an agent; report what you need in your task output" % (area, " " + verb if verb else ""))
     if (area in ("skill", "tool") and verb in SKILL_VERBS) or (area, verb) in (("packs", "member-skills"), ("discover", "install"), ("packs", "apply"), ("packs", "seed"), ("packs", "link"), ("packs", "unlink"),
@@ -9465,7 +9471,9 @@ def refuse(hook, reason):
     return deny["exit"]
 
 
-HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "deny", "allow")
+# member_pointer and project_dir_env, both optional, are for --managed alone (lib/managed_member.py).
+
+HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "member_pointer", "project_dir_env", "deny", "allow")
 
 
 class HookError(Exception):
@@ -9495,9 +9503,11 @@ def hook_problem(h):
         return "barrier.hook.%s is not a key of the hook protocol" % k
     if h.get("input") != "json-stdin":
         return "barrier.hook.input must be \"json-stdin\""
-    for k in ("tool_pointer", "command_pointer") + (("cwd_pointer",) if "cwd_pointer" in h else ()):
+    for k in ("tool_pointer", "command_pointer") + tuple(k for k in ("cwd_pointer", "member_pointer") if k in h):
         if not _is_pointer(h.get(k)):
             return "barrier.hook.%s must be a JSON pointer (it starts with /)" % k
+    if "project_dir_env" in h and not (isinstance(h["project_dir_env"], str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", h["project_dir_env"])):
+        return "barrier.hook.project_dir_env must be the name of an environment variable (A-Z, 0-9 and _)"
     pp = h.get("path_pointers", [])
     lists = pp if isinstance(pp, dict) else {"": pp}
     if not (isinstance(pp, (list, dict)) and set(lists) <= set(KINDS) | {""}
@@ -9635,6 +9645,7 @@ except Exception:
 
 _MCP = [DEFAULT_MCP]                                         # the MCP names of the runtime whose hook this is (main sets it for --provider NAME; None: the runtime has none, and no call is an MCP call)
 MEMBER = {"project": "", "roles": ()}                         # whose member the hook command says this is (--project P --roles a,b)
+MANAGED = [False]                                            # --managed: the member is found from the hook's input (lib/managed_member.py)
 MEMBER_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}\Z")                 # a project name (valid_project of lib/lib.sh)
 MEMBER_ROLE = re.compile(r"[a-z][a-z0-9-]*\Z")
 MCP_NOTE = "Say in your report what you needed the tool for; the lead decides which tools a role is given"
@@ -9967,10 +9978,28 @@ def file_refusal(call, need):
     return None
 
 
+def managed_refusal(run, row):
+    """Under --managed the member is found by its name, and a call made in a run the lead gave to another one is refused: the refusal, or None."""
+    if not (MANAGED[0] and row):
+        return None
+    project, role, cls = row.get("project"), row.get("ability"), row.get("class")
+    if project != MEMBER["project"]:
+        why = "a run of project %s, not of %s" % (json.dumps(project), MEMBER["project"])
+    elif role not in MEMBER["roles"]:
+        why = "a run of the role %s, which is not one of this member's roles (%s)" % (json.dumps(role), ", ".join(MEMBER["roles"]))
+    elif CLASS == "read-only" and cls != "read-only":
+        why = "of the class %s and this member is of the read-only class" % json.dumps(cls)
+    else:
+        return None
+    return with_code("member-box-run", "qargi guard: the lead's registry says that the run %s this call is made in is %s." % (run, why))
+
+
 def screen(call):
     """judge() with the member sandbox in front: the refusal a call earns, or None."""
     if call.kind not in KINDS:
-        return judge(call)
+        clear_caches()
+        run = member_run(call) if MANAGED[0] else None
+        return managed_refusal(run, registered_run(run) if run else None) or judge(call)
     clear_caches()
     try:
         mark = os.environ.get(MEMBER_MARK)
@@ -9983,6 +10012,9 @@ def screen(call):
             except (OSError, ValueError, RecursionError):
                 return with_code("member-box-run", "qargi guard: cannot validate the registry of local runs.")
         need = sandbox_need(call)
+        why = managed_refusal(need.run, need.row)
+        if why:
+            return why
         if need.run and (need.project or need.row) and wrong_runtime(need.row):
             return with_code("member-box-run", "qargi guard: the current run is not for this in-session runtime.")
         if call.kind == "shell":
@@ -10115,6 +10147,7 @@ UNREAD_MESSAGE = ("qargi guard: the guard cannot read this shell construct (%s),
 
 
 def decide(hook):
+    global CLASS
     raw = sys.stdin.buffer.read()                         # bytes, so that text the guard cannot decode is told from text that is no JSON
     try:
         text = raw.decode("utf-8")
@@ -10127,6 +10160,14 @@ def decide(hook):
         # the hook is only ever run on a tool call, and every protocol it supports sends JSON
         what = "is empty" if not text.strip() else "is not valid JSON (%s)" % str(e).splitlines()[0][:100]
         return refuse(hook, "qargi guard: the hook input %s, so the guard cannot read the call; refusing it." % what)
+    if MANAGED[0]:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import managed_member
+        try:
+            who = managed_member.resolve(hook, data, _RUNTIME[0], pointer)
+        except managed_member.Unresolved as e:
+            return refuse(hook, with_code("member-managed", "qargi guard: %s; refusing the call." % e))
+        MEMBER["project"], MEMBER["roles"], CLASS = who.project, who.roles, who.cls
     try:
         call = parse_call(hook, data)
     except GlobTraversal:
@@ -10158,6 +10199,13 @@ def main():
                               % (name or "?", e))
     if DEFAULT_MCP is None:
         return refuse(hook, "qargi guard: cannot read the shipped member policy, refusing every call.")
+    MANAGED[0] = any(a.startswith("--managed") for a in sys.argv[1:])
+    if MANAGED[0]:
+        if sorted(sys.argv[1:]) != sorted(["--managed"] + ([] if name is None else ["--provider", name])):
+            return refuse(hook, with_code("member-managed", "qargi guard: --managed takes no option but --provider NAME (the member's project, roles and class come "
+                                                            "from the registry of members); refusing every call until the hook command is fixed."))
+        CLASS, MEMBER["project"], MEMBER["roles"] = "", "", ()
+        return decided(hook)
     cls = read_class(sys.argv[1:])
     if cls not in CLASSES:
         return refuse(hook, "qargi guard: unknown class %r in the hook command; refusing every call until the member is refreshed." % cls)
@@ -10169,6 +10217,11 @@ def main():
     MEMBER["project"], MEMBER["roles"] = who
     if not who[0] and MEMBER_MARK in os.environ:
         return refuse(hook, with_code("member-hook-stale", HOOK_WITHOUT_PROJECT))
+    return decided(hook)
+
+
+def decided(hook):
+    """decide(), where an error is a refusal."""
     try:
         return decide(hook)
     except Unreadable as e:                               # a run file the guard decides on cannot be read: the message names it

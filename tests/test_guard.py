@@ -1010,13 +1010,13 @@ class RefusalCodes(HookCase):
             self.assertTrue(r.stderr.startswith("qargi guard: ") and r.stderr.count("\n") == 1, r)
 
     def test_the_table_is_the_catalogue_of_the_guard_class(self):
-        """One table in guard.py and one catalogue: the ten codes of class guard, live, exit 2, with the next step the table gives."""
+        """One table in guard.py and one catalogue: the eleven codes of class guard, live, exit 2, with the next step the table gives."""
         with open(os.path.join(LIBDIR, "refusals.json"), encoding="utf-8") as f:
             codes = json.load(f)["codes"]
         guard = {k: v for k, v in codes.items() if v["class"] == "guard"}
         self.assertEqual(sorted(guard), sorted(self.J.m.GUARD_NEXT))
         self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record",
-                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale"]))
+                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale", "member-managed"]))
         for code, e in guard.items():
             self.assertEqual((e["exit"], e["status"], e["fields"]), (2, "live", {}), code)
             self.assertEqual(e["next"], {"lead": self.J.m.GUARD_NEXT[code], "host": self.J.m.GUARD_NEXT[code]}, code)
