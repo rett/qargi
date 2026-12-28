@@ -15,7 +15,7 @@ back half; outside tip-moved; : > "$R/.git/$NEXT.lock"; finish fa --give-up; rm 
 unread; keep dropping; WAY='cannot be given up'
 rules person finish '"ask"'; asks finish-needs-words "a give-up that failed, then an answer that cannot be read, the rule at ask"
 back dropping; review fa revise; asks finish-needs-review "  the review revised"; finish fa --give-up; [ "$rc" = 1 ] && [ "$(tip "$NX")" = "$ME" ] && ok "  and it is not given up, as the line said" || no "give up, unread: rc=$rc $(out)"
-WAY='give-up gives it up'
+back dropping; goes "  with nothing changed the request goes"; WAY='give-up gives it up'
 mkdir "$T/blind"; printf '#!/bin/sh\ncase " $* " in *finish_auto.py*) exit 1;; esac\nexec %q "$@"\n' "$(command -v python3)" > "$T/blind/python3"; chmod +x "$T/blind/python3"
 back half; outside tip-moved; review fa revise; keep revised; path=$PATH PATH=$T/blind:$PATH
 asks finish-needs-review "a revised review and conditions that cannot be checked"; TOK=$(token); asks finish-needs-review "  general words are none for the review" --plan "${TOK:-none}" --approved "yes"
@@ -25,7 +25,7 @@ back revised; mv "$HF" "$HF.away"; ln -s "$HF.away" "$HF"; finish fa --without-r
 goes "one condition that cannot be checked: words for it send it" --without-review --plan "$(token)" --approved "without a review"; outside tip-moved; asks finish-needs-review "  once"
 left() { jq --arg l "$1" '.skips = ["a", "b", "c", "d", "e", $l]' "$S/releases/app-feature_fa.json" > "$T/f" && cp "$T/f" "$S/releases/app-feature_fa.json"; }
 back half; outside tip-moved; left f; asks finish-needs-words "lines that the suite did not run"; goes "  words for them send it" --plan "$(token)" --approved "yes"
-outside tip-moved; left g; asks finish-needs-words "  and not for others, though the text is the same"
+outside tip-moved; goes "  they still stand for the same lines"; outside tip-moved; left g; asks finish-needs-words "  and not for others, though the text is the same"
 back half; outside tip-moved; was=$d0
 for x in one two; do
   d0=$(git -C "$R" commit-tree "$was^{tree}" -p "$was" -m "$x"); git -C "$R" update-ref refs/heads/develop "$d0"; asks finish-needs-words "develop here moved, commit $x"; saw "is at $d0" || no "the commit is not named: $(out)"

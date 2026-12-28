@@ -4,8 +4,8 @@
 #   pull request into a branch other than master: the fast tier plus the steps whose `covers` globs match the files the pull
 #     request changed (tests/run.sh --tier fast --changed-from). The label `full-suite` on the pull request runs the whole suite
 #     instead.
-#   push to develop, pull request into master (the release pull request), workflow_dispatch: the whole suite in five shards, each
-#     a job of its own (tests/run.sh --shard i/5, balanced by the recorded durations in tests/durations.txt), and a last job,
+#   push to develop, pull request into master (the release pull request), workflow_dispatch: the whole suite in six shards, each
+#     a job of its own (tests/run.sh --shard i/6, balanced by the recorded durations in tests/durations.txt), and a last job,
 #     `result`, that fails when any part failed. There is no scheduled run.
 #   A push to develop whose tree equals the tree of an earlier run that passed the whole suite (the release finish pushes the tree the
 #     release pull request into master tested) runs no shards: the job `carry` (.github/carry.py) finds that run, and the job `smoke`
@@ -15,23 +15,23 @@
 #     pull_request into <base branch>` (or `workflow_dispatch`); carry reads that name from the jobs of a candidate run (the run
 #     object does not say, and the pull request of a run that is merged has left its `pull_requests`). The source is a commit among
 #     the ten behind the push that has the pushed tree itself, with a push run of this repository, or a pull request run of this
-#     repository into master, whose `tested` job names exactly the pushed tree and a source that fits the run, with all five shards and
+#     repository into master, whose `tested` job names exactly the pushed tree and a source that fits the run, with all six shards and
 #     `result` green, at most 7 days old. A pull request into another branch, a manual run and a run of an older workflow (no `tested`
 #     job) are no source, and a carry that doubts for any reason runs the whole suite.
 #   Run 1 (the push of a commit to develop) and run 2 (the release pull request into master). Run 1 runs only the fast tier, and no
 #     shard, when the merge message of `qargi feature finish` holds a proof line (.github/proof.py checks it; the list of commands it
-#     may name is .github/proof-commands.txt) or when a verdict is carried; a push with neither runs the five shards. The proof line is a
+#     may name is .github/proof-commands.txt) or when a verdict is carried; a push with neither runs the six shards. The proof line is a
 #     claim, not a proof: it says that the verify record of the feature head names this tree and this command and a pass, and CI trusts
 #     whoever wrote the merge message (`qargi feature finish`, or anyone who can push develop); it does not check that a suite ran, or
 #     where. A push whose merge changes anything under .github/ (the workflow, the reader, the carry script, the list) is declined for proof
-#     (`ci-changed`), so a change to CI itself runs the five shards or is decided by the carry. Write access to develop controls the workflow,
+#     (`ci-changed`), so a change to CI itself runs the six shards or is decided by the carry. Write access to develop controls the workflow,
 #     the reader and the list. What bounds the claim is run 2: the release pull request always schedules the whole suite, and in the
 #     normal online `qargi release finish` those checks gate the release (with the documented exceptions of --ignore-checks and a
 #     repository with no origin). A false claim therefore costs a late finding at the release pull request; only `release finish
 #     --ignore-checks` (the owner's words) or a repository with no origin releases without those checks passing.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
-# qargi-release-checks: ["shard 1 of 5", "shard 2 of 5", "shard 3 of 5", "shard 4 of 5", "shard 5 of 5", "result"]
+# qargi-release-checks: ["shard 1 of 6", "shard 2 of 6", "shard 3 of 6", "shard 4 of 6", "shard 5 of 6", "shard 6 of 6", "result"]
 # Capture the event's target even if the live PR is subsequently edited.
 run-name: ${{ github.event_name == 'pull_request' && format('qargi release PR {0} into {1} at {2}', github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}
 
@@ -56,13 +56,13 @@ concurrency:
 # The time limit of a job (timeout-minutes), from the time budgets of tests/suite.txt. tests/test_ci.py recomputes the limits from the
 # manifest and fails when a limit here falls below them.
 # It allows 1.5 times each step's budget (the slow threshold) in sequence plus 600 s for checkout, packages and git setup. A shard
-# runs its steps in parallel, so this is a ceiling. With five shards balanced by the budgets in tests/suite.txt, the heaviest
-# plans 4093 s of budgets. That gives 1.5 x 4093 s + 600 s = 6739.5 s = 112.3 min, rounded up to 115 min for pr.
+# runs its steps in parallel, so this is a ceiling. With six shards balanced by the budgets in tests/suite.txt, the heaviest
+# plans 3414 s of budgets. That gives 1.5 x 3414 s + 600 s = 5721 s = 95.35 min, rounded up to 100 min for pr.
 # Its fast tier plus steps covering changed files can exceed one shard.
-# CI balances the five suite shards by measured durations in tests/durations.txt. The commands in the heaviest
-# shard by budget add up to 4368 s, so 1.5 x 4368 s + 600 s = 7152 s = 119.2 min, rounded up to 120 min for suite.
+# CI balances the six suite shards by measured durations in tests/durations.txt. The commands in the heaviest
+# shard by budget add up to 3824 s, so 1.5 x 3824 s + 600 s = 6336 s = 105.6 min, rounded up to 110 min for suite.
 # Running all steps in sequence at the slow threshold would take over eight hours before setup
-# (now 20461 s x 1.5 = 512 min to the nearest minute).
+# (now 20480 s x 1.5 = 512 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
 # 1944 s, so 1.5 x 1944 s + 600 s = 3516 s = 58.6 min, rounded up to 60 min. Smoke keeps its 60 min limit.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
@@ -154,7 +154,7 @@ jobs:
       && !contains(github.event.pull_request.labels.*.name, 'full-suite')
     name: fast tier and changed areas
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,13 +180,13 @@ jobs:
       !cancelled() && !(needs.carry.result == 'success' && needs.carry.outputs.fast == 'true')
       && (github.event_name != 'pull_request' || github.base_ref == 'master'
       || contains(github.event.pull_request.labels.*.name, 'full-suite'))
-    name: shard ${{ matrix.shard }} of 5
+    name: shard ${{ matrix.shard }} of 6
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -200,7 +200,7 @@ jobs:
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
       - name: Tests
-        run: bash tests/run.sh --shard ${{ matrix.shard }}/5 --durations tests/durations.txt
+        run: bash tests/run.sh --shard ${{ matrix.shard }}/6 --durations tests/durations.txt
 
   # runs only when the `carry` job succeeded and said `fast`: the fast tier in one job, set up like a shard. The carry step of a later
   # push reads only the shard jobs, `result` and `tested ...` of a run, so this name does not matter to it.
@@ -284,7 +284,7 @@ jobs:
           PROOF: ${{ needs.carry.outputs.proof }}
           PROOF_TREE: ${{ needs.carry.outputs.proof_tree }}
         run: |
-          echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE; fast tier of a carried or claimed verdict: $SMOKE"
+          echo "fast tier and changed areas: $PR; whole suite (6 shards): $SUITE; fast tier of a carried or claimed verdict: $SMOKE"
           echo "member sandbox: $SANDBOX"
           [ "$SANDBOX" = success ] || exit 1
           for r in "$PR" "$SUITE" "$SMOKE"; do

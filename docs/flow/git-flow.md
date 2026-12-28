@@ -278,7 +278,7 @@ refusal changes nothing.
    the ten behind the pushed one that have the pushed tree themselves, asks for their successful runs of `test.yml` and accepts the
    first that is a push run of this repository or a pull request run into master of this repository (no fork, no manual run, no pull
    request into another branch even with the whole suite, no run that was itself carried), at most 7 days old, whose `tested` job
-   names exactly the pushed tree and a source that fits the run, and with all five shards and `result` green. A run at a commit that
+   names exactly the pushed tree and a source that fits the run, and with all six shards and `result` green. A run at a commit that
    has another tree is never read, whatever its jobs say. The shards are then skipped, one job runs the fast tier on the pushed
    commit, and `result` is green with the source run named in its line. When develop moved between `release start` and `release
    finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach the API or
@@ -300,7 +300,7 @@ refusal changes nothing.
    the tree of the checkout, never a byte of the commit message, not even the version. When it is accepted, or a verdict is carried, the shards are skipped, one job runs the fast tier, and `result` is green with the line `fast tier
    only: the merge message of qargi feature finish claims a passing run ... not a CI run` (and the source run when a verdict is
    carried too). A push with no line, or a line CI declines, falls back to the decision of `carry`: a carried verdict with the fast tier,
-   or the five shards.
+   or the six shards.
    What this trusts: the line is a claim, not a proof. It says that the verify record of the feature head names this tree, this command
    and a pass, and CI trusts whoever wrote the merge message, which is `qargi feature finish` in the normal case and anyone who can push
    develop otherwise. CI does not check that a suite ran, where it ran or with which tools, and a local run is not hermetic: local tools,
@@ -443,7 +443,7 @@ refusal changes nothing.
    requests into master. A hotfix starts from master, so until a release has carried the lines there, add them on
    each hotfix branch. Include `edited` in the pull request triggers to get a new run.
    Qargi trusts the repository's workflow authors and GitHub's records. Review changes to the declaration,
-   event expressions and what the jobs execute. This repository declares all five shards and `result`
+   event expressions and what the jobs execute. This repository declares all six shards and `result`
    and schedules CI on pull request edits, including a change of base.
 
    For repositories outside GitHub.com, push the branch and manage the review on the project's forge. qargi cannot read
