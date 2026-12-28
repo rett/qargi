@@ -49,6 +49,7 @@ declare -A SCRIPTS=(
   [changelog.sh]="changelog renumber"
   [upstream.sh]="upstream status|upstream review|upstream sync"
   [backlog.sh]="backlog list|backlog done x"
+  [push_request.sh]="push-request feature x|push-request develop x|push-request answer|push-request looked develop"
   [ref.sh]="ref record"
   [review.sh]="review apply x|review widen x"
   [session.sh]="start x|send x|track x|status|stop x|close x"

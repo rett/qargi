@@ -531,6 +531,10 @@ fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py li
 full | par | 500 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
 # release push, release fix --push and the push of a feature branch under branches.push_features refuse unless the secret scan of what the push sends passes (push-secret-scan): a planted key, the range from origin's tip or the base branch, the whole history with its root commit, a PATH without gitleaks; measured 17s alone.
 full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
+# qargi push-request end to end in two halves of one length: the checks before a request with the way to develop, and what follows an answer. Measured alone 66 s and 69 s; budgets a tenth more.
+full | par | 500 | 73 | bash tests/test_push_request.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json
+full | par | 500 | 76 | bash tests/test_push_request_answers.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json
+fast | par | 300 | 3 | python3 tests/test_push_request.py | lib/push_request.py lib/push-request.json
 # The attribution lines a finish refuses under review.trailer_policy reject (lib/gitflow.sh trailer_load, trailer_scan, trailer_gate, trailer_merge_gate,
 # trailer_plan_line; finish-trailer-rejected), in three parts beside each other (PART: read, feature, release; see the header of the file). Read: the one read of a range against
 # review check's read of each commit, three git processes on a clean range and none with the rule off, what cannot be read (a NUL byte in a commit too) failing closed, encodings, grafts and shallow

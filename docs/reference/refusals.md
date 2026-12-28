@@ -95,7 +95,7 @@ compares them with that page.
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
 | [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
 | [`finish-trailer-rejected`](#finish-trailer-rejected) | feature | 1 | live | With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish |
-| [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
+| [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) or writes a request for such a push (push-request feature and develop) goes on only when the secret scan of what the push sends passes |
 | [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established |
 | [`verify-not-finishable`](#verify-not-finishable) | feature | 1 | live | feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint) |
 | [`remote-verify-unreachable`](#remote-verify-unreachable) | feature | 1 | live | feature verify --on DEST goes on only with an answer of qargi suite serve on the other host |
@@ -106,6 +106,17 @@ compares them with that page.
 | [`remote-verify-skips`](#remote-verify-skips) | feature | 1 | live | A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list |
 | [`remote-verdict-invalid`](#remote-verdict-invalid) | feature | 1 | live | A result from another host is taken only when it is the signed result of exactly the commit, tree, command and verify.environment that this host asked for |
 | [`finish-remote-unproven`](#finish-remote-unproven) | feature | 1 | live | feature finish takes a pass from another host only while its record says what was signed there and the owner still accepts the key |
+| [`push-request-unset`](#push-request-unset) | feature | 1 | live | a push request needs the project answer push_request, with mailbox, project and role |
+| [`push-request-shape`](#push-request-shape) | feature | 1 | live | a push request is written only for commits that the program outside takes by the form |
+| [`push-request-no-finish`](#push-request-no-finish) | feature | 1 | live | a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way |
+| [`push-request-final`](#push-request-final) | feature | 1 | live | a commit whose answer cannot change is not requested again |
+| [`push-request-suite`](#push-request-suite) | feature | 1 | live | a push request needs the whole-suite result that feature finish needs |
+| [`push-request-open`](#push-request-open) | feature | 1 | live | one push request is open at a time |
+| [`push-request-unclear`](#push-request-unclear) | feature | 1 | live | after an unclear answer nothing is sent, of whatever branch, before a person has looked |
+| [`push-request-branch`](#push-request-branch) | feature | 1 | live | the request branch holds requests only and is never checked out |
+| [`push-request-mailbox`](#push-request-mailbox) | feature | 1 | live | a push request is sent only when the answers can be read |
+| [`push-request-record`](#push-request-record) | feature | 1 | live | a kept push request is sent again byte for byte |
+| [`push-request-none`](#push-request-none) | feature | 1 | live | qargi push-request answer and looked are about a request that was made here |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -788,7 +799,7 @@ compares them with that page.
 
 ### push-secret-scan
 
-- Rule: a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes.
+- Rule: a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) or writes a request for such a push (push-request feature and develop) goes on only when the secret scan of what the push sends passes.
 - Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
@@ -884,6 +895,105 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `head` (sha).
 - Message: `{verb}: the recorded whole-suite pass at the head {head} of {branch} was made on another host and does not count; this run moved nothing`
 - Next, for a lead: run the whole suite of that head again, here with qargi feature verify NAME or there with qargi feature verify NAME --on DEST, then run {verb} again; when the key was taken back by mistake the owner accepts it again (qargi marshal signers add --suite)
+
+### push-request-unset
+
+- Rule: a push request needs the project answer push_request, with mailbox, project and role.
+- Why: without it nothing says where the answers arrive and which of them are for this lead, and a request whose answer cannot be read must not be sent.
+- Exit 1, live.
+- Fields: none.
+- Message: `the project answer push_request is missing or incomplete, so there is no way out for a request; nothing was sent`
+- Next, for a lead: where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{"mailbox": "/path/mailbox", "project": "NAME", "role": "ROLE"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish
+
+### push-request-shape
+
+- Rule: a push request is written only for commits that the program outside takes by the form.
+- Why: what is refused there comes back late and without the session's context, so everything that can be checked here is checked before anything is written; a check that fails or cannot be made refuses, and nothing waives it.
+- Exit 1, live.
+- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size).
+- Message: `{verb}: the commits do not fit a push request ({cause}); nothing was sent`
+- Next, for a lead: mend what the line above names, verify the feature again when its commits changed, and run {verb} again
+
+### push-request-no-finish
+
+- Rule: a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way.
+- Why: the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none.
+- Exit 1, live.
+- Fields: none.
+- Message: `nothing shows that feature finish made this merge; nothing was sent`
+- Next, for a lead: qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand
+
+### push-request-final
+
+- Rule: a commit whose answer cannot change is not requested again.
+- Why: a commit whose run failed stays failed under every branch name and with every new request, and a request that the program does not support stays unsupported.
+- Exit 1, live.
+- Fields: `branch` (ref), `word` (enum:run-failed,not-supported).
+- Message: `{branch}: this commit was answered {word}, which a further request does not change; nothing was sent`
+- Next, for a lead: do what the line under more says; a new commit is verified and requested
+
+### push-request-suite
+
+- Rule: a push request needs the whole-suite result that feature finish needs.
+- Why: a pass counts only for the tree it ran on, with the tests and the environment as they are now.
+- Exit 1, live.
+- Fields: `branch` (ref), `head` (sha).
+- Message: `the whole suite has no pass of {branch} at {head} that counts; nothing was sent`
+- Next, for a lead: run qargi feature verify NAME at that head and let it pass, then request again
+
+### push-request-open
+
+- Rule: one push request is open at a time.
+- Why: the program outside reads only the newest commit of the request branch, so a second request could hide one that it has not read.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `the request of {branch} has no answer yet; nothing was sent`
+- Next, for a lead: read the answers (qargi push-request answer); when none came for long, send the open request again as the line above says. When the person says that none will come, they close it with qargi push-request looked
+
+### push-request-unclear
+
+- Rule: after an unclear answer nothing is sent, of whatever branch, before a person has looked.
+- Why: nobody knows whether origin took the commit; a word that this version does not know and an answer that cannot be read are no better.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `the last answer about {branch} needs a person; nothing was sent`
+- Next, for a lead: show the person qargi push-request answer. They look at origin; then qargi push-request looked prints a plan, and with --plan TOKEN --approved and their words the same request may be sent again
+
+### push-request-branch
+
+- Rule: the request branch holds requests only and is never checked out.
+- Why: a commit on it with other files is refused outside, and work done on it would be lost or merged by mistake.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `{branch} cannot take a request; nothing was sent`
+- Next, for a lead: leave the branch in the work tree that holds it (git switch), or name another one: qargi project set PROJECT push_request.branch NAME
+
+### push-request-mailbox
+
+- Rule: a push request is sent only when the answers can be read.
+- Why: the answers say whether a request may be sent again.
+- Exit 1, live.
+- Fields: none.
+- Message: `the mailbox of the answers cannot be read; nothing was sent`
+- Next, for a lead: see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it
+
+### push-request-record
+
+- Rule: a kept push request is sent again byte for byte.
+- Why: the program outside knows a request by its bytes and its nonce, so a changed one is another request.
+- Exit 1, live.
+- Fields: none.
+- Message: `a kept push request is damaged; nothing was sent`
+- Next, for a lead: tell the person, who looks at origin: what is kept can no longer show what was sent. Move the files of that request out of STATE/push-requests/PROJECT once they know what origin holds
+
+### push-request-none
+
+- Rule: qargi push-request answer and looked are about a request that was made here.
+- Why: an answer without its request says nothing.
+- Exit 1, live.
+- Fields: none.
+- Message: `no push request here fits the call`
+- Next, for a lead: qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one
 
 ## Class guard
 

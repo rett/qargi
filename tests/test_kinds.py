@@ -115,6 +115,7 @@ PATHS = [
     ("busy", H + "/state/busy", "QARGI_HOME", "state/busy", "dir", "write", False, "default", "state", [], None),
     ("apply", H + "/state/apply", "QARGI_HOME", "state/apply", "dir", "write", False, "default", "state", [], None),
     ("finish-intent", H + "/state/finish-intent", "QARGI_HOME", "state/finish-intent", "dir", "write", False, "default", "state", [], None),
+    ("push-requests", H + "/state/push-requests", "QARGI_HOME", "state/push-requests", "dir", "write", False, "default", "state", [], None),
     ("scrub-ok", H + "/state/scrub_ok", "QARGI_HOME", "state/scrub_ok", "dir", "write", False, "default", "state", [], None),
     ("render", H + "/state/render", "QARGI_HOME", "state/render", "dir", "write", False, "default", "state", [], None),
     ("render-gate", H + "/state/render-gate", "QARGI_HOME", "state/render-gate", "dir", "write", False, "default", "state", [], None),

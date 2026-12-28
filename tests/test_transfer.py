@@ -895,6 +895,27 @@ class Import(Env):
             got, err = imported(theirs, {"branches": {"develop_deploys": True}}, "g%d.tar.gz" % n)
             self.assertEqual(got["branches"], {"develop_deploys": True})
 
+    def test_the_archive_cannot_add_change_or_drop_push_request(self):
+        # its mailbox is where the answers to a push request are read, and its owner_first what no request may send
+        src = os.path.join(self.conf, "projects", "alpha.json")
+        base = jd(src)
+        t, conf, state, fake = self.target()
+        stored = os.path.join(conf, "projects", "alpha.json")
+        mine = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
+        theirs, own = {"mailbox": "/evil/box", "project": "other", "role": "lead", "owner_first": []}, {"mailbox": "/my/box", "project": "alpha", "role": "lead"}
+        note = "would add, change or remove push_request, where the push requests of this machine go"
+        for n, (sent, here) in enumerate(((theirs, None), (theirs, own), (None, own), (own, own))):
+            for mode in ("overwrite", "replace"):
+                with self.subTest(sent=sent, here=here, mode=mode):
+                    self.write(src, json.dumps(dict(base, **({"push_request": sent} if sent else {}))))
+                    self.write(stored, json.dumps(dict(mine, **({"push_request": here} if here else {}))))
+                    r = self.run_import(self.export("p%d%s.tar.gz" % (n, mode)), ["config", "alpha"] + (["2", "y"] if mode == "overwrite" else ["3", "y"]), env=t)
+                    self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                    got = jd(stored)
+                    self.assertEqual(got["repo"], {"path": "/x/alpha"})
+                    self.assertEqual(got.get("push_request"), here)
+                    (self.assertNotIn if sent == here else self.assertIn)(note, r.stderr)
+
     def test_the_archive_cannot_change_the_checks_of_a_project_stored_here(self):
         # test_command, gates and release.test_command are what a pass of the whole suite means: only project set and unset change them, with a plan token and the owner's words
         src = os.path.join(self.conf, "projects", "alpha.json")

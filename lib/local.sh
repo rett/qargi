@@ -1468,6 +1468,15 @@ compare() {
   else [ "$?" = 1 ] || return 3; fi
   plain_main_fill || return 3; plainm=${PMC[x${RUN_ANS:-}]}
   allowed() { case $1 in refs/heads/develop|refs/heads/master|refs/heads/agent/*|refs/heads/feature/*|refs/heads/release/*|refs/heads/hotfix/*) return 0;; esac; [ -z "$plainm" ] || [ "$1" != "refs/heads/$plainm" ] || return 0; return 1; }
+  # request_cure REF NEW: how a move that qargi push-request made and died after gets its line
+  request_cure() {
+    local f
+    for f in "$DA_STATE"/push-requests/*/*.state.json; do
+      [ -f "$f" ] && jq -e --arg r "$1" --arg n "$2" '.moving | .ref == $r and .commit == $n' "$f" >/dev/null 2>&1 || continue
+      echo "; qargi push-request made this move and ended before it wrote the line: qargi push-request answer writes it (when the answer push_request is gone, set it again first; for a branch made since the run began, qargi ref note ${1#refs/heads/} does it too)"
+      return 0
+    done
+  }
   shortref() { case $1 in refs/heads/*) echo "${1#refs/heads/}";; refs/tags/*) echo "tag ${1#refs/tags/}";; *) echo "$1";; esac; }
   keys=$(set -o pipefail; printf '%s\n' "${!O[@]}" "${!N[@]}" | LC_ALL=C sort -u) || return 3
   mapfile -t names <<<"$keys" || return 3
@@ -1547,16 +1556,16 @@ compare() {
           case $name in refs/heads/develop|refs/heads/master) ;; *) if [ -z "$plainm" ] || [ "$name" != "refs/heads/$plainm" ]; then ACC[$k]=1; echo "$short created (a lead-side branch after the run's passing verify)" >> "$acc" || return 3; continue; fi;; esac
         fi
         if [ -z "$new" ]; then echo "branch deleted: $name (was $old)$why"
-        elif [ -z "$old" ]; then echo "branch created, not an allowed branch: $name $new$why"
-        else echo "branch moved, not an allowed branch: $name $old -> $new$why"; fi || return 3
+        elif [ -z "$old" ]; then echo "branch created, not an allowed branch: $name $new$why$(request_cure "$name" "$new")"
+        else echo "branch moved, not an allowed branch: $name $old -> $new$why$(request_cure "$name" "$new")"; fi || return 3
         bad=1; continue
       fi
     fi
     case $kind:$name in
       local:refs/heads/*)
         if [ -z "$new" ]; then echo "branch deleted: $name (was $old)$why"
-        elif [ -z "$old" ]; then echo "branch created: $name $new$why"
-        else echo "branch moved: $name $old -> $new$why"; fi;;
+        elif [ -z "$old" ]; then echo "branch created: $name $new$why$(request_cure "$name" "$new")"
+        else echo "branch moved: $name $old -> $new$why$(request_cure "$name" "$new")"; fi;;
       local:refs/tags/*) echo "tag $a: $name ${old:-(none)} -> ${new:-(none)}$why";;
       local:refs/remotes/*) echo "remote-tracking ref $a: $name ${old:-(none)} -> ${new:-(none)} (it does not say what origin has)";;
       local:*) open+=("$name"); echo "ref $a: $name ${old:-(none)} -> ${new:-(none)}";;
