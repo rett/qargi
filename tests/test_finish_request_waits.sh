@@ -17,11 +17,19 @@ start() { (cd "$R" && "$ROOT/lib/hook.sh" session-start --project app </dev/null
 stale() { jq '.renewed_at = "2026-01-01T00:00:00Z"' "$S/features/app-fa.json" > "$T/f" && cp "$T/f" "$S/features/app-fa.json"; }
 other() { run env QARGI_LEAD=lead-two "$DA" marshal "$@"; }
 
+# --- a project that pushes itself: a damaged record of a finish there holds nothing back
+answers '.keep = .push_request | del(.push_request) | .models.provider = {local: "claude-code"}'; feature fz 'echo z > z.txt'; mkdir -p "$I"; echo '{' > "$I/app-feature-fz.json"
+jq '.lead = null | .status = "released"' "$S/features/app-fz.json" > "$T/f" && cp "$T/f" "$S/features/app-fz.json"
+other take fz; [ "$rc" = 0 ] && ok "a damaged record in a project that pushes itself does not stop marshal take" || no "take, damaged: rc=$rc $(out)"
+run "$DA" lead state export --out "$T/own"; [ "$rc" = 0 ] && ok "  nor lead state export" || no "export, damaged: rc=$rc $(out)"
+rm "$I/app-feature-fz.json"; git -C "$R" update-ref -d refs/heads/feature/fz; answers '.push_request = .keep | del(.keep, .models)'
+
 ready fa 'echo a > a.txt'; run "$DA" feature list; saw 'waits for origin' && no "(setup) a finish waits: $(out)"; half fa
 names "feature list" feature list; names "feature status" feature status fa; names "marshal status" marshal status fa; answers '.models.provider = {local: "claude-code"}'; names "marshal handoff" marshal handoff
 start; saw "$W" && ok "the start of a session names it" || no "start: $(out)"
 run "$DA" lead move-check; [ "$rc" = 1 ] && saw 'waits for origin' && ok "lead move-check lists it" || no "move-check: rc=$rc $(out)"
 run "$DA" lead state export --out "$T/bundle"; [ "$rc" = 1 ] && [ "$(code)" = finish-request-waits ] && [ ! -e "$T/bundle" ] && saw 'feature/fa' && ok "lead state export is refused" || no "export: rc=$rc $(out)"
+run "$DA" project unset app push_request; [ "$rc" = 1 ] && [ "$(code)" = finish-request-waits ] && [ "$(jq -r .push_request.role "$P")" = lead ] && ok "project unset of push_request is refused" || no "unset: rc=$rc $(out)"
 stale
 other claim fa; [ "$rc" = 1 ] && saw 'gets no other lead now' && saw 'qargi feature finish fa' && ok "claim is refused after the lease has lapsed" || no "claim: rc=$rc $(out)"
 other takeover fa --approved "take it"; [ "$rc" = 1 ] && saw 'gets no other lead now' && ok "  and takeover with the person's words" || no "takeover: rc=$rc $(out)"

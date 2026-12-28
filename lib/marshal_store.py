@@ -1494,10 +1494,10 @@ def worktrees_of(ctx, name):
 # ---- describing a feature ------------------------------------------------------------------------------------------
 
 def ghost_fix(ctx, name, rec):
-    """A record whose branch is gone and that never finished is abandoned: record the transition. -> the record.
+    """A record whose branch is gone and that never finished, with no finish that waits for origin, is abandoned: record the transition. -> the record.
     Only the local backend writes it (a read never pushes, and another machine may simply not have the branch).
     Under --no-write the transition is applied to a copy in memory and nothing is written, so the answer is the writing call's."""
-    if rec is None or not ctx.be.ghost_fix or branch_exists(ctx, name) or rec.get("status") in ("finished", "abandoned"):
+    if rec is None or not ctx.be.ghost_fix or branch_exists(ctx, name) or rec.get("status") in ("finished", "abandoned") or finish_waits(ctx, name):
         return rec
 
     def fn(r):
@@ -2030,8 +2030,9 @@ def warnings_for(ctx, d, rec_exists):
     if d["ghost"]:
         warn("feature %s was abandoned: its branch feature/%s is gone" % (d["feature"], d["feature"]))
     elif waits:
-        for text in waits:
-            warn(text)
+        for text in waits:      # the finish that waits says nothing of itself
+            if not text.startswith("the finish of feature/%s waits " % os.environ.get("QARGI_FINISHING")):
+                warn(text)
     elif d["lead"] and d["lease"] == "stale" and not is_me(ctx, d["lead"]):
         warn("the lead of %s (%s) is stale (renewed %s min ago, ttl %d): qargi marshal takeover %s --approved WORDS" % (
             d["feature"], d["lead"]["id"], "?" if d["minutes_since_renewal"] is None else d["minutes_since_renewal"], ctx.ttl, d["feature"]))

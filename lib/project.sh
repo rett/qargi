@@ -2021,6 +2021,11 @@ PY
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
     case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" unset || exit 1;; esac
     if check_path "$path"; then check_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
+    case $path in push_request|push_request.*)
+      held=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import finish_request as F; print("\n".join(F.waits(*sys.argv[2:])))' "$(dirname "$(readlink -f "$0")")" "$DA_STATE" "$n") \
+        || fail "whether a finish of $n waits for origin could not be read; nothing changed"
+      # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/lib.sh)
+      if [ -n "$held" ]; then REFUSE_MORE=$held; QARGI_VERB="project unset" refuse finish-request-waits; fi;; esac
     if owned_path "$path"; then owned_drop "$n"; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac
