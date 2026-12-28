@@ -81,9 +81,18 @@ def config_problems(doc):
     if not (isinstance(res, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", res)):
         out.append("push_request.result: the word between the number and the nonce in the name of an answer file (default result)")
     own = pr.get("owner_first", [])
-    if not (isinstance(own, list) and all(isinstance(p, str) and p and p.isprintable() and not p.startswith("/") and ".." not in p.split("/") for p in own)):
-        out.append("push_request.owner_first: a list of paths of the repository, like [\".github\"]")
+    if not (isinstance(own, list) and all(isinstance(p, str) and owner_specs(p) for p in own)):
+        out.append('push_request.owner_first: a list of paths and patterns of the repository, like ["/.github/", "Makefile", "*.mk"]')
     return out
+
+
+def owner_specs(entry):
+    """The git pathspecs of an entry of owner_first (docs/flow/push-requests.md, Set up), [] when it is none."""
+    path = entry.removeprefix("/").removesuffix("/")
+    if not entry.isprintable() or set(path.split("/")) & {"", ".", ".."} or re.search(r"\\|\*\*|^!|\[[^]]*$", entry):
+        return []
+    at = path if "/" in entry.removesuffix("/") else "**/" + path
+    return [":(top,glob)" + at, ":(top,glob)%s/**" % at]
 
 
 # ---- git
@@ -513,7 +522,7 @@ def drafts(ctx, new, without):
 
 def owner_first(ctx, dev, new, without):
     """Refuse commits that change a path of push_request.owner_first, and a last one that has them otherwise than origin's develop."""
-    paths = [":(literal)" + p for p in ctx["owner_first"]]
+    paths = [s for p in ctx["owner_first"] for s in owner_specs(p)]
     if not paths:
         return
     for c, names in touching(ctx, new, without, paths):
@@ -568,7 +577,7 @@ def feature(ctx, recs, new):
     base = old if old in known else dev
     ours = [t for t in (tip(ctx, "refs/heads/develop"), tip(ctx, ref_of(ctx, "develop"))) if t]
     # a request whose answer may still change is open outside, wherever the branch of the merges stands now
-    mine = {r["req"]["new"] for r in recs if r["req"]["branch"] == "develop" and judge(ctx, r)["open"]}
+    mine = {r["req"]["new"] for r in recs if r["req"]["branch"] == "develop" and (judge(ctx, r)["open"] or r["req"]["new"] in ctx["failed"])}
     if ours:
         mine |= set(git(ctx, "rev-list", "--first-parent", *ours, "--not", dev).decode().split())
     carried = mine & set(git(ctx, "rev-list", new, "--not", dev).decode().split())
@@ -588,7 +597,7 @@ def develop(ctx, recs, new):
     branch, form = "feature/" + ctx["name"], ctx["form"]
     if not finished_here(ctx, new):
         raise no_finish(ctx, new)
-    tree, parents, _ = commit_of(ctx, new)
+    tree, parents, raw = commit_of(ctx, new)
     if len(parents) != 2:
         raise shape("parents", "%s stands at %s, which has %d parent(s): a merge of one feature has two" % (ctx["next"], new, len(parents)))
     old, head = parents
@@ -604,6 +613,9 @@ def develop(ctx, recs, new):
         raise shape("parents", "origin's develop is known to be at %s, and the merge was made on %s: one merge is sent at a time" % (has, old))
     if commit_of(ctx, head)[0] != tree or not is_ancestor(ctx, old, head):
         raise shape("head-differs", "%s, the second parent, does not contain %s or has other files than the merge" % (head, old))
+    subject, _, rest = raw.partition(b"\n\n")[2].decode("utf-8", "replace").partition("\n")
+    if subject != ctx["form"]["message"] % branch or rest.partition("\n")[0] or ctx["next"] in rest:
+        raise shape("message", "the message of %s does not begin with the line %s and an empty line, or names %s: it would be public" % (new, show(ctx["form"]["message"] % branch), ctx["next"]))
     if not run_passed(ctx, recs, branch, head):
         raise shape("feature-not-passed", "no answer says that %s was pushed at %s and passed its run: qargi push-request feature %s --commit %s sends it, or sends it again" % (branch, head, ctx["name"], head))
     members = [full(ctx, m, "a member") for m in ctx["members"]]
@@ -779,7 +791,8 @@ def answer(ctx):
         d = ctx["foreign"][n]
         out.append("  not for this lead, without weight: %s, for project %s and role %s: %s %s" % (show(n), show(d["project"], 60), show(d["role"], 60), show(d["word"], 60), show(d.get("detail"), 120)))
     out += ["  and %d more answers that are not for this lead" % (len(others) - 3)] * (len(others) > 3)
-    ours = [n for n in others if ctx["foreign"][n]["request"] == rec["nonce"]]
+    last = max([number(n) for n in rec["state"]["answers"]], default=(0, ""))
+    ours = [n for n in others if ctx["foreign"][n]["request"] == rec["nonce"] and number(n) > last]
     if ours:
         clear = all((rule_of(ctx, ctx["foreign"][n]) or {"state": "look"})["state"] != "look" for n in ours)
         out.append("next: compare push_request.project and push_request.role with %s, which names this request, and send nothing again before that%s. When the two settings are right: %s"

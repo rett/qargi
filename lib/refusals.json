@@ -3556,7 +3556,7 @@
       "status": "live",
       "fields": {
         "verb": "verb",
-        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size"
+        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,message,head-differs,feature-not-passed,members,request-path,screen,review,size"
       },
       "message": "{verb}: the commits do not fit a push request ({cause}); nothing was sent",
       "next": {

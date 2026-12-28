@@ -910,7 +910,7 @@ compares them with that page.
 - Rule: a push request is written only for commits that the program outside takes by the form.
 - Why: what is refused there comes back late and without the session's context, so everything that can be checked here is checked before anything is written; a check that fails or cannot be made refuses, and nothing waives it.
 - Exit 1, live.
-- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size).
+- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,message,head-differs,feature-not-passed,members,request-path,screen,review,size).
 - Message: `{verb}: the commits do not fit a push request ({cause}); nothing was sent`
 - Next, for a lead: mend what the line above names, verify the feature again when its commits changed, and run {verb} again
 

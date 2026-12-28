@@ -8,11 +8,12 @@
   "answer_depth": 16,
   "members_max": 2,
   "name_max": 63,
-  "defaults": {"branch": "push/requests", "next": "push/develop-next", "result": "result", "owner_first": [".github"]},
+  "defaults": {"branch": "push/requests", "next": "push/develop-next", "result": "result", "owner_first": ["/.github/"]},
   "requests": {
     "feature": {"kind": "push-feature", "keys": ["version", "nonce", "kind", "branch", "old", "new"], "optional": []},
     "develop": {"kind": "push-develop", "keys": ["version", "nonce", "kind", "branch", "old", "new", "head", "feature"], "optional": ["members"]}
   },
+  "message": "Merge branch '%s' into develop",
   "evidence": {"verb": "feature:finish-next"},
   "answer_keys": ["v", "nonce", "project", "role", "request", "word", "detail", "branch", "new", "origin", "runs", "failed", "develop", "develop_read_at", "at"],
   "states": {

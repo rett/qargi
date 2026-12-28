@@ -20,7 +20,11 @@ qargi project set PROJECT push_request '{"mailbox": "/path/mailbox", "project": 
 | `branch` | the request branch, a plain name such as the default | `push/requests` |
 | `next` | the branch where a merge into develop waits until origin has it; the program collects the merge there | `push/develop-next` |
 | `result` | the word in the name of an answer file, `NUMBER-WORD-NONCE.txt` | `result` |
-| `owner_first` | the paths that only the owner changes at origin, as a list | `[".github"]` |
+| `owner_first` | the paths that only the owner changes at origin, as a list of paths and patterns | `["/.github/"]` |
+
+An entry of `owner_first` with a slash at its start or within it is a path from the root of the repository (`/lib/run.sh`, `/bin/`); one without
+is a name at any depth (`Makefile`, `*.mk`, `*.service`). What lies below a directory of that name belongs to it, whether the entry ends
+with a slash or not. `*`, `?` and `[ab]` stand for characters other than a slash; `**`, a backslash and a leading `!` are refused.
 
 Without the answer, or one of the three that are needed, every verb refuses (`push-request-unset`). `qargi project validate` checks its
 form. A member cannot set it, and cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it:
@@ -94,11 +98,12 @@ A check that fails or cannot be made refuses the request, and no option waives o
 - The branch stands exactly at `new`, and every commit is named in full and is in the repository.
 - The push only moves the branch forward from `old`. A new feature branch contains origin's develop.
 - No feature branch carries a merge of develop that origin does not have yet: that merge is sent first. This holds for develop here, for
-  the branch `next`, and for the merge of every request of develop whose answer may still change.
+  the branch `next`, and for the merge of every request of develop whose answer may still change or whose run failed.
 - The paths of `owner_first` are exactly as origin's develop has them, and no commit to send changes them, also when a later one takes
   the change back. A change there goes out by the owner first.
 - For develop: the branch `next` stands exactly at `new`; the ref journal has the `feature finish` that put it there; `new` has two
-  parents, `old` and then `head`; `head` contains `old` and has the same files as the merge; `head` was requested as that feature, and
+  parents, `old` and then `head`; `head` contains `old` and has the same files as the merge; the
+  message of `new` begins with `Merge branch 'feature/NAME' into develop` and does not name `next`; `head` was requested as that feature, and
   the last answer about its run says that it passed.
 - The whole suite passed at the head of the feature, with the tests and the environment as they are now, as `feature finish` needs it.
 - The [secret scan](../members-and-providers/verification-lifecycle.md) of the commits to send passes, and that of the text of `--review`.
@@ -147,7 +152,7 @@ run. A failed run still counts as failed, and a run without a result still outwe
 
 An answer whose `project` or `role` is not that of `push_request` is not for this lead, also when it names a request made here: it proves
 nothing, settles nothing and holds nothing back, and `push-request answer` shows it. When it names a request made here, one of the two
-settings is most likely wrong: the next step then says to compare them first and to send nothing again before that. The program may write one result twice, with the
+settings is most likely wrong: until a newer answer for this lead comes, the next step says to compare them first and to send nothing again before that. The program may write one result twice, with the
 same content under another number. The second file changes nothing, whatever came between the two.
 
 The program may add keys without a new `v` when they change nothing in the meaning of the others. qargi ignores a key that it does not
