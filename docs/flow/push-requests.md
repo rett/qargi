@@ -142,14 +142,28 @@ the file counts as malformed. The keys are `v` (1), `nonce`, `project`, `role`, 
 `runs`, `failed`, `develop`, `develop_read_at` and `at`, all of them always there. Objects and lists are nested at most 16
 deep. More than one answer may belong to a request; the one with the highest number counts, notes aside. When two have the same number
 and differ in more than `nonce` and `at`, nobody knows which came last: a person has to look, and neither counts as a push or a passed
-run. A failed run still counts as failed. A file whose content changed after it was read, or looked at, is a new answer with the same number.
+run. A failed run still counts as failed, and a run without a result still outweighs an earlier pass. A file whose content changed after it was read, or looked at, is a new answer with the same number.
 
 An answer whose `project` or `role` is not that of `push_request` is not for this lead, also when it names a request made here: it proves
-nothing, settles nothing and holds nothing back, and `push-request answer` shows it. The program may write one result twice, with the
+nothing, settles nothing and holds nothing back, and `push-request answer` shows it. When it names a request made here, one of the two
+settings is most likely wrong: the next step then says to compare them first and to send nothing again before that. The program may write one result twice, with the
 same content under another number. The second file changes nothing, whatever came between the two.
 
 The program may add keys without a new `v` when they change nothing in the meaning of the others. qargi ignores a key that it does not
-know and shows it, quoted and shortened. An answer with another `v` is refused as malformed, and so is a doubled key.
+know and shows it, quoted and shortened. An answer with another `v` is refused as malformed, and so is a doubled key
+or a number that JSON cannot hold (`NaN`, `1e999`).
+
+A failed run is the last word on a commit: no later `run-passed` lifts it, whatever its number and whichever request it answers. The
+commit is not requested again, also after a look at an `unclear` that came later. For a merge into develop, bring in what origin holds:
+once `refs/remotes/origin/develop` contains the merge, a feature that contains it can be requested, and mends it. When origin does not
+hold it, the merge is made anew, and so is a feature that holds it.
+
+A result that the program could write only later takes its place by its number, as if it were the newest. It can make the lead wait or
+look, but it proves only what its own word says. After `run-passed`, a late
+
+- `pushed` leaves the pass as it is; `push-request answer` shows `pushed` and adds that the run passed;
+- `run-started`, `run-waits` or `run-broken` takes the pass away until a newer `run-passed` comes: send the same request again;
+- `unclear` holds every request back until a person looked.
 
 What an answer proves is in one place, the key `proves` of a word in `lib/push-request.json`: that origin holds the commit (`pushed`, and
 `origin-moved` as below), or how its run ended. No other word says it, whatever its `origin` names. `unclear` and an unknown word

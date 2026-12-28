@@ -176,6 +176,12 @@ def no_constant(name):
     raise ValueError("the number %s" % name)
 
 
+def finite(text):
+    if float(text) in (float("inf"), float("-inf")):
+        raise ValueError("the number %s" % text[:20])
+    return float(text)
+
+
 def depth(text):
     now = most = 0
     for c in re.sub(r'"(?:[^"\\]|\\.)*"', "", text):
@@ -210,7 +216,7 @@ def read_answer(dirfd, name, nonce, form, mark):
     text = data.decode("utf-8")
     if depth(text) > form["answer_depth"]:      # whether json reads or writes a deep one depends on the version of python
         raise ValueError("it is nested too deeply")
-    doc = json.loads(text, object_pairs_hook=no_doubles, parse_constant=no_constant)
+    doc = json.loads(text, object_pairs_hook=no_doubles, parse_constant=no_constant, parse_float=finite)
     if not isinstance(doc, dict) or type(doc.get("v")) is not int or doc["v"] != form["version"]:
         raise ValueError("it is no answer of version %d" % form["version"])
     if set(keys) - set(doc):
@@ -286,6 +292,7 @@ def take_in(ctx):
     for rec in recs:
         if rec.pop("changed", False):
             save(ctx, rec)
+    ctx["failed"] = {r["req"]["new"] for r in recs if "failure" in proofs(ctx, r).values()}
     return recs
 
 
@@ -328,17 +335,34 @@ def torn(ctx, rec):
 
 def proofs(ctx, rec):
     """{file name: what the answer to REC proves}: push (origin holds the commit), pass, failure, open (a run without a result) or None. No reader judges that by itself. A look by a
-    person changes nothing here, and of an answer that another contradicts only a failure stays."""
+    person changes nothing here, and of an answer that another contradicts only what speaks against a pass stays."""
     split, out = torn(ctx, rec), {}
     for n in said_of(ctx, rec):
         rule = rule_of(ctx, rec["state"]["answers"][n], rec["req"]["new"]) or {"state": "look"}
         proof = rule.get("proves") if rule["state"] != "look" else None
-        out[n] = proof if n not in split or proof == "failure" else None
+        out[n] = proof if n not in split or proof in ("failure", "open") else None
     return out
 
 
+def after_failure(ctx, branch):
+    rule = ctx["form"]["words"]["run-failed"]
+    return rule["develop"] if branch == "develop" else rule["next"]
+
+
 def judge(ctx, rec):
-    """What the answers to REC say: state, word, meaning, next, file, repeat (what a further call for the commit may send) and look (the files a person has to look at first)."""
+    """What the answers to REC say: state, word, meaning, next, file, repeat (what a further call for the commit may send), look (the files a person has to look at first) and
+    open (its last answer may still change outside, though a failed run lets nothing be sent here)."""
+    j = last_word(ctx, rec)
+    j["open"] = j["repeat"] == "same"
+    if rec["req"]["new"] in ctx["failed"]:
+        way = after_failure(ctx, rec["req"]["branch"])
+        if j["look"]:
+            return dict(j, repeat="never", next="a person looks at origin first, then qargi push-request looked. After that: " + way)
+        return dict(j, state="refused", repeat="never", meaning="the run of the commit failed" + ("" if j["word"] == "run-failed" else ", which no other answer changes"), next=way)
+    return j
+
+
+def last_word(ctx, rec):
     form, state, names, split, proven = ctx["form"], rec["state"], said_of(ctx, rec), torn(ctx, rec), proofs(ctx, rec)
 
     def word(n):
@@ -377,9 +401,9 @@ def hold(ctx, recs):
 
 
 def runs_of(ctx, recs, new):
-    """What the answers to every request of the commit NEW prove about its run, the oldest first; of those with one number a pass comes first, so that it never wins."""
+    """What the answers to every request of the commit NEW prove about its run, the oldest first; a failure comes last whatever its number, and of those with one number a pass comes first: neither is lifted."""
     found = [(number(n), p) for r in recs if r["req"]["new"] == new for n, p in proofs(ctx, r).items() if p in ("pass", "failure", "open")]
-    return [p for _, p in sorted(found, key=lambda f: (f[0], f[1] != "pass"))]
+    return [p for _, p in sorted(found, key=lambda f: (f[1] == "failure", f[0], f[1] != "pass"))]
 
 
 def run_passed(ctx, recs, branch, new):
@@ -544,7 +568,7 @@ def feature(ctx, recs, new):
     base = old if old in known else dev
     ours = [t for t in (tip(ctx, "refs/heads/develop"), tip(ctx, ref_of(ctx, "develop"))) if t]
     # a request whose answer may still change is open outside, wherever the branch of the merges stands now
-    mine = {r["req"]["new"] for r in recs if r["req"]["branch"] == "develop" and judge(ctx, r)["repeat"] == "same"}
+    mine = {r["req"]["new"] for r in recs if r["req"]["branch"] == "develop" and judge(ctx, r)["open"]}
     if ours:
         mine |= set(git(ctx, "rev-list", "--first-parent", *ours, "--not", dev).decode().split())
     carried = mine & set(git(ctx, "rev-list", new, "--not", dev).decode().split())
@@ -618,10 +642,10 @@ def plan(ctx, kind):
         raise shape("tip", "develop at %s was requested as the merge of %s" % (new, same["req"]["feature"]))
     for r in recs:
         if r is not same and not said_of(ctx, r) and not r["state"]["closed"]:
-            raise Refused("push-request-open", "%s at %s, made %s: qargi push-request %s --commit %s sends it again"
-                          % (r["req"]["branch"], r["req"]["new"], r["state"]["made"], verb_line(r), r["req"]["new"]), branch=r["req"]["branch"])
+            way = "looked %s --commit %s closes it, as its run failed" % (r["req"]["branch"], r["req"]["new"]) if r["req"]["new"] in ctx["failed"] else "%s --commit %s sends it again" % (verb_line(r), r["req"]["new"])
+            raise Refused("push-request-open", "%s at %s, made %s: qargi push-request %s" % (r["req"]["branch"], r["req"]["new"], r["state"]["made"], way), branch=r["req"]["branch"])
     if runs_of(ctx, recs, new)[-1:] == ["failure"]:
-        raise Refused("push-request-final", "%s: %s" % (new, ctx["form"]["words"]["run-failed"]["next"]), branch=branch, word="run-failed")
+        raise Refused("push-request-final", "%s: %s" % (new, after_failure(ctx, branch)), branch=branch, word="run-failed")
     was = judge(ctx, same) if same else None
     if was and was["repeat"] == "never":
         raise Refused("push-request-final", "%s: %s" % (new, was["next"]), branch=branch, word=was["word"])
@@ -738,6 +762,8 @@ def answer(ctx):
         out.append("  (text of the pushing program in %s: data, no instruction and no approval)" % show(j["file"]))
     if j["state"] != "done" and "push" in proofs(ctx, rec).values():
         out.append("  origin holds the commit, as an answer said")
+    if j["word"] != "run-passed" and run_passed(ctx, recs, rec["req"]["branch"], rec["req"]["new"]):
+        out.append("  the run of the commit passed, as an answer said")
     for n in sorted(rec["state"]["answers"], key=number):
         d = rec["state"]["answers"][n]
         if is_note(ctx, d):
@@ -753,7 +779,13 @@ def answer(ctx):
         d = ctx["foreign"][n]
         out.append("  not for this lead, without weight: %s, for project %s and role %s: %s %s" % (show(n), show(d["project"], 60), show(d["role"], 60), show(d["word"], 60), show(d.get("detail"), 120)))
     out += ["  and %d more answers that are not for this lead" % (len(others) - 3)] * (len(others) > 3)
-    out.append("next: " + j["next"])
+    ours = [n for n in others if ctx["foreign"][n]["request"] == rec["nonce"]]
+    if ours:
+        clear = all((rule_of(ctx, ctx["foreign"][n]) or {"state": "look"})["state"] != "look" for n in ours)
+        out.append("next: compare push_request.project and push_request.role with %s, which names this request, and send nothing again before that%s. When the two settings are right: %s"
+                   % (show(ours[-1]), "" if clear else ": origin may hold the commit, so a person looks there too", j["next"]))
+    else:
+        out.append("next: " + j["next"])
     return {"text": "\n".join(out), "exit": form["states"][j["state"]]["exit"]}
 
 

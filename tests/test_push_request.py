@@ -57,6 +57,7 @@ class Answers(unittest.TestCase):
     def test_every_word_of_the_form_has_its_exit_meaning_and_next_step(self):
         self.assertEqual({w: d["state"] for w, d in P.contract()["words"].items() if w not in EXITS}, {"branch-deleted": "note", "branch-kept": "note"})
         for i, (word, code) in enumerate(EXITS.items(), 1):
+            self.fresh()
             self.put(i, word)
             out = self.answer()
             rule = P.contract()["words"][word]
@@ -78,7 +79,7 @@ class Answers(unittest.TestCase):
         for what, raw in (("empty", b""), ("two lines", (line + "\n" + line + "\n").encode()), ("not JSON", b"pushed\n"), ("a list", b"[]\n"), ("a doubled key", (line[:-1] + ', "word": "pushed"}').encode()),
                           ("another version", json.dumps(dict(good, v=2)).encode()), ("a true version", json.dumps(dict(good, v=True)).encode()),
                           ("another nonce", json.dumps(dict(good, nonce="f" * 32)).encode()), ("no request", json.dumps({k: v for k, v in good.items() if k != "request"}).encode()), ("a request that is no nonce", json.dumps(dict(good, request="1")).encode()), ("a word that is no text", json.dumps(dict(good, word=["pushed"])).encode()),
-                          ("too large", json.dumps(dict(good, detail="x" * 70000)).encode()), ("bytes that are no text", line.encode()[:-1] + b', "detail": "\xff"}'), ("NaN", line.encode()[:-1] + b', "runs": NaN}'),
+                          ("too large", json.dumps(dict(good, detail="x" * 70000)).encode()), ("bytes that are no text", line.encode()[:-1] + b', "detail": "\xff"}'), ("NaN", line.encode()[:-1] + b', "x": NaN}'), ("infinite", line.encode()[:-1] + b', "x": 1e999}'), ("infinite below", line.encode()[:-1] + b', "x": [-1e999]}'),
                           *(("without " + k, json.dumps({x: v for x, v in good.items() if x != k}).encode()) for k in good), *(("no text as " + k, json.dumps(dict(good, **{k: None})).encode()) for k in ("project", "role"))):
             with self.subTest(what):
                 self.put(7, raw=raw)
@@ -131,7 +132,7 @@ class Answers(unittest.TestCase):
         self.assertIn("counts as pushed", out["text"])
 
     def test_the_highest_number_counts_whatever_the_order_of_the_names(self):
-        self.put(9, "run-failed")
+        self.put(9, "tip-moved")
         self.put(10, "run-passed")
         self.assertEqual(self.answer()["exit"], 0)
 
@@ -181,6 +182,7 @@ class Answers(unittest.TestCase):
         for word, detail in [(w, "d") for w in EXITS if w != "unclear"] + [("scan", d) for d in ("secret-found", "name-found", "encoding", "Secret-found", "secret-found ", None, ["encoding"])]:
             with self.subTest(word=word, detail=detail):
                 n += 1
+                self.fresh()
                 self.put(n, word, detail=detail)
                 ctx = self.ctx()
                 got = P.judge(ctx, P.take_in(ctx)[0])["repeat"]
@@ -300,7 +302,7 @@ class Answers(unittest.TestCase):
                 with self.subTest(word=word, origin=origin, contradicted=contradicted):
                     self.fresh()
                     want = "push" if word == "origin-moved" and origin == NEW else proves.get(word)
-                    want = want if want == "failure" or not contradicted else None
+                    want = want if want in ("failure", "open") or not contradicted else None
                     name = self.put(5, word, origin=origin)
                     if contradicted:
                         self.put(5, "stopped", detail="other", nonce="f" * 32, name="5-result-%s.txt" % ("f" * 32))
@@ -403,6 +405,91 @@ class Answers(unittest.TestCase):
         with self.assertRaises(P.Refused):
             P.look(self.ctx())
 
+    def test_a_failed_run_is_the_last_word_on_its_commit(self):
+        self.put(7, "run-failed")
+        for number, word in ((9, "run-passed"), (10, "pushed"), (11, "tip-moved"), (12, "run-waits"), (3, "run-passed")):
+            with self.subTest(word=word, number=number):
+                self.put(number, word)
+                ctx = self.ctx()
+                recs = P.take_in(ctx)
+                self.assertFalse(P.run_passed(ctx, recs, "feature/x", NEW))
+                self.assertEqual(P.judge(ctx, recs[0])["repeat"], "never")
+                out = self.answer()
+                self.assertEqual(out["exit"], 1, out)
+                self.assertIn("the run of the commit failed, which no other answer changes", out["text"])
+                self.assertIn("next: " + P.contract()["words"]["run-failed"]["next"], out["text"])
+        self.request("2" * 32)
+        self.put(20, "run-passed", request="2" * 32)
+        ctx = self.ctx()
+        self.assertFalse(P.run_passed(ctx, P.take_in(ctx), "feature/x", NEW))
+        self.assertEqual(self.answer()["exit"], 1)
+
+    def test_no_resend_is_offered_for_a_develop_that_failed_and_was_unclear(self):
+        way = P.contract()["words"]["run-failed"]["develop"]
+        for together in (False, True):
+            with self.subTest(together=together):
+                self.setUp()
+                self.request("2" * 32, "develop", "d" * 40, kind="push-develop", feature="feature/x", head=NEW)
+                more = {"request": "2" * 32, "branch": "develop", "new": "d" * 40}
+                self.put(1, "run-failed", **more)
+                self.put(1 if together else 2, "unclear", nonce="f" * 32, name="%d-result-%s.txt" % (1 if together else 2, "f" * 32), **more)
+                out = self.answer()
+                self.assertEqual(out["exit"], 4)
+                P.look(self.ctx(), P.look(self.ctx()))
+                after = self.answer()
+                self.assertEqual(after["exit"], 1)
+                for text in (out["text"], after["text"]):
+                    self.assertTrue(text.endswith(way), text)
+                    self.assertNotIn("send the same request again", text)
+                ctx = self.ctx()
+                self.assertTrue(P.judge(ctx, P.take_in(ctx)[-1])["open"])      # what holds the merge stays held back
+
+    def test_a_contradicted_run_without_a_result_outweighs_an_earlier_pass(self):
+        for word in ("run-broken", "run-waits", "run-started"):
+            with self.subTest(word):
+                self.setUp()
+                self.put(4, "run-passed")
+                self.twice(5, (word, {}), ("stopped", {}))
+                P.look(self.ctx(), P.look(self.ctx()))
+                ctx = self.ctx()
+                self.assertFalse(P.run_passed(ctx, P.take_in(ctx), "feature/x", NEW))
+                self.put(6, "run-passed")
+                ctx = self.ctx()
+                self.assertTrue(P.run_passed(ctx, P.take_in(ctx), "feature/x", NEW))
+
+    def test_an_answer_to_our_request_for_another_role_asks_to_compare_the_settings(self):
+        for word, looks in (("pushed", False), ("unclear", True), ("unheard", True)):
+            with self.subTest(word):
+                name = self.put(1, word, role="Lead")
+                last = self.answer()["text"].splitlines()[-1]
+                self.assertIn("next: compare push_request.project and push_request.role with %s" % json.dumps(name), last)
+                self.assertIn("send nothing again before that", last)
+                self.assertEqual("a person looks there too" in last, looks)
+        self.put(1, "unclear", role="Lead", request="9" * 32)
+        self.assertNotIn("compare", self.answer()["text"])
+
+    def test_a_late_result_proves_only_what_its_own_word_says(self):
+        for late in list(P.contract()["words"]) + ["unheard"]:
+            for before in ("tip-moved", "pushed", "run-passed"):
+                with self.subTest(late=late, before=before):
+                    self.setUp()
+                    self.put(7, before)
+                    self.put(9, late)
+                    ctx = self.ctx()
+                    recs = P.take_in(ctx)
+                    self.assertEqual("push" in P.proofs(ctx, recs[0]).values(), "pushed" in (late, before))
+                    passed = P.run_passed(ctx, recs, "feature/x", NEW)
+                    self.assertEqual(passed, late == "run-passed" or before == "run-passed" and late not in ("run-failed", "run-started", "run-waits", "run-broken"))
+                    self.assertEqual("the run of the commit passed, as an answer said" in self.answer()["text"], passed and P.judge(ctx, recs[0])["word"] != "run-passed")
+
+    def test_an_open_request_of_a_failed_commit_is_closed_and_not_sent_again(self):
+        self.put(1, "run-failed")
+        self.request("2" * 32, "feature/y")
+        with mock.patch.object(P, "tip", return_value="c" * 40), mock.patch.object(P, "request_branch"), self.assertRaises(P.Refused) as e:
+            P.plan(self.ctx(name="z", repo="/", next="n"), "feature")
+        self.assertEqual(e.exception.code, "push-request-open")
+        self.assertIn("looked feature/y --commit %s closes it" % NEW, e.exception.more)
+
     def test_the_run_of_a_feature_counts_by_its_last_word(self):
         self.assertFalse(P.run_passed(self.ctx(), P.take_in(self.ctx()), "feature/x", NEW))
         self.put(1, "pushed")
@@ -433,7 +520,7 @@ class Answers(unittest.TestCase):
 
     def test_a_result_that_is_written_again_changes_nothing(self):
         first = {"nonce": "e" * 32}
-        for words in (("unclear", "pushed"), ("run-failed", "run-passed"), ("run-passed", "run-failed"), ("run-waits", "run-passed"), ("branch", "pushed")):
+        for words in (("unclear", "pushed"), ("tip-moved", "run-passed"), ("run-passed", "run-failed"), ("run-waits", "run-passed"), ("branch", "pushed")):
             for at_once in (False, True):
                 with self.subTest(words, at_once=at_once):
                     self.setUp()
@@ -442,7 +529,7 @@ class Answers(unittest.TestCase):
                     self.put(5, word, name="5-result-%s.txt" % ("e" * 32), **first, **bad)
                     if not at_once:
                         self.answer()
-                        if P.judge(self.ctx(bad={}, bad_of={}), P.kept(self.ctx())[0])["look"] or bad:
+                        if P.judge(self.ctx(bad={}, bad_of={}, failed=()), P.kept(self.ctx())[0])["look"] or bad:
                             P.look(self.ctx(), P.look(self.ctx()))
                     self.put(7, words[1])
                     if not at_once:
@@ -455,7 +542,7 @@ class Answers(unittest.TestCase):
                     self.assertEqual(after["exit"], EXITS[words[1]], after)
                     if not at_once:
                         self.assertEqual(after, before)
-                    P.hold(self.ctx(bad={}, bad_of={}), P.kept(self.ctx()))
+                    P.hold(self.ctx(bad={}, bad_of={}, failed=()), P.kept(self.ctx()))
 
     def test_a_file_that_is_no_answer_holds_once_however_often_it_is_written(self):
         nonce = "e" * 32

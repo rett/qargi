@@ -58,6 +58,11 @@ saw_look feature/fo; pr develop fo; [ "$rc" = 0 ] && [ "$(newest | jq -r .new)" 
 old=$(newest | jq -r .nonce); NONCE=$old answer unclear develop "$im" "{\"origin\":\"$im\"}"; saw_look develop; git -C "$R" update-ref -d "$NEXT"
 feature fm 'echo m > m'; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/fm; git -C "$w" merge -q --no-edit "$im"; git -C "$R" worktree remove --force "$w"
 refuses push-request-shape develop-unpushed "a feature that holds a merge whose answer was unclear, though the branch of the merges is gone" feature fm
+NONCE=$old; answer run-failed develop "$im"; answer unclear develop "$im"; unset NONCE; saw_look develop
+pr answer develop; [ "$rc" = 1 ] && saw 'this merge stays failed' && ! saw 'send the same request again' && ok "a merge whose run failed is not offered again, also after an unclear answer and a look" || no "failed, then unclear: rc=$rc $(out)"
+refuses push-request-final "" "  and not taken" develop fo --commit "$im"
+refuses push-request-shape develop-unpushed "  a feature that holds it is still refused" feature fm
+git -C "$R" update-ref refs/remotes/origin/develop "$im"; refuses push-request-suite "" "  until origin's develop here contains the merge" feature fm; git -C "$R" update-ref refs/remotes/origin/develop "$dev"
 
 # --- what an answer names and is not here
 pr feature fj; fj=$(tip feature/fj) NONCE=$(newest | jq -r .nonce) away=$(printf '%040d' 7); [ "$rc" = 0 ] || no "(setup) request of fj: rc=$rc $(out)"
