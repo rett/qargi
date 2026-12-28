@@ -1101,7 +1101,8 @@ auto_plan() {
   auto_rows
   AUTO=''
   [ -z "$AC_SIGNED" ] || NOREVIEW=''
-  if [ -n "$NOREVIEW" ]; then echo "asks the owner for a finish without a review: nobody has signed off ${1:0:7} of $BR${AC_WORDS:+; and for: $AC_WORDS}"
+  if [ -n "$NOREVIEW" ]; then echo "asks the owner for a finish without a review: nobody has signed off ${1:0:7} of $BR (${AC[0]##*$'\t'})${AC_WORDS:+; and for: $AC_WORDS}"
+  elif [ -n "$RESUMING" ] && [ "$AC_UNMET" != none ]; then echo "needs the owner's words: $AC_UNMET (origin holds the merge already: words complete the finish as it began, and without them each of these has to hold)"
   elif [ -n "$AC_WORDS" ]; then echo "needs the owner's words: $AC_WORDS$([ -z "$AC_REVIEW" ] || echo "; and first a review, which is not asked for but got: qargi feature review $NAME_ARG")"
   elif [ -n "$AC_REVIEW" ]; then AUTO=1; echo "needs no words of the owner but a review first, which is not asked for but got: qargi feature review $NAME_ARG"
   else AUTO=1; echo "needs no words of the owner: every condition holds now"; fi

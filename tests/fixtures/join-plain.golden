@@ -54,7 +54,7 @@ without the owner's words, when all of these hold (read again at the apply; the 
   origin: needs words: a push to origin goes to TMP/origin.git, and the repository of the project is https://github.com/acme/app (repo.url)
   data: needs words: QARGI_CONF is TMP/c, and the installed tool keeps it in TMP/home/.qargi/config; QARGI_STATE is TMP/s, and the installed tool keeps it in TMP/home/.qargi/state
   tool: the installed qargi judges
-asks the owner for a finish without a review: nobody has signed off SHA of feature/plain; and for: deploy,origin,data
+asks the owner for a finish without a review: nobody has signed off SHA of feature/plain (none at this head: qargi feature review plain); and for: deploy,origin,data
 what a yes covers: a finish without a review: the merge of feature/plain at SHA, on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch
 plan token: SHA   (apply with: qargi feature finish plain --without-review --plan SHA --approved "...")
 rc=0

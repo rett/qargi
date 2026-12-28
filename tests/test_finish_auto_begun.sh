@@ -44,7 +44,7 @@ counted "1 0 0 1 0" '1 finish \(ra\)' && facts ra "$ha" && ok "and of the finish
 # no line of the audit log shows it
 feature rb 'echo b > b.txt'; verify rb; review rb; cut_off rb; cp "$log" "$T/log"
 grep -v 'finish-begin' "$T/log" > "$log"; rules person finish '"ask"'; plan rb
-saw "^needs the owner's words: rule$" && ok "without that line the conditions count" || no "plan without the line: $(out)"
+saw "^needs the owner's words: rule \(origin holds the merge already: words complete the finish as it began" && ok "without that line the conditions count" || no "plan without the line: $(out)"
 s0=$(state rb); finish rb --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=rule"' "$T/e" && [ "$(state rb)" = "$s0" ] && ok "a completion that no line shows is refused while a condition fails" || no "no line: rc=$rc $(out)"
 for wrong in 's/ merge [0-9a-f]*/ merge 1111111111111111111111111111111111111111/' 's/ head [0-9a-f]*/ head 1111111111111111111111111111111111111111/' 's/"approved":""/"approved":"yes"/' 's/app rb merge/app rx merge/'; do

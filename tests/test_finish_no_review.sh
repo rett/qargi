@@ -24,7 +24,7 @@ stays na finish-needs-review && saw 'qargi feature review NAME' && saw 'qargi fe
 finish na --dry-run --plan "$plain" --approved "$W"; stays na finish-needs-review && ok "  a dry run says the same" || no "dry run: rc=$rc $(out)"
 finish na --without-review --plan "$plain" --approved "$W"; stays na plan-stale && ok "the token of a plan without the option does not cover it" || no "token without the option: rc=$rc $(out)"
 plan na --without-review; opt=$TOK
-[ "$opt" != "$plain" ] && saw "^asks the owner for a finish without a review: nobody has signed off $(tip feature/na | cut -c1-7) of feature/na$" && saw '^what a yes covers: a finish without a review: ' \
+[ "$opt" != "$plain" ] && saw "^asks the owner for a finish without a review: nobody has signed off $(tip feature/na | cut -c1-7) of feature/na \(none at this head: " && saw '^what a yes covers: a finish without a review: ' \
   && saw "^plan token: $opt   \(apply with: qargi feature finish na --without-review --plan $opt --approved \"\.\.\.\"\)$" && ok "with the option the plan asks for a finish without a review" || no "plan with the option: $(out)"
 finish na --plan "$opt" --approved "$W"; stays na plan-stale && ok "and its token serves no finish without the option" || no "option left out: rc=$rc $(out)"
 finish na --without-review --plan "$opt"; stays na finish-needs-words && grep -q 'conditions=review"' "$T/e" && ok "the option without the owner's words is refused" || no "option without words: rc=$rc $(out)"
@@ -32,6 +32,7 @@ finish na --without-review --plan "$opt"; stays na finish-needs-words && grep -q
 # a review that arrives after the plan
 cp "$HF" "$T/hf"; review na revise; finish na --without-review --plan "$opt" --approved "$W"
 stays na plan-stale && ok "a revise after the plan voids the words" || no "revise after the plan: rc=$rc $(out)"
+plan na --without-review; saw '^asks the owner for a finish without a review: .* \(.*revise' && ok "  and the question of a new plan names it" || no "plan after a revise: $(out)"
 cp "$HF" "$T/revised"; cp "$T/hf" "$HF"; mkdir -p "$R/.git/hooks"; printf '#!/bin/sh\ncp "%s" "%s"\n' "$T/revised" "$HF" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
 finish na --without-review --plan "$opt" --approved "$W"; rm "$R/.git/hooks/commit-msg"
 stays na finish-needs-review && saw 'what the reviews say of this head changed since the plan' && ok "also one that arrives while the merge is made" || no "revise at the merge: rc=$rc $(out)"
