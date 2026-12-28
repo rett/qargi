@@ -203,7 +203,7 @@ fr_resume() {
     drop) fr_drop "${drop:-$(jq -r .word <<<"$said")}";;
     look) [ -z "$GIVEUP" ] || echo "note: it cannot be given up, as origin may hold the merge" >&2; exit 4;;
   esac
-  if [ -n "$drop" ] && [ "$(jq -r .giveup <<<"$said")" != no ]; then fr_drop "$drop"; fi
+  if [ -n "$drop" ] && [ "$(jq -r .giveup <<<"$said")" = now ]; then fr_drop "$drop"; fi
   [ -z "$GIVEUP" ] || fr_give_up "$said"
   # a workspace that was made anew may lack the branch
   if [ "$is" != stuck ]; then fr_place; fi
