@@ -88,7 +88,7 @@ NOT_WRITERS = {
     "feature merge": _REPO_STATE, "feature verify": _REPO_STATE, "feature finish": _REPO_STATE,
     "marshal takeover": _REPO_STATE, "marshal enable": _REPO_STATE, "marshal signers": _REPO_STATE, "marshal resign": _REPO_STATE,
     "marshal forget": _REPO_STATE, "marshal disable": _REPO_STATE, "marshal key": _CREDENTIALS,
-    "branch prune": _REPO_STATE, "upstream sync": _REPO_STATE, "backlog done": _REPO_STATE,
+    "branch prune": _REPO_STATE, "push-request looked": _REPO_STATE, "upstream sync": _REPO_STATE, "backlog done": _REPO_STATE,
     "release plan": _REPO_STATE, "release start": _REPO_STATE, "release verify": _REPO_STATE, "release fix": _REPO_STATE,
     "release push": _REPO_STATE, "release finish": _REPO_STATE, "release publish": _REPO_STATE, "release site": _REPO_STATE,
     "env apply": "runs the project's own bootstrap command, which writes what the project's tools write",
@@ -656,7 +656,7 @@ def _paths(ctx):
     s("ref-journal", "ref-journal.jsonl", "file")
     s("sessions", "sessions.json", "file", must=True, note="made by qargi's setup together with instances.json and agents.json of the configuration: provide it with them")
     for role, rel in (("history", "history"), ("suite-logs", "suite-logs"), ("suite-queue", "suite-queue"), ("suite-remote", "suite-remote"), ("busy", "busy"), ("apply", "apply"),
-                      ("finish-intent", "finish-intent"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
+                      ("finish-intent", "finish-intent"), ("push-requests", "push-requests"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
                       ("capabilities", "capabilities"), ("research", "research"), ("media", "media"), ("artifacts", "artifacts"),
                       ("packs-state", "packs"), ("providers-state", "providers"), ("backups", "backups")):
         s(role, rel, "dir")

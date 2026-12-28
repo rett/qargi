@@ -963,6 +963,8 @@ pushes develop to origin, when the repository has one, unless it is `false`. The
 (`push: yes, to origin/develop`, or `push: no, develop stays local` and why) and the next line names the merge destination (`merge into: develop`);
 the plans of `release finish` and `release push` carry the same two facts (`merge into: ...`, `push: yes|no, to origin/BRANCH`), and the token covers it.
 
+A lead whose session cannot write to origin asks a program outside for these pushes: [Push requests](push-requests.md).
+
 ## Pruning merged branches
 
 `qargi branch prune [--remote]` prints the merged `agent/*` and `feature/*` branches of the project (with `--remote`, the same

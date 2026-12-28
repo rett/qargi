@@ -195,6 +195,7 @@ case $area in
   upstream) exec "$lib/upstream.sh" "$@";;
   backlog) exec "$lib/backlog.sh" "$@";;
   ref) exec "$lib/ref.sh" "$@";;
+  push-request) exec "$lib/push_request.sh" "$@";;
   methodology) exec python3 -I "$lib/methodology.py" "$@";;
   canon) exec "$lib/canon.sh" "$@";;
   memory) exec "$lib/memory.sh" "$@";;

@@ -265,3 +265,6 @@ lib/secret-scan/gitleaks.toml:^description = "(Detected|Identified) an Anthropic
 lib/secret-scan/gitleaks.toml:^regex = '''.*sk-ant-
 lib/secret-scan/gitleaks.toml:^keywords = \["sk-ant-
 lib/secret-scan/gitleaks.toml:^    "ant[-.]",$
+
+# lib/push-request.json: the starts of a credential that a commit to send may not hold, by the form of the program outside
+lib/push-request.json:"claudeAi", "Oauth"

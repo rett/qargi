@@ -413,6 +413,8 @@ if isinstance(brs, dict):
     need(isinstance(brs.get("develop_deploys", True), bool), "branches.develop_deploys: true (a push of develop deploys or publishes something: every feature finish asks the owner) or false (it does not); no value: not answered, which asks too")
     need(brs.get("delete_merged", "local") in ("local", "local+remote"), "branches.delete_merged: local (default) or local+remote (feature finish also deletes the branch on origin)")
     need(brs.get("push_features", "never") in ("never", "when-shared", "always"), "branches.push_features: never (default), when-shared (only a branch origin already has) or always")
+import push_request as _pushreq
+bad += _pushreq.config_problems(c)
 # git.author: the identity qargi review apply gives the applied commits (a string 'Name <email>'; unset: the repository's user.name and user.email)
 # review.keep_author: true keeps the member's author on the applied commits instead (default false)
 gt = c.get("git", {})
@@ -1137,6 +1139,25 @@ push_member_refuse() {
     *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes what is pushed to origin without the owner being asked" >&2; exit 2;;
   esac
 }
+# request_member_refuse VERB OBJECT NAME: the same refusal for the answer push_request, which says where a push request goes and where its answers are read
+request_member_refuse() {
+  local mrc=0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+  case $mrc in
+    3) return 0;;
+    0) echo "qargi: project $1 of $2 is not available in a member run: it changes where the push requests of the lead go and where their answers are read (push_request); propose the value in your report" >&2
+       QARGI_VERB="project $1" PROJECT=$3 refuse member-lead-verb;;
+    *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes where the push requests of the lead go (push_request)" >&2; exit 2;;
+  esac
+}
+# request_refuse NEWFILE [STOREDFILE]: request_member_refuse on the routes that store a whole answers file, when push_request is not as it is stored
+request_refuse() {
+  local n was=null
+  [ ! -f "${2:-}" ] || was=$(jq -cS '.push_request' "$2")
+  [ "$(jq -cS '.push_request' "$1")" != "$was" ] || return 0
+  n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
+  request_member_refuse "$verb" "$n" "$n"
+}
 # push_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH push_path names, after validate. A change that widens no push answer
 # passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the eight rows ($PLAN_ARG) and
 # the owner's words are given ($APPROVED); it sets PUSH_WIDE (the widened rows), PUSH_CHANGES (every changed row) and PUSH_SHA (the first 12 hex of the
@@ -1471,6 +1492,7 @@ PY
     render_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     owner_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     push_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    request_refuse "$ans" "$PROJ_DIR/$n.json"
     trailer_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     repo_path_refuse "$n" "$ans" || exit 1
     check_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
@@ -1571,6 +1593,7 @@ PY
       render_refuse "$f" || { rm -f "$f"; exit 1; }   # the detected answers hold no render; a file that did would be refused
       owner_refuse "$f" || { rm -f "$f"; exit 1; }    # nor an owner answer
       push_refuse "$f" || { rm -f "$f"; exit 1; }     # nor a push answer wider than the defaults
+      request_refuse "$f"
       trailer_refuse "$f" || { rm -f "$f"; exit 1; }  # nothing is stored, so there is no rule to weaken; a member run is refused
       # the set-up answer comes after push_refuse: this plan shows it, its token covers it and the words of this call are for it
       if [ -n "$deploys" ]; then
@@ -1719,6 +1742,7 @@ PY
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
     render_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }   # detection holds no render and --force keeps the stored one; checked all the same
     owner_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }    # the same for the owner answers
+    request_refuse "$f" "$sf"
     push_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }     # and the push answers: --force keeps the stored grant, which passes
     trailer_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }  # and the attribution rule: the long-lived branches are what detection found
     check_refuse "$f" "$sf" planned || { rm -f "$f"; exit 1; }   # a stored check that changes is in the plan the owner's words are for; a member run is refused
@@ -1881,6 +1905,7 @@ PY
         0) echo "qargi: project set of $path is not available in a member run: it changes the owner answers; propose the value in your report" >&2; exit 2;;
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the owner answers" >&2; exit 2;;
       esac;; esac
+    case $path in push_request|push_request.*) request_member_refuse set "$path" "$n";; esac
     # runs.owned_refs decides which changed refs verify and clean accept, and a set of it approves the answer for clean: a member run never sets it
     if owned_path "$path"; then
       mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
