@@ -5,6 +5,7 @@ import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import itertools
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -465,6 +466,12 @@ class Answers(unittest.TestCase):
                 self.assertIn("next: compare push_request.project and push_request.role with %s" % json.dumps(name), last)
                 self.assertIn("send nothing again before that", last)
                 self.assertEqual("a person looks there too" in last, looks)
+        self.put(1, "unclear", role="Lead")
+        self.put(2, "run-waits")
+        self.assertNotIn("compare", self.answer()["text"])      # an answer of ours that is newer shows that the two settings are right
+        self.put(3, "unclear", role="Lead")
+        self.assertIn("compare", self.answer()["text"])
+        self.setUp()
         self.put(1, "unclear", role="Lead", request="9" * 32)
         self.assertNotIn("compare", self.answer()["text"])
 
@@ -586,10 +593,32 @@ class Config(unittest.TestCase):
         self.assertEqual(P.config_problems({"push_request": {"mailbox": "/a/b", "project": "app", "role": "lead", "branch": "ask/out", "result": "reply", "owner_first": ["ci", ".github/x"]}}), [])
         ok = {"project": "app", "role": "lead"}
         self.assertEqual(P.config_problems({"push_request": dict(ok, mailbox="/a")}), [])
-        for bad in ("x", {}, ok, *({k: v for k, v in dict(ok, mailbox="/a").items() if k != lack} for lack in ok), *(dict(ok, mailbox="/a", **{k: v}) for k in ok for v in ("", " a", "a\n", None, 1, "a" * 101)), {**ok, "mailbox": "a"}, {**ok, "mailbox": "/a/../b"}, {**ok, "mailbox": "/a", "other": 1}, {**ok, "mailbox": "/a", "result": "a-b"}, {**ok, "mailbox": "/a", "next": "develop"}, {**ok, "mailbox": "/a", "next": "push/requests"}, {**ok, "mailbox": "/a", "next": "push/requests/x"}, {**ok, "mailbox": "/a", "branch": "push/develop-next"}, {**ok, "mailbox": "/a", "result": ".*"}, {**ok, "mailbox": "/a", "owner_first": "ci"}, {**ok, "mailbox": "/a", "owner_first": ["../x"]},
+        for bad in ("x", {}, ok, *({k: v for k, v in dict(ok, mailbox="/a").items() if k != lack} for lack in ok), *(dict(ok, mailbox="/a", **{k: v}) for k in ok for v in ("", " a", "a\n", None, 1, "a" * 101)), {**ok, "mailbox": "a"}, {**ok, "mailbox": "/a/../b"}, {**ok, "mailbox": "/a", "other": 1}, {**ok, "mailbox": "/a", "result": "a-b"}, {**ok, "mailbox": "/a", "next": "develop"}, {**ok, "mailbox": "/a", "next": "push/requests"}, {**ok, "mailbox": "/a", "next": "push/requests/x"}, {**ok, "mailbox": "/a", "branch": "push/develop-next"}, {**ok, "mailbox": "/a", "result": ".*"}, {**ok, "mailbox": "/a", "owner_first": "ci"}, *({**ok, "mailbox": "/a", "owner_first": [p]} for p in ("../x", "", "/", "//x", "a//b", "./x", "a/**", "!x", "a[b", "a\\b", "a\nb", 1)),
                     *({**ok, "mailbox": "/a", "branch": b} for b in ("develop", "master", "feature/x", "agent/x", "scratch", "a..b", "-x", "a b", "x.lock", "docs", "HEAD", "FETCH_HEAD", "refs/heads/x", "heads/x", "tags/x", "origin/x", "origin", "a/.b", "x.lock/y", "a" * 40)),
                     *({**ok, "mailbox": "/a", "next": b} for b in ("HEAD", "ORIG_HEAD", "refs/x", "remotes/origin/x", "0" * 40))):
             self.assertTrue(P.config_problems({"push_request": bad, "repo": {"detached": ["docs"]}}), bad)
+
+    def test_what_an_entry_of_owner_first_names(self):
+        held = ("Makefile", "sub/Makefile", "Makefile.old", "lib/a.mk", "lib/run.sh", "x/lib/run.sh", "bin/tool", "x/bin/tool", "deep/unit.service", "a[1]", ":(top)x", ".github/w/x")
+        found = {"Makefile": {0, 1}, "/Makefile": {0}, "*.mk": {3}, "/lib/run.sh": {4}, "lib/run.sh": {4}, "/bin/": {6}, "bin": {6, 7}, "bin/": {6, 7}, "*.service": {8}, "deep/*.service": {8}, "/lib/*": {3, 4},
+                 "a[[]1]": {9}, ":(top)x": {10}, "/.github/": {11}, ".github": {11}, "?ib/run.sh": {4}, "makefile": set()}
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.net") + args, check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "one")
+            old = git("rev-parse", "HEAD")
+            for name in held:
+                os.makedirs(os.path.dirname(os.path.join(repo, name)) or repo, exist_ok=True)
+                with open(os.path.join(repo, name), "w") as f:
+                    f.write(name)
+            git("add", "-A")
+            git("commit", "-q", "-m", "two")
+            new = git("rev-parse", "HEAD")
+            for entry, want in found.items():
+                with self.subTest(entry):
+                    got = P.touching({"repo": repo}, new, [old], P.owner_specs(entry))
+                    self.assertEqual({os.fsdecode(n) for _, names in got for _, n in names}, {held[i] for i in want})
 
 
 if __name__ == "__main__":

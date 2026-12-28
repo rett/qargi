@@ -326,6 +326,8 @@ def refuse(code, pairs, verb, project=None):
     kw = {"verb": verb, "project": project}
     if code == "lead-state-member-run":
         raise Refused(refusal.refuse("lead-state-member-run", pairs, **kw))
+    elif code == "finish-request-waits":
+        raise Refused(refusal.refuse("finish-request-waits", pairs, **kw))
     elif code == "lead-state-out-invalid":
         raise Refused(refusal.refuse("lead-state-out-invalid", pairs, **kw))
     elif code == "lead-state-unportable":
@@ -2905,6 +2907,8 @@ def move_check(a):
                      "next": "resolve it and run the same command with --resolved, or abandon it"})
     for what, pid in L.busy(a.state, a.project):
         lost.append({"kind": "suite", "what": "the whole suite is running (%s, pid %d)" % (clean(what), pid), "next": "wait for it to end"})
+    import finish_request
+    lost += [{"kind": "finish", "what": clean(x.partition(": ")[0]), "next": clean(x.partition(": ")[2] or x)} for x in finish_request.waits(a.state, a.project)]
     d = os.path.join(a.state, "finish-intent")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         m = re.fullmatch(r"%s-(release|hotfix)-%s\.json" % (re.escape(a.project), RELEASE_VERSION), n)
@@ -3044,6 +3048,11 @@ def main(argv):
         if not a.out:
             print("qargi: usage: qargi lead state export --out DIR [--project P] [--json]", file=sys.stderr)
             return 2
+        import finish_request
+        held = finish_request.waits(a.state, a.project)
+        if held:
+            print("  " + clean(held[0]), file=sys.stderr)
+            refuse("finish-request-waits", [], "lead state export", a.project)
         doc = Export(a).run()
         if a.json:
             sys.stdout.write(checked(doc))

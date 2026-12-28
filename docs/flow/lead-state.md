@@ -26,6 +26,7 @@ member `lead move-check`, which only reads.
 | `merge` | a merge in conflict |
 | `suite` | a whole-suite run in progress |
 | `release` | a release or hotfix whose owner-signed finish is `prepared`, `signed` or `push-attempted`, or an approved cut with steps not done: its approval stays on this seat; or an open request for the owner's signature, `STATE/sign-requests/PROJECT-VERSION-tag/` (next: `qargi release sign-tag VERSION --signature FILE`, with `--hotfix` for a hotfix) or `PROJECT-VERSION-files/` (next: `qargi release sign VERSION --signature FILE`): its signature is taken in on this seat only. A request is open only while the record that verb reads holds it unused (no `used_at`) and unexpired: for the tag, `.request` of the finish's record in `STATE/finish-intent/`, whose state is `prepared`; for the release files, `STATE/release/PROJECT-VERSION.sign-request.json`. A directory with no such record is none; a record that cannot be read is listed as `not checked:`, never passed over |
+| `finish` | a `feature finish` that [waits for origin](push-requests.md#the-finish-in-two-halves) |
 | `dirty` | uncommitted changes in a work tree of the repository |
 | `stash` | a stash |
 | `tag` | a tag the project's remote does not hold at that commit |
@@ -44,7 +45,7 @@ the secret-scan allowlists and the check-record trust set, the instance and agen
 copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
 was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one
 stray log never takes the honest ledger around it out of a bundle. An export is not refused while something would be lost; it says so in one
-line on standard error.
+line on standard error. The one exception is `finish`: a merge may land at origin while its record is under way, so the export is refused (`finish-request-waits`).
 
 ## The bundle
 

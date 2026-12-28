@@ -3556,7 +3556,7 @@
       "status": "live",
       "fields": {
         "verb": "verb",
-        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size"
+        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,message,head-differs,feature-not-passed,members,request-path,screen,review,size"
       },
       "message": "{verb}: the commits do not fit a push request ({cause}); nothing was sent",
       "next": {
@@ -3571,10 +3571,10 @@
       "exit": 1,
       "status": "live",
       "fields": {},
-      "message": "nothing shows that feature finish made this merge; nothing was sent",
+      "message": "only feature finish sends this merge, and nothing shows that it did all of its checks for this request; nothing was sent",
       "next": {
-        "lead": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand",
-        "host": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand"
+        "lead": "run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand",
+        "host": "run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand"
       }
     },
     "push-request-final": {
@@ -3585,9 +3585,9 @@
       "status": "live",
       "fields": {
         "branch": "ref",
-        "word": "enum:run-failed,not-supported"
+        "word": "enum:run-failed,not-supported,ended"
       },
-      "message": "{branch}: this commit was answered {word}, which a further request does not change; nothing was sent",
+      "message": "{branch}: no further request can change what became of this commit ({word}); nothing was sent",
       "next": {
         "lead": "do what the line under more says; a new commit is verified and requested",
         "host": "do what the line under more says; a new commit is verified and requested"
@@ -3691,6 +3691,122 @@
       "next": {
         "lead": "qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one",
         "host": "qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one"
+      }
+    },
+    "finish-request-record": {
+      "rule": "a finish that waits for origin is gone on with from its record, or not at all",
+      "why": "the record says which merge was sent to origin; one that is damaged or of another version must not be taken for none, or a second merge would be made",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the record of this finish cannot be used; nothing was changed",
+      "next": {
+        "lead": "use the version of qargi that wrote it. When the record is damaged, show the person the line above: they look at what origin's develop holds before anybody removes the file",
+        "host": "use the version of qargi that wrote it. When the record is damaged, show the person the line above: they look at what origin's develop holds before anybody removes the file"
+      }
+    },
+    "finish-request-base": {
+      "rule": "a finish for a push request starts from the commit that origin's develop is known to have",
+      "why": "the push then holds the reviewed feature and its merge and nothing else; origin cannot be asked from here, so what an answer said or refs/remotes/origin/develop shows is what counts",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "cause": "enum:unknown,differs"
+      },
+      "message": "develop here is not known to be where origin's develop is ({cause}); nothing was changed",
+      "next": {
+        "lead": "bring in what origin holds, so that refs/remotes/origin/develop stands there, and develop here to the same commit; then qargi feature sync NAME, verify and request it again",
+        "host": "bring in what origin holds, so that refs/remotes/origin/develop stands there, and develop here to the same commit; then qargi feature sync NAME, verify and request it again"
+      }
+    },
+    "finish-request-setting": {
+      "rule": "no other project setting contradicts push_request",
+      "why": "with branches.push_develop false nobody meant develop to reach origin, and a request would send it there; the shared marshal writes to origin on nearly every action, which this seat cannot",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "cause": "enum:push-develop,marshal"
+      },
+      "message": "a setting of the project contradicts push_request ({cause}); nothing was changed",
+      "next": {
+        "lead": "ask the owner which of the two holds. For push-develop: qargi project unset PROJECT push_request, or qargi project set PROJECT branches.push_develop true (feature finish still pushes nothing itself while push_request is set). For marshal: qargi marshal disable",
+        "host": "ask the owner which of the two holds. For push-develop: qargi project unset PROJECT push_request, or qargi project set PROJECT branches.push_develop true (feature finish still pushes nothing itself while push_request is set). For marshal: qargi marshal disable"
+      }
+    },
+    "develop-next-busy": {
+      "rule": "one merge into develop waits for origin at a time",
+      "why": "the second would need the first as its parent, and nobody knows yet whether origin takes that one",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "the finish of {branch} waits for origin; nothing was changed",
+      "next": {
+        "lead": "go on with the finish that waits (qargi feature finish with its name). After it has landed, sync this feature, verify and request it, then finish it",
+        "host": "go on with the finish that waits (qargi feature finish with its name). After it has landed, sync this feature, verify and request it, then finish it"
+      }
+    },
+    "develop-next-unknown": {
+      "rule": "only feature finish moves the branch where a merge waits for origin",
+      "why": "a commit there that no finish explains is somebody's work, or a merge that passed no check: it is neither sent nor overwritten",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "commit": "sha"
+      },
+      "message": "the branch of the waiting merge stands at {commit}, which no finish here explains; nothing was changed",
+      "next": {
+        "lead": "see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again",
+        "host": "see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again"
+      }
+    },
+    "develop-next-moved": {
+      "rule": "develop here goes forward to the merge that origin took, and is never reset",
+      "why": "commits that develop here gained meanwhile would be lost, and origin does not have them",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "origin took the merge of {branch}, and develop here has other commits since; develop was not moved",
+      "next": {
+        "lead": "show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again",
+        "host": "show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again"
+      }
+    },
+    "finish-request-waits": {
+      "rule": "while a finish waits for origin, its record stays where it is, under a version that can read it",
+      "why": "the record alone says which merge was sent; elsewhere, or under a version without this finish, the merge would land on origin and nobody here would know it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "a finish waits for origin; nothing was changed",
+      "next": {
+        "lead": "end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits",
+        "host": "end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits"
+      }
+    },
+    "develop-run-failed": {
+      "rule": "while the run of a merge that origin holds has failed, only the feature that mends develop is finished",
+      "why": "another merge on top hides which change broke develop",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "commit": "sha"
+      },
+      "message": "the run of develop failed at {commit}; nothing was changed",
+      "next": {
+        "lead": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report",
+        "host": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report"
       }
     }
   }
