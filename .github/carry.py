@@ -19,7 +19,7 @@ commit and takes the first that passes every rule:
     which tree its checkout had (for a pull request the merge ref it tested) and what started it, so a pull request run of a head
     whose pull request is merged since still names its tree (the `pull_requests` of the run object is not read: it lists pull requests
     open at the time of reading, not the one that triggered the run);
-  - its jobs include `shard 1 of 5` to `shard 5 of 5` and `result`, all with the conclusion success (a fast-tier pull request run, or
+  - its jobs include `shard 1 of 6` to `shard 6 of 6` and `result`, all with the conclusion success (a fast-tier pull request run, or
     a run that was itself carried, has no such shards and is refused). A run of an older workflow has no `tested tree` job: refused.
 A candidate must have the pushed tree itself, and its run must name it too: both hold, so a run at a commit that has another tree is
 never read, whatever its jobs say. It trusts GitHub's record of the run and of its jobs, git's tree hash, and the workflow of this
@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 
 WORKFLOW = "test.yml"
 WORKFLOW_PATH = ".github/workflows/test.yml"
-SHARDS = 5
+SHARDS = 6
 CANDIDATES = 10        # how many commits behind the pushed one are looked at
 PER_PAGE = 50          # runs asked for at one commit
 TESTED = "tested tree "   # the job of every run that names the tree the run tested and what started it: `tested tree <40 hex> push`
@@ -159,7 +159,7 @@ def refuse_run(run, commit, repo, now, age):
 
 def jobs_ok(run_id, repo, tree, event):
     """None when the latest attempt tested exactly `tree` (one job named `tested tree <40 hex> <source>`, success, the source that fits
-    the event of the run) and has all five shards and the result job with the conclusion success, else the reason."""
+    the event of the run) and has all six shards and the result job with the conclusion success, else the reason."""
     doc = api("/repos/%s/actions/runs/%d/jobs" % (repo, run_id), {"filter": "latest", "per_page": "100"})
     jobs = doc.get("jobs")
     if not isinstance(jobs, list) or not all(isinstance(j, dict) for j in jobs):
