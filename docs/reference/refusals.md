@@ -57,7 +57,7 @@ compares them with that page.
 | [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
-| [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges |
+| [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review |
 | [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
 | [`upgrade-needs-words`](#upgrade-needs-words) | approval | 1 | live | An upgrade goes without the owner's words only when all of its conditions hold |
 | [`upgrade-rules-unread`](#upgrade-rules-unread) | approval | 1 | live | While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag |
@@ -436,12 +436,12 @@ compares them with that page.
 
 ### finish-needs-review
 
-- Rule: feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges.
-- Why: nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for.
+- Rule: feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review.
+- Why: somebody else has read the change before others get it: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for, and an approval of the finish in general does not replace it.
 - Exit 1, live.
 - Fields: `branch` (ref), `head` (sha).
-- Message: `{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner`
-- Next, for a lead: get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner
+- Message: `{branch} has no sign-off at its head {head} that counts, and nobody has asked the owner for a finish without a review`
+- Next, for a lead: get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner. Only when the owner said exactly that, a finish without a review: qargi feature finish NAME --without-review shows the plan to ask with, and applies with --plan TOKEN --approved WORDS
 
 ### finish-needs-words
 
@@ -867,7 +867,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `project` (name), `cause` (enum:none,not-in-history).
 - Message: `feature verify --on: {project} has no list of the lines not run here that the feature can be compared with ({cause}); nothing was sent or run`
-- Next, for a lead: a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it (qargi feature verify NAME), or run qargi release verify VERSION; for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again
+- Next, for a lead: a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it on the owner's words (qargi feature verify NAME; a list with lines in it is made or gets more of them in no other way); for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again
 
 ### remote-verify-skips
 

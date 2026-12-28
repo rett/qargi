@@ -123,12 +123,12 @@ unset QARGI_MARSHAL_RENEW_SEC; tc true; ttl 15
 
 # --- finish: the lead finishes, the record follows; a refused finish leaves it alone
 mkfeat f1 alice; commit_on feature/f1 f1.txt
-run $F finish f1; rc=$?
+run $F finish --without-review f1; rc=$?
 [ $rc != 0 ] && [ "$(j f1 .status)" = active ] && [ "$(j f1 .lead.id)" = alice ] && ok "finish: a refused finish (no whole-suite run) leaves the record active with the lead" || no "refused finish: rc=$rc $(cat "$(rec f1)")"
-$F verify f1 >/dev/null 2>&1; t=$($F finish f1 2>/dev/null | tok)
-QARGI_LEAD=bob run $F finish f1 --plan "$t" --approved go; rc=$?
+$F verify f1 >/dev/null 2>&1; t=$($F finish --without-review f1 2>/dev/null | tok)
+QARGI_LEAD=bob run $F finish --without-review f1 --plan "$t" --approved go; rc=$?
 [ $rc != 0 ] && [ "$(j f1 .status)" = active ] && git -C "$R" rev-parse -q --verify feature/f1 >/dev/null && ok "finish: another identity is refused and nothing is finished" || no "SPEC finish by non-lead: rc=$rc $(out)"
-run $F finish f1 --plan "$t" --approved "go ahead"; rc=$?
+run $F finish --without-review f1 --plan "$t" --approved "go ahead"; rc=$?
 [ $rc = 0 ] && ok "finish: the lead finishes" || no "finish by the lead: rc=$rc $(out)"
 [ "$(j f1 .status)" = finished ] && [ "$(j f1 .lead)" = null ] && ok "finish: the record is finished and has no lead" || no "SPEC finish record: $(cat "$(rec f1)")"
 
@@ -207,7 +207,7 @@ run $F sync un7; rc=$?
 tc "touch '$T/suite-ran2'"
 run $F verify un7; rc=$?
 [ $rc = 3 ] && [ ! -e "$T/suite-ran2" ] && grep -q -- "--assume-unreachable-ok" "$T/e" && ok "unreachable: feature verify is refused and the suite did not run" || no "SPEC unreachable verify: rc=$rc $(out)"
-run $F finish un7; rc=$?
+run $F finish --without-review un7; rc=$?
 [ $rc = 3 ] && grep -q -- "--assume-unreachable-ok" "$T/e" && ok "unreachable: feature finish is refused" || no "SPEC unreachable finish: rc=$rc $(out)"
 run $F start un8 --purpose "not made"; rc=$?
 [ $rc = 3 ] && ! git -C "$R" rev-parse -q --verify feature/un8 >/dev/null && [ ! -e "$(rec un8)" ] && grep -q -- "--assume-unreachable-ok" "$T/e" \

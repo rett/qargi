@@ -42,7 +42,7 @@ The order for one feature: `feature verify`, `push-request feature`, wait for `r
 `push-request develop` asks for it, and develop here goes forward to it after `pushed`. develop here is not read for the request.
 
 **`push-request develop` refuses every merge for now** (`push-request-no-finish`). `feature finish` checks the review, the owner's rules
-and the plan, and its line in the ref journal is the only proof of that. It does not make merges on `next` yet. When it does, it writes
+and the plan (or takes the owner's words, see [Without your words](git-flow.md#without-your-words)), and its line in the ref journal is the only proof of that. It does not make merges on `next` yet. When it does, it writes
 that line (the verb is `evidence` in `lib/push-request.json`). A merge made there by hand has no proof and is not requested.
 
 Three things about the branch `next`, for whoever makes the merges there:
@@ -109,7 +109,8 @@ A check that fails or cannot be made refuses the request, and no option waives o
 - No other request is without an answer (`push-request-open`), and no answer to any request waits for a person
   (`push-request-unclear`). This is asked before the checks and again right before the write.
 
-A feature request needs no review: nothing is merged by it. For develop the review is the one that `feature finish` asked for.
+A feature request needs no review: nothing is merged by it. For develop it is the review that `feature finish` asked for, or
+the owner's words for a finish without one (`--without-review`).
 
 What origin has is what `refs/remotes/origin/` says and what an answer to a request made here says was pushed. The commits to send,
 which are scanned, start there. A commit that an answer or `--old` merely names never shortens that range:

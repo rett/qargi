@@ -229,8 +229,8 @@ jq 'del(.lead.compact_advice_pct)' "$T/c/projects/beta.json" > "$T/c/p.tmp" && m
 B feature verify lc --project beta >/dev/null 2>&1
 grep -q "do not compact now" "$DURING" && grep -q "the whole suite is running (verify.lc" "$DURING" && ok "compact-check while feature verify runs: not safe, the busy marker names it" || no "during verify: $(cat "$DURING" 2>&1)"
 [ -z "$(ls "$S/busy" 2>/dev/null)" ] && ok "the busy marker is removed when the verify ends" || no "busy left: $(ls "$S/busy")"
-tk=$(B feature finish lc --project beta | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
-out=$(B feature finish lc --project beta --plan "$tk" --approved go 2>&1)
+tk=$(B feature finish lc --without-review --project beta | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
+out=$(B feature finish lc --without-review --project beta --plan "$tk" --approved go 2>&1)
 grep -qxF "lead: 50%, 100k tokens of context; compact is safe now: compact the session" <<<"$out" && ok "feature finish prints the stage line" || no "finish line: $out"
 note=$T/note.md
 out=$(B marshal handoff --project beta --write "$note" 2>&1)

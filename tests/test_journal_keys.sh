@@ -56,13 +56,13 @@ newlines() { jq -r --arg c "$C" 'select(.repo == $c) | .ref' "$J" | wc -l; }
 $F start ka >/dev/null 2>&1; task agent/ka1 ka1.txt one; $F merge ka agent/ka1 >/dev/null 2>&1 || no "(setup) merge ka"
 git -C "$A" branch -D agent/ka1 >/dev/null; $F verify ka >/dev/null 2>&1 || no "(setup) verify ka"
 R1=$(fresh r-verify); R2=$(fresh r-clean); d0=$(sha develop)
-out=$(approve $F finish ka) || no "(setup) finish ka: $out"
+out=$(approve $F finish --without-review ka) || no "(setup) finish ka: $out"
 d1=$(sha develop); oldform
 [ "$d1" != "$d0" ] && [ "$(newlines)" = 0 ] && jq -e --arg a "$RA" 'select(.repo == $a and .remote == "origin" and .ref == "refs/heads/develop")' "$J" >/dev/null \
   && ok "(setup) the first finish, its push of develop and the deletion of feature/ka are journaled in the older form" || no "(setup) old form: $(tail -n 3 "$J")"
 $F start kb >/dev/null 2>&1; task agent/kb1 kb1.txt one; $F merge kb agent/kb1 >/dev/null 2>&1 || no "(setup) merge kb"
 git -C "$A" branch -D agent/kb1 >/dev/null; $F verify kb >/dev/null 2>&1 || no "(setup) verify kb"
-out=$(approve $F finish kb) || no "(setup) finish kb: $out"
+out=$(approve $F finish --without-review kb) || no "(setup) finish kb: $out"
 d2=$(sha develop)
 [ "$d2" != "$d1" ] && [ "$(newlines)" -gt 0 ] && jhas develop "$d1" "$d2" && ok "(setup) the second finish is journaled with the key of today, from where the older lines left develop" || no "(setup) new form: $(tail -n 3 "$J")"
 out=$($DA local verify "$R1" 2>&1); rc=$?
@@ -89,7 +89,7 @@ byhand agent/kd1 kd2.txt; kd1=$(sha agent/kd1)
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" feature/kc   # the lead merges agent/kd1 into the feature with git: no line of today for feature/kc
 git -C "$w" merge -q --no-ff -m "merged by hand" agent/kd1 || no "(setup) merge agent/kd1 by hand"; git -C "$A" worktree remove --force "$w"
 c2=$(sha feature/kc); $F verify kc >/dev/null 2>&1 || no "(setup) verify kc"
-n=$(jn); out=$(approve $F finish kc) || no "(setup) finish kc: $out"; plan=$(cat "$T/plan")
+n=$(jn); out=$(approve $F finish --without-review kc) || no "(setup) finish kc: $out"; plan=$(cat "$T/plan")
 grep -qF "journal: takes 1 commit made with git on feature/kc (${c1:0:7}..${c2:0:7})" <<<"$plan" && ! grep -q "no step will be journaled for feature/kc" <<<"$plan" \
   && ok "the plan of feature finish counts only the commit made with git after the lines of the older form" || no "finish plan: $(grep 'journal:' <<<"$plan")"
 gitstep feature/kc "$c1" "$c2" && ! gitstep feature/kc "$c0" "$c1" && ! grep -q "does not lead to" <<<"$out" \

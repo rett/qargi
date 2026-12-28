@@ -84,20 +84,32 @@ plan wt; saw "^worktree of feature/wt: $W stays, and so does the branch here: it
 finish wt --plan "$TOK"; landed "$h" && stays wt && [ ! -e "$S/finish-intent/app-feature-wt.json" ] && saw "kept feature/wt and its worktree $W: it has uncommitted changes" && saw "then qargi branch prune" && ok "  the completion ends the finish and keeps both" || no "completion after a kill half way: rc=$rc $(out)"
 git -C "$W" restore VERSION; run "$DA" branch prune --project app; t=$(token); run "$DA" branch prune --project app --plan "$t"
 [ "$rc" = 0 ] && gone wt && for a in $(arch wt); do tar -tzf "$a"; done | grep -q 'run.log$' && ok "  the step it names removes both, and the first archive has what git deleted" || no "prune after a kill half way: rc=$rc $(out)"
+# a removal cut off so late that the .git file went too: git lists the worktree and can say nothing of what is left in it; a repository above it must not answer instead
+torn='its \.git file is gone, as after a removal that was cut off' fix="git -C $R worktree repair"
+open wq; W=$(wt wq); plan wq; h=$(tip feature/wq); PUSH_MODE=torn finish wq --plan "$TOK"; rm "$W/.git"; echo kept > "$W/left.log"; git init -q "$S/worktrees/app"
+plan wq; saw "^worktree of feature/wq: $W stays, and so does the branch here: $torn.*\($fix writes it again" && ok "a worktree without its .git file: the plan of the completion says that both stay, and what brings it back" || no "plan without .git: $(out)"
+finish wq --plan "$TOK"; landed "$h" && [ "$(tip feature/wq)" = "$h" ] && [ -f "$W/left.log" ] && saw "kept feature/wq and its worktree $W: $torn" && ok "  the completion ends the finish and does so" || no "completion without .git: rc=$rc $(out)"
+run "$DA" branch prune --project app; [ "$rc" = 0 ] && saw "^  kept feature/wq and its worktree $W: $torn" && ! saw "delete local feature/wq" && ok "  branch prune keeps both and names it too" || no "prune without .git: rc=$rc $(out)"
+$fix; git -C "$W" restore VERSION; run "$DA" branch prune --project app; t=$(token); run "$DA" branch prune --project app --plan "$t"
+[ "$rc" = 0 ] && gone wq && for a in $(arch wq); do tar -tzf "$a"; done | grep -q 'left.log$' && ok "  after the command it names, prune archives what was left and removes both" || no "prune after the repair: rc=$rc $(out)"
+open wr; W=$(wt wr); rm "$W/.git"; plan wr; h=$(tip feature/wr)
+saw "^worktree of feature/wr: $W stays, and so does the branch here: $torn" && finish wr --plan "$TOK" && landed "$h" && [ "$(tip feature/wr)" = "$h" ] && [ -f "$W/run.log" ] && ok "  and the plan of a finish not begun yet says it as well" || no "finish without .git: rc=$rc $(out)"
+rm -rf "$S/worktrees/app/.git"; $fix; git -C "$R" worktree remove --force "$W"
 open wo; W=$(wt wo); plan wo; h=$(tip feature/wo); PUSH_MODE=lie finish wo --plan "$TOK"; git -C "$W" checkout -q --detach; plan wo
 saw "^worktree of feature/wo: $W stays, and so does the branch here: it holds another branch now, or none$" && ok "a worktree that left its branch since: the plan of the completion does not say that it goes" || no "plan of a detached one: $(out)"
 finish wo --plan "$TOK"; landed "$h" && [ "$(tip feature/wo)" = "$h" ] && [ -f "$W/run.log" ] && saw "kept feature/wo and its worktree $W: it is still there, but holds another branch now, or none" && ok "  and the completion keeps both and says so" || no "completion of a detached one: rc=$rc $(out)"
 git -C "$R" worktree remove --force "$W"
-# the audit log takes no line from the merge on; with words, since a finish without them writes a line before anything moves
-open wp; W=$(wt wp); plan wp; h=$(tip feature/wp); at_merge "mv '$S/audit.log' '$S/audit.away'; mkdir '$S/audit.log'"; finish wp --plan "$TOK" --approved "yes, finish wp"; rm "$R/.git/hooks/commit-msg"
+# the audit log takes no line from the push on, after the one that says that the finish began
+open wp; W=$(wt wp); plan wp; h=$(tip feature/wp); at_merge "mv '$S/audit.log' '$S/audit.away'; mkdir '$S/audit.log'"; mv "$R/.git/hooks/commit-msg" "$R/.git/hooks/pre-push"
+finish wp --plan "$TOK" --approved "yes, finish wp"; rm "$R/.git/hooks/pre-push"
 [ "$rc" != 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && stays wp && [ -f "$W/run.log" ] && saw "kept feature/wp and its worktree $W: the audit log could not be written" && ok "an archive that the audit log cannot name removes nothing" || no "no audit log: rc=$rc $(out)"
 rmdir "$S/audit.log"; mv "$S/audit.away" "$S/audit.log"; plan wp; saw "^worktree of feature/wp: $W stays, and so does the branch here: the finish kept both$" && finish wp --plan "$TOK" --approved "yes, finish wp" && landed "$h" && stays wp && ok "  the completion ends the finish, and says that they stay" || no "completion without the line: rc=$rc $(out)"
 
 # --- a join: the worktree of each member
 open wg no; open wh no; "$DA" feature start wj >/dev/null 2>&1
 for m in wg wh; do "$DA" feature merge wj "feature/$m" >"$T/v" 2>&1 || no "(setup) merge of $m into the join: $(tail -3 "$T/v")"; done
-verify wj; W=$(wt wh); finish wj; TOK=$(token); h=$(tip feature/wj)
+verify wj; W=$(wt wh); finish wj --without-review; TOK=$(token); h=$(tip feature/wj)
 saw "^worktree of feature/wg: $(wt wg) is removed \(2 ignored" && saw "^worktree of feature/wh: $W is removed \(2 ignored" && ok "the plan of a join names the worktree of each member" || no "plan of the join: $(out)"
-at_merge "echo late > '$W/late.log'"; finish wj --plan "$TOK" --approved "yes, finish the join"; rm "$R/.git/hooks/commit-msg"
+at_merge "echo late > '$W/late.log'"; finish wj --without-review --plan "$TOK" --approved "yes, finish the join"; rm "$R/.git/hooks/commit-msg"
 landed "$h" && gone wg && [ -n "$(arch wg)" ] && stays wh && saw 'member feature/wh is not deleted, and so its lease is kept' && ! saw 'landed member feature/wh' && ok "one member lands and its files are archived; the one whose files changed is kept" || no "join: rc=$rc $(out)"
 exit $fail

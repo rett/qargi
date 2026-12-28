@@ -46,8 +46,20 @@ The record of the run (`$STATE/releases/PROJECT-BRANCH.json`) gets a member `ski
 ## The reference
 
 qargi also keeps the cases that this host leaves out as of the last pass on develop: the **skip reference**, `$STATE/releases/PROJECT.skips-ID.json`, with `sha` (the commit of develop), `at`, `command`, `environment_id` and `skips`. It is written when a run becomes the record of develop: by `feature finish`, and by `release verify` when it runs on develop.
+A pass that left out more than the list has does not become the list by itself: that takes a finish with the owner's words.
 
 - There is one file for each identity, which is what makes two runs comparable: the test command (or the gates and their commands) and the id of `verify.environment`. `ID` is made from the two. A run under another identity writes a file of its own and leaves the others as they are.
 - Only a pass that has `skips` writes it. After a fail, or a pass without a complete report, the reference stays what it was.
+- A pass is held to the list in one way, wherever it was made. It does not count when a line is not in the list or comes more often than there, when it left no complete report, or when more than half of the lines
+  of the list are missing from its report, since a report that lost its lines cannot show what was skipped. The list has to be of a commit that the feature holds.
+- **A pass of this host** that does not count takes the owner's words at the finish (the condition `skips`, [Without your words](../flow/git-flow.md#without-your-words)). A suite that ran in a sandbox leaves
+  out cases that the same host runs elsewhere, and it passes all the same: run it again where those cases run (`qargi feature verify NAME`), or show the owner the lines.
+- **Without a list** nothing says which lines are not run here. A pass that ran every line counts and becomes the list. One that left lines out takes the owner's words once, and the plan names the lines. A suite
+  that writes no report is not held to anything, since nothing can be said of it; once the project has a list, of this identity or of another, a run without a report does not count.
+  There is no way out of that today for a project that moves for good to a suite without reports: every finish takes the owner's words, since a run without a report writes no list and no verb removes the old
+  one. It ends when the suite reports again.
+- **The list grows only with the owner's words.** The plan of such a finish says that the lines become the list of develop, and its token covers them. The words are for those lines and no others: when the report changed since, or a finish with words was cut off and the
+  feature was verified again before it was completed, the list stays what it was. A pass that lands on develop otherwise (`release verify`, or a finish without
+  words) replaces the list when it counts by the rule above, so a list can lose lines by itself. When it does not count, a `note:` names the lines and the list stays what it was.
 - [`qargi feature verify NAME --on DEST`](suite-serve.md) holds the report of a run on another host to it: a line that is not in the list, or that comes more often than there, was not run on that host although this one runs it, and the pass does not count. So a line that a feature adds or rewords needs one local run, which becomes the list when the feature is finished; and a line must be the same on every host and in every run, without a path, a time or a number that varies. A pass from another host never writes the list.
 - No release verb reads it.

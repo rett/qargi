@@ -2,14 +2,24 @@
 """The comments of the shell and Python files stay within the caps of tests/comment_lint.py or the numbers of tests/comment-budget.txt, and those
 numbers only shrink; then the lint on texts of its own. Offline. Run: python3 tests/test_comment_lint.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import subprocess, unittest
+import os, subprocess, tempfile, unittest
 
 import comment_lint as L
 
+FILE = "tests/comment-budget.txt"
 
-def git(*args):
-    r = subprocess.run(["git", "-C", L.ROOT] + list(args), capture_output=True, text=True)
-    return r.stdout if r.returncode == 0 else None
+
+def git(root, *args):
+    r = subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def raised(root, budget):
+    """What BUDGET raises over any budget that develop had, up to where HEAD left it; None: it had none. With the tip alone a rise already on develop would be
+    compared with itself."""
+    base = git(root, "merge-base", "HEAD", "origin/develop").strip()
+    old = base and [git(root, "show", c + ":" + FILE) for c in git(root, "log", "--first-parent", "--format=%H", base, "--", FILE).split()]
+    return sorted({m for text in old for m in L.raised(L.read_budget(text)[0], budget)}) if old else None
 
 
 class Repository(unittest.TestCase):
@@ -25,11 +35,42 @@ class Repository(unittest.TestCase):
         self.assertEqual(found, [], "\n" + "\n".join(found))
 
     def test_the_budget_only_shrinks(self):
-        base = git("merge-base", "HEAD", "origin/develop")
-        old = base and git("show", base.strip() + ":tests/comment-budget.txt")
-        if not old:
-            self.skipTest("no tests/comment-budget.txt at a merge base with origin/develop")
-        self.assertEqual(L.raised(L.read_budget(old)[0], self.budget), [], "a number of tests/comment-budget.txt is never raised: cut comments")
+        found = raised(L.ROOT, self.budget)
+        if found is None:
+            self.skipTest("origin/develop is not here, or has had no " + FILE)
+        self.assertEqual(found, [], "a number of %s is never raised: cut comments" % FILE)
+
+
+class Shrinks(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = t.name
+        git(self.root, "init", "-q", "-b", "develop")
+        git(self.root, "config", "user.name", "t")
+        git(self.root, "config", "user.email", "t@example.invalid")
+        os.mkdir(os.path.join(self.root, "tests"))
+
+    def commit(self, text, push=False):
+        with open(os.path.join(self.root, FILE), "w") as f:
+            f.write(text)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "x")
+        if push:
+            git(self.root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        return raised(self.root, L.read_budget(text)[0])
+
+    def test_on_a_branch_and_on_develop_itself(self):
+        self.assertIsNone(self.commit("a long=9\n"))
+        self.assertEqual(self.commit("a long=9\n", push=True), [])
+        self.assertEqual(self.commit("a long=5\n", push=True), [])
+        git(self.root, "checkout", "-q", "-b", "cut")
+        self.assertEqual(self.commit("a long=4\n"), [])
+        self.assertEqual(self.commit("a long=5\nb long=1\n"), ["b: long none -> 1"])
+        self.assertEqual(self.commit("a long=6\n"), ["a: long 5 -> 6"])
+        git(self.root, "checkout", "-q", "develop")
+        for _ in range(2):                                              # the second push has the rise in the one before it
+            self.assertEqual(self.commit("a long=6\n", push=True), ["a: long 5 -> 6"])
 
 
 class Scanner(unittest.TestCase):
@@ -90,7 +131,9 @@ class Rules(unittest.TestCase):
         over = L.problems(sizes, {"a": {"share": 30}})
         self.assertEqual(len(over), 1)
         self.assertIn("line 7 (570)", over[0])
-        self.assertEqual(len(L.problems(sizes, {"a": {"share": 40, "long": 90}, "b": {"history": 1}, "gone": {"header": 900}})), 3)
+        cut = {"a": {"share": 40, "long": 90}, "b": {"history": 1}, "gone": {"header": 900}}
+        self.assertEqual((L.problems(sizes, cut), L.note(sizes, cut)[:15]), ([], "3 in the budget"))
+        self.assertEqual(L.note(sizes, {"a": {"share": 30, "long": 90}}), "")
         self.assertEqual(L.raised({"a": {"share": 30}}, {"a": {"share": 29}}), [])
         self.assertEqual(len(L.raised({"a": {"share": 30}}, {"a": {"share": 31, "long": 1}, "b": {"history": 1}})), 3)
         self.assertEqual(L.read_budget(L.lowered(sizes, None))[0], {"a": {"share": 30, "long": 90}})

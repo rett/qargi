@@ -282,13 +282,7 @@
   },
   "session": {
     "launch": "claude --add-dir {render}[ --mcp-config {render}/mcp.json][ --settings {render}/settings.json]",
-    "render_target": "claude-code",
-    "lead": {
-      "start_hook": true, "context_chars": 10000,
-      "shell_markers": ["CLAUDECODE"], "programs": ["claude"],
-      "verified_on": null,
-      "note": "the documentation gives the limit for the additionalContext of one hook; a longer text is cut to a preview and a file path"
-    }
+    "render_target": "claude-code"
   },
   "notes": {
     "spawn": "Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both.",
@@ -325,7 +319,9 @@
       {"event": "PreCompact", "verb": "pre-compact", "timeout": 5}
     ],
     "context_cap_chars": 10000,
-    "cap_source": "the runtime's documentation of hooks, read on 2026-12-22: additionalContext over 10,000 characters is replaced by a file path and its first 2,000; not verified on a real session"
+    "cap_source": "the runtime's documentation of hooks, read on 2026-12-22: additionalContext over 10,000 characters is replaced by a file path and its first 2,000; not verified on a real session",
+    "shell_markers": ["CLAUDECODE"],
+    "programs": ["claude"]
   },
   "adapter": "adapter",
   "adapter_verbs": ["resolve", "dispatch-local", "barrier-check"]

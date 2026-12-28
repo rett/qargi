@@ -27,7 +27,7 @@ running the whole suite on feature/plain at SHA: true
 expected length: unknown (no pass of app in the history that can be read)
 full suite: pass at SHA
 rc=0
-### feature finish plain
+### feature finish plain --without-review
 push: yes, to origin/develop
 merge into: develop
 finish feature plain of app: merge feature/plain into develop with --no-ff, delete the branch, push develop
@@ -45,6 +45,7 @@ review: no review entry based on feature/plain in the history
 without the owner's words, when all of these hold (read again at the apply; the gates above are for every finish):
   review: missing: none at this head: qargi feature review plain
   suite: a pass at this head, and no run of it that did not pass
+  skips: the suite does not report lines that it did not run
   paths: none of the 1 changed path(s) is one the owner is asked about
   rule: finish is auto and autonomy is act for app
   seat: the project has no seat
@@ -53,9 +54,9 @@ without the owner's words, when all of these hold (read again at the apply; the 
   origin: needs words: a push to origin goes to TMP/origin.git, and the repository of the project is https://github.com/acme/app (repo.url)
   data: needs words: QARGI_CONF is TMP/c, and the installed tool keeps it in TMP/home/.qargi/config; QARGI_STATE is TMP/s, and the installed tool keeps it in TMP/home/.qargi/state
   tool: the installed qargi judges
-needs the owner's words: deploy,origin,data; and first a review, which is not asked for but got: qargi feature review plain
-what a yes covers: the merge of feature/plain at SHA, on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch. Nobody has signed off this head: a yes would let it go without a review
-plan token: SHA   (apply with: qargi feature finish plain --plan SHA --approved "...")
+asks the owner for a finish without a review: nobody has signed off SHA of feature/plain (none at this head: qargi feature review plain); and for: deploy,origin,data
+what a yes covers: a finish without a review: the merge of feature/plain at SHA, on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch
+plan token: SHA   (apply with: qargi feature finish plain --without-review --plan SHA --approved "...")
 rc=0
 ### plan record
 {
@@ -119,6 +120,12 @@ rc=0
       "lines": [
         "[\"TMP/origin.git\"] sha256:SHA"
       ]
+    },
+    {
+      "label": "without-review",
+      "lines": [
+        "SHA"
+      ]
     }
   ],
   "context": "lead",
@@ -174,6 +181,11 @@ rc=0
       "kind": "name",
       "label": "push-dest",
       "value": "[\"TMP/origin.git\"] sha256:SHA"
+    },
+    {
+      "kind": "sha",
+      "label": "without-review",
+      "value": "SHA"
     }
   ],
   "schema": "qargi.plan/0",
@@ -184,7 +196,7 @@ rc=0
   "token": "SHA",
   "verb": "feature finish"
 }
-### feature finish plain --plan SHA --approved go ahead
+### feature finish plain --without-review --plan SHA --approved go ahead
 push: yes, to origin/develop
 merge into: develop
 finish feature plain of app: merge feature/plain into develop with --no-ff, delete the branch, push develop
@@ -200,7 +212,7 @@ review: no review entry based on feature/plain in the history
   files changed: 1 file changed, 1 insertion(+)
     p1.txt
 qargi: secret scan of the commits for develop (SHA..SHA): secret-scan pass 3 commits, 0 allowed
-note: feature/plain has no sign-off at its head SHA; the owner's words let it go without a review (none at this head: qargi feature review plain)
+note: feature/plain goes without a review, on the owner's words for that (review: missing: none at this head: qargi feature review plain)
 merged feature/plain into develop (SHA); deleted feature/plain; the whole-suite run carries over to develop
 parking branch scratch: not advanced (the main checkout is on parked)
 pushed develop
@@ -230,7 +242,8 @@ rc=0
   "status": "finished"
 }
 ### audit
-{"verb":"feature:finish","detail":"app plain merge SHA head SHA tree SHA develop-before SHA suite-run SHA review none, with the owner's words, unmet review,deploy,origin,data","approved":"go ahead"}
+{"verb":"feature:finish-begin","detail":"app plain merge SHA head SHA tree SHA develop-before SHA suite-run SHA review none, with the owner's words for a finish without a review, unmet review,deploy,origin,data","approved":"go ahead"}
+{"verb":"feature:finish","detail":"app plain merge SHA head SHA tree SHA develop-before SHA suite-run SHA review none, with the owner's words for a finish without a review, unmet review,deploy,origin,data","approved":"go ahead"}
 ### journal
 {"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:start"}
 {"new":"SHA","old":"SHA","project":"app","ref":"refs/heads/feature/plain","repo":"TMP/app/.git","verb":"feature:merge"}

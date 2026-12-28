@@ -120,13 +120,7 @@
     "packs": {"label": "Codex"}
   },
   "session": {
-    "render_target": "codex",
-    "lead": {
-      "start_hook": false, "context_chars": 7500,
-      "shell_markers": [], "programs": ["codex"],
-      "verified_on": null,
-      "note": "hooks exist, but no start hook of qargi was tried on a lead session, so none is claimed; the limit is an estimate from a documented limit in tokens"
-    }
+    "render_target": "codex"
   },
   "dispatch": {
     "mode": "command",
@@ -274,6 +268,10 @@
   "lead_session": {
     "start_hook": null,
     "run_events": [],
-    "context_cap_chars": null
+    "context_cap_chars": 7500,
+    "cap_source": "an estimate from a limit in tokens that the runtime's documentation gives; not verified on a real session",
+    "shell_markers": [],
+    "programs": ["codex"],
+    "note": "hooks exist, but no start hook of qargi was tried on a lead session, so none is claimed"
   }
 }

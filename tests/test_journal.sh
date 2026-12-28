@@ -159,12 +159,12 @@ git -C "$A" branch -D agent/pv >/dev/null
 # --- finish journals develop's move and the branch deletion
 $F start fin >/dev/null 2>&1; task agent/t1 t1.txt t1; $F merge fin agent/t1 >/dev/null 2>&1
 $F verify fin >/dev/null 2>&1
-d0=$(sha develop); fin=$(sha feature/fin); t=$($F finish fin 2>&1 | tok); n=$(jn)
+d0=$(sha develop); fin=$(sha feature/fin); t=$($F finish --without-review fin 2>&1 | tok); n=$(jn)
 RF=$(fresh r-finish)                                     # strict: no passing verify yet
 RF3=$(fresh r-finish3)                                   # strict too: cleaned without a verify of its own after the finish
 RF2=$(mkrun r-finish2); $DA local verify "$RF2" >/dev/null 2>&1 || no "(setup) r-finish2 does not verify"   # after a passing verify
 rd0=$(git --git-dir="$T/origin.git" rev-parse develop)
-$F finish fin --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+$F finish --without-review fin --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 d1=$(sha develop)
 [ $rc = 0 ] && [ "$d1" != "$d0" ] && jhas develop "$d0" "$d1" && ok "feature finish journals develop's move" || no "finish: rc=$rc, journal $(tail -n +"$((n + 1))" "$J" 2>&1)"
 jhas feature/fin "$fin" "$Z" && ok "and the deletion of the feature branch" || no "finish left no deletion line"
@@ -503,7 +503,7 @@ gone_flow() {
   r2=$(sha "release/$v"); f1=$(sha feature/gf); z1=$(sha agent/gz)
   [ -n "$org" ] || $REL verify "$v" >/dev/null 2>&1
   $F merge gf agent/gz >/dev/null 2>&1 && $F verify gf >/dev/null 2>&1 || no "(setup) $lbl: merge and verify the feature"
-  out=$(approve $F finish gf) || no "(setup) $lbl: feature finish: $out"; said=$out; pf=$(planned)
+  out=$(approve $F finish --without-review gf) || no "(setup) $lbl: feature finish: $out"; said=$out; pf=$(planned)
   out=$(approve $REL finish "$v") || no "(setup) $lbl: release finish: $out"; said+=$'\n'$out; pr=$(planned)
   out=$(approve $DA branch prune ${org:+--remote}) || no "(setup) $lbl: branch prune: $out"; said+=$'\n'$out; pp=$(planned)
   # each plan says how many commits made with git the deletion takes into the journal, and from which commit to which
@@ -616,10 +616,10 @@ $F start rs >/dev/null 2>&1; rsa=$(sha feature/rs); RSA=$(mkrun gone-reset-a)
 $F merge rs agent/rs1 >/dev/null 2>&1 || no "(setup) merge agent/rs1 into feature/rs"
 rsb=$(sha feature/rs); RSB=$(mkrun gone-reset-b)
 git -C "$A" branch -f feature/rs "$rsa" >/dev/null; byhand feature/rs reset.txt; rsc=$(sha feature/rs)
-$F verify rs >/dev/null 2>&1; n=$(jn); out=$($F finish rs 2>&1)
+$F verify rs >/dev/null 2>&1; n=$(jn); out=$($F finish --without-review rs 2>&1)
 grep -qxF "$(takes 1 feature/rs "$rsa" "$rsc")" <<<"$out" && [ "$(jn)" = "$n" ] && [ "$(sha feature/rs)" = "$rsc" ] \
   && ok "the plan of the finish lists that step as one commit made with git, from the commit the journal has to the new one, and writes nothing" || no "plan of the finish after the reset: lines $n -> $(jn): $out"
-out=$(approve $F finish rs) || no "(setup) finish of the feature put back and committed on: $out"
+out=$(approve $F finish --without-review rs) || no "(setup) finish of the feature put back and committed on: $out"
 { [ "$rsb" != "$rsa" ] && [ "$rsc" != "$rsb" ] && [ "$(git -C "$A" rev-parse "$rsc~1")" = "$rsa" ] && jhas feature/rs "$rsa" "$rsb" && [ "$(sha feature/rs)" = "$Z" ]; } \
   || no "(setup) feature/rs was not merged into (A -> B, journaled), put back at A, committed on (C) and finished"
 reach feature/rs "$rsa" "$rsc" feature:finish && jhas feature/rs "$rsc" "$Z" \

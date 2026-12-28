@@ -48,10 +48,17 @@ class Base(test_signoff.Base):
             json.dump({"schema": 1, "values": {"ask_paths": {"value": list(words), "since": "2026-01-01T00:00:00Z"}}}, f)
         os.chmod(path, 0o600)
 
-    def rows(self, branch="f", *more, develop=None, sent="", **env):
+    def record(self, head, result="pass", **more):
+        path = os.path.join(self.home, "record.json")
+        with open(path, "w") as f:
+            json.dump(dict({"sha": head, "result": result}, **more), f)
+        return path
+
+    def rows(self, branch="f", *more, develop=None, sent="", record=None, **env):
         """{id: (state, text)} of the program itself, and its two first lines."""
-        args = [sys.executable, "-I", os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head",
-                self.git("rev-parse", "refs/heads/feature/" + branch), "--develop", develop or self.git("rev-parse", "refs/heads/develop"), *more]
+        head = self.git("rev-parse", "refs/heads/feature/" + branch)
+        args = [sys.executable, "-I", os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head,
+                "--record", record or self.record(head), "--skips", os.path.join(self.home, "list.json"), "--develop", develop or self.git("rev-parse", "refs/heads/develop"), *more]
         r = subprocess.run(args, capture_output=True, text=True, input=sent, env=dict(os.environ, **env))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         lines = [x.split("\t") for x in r.stdout.splitlines()]
@@ -282,6 +289,45 @@ class Runs(Base):
             for n in (2, 3):
                 f.write(json.dumps({"kind": "qargi-history-entry", "entry_kind": "suite", "id": "%016x" % n, "head": h, "result": "fail", "started": "x"}) + "\n")
         self.assertIn("2 whole-suite runs of this head did not pass", self.suite()[1])
+
+
+class Skips(Base):
+    def setUp(self):
+        super().setUp()
+        self.feature("f", {"x": "1\n"})
+        self.head = self.git("rev-parse", "feature/f")
+
+    def held(self, report, of=None, **more):
+        """What the condition says of a pass with this report, where develop's list is `of` (None: no list)."""
+        path = os.path.join(self.home, "list.json")
+        if os.path.lexists(path):
+            os.unlink(path)
+        if of is not None:
+            with open(path, "w") as f:
+                json.dump({"sha": more.pop("sha", self.git("rev-parse", "develop")), "at": "2026-01-01T00:00:00Z", "skips": of}, f)
+        skips = {} if report is None else {"skips": report}
+        return self.rows(record=self.record(more.pop("head", self.head), more.pop("result", "pass"), **skips))["skips"]
+
+    def test_a_pass_is_held_to_the_list_of_develop(self):
+        for report, of, want in ((["a"], ["a", "b"], "ok"), (["a", "a"], ["a"], "no"), (["b"], ["a", "a"], "no"), ([], ["a"], "no"), (["a"], ["a", "b", "c"], "no"), (None, ["a"], "no"), (None, [], "no"),
+                                 (None, None, "ok"), ([], None, "ok"), (["a"], None, "no"), ([], [], "ok")):
+            self.assertEqual(self.held(report, of)[0], want, (report, of))
+        self.assertEqual(self.held(["l%d" % i for i in range(9)], [])[1], "9 line(s) were not run that ran at develop %s: l0; l1; l2; l3; l4; and 4 more" % self.git("rev-parse", "develop")[:7])
+
+    def test_what_is_no_pass_or_no_list_is_no(self):
+        self.assertEqual(self.held([], [], result="fail")[0], "no")
+        self.assertEqual(self.held([], [], head=self.git("rev-parse", "develop"))[0], "no")
+        self.git("checkout", "-q", "develop")
+        self.commit("later", {"later": "1\n"})
+        self.assertIn("which this head does not hold", self.held(["a"], ["a"])[1])
+        path = os.path.join(self.home, "list.json")
+        for make in (lambda: open(path, "w").write("{"), lambda: open(path, "w").write('{"sha": "%s", "skips": [1]}' % self.head), lambda: os.symlink("gone", path), lambda: os.mkdir(path)):
+            if os.path.lexists(path):
+                os.unlink(path)
+            make()
+            self.assertEqual(self.rows()["skips"][0], "no")
+        os.rmdir(path)
+        self.assertEqual(self.rows(record=os.path.join(self.home, "none"))["skips"][0], "no")
 
 
 class Told(Base):

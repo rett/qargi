@@ -2,8 +2,9 @@
 """The comments of the shell and Python files against the caps below and tests/comment-budget.txt (CONTRIBUTING.md, Changes).
 
 usage: comment_lint.py [--lower]
-Prints the problems and exits 1 when there are any. --lower takes what shrank into the budget; it never raises a number.
-With no budget file it writes today's numbers."""
+Prints the problems and exits 1 when there are any. A number above its file is a note, not a problem: branches that cut comments leave the budget alone, so
+they do not conflict in it, and the lead runs --lower after the merges. It takes what shrank into the budget, never raises a number, and with no budget file
+writes today's numbers."""
 import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -11,7 +12,6 @@ BUDGET = os.path.join(ROOT, "tests", "comment-budget.txt")
 ROOTS = ("lib", "bin", "tests", ".github", "install.sh")
 # SHARE: percent of a file, asked from HEADER characters of comment on. HEADER: characters of the comment a file starts with. BLOCK: of any other.
 SHARE, HEADER, BLOCK = 10, 800, 480
-SLACK = 10  # percent a budget number may stand above its file: not every edit touches the budget
 KEYS = ("share", "header", "long", "history")
 ADVICE = {"share": "keep only what the code cannot show, or move reference text to docs/", "header": "shorten the file header, or move it to docs/",
           "long": "shorten the comments named", "history": "say what holds now; what changed belongs in the commit message"}
@@ -193,12 +193,12 @@ def problems(sizes, budget):
             if size[key] > limit:
                 places = ", ".join("line %d (%s)" % (line, what) for k, line, what in where if k == key)
                 out.append("%s: %s is %d, at most %d: %s%s" % (rel, key, size[key], limit, ADVICE[key], ": " + places if places else ""))
-    for rel, numbers in sorted(budget.items()):
-        for key, number in numbers.items():
-            now = sizes[rel][0][key] if rel in sizes else 0
-            if now * (100 + SLACK) < number * 100 and number - now > 1 or number and not now:
-                out.append("%s: %s=%d in the budget, the file has %d: run python3 tests/comment_lint.py --lower" % (rel, key, number, now))
     return out
+
+
+def note(sizes, budget):
+    n = sum(any(number > (sizes[rel][0][key] if rel in sizes else 0) for key, number in numbers.items()) for rel, numbers in budget.items())
+    return "%d in the budget have less than their numbers: the lead lowers it after the merges (python3 tests/comment_lint.py --lower)" % n if n else ""
 
 
 def raised(old, new):
@@ -208,8 +208,9 @@ def raised(old, new):
 
 def lowered(sizes, budget):
     """The text of the budget; budget None: today's numbers."""
-    lines = ["# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink:",
-             "# after a cut run `python3 tests/comment_lint.py --lower`. A file that is not here keeps the caps.",
+    lines = ["# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink.",
+             "# A branch that cuts comments leaves this file alone; after the merges the lead runs `python3 tests/comment_lint.py --lower`.",
+             "# A file that is not here keeps the caps.",
              "# share: percent of the file that is comment. header: characters of the file header. long: characters beyond the cap, summed over the",
              "# other comments. history: words that tell history."]
     for rel, (size, _) in sorted(sizes.items()):
@@ -237,6 +238,9 @@ def main(argv):
             budget, bad = read_budget(f.read())
     bad += problems(sizes, budget or {})
     print("\n".join(bad) or "comments: %d files, %d in the budget, 0 problems" % (len(sizes), len(budget or {})))
+    more = note(sizes, budget or {})
+    if more:
+        print(more)
     return 1 if bad else 0
 
 

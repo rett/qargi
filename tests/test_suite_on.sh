@@ -101,7 +101,7 @@ refused() { [ "$rc" = 1 ] && grep -q "^qargi: refused \[$1\] .*($2)" "$T/e"; }
 run $F verify names --on '-oProxyCommand=x'; [ "$rc" = 2 ] && ok "a destination that would be an option of ssh is a usage error" || no "destination rc=$rc: $(out)"
 run $F verify names --on 'a b'; [ "$rc" = 2 ] && ok "and so is one with a space" || no "destination with a space rc=$rc: $(out)"
 run $F verify names --again; { [ "$rc" = 2 ] && saw 'belongs to feature verify --on'; } && ok "--again without --on is a usage error" || no "again rc=$rc: $(out)"
-run $F finish names --on build-b; [ "$rc" = 2 ] && ok "--on belongs to verify" || no "finish --on rc=$rc: $(out)"
+run $F finish --without-review names --on build-b; [ "$rc" = 2 ] && ok "--on belongs to verify" || no "finish --on rc=$rc: $(out)"
 run $F verify names --on build-b --waive-environment cpu; { [ "$rc" = 2 ] && saw 'on this host only'; } && ok "--waive-environment does not go with --on" || no "waive rc=$rc: $(out)"
 run env QARGI_MEMBER_RUN=1 $F verify names --on build-b; { [ "$rc" = 2 ] && saw 'not available in a member run'; } && ok "refused in a member run" || no "member rc=$rc: $(out)"
 [ ! -e "$CTL/ssh-args" ] && ok "none of them calls ssh" || no "calls: $(cat "$CTL/ssh-args")"
@@ -109,7 +109,7 @@ run env QARGI_MEMBER_RUN=1 $F verify names --on build-b; { [ "$rc" = 2 ] && saw 
 # --- 1. preflight
 $F start names >/dev/null 2>&1; commit feature/names one.txt; clean_ctl
 on; { refused remote-verify-no-reference none && nothing && [ ! -e "$CTL/ssh-args" ]; } && ok "without a list of the lines not run here nothing is asked" || no "no reference rc=$rc: $(out)"
-$F start base >/dev/null 2>&1; commit feature/base base.txt; run $F verify base; apply $F finish base
+$F start base >/dev/null 2>&1; commit feature/base base.txt; run $F verify base; apply $F finish --without-review base
 REF=$(ls "$SA"/releases/app.skips-*.json 2>/dev/null)
 { [ "$rc" = 0 ] && [ "$(jq '.skips | length' "$REF")" = 4 ]; } && ok "(setup) a local pass that lands on develop leaves the list" || no "setup base rc=$rc: $(out)"
 rm -rf "$SA/history"; clean_ctl; H=$(rev feature/names)
@@ -192,7 +192,7 @@ done
 clean_a; clean_b; clean_ctl; echo 3 > "$CTL/rc"; on
 { [ "$rc" = 1 ] && saw 'full suite: fail at .* failing: test_x, test_y \(2 of 2\)' && saw "log there: suite-logs/app.remote-${H:0:12}.log" && [ -s "$SB/suite-logs/app.remote-${H:0:12}.log" ] \
   && jq -e '.result == "fail" and has("remote")' "$(rec)" >/dev/null && hist -e '.[0].result == "fail" and .[0].host == "qargi-b"' >/dev/null; } && ok "a fail names the tests and the log there, and is recorded" || no "fail rc=$rc: $(out)"
-run $F finish names; { [ "$rc" = 1 ] && [ -z "$(tokof)" ]; } && ok "no finish on it" || no "finish on a fail rc=$rc: $(out)"
+run $F finish --without-review names; { [ "$rc" = 1 ] && [ -z "$(tokof)" ]; } && ok "no finish on it" || no "finish on a fail rc=$rc: $(out)"
 later; clean_ctl; on; { [ "$rc" = 0 ] && saw 'is the one already shown here: running again' && [ "$(sends)" = 1 ] && [ "$(jq -r .result "$(rec)")" = pass ]; } && ok "the same command runs the commit again, and the later pass counts" || no "after a fail rc=$rc: $(out)"
 later; clean_ctl; echo 3 > "$CTL/rc"; run $F verify names; { [ "$rc" = 1 ] && jq -e '.result == "fail" and (has("remote") | not)' "$(rec)" >/dev/null; } && ok "(setup) a later local run fails" || no "local fail rc=$rc: $(out)"
 later; clean_ctl; on; { [ "$rc" = 0 ] && saw 'is older than the last run of this commit here .* running again' && [ "$(sends)" = 1 ] && [ "$(count runs)" = 1 ]; } && ok "a stored pass that is older than a later local fail is not taken: the commit runs again" || no "older rc=$rc: $(out)"
@@ -249,32 +249,32 @@ mv "$KEY.away" "$KEY"
 
 # --- 6. finish on a pass of the other host
 clean_a; clean_b; clean_ctl; on; GOOD=$(cat "$(rec)")
-run $F finish names; t=$(tokof)
+run $F finish --without-review names; t=$(tokof)
 { [ "$rc" = 0 ] && [ -n "$t" ] && saw "^whole suite: pass at ${H:0:7}, run on another host \(qargi-b\), ended 20[0-9TZ:-]+, signature good$" && saw 'not run there: 3 line.*; not run here, run there: 1 line' \
   && saw 'proof line: none \(the whole suite ran on another host\)' && saw 'runs of this head, oldest first: pass'; } && ok "the plan names the host, the lines and that there is no proof line" || no "plan rc=$rc: $(out)"
 unmoved() { [ "$(rev develop)" = "$dev" ] && [ "$(cat "$SA/releases/app-develop.json")" = "$d0" ]; }
 dev=$(rev develop)
 for e in '.result = "fail"' ".sha = \"$PARENT\"" '.seconds = 1234' '.remote.document |= sub("\"pass\""; "\"fail\"")'; do
-  jq -c "$e" <<<"$GOOD" > "$(rec)"; run $F finish names; { [ "$rc" = 1 ] && [ -z "$(tokof)" ] && unmoved; } && ok "no plan on an edited record: $e" || no "edited $e rc=$rc: $(out)"
+  jq -c "$e" <<<"$GOOD" > "$(rec)"; run $F finish --without-review names; { [ "$rc" = 1 ] && [ -z "$(tokof)" ] && unmoved; } && ok "no plan on an edited record: $e" || no "edited $e rc=$rc: $(out)"
 done
-jq -c '.seconds = 1234' <<<"$GOOD" > "$(rec)"; run $F finish names; grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && ok "the refusal is finish-remote-unproven" || no "code: $(out)"
+jq -c '.seconds = 1234' <<<"$GOOD" > "$(rec)"; run $F finish --without-review names; grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && ok "the refusal is finish-remote-unproven" || no "code: $(out)"
 run $F status names; saw 'on another host, qargi-b; it does not count' && ok "status says that such a record does not count" || no "status of an edited record: $(out)"
 for e in '.seconds = 1234' '.remote.signature = ""'; do
-  jq -c "$e" <<<"$GOOD" > "$(rec)"; clean_ctl; on; r1=$rc; run $F finish names
+  jq -c "$e" <<<"$GOOD" > "$(rec)"; clean_ctl; on; r1=$rc; run $F finish --without-review names
   { [ "$r1" = 0 ] && [ "$(sends)" = 0 ] && [ -n "$(tokof)" ] && [ "$(jq -cS . "$(rec)")" = "$(jq -cS . <<<"$GOOD")" ]; } && ok "verify --on puts the good record back from the result that is stored there: $e" || no "record not repaired ($e) rc=$r1: $(out)"
 done
-echo "$GOOD" > "$(rec)"; cp "$SIG" "$T/sig.keep"; : > "$SIG"; run $F finish names
+echo "$GOOD" > "$(rec)"; cp "$SIG" "$T/sig.keep"; : > "$SIG"; run $F finish --without-review names
 { [ "$rc" = 1 ] && grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && [ -z "$(tokof)" ] && unmoved; } && ok "no plan when the owner took the key back" || no "signer removed rc=$rc: $(out)"
 clean_ctl; on; { [ "$rc" = 1 ] && saw 'does not count' && refused remote-verify-host-unknown unknown; } && ok "and verify --on does not call it a pass at this head" || no "step 2 rc=$rc: $(out)"
-cp "$T/sig.keep" "$SIG"; run $F finish names; t2=$(tokof)
-echo ": > $SIG" > "$CTL/at.sh"; AT='merge -q --no-ff' run $F finish names --plan "$t2" --approved go; [ -e "$CTL/at.done" ] || no "(setup) the hook of the merge did not run"
+cp "$T/sig.keep" "$SIG"; run $F finish --without-review names; t2=$(tokof)
+echo ": > $SIG" > "$CTL/at.sh"; AT='merge -q --no-ff' run $F finish --without-review names --plan "$t2" --approved go; [ -e "$CTL/at.done" ] || no "(setup) the hook of the merge did not run"
 { [ "$rc" = 1 ] && grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && unmoved && [ "$(git -C "$O" rev-parse develop)" = "$dev" ]; } && ok "a key that is taken back after the plan stops the finish before the push" || no "gate rc=$rc: $(out)"
-cp "$T/sig.keep" "$SIG"; clean_ctl; run $F finish names; t2=$(tokof)
-DIE_AFTER='push --porcelain' run $F finish names --plan "$t2" --approved go
+cp "$T/sig.keep" "$SIG"; clean_ctl; run $F finish --without-review names; t2=$(tokof)
+DIE_AFTER='push --porcelain' run $F finish --without-review names --plan "$t2" --approved go
 { [ -e "$CTL/died" ] && [ "$(git -C "$O" rev-parse develop)" != "$dev" ] && [ "$(rev develop)" = "$dev" ]; } && ok "(setup) a finish that was cut off after its push" || no "cut off rc=$rc: $(out)"
-: > "$SIG"; run $F finish names; t2=$(tokof); [ -z "$t2" ] || run $F finish names --plan "$t2" --approved go
+: > "$SIG"; run $F finish --without-review names; t2=$(tokof); [ -z "$t2" ] || run $F finish --without-review names --plan "$t2" --approved go
 { [ "$rc" = 1 ] && grep -q '^qargi: refused \[finish-remote-unproven\]' "$T/e" && unmoved; } && ok "its completion asks for the signature again" || no "resume rc=$rc: $(out)"
-cp "$T/sig.keep" "$SIG"; apply $F finish names
+cp "$T/sig.keep" "$SIG"; apply $F finish --without-review names
 { [ "$rc" = 0 ] && [ "$(rev feature/names)" = none ] && [ "$(rev develop)" = "$(git -C "$O" rev-parse develop)" ] && saw 'develop keeps no whole-suite record from this finish' && ! saw 'carries over'; } && ok "with the key accepted it is completed" || no "completed rc=$rc: $(out)"
 { [ "$(cat "$SA/releases/app-develop.json")" = "$d0" ] && [ "$(cat "$REF")" = "$r0" ]; } && ok "the record of develop and the list of this host are what they were" || no "develop: $(cat "$SA/releases/app-develop.json")"
 [ "$(git -C "$R" log -1 --format=%B develop)" = "Merge branch 'feature/names' into develop" ] && ok "the merge message claims no run" || no "message: $(git -C "$R" log -1 --format=%B develop)"
@@ -288,7 +288,7 @@ w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" feature/
 git -C "$R" update-ref refs/heads/feature/both "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
 on both; { [ "$rc" = 0 ] && [ "$(count runs)" = 1 ]; } && ok "one run there of the merged head" || no "both rc=$rc: $(out)"
 hl=$(git -C "$R" rev-parse feature/left); hr=$(git -C "$R" rev-parse feature/right)   # the members of the join, which its finish lands (their branches deleted)
-apply $F finish both; { [ "$rc" = 0 ] && git -C "$R" merge-base --is-ancestor "$hl" develop && git -C "$R" merge-base --is-ancestor "$hr" develop; } && ok "and one finish" || no "finish both rc=$rc: $(out)"
+apply $F finish --without-review both; { [ "$rc" = 0 ] && git -C "$R" merge-base --is-ancestor "$hl" develop && git -C "$R" merge-base --is-ancestor "$hr" develop; } && ok "and one finish" || no "finish both rc=$rc: $(out)"
 
 [ "$fail" = 0 ] && echo "all ok"
 exit "$fail"
