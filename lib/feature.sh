@@ -1599,6 +1599,7 @@ case $verb in
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
       auto_plan "$h" "$d0"
+      [ -z "$FR" ] || [ -n "$DRY_RUN" ] || fr_shown "$tok"
       echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review}${FIXES:+ --fixes-develop} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi
@@ -1681,7 +1682,7 @@ case $verb in
     if [ -n "$FR" ]; then
       [ "$MERGED" != "$d0" ] || fail "develop holds $BR already, so there is no merge to request; nothing was changed"
       fr_write "$h" "$d0" "$(jq -nc --arg keep "$KEEP" --arg k "$k" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" \
-        --argjson noreview "${WR:-false}" --arg skips "${APPROVED:+$slabel}" --arg asked "${APPROVED:+$(auto_rows failing)}" '{keep:$keep, k:$k, members:$members, worktrees:$wts, facts:{run:$run, review:$review, unmet:$unmet, words:$words, without_review:$noreview, skips:$skips, asked:$asked}}')"
+        --argjson noreview "${WR:-false}" --arg skips "${APPROVED:+$slabel}" --arg asked "${APPROVED:+$(fr_covered "$tok")}" '{keep:$keep, k:$k, members:$members, worktrees:$wts, facts:{run:$run, review:$review, unmet:$unmet, words:$words, without_review:$noreview, skips:$skips, asked:$asked}}')"
       fr_place; fr_send; hold_end; fr_waits; exit 0
     fi
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \

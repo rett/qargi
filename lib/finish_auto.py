@@ -249,8 +249,9 @@ class Finish:
     def data(self):
         why = paths.elsewhere(paths.tool_root()) + (["%s is set in the environment, so git may read another repository" % ", ".join(self.env)] if self.env else [])
         for ref, sha in (("refs/heads/" + self.a.branch.removeprefix("refs/heads/"), self.a.head), ("refs/heads/develop", self.a.develop)):
-            if S.text_of(self.a.repo, "rev-parse", "--verify", ref) != sha:
-                why.append("%s of %s is not at the commit of this plan" % (ref, self.a.repo))
+            at = S.text_of(self.a.repo, "rev-parse", "--verify", ref)
+            if at != sha:
+                why.append("%s of %s is at %s, not at the commit of this plan" % (ref, self.a.repo, at))
         return (False, some(why)) if why else (True, "the rules, the history and the repository are the ones of this user")
 
     def tool(self):

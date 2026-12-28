@@ -78,9 +78,10 @@ The **second half** is the same command. It needs no plan token and no new yes: 
 | `unclear`, a word or a file that cannot be read | stays open (exit 4) until a person has looked at origin |
 
 A request that goes out for the first time, or anew after `tip-moved` or `malformed`, is no reading of an answer. Before it the whole gate of
-the first half runs again: the review, the rules, the conditions, develop here and at origin, open runs. The owner's words of the first
-half stand only for the failed conditions they were given for, letter for letter. When it does not hold, nothing is sent: the finish
-prints a plan token for the new words (with `--without-review` when a review is what lacks), and `--give-up` leads out.
+the first half runs again: the review, the whole-suite pass, the rules, the conditions, develop here and at origin, open runs. The
+owner's words of the first half stand only for the failed conditions that its plan (not a dry run) showed, letter for letter; a
+condition that could not be checked is asked for each time. When the gate does not hold, nothing is sent: the finish prints a plan token
+for the new words (with `--without-review` when a review is what lacks), and `--give-up` leads out unless origin may hold the merge.
 `push-request develop` does not make such a request while the finish waits.
 
 - **Nothing is dropped on a doubt.** Origin may hold the merge after `unclear` (also when somebody looked), after a word about its run while

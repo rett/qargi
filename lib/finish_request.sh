@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # shares its variables with lib/feature.sh, which sources it after lib/gitflow.sh
 # The finish of a lead that cannot write to origin (docs/flow/push-requests.md, The finish in two halves). FR: the project has the answer push_request.
-DECOY='' FR='' FR_NEXT='' FR_KEY='' FR_DIR='' FR_LAND='' FR_KNOWN='' FR_STALE='' FR_WHY='' FR_MENDS='[]' FRO=''
+DECOY='' FR='' FR_NEXT='' FR_KEY='' FR_DIR='' FR_LAND='' FR_KNOWN='' FR_STALE='' FR_WHY='' FR_MENDS='[]' FR_GIVEUP=now FRO=''
 
 fr_load() {
   local lacks
@@ -94,6 +94,20 @@ fr_line() {
   [ "$last" = "$2" ] || journal_ref "$REPO" "refs/heads/$FR_NEXT" "$1" "$2" "$3"
 }
 
+# fr_shown TOKEN: keep which conditions fail in every plan that was shown with this token. The token does not cover them, and words cover no other: fr_covered TOKEN gives those that still fail
+fr_shown() {
+  local kept=$FR_DIR/shown-$NAME_ARG rows
+  rows=$(auto_rows failing)
+  [ "$(head -n 1 "$kept" 2>/dev/null)" != "$1" ] || rows=$(fr_covered "$1")
+  printf '%s\n%s\n' "$1" "$rows" > "$kept.tmp" && mv -f "$kept.tmp" "$kept" || fail "could not write $kept; nothing was changed"
+}
+fr_covered() {
+  local kept=$FR_DIR/shown-$NAME_ARG
+  [ "$(head -n 1 "$kept" 2>/dev/null)" = "$1" ] || return 0
+  auto_rows failing | grep -xF -f <(tail -n +2 "$kept")
+  return 0
+}
+
 # fr_write HEAD DEVELOP CTX. pushed and refs are for a qargi that does not know this record: it asks origin, finds neither value of develop, and stops instead of removing the record
 fr_write() {
   local raw was="$FR_STALE $FR_MENDS"
@@ -106,6 +120,7 @@ fr_write() {
   intent_write "$FR_KEY" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --arg d0 "$2" --arg m "$MERGED" --arg h "$1" --arg raw "$raw" --argjson suite "$FINISH_RECORD" --argjson mends "$FR_MENDS" --argjson ctx "$3" \
     '{schema:3, verb:"feature:finish", mode:"request", phase:"made", project:$project, name:$name, pushed:true, old:$d0, merge:$m, head:$h, raw:$raw, nonce:"", decoy:"", suite:$suite, mends:$mends,
       refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:"a finish that waits for a program outside", new:"", receipt:{state:"unknown"}}], ctx:$ctx, done:[]}')"
+  rm -f "$FR_DIR/shown-$NAME_ARG"
   exec 6>&-
 }
 
@@ -119,6 +134,10 @@ fr_place() {
   [ "$(intent_get "$FR_KEY" .phase)" != made ] || intent_update "$FR_KEY" '.phase = "placed"'
 }
 
+fr_kept() {
+  echo "qargi: the merge ${MERGED:0:12} is kept and was not requested. When the cause above is gone, qargi feature finish $NAME_ARG goes on; $(if [ "$FR_GIVEUP" = no ]; then
+    echo "it cannot be given up, as origin may hold it: a person who looks there ends it with --origin-has or --origin-lacks"; else echo "--give-up gives it up"; fi)" >&2
+}
 fr_send() {
   local out rc=0 m
   local -a args=(develop "$NAME_ARG" --project "$PROJ" --commit "$MERGED")
@@ -126,7 +145,7 @@ fr_send() {
   [ -z "$ASSUME_UNREACHABLE" ] || args+=(--assume-unreachable-ok)
   out=$(QARGI_FINISH_SENDS=$MERGED "$QARGI_TOOL/lib/push_request.sh" "${args[@]}") || rc=$?
   if [ "$rc" != 0 ]; then
-    echo "qargi: the merge ${MERGED:0:12} is kept and was not requested. When the cause above is gone, qargi feature finish $NAME_ARG goes on; --give-up gives it up" >&2
+    fr_kept
     exit "$rc"
   fi
   printf '%s\n' "$out" | sed '/^next: /d'
@@ -142,21 +161,24 @@ fr_waits() {
   echo "next: qargi feature finish $NAME_ARG reads the answer and goes on"
 }
 
-# fr_gate -> the gate of the first half once more, before a request that was never sent or has to be made anew. The owner's words stand for the failed conditions they were given for, letter for letter
+# fr_gate -> the gate of the first half once more, before a request that was never sent or has to be made anew. The owner's words stand for the failed conditions they were given for, letter for letter.
+# A line that does not say all of what fails covers no later request: a condition that could not be checked, and other lines that the suite did not run
 fr_gate() {
-  local rows open tok suite fixes=false
+  local rows open tok asked fixes=false
   [ "$FR_MENDS" = '[]' ] || fixes=true
-  graft_gate; open_run_gate "$NAME_ARG"; join_finish_gate "$h"
+  open_run_gate "$NAME_ARG"; join_finish_gate "$h"; finish_tree_gate "$MERGED" "$h"
   fr_ask plan --arg head "$h" --arg develop "$d0" --argjson fixes "$fixes" --arg merge "$MERGED"; FR_KNOWN=$(fr_get .known)
   auto_conditions "$h" "$d0"
-  rows=$(auto_rows failing)
-  open=$(grep -vxF -f <(intent_get "$FR_KEY" '.ctx.facts.asked // ""') <<<"$rows")
+  rows=$(auto_rows failing) slabel=''
+  asked=$(intent_get "$FR_KEY" '.ctx.facts.asked // ""' | grep -vE '^  (unchecked:|[a-z]+: (missing|needs words): this condition cannot be checked )')
+  case ,$AC_WORDS, in *,skips,*)
+    slabel=$(skips_digest <<<"$FINISH_RECORD"); [ "$slabel" = "$(intent_get "$FR_KEY" '.ctx.facts.skips // ""')" ] || asked=$(grep -v '^  skips: ' <<<"$asked");; esac
+  open=$(grep -vxF -f <(printf '%s\n' "$asked") <<<"$rows") || [ $? = 1 ] || fail "the conditions could not be compared with those of the owner's words; nothing was sent"
+  [ -n "$rows" ] || [ "$AC_UNMET" = none ] || fail "the conditions that fail could not be listed; nothing was sent"
   if [ -z "$open" ]; then [ -z "$PLAN_ARG$APPROVED" ] || echo "note: this finish was allowed when it began; --plan and --approved are not read" >&2; return 0; fi
-  suite=$(intent_get "$FR_KEY" '.suite | tojson') slabel=''
-  case ,$AC_WORDS, in *,skips,*) slabel=$(skips_digest <<<"$suite");; esac
   REFUSE_MORE="since this finish began:"$'\n'"$rows"
-  if [ -n "$AC_REVIEW" ] && [ -z "$NOREVIEW" ]; then refuse finish-needs-review branch="$BR" head="${h:0:12}"; fi
-  [ -n "$AC_REVIEW" ] || NOREVIEW=''
+  if [ -z "$AC_SIGNED" ] && [ -z "$NOREVIEW" ]; then refuse finish-needs-review branch="$BR" head="${h:0:12}"; fi
+  [ -z "$AC_SIGNED" ] || NOREVIEW=''
   tok=$(printf '%s\n' "$PROJ" "$MERGED" "$rows" "$slabel" | plan_token --basis "project:name merge:sha $(sed 's/.*/condition:name/' <<<"$rows" | paste -sd' ') skips:sha" --verb "feature finish" --target "$PROJ:$NAME_ARG")
   if [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; then
     echo "what a yes covers: the request to push the merge ${MERGED:0:12} of $BR into develop${NOREVIEW:+, without a review,} although:"$'\n'"$rows"
@@ -192,9 +214,10 @@ fr_resume() {
     exit 0
   fi
   fr_ask verdict --arg merge "$MERGED" --argjson closing "$(fr_bool "$DECOY")" --argjson sent "$([ "$phase" = sent ] && echo true || echo false)"
-  said=$FRO is=$(fr_get .is)
+  said=$FRO is=$(fr_get .is) FR_GIVEUP=$(fr_get .giveup)
   fr_get '.lines[]'
-  case $is in none|anew) [ -n "$GIVEUP$ENDED$drop$DECOY" ] || { ( fr_gate ) || { x=$?; echo "qargi: the merge ${MERGED:0:12} is kept and was not requested; --give-up gives it up" >&2; exit "$x"; }; };;
+  [ "$FR_GIVEUP" = now ] || drop=''
+  case $is in none|anew) [ -n "$GIVEUP$ENDED$drop$DECOY" ] || ( fr_gate ) || { x=$?; fr_kept; exit "$x"; };;
     *) [ -z "$PLAN_ARG$APPROVED" ] || [ -n "$ENDED" ] || echo "note: this finish was allowed when it began; --plan and --approved are not read" >&2;; esac
   if [ -n "$DRY_RUN" ]; then echo "here: $(case $is in land) echo "develop goes forward to the merge, and the finish is completed";; drop) echo "the merge is dropped";; *) echo "nothing moves in develop";; esac)"; exit 0; fi
   [ -z "$ENDED" ] || fr_end "$is" "$said"
@@ -203,8 +226,8 @@ fr_resume() {
     drop) fr_drop "${drop:-$(jq -r .word <<<"$said")}";;
     look) [ -z "$GIVEUP" ] || echo "note: it cannot be given up, as origin may hold the merge" >&2; exit 4;;
   esac
-  if [ -n "$drop" ] && [ "$(jq -r .giveup <<<"$said")" = now ]; then fr_drop "$drop"; fi
-  [ -z "$GIVEUP" ] || fr_give_up "$said"
+  [ -z "$drop" ] || fr_drop "$drop"
+  [ -z "$GIVEUP" ] || fr_give_up
   # a workspace that was made anew may lack the branch
   if [ "$is" != stuck ]; then fr_place; fi
   case $is in none|anew) hold_begin "$NAME_ARG"; fr_send; hold_end; fr_waits; exit 0;; esac
@@ -229,9 +252,9 @@ fr_end() {
   if [ "$ENDED" = has ]; then fr_land; else fr_drop origin-lacks; fi
 }
 
-# fr_give_up SAID: a request that is open outside is closed only by a final answer, which it gets when the branch stands elsewhere and it goes out once more
+# fr_give_up: a request that is open outside is closed only by a final answer, which it gets when the branch stands elsewhere and it goes out once more
 fr_give_up() {
-  case $(jq -r .giveup <<<"$1") in
+  case $FR_GIVEUP in
     now) fr_drop given-up;;
     no) fail "this finish cannot be given up now, as origin may hold the merge: see the line next above, or end it with --origin-has or --origin-lacks once a person has looked there; nothing was changed";;
   esac

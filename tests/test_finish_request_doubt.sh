@@ -11,9 +11,6 @@ cd "$(dirname "$0")/.." || exit 1
 
 ready fa 'echo a > a.txt'; ready fb 'echo b > b.txt'; fa=$(tip feature/fa) d0=$(tip develop)
 plan fb; tokb=$TOK; plan fa; tok=$TOK
-keep() { mkdir "$T/$1"; cp -a "$HOME" "$R" "$O" "$M" "$T/$1/"; }
-back() { rm -rf "$HOME" "$R" "$O" "$M"; cp -a "$T/$1/." "$T/"; }
-sent() { cat "$K"/*.state.json | jq -s 'map(.sent | length) | add'; }
 # killed FILE a|b TEXT ARGS...: a copy of the tool is killed after or before the first line of FILE with TEXT
 mkdir "$T/cut" && cp -a "$ROOT/bin" "$ROOT/lib" "$ROOT/VERSION" "$T/cut/"
 killed() {
@@ -23,12 +20,6 @@ killed() {
   run "$T/cut/bin/qargi" feature finish fa "$@"; cp "$ROOT/lib/$f" "$T/cut/lib/$f"
   [ "$rc" = 137 ] || no "(setup) it was not killed at: $text: rc=$rc $(out)"
 }
-# asks CODE WHAT [ARGS]: the finish of fa is refused with CODE, sends nothing, keeps the merge and names the way out
-asks() {
-  local want=$1 what=$2 was; shift 2; was=$(sent); finish fa "$@"
-  [ "$rc" = 1 ] && [ "$(code)" = "$want" ] && [ "$(sent) $(tip "$NX") $(tip develop)" = "$was $ME $d0" ] && saw 'give-up gives it up' && ok "$what: $want, and nothing is sent" || no "$what: rc=$rc code=$(code) sent=$(sent), was $was $(out)"
-}
-goes() { local was; was=$(sent); finish fa "${@:2}"; [ "$rc" = 0 ] && [ "$(sent)" = $((was + 1)) ] && [ "$(req new)" = "$ME" ] && ok "$1" || no "$1: rc=$rc sent=$(sent), was $was $(out)"; }
 keep ready
 
 # --- the gate of the first half before a request that goes out late or anew
