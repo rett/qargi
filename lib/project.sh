@@ -243,7 +243,7 @@ gates_lines() { # ANSWERS_FILE -> with declared gates, a heading and one line ea
 }
 
 validate() { # file -> prints problems, exit 1 if any
-  python3 -I - "$1" "$DA_ROLES" "$(dirname "$(readlink -f "$0")")" "$QARGI_TOOL" "$DA_CONF" <<'EOF'
+  python3 -I - "$1" "$DA_ROLES" "$(dirname "$(readlink -f "$0")")" "$QARGI_TOOL" "$DA_CONF" "$DA_STATE" <<'EOF'
 import json, os, re, sys
 path, roles = sys.argv[1], sys.argv[2].split()
 sys.path.insert(0, sys.argv[3])
@@ -414,7 +414,7 @@ if isinstance(brs, dict):
     need(brs.get("delete_merged", "local") in ("local", "local+remote"), "branches.delete_merged: local (default) or local+remote (feature finish also deletes the branch on origin)")
     need(brs.get("push_features", "never") in ("never", "when-shared", "always"), "branches.push_features: never (default), when-shared (only a branch origin already has) or always")
 import push_request as _pushreq
-bad += _pushreq.config_problems(c)
+bad += _pushreq.config_problems(c) + [t for _, t in _pushreq.clashes(c, sys.argv[6])]
 # git.author: the identity qargi review apply gives the applied commits (a string 'Name <email>'; unset: the repository's user.name and user.email)
 # review.keep_author: true keeps the member's author on the applied commits instead (default false)
 gt = c.get("git", {})

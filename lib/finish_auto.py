@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Whether `qargi feature finish` needs the owner's words (lib/feature.sh; docs/flow/git-flow.md, Without your words). Reads only.
+"""Does `qargi feature finish` need the owner's words (docs/flow/git-flow.md, Without your words). Reads only.
 
   finish_auto.py --project P --repo DIR --branch feature/NAME --head SHA --develop SHA [--member feature/M:SHA]... [--stray TEXT]
-                 --record FILE --skips FILE [--push TIP [--landed SHA]] [--delete] < ADDRESSES
+                 --record FILE --skips FILE [--push TIP [--landed SHA] | --request TIP] [--delete] < ADDRESSES
 
---record: the last whole-suite run of the branch. --skips: the skip reference. --push: develop goes to origin, whose develop is TIP: a commit, `absent`, or why it could
-not be asked. --landed: origin has SHA already. --delete: a branch goes on origin. Input: origin's push addresses (credentials).
-Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`. Any other output is no answer."""
+--record: the branch's last whole-suite run. --skips: the skip reference. --push: develop goes to origin, whose develop is TIP: a commit, `absent`, or why it is
+not known. --landed: origin has SHA. --request: a program outside pushes it, from TIP. --delete: a branch goes on origin. Input: origin's push addresses.
+Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`. Else no answer."""
 import argparse
 import fnmatch
 import json
@@ -220,6 +220,9 @@ class Finish:
         """Origin gets what the sign-off and the suite covered, and the merge, and nothing else: its develop is where the feature was merged into, asked live, and the
         push goes to the repository that the project names."""
         a, why = self.a, []
+        if a.request:
+            return (True, "the program outside is asked to push the merge and nothing else: it was made on the commit where origin's develop is known to be, and that program compares again") if a.request == a.develop \
+                else (False, "develop here is not where origin's develop is known to be (%s)" % a.request[:12])
         if not a.push and not a.delete:
             return True, "nothing is sent to origin"
         want = a.landed or a.develop
@@ -264,7 +267,7 @@ def main(argv):
     for w in ("project", "repo", "branch", "head", "develop", "record", "skips"):
         p.add_argument("--" + w, required=True)
     p.add_argument("--member", action="append", type=S.member, default=[])
-    for w in ("stray", "push", "landed"):
+    for w in ("stray", "push", "landed", "request"):
         p.add_argument("--" + w, default="")
     p.add_argument("--delete", action="store_true")
     try:

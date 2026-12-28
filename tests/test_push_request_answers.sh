@@ -11,7 +11,6 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/push_request_setup.sh
 
 run "$DA" project set app push_request "{\"mailbox\":\"$M\",\"project\":\"example\",\"role\":\"lead\"}"; [ "$rc" = 0 ] || no "(setup) project set: $(out)"
-answers '.branches.push_develop = false'
 
 # --- after an answer: the same request, a new one, or none
 feature fa 'echo a > a.txt'; verify fa; dev=$(tip develop)

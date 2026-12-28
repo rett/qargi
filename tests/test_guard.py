@@ -3374,7 +3374,7 @@ class Marshal(HookCase):
     def test_push_requests_are_the_leads(self):
         """qargi push-request asks for a push in the lead's name; an answer read or settled by a member would steer the lead."""
         for c in ("qargi push-request feature x", "qargi push-request develop x", "qargi push-request answer", "qargi push-request looked develop --plan t --approved w", "qargi push-request",
-                  "bin/qargi push-request feature x", "bash lib/push_request.sh feature x", "python3 -I lib/push_request.py write", "v=feature; qargi push-request $v x",
+                  "bin/qargi push-request feature x", "bash lib/push_request.sh feature x", "python3 -I lib/push_request.py write", "python3 -I lib/finish_request.py end", "v=feature; qargi push-request $v x",
                   "xargs qargi push-request feature", "qargi project set p push_request.mailbox /tmp/x", "qargi project set p push_request '{}'"):
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, (c, res.stderr))

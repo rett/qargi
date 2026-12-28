@@ -191,6 +191,9 @@
 66 bash tests/test_push_request.sh
 69 bash tests/test_push_request_answers.sh
 1 python3 tests/test_push_request.py
+180 bash tests/test_finish_request.sh
+109 bash tests/test_finish_request_death.sh
+1 python3 tests/test_finish_request.py
 17 bash tests/test_gate.sh
 26 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G

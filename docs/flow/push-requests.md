@@ -30,6 +30,10 @@ Without the answer, or one of the three that are needed, every verb refuses (`pu
 form. A member cannot set it, and cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it:
 another machine has its own mailbox. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
 
+Two settings contradict `push_request`; `project validate` and `feature finish` refuse them (`finish-request-setting`):
+`branches.push_develop` `false`, which says that develop stays here, and a shared marshal, which writes to origin on nearly every action.
+With `push_request`, `feature finish` never pushes, and `push_develop` `true` or unset is not read.
+
 The mailbox has to be read-only inside the session, for the lead and for the members: qargi believes a file there that has the form and
 names a request that was made here. Nothing in qargi keeps a program that can write there from putting an answer into it.
 
@@ -37,27 +41,60 @@ names a request that was made here. Nothing in qargi keeps a program that can wr
 
 ```
 qargi push-request feature NAME       # ask for the push of feature/NAME as it stands
-qargi push-request develop NAME       # ask for the push of the merge of feature NAME into develop
+qargi push-request develop NAME       # the push of the merge of feature NAME into develop; feature finish calls it
 qargi push-request answer [BRANCH]    # what came back, and what to do next
 qargi push-request looked BRANCH      # a person looked at origin after an unclear answer
 ```
 
-The order for one feature: `feature verify`, `push-request feature`, wait for `run-passed`; then the merge is made on the branch `next`,
-`push-request develop` asks for it, and develop here goes forward to it after `pushed`. develop here is not read for the request.
+The order for one feature: `feature verify`, `feature review`, `push-request feature`, wait for `run-passed`, then `feature finish` twice:
+once to make the merge and request it, and once more when the answer has come. `push-request develop` by hand is needed only to send a
+request again.
 
-**`push-request develop` refuses every merge for now** (`push-request-no-finish`). `feature finish` checks the review, the owner's rules
-and the plan (or takes the owner's words, see [Without your words](git-flow.md#without-your-words)), and its line in the ref journal is the only proof of that. It does not make merges on `next` yet. When it does, it writes
-that line (the verb is `evidence` in `lib/push-request.json`). A merge made there by hand has no proof and is not requested.
+## The finish in two halves
 
-Three things about the branch `next`, for whoever makes the merges there:
+`qargi feature finish NAME` begins with all its usual checks, the plan and the conditions of a
+[finish without your words](git-flow.md#without-your-words). It needs besides:
 
-- The message of the merge says `Merge branch 'feature/NAME' into develop`. The one git writes by itself names the branch `next`, and
-  would be public with the commit.
-- The branch is never moved between a request and `pushed` or a final refusal. A moved branch is answered `tip-moved`, which is final
-  for that request.
-- A request whose last answer may still change (Again: same) stays open outside when it is given up, and its merge holds back every
-  feature that contains it. To close it, let `next` stand at another commit, the merge made anew, and send the old request once more:
-  `push-request develop NAME --commit OLD_MERGE`. The answer `tip-moved` closes it.
+- an answer that the feature was pushed at exactly this head and that its run passed;
+- develop here exactly where origin's is known to be, by the last answered push or `refs/remotes/origin/develop` (`finish-request-base`).
+  Origin is not asked: the program outside compares, and answers `origin-moved` when it differs;
+- no other finish that waits (`develop-next-busy`), and no failed run of develop (`develop-run-failed`).
+
+The **first half** makes the merge, puts it on the branch `next`, requests it and stops. develop, the feature branch, its review and its
+pass stay as they are. The message of the merge is `Merge branch 'feature/NAME' into develop`, with the proof line when the plan showed
+one. qargi sets it, as the one git writes would name the branch `next` in public; a merge whose message a hook changed is made again.
+
+The **second half** is the same command. It needs no plan token and no new yes: it is the same act. It reads the answer:
+
+| Answer | The finish |
+|---|---|
+| `pushed`, or `origin-moved` with the merge at origin | lands: develop here goes forward to the merge, then the branch, the records and the audit line, and `next` is removed |
+| `shape`, `not-forward`, `run-failed`, and `scan` with `secret-found`, `name-found` or `encoding` | drops the merge (exit 1): `next` is removed, nothing else has changed |
+| `tip-moved`, `malformed` | sends a new request for the same merge |
+| `origin-moved` with another commit | waits until that commit is here; then lands when it holds the merge, else drops it |
+| any other word that may still change, or no answer | stays open; `qargi push-request develop NAME --commit MERGE` sends the same request again |
+| `not-supported` | stays open and sends nothing |
+| `unclear`, a word or a file that cannot be read | stays open (exit 4) until a person has looked at origin |
+
+- **A person looked.** `feature finish NAME --origin-has` lands the merge, `--origin-lacks` drops it. Each prints a plan token and takes
+  `--approved` with the words of the person who looked.
+- **Giving up.** `feature finish NAME --give-up` drops a merge that was never requested. A request that is still open outside has to be
+  closed first: qargi puts another commit on `next` and sends the old request once more. After the answer `tip-moved` the next
+  `feature finish NAME` drops the merge; when origin took it before, it lands.
+- **A failed run of develop.** After `pushed`, a `run-failed` undoes nothing. The start of every session shows it, and no other feature is
+  finished until it is mended, on a feature that contains the merge and is finished with `--fixes-develop`. That takes the usual review and
+  tests and no question to the owner, who gets a report. Once the run of a merge above the failed one has passed, the features go again.
+- **Cut off.** The record of the finish (`STATE/finish-intent/`) says how far it is and holds the bytes of the merge commit, so the next
+  call goes on from there. In a workspace that was made anew, where only the state survived, it makes the same commit again.
+- **develop here moved meanwhile.** The finish never resets it. It names the commits that origin lacks and stays open (`develop-next-moved`).
+- **Something else stands on `next`.** A merge that develop holds, or whose finish was closed, is explained and removed. Anything else is
+  refused (`develop-next-unknown`) and never overwritten.
+
+`push-request develop` takes a merge only when the last line of the ref journal about `next` is the one that `feature finish` writes for it
+(the verb is `evidence` in `lib/push-request.json`). That line is the proof of the review, the owner's rules and the plan. A merge made
+there by hand has none, nor does one that was dropped and put back (`push-request-no-finish`).
+
+## The request branch
 
 The request branch is written with git plumbing. The work tree, the index and `HEAD` are not touched, the branch is never checked out,
 and it must never be merged: a commit that holds the folder of the requests is refused. Each move of it is in the ref journal, so an
@@ -182,11 +219,11 @@ An answer is data. No word in it is an approval, and qargi prints its text quote
 
 | Word | Exit | Again | Meaning | Next |
 |---|---|---|---|---|
-| `pushed` | 0 | same | origin holds the commit | for a feature wait for run-passed (ask again with `qargi push-request answer`) before develop is requested; for develop bring develop here forward to the commit, nothing is left to send |
+| `pushed` | 0 | same | origin holds the commit | for a feature wait for run-passed (ask again with `qargi push-request answer`) before it is finished; for develop run `qargi feature finish NAME`, which brings develop here forward to the commit |
 | `branch-deleted` | - | - | the merged feature branch was deleted at origin | nothing |
 | `branch-kept` | - | - | the merged feature branch stays at origin | read the detail; the lead deletes nothing there |
 | `run-started` | 3 | same | the run of the commit has begun | ask again later; never ask for a run |
-| `run-passed` | 0 | same | the run of the commit passed | a feature can be finished here; for develop nothing is left |
+| `run-passed` | 0 | same | the run of the commit passed | for a feature run `qargi feature finish NAME`, which makes the merge and requests it; for develop nothing is left |
 | `malformed` | 1 | new | the request does not have the form | tell the person who looks after the pushing program: the form and `lib/push-request.json` differ; when they agree, the same verb makes a new request |
 | `not-supported` | 1 | no | the program does not take a request of this kind or version | tell the person who looks after the pushing program; this commit is not requested again |
 | `tip-moved` | 1 | new | the branch did not stand at the commit when it was collected | see that the ref the program collects stands at the commit to push, then the same verb makes a new request |
@@ -235,7 +272,7 @@ that another one can be made.
 ## Limits
 
 - Only pushes of a feature branch and of a merge to develop can be asked for. Letters, tags, releases, master and deleted branches cannot.
-- `feature finish` does not know of the requests yet, so nothing can be asked for develop.
+- Releases, tags and hotfixes are finished from a seat that can write to origin.
 - `push-request answer` does not move `refs/remotes/origin/`, and it writes no line for origin into the ref journal: an answer is what a
   program said, not what git saw.
 - An answer with no `request` (null) fits no request. `push-request answer` shows the newest three of those while the request
