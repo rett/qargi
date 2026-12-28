@@ -214,11 +214,11 @@ class ALead(Case):
         with open(os.path.join(LIB, "providers", "codex.json")) as f:
             doc = json.load(f)
         doc.update(provider=name)
-        doc["session"]["lead"] = lead
+        doc["lead_session"] = lead
         with open(os.path.join(d, "definition.json"), "w") as f:
             f.write(json.dumps(doc) if text is None else text)
 
-    LEAD = {"start_hook": True, "context_chars": 100, "shell_markers": ["OTHER_SESSION"], "programs": ["othertool"], "verified_on": None, "note": ""}
+    LEAD = {"start_hook": None, "run_events": [], "context_cap_chars": 2000, "shell_markers": ["OTHER_SESSION"], "programs": ["othertool"]}
 
     def test_a_pack_that_is_not_sealed_stops_nothing_and_its_marks_still_count(self):
         self.pack("other", self.LEAD)
@@ -266,7 +266,7 @@ class ALead(Case):
 
     @staticmethod
     def two():
-        return {"local": {"session": None}, "cloud": {"session": {"lead": {"programs": ["second"], "shell_markers": []}}}}
+        return {"local": {"session": None}, "cloud": {"lead_session": {"programs": ["second"], "shell_markers": []}}}
 
     def test_a_definition_that_cannot_be_read_is_a_session_and_the_refusal_names_it(self):
         self.pack("broken", None, text="{")
@@ -276,8 +276,31 @@ class ALead(Case):
         for want in ("(unknown)", "the runtime definition broken cannot be read", "qargi provider remove broken"):
             self.assertIn(want, shown)
         shutil.rmtree(os.path.join(self.home, "config", "packs"))
-        self.pack("odd", dict(self.LEAD, programs="othertool"))
-        self.assertRaisesRegex(P.Untold, "definition odd", P.session_marks)
+        for lead in (dict(self.LEAD, programs="othertool"), {"programs": ["othertool"]}, None, [], "othertool"):
+            self.pack("odd", lead)
+            with self.subTest(lead):
+                self.assertRaisesRegex(P.Untold, "definition odd", P.session_marks)
+            shutil.rmtree(os.path.join(self.home, "config", "packs"))
+
+    def test_marks_in_the_old_place_are_not_overlooked(self):
+        import provider
+        self.addCleanup(setattr, provider, "every_definition", provider.every_definition)
+        provider.every_definition = lambda: [("x", "/x.json", False, lambda: {"local": {"session": {"lead": {"programs": ["othertool"]}}}})]
+        self.assertRaisesRegex(P.Untold, "definition x", P.session_marks)
+
+    def test_a_lead_session_that_is_not_valid_is_not_used(self):
+        import provider
+        self.addCleanup(setattr, provider, "definition", provider.definition)
+        shipped = provider.definition
+        for over, want in ((dict(context_cap_chars="10"), None), (dict(start_hook=True), None), (dict(context_cap_chars=None), 7500), (dict(context_cap_chars=3000), 3000)):
+            def broken(name, surface=None, over=over):
+                doc = shipped(name, surface)
+                return dict(doc, lead_session=dict(doc["lead_session"], **over)) if name == "claude-code" else doc
+            provider.definition = broken
+            skipped = []
+            self.assertEqual("claude-code" in P.leads(skipped), want is not None, over)
+            self.assertEqual(skipped, [] if want else ["claude-code"], over)
+            self.assertEqual((P.start_cap(), P.start_cap("claude-code")), (want or 7500,) * 2, over)
 
     def test_a_walk_that_does_not_reach_the_top_is_no_answer(self):
         self.addCleanup(setattr, P, "ANCESTORS_MAX", P.ANCESTORS_MAX)
@@ -588,6 +611,9 @@ class Delivery(Case):
             self.assertLessEqual(len(text), cap, runtime)
             self.assertTrue(text.startswith(rules), runtime)
             self.assertIn("Lead card", text)
+            if runtime:                                            # the option of the entry in the definition wins over the variable
+                other = "codex" if runtime == "claude-code" else "claude-code"
+                self.assertEqual(self.hook(env={"QARGI_LEAD_RUNTIME": other}, args=("--project", "demo", "--runtime", runtime)), text)
 
     def test_rules_that_cannot_be_put_together_leave_the_strict_line(self):
         root = os.path.join(self.t, "tool")

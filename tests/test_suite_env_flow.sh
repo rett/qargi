@@ -149,7 +149,7 @@ tail -1 "$T/s/audit.log" | jq -e '.verb == "verify:environment-waived" and .appr
   && ok "the audit log holds verify:environment-waived with the owner's words" || no "audit: $(tail -1 "$T/s/audit.log")"
 run $F status f
 [ "$rc" = 0 ] && saw 'full suite: pass at this head' && saw 'verify.environment: cpu waived-failed \(verify-env-cpu-no-user-manager\)' && ok "status shows the waiver again" || no "status waiver: $(out)"
-run $F finish f
+run $F finish --without-review f
 [ "$rc" = 0 ] && saw '^plan token: ' && saw 'verify.environment: cpu waived-failed' && ok "a waived run satisfies finish, and the finish plan shows the waiver again" || no "finish plan: rc=$rc: $(out)"
 # a token is good for one run: the same --plan and --approved at the same head are refused (nothing runs, nothing is audited), the refusal of the attempt prints the next
 # token, and the retry takes that one
@@ -250,17 +250,17 @@ run $F status f
 setenv '{"cpu_quota":null,"env_pass":["LANG"],"env_set":{"VERIFY_X":"2"}}'
 run $F status f
 [ "$rc" = 0 ] && saw 'full suite: not run on this branch' && saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now give [0-9a-f]{12}' && ok "a changed declaration makes the earlier run stale, and status says why" || no "status changed: $(out)"
-run $F finish f
+run $F finish --without-review f
 [ "$rc" = 1 ] && saw 'no passing run at the head' && ok "a changed declaration makes finish refuse" || no "finish changed: rc=$rc $(out)"
 reset; run $F verify f
-[ "$rc" = 0 ] && run $F finish f && [ "$rc" = 0 ] && saw '^plan token: ' && ok "after a verify with the new declaration, finish plans again" || no "finish again: rc=$rc $(out)"
+[ "$rc" = 0 ] && run $F finish --without-review f && [ "$rc" = 0 ] && saw '^plan token: ' && ok "after a verify with the new declaration, finish plans again" || no "finish again: rc=$rc $(out)"
 unsetenv
-run $F finish f
+run $F finish --without-review f
 [ "$rc" = 1 ] && saw 'no passing run at the head' && ok "removing the declaration makes the run stale too" || no "finish removed: rc=$rc $(out)"
 run $F status f
 saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now give off' && ok "status says the declaration is gone" || no "status removed: $(out)"
 reset; run $F verify f
-[ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && run $F finish f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
+[ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && run $F finish --without-review f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
 
 # the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds; a declaration that sets it to another value or passes it is overridden, and the launcher's warning says so once
 C4=$(jq -r .test_command "$P")
@@ -286,7 +286,7 @@ reset; run $F verify f
 rawenv null
 run $F verify f
 [ "$rc" = 1 ] && saw 'verify-env-change-unapproved' && saw 'differs from the declaration qargi last accepted' && [ ! -s "$T/fakelog" ] && ok "a hand edit to off refuses feature verify" || no "hand edit off: rc=$rc $(out)"
-run $F finish f
+run $F finish --without-review f
 [ "$rc" = 1 ] && saw 'verify-env-change-unapproved' && ok "a hand edit to off refuses feature finish" || no "hand edit off finish: $(out)"
 run $F status f
 [ "$rc" = 0 ] && saw 'verify-env-change-unapproved' && ok "status prints the finding and goes on" || no "hand edit status: rc=$rc $(out)"
@@ -304,7 +304,7 @@ unsetenv
 rawenv '{"fds":"bogus"}'
 run $F verify f
 [ "$rc" = 1 ] && saw 'verify-env-invalid' && saw 'fds' && ok "an invalid declaration is refused at load" || no "invalid: $(out)"
-run $F finish f
+run $F finish --without-review f
 [ "$rc" = 1 ] && saw 'verify-env-invalid' && ok "an invalid declaration refuses feature finish" || no "invalid finish: $(out)"
 run $F status f
 [ "$rc" = 0 ] && saw 'verify-env-invalid' && saw 'fds' && saw '^full suite: ' && ok "status prints an invalid declaration as a finding and goes on (exit 0)" || no "invalid status: rc=$rc $(out)"

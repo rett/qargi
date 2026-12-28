@@ -103,9 +103,9 @@ at $((t0 + 7000)) "$DA" local clean "$RUN" --discard; rc=$?
 # --- release: after feature finish it is quiet; another live lead's feature is still refused
 mkfeat f1
 at $((t0 + 100)) $F verify f1 >/dev/null 2>&1
-at $LATE $F finish f1
+at $LATE $F finish --without-review f1
 tokn=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' "$T/o")
-at $((LATE + 1)) $F finish f1 --plan "$tokn" --approved "go ahead"; rc=$?
+at $((LATE + 1)) $F finish --without-review f1 --plan "$tokn" --approved "go ahead"; rc=$?
 [ $rc = 0 ] && [ "$(j f1 .status)" = finished ] && ok "finish by a lead whose lease lapsed during the run" || no "finish: rc=$rc $(out)"
 at $((LATE + 2)) "$DA" marshal release f1 --note "done"; rc=$?
 [ $rc = 0 ] && [ "$(wc -l < "$T/o")" = 1 ] && grep -q "nothing to release" "$T/o" && [ ! -s "$T/e" ] && ok "release after finish: one quiet line, exit 0" || no "SPEC release after finish: rc=$rc $(out)"

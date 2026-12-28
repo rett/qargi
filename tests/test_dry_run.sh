@@ -90,30 +90,30 @@ dry $REL fix 0.2.0 --push --dry-run --plan "$ct"
 # ---------------------------------------------------------------------------------------------------------------------------- feature finish
 mkproj fin with-origin
 $F start fa >/dev/null 2>&1; task t1 feature/fa; $F merge fa agent/t1 >/dev/null 2>&1; $F verify fa >/dev/null 2>&1
-plain=$($F finish fa 2>&1); pt=$(tok <<<"$plain")
+plain=$($F finish --without-review fa 2>&1); pt=$(tok <<<"$plain")
 [ -n "$pt" ] && ok "(setup) a feature with a passing run: the plain plan has a token" || no "(setup) plain plan: $plain"
 # the marshal lease is renewed by a verb of the lead once a third of it has passed: with the clock ten minutes on, a plain verb would write the record, a dry run must not
 fclock=$(( $(date +%s) + 600 ))
-dry env QARGI_MARSHAL_NOW=$fclock $F finish fa --dry-run
-[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && grep -q "^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof, push-dest$" "$T/do" && grep -q "^not fetched: origin is asked with ls-remote" "$T/do" \
+dry env QARGI_MARSHAL_NOW=$fclock $F finish --without-review fa --dry-run
+[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && grep -q "^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof, push-dest, without-review$" "$T/do" && grep -q "^not fetched: origin is asked with ls-remote" "$T/do" \
   && ok "feature finish --dry-run: the plan, what invalidates it, 0 would refuse, exit 0; the lease is not renewed and nothing is fetched or changed" || no "finish dry run: rc=$rc $(cat "$T/do" "$T/de")"
-s0=$(snap); env QARGI_MARSHAL_NOW=$fclock $F finish fa >/dev/null 2>&1; [ "$s0" != "$(snap)" ] && ok "(control) the same moment, without --dry-run, renews the lease: the snapshot does see a write" || no "(control) the plain finish plan left the snapshot as it was"
+s0=$(snap); env QARGI_MARSHAL_NOW=$fclock $F finish --without-review fa >/dev/null 2>&1; [ "$s0" != "$(snap)" ] && ok "(control) the same moment, without --dry-run, renews the lease: the snapshot does see a write" || no "(control) the plain finish plan left the snapshot as it was"
 [ "$(tok < "$T/do")" = "$pt" ] && ok "the token of the dry run is the plain plan's" || no "finish dry token: $(tok < "$T/do") against $pt"
-dry $F finish fa --dry-run --plan "$pt"
-[ "$rc" = 1 ] && contract | grep -q '"code":"finish-needs-review",.*"detail":"dry=1 ' && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
+dry $F finish --without-review fa --dry-run --plan "$pt"
+[ "$rc" = 1 ] && contract | grep -q '"code":"finish-needs-words",.*"detail":"dry=1 ' && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "with the token and no words the dry run judges the conditions of a finish without them" || no "finish dry run, no words: rc=$rc $(cat "$T/do" "$T/de")"
-dry $F finish fa --dry-run --plan "$pt" --approved go
+dry $F finish --without-review fa --dry-run --plan "$pt" --approved go
 [ "$rc" = 0 ] && grep -q "the plan $pt is the one shown: the apply of finish would go on" "$T/do" && grep -q "^not run in a dry run: the finish itself" "$T/do" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && [ "$(git -C "$R" rev-parse develop)" != "$(git -C "$R" rev-parse feature/fa)" ] \
   && ok "with the token that was shown the dry run says the apply would go on, and merges, pushes and deletes nothing" || no "finish dry run with the token: rc=$rc $(cat "$T/do" "$T/de")"
-dry $F finish fa --keep --dry-run --plan "$pt"
+dry $F finish --without-review fa --keep --dry-run --plan "$pt"
 [ "$rc" = 1 ] && contract | grep -q '"code":"plan-stale","exit":1,"verb":"feature finish".*"detail":"dry=1 moved=keep token=' && grep -q "refused \[plan-stale\] .*moved: keep" "$T/de" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "a token of another plan: plan-stale names the label that moved (keep), dry=1 first in the detail, 1 would refuse, exit 1" || no "finish dry run, stale: rc=$rc $(cat "$T/do" "$T/de")"
-dry $F finish fa --dry-run --approved go
+dry $F finish --without-review fa --dry-run --approved go
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse develop)" != "$(git -C "$R" rev-parse feature/fa)" ] && [ "$s0" = "$s1" ] && ok "--approved with --dry-run applies nothing" || no "dry run with --approved: rc=$rc $(cat "$T/do" "$T/de")"
 # origin is asked, never fetched: a commit that reached origin's develop and is not here yet cannot be shown to be in develop, so the apply refuses it without a
 # fetch (finish-develop-behind-origin, cause tip-not-here), and the dry run reports that same refusal, with dry=1 first in the detail, and exits 1
 oc=$(git -C "$O" commit-tree -p develop -m "on origin" 'develop^{tree}'); git -C "$O" update-ref refs/heads/develop "$oc"; rm -f "$R/.git/FETCH_HEAD"
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 1 ] && grep -q "^not fetched: origin is asked with ls-remote" "$T/do" && contract | grep -q "\"code\":\"finish-develop-behind-origin\",\"exit\":1,\"verb\":\"feature finish\".*\"detail\":\"dry=1 tip=${oc:0:12} cause=tip-not-here\"" \
   && grep -q "refused \[finish-develop-behind-origin\] feature finish: develop is behind or differs from origin/develop, which is at ${oc:0:12} (tip-not-here); nothing was fetched or changed" "$T/de" \
   && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && ! grep -q '^plan token:' "$T/do" && [ "$s0" = "$s1" ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
@@ -121,41 +121,42 @@ dry $F finish fa --dry-run
 dryline=$(contract)
 branches() { git -C "$1" for-each-ref refs/heads refs/remotes refs/tags; }   # the marshal's own refs aside: the apply renews the lease, as any apply does
 r0=$(branches "$R"); o0=$(branches "$O")
-out=$($F finish fa --plan "$pt" --approved go 2>&1); rc=$?
+out=$($F finish --without-review fa --plan "$pt" --approved go 2>&1); rc=$?
 cline() { grep -m1 '^qargi-refusal/1 ' | cut -d' ' -f2- | jq -c 'del(.epoch, .state, .tx) | .detail |= ltrimstr("dry=1 ")'; }   # a contract line as JSON, dry=1 dropped
 al=$(cline <<<"$out"); dl=$(cline <<<"$dryline")
 [ "$rc" = 1 ] && [ -n "$al" ] && [ "$al" = "$dl" ] \
   && [ "$r0" = "$(branches "$R")" ] && [ "$o0" = "$(branches "$O")" ] && [ ! -e "$R/.git/FETCH_HEAD" ] \
   && ok "the apply meets the same refusal (the same contract line, without dry=1), fetches nothing and moves no ref" || no "finish apply, origin ahead: rc=$rc $out / dry: $dryline"
-git -C "$R" fetch -q origin; dry $F finish fa --dry-run
+git -C "$R" fetch -q origin; dry $F finish --without-review fa --dry-run
 [ "$rc" = 1 ] && contract | grep -q "\"code\":\"finish-develop-behind-origin\",\"exit\":1,\"verb\":\"feature finish\".*\"detail\":\"dry=1 tip=${oc:0:12} cause=tip-not-in-develop\"" && grep -q "develop is behind or differs from origin/develop" "$T/de" \
   && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "origin's develop that is here and not in develop: finish-develop-behind-origin (tip-not-in-develop, dry=1), 1 would refuse" || no "finish dry run, origin differs: rc=$rc $(cat "$T/do" "$T/de")"
 git -C "$O" update-ref refs/heads/develop "$(git -C "$R" rev-parse develop)"; git -C "$R" fetch -q origin
 # another live lead holds the feature: the marshal's refusal, counted
-dry env QARGI_LEAD=bob $F finish fa --dry-run
+dry env QARGI_LEAD=bob $F finish --without-review fa --dry-run
 [ "$rc" = 1 ] && grep -q "led by lead" "$T/de" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "a feature another lead holds: the marshal's refusal, 1 would refuse, nothing changed" || no "finish dry run, another lead: rc=$rc $(cat "$T/do" "$T/de")"
 # a finish with no passing run
 $F start fb >/dev/null 2>&1; task t2 feature/fb; $F merge fb agent/t2 >/dev/null 2>&1
-dry $F finish fb --dry-run
+dry $F finish --without-review fb --dry-run
 [ "$rc" = 1 ] && grep -q "the whole suite has no passing run at the head of feature/fb" "$T/de" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "feature finish --dry-run of a feature with no passing run: the refusal, 1 would refuse, nothing changed" || no "finish dry run, refused: rc=$rc $(cat "$T/do" "$T/de")"
-dry $F finish nope --dry-run
+dry $F finish --without-review nope --dry-run
 [ "$rc" = 1 ] && grep -q "no branch feature/nope" "$T/de" && [ "$s0" = "$s1" ] && ok "a feature that does not exist: refused, and no record is made of it" || no "finish dry run, no feature: rc=$rc $(cat "$T/do" "$T/de")"
 # an earlier finish that was cut off left a record: the dry run shows what finishing it would do, and the record, its lock and the refs stay
-fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop)
+# (develop is at the merge: before that the record would be dropped, tests/test_finish_no_review.sh)
+fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop); git -C "$R" update-ref refs/heads/develop "$fh"
 mkdir -p "$T/s/finish-intent"
 jq -nc --arg d0 "$dv" --arg m "$fh" --arg h "$fh" '{schema:1, verb:"feature:finish", project:"fin", name:"fa", pushed:false, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:"", new:$m}], ctx:{head:$h, keep:"1", pushd:"", pushwhy:"the repository has no origin", rdel:"", k:"k"}, done:[]}' > "$T/s/finish-intent/fin-feature-fa.json"
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 0 ] && grep -q "finish feature fa of fin was cut off" "$T/do" && grep -q "^invalidated by: record$" "$T/do" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && [ ! -e "$T/s/finish-intent/fin-feature-fa.json.run" ] \
   && ok "a finish that was cut off: the dry run shows what finishing it does, takes no lock and leaves the record as it is" || no "finish dry run, cut off: rc=$rc $(cat "$T/do" "$T/de")"
 # with the token of its plan the dry run does what the completion checks first, the tree gate included (feat_resume_checks, finish_tree_gate): every git it reaches
 # there reads and is on the allow-list, so it reports that the apply would go on, and no defect (exit 70)
-ct=$($F finish fa 2>&1 | tok)
-dry $F finish fa --dry-run --plan "$ct" --approved go
+ct=$($F finish --without-review fa 2>&1 | tok)
+dry $F finish --without-review fa --dry-run --plan "$ct" --approved go
 [ -n "$ct" ] && [ "$rc" = 0 ] && grep -q "the plan $ct is the one shown: the apply of finish would go on" "$T/do" && ! grep -q 'defect' "$T/de" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] \
   && [ "$s0" = "$s1" ] && [ -f "$T/s/finish-intent/fin-feature-fa.json" ] \
   && ok "a finish that was cut off, with the token of its plan: the dry run passes the tree gate, says the apply would go on, 0 would refuse, nothing changed" || no "finish dry run, cut off with the token: rc=$rc $(cat "$T/do" "$T/de")"
-rm -f "$T/s/finish-intent/fin-feature-fa.json"
+rm -f "$T/s/finish-intent/fin-feature-fa.json"; git -C "$R" update-ref refs/heads/develop "$dv"
 out=$($F status fa --dry-run 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -q "belongs to feature finish" <<<"$out" && ok "--dry-run belongs to feature finish: another feature verb refuses it" || no "--dry-run on status: rc=$rc $out"
 
@@ -164,7 +165,7 @@ B="$DA branch"
 mkproj prn with-origin
 $F start pa >/dev/null 2>&1; task t1 feature/pa; task t2 feature/pa; $F merge pa agent/t1 >/dev/null 2>&1; $F merge pa agent/t2 >/dev/null 2>&1   # two agent branches merged into an open feature
 $F start pb >/dev/null 2>&1; task t4 feature/pb; $F merge pb agent/t4 >/dev/null 2>&1; $F verify pb >/dev/null 2>&1
-fp=$($F finish pb --keep 2>&1 | tok); $F finish pb --keep --plan "$fp" --approved go >/dev/null 2>&1   # feature/pb is merged into develop and kept
+fp=$($F finish --without-review pb --keep 2>&1 | tok); $F finish --without-review pb --keep --plan "$fp" --approved go >/dev/null 2>&1   # feature/pb is merged into develop and kept
 task t9   # not merged anywhere: kept
 git -C "$R" rev-parse -q --verify refs/heads/feature/pb >/dev/null && [ "$($B prune | grep -c '^  delete local')" = 4 ] && ok "(setup) four merged branches are listed by the plain plan: agent/t1, agent/t2, agent/t4 and feature/pb" || no "(setup) prune plan: $($B prune 2>&1)"
 pp=$($B prune | tok)
@@ -200,7 +201,7 @@ w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/hand; echo 
 for b in t1 t2 t5 t6 hand; do $F merge fa "agent/$b" >/dev/null 2>&1; done   # merged into the open feature
 task t3   # not merged anywhere: kept
 $F start pb >/dev/null 2>&1; task t4 feature/pb; $F merge pb agent/t4 >/dev/null 2>&1; $F verify pb >/dev/null 2>&1
-fp=$($F finish pb --keep 2>&1 | tok); $F finish pb --keep --plan "$fp" --approved go >/dev/null 2>&1   # feature/pb is merged into develop and kept: gated
+fp=$($F finish --without-review pb --keep 2>&1 | tok); $F finish --without-review pb --keep --plan "$fp" --approved go >/dev/null 2>&1   # feature/pb is merged into develop and kept: gated
 for b in t1 t2 t3 t4 t5 t6; do $DA ref note "agent/$b" >/dev/null 2>&1; done   # the branches the verbs made are in the ref journal; --agents keeps one the journal does not reach
 mkdir -p "$T/s/worktrees/agp/agent"; git -C "$R" worktree add -q "$T/s/worktrees/agp/agent/t2" agent/t2   # a worktree qargi made, clean: its branch is kept all the same (the gated prune removes it)
 git -C "$R" worktree add -q "$T/s/worktrees/agp/agent/t5" agent/t5; echo dirty > "$T/s/worktrees/agp/agent/t5/dirty.txt"   # a dirty one: its branch is kept
@@ -285,18 +286,18 @@ WORDS="the shared refs are fine for this project"
 own() { local p tk; p=$($DA marshal "$@" 2>&1); tk=$(tok <<<"$p"); [ -n "$tk" ] || { printf '%s\n' "$p"; return 1; }; $DA marshal "$@" --plan "$tk" --approved "$WORDS" 2>&1; }
 own enable >/dev/null && own key init --principal lead@dry > "$T/key.out" && own signers add --line "$(grep -m1 'namespaces="qargi-marshal" ssh-ed25519 ' "$T/key.out" | sed 's/^[[:space:]]*//')" >/dev/null && own enable --integrity advisory >/dev/null || no "(setup) marshal: $(cat "$T/key.out")"
 $F start fa >/dev/null 2>&1; task t1 feature/fa; $F merge fa agent/t1 >/dev/null 2>&1; $F verify fa >/dev/null 2>&1
-$F finish fa >/dev/null 2>&1   # a plain plan reads the marshal: its files are made
+$F finish --without-review fa >/dev/null 2>&1   # a plain plan reads the marshal: its files are made
 SF=$T/s/features
 [ -e "$SF/.refs-mrk.lock" ] && [ -e "$SF/.observed-mrk.json" ] && [ -e "$SF/.accepted-r2-mrk.json" ] && ok "(setup) the refs backend with signed records: a read of the marshal has made its lock file, its cache of observed oids and its high-water mark" || no "(setup) refs backend: $(ls -A "$SF" 2>&1)"
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "feature finish --dry-run on the refs backend: the state directory, the lock file included, is as it was" || no "refs backend dry run: rc=$rc $(cat "$T/do" "$T/de")"
 jq -c 'map_values(.[2] = "another-boot-id")' "$SF/.observed-mrk.json" > "$T/x.json" && mv "$T/x.json" "$SF/.observed-mrk.json"
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 0 ] && [ "$s0" = "$s1" ] && jq -e 'to_entries | all(.value[2] == "another-boot-id")' "$SF/.observed-mrk.json" >/dev/null && ok "with another boot id in the cache (a reboot since) the dry run does not rewrite the cache of observed oids" || no "refs backend dry run, another boot id: rc=$rc $(cat "$T/do" "$T/de")"
 mv "$SF/.accepted-r2-mrk.json" "$T/accepted.json"; rm -f "$SF/.refs-mrk.lock"
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 0 ] && [ "$s0" = "$s1" ] && [ ! -e "$SF/.refs-mrk.lock" ] && [ ! -e "$SF/.accepted-r2-mrk.json" ] && ok "with the lock file and the high-water mark file missing the dry run creates neither" || no "refs backend dry run, no lock and no mark: rc=$rc $(cat "$T/do" "$T/de"); $(ls -A "$SF")"
-s0=$(snap); $F finish fa >/dev/null 2>&1
+s0=$(snap); $F finish --without-review fa >/dev/null 2>&1
 [ "$s0" != "$(snap)" ] && [ -e "$SF/.refs-mrk.lock" ] && [ -e "$SF/.accepted-r2-mrk.json" ] && ok "(control) the same state, without --dry-run, writes: the lock file and the mark are made again" || no "(control) the plain finish plan left the state as it was: $(ls -A "$SF")"
 
 # ---------------------------------------------------------------------------------------------------------------------------- feature-runs-open
@@ -325,25 +326,25 @@ rm2=$(mkrun r2 feature/fa) || exit 1
 rm3=$(mkrun r3 feature/fa) || exit 1
 rm4=$(mkrun r4 feature/fa) || exit 1
 refs0=$(git -C "$R" for-each-ref | md5sum)
-out=$($F finish fa 2>&1); rc=$?
+out=$($F finish --without-review fa 2>&1); rc=$?
 c=$(grep -m1 '^qargi-refusal/1 ' <<<"$out")
 [ "$rc" = 1 ] && [ "$(head -n 1 <<<"$out")" = "$c" ] && grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' <<<"$c" && grep -Eq '"detail":"count=4 runs=sha256:[0-9a-f]{12}"' <<<"$c" && ! grep -Fq "$scratch" <<<"$c" \
   && grep -Eq "^qargi: refused \[feature-runs-open\] 4 run\(s\) of this feature are still open: [^ ,]+, [^ ,]+, [^ ,]+ \+1$" <<<"$out" && grep -q "^  more: feature fa has 4 open run(s); finish it when they are taken in or dropped:" <<<"$out" \
   && grep -q "^  $rm1 (build r1): prepared, not verified$" <<<"$out" && [ "$(grep -c '^    close it: ' <<<"$out")" = 4 ] && grep -q "Nothing was changed" <<<"$out" && [ "$refs0" = "$(git -C "$R" for-each-ref | md5sum)" ] \
   && ok "feature finish with four runs open: feature-runs-open, the contract line first with the count and a digest of the names, three names and +1, each run with the way to close it" || no "feature-runs-open: rc=$rc $out"
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open","exit":1,"verb":"feature finish".*"detail":"dry=1 count=4 runs=sha256:[0-9a-f]{12}"' && grep -q "^plan token: " "$T/do" && grep -q "^invalidated by: " "$T/do" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "feature finish --dry-run with runs open: the refusal is listed with dry=1 and the plan goes on to its token, 1 would refuse, exit 1, nothing changed" || no "feature-runs-open dry run: rc=$rc $(cat "$T/do" "$T/de")"
-ft=$(tok < "$T/do"); dry $F finish fa --dry-run --plan "$ft" --approved go
+ft=$(tok < "$T/do"); dry $F finish --without-review fa --dry-run --plan "$ft" --approved go
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open".*"detail":"dry=1 count=4 ' && ! grep -q "is the one shown" "$T/do" && grep -q "^not run in a dry run: the finish itself" "$T/do" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "feature finish --dry-run --plan with a refusal counted: it does not say the apply would go on" || no "dry run with the token and a refusal: rc=$rc $(cat "$T/do" "$T/de")"
 # a feature with no passing run and a run open: both are listed, 2 would refuse
 $F start fb >/dev/null 2>&1; task t2 feature/fb; $F merge fb agent/t2 >/dev/null 2>&1
 rm5=$(mkrun r5 feature/fb) || exit 1
-dry $F finish fb --dry-run
+dry $F finish --without-review fb --dry-run
 [ "$rc" = 1 ] && contract | grep -Eq '"code":"feature-runs-open".*"detail":"dry=1 count=1 runs=sha256:' && grep -q "the whole suite has no passing run at the head of feature/fb" "$T/de" && [ "$(lastline)" = "dry-run: 2 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] \
   && ok "an open run and a feature with no passing run: both are listed, 2 would refuse" || no "feature-runs-open and no passing run: rc=$rc $(cat "$T/do" "$T/de")"
 for r in "$rm1" "$rm2" "$rm3" "$rm4" "$rm5"; do $DA local clean "$r" --discard >/dev/null 2>&1; done
-dry $F finish fa --dry-run
+dry $F finish --without-review fa --dry-run
 [ "$rc" = 0 ] && ! grep -q "feature-runs-open" "$T/de" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "with every run cleaned the dry run has nothing to refuse" || no "no run open, dry run: rc=$rc $(cat "$T/do" "$T/de")"
 exit $fail

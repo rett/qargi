@@ -74,7 +74,7 @@ git -C "$w" merge -q --allow-unrelated-histories --no-edit docs-site >/dev/null 
 git -C "$R" worktree remove --force "$w"
 git -C "$R" merge-base --is-ancestor docs-site feature/theme && ok "(setup) the feature holds the detached history by a manual merge" || no "setup merge"
 $F verify theme --checkpoint >/dev/null 2>&1
-out=$($F finish theme 2>&1) && no "finish planned a merge of detached history into develop" || { grep -q "would bring in history of docs-site" <<<"$out" && ok "feature finish refuses it before any plan" || no "finish message: $out"; }
+out=$($F finish --without-review theme 2>&1) && no "finish planned a merge of detached history into develop" || { grep -q "would bring in history of docs-site" <<<"$out" && ok "feature finish refuses it before any plan" || no "finish message: $out"; }
 [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && ok "develop did not move" || no "develop moved"
 
 # --- a release branch that holds detached history cannot finish (the check runs before any plan)

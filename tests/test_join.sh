@@ -53,10 +53,10 @@ HF=$T/s/history/app.jsonl
 plainscen() {
   say() { echo "### $*"; "$DA" "$@" 2>&1; echo "rc=$?"; }
   feat plain p1
-  say feature status plain; say feature list; say feature verify plain; say feature finish plain
-  local t; t=$($F finish plain 2>/dev/null | tok)
+  say feature status plain; say feature list; say feature verify plain; say feature finish plain --without-review
+  local t; t=$($F finish --without-review plain 2>/dev/null | tok)
   echo "### plan record"; jq -S 'del(.created, .expires)' "$T/s/plans/$t.json"
-  say feature finish plain --plan "$t" --approved "go ahead"
+  say feature finish plain --without-review --plan "$t" --approved "go ahead"
   echo "### records"; jq -S 'del(.at, .seconds)' "$T/s/releases/app-feature_plain.json" "$T/s/releases/app-develop.json"
   echo "### history"; jq -cS 'del(.id, .started, .ended, .seconds, .load_start, .load_end, .log)' "$HF"
   echo "### marshal"; jq -S '{status, lead}' "$(mrec plain)"
@@ -104,7 +104,7 @@ run $F merge jn feature/nest
   && ok "a join merged into a join counts its members too" || no "nested: rc=$rc $(out)"
 # a third merged with git, past feature merge: finish and verify refuse it
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/jn; git -C "$w" merge -q --no-ff -m "Merge branch 'feature/fc' into feature/jn" feature/fc; git -C "$R" worktree remove --force "$w"
-run $F finish jn
+run $F finish --without-review jn
 { [ "$rc" = 1 ] && contract | grep -q '"code":"join-too-many","exit":1,"verb":"feature finish"' && ! saw '^plan token:'; } \
   && ok "finish refuses a join that holds three features" || no "third at finish: rc=$rc $(out)"
 run $F verify jn
@@ -119,7 +119,7 @@ run $F merge jo feature/fd
 { [ "$rc" = 1 ] && saw 'lead-two' && [ "$(tip feature/jo)" = "$jo0" ]; } && ok "merge refuses a member another lead holds, and the join does not move" || no "other lead at merge: rc=$rc $(out)"
 $F verify jn >/dev/null 2>&1
 "$DA" marshal release fb --as lead-one --note n >/dev/null 2>&1; "$DA" marshal claim fb --as lead-two >/dev/null 2>&1
-run $F finish jn
+run $F finish --without-review jn
 { [ "$rc" = 1 ] && saw 'lead-two' && ! saw '^plan token:'; } && ok "finish refuses a join whose member another lead holds now" || no "other lead at finish: rc=$rc $(out)"
 "$DA" marshal release fb --as lead-two --note n >/dev/null 2>&1; "$DA" marshal claim fb --as lead-one >/dev/null 2>&1
 
@@ -127,7 +127,7 @@ run $F finish jn
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$P" > "$P.new" && mv "$P.new" "$P"
 export QARGI_RUN_TMP=$T/shm; mkdir -p "$QARGI_RUN_TMP" "$T/scr"
 prepared=$("$DA" local prepare --repo "$R" --base feature/fa --slug fa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
-run $F finish jn
+run $F finish --without-review jn
 { [ -n "$orun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' \
     && saw '^  more: feature fa, a member of the join jn, has 1 open run\(s\); finish the join when they are taken in or dropped:$' && saw "^  $orun \(.* fa-task\): " && ! saw '^plan token:'; } \
   && ok "finish refuses while a run of a member is open, and names the member and the run" || no "member run at finish: rc=$rc run=$orun $(out)"
@@ -138,7 +138,7 @@ run $F verify jn
 
 # --- 6. a member that moved since it was merged refuses finish and verify; the plan lists each member and its head under the token
 commit_on feature/fa late.txt
-run $F finish jn
+run $F finish --without-review jn
 { [ "$rc" = 1 ] && contract | grep -q '"code":"join-member-moved","exit":1,"verb":"feature finish"' \
     && saw "^qargi: refused \[join-member-moved\] feature finish: the member feature/fa of feature/jn is at $(tip feature/fa | cut -c1-12), which the join does not hold; nothing was changed$" && ! saw '^plan token:'; } \
   && ok "finish refuses a member that moved since it was merged (join-member-moved)" || no "moved at finish: rc=$rc $(out)"
@@ -153,13 +153,13 @@ git -C "$R" config advice.graftFileDeprecated false
 gf=$(git -C "$R" rev-parse --git-path info/grafts); case $gf in /*) ;; *) gf=$R/$gf;; esac
 ma=$(git -C "$R" log --first-parent --merges --format='%H %s' develop..feature/jn | awk '$0 ~ /feature\/fa. into feature\/jn$/ {print $1; exit}')
 [ -n "$ma" ] && printf '%s %s %s\n' "$ma" "$(git -C "$R" rev-parse "$ma^1")" "$(git -C "$R" rev-parse "$ha^")" > "$gf"
-run $F finish jn
+run $F finish --without-review jn
 { [ -n "$ma" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"finish-graft-file","exit":1,"verb":"feature finish"' && ! saw 'join-member-moved' && ! saw '^plan token:'; } \
   && ok "finish refuses a graft file before the join gate reads the members through it (finish-graft-file, not join-member-moved)" || no "graft before join: rc=$rc ma=$ma $(out)"
 run $F verify jn
 { [ "$rc" = 1 ] && contract | grep -q 'checks=finish-graft-file[,"]'; } && ok "and verify names the graft file first, as finish does" || no "graft before join at verify: rc=$rc $(out)"
 rm -f "$gf"
-run $F finish jn
+run $F finish --without-review jn
 t=$(tokof)
 { [ "$rc" = 0 ] && [ -n "$t" ] && saw '^join of 2 feature\(s\): one finish covers each member at the head named here$' \
     && saw "^  member: feature/fa at ${ha:0:7}, inside the join: it lands with the join when develop holds its head \(feature/fa is deleted, its lease released\); a member that moves before then, or that is checked out outside the worktree root then, is kept and named$" \
@@ -170,16 +170,16 @@ t=$(tokof)
 # --- 7. the finish is cut off after its push; a member moves; the completion lands the other member and keeps the one that moved, naming it
 jq '.branches = {delete_merged: "local+remote"}' "$P" > "$P.new" && mv "$P.new" "$P"
 git -C "$R" push -q origin feature/fa feature/fb feature/jn
-run $F finish jn; t=$(tokof)
+run $F finish --without-review jn; t=$(tokof)
 [ "$rc" = 0 ] && saw "^  member: feature/fb at ${hb:0:7}, inside the join: it lands with the join when develop holds its head \(feature/fb is deleted, origin/feature/fb \(${hb:0:7}\) is deleted, its lease released\)" \
   && ok "with delete_merged local+remote the plan names each member's tip on origin" || no "plan remote: rc=$rc $(out)"
-PUSH_MODE=lie run $F finish jn --plan "$t" --approved "go ahead"
+PUSH_MODE=lie run $F finish --without-review jn --plan "$t" --approved "go ahead"
 [ "$rc" != 0 ] && [ -f "$T/s/finish-intent/app-feature-jn.json" ] && [ "$(jq -c '[.ctx.members[].name]' "$T/s/finish-intent/app-feature-jn.json")" = '["fa","fb"]' ] \
   && ok "a finish cut off after its push keeps the members in its record" || no "cut off: rc=$rc $(out)"
 commit_on feature/fa after.txt; ma=$(tip feature/fa)
-run $F finish jn; t2=$(tokof)
+run $F finish --without-review jn; t2=$(tokof)
 { [ "$rc" = 0 ] && [ -n "$t2" ] && saw 'was cut off' && saw "^  member: feature/fa at ${ha:0:7}: it lands when develop holds its head now"; } && ok "the completion lists the members of the record" || no "resume plan: rc=$rc $(out)"
-run $F finish jn --plan "$t2" --approved "go ahead"
+run $F finish --without-review jn --plan "$t2" --approved "go ahead"
 { [ "$rc" = 0 ] && [ "$(tip feature/fa)" = "$ma" ] && [ "$(tip feature/fb)" = none ] && [ "$(tip feature/jn)" = none ] \
     && saw "^note: member feature/fa is at ${ma:0:7}, which develop does not hold \(it moved after it was merged into the join\): it is kept, and so is its lease; finish it on a run of its own$" \
     && saw "^landed member feature/fb \(develop holds its head ${hb:0:7}\); deleted feature/fb; its lease is released$" && saw '^deleted origin/feature/fb$' \
@@ -191,8 +191,8 @@ run $F finish jn --plan "$t2" --approved "go ahead"
 feat ga ua; feat gb ub; $F start jg >/dev/null 2>&1; $F merge jg feature/ga >/dev/null 2>&1; $F merge jg feature/gb >/dev/null 2>&1
 run $F verify jg
 [ "$rc" = 0 ] && ok "one verify of the join" || no "verify jg: rc=$rc $(out)"
-t=$($F finish jg 2>/dev/null | tok)
-run $F finish jg --plan "$t" --approved "go ahead"
+t=$($F finish --without-review jg 2>/dev/null | tok)
+run $F finish --without-review jg --plan "$t" --approved "go ahead"
 { [ "$rc" = 0 ] && [ "$(tip feature/ga)" = none ] && [ "$(tip feature/gb)" = none ] && [ "$(tip feature/jg)" = none ] && saw '^landed member feature/ga ' && saw '^landed member feature/gb ' \
     && [ "$(jq -r .status "$(mrec ga)")" = finished ] && [ "$(jq -r .status "$(mrec gb)")" = finished ] && [ "$(jq -r .status "$(mrec jg)")" = finished ] \
     && git -C "$R" merge-base --is-ancestor agent/ua develop && git -C "$R" merge-base --is-ancestor agent/ub develop && ! saw 'also changes'; } \
@@ -207,7 +207,7 @@ run $F merge nj feature/nk
   && ok "merge refuses a member that is a join itself (join-other-feature), though the count is two, and the join does not move" || no "join of a join at merge: rc=$rc $(out)"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/nj; git -C "$w" merge -q --no-ff -m "Merge branch 'feature/nk' into feature/nj" feature/nk; git -C "$R" worktree remove --force "$w"
 prepared=$("$DA" local prepare --repo "$R" --base feature/na --slug na-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); nrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
-run $F finish nj
+run $F finish --without-review nj
 { [ -n "$nrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature finish"' && ! saw '^plan token:'; } \
   && ok "finish refuses a join of a join, whose inner feature has a run open" || no "join of a join at finish: rc=$rc run=$nrun $(out)"
 run $F verify nj
@@ -232,7 +232,7 @@ run $F merge sp feature/sa
 { [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature"' && saw '^qargi: refused \[join-other-feature\] feature merge: feature/sp would hold the work of feature/sc, '; } \
   && ok "and refuses to make a join of it then" || no "plain then join: rc=$rc $(out)"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/sj; git -C "$w" merge -q --no-ff -m "bring in sc" feature/sc; git -C "$R" worktree remove --force "$w"
-run $F finish sj
+run $F finish --without-review sj
 { [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature finish"' && saw ' feature finish: feature/sj would hold the work of feature/sc, ' && ! saw '^plan token:'; } \
   && ok "finish refuses a join that holds a third feature merged with another subject" || no "stray at finish: rc=$rc $(out)"
 run $F verify sj
@@ -241,11 +241,11 @@ run $F verify sj
 # --- 11. a member reset after the plan to an older head that develop holds is kept and named: the approval named another head
 feat ka va; feat kb vb; $F start jk >/dev/null 2>&1; $F merge jk feature/ka >/dev/null 2>&1; $F merge jk feature/kb >/dev/null 2>&1
 git -C "$R" push -q origin feature/ka feature/kb feature/jk
-$F verify jk >/dev/null 2>&1; t=$($F finish jk 2>/dev/null | tok); hkb=$(tip feature/kb)
-PUSH_MODE=lie run $F finish jk --plan "$t" --approved "go ahead"
+$F verify jk >/dev/null 2>&1; t=$($F finish --without-review jk 2>/dev/null | tok); hkb=$(tip feature/kb)
+PUSH_MODE=lie run $F finish --without-review jk --plan "$t" --approved "go ahead"
 git -C "$R" update-ref refs/heads/feature/kb "$hkb^1"; okb=$(tip feature/kb)
-t2=$($F finish jk 2>/dev/null | tok)
-run $F finish jk --plan "$t2" --approved "go ahead"
+t2=$($F finish --without-review jk 2>/dev/null | tok)
+run $F finish --without-review jk --plan "$t2" --approved "go ahead"
 { [ -n "$t2" ] && [ "$rc" = 0 ] && git -C "$R" merge-base --is-ancestor "$okb" develop && [ "$(tip feature/kb)" = "$okb" ] && [ "$(tip feature/ka)" = none ] \
     && saw "^note: member feature/kb is at ${okb:0:7}, not at ${hkb:0:7}, the head the plan named: it is kept, and so is its lease$" && ! saw '^landed member feature/kb ' && saw '^landed member feature/ka ' \
     && git -C "$O" rev-parse -q --verify refs/heads/feature/kb >/dev/null && [ "$(jq -r .status "$(mrec kb)")" = active ]; } \
@@ -264,15 +264,15 @@ run $F merge qj feature/qa --resolved
 run $F status qj
 saw "^  member: feature/qa at ${hqa:0:7}, inside the join$" && ok "status names that member" || no "status resolved: $(out)"
 prepared=$("$DA" local prepare --repo "$R" --base feature/qa --slug qa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); qrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
-run $F finish qj
+run $F finish --without-review qj
 { [ -n "$qrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' && saw '^  more: feature qa, a member of the join qj, has 1 open run' && ! saw '^plan token:'; } \
   && ok "and finish refuses while a run of that member is open" || no "resolved member run at finish: rc=$rc run=$qrun $(out)"
 "$DA" local clean "$qrun" --discard >/dev/null 2>&1
 
 # --- 13. a member checked out outside the worktree root when the join lands is not deleted, and keeps its lease: its branch stays open
 git -C "$R" worktree add -q "$T/outside" feature/qa
-$F verify qj >/dev/null 2>&1; t=$($F finish qj 2>/dev/null | tok)
-run $F finish qj --plan "$t" --approved "go ahead"
+$F verify qj >/dev/null 2>&1; t=$($F finish --without-review qj 2>/dev/null | tok)
+run $F finish --without-review qj --plan "$t" --approved "go ahead"
 { [ -n "$t" ] && [ "$rc" = 0 ] && [ "$(tip feature/qj)" = none ] && [ "$(tip feature/qa)" = "$hqa" ] && git -C "$R" merge-base --is-ancestor "$hqa" develop \
     && saw "^note: member feature/qa is checked out in $T/outside: it is not deleted, and so its lease is kept$" && ! saw '^landed member feature/qa ' \
     && [ "$(jq -r .status "$(mrec qa)")" = active ] && [ "$(jq -r .lead.id "$(mrec qa)")" = lead-one ]; } \
@@ -297,7 +297,7 @@ run $F merge oa agent/ow4
 run $F status oa
 { [ "$rc" = 0 ] && ! saw 'finish refuses it'; } && ok "and status names no refusal for it" || no "status own + one: rc=$rc $(out)"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/oa; git -C "$w" merge -q --no-ff -m "Merge branch 'feature/oc' into feature/oa" feature/oc; git -C "$R" worktree remove --force "$w"
-run $F finish oa
+run $F finish --without-review oa
 { [ "$rc" = 1 ] && contract | grep -q '"code":"join-too-many","exit":1,"verb":"feature finish"' && contract | grep -q 'count=3"' && ! saw '^plan token:'; } \
   && ok "finish refuses a join with work of its own and two members merged past feature merge" || no "own + two at finish: rc=$rc $(out)"
 run $F verify oa

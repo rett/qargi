@@ -47,7 +47,7 @@ jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"
 export QARGI_PROJECT=app
 F="$DA feature"
 feat() { $F start "$1" >/dev/null 2>&1; task "$R" "agent/t$1" develop "t$1"; [ -z "${2:-}" ] || plant "$R" "agent/t$1" "$2"; $F merge "$1" "agent/t$1" >/dev/null 2>&1; $F verify "$1" >/dev/null 2>&1; }
-fin() { local t; t=$($F finish "$1" 2>&1 | tok); [ -n "$t" ] || { echo "no plan token for feature finish $1"; return 1; }; $F finish "$1" --plan "$t" --approved go 2>&1; }   # NAME [ENV...]
+fin() { local t; t=$($F finish --without-review "$1" 2>&1 | tok); [ -n "$t" ] || { echo "no plan token for feature finish $1"; return 1; }; $F finish --without-review "$1" --plan "$t" --approved go 2>&1; }   # NAME [ENV...]
 
 # 1. a clean feature: the scan of origin's develop..the merge passes and the finish lands
 feat clean
@@ -71,7 +71,7 @@ nokey "$out" && ok "and no part of the key is printed" || no "the key reached th
 # 3. a PATH without gitleaks: a scan that did not run refuses (outcome not-run), nothing moved
 feat nogl
 before=$(refs)
-t=$($F finish nogl 2>&1 | tok); out=$(PATH=$PATH_NOGL $F finish nogl --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review nogl 2>&1 | tok); out=$(PATH=$PATH_NOGL $F finish --without-review nogl --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && refused finish-secret-scan "feature finish" "$out" && grep -q 'outcome=not-run not_allowed=0' <<<"$out" && grep -q 'did not pass: secret-scan fail: gitleaks is not on PATH' <<<"$out" \
   && [ "$(refs)" = "$before" ] && [ ! -e "$T/s/finish-intent/app-feature-nogl.json" ] \
   && ok "feature finish without gitleaks on PATH is refused (finish-secret-scan, not-run): a missing scan is a failed check, and nothing moved" || no "no gitleaks: rc=$rc $out"

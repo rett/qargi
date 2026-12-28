@@ -220,6 +220,25 @@ class Skips(unittest.TestCase):
         self.case(["x"], ["a", "b", "c"], "short", ["x"], ["a", "b", "c"])
 
 
+class LocalSkips(Scratch):
+    A, B = "a" * 16, "b" * 16
+
+    def judge(self, record):
+        got = R.local_skips(record, self.path("p.skips-%s.json" % self.A))
+        return got["ok"], got["what"]
+
+    def test_a_suite_that_never_reported_is_held_to_nothing(self):
+        for other in ("pq", "p.x"):
+            self.write("%s.skips-%s.json" % (other, self.B), "")
+        self.assertEqual((True, "silent"), self.judge({}))
+
+    def test_one_that_reported_under_another_identity_has_to_report(self):
+        self.write("p.skips-%s.json" % self.B, "")
+        self.assertEqual((False, "missing"), self.judge({}))
+        self.assertEqual((True, None), self.judge({"skips": []}))
+        self.assertEqual((False, "first"), self.judge({"skips": ["a: b"]}))
+
+
 class Lock(Scratch):
     def lock(self, text):
         self.write("lock/pid", text)

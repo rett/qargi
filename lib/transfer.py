@@ -917,6 +917,7 @@ GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no
               "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
               "owner", "grants", "release.tag_sign",   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
               "lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys",   # the push answers (lib/gated_answers.py PUSH_ANSWERS): a widening in project set or unset takes a plan token and the owner's words
+              "push_request",           # REQUEST_HELD, below
               "review.trailer_policy", "repo.long_lived", "upstream",   # with review.reject_trailers the attribution rule (TRAILER_HELD, below)
               "test_command", "gates", "release.test_command")   # the checks (lib/gated_answers.py CHECK_ANSWERS): every change in project set or unset takes a plan token and the owner's words
 OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
@@ -925,7 +926,9 @@ PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin
 # release, branches.push_features, push_develop and develop_deploys). The stored value stays in both directions, also where the archive lacks the key (an absent push_develop is
 # true, wider than a stored false), and none stored means none is taken: a new machine gets no grant from an archive, the owner sets it again with words
 PUSH_HELD = ("lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys")
-HELD_WHOLE = OWNER_HELD + PIN_HELD + PUSH_HELD
+# held whole too: it names the directory whose files are read as the answers to a push request, and the paths that only the owner sends first
+REQUEST_HELD = ("push_request",)
+HELD_WHOLE = OWNER_HELD + PIN_HELD + PUSH_HELD + REQUEST_HELD
 # The attribution rule (lib/gated_answers.py TRAILER_ANSWERS): while the stored rule is on, weakening it takes a plan token and the owner's words in project set
 # and unset, so an archive never does. The stored review.trailer_policy and review.reject_trailers stay as they are, also where the archive lacks them; the
 # stored repo.long_lived and upstream stay where the archive's would keep commits out of a finish's reading that are read now. While the stored rule is off, or
@@ -1353,10 +1356,11 @@ def cmd_import(args):
     raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k != REPO_PATH and k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and k not in CHECK_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
+        lead = [k for k in keys if k != REPO_PATH and k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and k not in REQUEST_HELD and k not in CHECK_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
         pushed = [k for k in keys if k in PUSH_HELD]
+        asked = [k for k in keys if k in REQUEST_HELD]
         ruled = [k for k in keys if k in TRAILER_HELD and k not in lead]
         checks = [k for k in keys if k in CHECK_HELD]
         if checks:
@@ -1382,6 +1386,9 @@ def cmd_import(args):
             print("note: %s would add, change or remove %s, the push answers (what is pushed to origin without the owner being asked each time), which only qargi "
                   "project set and unset change, a widening with a plan token and the owner's words; the stored value stays, also where the archive lacks it, and "
                   "none is added" % (path, ", ".join(pushed)), file=sys.stderr)
+        if asked:
+            print("note: %s would add, change or remove %s, where the push requests of this machine go and where their answers are read, which only qargi project set and unset "
+                  "change; the stored value stays, also where the archive lacks it, and none is added" % (path, ", ".join(asked)), file=sys.stderr)
         if ruled:
             print("note: %s would change %s, the answers of the attribution rule (which commits a finish refuses for an attribution line), which is on here: only "
                   "qargi project set and unset change it, a weakening with a plan token and the owner's words; the stored value stays, also where the archive "

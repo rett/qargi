@@ -25,6 +25,7 @@ printf '%s\n' "$(sed '/"revise"/d' "$HF")" > "$HF"
 plan fa
 rows='  review: accept at this head (s0000000000000002, 2026-01-01T00:00:02Z)
   suite: a pass at this head, and no run of it that did not pass
+  skips: the suite does not report lines that it did not run
   paths: none of the 1 changed path(s) is one the owner is asked about
   rule: finish is auto and autonomy is act for app
   seat: the project has no seat
@@ -90,8 +91,11 @@ rules person finish '"ask"'; review fa revise; s0=$(state fa); finish fa --plan 
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && grep -q 'rule: needs words: ' "$T/e" && [ "$(state fa)" = "$s0" ] && ok "a missing review goes before the words, and both are named" || no "two: $(out)"
 cp "$T/hist" "$HF"; norules
 # a member run
-s0=$(state fa); run env QARGI_MEMBER_RUN=1 "$DA" feature finish fa --plan "$TOK"
-[ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state fa)" = "$s0" ] && ok "a member run is refused" || no "member: rc=$rc $(out)"
+s0=$(state fa); for o in "" "--plan $TOK" "--plan $TOK --approved yes" "--without-review --plan $TOK --approved yes" "--dry-run"; do
+  # shellcheck disable=SC2086  # the options are words
+  run env QARGI_MEMBER_RUN=1 "$DA" feature finish fa $o
+  [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state fa)" = "$s0" ] && ok "a member run is refused (${o:-the plan})" || no "member $o: rc=$rc $(out)"
+done
 # a revise that arrives while the merge is made
 printf '#!/bin/sh\ncat "%s" >> "%s"\n' "$T/late" "$HF" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
 review fa revise; tail -n 1 "$HF" > "$T/late"; cp "$T/hist" "$HF"; s0=$(state fa); finish fa --plan "$TOK"
@@ -116,19 +120,59 @@ plan fb; saw '^  review: missing: ' && refused fb finish-needs-review "" "the si
 review fb; plan fb; commit_on develop 'echo d > d.txt'; s0=$(state fb); finish fb --plan "$TOK"
 [ "$rc" = 1 ] && saw 'develop has moved on' && [ "$(state fb)" = "$s0" ] && ok "a develop that moved after the plan is refused, as with words" || no "moved develop: rc=$rc $(out)"
 "$DA" feature sync fb >/dev/null 2>&1; verify fb; review fb
-# with words nothing of this is asked: no sign-off, the rule ask, no set-up answer
+# with words for a finish without a review nothing of this is asked: no sign-off, the rule ask, no set-up answer
 printf '%s\n' "$(sed '/"entry_kind":"review"/d' "$HF")" > "$HF"; rules person finish '"ask"'; answers 'del(.branches)'; plan fb
-saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
-saw "^what a yes covers: the merge of feature/fb at $(tip feature/fb | cut -c1-7), on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch. Nobody has signed off this head" && ok "  and in plain words what a yes covers" || no "what a yes covers: $(out)"
-h=$(tip feature/fb) d0=$(tip develop) id=$(jq -r --arg h "$(tip feature/fb)" 'select(.entry_kind == "suite" and .head == $h and .result == "pass") | .id' "$HF" | tail -n 1); finish fb --plan "$TOK" --approved "yes"; m=$(tip develop)
-facts="app fb merge $m head $h tree $(git -C "$R" rev-parse "$m^{tree}") develop-before $d0 suite-run $id review none, with the owner's words, unmet review,rule,deploy,origin"
-[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|$facts" ] && [ "$(begun)" = 1 ] \
+saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^the owner's words do not stand for the missing review; .*: qargi feature finish fb --without-review shows its plan$" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
+plan fb --without-review; saw "^what a yes covers: a finish without a review: the merge of feature/fb at $(tip feature/fb | cut -c1-7), on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch$" && ok "  and in plain words what a yes covers" || no "what a yes covers: $(out)"
+h=$(tip feature/fb) d0=$(tip develop) id=$(jq -r --arg h "$(tip feature/fb)" 'select(.entry_kind == "suite" and .head == $h and .result == "pass") | .id' "$HF" | tail -n 1); finish fb --without-review --plan "$TOK" --approved "yes"; m=$(tip develop)
+facts="app fb merge $m head $h tree $(git -C "$R" rev-parse "$m^{tree}") develop-before $d0 suite-run $id review none, with the owner's words for a finish without a review, unmet review,rule,deploy,origin"
+[ "$rc" = 0 ] && [ "$(otip develop)" = "$(tip develop)" ] && [ "$(tip feature/fb)" = none ] && [ "$(tail -n 1 "$S/audit.log" | jq -r '.approved + "|" + .detail')" = "yes|$facts" ] && [ "$(begun)" = 2 ] \
   && ok "with the owner's words no condition stops the finish, and the audit line says what it went by and what was not met" || no "with words: rc=$rc $(out)"
-saw "^note: feature/fb has no sign-off at its head ${h:0:7}; the owner's words let it go without a review" && ok "  and a note says that it went without a review" || no "note: $(out)"
+saw "^note: feature/fb goes without a review, on the owner's words for that \(review: missing: none at this head" && ok "  and a note says that it went without a review" || no "note: $(out)"
 norules; cp "$T/answers" "$P"
 feature fc 'echo c > c.txt'; verify fc; review fc; rules person finish '"ask"'; plan fc; PUSH_MODE=lie finish fc --plan "$TOK" --approved "yes"; norules; plan fc; finish fc --plan "$TOK" --approved "go on"
 [ "$rc" = 0 ] && ! saw '^note: .*no sign-off' && [[ $(tail -n 1 "$S/audit.log" | jq -r .detail) == "app fc merge $(tip develop) "*" review "[0-9a-f]*", with the owner's words, unmet rule" ]] \
   && ok "a finish with words that was cut off says what was not met when it began" || no "completed with words: rc=$rc $(out) $(tail -n 1 "$S/audit.log")"
-rules person finish '"ask"'
+norules
+
+# --- the lines that the suite left out, held to the list of develop (docs/reference/skip-report.md)
+left() { printf '%s\n' "$@" > "$T/skips"; }      # what the next run of the suite says of itself
+list() { cat "$S/releases/"app.skips-*.json 2>/dev/null | jq -r '.skips | join(",")'; }
+answers ".test_command = \"cat $T/skips >> \\\"\$SUITE_SKIPS\\\"\""; left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' end
+feature sa 'echo a > sa.txt'; verify sa; review sa; plan sa
+saw "^needs the owner's words: skips$" && saw '^  skips: needs words: 4 line\(s\) were not run, and no list of develop says that they are not run here: acl: no tool; group: one only; zsh: none; fish: none$' \
+  && saw ', and that the lines this run did not run become the list of develop$' && refused sa finish-needs-words skips "lines not run, and no list of develop yet" || no "first list: $(out)"
+plan sa; old=$TOK; left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' 'new: x' end; verify sa; finish sa --plan "$old" --approved "yes"
+[ "$rc" = 1 ] && [ "$(code)" = plan-stale ] && saw 'skips' && [ -z "$(list)" ] && ok "  a yes covers the lines that the plan named, and no others" || no "other lines: rc=$rc $(out)"
+left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' end; verify sa; plan sa; finish sa --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(list)" = 'acl: no tool,group: one only,zsh: none,fish: none' ] && saw '^note: the 4 line\(s\) that this run did not run are the list of develop from now on' && ok "  with the owner's words they are the list" || no "list by words: rc=$rc $(list) $(out)"
+feature sb 'echo b > sb.txt'; left 'acl: no tool' 'group: one only' 'signer: uid 0 is not mapped' end; verify sb; review sb; plan sb
+refused sb finish-needs-words skips "a pass that left out a line that develop ran"
+grep -qE "skips: needs words: 1 line\(s\) were not run that ran at develop $(tip develop | cut -c1-7): signer: uid 0 is not mapped$" "$T/why" && ok "  the refusal names that line and no other" || no "skips text: $(cat "$T/why")"
+run "$DA" release verify 0.2.0; [ "$rc" = 0 ] && [ "$(list)" = 'acl: no tool,group: one only,zsh: none,fish: none' ] && saw '^note: the list of the lines that develop does not run stays what it was, .*signer: uid 0' && ok "  a run on develop does not make it part of the list either" || no "release verify: rc=$rc $(list) $(out)"
+left 'acl: no tool'; verify sb; plan sb; ! saw 'become the list of develop' && ok "a run without a report makes no list, and the plan promises none" || no "promised list: $(out)"
+refused sb finish-needs-words skips "a pass without a complete report, where develop has a list"
+left 'acl: no tool' end; verify sb; plan sb; refused sb finish-needs-words skips "a report that lost more than half of the list"
+left 'acl: no tool' 'group: one only' end; verify sb; plan sb; finish sb --plan "$TOK"
+[ "$rc" = 0 ] && [ "$(tip feature/sb)" = none ] && [ "$(list)" = 'acl: no tool,group: one only' ] && ok "a pass with lines of the list alone needs no words, and the list loses what it ran" || no "fewer lines: rc=$rc $(list) $(out)"
+feature sc 'echo c > sc.txt'; verify sc; review sc; f=$(ls "$S/releases/"app.skips-*.json); cp "$f" "$T/list"; echo '{' > "$f"; plan sc
+refused sc finish-needs-words skips "a list that cannot be read"; cp "$T/list" "$f"
+plan sc; left 'acl: no tool' 'group: one only' 'signer: uid 0 is not mapped' end; verify sc; s0=$(state sc); finish sc --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(state sc)" = "$s0" ] && ok "a later run that left out more is seen by the apply" || no "later run: rc=$rc $(out)"
+
+# the list grows by the lines that a plan with words named, and by no others
+short='acl: no tool,group: one only'; both="$short,signer: gone"
+cut() { PUSH_MODE=lie finish "$@"; [ "$rc" = 1 ] && [ -e "$S/finish-intent/app-feature-$1.json" ] || no "(setup) $1 was not cut off: rc=$rc $(out)"; }
+left 'acl: no tool' 'group: one only' end; feature sd 'echo d > sd.txt'; verify sd; review sd; plan sd; cut sd --plan "$TOK"
+left 'acl: no tool' 'group: one only' 'signer: gone' end; verify sd; plan sd; finish sd --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(tip feature/sd)" = none ] && [ "$(list)" = "$short" ] && saw '^note: the list of the lines .* stays what it was, .*signer: gone' && ok "words for a completion do not put a line on the list that no plan named" || no "list by a completion: rc=$rc $(list) $(out)"
+feature se 'echo e > se.txt'; verify se; review se; plan se
+printf '#!/bin/sh\njq ".skips += [\\"late: 1\\"]" "%s" > "%s" && cat "%s" > "%s"\n' "$S/releases/app-feature_se.json" "$T/r" "$T/r" "$S/releases/app-feature_se.json" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
+finish se --plan "$TOK" --approved "yes"; rm "$R/.git/hooks/commit-msg"
+[ "$rc" = 0 ] && jq -e '.skips | index("late: 1")' "$S/releases/app-develop.json" >/dev/null && [ "$(list)" = "$short" ] && ok "nor do words when the record changed after the token was checked" || no "race: rc=$rc $(list) $(out)"
+feature sf 'echo f > sf.txt'; verify sf; review sf; plan sf; cut sf --plan "$TOK" --approved "yes"; plan sf; finish sf --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(list)" = "$both" ] && ok "the lines that the words of a cut-off finish covered are the list once it is completed" || no "completed list: rc=$rc $(list) $(out)"
+# another test command has no list yet
+answers '.test_command = "true"'; feature sg 'echo g > sg.txt'; verify sg; review sg; plan sg; refused sg finish-needs-words skips "no report under a new test command, where the suite left one before"
 
 exit $fail

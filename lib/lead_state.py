@@ -47,7 +47,7 @@ import lock and the lock of the project's answers of lib/answers_lock.py, the pa
 lock), plans again, applies exactly that plan and writes the audit line lead-state-import with the bundle's digest. Approvals, seals and
 acceptances are withheld unless this seat holds the same already (withhold_approvals, withhold_acceptances, unseal_provider); a path answer is
 taken only relative, or absolute below QARGI_HOME/memory or the repository, never with `..` (path_answer_ok); the gated
-and owner answers, the push answers (branches.push_features, branches.push_develop and branches.develop_deploys; lead.push never travels), the attribution rule when it is on here and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
+and owner answers, the push answers (branches.push_features, push_develop and develop_deploys; lead.push never travels), push_request, the attribution rule when it is on here and the seat marker keep this seat's value (gate_answers, _held_exact) and the project id is checked (check_ids); the
 signers, the switch and the accepted marks of the marshal are written only where this seat holds the same file; the cut, intent and
 receipt records of the releases are archived as facts below $STATE/lead-state/imported/, where no release verb reads them. On a seat
 in use the answers are merged (this seat's value wins, the bundle adds what is missing), the links are merged, and a file of another
@@ -116,6 +116,7 @@ NOT_CARRIED = (
     ("state", "ref-journal.jsonl", "the ref journal of this repository's rewrites (qargi ref): it names commits of this clone; the new seat journals its own"),
     ("state", "suite-queue", "the queue of whole-suite runs of this machine"),
     ("state", "suite-remote", "the whole-suite runs this machine made for other hosts and their signed results (qargi suite serve): each host has taken what it asked for"),
+    ("state", "push-requests", "the push requests sent from this machine and their answers (qargi push-request): settle them before the move; to send one again, copy its files by hand"),
     ("state", "rules-delivered", "when a session here was last given the owner's rules (qargi prefs show)"),
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),
@@ -2736,6 +2737,8 @@ def held_why(key, T, rule_on=False):
         return "an owner answer: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.PUSH_HELD:
         return "a push answer: only qargi project set changes it, a widening with a plan token and the owner's words"
+    if key in T.REQUEST_HELD:
+        return "where the push requests of this seat go and where their answers are read: only qargi project set and unset change it"
     if key in T.CHECK_HELD:
         return "a check of the project: only qargi project set and unset change it, with a plan token and the owner's words"
     if key in T.TRAILER_HELD and rule_on:

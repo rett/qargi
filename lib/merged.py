@@ -17,7 +17,7 @@ the tip, and a branch the lead did not make settles nothing. A rewrite is the le
 `qargi ref record --rewrite` (verb ref:rewrite, the same tree) in $STATE/ref-journal.jsonl: the journal is followed from TIP, line by line, to
 the last rewrite of each commit, and the run is merged when any commit on that path is. A word that is not a full hex name never reaches git,
 so an option-like text cannot become an option of for-each-ref; the value is given in the --contains=VALUE form and the ref patterns after --.
-Read-only; python3 -I, standard library only. lib/local.sh (merged_tip) runs it, and lib/lead_usage.py imports it."""
+Read-only; python3 -I, standard library only. lib/local.sh (merged_tip) runs it, and lib/run_state.py imports it."""
 import importlib.util, json, os, re, subprocess, sys
 
 HEX = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")

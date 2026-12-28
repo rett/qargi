@@ -498,19 +498,30 @@ wt_of() { local w; w=$(held "$1"); [ -n "$w" ] && wt_in_root "$w" && echo "$w"; 
 need_free_wt() {
   local w; w=$(wt_of "$1")
   if [ -n "$w" ]; then
-    [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || die "$1 is checked out in $w, which has uncommitted changes: commit or discard them there first"
+    ! wt_dirty "$w" >/dev/null || die "$1 is checked out in $w, which has uncommitted changes: commit or discard them there first"
     return 0
   fi
   need_free "$1"
 }
-# wt_dirty WORKTREE -> 0 with the reason when it has uncommitted changes, which may be the files that a removal cut off half way deleted
-wt_dirty() { [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ] || return 1; echo "it has uncommitted changes, or a removal of it was cut off and had deleted files (git status in it lists them, git restore FILE brings one back)"; }
+# wt_dirty WORKTREE -> 0 with the reason when it has uncommitted changes, which may be the files that a removal cut off half way deleted. Without a .git file git would answer
+# for a repository above the directory: such a worktree is not dirty but stuck (wt_torn)
+wt_dirty() { [ -e "$1/.git" ] && [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ] || return 1; echo "it has uncommitted changes, or a removal of it was cut off and had deleted files (git status in it lists them, git restore FILE brings one back)"; }
 # wt_follow BRANCH NEW -> after BRANCH moved to NEW by update-ref: the clean worktree under the root that holds it is brought along
-wt_follow() { local w; w=$(wt_of "$1"); [ -z "$w" ] || git -C "$w" reset -q --hard "$2" || echo "qargi: warning: could not bring the worktree $w up to date with $1" >&2; }
+wt_follow() { local w; w=$(wt_of "$1"); [ -z "$w" ] || { ! wt_torn "$w" >/dev/null && git -C "$w" reset -q --hard "$2"; } || echo "qargi: warning: could not bring the worktree $w up to date with $1" >&2; }
+# wt_torn WORKTREE -> 0 with the reason, and the way back that loses nothing, when git does not know the directory as a worktree although the repository lists it. One
+# whose directory is gone is not: git removes it from the list, and nothing can be lost
+wt_torn() {
+  local r; r=$(printf %q "$REPO")
+  if [ ! -e "$1" ]; then return 1
+  elif [ ! -e "$1/.git" ]; then echo "its .git file is gone, as after a removal that was cut off, so git can say nothing of the files in it (git -C $r worktree repair writes it again and deletes nothing)"
+  elif ! git -C "$1" rev-parse --absolute-git-dir >/dev/null 2>&1; then echo "its .git file does not lead to the repository (git -C $r worktree repair writes it again and deletes nothing)"
+  else return 1; fi
+}
 # wt_stuck WORKTREE -> 0 with the reason, and what clears it, when git would not remove the worktree, or would take another worktree of the repository with it. Asked before a removal:
 # one that fails half way has deleted files already
 wt_stuck() {
   local l d in='' q; q=$(printf %q "$1")
+  ! wt_torn "$1" || return 0
   while IFS= read -r l; do
     case $l in
       "worktree $1") in=1;;
@@ -549,7 +560,7 @@ wt_files() {
 # wt_said TEXT -> the reason why not, of what wt_files and lib/run_archive.py said together
 wt_said() { local l; l=$(grep -m1 '^not archived: ' <<<"$1") || l="not archived: ${1%%$'\n'*}"; echo "$l"; }
 # wt_count WORKTREE -> "FILES BYTES STAMP" of them; 1 with the reason when the worktree cannot go: wt_stuck, or files that cannot be archived
-wt_count() { local out; ! wt_stuck "$1" || return 1; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { out=$(wt_said "$out"); echo "its ignored or untracked files cannot be archived: ${out#not archived: }"; return 1; }; echo "$out"; }
+wt_count() { local out; [ -e "$1" ] || { echo "its directory is gone (git -C $(printf %q "$REPO") worktree prune takes it off the list)"; return 1; }; ! wt_stuck "$1" || return 1; out=$(set -o pipefail; { wt_files "$1" | python3 -I "$QARGI_TOOL/lib/run_archive.py" count "$1"; } 2>&1) || { out=$(wt_said "$out"); echo "its ignored or untracked files cannot be archived: ${out#not archived: }"; return 1; }; echo "$out"; }
 # wt_archive BRANCH WORKTREE COUNTED AUDIT-VERB -> 0 when the worktree may go: the files wt_count counted for the plan are in an archive and are still the same. Else the reason, and 1
 wt_archive() {
   local out n=${3%% *} name=worktree-${1//[!A-Za-z0-9._-]/-}
@@ -1188,13 +1199,13 @@ suite_mode() {
 # long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
 # (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
 # chooses). `feature finish` reads both to write its proof line (proof_line). With a skip report from every command of the run it holds `skips` (suite_skips).
-# A run of develop is also the new skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
+# A run of develop may become the skip reference of its identity (skips_reference_keep). A record that cannot be made or written ends the verb with status 1. After a
 # pass the record of an earlier run stays. After a fail it goes: an older pass of the same commit would let `feature finish` merge although the newest run failed.
 record_suite() {
   local j
   j=$(suite_record "$2" "$3" "$4") || j=''
   record_keep "$1" "$2" "$3" <<<"$j"
-  [ "$1" != develop ] || skips_reference_keep <<<"$j"
+  [ "$1" != develop ] || skips_reference_keep "" <<<"$j"
 }
 # record_keep BRANCH SHA RESULT -> the record on standard input (empty: it could not be made) becomes the record of BRANCH, or the verb ends as record_suite says
 record_keep() {
@@ -1225,15 +1236,29 @@ rdir_put() {
 # skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and
 # the id of verify.environment, empty when off). The dot after the project keeps it apart from every record (rec: PROJECT-BRANCH.json); no release verb reads it.
 skips_reference() { printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -c1-16)"; }
-# skips_reference_keep -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on: the cases that a run
-# on this host leaves out, {sha, at, command, environment_id, skips}. Only a pass that holds `skips` is one; after any other record the reference stays what it was. It
-# decides nothing, so a file that cannot be written is a warning.
+# skips_local -> the record on standard input held to the skip reference of its identity (lib/suite_remote.py local_skips), as JSON; {"ok": false, "text"} when it cannot be
+skips_local() {
+  local j out; j=$(cat)
+  out=$(python3 -I "$(dirname "$HISTW")/suite_remote.py" local --reference "$(skips_reference "$(jq -r '.command // ""' <<<"$j")" "$(jq -r '.environment.id // ""' <<<"$j")")" <<<"$j" 2>/dev/null) || out=''
+  jq -ce 'select((.ok | type) == "boolean" and (.text | type) == "string")' <<<"$out" 2>/dev/null || jq -c '{ok: false, text: (.text? // "the list of the lines that develop did not run could not be read")}' <<<"${out:-null}"
+}
+# skips_digest -> what a plan binds the owner's words to: the lines not run in the record on standard input
+skips_digest() { jq -c .skips | sha256sum | cut -c1-40; }
+# skips_reference_keep [DIGEST] -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on (docs/reference/skip-report.md).
+# It stays what it was after a record that is no pass with `skips`, and after a pass that left out more than it has, unless DIGEST (skips_digest) says that the owner's words were given for a plan
+# with just these lines.
 skips_reference_keep() {
-  local j f
+  local j f held why
   j=$(jq -c 'select(.result == "pass" and (.skips | type) == "array") | {sha, at, command, environment_id: (.environment.id // null), skips}' 2>/dev/null) || j=''
   [ -n "$j" ] || return 0
+  held=$(jq -c '. + {environment: {id: .environment_id}}' <<<"$j" | skips_local); why=''
+  if [ "$(jq -r .ok <<<"$held")" != true ]; then
+    why=$(jq -r .text <<<"$held")
+    [ "${1:-}" = "$(skips_digest <<<"$j")" ] || { echo "note: the list of the lines that develop does not run stays what it was, and changes only with a finish on the owner's words for these lines: $why"; return 0; }
+  fi
   f=$(skips_reference "$(jq -r '.command' <<<"$j")" "$(jq -r '.environment_id // ""' <<<"$j")")
-  rdir_put "$f" <<<"$j" || echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2
+  rdir_put "$f" <<<"$j" || { echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2; return 0; }
+  [ -z "$why" ] || echo "note: the $(jq '.skips | length' <<<"$j") line(s) that this run did not run are the list of develop from now on, on the owner's words: $why"
 }
 # skips_read FILE [GATE] -> the cases of one skip report as a JSON array of strings, in the order written and with repeats, each after "GATE: " when GATE is given; `null`
 # when it is no report: no file, a link, or a last line that is not a whole line `end` (the suite stopped before it was done). An empty line is no case. A second `end`

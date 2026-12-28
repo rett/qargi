@@ -632,14 +632,14 @@
       "next": {"lead": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here", "host": "find what made the merge differ (a replace ref of the feature head, a hook, a record of another head), remove the cause, run qargi feature verify NAME on the head, then run {verb} again; develop and its whole-suite record were not changed here"}
     },
     "finish-needs-review": {
-      "rule": "feature finish goes without the owner's words only when a sign-off accepted exactly the head it merges",
-      "why": "nobody is asked then, so somebody else has read the change: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for",
+      "rule": "feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review",
+      "why": "somebody else has read the change before others get it: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for, and an approval of the finish in general does not replace it",
       "class": "approval",
       "exit": 1,
       "status": "live",
       "fields": {"branch": "ref", "head": "sha"},
-      "message": "{branch} has no sign-off at its head {head} that counts, and this finish has no words of the owner",
-      "next": {"lead": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner", "host": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner"}
+      "message": "{branch} has no sign-off at its head {head} that counts, and nobody has asked the owner for a finish without a review",
+      "next": {"lead": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner. Only when the owner said exactly that, a finish without a review: qargi feature finish NAME --without-review shows the plan to ask with, and applies with --plan TOKEN --approved WORDS", "host": "get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner. Only when the owner said exactly that, a finish without a review: qargi feature finish NAME --without-review shows the plan to ask with, and applies with --plan TOKEN --approved WORDS"}
     },
     "finish-needs-words": {
       "rule": "feature finish goes without the owner's words only when all of its conditions hold",
@@ -712,7 +712,7 @@
       "next": {"lead": "reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands", "host": "reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands"}
     },
     "push-secret-scan": {
-      "rule": "a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes",
+      "rule": "a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) or writes a request for such a push (push-request feature and develop) goes on only when the secret scan of what the push sends passes",
       "why": "a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push",
       "class": "feature",
       "exit": 1,
@@ -829,7 +829,7 @@
       "status": "live",
       "fields": {"project": "name", "cause": "enum:none,not-in-history"},
       "message": "feature verify --on: {project} has no list of the lines not run here that the feature can be compared with ({cause}); nothing was sent or run",
-      "next": {"lead": "a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it (qargi feature verify NAME), or run qargi release verify VERSION; for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again", "host": "a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it (qargi feature verify NAME), or run qargi release verify VERSION; for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again"}
+      "next": {"lead": "a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it on the owner's words (qargi feature verify NAME; a list with lines in it is made or gets more of them in no other way); for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again", "host": "a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it on the owner's words (qargi feature verify NAME; a list with lines in it is made or gets more of them in no other way); for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again"}
     },
     "remote-verify-skips": {
       "rule": "A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list",
@@ -3534,6 +3534,164 @@
       "fields": {},
       "message": "the target carries no valid signature of a key in use on this host, and the owner's rule upgrade_signed asks for one; nothing was changed",
       "next": {"lead": "upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)", "host": "upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)"}
+    },
+    "push-request-unset": {
+      "rule": "a push request needs the project answer push_request, with mailbox, project and role",
+      "why": "without it nothing says where the answers arrive and which of them are for this lead, and a request whose answer cannot be read must not be sent",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the project answer push_request is missing or incomplete, so there is no way out for a request; nothing was sent",
+      "next": {
+        "lead": "where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{\"mailbox\": \"/path/mailbox\", \"project\": \"NAME\", \"role\": \"ROLE\"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish",
+        "host": "where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{\"mailbox\": \"/path/mailbox\", \"project\": \"NAME\", \"role\": \"ROLE\"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish"
+      }
+    },
+    "push-request-shape": {
+      "rule": "a push request is written only for commits that the program outside takes by the form",
+      "why": "what is refused there comes back late and without the session's context, so everything that can be checked here is checked before anything is written; a check that fails or cannot be made refuses, and nothing waives it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "verb": "verb",
+        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size"
+      },
+      "message": "{verb}: the commits do not fit a push request ({cause}); nothing was sent",
+      "next": {
+        "lead": "mend what the line above names, verify the feature again when its commits changed, and run {verb} again",
+        "host": "mend what the line above names, verify the feature again when its commits changed, and run {verb} again"
+      }
+    },
+    "push-request-no-finish": {
+      "rule": "a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way",
+      "why": "the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "nothing shows that feature finish made this merge; nothing was sent",
+      "next": {
+        "lead": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand",
+        "host": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand"
+      }
+    },
+    "push-request-final": {
+      "rule": "a commit whose answer cannot change is not requested again",
+      "why": "a commit whose run failed stays failed under every branch name and with every new request, and a request that the program does not support stays unsupported",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref",
+        "word": "enum:run-failed,not-supported"
+      },
+      "message": "{branch}: this commit was answered {word}, which a further request does not change; nothing was sent",
+      "next": {
+        "lead": "do what the line under more says; a new commit is verified and requested",
+        "host": "do what the line under more says; a new commit is verified and requested"
+      }
+    },
+    "push-request-suite": {
+      "rule": "a push request needs the whole-suite result that feature finish needs",
+      "why": "a pass counts only for the tree it ran on, with the tests and the environment as they are now",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref",
+        "head": "sha"
+      },
+      "message": "the whole suite has no pass of {branch} at {head} that counts; nothing was sent",
+      "next": {
+        "lead": "run qargi feature verify NAME at that head and let it pass, then request again",
+        "host": "run qargi feature verify NAME at that head and let it pass, then request again"
+      }
+    },
+    "push-request-open": {
+      "rule": "one push request is open at a time",
+      "why": "the program outside reads only the newest commit of the request branch, so a second request could hide one that it has not read",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "the request of {branch} has no answer yet; nothing was sent",
+      "next": {
+        "lead": "read the answers (qargi push-request answer); when none came for long, send the open request again as the line above says. When the person says that none will come, they close it with qargi push-request looked",
+        "host": "read the answers (qargi push-request answer); when none came for long, send the open request again as the line above says. When the person says that none will come, they close it with qargi push-request looked"
+      }
+    },
+    "push-request-unclear": {
+      "rule": "after an unclear answer nothing is sent, of whatever branch, before a person has looked",
+      "why": "nobody knows whether origin took the commit; a word that this version does not know and an answer that cannot be read are no better",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "the last answer about {branch} needs a person; nothing was sent",
+      "next": {
+        "lead": "show the person qargi push-request answer. They look at origin; then qargi push-request looked prints a plan, and with --plan TOKEN --approved and their words the same request may be sent again",
+        "host": "show the person qargi push-request answer. They look at origin; then qargi push-request looked prints a plan, and with --plan TOKEN --approved and their words the same request may be sent again"
+      }
+    },
+    "push-request-branch": {
+      "rule": "the request branch holds requests only and is never checked out",
+      "why": "a commit on it with other files is refused outside, and work done on it would be lost or merged by mistake",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "{branch} cannot take a request; nothing was sent",
+      "next": {
+        "lead": "leave the branch in the work tree that holds it (git switch), or name another one: qargi project set PROJECT push_request.branch NAME",
+        "host": "leave the branch in the work tree that holds it (git switch), or name another one: qargi project set PROJECT push_request.branch NAME"
+      }
+    },
+    "push-request-mailbox": {
+      "rule": "a push request is sent only when the answers can be read",
+      "why": "the answers say whether a request may be sent again",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the mailbox of the answers cannot be read; nothing was sent",
+      "next": {
+        "lead": "see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it",
+        "host": "see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it"
+      }
+    },
+    "push-request-record": {
+      "rule": "a kept push request is sent again byte for byte",
+      "why": "the program outside knows a request by its bytes and its nonce, so a changed one is another request",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "a kept push request is damaged; nothing was sent",
+      "next": {
+        "lead": "tell the person, who looks at origin: what is kept can no longer show what was sent. Move the files of that request out of STATE/push-requests/PROJECT once they know what origin holds",
+        "host": "tell the person, who looks at origin: what is kept can no longer show what was sent. Move the files of that request out of STATE/push-requests/PROJECT once they know what origin holds"
+      }
+    },
+    "push-request-none": {
+      "rule": "qargi push-request answer and looked are about a request that was made here",
+      "why": "an answer without its request says nothing",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "no push request here fits the call",
+      "next": {
+        "lead": "qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one",
+        "host": "qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one"
+      }
     }
   }
 }

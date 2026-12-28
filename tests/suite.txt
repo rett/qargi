@@ -44,7 +44,7 @@ full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.s
 full | par | 650 | 59 | bash tests/test_provider_degrade.sh | lib/provider*.sh lib/provider*.py
 fast | par | 500 | 19 | bash tests/test_provider_notes.sh | lib/provider*.sh lib/provider*.py lib/prefs.py lib/hook.sh
 # The lead_session of the shipped runtimes (start hook, run events, cap) and each rule of its validation broken once, offline. Measured 1.0s on the reference machine; budget 2.
-fast | par | 300 | 2 | python3 tests/test_lead_hooks.py | lib/provider.py lib/supervise.py lib/providers/*
+fast | par | 300 | 2 | python3 tests/test_lead_hooks.py | lib/provider.py lib/supervise.py lib/hook.sh lib/prefs.py lib/providers/*
 fast | par | 300 | 38 | bash tests/test_runtime_enable.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/gated_answers.py lib/project.sh lib/lib.sh lib/guard.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/*
 fast | par | 300 | 19 | bash tests/test_runtime_resolve.sh | lib/agent.sh lib/prepared_request.py lib/refusals.json tests/prepared_request_cases.py tests/fixtures/runtime-no-extras/*
 # Run options of a command runtime (dispatch.run_config.options): the gate, the profile key, validate, prepare, the run file and drift (the shell test), and the request without options against a golden of the head before them (the python one). Measured 65s and 43s on a loaded machine; budgets +10%.
@@ -104,7 +104,7 @@ fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lo
 # the full tier for its length (a change of what it covers still selects it).
 full | par | 330 | 121 | python3 tests/test_upgrade.py T | lib/upgrade.sh lib/lib.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/run_state.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
 fast | par | 300 | 107 | python3 tests/test_upgrade.py Words Conditions Moves | lib/upgrade.sh lib/lib.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/run_state.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
-full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
+full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py lib/provider.py lib/providers/claude-code.json
 full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
 # reduced-concurrency TrimmedExpansions passed in 5.18s. Isolate both guard selections from the pool.
@@ -137,10 +137,11 @@ full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/git
 fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check-files.json lib/history.py lib/reports.py tests/test_signoff.py
 # The finish without the owner's words (lib/finish_auto.py): its answers on scratch repositories and written histories, and the verb itself, one refusal for each condition that
 # fails alone and the completion of a finish that was cut off. Recorded on a second host, not the reference machine.
-fast | par | 300 | 13 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
-full | par | 900 | 178 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
-full | par | 900 | 171 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json lib/approvals_report.py tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
+fast | par | 300 | 13 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
+full | par | 900 | 347 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
+full | par | 900 | 171 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json lib/approvals_report.py tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
 full | par | 900 | 157 | bash tests/test_finish_auto_origin.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/signoff.py lib/prefs.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_origin.sh
+full | par | 900 | 207 | bash tests/test_finish_no_review.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/signoff.py lib/refusals.json lib/approvals_report.py tests/finish_auto_setup.sh tests/test_finish_no_review.sh
 full | par | 600 | 180 | bash tests/test_finish_worktree.sh | lib/feature.sh lib/gitflow.sh lib/run_archive.py lib/legacy_runs.py tests/finish_auto_setup.sh tests/test_finish_worktree.sh
 # The rule always_ask through bin/qargi for every verb of the class table that runs without words. Recorded on a second host, not the reference machine.
 full | par | 300 | 17 | python3 tests/test_always_ask.py | bin/qargi lib/help.py lib/always_ask.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/commands.py lib/refusals.json tests/test_always_ask.py
@@ -380,7 +381,7 @@ fast | par | 300 | 21 | bash tests/test_team.sh | lib/team.sh
 fast | par | 300 | 5 | bash tests/test_leadcred.sh
 fast | par | 300 | 40 | bash tests/test_lead.sh | lib/lead.sh lib/gated_answers.py lib/approvals_report.py
 full | par | 300 | 42 | python3 tests/test_lead_usage.py | lib/lead*.sh lib/lead*.py lib/merged.py lib/journal_keys.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/feature.sh lib/run_state.py
-full | par | 300 | 5 | python3 tests/test_run_state.py | lib/run_state.py lib/attempts.py lib/merged.py lib/local_list.py lib/lane.py lib/owned_refs.py lib/reports.py
+full | par | 300 | 5 | python3 tests/test_run_state.py | lib/run_state.py lib/attempts.py lib/merged.py lib/journal_keys.py lib/owned_refs.py lib/reports.py
 # The bundle of the lead's state (qargi lead state export|import, qargi lead move-check: lib/lead_state.py): 78 checks measured 19.4s in a member run
 # on a host under load (not the reference machine; 11.1s on a quieter run); recorded 20s, budget ceil(20 * 1.10) = 22s. The second fix round's
 # checks (185 in all) took 100.9s where the 158 before it took 68.3s, back to back on one host at load 10: 1.48x, so 20s * 1.48 = 29.6s,
@@ -531,6 +532,10 @@ fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py li
 full | par | 500 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
 # release push, release fix --push and the push of a feature branch under branches.push_features refuse unless the secret scan of what the push sends passes (push-secret-scan): a planted key, the range from origin's tip or the base branch, the whole history with its root commit, a PATH without gitleaks; measured 17s alone.
 full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
+# qargi push-request end to end in two halves of one length: the checks before a request with the way to develop, and what follows an answer. Measured alone 66 s and 69 s; budgets a tenth more.
+full | par | 500 | 73 | bash tests/test_push_request.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json
+full | par | 500 | 76 | bash tests/test_push_request_answers.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json
+fast | par | 300 | 3 | python3 tests/test_push_request.py | lib/push_request.py lib/push-request.json
 # The attribution lines a finish refuses under review.trailer_policy reject (lib/gitflow.sh trailer_load, trailer_scan, trailer_gate, trailer_merge_gate,
 # trailer_plan_line; finish-trailer-rejected), in three parts beside each other (PART: read, feature, release; see the header of the file). Read: the one read of a range against
 # review check's read of each commit, three git processes on a clean range and none with the rule off, what cannot be read (a NUL byte in a commit too) failing closed, encodings, grafts and shallow

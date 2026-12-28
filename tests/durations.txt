@@ -3,9 +3,10 @@
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
 622 bash tests/test_flow.sh
-161 bash tests/test_finish_auto.sh
+315 bash tests/test_finish_auto.sh
 155 bash tests/test_finish_auto_begun.sh
 142 bash tests/test_finish_auto_origin.sh
+188 bash tests/test_finish_no_review.sh
 164 bash tests/test_finish_worktree.sh
 12 python3 tests/test_finish_auto.py
 15 python3 tests/test_always_ask.py
@@ -187,6 +188,9 @@
 36 python3 tests/test_attempts.py Publication PublicationRecovery
 18 python3 tests/test_packs_origin.py
 45 bash tests/test_push_secret_scan.sh
+66 bash tests/test_push_request.sh
+69 bash tests/test_push_request_answers.sh
+1 python3 tests/test_push_request.py
 17 bash tests/test_gate.sh
 26 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G

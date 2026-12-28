@@ -2074,8 +2074,6 @@ def lead_topics(doc):
     return set(marks)
 
 
-# The run-event verbs of `qargi hook` (lib/supervise.py EVENTS has the same seven; tests/test_lead_hooks.py holds the two together).
-RUN_EVENT_VERBS = ("subagent-start", "subagent-stop", "tool-use", "tool-failure", "notification", "stop-failure", "pre-compact")
 LEAD_CAP_MIN, LEAD_CAP_MAX = 2000, 100000
 LEAD_INPUT_MAX_BYTES = (1024, 1048576)
 LEAD_HOOK_TIMEOUT = (1, 600)
@@ -2085,8 +2083,7 @@ def _lead_session_problems(ls, res):
     """The rules of a definition's lead_session that a schema cannot state; res is the definition's resources. The schema reports a value of
     the wrong type, a missing or an unknown key and a date that is not one; this reports what a well-formed value gets wrong: the env_file is
     not one of resources.shell.file_env, a settings scope is not one of resources.settings.files, a pointer is not a JSON pointer into nested
-    objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is not a run-event verb of qargi hook (or is listed
-    twice), the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none).
+    objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is listed twice, the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none).
     An entry's hooks item that is not an object is an entry without a command. A resources, resources.shell or resources.settings that is
     absent or null has none; one that is present and not an object, and a file_env or a settings files list of the wrong type, is the
     schema's to report, and the rule that reads it is then not applied."""
@@ -2139,9 +2136,7 @@ def _lead_session_problems(ls, res):
         w = "lead_session.run_events[%d]" % i
         verb = ev.get("verb")
         if isinstance(verb, str):
-            if verb not in RUN_EVENT_VERBS:
-                bad.append("%s.verb: %s is not a run-event verb of qargi hook (%s)" % (w, _show(verb), ", ".join(RUN_EVENT_VERBS)))
-            elif verb in seen:
+            if verb in seen:
                 bad.append("%s.verb: %s is listed twice" % (w, _show(verb)))
             seen.add(verb)
         t = ev.get("timeout")
@@ -4722,11 +4717,13 @@ def lead_notes_of(name, root=None, library=None):
 
 
 def lead_session_of(name, root=None, library=None):
-    """The lead_session object of the definition of the runtime NAME (copied): how a lead session on it starts and what qargi knows of it as
-    data (start_hook, run_events, context_cap_chars, cap_source), or {} when the definition has none. ProviderError when the object is invalid
-    (the schema's node and the rules of _lead_session_problems): a value that cannot be read is never taken for "no start hook". Nothing is
-    stored or changed. Data only: no verb reads it yet."""
-    doc = next(iter(_docs(_entry(name, root, library)).values()))
+    """lead_session_in of the definition of the runtime NAME."""
+    return lead_session_in(next(iter(_docs(_entry(name, root, library)).values())))
+
+
+def lead_session_in(doc):
+    """The lead_session object of the definition DOC (copied), {} when it has none. ProviderError when the object is invalid (the schema's node and the rules of
+    _lead_session_problems): a value that cannot be read is never taken for "no start hook"."""
     if "lead_session" not in doc:
         return {}
     ls = doc["lead_session"]

@@ -71,19 +71,19 @@ chk "$rp" "branch prune" "prn:merged-branches+origin" "project:name remote:count
 mkproj fin
 $F start fa >/dev/null 2>&1; task t1 feature/fa; $F merge fa agent/t1 >/dev/null 2>&1; $F verify fa >/dev/null 2>&1
 before=$(find "$PLANS" -type f 2>/dev/null | sort | md5sum)
-$F finish fa --dry-run >"$T/do" 2>&1; dt=$(tok < "$T/do")
+$F finish --without-review fa --dry-run >"$T/do" 2>&1; dt=$(tok < "$T/do")
 [ -n "$dt" ] && [ ! -e "$PLANS/$dt.json" ] && [ "$before" = "$(find "$PLANS" -type f 2>/dev/null | sort | md5sum)" ] && ok "feature finish --dry-run keeps no record" || no "finish dry run: $dt"
-ft=$($F finish fa | tok)
-chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha push-dest:name"
+ft=$($F finish --without-review fa | tok)
+chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha push-dest:name without-review:sha"
 [ "$ft" = "$dt" ] && [ "$(jq -r '.lines | map(.value) | .[1]' "$PLANS/$ft.json")" = feature/fa ] && ok "the dry run's token is the plain plan's, and the branch line holds the branch" || no "finish: $ft $dt"
 # a finish that was cut off: its plan is the record, one line
-fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop)
+fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop); git -C "$R" update-ref refs/heads/develop "$fh"
 mkdir -p "$T/s/finish-intent"
 jq -nc --arg d0 "$dv" --arg m "$fh" --arg h "$fh" '{schema:1, verb:"feature:finish", project:"fin", name:"fa", pushed:false, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:"", new:$m}], ctx:{head:$h, keep:"1", pushd:"", pushwhy:"the repository has no origin", rdel:"", k:"k"}, done:[]}' > "$T/s/finish-intent/fin-feature-fa.json"
-rt=$($F finish fa | tok)
+rt=$($F finish --without-review fa | tok)
 chk "$rt" "feature finish" "fin:fa" "record:name" "feature finish (cut off)"
 [ "$(jq -r '.lines | length' "$PLANS/$rt.json")" = 1 ] && jq -e '.lines[0].value | fromjson | .name == "fa"' "$PLANS/$rt.json" >/dev/null && ok "the record of a cut-off finish is one line: the intent record as the plan hashed it" || no "finish record line: $(jq -c .lines "$PLANS/$rt.json")"
-rm -f "$T/s/finish-intent/fin-feature-fa.json"
+rm -f "$T/s/finish-intent/fin-feature-fa.json"; git -C "$R" update-ref refs/heads/develop "$dv"
 
 # ---------------------------------------------------------------------------------------------------------------------------- release plan, start and push
 mkproj rel
@@ -110,7 +110,7 @@ chk "$js" "release start" "relj:0.3.0" "project:name kind:label branch:ref base:
 # a token whose plan moved still says which labels: plan-stale names them from the basis key
 mkproj stale
 $F start sa >/dev/null 2>&1; task t1 feature/sa; $F merge sa agent/t1 >/dev/null 2>&1; $F verify sa >/dev/null 2>&1
-old=$($F finish sa | tok); $F finish sa --keep >/dev/null 2>&1
-$F finish sa --keep --plan "$old" --approved go >"$T/do" 2>"$T/de"; rc=$?
+old=$($F finish --without-review sa | tok); $F finish --without-review sa --keep >/dev/null 2>&1
+$F finish --without-review sa --keep --plan "$old" --approved go >"$T/do" 2>"$T/de"; rc=$?
 [ "$rc" = 1 ] && grep -q '"code":"plan-stale".*"detail":"moved=keep token=' "$T/de" && ok "plan-stale still names the label that moved (keep), read from the basis key" || no "plan-stale: rc=$rc $(cat "$T/de")"
 exit $fail

@@ -39,13 +39,13 @@ $F merge search agent/t1 >/dev/null 2>&1 && $F merge search agent/t2 >/dev/null 
 [ "$(git -C "$R" rev-list --merges --count "develop..feature/search")" = 2 ] && ok "each merge is a --no-ff merge commit" || no "merge commits"
 [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && [ "$(git -C "$R" branch --show-current)" = parked ] && [ -z "$(git -C "$R" status --porcelain)" ] && ok "develop and the main checkout are untouched while the feature grows" || no "touched develop"
 $F merge search agent/t1 >/dev/null 2>&1 && no "a branch already merged was merged again" || ok "a task already in the feature is refused"
-$F finish search >/dev/null 2>&1 && no "finish without a full-suite run" || ok "finish needs a passing whole-suite run at the head"
+$F finish --without-review search >/dev/null 2>&1 && no "finish without a full-suite run" || ok "finish needs a passing whole-suite run at the head"
 $F verify search >/dev/null 2>&1 && $F status search | grep -q "full suite: pass at this head" && ok "verify records the run for this head" || no "verify"
 task t3; $F merge search agent/t3 >/dev/null 2>&1
 $F status search | grep -q "at an older head" && ok "a merge after verify makes the result stale" || no "stale: $($F status search)"
-$F finish search >/dev/null 2>&1 && no "finish accepted a stale run" || ok "and finish refuses it"
+$F finish --without-review search >/dev/null 2>&1 && no "finish accepted a stale run" || ok "and finish refuses it"
 $F verify search >/dev/null 2>&1
-out=$($F finish search 2>&1); t=$(tok <<<"$out")
+out=$($F finish --without-review search 2>&1); t=$(tok <<<"$out")
 # Finish must not proceed when the open-run list cannot be trusted, including on apply.
 refs_before=$(git -C "$R" show-ref); remote_before=$(git -C "$T/origin.git" show-ref)
 audit_before=$(cat "$T/s/audit.log" 2>/dev/null)
@@ -62,10 +62,10 @@ done
 exec "$REAL_PYTHON" "$@"
 PY
 chmod +x "$T/bin/python3"; export REAL_PYTHON=$real_python
-out=$($F finish search --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'lead_usage.py exited 2.*finish refused' <<<"$out" && ok "finish refuses a reader error" || no "reader error rc=$rc: $out"
 for mode in empty traceback noisy-success; do
-  out=$(READER_MODE=$mode $F finish search --plan "$t" --approved go 2>&1); rc=$?
+  out=$(READER_MODE=$mode $F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
   [ "$rc" = 1 ] && grep -q 'could not list the open runs.*finish refused' <<<"$out" && ! grep -q 'has 0 open run(s)' <<<"$out" \
     && ok "finish distinguishes $mode reader output from rows of open runs" || no "reader $mode rc=$rc: $out"
 done
@@ -73,25 +73,25 @@ rm "$T/bin/python3"
 # Missing repository identity cannot attribute live work; a confirmed absent
 # run cannot be open work, regardless of when its record was written.
 jq -nc --arg d "$T/absent-legacy-run" '{run:$d,slug:"legacy",ability:"build",base:"feature/search",started:"2026-01-01T00:00:00Z"}' > "$T/s/local-runs.jsonl"
-out=$($F finish search 2>&1); rc=$?
+out=$($F finish --without-review search 2>&1); rc=$?
 [ "$rc" = 0 ] && ! grep -q 'could not list the open runs' <<<"$out" && ok "finish plans with an absent pre-identity legacy record" || no "legacy plan: rc=$rc $out"
 mkdir "$T/absent-legacy-run"
-out=$($F finish search --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'cannot read the open-run registry' <<<"$out" && ok "finish refuses legacy identity when the run exists" || no "existing legacy: rc=$rc $out"
 rmdir "$T/absent-legacy-run"; rm "$T/s/local-runs.jsonl"
 mkdir -p "$T/open-run"
 jq -nc --arg d "$T/open-run" --arg r "$R" '{run:$d,repo:$r,base:"feature/search",slug:"unknown",ability:"build",class:"invalid"}' > "$T/s/local-runs.jsonl"
-out=$($F finish search --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'registry has no valid class' <<<"$out" && ok "finish refuses an open run with an unknown class" || no "unknown class rc=$rc: $out"
 printf '%s\n' '{broken' > "$T/s/local-runs.jsonl"
-out=$($F finish search --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'cannot read the open-run registry' <<<"$out" && ok "finish refuses a malformed registry" || no "malformed registry rc=$rc: $out"
 rm "$T/s/local-runs.jsonl"; mkdir "$T/s/local-runs.jsonl"
-out=$($F finish search --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'cannot read the open-run registry' <<<"$out" && ok "finish refuses an unreadable registry" || no "unreadable registry rc=$rc: $out"
 rmdir "$T/s/local-runs.jsonl"
 ln -s "$T/missing-registry" "$T/s/local-runs.jsonl"
-out=$($F finish search --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'cannot read the open-run registry' <<<"$out" && ok "finish refuses a dangling registry" || no "dangling registry rc=$rc: $out"
 rm "$T/s/local-runs.jsonl"
 # Corrupt the answers at the reader boundary, after the shell loaded the project.
@@ -111,26 +111,26 @@ exec "$REAL_PYTHON" "$@"
 PY
 chmod +x "$T/bin/python3"
 for mode in missing malformed; do
-  out=$(ANSWERS_MODE=$mode $F finish search --plan "$t" --approved go 2>&1); rc=$?
+  out=$(ANSWERS_MODE=$mode $F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
   [ "$rc" = 1 ] && grep -q 'open-run project answers are missing or malformed.*finish refused' <<<"$out" \
     && ok "finish refuses $mode project answers at enumeration" || no "answers $mode rc=$rc: $out"
   cp "$T/answers.keep" "$T/c/projects/app.json"
 done
 rm "$T/bin/python3"
 [ "$(git -C "$R" show-ref)" = "$refs_before" ] && [ "$(git -C "$T/origin.git" show-ref)" = "$remote_before" ] && [ "$(cat "$T/s/audit.log" 2>/dev/null)" = "$audit_before" ] && ok "gate errors leave local and remote refs and audit unchanged" || no "gate errors changed refs or audit"
-out=$($F finish search 2>&1); t=$(tok <<<"$out")
+out=$($F finish --without-review search 2>&1); t=$(tok <<<"$out")
 grep -q "brings 6 commit(s) into develop" <<<"$out" && grep -q "task t1" <<<"$out" && grep -q "files changed: 3 files changed" <<<"$out" && grep -q "    t3.txt" <<<"$out" && ok "the finish plan lists the commits and files being merged" || no "plan content: $out"
 [ -n "$t" ] && [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && ok "the finish plan changes nothing" || no "plan: $out"
-$F finish search --plan 000000000000 --approved go >/dev/null 2>&1 && no "a wrong token was accepted" || ok "a wrong plan token is refused"
+$F finish --without-review search --plan 000000000000 --approved go >/dev/null 2>&1 && no "a wrong token was accepted" || ok "a wrong plan token is refused"
 # a caller that is itself approved (QARGI_NESTED) has not approved this plan: no token and a wrong token are refused all the same, and develop does not move
-out=$(QARGI_NESTED=1 $F finish search --approved go 2>&1); rc=$?
+out=$(QARGI_NESTED=1 $F finish --without-review search --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && ok "feature finish with no token under QARGI_NESTED is refused, develop did not move" || no "nested finish, no token: rc=$rc $out"
-out=$(QARGI_NESTED=1 $F finish search --plan 000000000000 --approved go 2>&1); rc=$?
+out=$(QARGI_NESTED=1 $F finish --without-review search --plan 000000000000 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && ok "and a wrong token is refused under QARGI_NESTED too" || no "nested finish, wrong token: rc=$rc $out"
 git -C "$R" checkout -q develop
-$F finish search --plan "$t" --approved go >/dev/null 2>&1 && no "develop was moved under a working tree" || ok "a branch checked out in the main checkout is not moved"
+$F finish --without-review search --plan "$t" --approved go >/dev/null 2>&1 && no "develop was moved under a working tree" || ok "a branch checked out in the main checkout is not moved"
 git -C "$R" checkout -q parked
-out=$($F finish search --plan "$t" --approved "go ahead" 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t" --approved "go ahead" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-list --parents -n1 develop | wc -w)" = 3 ] && ok "finish merges the feature into develop with --no-ff" || no "finish rc=$rc: $out"
 git -C "$R" rev-parse -q --verify refs/heads/feature/search >/dev/null && no "the feature branch remains" || ok "and deletes the feature branch"
 [ "$(git -C "$R" rev-parse develop)" = "$(git -C "$T/origin.git" rev-parse develop)" ] && ok "develop is pushed" || no "push"
@@ -177,7 +177,7 @@ for pv in '{"b":{"c":[1,2],"e":{}},"a":"café"}' '["x",{"y":null},[]]' '7'; do
   [[ $out == *"behind develop; $want"* ]] && ok "list: a purpose of JSON type $(jq -r '.purpose | type' "$T/s/features/app-c2.json") is printed as jq -r prints it" || no "list of a purpose $pv: want '$want', got: $out"
 done
 cp "$T/c2.keep" "$T/s/features/app-c2.json"
-$F verify c1 >/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
+$F verify c1 >/dev/null 2>&1; t=$($F finish --without-review c1 | tok); $F finish --without-review c1 --plan "$t" --approved go >/dev/null 2>&1
 $F status c2 | grep -q "1 commit(s) ahead of develop, [1-9][0-9]* behind" && ok "after c1 landed, c2 is behind develop" || no "behind: $($F status c2)"
 $F sync c2 >/dev/null 2>&1; rc=$?
 [ $rc = 3 ] && ok "syncing develop into the feature reports the conflict (exit 3)" || no "sync rc=$rc"
@@ -189,13 +189,13 @@ $F sync c2 --resolved >/dev/null 2>&1 && no "an unresolved merge was accepted" |
 echo "c1 and c2" > "$cd2/clash.txt"; git -C "$cd2" add clash.txt; git -C "$cd2" commit -q --no-edit
 $F sync c2 --resolved >/dev/null 2>&1 && git -C "$R" merge-base --is-ancestor develop feature/c2 && [ "$(git -C "$R" show feature/c2:clash.txt)" = "c1 and c2" ] && ok "after resolving and committing, --resolved applies exactly that merge" || no "resolved: $($F sync c2 --resolved 2>&1)"
 [ ! -d "$cd2" ] && ok "and the resolution worktree is gone" || no "worktree remains"
-$F verify c2 >/dev/null 2>&1; t=$($F finish c2 | tok); $F finish c2 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(git -C "$R" show develop:clash.txt)" = "c1 and c2" ] && ok "the resolved feature then lands in develop" || no "finish c2"
+$F verify c2 >/dev/null 2>&1; t=$($F finish --without-review c2 | tok); $F finish --without-review c2 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(git -C "$R" show develop:clash.txt)" = "c1 and c2" ] && ok "the resolved feature then lands in develop" || no "finish c2"
 git -C "$R" worktree prune; [ -z "$(git -C "$R" worktree list | sed -n '2,$p')" ] && ok "no worktree is left behind" || no "left: $(git -C "$R" worktree list)"
 # rerere in the repository: a conflict git would resolve from its cache is still a conflict the lead resolves, in the kept worktree (qargi merges with rerere off)
 git -C "$R" config rerere.enabled true; git -C "$R" config rerere.autoupdate true   # autoupdate: git stages a file it resolved from the cache, so no path is left unmerged
 $F start r1 >/dev/null 2>&1; $F start r2 >/dev/null 2>&1
 for n in r1 r2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/rr.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
-$F verify r1 >/dev/null 2>&1; t=$($F finish r1 | tok); $F finish r1 --plan "$t" --approved go >/dev/null 2>&1
+$F verify r1 >/dev/null 2>&1; t=$($F finish --without-review r1 | tok); $F finish --without-review r1 --plan "$t" --approved go >/dev/null 2>&1
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" feature/r2
 # the merge is named as qargi names it (refs/heads/develop): git reuses a recorded resolution only for the same conflict markers
 git -C "$w" merge -q refs/heads/develop >/dev/null 2>&1; echo "r1 and r2" > "$w/rr.txt"; git -C "$w" add rr.txt; git -C "$w" commit -q --no-edit; git -C "$R" worktree remove --force "$w"
@@ -213,22 +213,22 @@ git -C "$R" worktree prune
 # develop moving on is caught before the finish, not as a surprise conflict: the run must have seen what develop holds
 $F start d1 >/dev/null 2>&1; $F start d2 >/dev/null 2>&1
 for n in d1 d2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/other-$n.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
-$F verify d1 >/dev/null 2>&1; $F verify d2 >/dev/null 2>&1; t=$($F finish d1 | tok); $F finish d1 --plan "$t" --approved go >/dev/null 2>&1
-dd0=$(git -C "$R" rev-parse develop); t=$($F finish d2 | tok)
-out=$($F finish d2 --plan "$t" --approved go 2>&1) && no "a feature behind develop was finished" || ok "a feature that does not contain develop is refused (sync first)"
+$F verify d1 >/dev/null 2>&1; $F verify d2 >/dev/null 2>&1; t=$($F finish --without-review d1 | tok); $F finish --without-review d1 --plan "$t" --approved go >/dev/null 2>&1
+dd0=$(git -C "$R" rev-parse develop); t=$($F finish --without-review d2 | tok)
+out=$($F finish --without-review d2 --plan "$t" --approved go 2>&1) && no "a feature behind develop was finished" || ok "a feature that does not contain develop is refused (sync first)"
 grep -q "feature sync d2" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$dd0" ] && ok "with the way forward named and develop unchanged" || no "message: $out"
 grep -q "both changed" <<<"$out" && no "the d2 refusal named files although none overlap" || ok "a feature behind develop with no file both changed gets the plain refusal, not the list"
-$F sync d2 >/dev/null 2>&1; $F verify d2 >/dev/null 2>&1; t=$($F finish d2 | tok); $F finish d2 --plan "$t" --approved go >/dev/null 2>&1 && ok "after sync and a fresh run it lands" || no "d2 after sync"
+$F sync d2 >/dev/null 2>&1; $F verify d2 >/dev/null 2>&1; t=$($F finish --without-review d2 | tok); $F finish --without-review d2 --plan "$t" --approved go >/dev/null 2>&1 && ok "after sync and a fresh run it lands" || no "d2 after sync"
 [ "$(jq -r .sha "$T/s/releases/app-develop.json")" = "$(git -C "$R" rev-parse develop)" ] && ok "the feature's run carries over to develop's new head" || no "no carry-over"
-t=$($F finish d2 2>&1 | tok); $F start e1 >/dev/null 2>&1; $F verify e1 >/dev/null 2>&1
-a1=$($F finish e1 | tok); $F finish e1 --keep --plan "$a1" --approved go >/dev/null 2>&1 && no "--keep applied with a plan made without it" || ok "the plan covers --keep"
-$F finish e1 --keep >/dev/null 2>&1; git -C "$R" branch -D feature/e1 >/dev/null 2>&1
+t=$($F finish --without-review d2 2>&1 | tok); $F start e1 >/dev/null 2>&1; $F verify e1 >/dev/null 2>&1
+a1=$($F finish --without-review e1 | tok); $F finish --without-review e1 --keep --plan "$a1" --approved go >/dev/null 2>&1 && no "--keep applied with a plan made without it" || ok "the plan covers --keep"
+$F finish --without-review e1 --keep >/dev/null 2>&1; git -C "$R" branch -D feature/e1 >/dev/null 2>&1
 # behind develop with a file both sides changed: finish refuses before it makes a plan, names the files and sync, and changes nothing
 $F start g1 >/dev/null 2>&1; $F start g2 >/dev/null 2>&1
 for n in g1 g2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/shared-g.txt"; echo "$n" > "$w/own-$n.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
-$F verify g1 >/dev/null 2>&1; $F verify g2 >/dev/null 2>&1; t=$($F finish g1 | tok); $F finish g1 --plan "$t" --approved go >/dev/null 2>&1
+$F verify g1 >/dev/null 2>&1; $F verify g2 >/dev/null 2>&1; t=$($F finish --without-review g1 | tok); $F finish --without-review g1 --plan "$t" --approved go >/dev/null 2>&1
 dg=$(git -C "$R" rev-parse develop); gg=$(git -C "$R" rev-parse feature/g2)
-out=$($F finish g2 2>&1); rc=$?
+out=$($F finish --without-review g2 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "^  shared-g.txt$" <<<"$out" && ! grep -q "own-g" <<<"$out" && grep -q "qargi feature sync g2 first" <<<"$out" && ok "finish of a feature behind develop that shares a changed file refuses (exit 1), lists that file and says to sync first" || no "overlap refusal rc=$rc: $out"
 t=$(tok <<<"$out"); [ -z "$t" ] && [ "$(git -C "$R" rev-parse develop)" = "$dg" ] && [ "$(git -C "$R" rev-parse feature/g2)" = "$gg" ] && ok "and no plan is made and nothing moved" || no "overlap refusal changed something"
 git -C "$R" branch -D feature/g2 >/dev/null 2>&1
@@ -462,8 +462,8 @@ feat() { # name: a verified feature with one commit
   $F start "$1" >/dev/null 2>&1; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R5" worktree add -q "$w" "feature/$1"
   echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "feature $1"; git -C "$R5" worktree remove --force "$w"; $F verify "$1" >/dev/null 2>&1
 }
-feat p1; t=$($F finish p1 | tok)
-out=$($F finish p1 --plan "$t" --approved go 2>&1) && no "develop was moved under the main checkout" || { grep -q "git -C $R5 switch -c scratch develop" <<<"$out" && ok "a branch held by the main checkout is refused with the parking branch to switch to" || no "message: $out"; }
+feat p1; t=$($F finish --without-review p1 | tok)
+out=$($F finish --without-review p1 --plan "$t" --approved go 2>&1) && no "develop was moved under the main checkout" || { grep -q "git -C $R5 switch -c scratch develop" <<<"$out" && ok "a branch held by the main checkout is refused with the parking branch to switch to" || no "message: $out"; }
 mkdir -p "$R5/.agents" "$R5/.codex"; echo settings > "$R5/.agents/config"; chmod 600 "$R5/.agents/config"; ln -s ../.agents/config "$R5/.codex/link"
 out=$($F park 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R5" branch --show-current)" = scratch ] && [ "$(git -C "$R5" rev-parse scratch)" = "$(git -C "$R5" rev-parse develop)" ] && [ -z "$(git -C "$R5" status --porcelain --untracked-files=no)" ] && ok "park creates the parking branch at develop with clean tracked files" || no "park rc=$rc: $out"
@@ -477,30 +477,30 @@ git -C "$R5" commit -q --allow-empty -m "kept on scratch"
 out=$($F park 2>&1) && no "park discarded commits of the parking branch" || { grep -q "kept on scratch" <<<"$out" && grep -q "agent task" <<<"$out" && ok "park refuses a parking branch with commits develop lacks, lists them and says what to do" || no "ahead message: $out"; }
 [ "$(git -C "$R5" log -1 --format=%s scratch)" = "kept on scratch" ] && ok "and the branch is untouched" || no "scratch changed"
 git -C "$R5" switch -q other
-out=$($F finish p1 --plan "$t" --approved go 2>&1); rc=$?
+out=$($F finish --without-review p1 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "parking branch scratch: not advanced (the main checkout is on other)" <<<"$out" && ok "after a finish, a main checkout elsewhere gets one line saying the parking branch was left" || no "finish rc=$rc: $out"
 git -C "$R5" switch -q scratch
-feat p2; t=$($F finish p2 | tok)
-out=$($F finish p2 --plan "$t" --approved go 2>&1)
+feat p2; t=$($F finish --without-review p2 | tok)
+out=$($F finish --without-review p2 --plan "$t" --approved go 2>&1)
 grep -q "parking branch scratch: not advanced (scratch has 1 commit(s) that develop lacks)" <<<"$out" && ok "a parking branch with commits of its own is not advanced (and the line says so)" || no "ahead finish: $out"
 git -C "$R5" reset -q --hard develop
-feat p3; t=$($F finish p3 | tok); d_old=$(git -C "$R5" rev-parse develop)
+feat p3; t=$($F finish --without-review p3 | tok); d_old=$(git -C "$R5" rev-parse develop)
 echo dirty >> "$R5/VERSION"
-out=$($F finish p3 --plan "$t" --approved go 2>&1)
+out=$($F finish --without-review p3 --plan "$t" --approved go 2>&1)
 grep -q "parking branch scratch: not advanced (the main checkout has uncommitted changes)" <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$d_old" ] && ok "a dirty main checkout is not touched" || no "dirty finish: $out"
 git -C "$R5" restore VERSION; git -C "$R5" merge -q --ff-only develop
-feat p4; t=$($F finish p4 | tok)
-out=$($F finish p4 --plan "$t" --approved go 2>&1)
+feat p4; t=$($F finish --without-review p4 | tok)
+out=$($F finish --without-review p4 --plan "$t" --approved go 2>&1)
 grep -q "parking branch scratch: fast-forwarded to develop" <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$(git -C "$R5" rev-parse develop)" ] && [ "$(cat "$R5/.agents/config")" = settings ] && [ "$(stat -c %a "$R5/.agents/config")" = 600 ] && [ "$(readlink "$R5/.codex/link")" = ../.agents/config ] && ok "parking preserves untracked runtime files, modes and symlinks through park and follow" || no "ff finish: $out"
 # Both ignored and untracked collisions must block checkout -B and merge --ff-only.
 for kind in ignored untracked; do
   path="collision-$kind"; [ "$kind" != ignored ] || printf '%s\n' "$path" >> "$R5/.git/info/exclude"
-  feat "park-$kind"; t=$($F finish "park-$kind" | tok)
+  feat "park-$kind"; t=$($F finish --without-review "park-$kind" | tok)
   w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R5" worktree add -q "$w" "feature/park-$kind"
   echo tracked > "$w/$path"; git -C "$w" add -f "$path"; git -C "$w" commit -q -m "add $path"; git -C "$R5" worktree remove --force "$w"
-  $F verify "park-$kind" >/dev/null 2>&1; t=$($F finish "park-$kind" | tok)
+  $F verify "park-$kind" >/dev/null 2>&1; t=$($F finish --without-review "park-$kind" | tok)
   echo user > "$R5/$path"; chmod 600 "$R5/$path"; d_old=$(git -C "$R5" rev-parse scratch)
-  out=$($F finish "park-$kind" --plan "$t" --approved go 2>&1); rc=$?
+  out=$($F finish --without-review "park-$kind" --plan "$t" --approved go 2>&1); rc=$?
   [ $rc = 0 ] && grep -q 'parking branch scratch: not advanced (the fast-forward failed)' <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$d_old" ] && [ "$(git -C "$R5" rev-parse develop)" != "$d_old" ] && [ "$(cat "$R5/$path")" = user ] && [ "$(stat -c %a "$R5/$path")" = 600 ] && ok "follow preserves $kind collision and finished integration" || no "follow $kind rc=$rc: $out"
   out=$($F park 2>&1); rc=$?
   [ $rc != 0 ] && grep -q "could not check out scratch" <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$d_old" ] && [ "$(git -C "$R5" branch --show-current)" = scratch ] && [ -z "$(git -C "$R5" status --porcelain --untracked-files=no)" ] && [ "$(cat "$R5/$path")" = user ] && [ "$(stat -c %a "$R5/$path")" = 600 ] && ok "park refuses $kind collision and preserves branch" || no "park $kind rc=$rc: $out"
@@ -509,9 +509,9 @@ done
 # A parent-directory symlink to an ignored directory must not be replaced by a tracked directory.
 feat park-link; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R5" worktree add -q "$w" feature/park-link
 mkdir "$w/linkdir"; echo tracked > "$w/linkdir/file"; git -C "$w" add linkdir/file; git -C "$w" commit -q -m 'add link directory'; git -C "$R5" worktree remove --force "$w"
-$F verify park-link >/dev/null 2>&1; t=$($F finish park-link | tok)
+$F verify park-link >/dev/null 2>&1; t=$($F finish --without-review park-link | tok)
 mkdir "$R5/ignored-dir"; echo user > "$R5/ignored-dir/file"; printf 'ignored-dir/\n' >> "$R5/.git/info/exclude"; ln -s ignored-dir "$R5/linkdir"
-d_old=$(git -C "$R5" rev-parse scratch); out=$($F finish park-link --plan "$t" --approved go 2>&1); rc=$?
+d_old=$(git -C "$R5" rev-parse scratch); out=$($F finish --without-review park-link --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && grep -q 'parking branch scratch: not advanced (the fast-forward failed)' <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$d_old" ] && [ "$(git -C "$R5" branch --show-current)" = scratch ] && [ "$(readlink "$R5/linkdir")" = ignored-dir ] && [ "$(cat "$R5/ignored-dir/file")" = user ] && [ -z "$(git -C "$R5" status --porcelain --untracked-files=no)" ] && ok "follow preserves a parent symlink and ignored directory" || no "follow symlink rc=$rc: $out"
 out=$($F park 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'could not check out scratch' <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$d_old" ] && [ "$(git -C "$R5" branch --show-current)" = scratch ] && [ "$(readlink "$R5/linkdir")" = ignored-dir ] && [ "$(cat "$R5/ignored-dir/file")" = user ] && ok "park refuses the parent symlink collision" || no "park symlink rc=$rc: $out"
@@ -523,8 +523,8 @@ $F park >/dev/null 2>&1 && jq '.repo.parking_branch = "rest"' "$T/c/projects/app
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R5" worktree add -q --detach "$w" develop
 mkdir -p "$w/.qargi-drafts/skills/x"; echo draft > "$w/.qargi-drafts/skills/x/SKILL.md"; git -C "$w" add -A; git -C "$w" commit -q -m "a draft on develop by hand"
 git -C "$R5" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R5" worktree remove --force "$w"
-feat p5; t=$($F finish p5 | tok); d_old=$(git -C "$R5" rev-parse rest)
-out=$($F finish p5 --plan "$t" --approved go 2>&1); rc=$?
+feat p5; t=$($F finish --without-review p5 | tok); d_old=$(git -C "$R5" rev-parse rest)
+out=$($F finish --without-review p5 --plan "$t" --approved go 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "parking branch rest: not advanced (develop adds 1 path(s) under .qargi-drafts/ that rest lacks (.qargi-drafts/skills/x/SKILL.md)" <<<"$out" \
   && [ "$(git -C "$R5" rev-parse rest)" = "$d_old" ] && [ ! -e "$R5/.qargi-drafts" ]; } \
   && ok "a finish does not fast-forward the parking branch to a develop that carries a draft, and says why" || no "follow with a draft rc=$rc: $out"
@@ -559,23 +559,23 @@ setans '.branches={push_features:"always"}'; $F start pushed1 >/dev/null 2>&1
 [ "$(oref feature/pushed1)" = "$(git -C "$R6" rev-parse feature/pushed1)" ] && ok "always: feature start pushes the new branch" || no "always did not push"
 setans '.branches={}'
 # default: finish deletes the local branch only; origin keeps its copy
-feat6 q1; git -C "$R6" push -q origin feature/q1; t=$($F finish q1 | tok)
-$F finish q1 | grep -q "delete origin/" && no "the default plan deletes on origin" || ok "by default the finish plan does not delete the branch on origin"
-$F finish q1 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+feat6 q1; git -C "$R6" push -q origin feature/q1; t=$($F finish --without-review q1 | tok)
+$F finish --without-review q1 | grep -q "delete origin/" && no "the default plan deletes on origin" || ok "by default the finish plan does not delete the branch on origin"
+$F finish --without-review q1 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && ! git -C "$R6" rev-parse -q --verify refs/heads/feature/q1 >/dev/null && [ -n "$(oref feature/q1)" ] && ok "branches.delete_merged local: the local branch goes and origin keeps its copy" || no "default finish rc=$rc"
 setans '.branches={delete_merged:"local+remote"}'
-feat6 q2; git -C "$R6" push -q origin feature/q2; out=$($F finish q2); t=$(tok <<<"$out")
+feat6 q2; git -C "$R6" push -q origin feature/q2; out=$($F finish --without-review q2); t=$(tok <<<"$out")
 grep -q "delete origin/feature/q2" <<<"$out" && ok "local+remote: the finish plan shows the deletion on origin" || no "plan: $out"
-$F finish q2 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+$F finish --without-review q2 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ -z "$(oref feature/q2)" ] && ! git -C "$R6" rev-parse -q --verify refs/heads/feature/q2 >/dev/null && ok "and the finish deletes the branch on origin too" || no "remote delete rc=$rc"
-feat6 q3; git -C "$R6" push -q origin feature/q3; out=$($F finish q3); t=$(tok <<<"$out")
+feat6 q3; git -C "$R6" push -q origin feature/q3; out=$($F finish --without-review q3); t=$(tok <<<"$out")
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R6" worktree add -q --detach "$w" feature/q3; echo extra > "$w/extra.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "pushed by somebody else"
 git -C "$w" push -q origin HEAD:refs/heads/feature/q3; git -C "$R6" worktree remove --force "$w"
-$F finish q3 --plan "$t" --approved go >/dev/null 2>&1 && no "a plan made before origin's branch moved was applied" || ok "the plan token covers origin's tip: a branch that moved there is a new plan"
-out=$($F finish q3); t=$(tok <<<"$out")
+$F finish --without-review q3 --plan "$t" --approved go >/dev/null 2>&1 && no "a plan made before origin's branch moved was applied" || ok "the plan token covers origin's tip: a branch that moved there is a new plan"
+out=$($F finish --without-review q3); t=$(tok <<<"$out")
 grep -q "has commits the feature lacks" <<<"$out" && ! grep -q "delete origin/feature/q3" <<<"$out" && ok "a branch on origin with commits the feature lacks is not offered for deletion" || no "plan q3: $out"
-$F finish q3 --plan "$t" --approved go >/dev/null 2>&1; [ -n "$(oref feature/q3)" ] && ok "and stays on origin" || no "q3 deleted"
-feat6 q4; t=$($F finish q4 | tok); $F finish q4 --plan "$t" --approved go >/dev/null 2>&1 && ok "a feature that origin never had finishes with local+remote" || no "q4"
+$F finish --without-review q3 --plan "$t" --approved go >/dev/null 2>&1; [ -n "$(oref feature/q3)" ] && ok "and stays on origin" || no "q3 deleted"
+feat6 q4; t=$($F finish --without-review q4 | tok); $F finish --without-review q4 --plan "$t" --approved go >/dev/null 2>&1 && ok "a feature that origin never had finishes with local+remote" || no "q4"
 # --- the worktree root: feature start --worktree, finish removes it, a worktree outside the root is flagged
 R7=$T/app7; git init -q -b master "$R7"; echo 0.1.0 > "$R7/VERSION"; git -C "$R7" add -A && git -C "$R7" commit -q -m one && git -C "$R7" branch develop
 git -C "$R7" checkout -q -b parked
@@ -595,9 +595,9 @@ echo wip > "$WR/feature/w1/wip.txt"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wb develop; echo b > "$w/b.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wb"; git -C "$R7" worktree remove --force "$w"
 out=$($F merge w1 agent/wb 2>&1) && no "a merge went under a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "a dirty worktree of the feature stops a merge into it" || no "dirty merge: $out"; }
 $F verify w1 >/dev/null 2>&1
-out=$($F finish w1 2>&1) && no "finish planned over a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "and the finish, before any plan" || no "dirty finish: $out"; }
+out=$($F finish --without-review w1 2>&1) && no "finish planned over a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "and the finish, before any plan" || no "dirty finish: $out"; }
 rm "$WR/feature/w1/wip.txt"
-t=$($F finish w1 | tok); out=$($F finish w1 --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review w1 | tok); out=$($F finish --without-review w1 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$WR/feature/w1" ] && ! git -C "$R7" rev-parse -q --verify refs/heads/feature/w1 >/dev/null && git -C "$R7" worktree prune && [ -z "$(git -C "$R7" worktree list | sed -n '2,$p')" ] && ok "feature finish removes the qargi-made worktree of the branch and deletes the branch" || no "finish worktree rc=$rc: $out"
 git -C "$R7" cat-file -e develop:a.txt && ok "(and the merge landed)" || no "merge missing"
 # a worktree outside the root is flagged by list and status
@@ -619,7 +619,7 @@ task8() { # name [base]: agent/NAME with one commit
   echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R8" worktree remove --force "$w"
 }
 $F start f1 --worktree >/dev/null 2>&1; task8 ta; task8 tb; $F merge f1 agent/ta >/dev/null 2>&1; $F merge f1 agent/tb >/dev/null 2>&1; $F verify f1 >/dev/null 2>&1
-t=$($F finish f1 --keep | tok); $F finish f1 --keep --plan "$t" --approved go >/dev/null 2>&1
+t=$($F finish --without-review f1 --keep | tok); $F finish --without-review f1 --keep --plan "$t" --approved go >/dev/null 2>&1
 task8 open; git -C "$R8" branch agent/fresh develop; $F start f2 >/dev/null 2>&1; $F start f3 >/dev/null 2>&1; task8 tc feature/f3; $F merge f3 agent/tc >/dev/null 2>&1
 mkdir -p "$R8/.claude/worktrees"; git -C "$R8" worktree add -q "$R8/.claude/worktrees/rt" agent/tb; git -C "$R8" checkout -q parked 2>/dev/null
 task8 site docs; task8 sitex docs; t=$($F merge docs agent/site 2>&1 | tok); $F merge docs agent/site --plan "$t" --approved go >/dev/null 2>&1   # task branches of the detached branch docs, one merged into it
@@ -718,7 +718,7 @@ once feature/u1 '- entry from ua' && once feature/u1 '- entry from ub' && nomark
   && ok "and the feature's changelog holds each entry once, with no conflict marker and no conflict worktree" || no "union feature merge: $(cl9 feature/u1)"
 [ "$(cl9 feature/u1 | sed -n '/^### Added$/,/^$/p' | tr '\n' '|')" = "### Added|- an entry before the release|- entry from ua|- entry from ub||" ] && ok "and both stay in their category, in the order of the merges" || no "union order: $(cl9 feature/u1)"
 cltask uc develop "$(add_after '- an entry before the release' '- entry from uc')"; $F merge u2 agent/uc >/dev/null 2>&1
-$F verify u1 >/dev/null 2>&1; t=$($F finish u1 | tok); $F finish u1 --plan "$t" --approved go >/dev/null 2>&1
+$F verify u1 >/dev/null 2>&1; t=$($F finish --without-review u1 | tok); $F finish --without-review u1 --plan "$t" --approved go >/dev/null 2>&1
 out=$($F sync u2 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R9" merge-base --is-ancestor develop feature/u2 && ok "feature sync: develop's entries at the same place merge into the feature without a conflict" || no "union sync rc=$rc: $out"
 once feature/u2 '- entry from ua' && once feature/u2 '- entry from ub' && once feature/u2 '- entry from uc' && nomarks feature/u2 && ok "and the feature's changelog holds the three entries once each, with no conflict marker" || no "union sync: $(cl9 feature/u2)"
@@ -729,15 +729,15 @@ cltask eb develop '{ sub(/^- 1\. a fix$/, "- 1. a fix, reworded by eb") } { prin
 out=$($F merge u3 agent/ea 2>&1); rc1=$?; out=$($F merge u3 agent/eb 2>&1); rc=$?
 [ $rc1 = 0 ] && [ $rc = 0 ] && once feature/u3 '- 1. a fix, reworded by ea' && once feature/u3 '- 1. a fix, reworded by eb' && ! cl9 feature/u3 | grep -qx -- '- 1. a fix' && nomarks feature/u3 \
   && ok "two edits of the same entry merge without a conflict and the changelog holds both versions" || no "union edits rc=$rc1/$rc: $(cl9 feature/u3)"
-$F verify u3 >/dev/null 2>&1; out=$($F finish u3 2>&1); rc=$?
+$F verify u3 >/dev/null 2>&1; out=$($F finish --without-review u3 2>&1); rc=$?
 [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "without release.changelog.numbered nothing refuses the doubled entry: finish makes its plan (CONTRIBUTING.md: a change never rewrites another change's entry)" || no "doubled entry, plain rc=$rc: $out"
 jq '.release = {changelog: {numbered: true}}' "$AF9" > "$AF9.new" && mv "$AF9.new" "$AF9"
-out=$($F finish u3 2>&1); rc=$?
+out=$($F finish --without-review u3 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature/u3 has duplicate changelog item numbers" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "with release.changelog.numbered the doubled item is a duplicate number, and finish refuses it" || no "doubled entry, numbered rc=$rc: $out"
 jq 'del(.release)' "$AF9" > "$AF9.new" && mv "$AF9.new" "$AF9"; git -C "$R9" branch -D feature/u3 >/dev/null 2>&1
 # a release: start inserts the dated heading under the unreleased one; develop meanwhile adds a category at the top of the unreleased section, the same
 # place, so the merge of the release back into develop met a conflict in CHANGELOG.md. With the union it merges, and the new entry stays unreleased
-$F verify u2 >/dev/null 2>&1; t=$($F finish u2 | tok); $F finish u2 --plan "$t" --approved go >/dev/null 2>&1
+$F verify u2 >/dev/null 2>&1; t=$($F finish --without-review u2 | tok); $F finish --without-review u2 --plan "$t" --approved go >/dev/null 2>&1
 $REL verify 0.2.0 >/dev/null 2>&1; rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q --detach "$w" develop
 awk '{ print } $0 == "## [Unreleased]" { getline; print; print "### Removed"; print "- entry from develop during the release"; print "" }' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
@@ -781,10 +781,10 @@ out=$($F merge pages agent/d2 2>&1); rc=$?
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" feature/dr; mkdir -p "$w/.qargi-drafts/tools"; echo '{}' > "$w/.qargi-drafts/tools/t.tool.json"
 git -C "$w" add -A; git -C "$w" commit -q -m "a draft on the feature"; git -C "$R10" worktree remove --force "$w"
 $F verify dr >/dev/null 2>&1; d10=$(git -C "$R10" rev-parse develop)
-out=$($F finish dr 2>&1); rc=$?
+out=$($F finish --without-review dr 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/dr adds .qargi-drafts/tools/t.tool.json under .qargi-drafts/' <<<"$out" && [ -z "$(tok <<<"$out")" ] \
   && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && ok "feature finish refuses a feature that carries a draft, before its plan, develop unmoved" || no "draft finish rc=$rc: $out"
-out=$($F finish dr --dry-run 2>&1); rc=$?
+out=$($F finish --without-review dr --dry-run 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-not-mergeable\]' <<<"$out" && grep -q '"detail":"dry=1 ' <<<"$out" && ok "and its dry run names the same refusal" || no "draft finish dry run rc=$rc: $out"
 # the merge as built is held to the rule too: neither side adds a draft, but the resolution of a conflict stages one. Refused after the resolution, before any ref
 # moves, and the kept resolution is named; for feature finish (whose merge cannot conflict: develop is in the feature) a kept resolution of its merge stands for it
@@ -815,7 +815,7 @@ w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q --detach "$w" "$hff"
 git -C "$w" add -A; git -C "$w" commit -q -m "a tree with a draft"; mt=$(git -C "$w" rev-parse 'HEAD^{tree}'); git -C "$R10" worktree remove --force "$w"
 mm=$(git -C "$R10" commit-tree "$mt" -p "$d10" -p "$hff" -m "Merge branch 'feature/ff' into develop"); mkdir -p "$T/s/conflicts"
 printf '%s %s %s\n' "$d10" "$hff" "$mm" > "$T/s/conflicts/app10-feature-ff-into-develop.done"
-t=$($F finish ff | tok); out=$($F finish ff --resolved --plan "$t" --approved go 2>&1); rc=$?
+t=$($F finish --without-review ff | tok); out=$($F finish --without-review ff --resolved --plan "$t" --approved go 2>&1); rc=$?
 { [ -n "$t" ] && [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/ff adds .qargi-drafts/tools/r.tool.json under .qargi-drafts/' <<<"$out" \
   && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && [ "$(git -C "$R10" rev-parse feature/ff)" = "$hff" ] && [ ! -e "$T/s/finish-intent/app10-feature-ff.json" ]; } \
   && ok "feature finish: a kept resolution of its merge that adds a draft is refused before the intent record, develop and the feature unmoved" || no "resolved draft finish rc=$rc: $out"

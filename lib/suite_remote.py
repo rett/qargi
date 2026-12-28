@@ -17,7 +17,8 @@ Every subcommand prints one JSON object. The exit status is 0 when the object sa
                                           the answer of `differs` is read on standard input, and its text, `what`, `asked` and `found` are the reason of the code C
   document --dir DIR --key FILE [--log F] the document of a run, from its record on standard input, and its signature: DIR/document and DIR/signature
   record --file FILE --signers FILE       a record that holds a document (its member `remote`): whether it says what the signed text says and the signature verifies
-  skips                                   {"report", "reference"} on standard input, two skip reports: whether a pass with the first counts where the second is known
+  skips                                   {"report", "reference"} on standard input, two skip reports
+  local --reference FILE                  see local_skips
 
   The asking side. What the other host wrote is checked member by member here, and its texts are printable when they leave this file.
   offer --repo REPO --commit H            what is asked about: {"commit", "tree", "refs", "candidates"}
@@ -34,6 +35,7 @@ The directory of a commit is STATE/suite-remote/PROJECT/COMMIT (lib/suite_serve.
 import argparse
 import calendar
 import collections
+import glob
 import hashlib
 import json
 import os
@@ -66,6 +68,7 @@ ENV_ID_RE = re.compile(r"[0-9a-f]{1,64}")
 CODE_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
 TRACKING = ("refs/remotes/origin/develop", "refs/remotes/origin/master")   # the refs besides the tags that a run's clone has
 CANDIDATES_MAX = 256
+LINES_SHOWN = 5
 NAMES_MAX, NAME_CUT = 200, 300   # the failing tests a document names, as the entry of the history has them
 DOCTOR_SECONDS = 900
 KEY_CHECK = b"qargi suite serve: this key signs\n"
@@ -608,6 +611,59 @@ def compare_skips(report, reference):
     return {"ok": what is None, "what": what, "there": len(report or []), "here": len(reference), "extra": extra, "lacking": lacking}
 
 
+def some_lines(lines):
+    return "; ".join(plain(x, 160) for x in lines[:LINES_SHOWN]) + ("; and %d more" % (len(lines) - LINES_SHOWN) if len(lines) > LINES_SHOWN else "")
+
+
+def read_reference(path):
+    """The skip reference in the file PATH, None when there is none. Raises Bad for one that cannot be read, a link that leads nowhere too."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            ref = json.load(f)
+        if not matches(OID_RE, ref["sha"]) or not isinstance(ref["skips"], list) or not all(isinstance(x, str) for x in ref["skips"]):
+            raise ValueError()
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        raise Bad("reference", "the list of the lines that develop did not run cannot be read (%s)" % path)
+    return ref
+
+
+def other_references(path):
+    """The skip references of the project beside PATH (lib/gitflow.sh skips_reference names them)."""
+    stem = re.sub(r"\.skips-[0-9a-f]+\.json\Z", "", os.path.basename(path))
+    return glob.glob(os.path.join(glob.escape(os.path.dirname(path)), glob.escape(stem) + ".skips-*.json"))
+
+
+def local_skips(record, path):
+    """The same rule for a pass of this host, held to its skip reference in the file PATH: {ok, what, sha (of the reference), text}. Without a reference a pass that left lines
+    out does not count (first); a suite that never reported any (silent) is not held to anything, or no project without skip reports could finish.
+    Whether it ever did is asked of the lists of every identity of the project: another test command or environment has no list of its own yet."""
+    report, ref = record.get("skips"), read_reference(path)
+    if ref is None:
+        if report is None and other_references(path):
+            what, text = "missing", "the run left no complete skip report, and the suite of this project left one under another test command or environment, so what it did not run is not known"
+        elif report is None:
+            what, text = "silent", "the suite does not report lines that it did not run"
+        elif report:
+            what, text = "first", "%d line(s) were not run, and no list of develop says that they are not run here: %s" % (len(report), some_lines(report))
+        else:
+            what, text = None, "every line of the suite ran"
+        return {"ok": what in (None, "silent"), "what": what, "sha": None, "text": text}
+    s, at = compare_skips(report, ref["skips"]), ref["sha"][:7]
+    if s["ok"]:
+        text = "%d line(s) were not run, each also not run at develop %s" % (s["there"], at)
+    elif s["what"] == "missing":
+        text = "the run left no complete skip report, so what it did not run is not known"
+    elif s["what"] == "extra":
+        text = "%d line(s) were not run that ran at develop %s: %s" % (len(s["extra"]), at, some_lines(s["extra"]))
+    else:
+        text = "%d of the %d line(s) not run at develop %s are missing from the report of this run: one that lost its lines cannot show what was skipped" % (len(s["lacking"]), s["here"], at)
+    return {"ok": s["ok"], "what": s["what"], "sha": ref["sha"], "text": text}
+
+
 # ---- the asking side: what is sent ----------------------------------------------------------------------------------------------
 
 def lines_of(done):
@@ -911,6 +967,7 @@ def main(argv):
     cmd("document", dir=must, key=must, log={"default": ""})
     cmd("record", file=must, signers=must)
     cmd("skips")
+    cmd("local", reference=must)
     cmd("offer", repo=must, commit=must)
     cmd("pack", repo=must, feature=must, out=must)
     cmd("compose", out=must)
@@ -948,6 +1005,8 @@ def main(argv):
         elif a.cmd == "record":
             with open(a.file, encoding="utf-8") as f:
                 out = check_record(json.load(f), a.signers)
+        elif a.cmd == "local":
+            out = local_skips(stdin_json(), a.reference)
         elif a.cmd == "offer":
             out = dict(offer(a.repo, a.commit), ok=True)
         elif a.cmd == "pack":

@@ -1,5 +1,6 @@
-# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink:
-# after a cut run `python3 tests/comment_lint.py --lower`. A file that is not here keeps the caps.
+# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink.
+# A branch that cuts comments leaves this file alone; after the merges the lead runs `python3 tests/comment_lint.py --lower`.
+# A file that is not here keeps the caps.
 # share: percent of the file that is comment. header: characters of the file header. long: characters beyond the cap, summed over the
 # other comments. history: words that tell history.
 .github/carry.py share=35 header=3696
@@ -18,7 +19,7 @@ lib/approvals_report.py share=11 header=846
 lib/approved_store.py share=41
 lib/artifact.py share=21 header=2973 long=34
 lib/attach.py share=21 header=1946 long=283
-lib/attempts.py share=26 header=15062 long=3819
+lib/attempts.py share=26 header=15062 long=3740
 lib/backlog.py share=12
 lib/backlog.sh share=47 header=2213
 lib/branch.sh share=38 header=3105 long=1
@@ -49,7 +50,7 @@ lib/done_words.py share=29 header=1296
 lib/env.py share=20 header=2196
 lib/env_apply.py share=22 header=2936
 lib/env_check.py share=25 header=2794
-lib/feature.sh share=37 header=8767 long=7986
+lib/feature.sh share=36 header=8767 long=7986
 lib/feature_purpose.py share=61 header=1446
 lib/feature_review.sh share=27 header=1619
 lib/finish_auto.py share=20
@@ -65,7 +66,7 @@ lib/guard.py share=43 header=68142 long=52890
 lib/help.py share=21 header=1492 long=1023
 lib/history.py share=27 header=4102 long=419
 lib/history_write.py share=35 header=1753
-lib/hook.sh share=46 header=3169
+lib/hook.sh share=46 header=3166
 lib/install_record.py share=26 header=4428 long=20
 lib/instance_id.py share=37 header=2295
 lib/journal_keys.py share=57 header=2334 long=360
@@ -95,7 +96,7 @@ lib/member_sandbox.py share=19
 lib/member_skills.py share=22 long=2311
 lib/memory.sh share=12 header=824
 lib/memplan.py share=36 header=3079 long=302
-lib/merged.py share=37 header=2297
+lib/merged.py share=37 header=2296
 lib/methodology.py share=28 header=3770
 lib/noticed.py share=18 header=1158
 lib/orphans.sh share=32 header=908
@@ -153,7 +154,6 @@ lib/rolecard.py share=33 header=3836
 lib/run_archive.py share=31 header=3282 long=1
 lib/run_evidence.py share=36 header=13424 long=382
 lib/run_plan.py share=21 header=1655
-lib/run_state.py share=39 header=5459 long=1716
 lib/runtime_exec.py share=32 header=2852 history=1
 lib/scope_match.py share=41
 lib/secret_scan.py share=34 header=9480 long=207
@@ -168,7 +168,7 @@ lib/suite_env.py share=24 header=4058
 lib/suite_on.sh share=22 header=949
 lib/suite_queue.py share=41 header=11137 long=216
 lib/suite_queue.sh share=54 header=2938 long=224
-lib/suite_remote.py share=23 header=3970
+lib/suite_remote.py share=23 header=3964
 lib/suite_serve.sh share=36 header=2212
 lib/supervise.py share=13 header=2164
 lib/supervise.sh share=39 header=1006
@@ -218,7 +218,7 @@ tests/fixtures/fake-systemd-run share=39 header=1043
 tests/fixtures/json/scenario.sh share=28 header=1228
 tests/fixtures/render-broker-fake/fake_broker.py share=25 header=2575
 tests/hermetic.py share=45 header=1630 long=920
-tests/hermetic.sh share=63 header=3862 long=1545
+tests/hermetic.sh share=63 header=3847 long=1545
 tests/hermetic_lint.py share=43 header=3413 long=2824
 tests/live/claude_addir_smoke.sh share=25
 tests/live/codex_qualify.py share=29 header=13883 long=1164 history=3
@@ -252,8 +252,7 @@ tests/test_dry_run.sh share=17 header=1059 long=320
 tests/test_expect_tree.sh share=15 header=958
 tests/test_feature_review.sh share=13 header=845
 tests/test_feature_review_session.sh share=11
-tests/test_finish_auto.sh share=11
-tests/test_finish_auto_begun.sh share=13
+tests/test_finish_auto_begun.sh share=12
 tests/test_finish_auto_origin.sh share=15
 tests/test_finish_proof.sh share=17
 tests/test_finish_secret_scan.sh share=21 header=1021
@@ -368,7 +367,6 @@ tests/test_run_draft.sh share=13 long=398
 tests/test_run_evidence.py share=14 header=863 long=71 history=5
 tests/test_run_options.py share=15 header=877
 tests/test_run_options.sh share=11 header=841
-tests/test_run_state.py share=12
 tests/test_runner_skips.sh share=16
 tests/test_runtime_resolve.sh share=16 header=887
 tests/test_runtime_run.sh share=23 header=1006

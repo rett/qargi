@@ -246,12 +246,14 @@ RELEASE_TAG_LINE_NOTE = ("The tag line says whether the tag is or will be signed
                          "and changes no refusal. ")
 FINISH_AUTO_NOTE = ("--plan TOKEN with no --approved applies the plan without the owner's words when all of these hold; the plan prints each with its state and says whether words are needed, and the apply reads them "
                     "again once the token fits and once more right before anything moves: review, the head has a sign-off (qargi feature review), its own or, for a clean join, one of each member; suite, the history holds a pass of the head made on this host and at most "
-                    "one run of it that did not pass, a cut-off one included; paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
+                    "one run of it that did not pass, a cut-off one included; skips, that pass left out no line that develop's last pass on this host ran (with no such list yet: none, or the suite never reported any); paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
                     "is act for the person and every stored project of the repository (qargi help prefs); seat, no managed seat leads the project; checks, no other stored project of the repository has another test_command, gates or "
                     "release.test_command; deploy, the answer branches.develop_deploys is false; origin, origin's develop, asked live, is the develop the feature is merged into, so the push sends the feature and the merge and nothing else, and a push goes to the repository of the answer repo.url; data and tool, the installed qargi judges with its own configuration and state. CI definitions are not asked about: the sign-off names and accepts each. "
                     "With no sign-off it is refused as finish-needs-review: get the review, which is no question to the owner. Anything else that fails refuses it as finish-needs-words (both exit 1, nothing moved), with each reason named. "
-                    "The gates below refuse with words too. With --approved none of these stops the finish: a note says when the head has no sign-off, and the audit line names the conditions that were not met. Without words the audit lines (feature:finish-begin before anything moves, feature:finish after) hold empty words, 'by qargi's rule', the merge, the head, the tree, develop before, the suite run and the review. "
-                    "A finish that was cut off is completed without words when that first line shows it was begun so and develop holds its merge, or when nothing moved here yet and every condition holds. A member's run is refused. "
+                    "The owner's words for the finish do not replace the review either: with --approved a head without a sign-off is refused the same way, unless --without-review is given in the plan and the apply. Its plan asks for a finish without a review, its token covers what was missing, so a review that arrives later voids it, and the audit line names it. Use it only when the owner said exactly that. "
+                    "When the conditions cannot be read at all, no sign-off is known, also on a head that has one: a finish with the owner's words is refused the same way and goes only with --without-review. "
+                    "The gates below refuse with words too. With --approved none of the other conditions stops the finish, and the audit line names those that were not met. The audit lines (feature:finish-begin before anything moves, feature:finish after) hold the words, or 'by qargi's rule' without any, the merge, the head, the tree, develop before, the suite run and the review. A finish begun with words and completed without them says so and counts as one with words. "
+                    "A finish that was cut off before origin's develop (or, with nothing to push, develop here) held its merge is a new finish, with every gate and condition. After that it is only completed: without words when that first line shows it was begun so, or when only origin holds the merge yet and every condition holds; else with words, and one begun with --without-review takes the option again too. A member's run is refused, with words too (member-lead-verb). "
                     "Nobody watches CI after the push yet: look at the runs on develop yourself. The conditions and their limits: docs/flow/git-flow.md, Without your words. ")
 RELEASE_TAG_OWNER_NOTE = "With release.tag_sign the tag is taken by its object id: refs/tags/VERSION, read with replace objects off, must be an annotated tag that verifies by its id now as the owner's signed tag of VERSION on its commit (against the owner signers file as it is now) and be the object the owner receipt records when there is one (tag-foreign otherwise); while an owner-signed finish of VERSION is prepared, signed and not pushed, or past an attempted push, the tag is refused. "
 TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no GitHub release (asked with a read-only gh release view, through QARGI_GH, default gh; "
@@ -261,7 +263,7 @@ HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master a
 
 GROUPS = [
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
-    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
+    ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "push-request", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "prefs", "credential", "owner", "hook"]),
@@ -369,7 +371,7 @@ COMMANDS = {
                               "roles.ROLE.tools is the list of the tools a role needs beyond its apt packages, each {kind, name, ...}: kind go (name a package path, version a tag: go install NAME@VERSION), "
                               "kind binary (name the file name, version, url of the file itself, sha256 of it: downloaded to ~/.local/bin and kept only when the hash matches) and kind submodule "
                               "(name as in .gitmodules, path: checked out in each member clone by qargi local prepare). env plan lists them, env apply installs them and env check reports one that is "
-                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, git.* and review.*. render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
+                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, push_request.*, git.* and review.*. push_request ({mailbox, project, role, branch, next, result, owner_first}) says where the push requests of a lead that cannot write to origin and their answers go (qargi push-request; docs/flow/push-requests.md). render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
                               "is refused with a plan token (render-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2). "
                               "backlog.file is the markdown file of the project's backlog (qargi backlog); a path outside the repository is fine. "
                               "git.author ('Name <email>') is the author qargi review apply gives the commits it applies, and review.keep_author true keeps the member's author instead; "
@@ -616,7 +618,7 @@ COMMANDS = {
                                  "A clean join needs no review of its own: every merge on its first-parent line since develop is one of a member or of develop that git makes the same way without help, and each member has a sign-off at the head that was merged. "
                                  "A conflict resolved by hand, a commit of its own or a CI definition that two members changed makes it need one at its own head. "
                                  "Only this verb writes the mark: a qargi review check by hand, a member and an import of a lead-state bundle never do. It is no signature: who can write the lead's state can write it. "
-                                 "The sign-off is shown by feature status, feature verify and the plan of feature finish. A finish without the owner's words needs it (code finish-needs-review); one with them does not. " + FLOW_UNREACHABLE_NOTE),
+                                 "The sign-off is shown by feature status, feature verify and the plan of feature finish. A finish needs it (code finish-needs-review), with the owner's words too, unless they were given for a finish without a review (feature finish --without-review). " + FLOW_UNREACHABLE_NOTE),
                            examples=["qargi feature review login", "qargi feature review login --again"]),
             "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")],
                            [PROJECT_OPT, opt("--on", "run the suite on another host, asked over ssh: DEST is a destination of ssh that needs no question (a host of its configuration, USER@HOST or ssh://USER@HOST:PORT)", "DEST"),
@@ -637,7 +639,9 @@ COMMANDS = {
                                  + GATES_NOTE + " " + ENV_NOTE + " " + OTHER_RUNS_NOTE + " " + QUEUE_NOTE + " " + SUITE_FAIL_NOTE + " " + ON_NOTE + " " + FLOW_UNREACHABLE_NOTE),
                            examples=["qargi feature verify login", "qargi feature verify login --on build-b", 'qargi feature verify login --waive-environment cpu --plan TOKEN --approved "go ahead"']),
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
-                           [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED, RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
+                           [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED,
+                            opt("--without-review", "finish a head that has no sign-off: only when the owner said exactly that, and only with --approved; in the plan and in the apply, the plan token covers it. A head with a sign-off needs none"),
+                            RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
                                  "changed the same files since their merge base, the message lists them and says to run qargi feature sync first. " + FINISH_AUTO_NOTE + "The worktree that qargi made for the feature goes with its branch: the ignored and untracked files in it are counted in the plan, covered by its token and archived in "
                                 "STATE/runs-archive first; when they cannot be archived or changed since the plan, or git cannot remove the worktree (locked, a submodule checked out in it) or another worktree of the repository lies in it, the worktree and the branch stay, the finish goes through and says so. "
@@ -1220,6 +1224,49 @@ COMMANDS = {
                                "When that was missed, re-prepare the runs prepared since (qargi local clean RUN --discard, then prepare again). "
                                "Not available in a member run. The harness's own worktree branches (worktree-bridge-NAME, held by the locked worktree bridge-NAME of the harness) need no note: verify leaves them out."),
                          examples=["qargi ref note feature/search origin/feature/search", "qargi ref note feature/search@1a2b3c4d"]),
+        },
+    },
+    "push-request": {
+        "summary": "Ask a program outside to push, when the lead cannot write to origin",
+        "desc": ("For a lead whose session has no way to origin. A request is one small JSON file in a commit on a branch of its own (push_request.branch, default push/requests); a program outside collects the branch, "
+                 "checks the request and pushes, and its answer arrives as a file in the directory of the answer push_request.mailbox. Only an answer that names push_request.project and push_request.role is for this lead. Without these three every verb here refuses (push-request-unset). "
+                 "The commit is made without the work tree, the index or HEAD, the branch is never checked out or merged, and its moves are in the ref journal. The form, the words of the answers and the limits are "
+                 "lib/push-request.json; docs/flow/push-requests.md describes them. One request is open at a time. Not available in a member run."),
+        "scripts": ["push_request.sh"],
+        "verbs": {
+            "feature": verb("Ask for the push of feature/NAME as it stands", [("NAME", "none")],
+                            [opt("--commit", "the commit in full: where the branch stands, or the commit of a request that is kept and is to be sent again", "SHA"),
+                             opt("--old", "the commit that origin has now, in full, or none (default: what the answers and refs/remotes/origin say); the scan starts there only when these know it", "SHA"),
+                             opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
+                             opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
+                            desc=("Checked first, and refused when a check fails or cannot be made (nothing waives one): the branch only moves forward from what origin has, a new branch contains origin's develop, no branch carries a merge of develop that origin lacks, the paths of push_request.owner_first (default .github) are as origin's develop has them and no commit to send changes them, the whole suite "
+                                  "passed at the commit as feature finish needs it, the secret scan of the commits and of the text of --review passes, no commit has a refused attribution line or a draft of a pack, and no commit to send holds the folder of the requests, a link, a submodule, a file over the limit or the start of a credential. "
+                                  "Called again for the same branch and commit it sends the kept request again, the same bytes with the same nonce, whatever the branch does now; after an answer that is final for the request "
+                                  "(tip-moved, say) it checks everything anew and makes a new request, and after run-failed and not-supported it refuses (push-request-final). While another request has no answer it refuses (push-request-open), "
+                                  "and after an answer to any request that needs a person until one has looked (push-request-unclear)."),
+                            examples=["qargi push-request feature search", "qargi push-request answer feature/search"]),
+            "develop": verb("Ask for the push of the merge of feature NAME into develop", [("NAME", "none")],
+                            [opt("--commit", "the commit in full: where the branch push_request.next stands, or the commit of a request that is kept and is to be sent again", "SHA"),
+                             opt("--old", "the commit that origin's develop has now, in full; one that the answers and refs/remotes/origin do not know is refused", "SHA"),
+                             opt("--member", "a member of a join, in full (repeat, at most two)", "SHA"),
+                             opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
+                             opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
+                            desc=("The merge stands on a branch of its own (push_request.next, default push/develop-next); develop here is not read and moves only after origin has the merge. It has two parents: what origin's develop "
+                                  "has, then the head of the feature, which contains it and has the same files. The ref journal has to show that qargi feature finish put it there: feature finish does not do that yet, so this verb refuses "
+                                  "every merge for now (push-request-no-finish). The head was requested as that feature before, and an answer says that its run passed. The checks of push-request feature hold here too, and so does what it "
+                                  "says of a second call."),
+                            examples=["qargi push-request develop search"]),
+            "answer": verb("Say what came back about a request, and what to do next", [("BRANCH", "none", True)],
+                           [opt("--commit", "the request of this commit, in full (default: the newest)", "SHA"), PROJECT_OPT],
+                           desc=("BRANCH is feature/NAME or develop; without it the newest request is shown. Exit 0: done. 1: refused or failed. 3: not settled, ask again later. 4: a person has to look, after unclear, a word "
+                                 "that is not known, and a file that is too large, is no regular file or does not have the form. An answer names its request by the nonce; one whose branch or commit differs from the kept request is no answer. It is data: none of its words is an approval, and its text is "
+                                 "printed quoted. origin-moved with our commit at origin counts as pushed, but not as a passed run. A copy of each answer to a request made here is kept in STATE/push-requests."),
+                           examples=["qargi push-request answer", "qargi push-request answer develop"]),
+            "looked": verb("Note that a person looked at origin after an unclear answer, so that the request may be sent again", [("BRANCH", "none")],
+                           [opt("--commit", "the request of this commit, in full (default: the newest)", "SHA"), PROJECT_OPT, PLAN, APPROVED],
+                           desc=("Prints the answers in question and a plan token that covers exactly those; with --plan TOKEN --approved and the words of the person who looked they no longer hold the request back. An answer that "
+                                 "comes later needs a look of its own. For a request without any answer it closes the request, so that another one may be made. It sends nothing."),
+                           examples=["qargi push-request looked develop", "qargi push-request looked develop --plan TOKEN --approved \"I looked: origin does not have it\""]),
         },
     },
     "release": {
@@ -3089,7 +3136,8 @@ COMMANDS = {
                  "as docs/flow/owner-keys.md says), and a note says so. The push answers (lead.push and every key below it, branches.push_features, branches.push_develop and branches.develop_deploys: "
                  "what is pushed to origin without the owner being asked each time) are held the same way: they keep the stored value whatever the archive holds, also where "
                  "it lacks the key, and none is added, so a new machine gets no push grant from an archive; only qargi project set and unset change them (a widening with "
-                 "a plan token and the owner's words), and a note says so. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
+                 "a plan token and the owner's words), and a note says so. The answer push_request (docs/flow/push-requests.md) is held the same way: another machine has its own "
+                 "mailbox, so set it there with qargi project set. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
                  "whatever the archive holds; a project that is not stored here takes the archive's. While the stored attribution rule is on (review.trailer_policy reject), an archive does not weaken it: "
                  "review.trailer_policy and review.reject_trailers keep the stored value, also where the archive lacks them, and repo.long_lived and upstream keep it when "
                  "the archive's would name a branch whose commits a finish reads now; a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
@@ -3188,7 +3236,7 @@ COMMANDS = {
                                 "(each with the owner verb that makes it here), each link to add is named, the approval of a pack record, the seal of a provider pack and an acceptance are "
                                 "withheld unless this seat holds the same (the rules of qargi import), a file the bundle would add to a pack this seat holds approved or sealed is left out, "
                                 "the origins are marked restored, the owner answers, the gated answers and the push answers branches.push_features and "
-                                "branches.push_develop and branches.develop_deploys keep this seat's values, and so do the answers of an attribution rule that is on here (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
+                                "branches.push_develop and branches.develop_deploys and the answer push_request keep this seat's values, and so do the answers of an attribution rule that is on here (held: PATH (why): this seat's value stays, the bundle's is not taken), each answer the guard keeps from a member and each path answer it adds or changes is shown with its whole value and every other answer it adds by name, "
                                 "the seat marker is never taken, a project id that differs from this seat's or that another project holds is refused (project-id-change, project-id-taken). "
                                 "A marshal record is named with its lead and status; one whose lead is this seat's comes in without lead or lease, and one that is no record, a history line "
                                 "that is no entry, a note no memory tier of this seat holds and a file outside the layout of the ledger are left out and named. "
@@ -3236,14 +3284,15 @@ COMMANDS = {
     "hook": {
         "summary": "Hooks that a runtime's session calls",
         "desc": ("session-start prints the owner's rules first (qargi prefs; at a start, a resume and after a compaction alike), then the lead role's READMEs and indexes of the memory tiers for the project whose repository the "
-                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (session.lead.context_chars; QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
+                 "session is in (a work tree of it counts), the push grant, the open features and the lead card. The whole stays within the limit of the runtime's definition (lead_session.context_cap_chars; --runtime or QARGI_LEAD_RUNTIME names the runtime, else the smallest of those known to run the hook): "
                  "the open features and the tiers get what the rest leaves, and what does not fit is listed. Register it as a SessionStart hook; it prints nothing outside a registered project, but for one strict line in a repository that could be that of a project whose rules ask more and whose own repository is gone. "
                  "Whether the project's runtime has such a hook, and how a session gets its lead identity from it, is in the runtime's notes: qargi provider notes identity."),
         "scripts": ["hook.sh"],
         "verbs": {
             "session-start": verb("Print the SessionStart hook output for the current project",
                                   opts=[opt("--project", "the project, instead of finding it from the directory", "PROJECT", "project"),
-                                        opt("--role", "the role to load (default lead)", "ROLE", ROLES)]),
+                                        opt("--role", "the role to load (default lead)", "ROLE", ROLES),
+                                        opt("--runtime", "the runtime that runs the hook, for the limit of the text (default: QARGI_LEAD_RUNTIME; the entry of a runtime's definition names its own)", "NAME")]),
             "subagent-start": verb("Record that a subagent started (SubagentStart hook)", desc=HOOK_REC),
             "subagent-stop": verb("Record that a subagent stopped and how many background tasks it still had (SubagentStop hook)", desc=HOOK_REC),
             "tool-use": verb("Record a successful tool call: its name and a hash of its input (PostToolUse hook)", desc=HOOK_REC),

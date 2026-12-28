@@ -76,11 +76,11 @@ grep -q '^note: the answer gates is declared, so ".*" (a test command of the ans
 rec=$T/s/releases/app-feature_gt.json
 jq -e '.result == "pass" and (.gates | map(.name + ":" + .result) == ["lint:pass","unit:pass"]) and (.command | startswith("gates: lint="))' "$rec" >/dev/null && ok "the record lists each gate's name and result" || no "record: $(cat "$rec")"
 out=$($F status gt 2>&1); grep -q 'full suite: pass at this head' <<<"$out" && grep -qx '  gates: lint pass, unit pass' <<<"$out" && ok "status shows the gates" || no "status: $out"
-out=$($F finish gt 2>&1); rc=$?
+out=$($F finish --without-review gt 2>&1); rc=$?
 [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "the verified run lets feature finish make its plan" || no "finish plan rc=$rc: $out"
 # the same gate under another command is another run
 setgates "[$(gate lint "$(g lint2)" feature),$(gate unit "$(g unit)" feature)]"
-out=$($F finish gt 2>&1); rc=$?
+out=$($F finish --without-review gt 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'no passing run' <<<"$out" && ok "a changed gate makes the earlier run stale" || no "stale finish rc=$rc: $out"
 
 # --- 4. the first failure stops the run; the rest is not run

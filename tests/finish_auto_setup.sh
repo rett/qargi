@@ -60,14 +60,20 @@ plan() { finish "$@"; TOK=$(token); }
 begun() { grep -c '"verb":"feature:finish-begin"' "$S/audit.log" 2>/dev/null || true; }
 state() { printf '%s %s %s %s %s' "$(tip develop)" "$(otip develop)" "$(tip "feature/$1")" "$(begun)" "$(find "$S/finish-intent" -name '*.json' 2>/dev/null | wc -l)"; }
 # refused NAME CODE CONDITIONS WHAT [ENV...]: the finish of NAME with the token TOK and no words is refused with CODE, naming CONDITIONS (empty: none), and moves nothing;
-# with the owner's words the same finish would go on (asked as a dry run)
+# with the owner's words the same finish would go on (asked as a dry run); where the sign-off is missing or not known, only as a finish without a review
 refused() {
-  local n=$1 want=$2 cond=$3 what=$4 s0; shift 4; s0=$(state "$n")
+  local n=$1 want=$2 cond=$3 what=$4 s0 o='' t=$TOK; shift 4; s0=$(state "$n")
   run env "$@" "$DA" feature finish "$n" --plan "$TOK"
   if [ "$rc" = 1 ] && [ "$(code)" = "$want" ] && [ "$(state "$n")" = "$s0" ] && { [ -z "$cond" ] || grep -q "conditions=$cond\"" "$T/e"; }; then ok "$what: $want${cond:+ ($cond)}, and nothing moved"
   else no "$what: rc=$rc code=$(code) $(out)"; fi
   cp "$T/e" "$T/why"
-  run env "$@" "$DA" feature finish "$n" --dry-run --plan "$TOK" --approved "yes, finish it"
+  if [ "$want" = finish-needs-review ] || [ "$cond" = unchecked ]; then
+    run env "$@" "$DA" feature finish "$n" --plan "$TOK" --approved "yes, finish it"
+    [ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && [ "$(state "$n")" = "$s0" ] && ok "  the owner's words do not stand for the review" || no "  words for a review: rc=$rc code=$(code) $(out)"
+    o=--without-review; run env "$@" "$DA" feature finish "$n" $o; t=$(token)
+  fi
+  # shellcheck disable=SC2086  # an option or none
+  run env "$@" "$DA" feature finish "$n" $o --dry-run --plan "$t" --approved "yes, finish it"
   [ "$rc" = 0 ] && saw 'the apply of finish would go on' && ok "  and with the owner's words it would go on as before" || no "  with words: rc=$rc $(out)"
 }
 answers() { jq "$1" "$P" > "$P.new" && mv "$P.new" "$P"; }

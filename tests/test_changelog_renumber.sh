@@ -152,15 +152,15 @@ out=$($F sync cl 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "warning: feature/cl has duplicate changelog item numbers" <<<"$out" && grep -q "^  *3: lines 8, 16$" <<<"$out" && ok "sync merges, then warns (exit 0) about the duplicate item numbers the merge produced" || no "sync rc=$rc: $out"
 $F verify cl --checkpoint >/dev/null 2>&1
 h0=$(git -C "$R" rev-parse feature/cl); d0=$(git -C "$R" rev-parse develop)
-out=$($F finish cl 2>&1); rc=$?
+out=$($F finish --without-review cl 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature/cl has duplicate changelog item numbers" <<<"$out" && grep -q "3: lines 8, 16" <<<"$out" && grep -q "Nothing was changed" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ "$(git -C "$R" rev-parse feature/cl)" = "$h0" ] && [ "$(git -C "$R" rev-parse develop)" = "$d0" ] && ok "finish refuses (exit 1) before it makes a plan, names the numbers, and changes nothing" || no "finish rc=$rc: $out"
 answers false
-out=$($F finish cl 2>&1); rc=$?
+out=$($F finish --without-review cl 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "plan token" <<<"$out" && ok "without the answer (false, the default) neither verb looks at the numbers" || no "numbered false rc=$rc: $out"
 answers true
 (cd "$FW" && $C renumber >/dev/null 2>&1) && git -C "$FW" commit -q -am "renumber"
 grep -qx '4. from develop (item 4)' "$FW/CHANGELOG.md" && ok "renumber works in the feature's worktree" || no "worktree renumber: $(cat "$FW/CHANGELOG.md")"
-$F verify cl >/dev/null 2>&1; out=$($F finish cl 2>&1); rc=$?
+$F verify cl >/dev/null 2>&1; out=$($F finish --without-review cl 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "plan token" <<<"$out" && ok "after the renumber is committed and verified, finish makes its plan" || no "finish after renumber rc=$rc: $out"
 rm -rf "$T"
 exit $fail

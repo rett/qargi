@@ -39,7 +39,7 @@ echo untracked > "$R/dirty"   # the main checkout is not the tree of the commit
 wts0=$(git -C "$R" worktree list --porcelain)
 
 # --- 1. what a head with no run is refused with, before any check or hand run
-run $F finish f; fin0="$rc $(out)"
+run $F finish --without-review f; fin0="$rc $(out)"
 run $REL start 0.2.0; rs0="$rc $(out)"
 [ "${fin0%% *}" = 1 ] && [ "${rs0%% *}" = 1 ] && ok "with no run, feature finish and release start are refused" || no "no run: $fin0 / $rs0"
 
@@ -59,7 +59,7 @@ lg=$(last .log); [ -f "$lg" ] && grep -qx v1 "$lg" && [ "$lg" = "$T/s/suite-logs
 # --- 3. finish and release start refuse a head with only check and hand lines exactly as one with no run
 run $DA suite run -- true; [ "$rc" = 0 ] && [ "$(last .entry_kind)" = hand ] || no "hand run: rc=$rc: $(out)"
 run $DA suite run --at develop -- true; [ "$rc" = 0 ] && [ "$(last .entry_kind)" = check ] || no "check of develop: rc=$rc: $(out)"
-run $F finish f; [ "$rc $(out)" = "$fin0" ] && ok "feature finish refuses a head with only check and hand lines exactly as one with no run" || no "finish after checks: $rc $(out) / $fin0"
+run $F finish --without-review f; [ "$rc $(out)" = "$fin0" ] && ok "feature finish refuses a head with only check and hand lines exactly as one with no run" || no "finish after checks: $rc $(out) / $fin0"
 run $REL start 0.2.0; [ "$rc $(out)" = "$rs0" ] && ok "release start refuses a develop with only check and hand lines exactly as one with no run" || no "release start after checks: $rc $(out) / $rs0"
 
 # --- 4. the record of a branch is byte-identical before and after a check, a pass or a fail, of its head or of an older commit
@@ -72,7 +72,7 @@ run $DA suite run --at "$h1" -- sh -c 'cat marker; echo "FAIL: one"; exit 3'
 [ "$rc" = 3 ] && saw '^v1$' && saw "^check: fail at ${h1:0:12} \($h1\), exit status 3: evidence, no verdict" && saw '^failing tests:$' && saw '^  FAIL: one$' && saw '^log of the whole run: ' && cmp -s "$FREC" "$T/rec.before" \
   && ok "a failing check exits with the status of its command, reports its failing tests and leaves the record byte-identical" || no "failed check: rc=$rc: $(out)"
 [ "$(last '[.result, (.status | tostring), (.failing_tests | join(",")), (.failing_total | tostring), .head] | join(" ")')" = "fail 3 FAIL: one 1 $h1" ] && ok "its line says fail, the exit status and the failing test" || no "fail line: $(tail -1 "$H")"
-run $F finish f; [ "$rc" = 1 ] && [ "$(grep -c 'the whole suite has no passing run at the head of feature/f' "$T/e")" = 1 ] && cmp -s "$FREC" "$T/rec.before" \
+run $F finish --without-review f; [ "$rc" = 1 ] && [ "$(grep -c 'the whole suite has no passing run at the head of feature/f' "$T/e")" = 1 ] && cmp -s "$FREC" "$T/rec.before" \
   && ok "finish refuses the new head that only checks have run, as a head with no run of its own" || no "finish h2: rc=$rc: $(out)"
 
 # --- 5. release finish refuses a release head with only check lines exactly as one with no run (no origin: the local run stands in for CI)

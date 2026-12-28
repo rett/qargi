@@ -11,8 +11,10 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=finish_auto_setup.sh
 . tests/finish_auto_setup.sh
 log=$S/audit.log
-cut_off() { # NAME [OPTION...]: a finish of NAME that is cut off after its push; the plan of its completion is in $T/o, its token in TOK
-  local n=$1; shift; plan "$n"; d0=$(tip develop); PUSH_MODE=lie finish "$n" --plan "$TOK" "$@"
+cut_off() { # NAME [--without-review] [OPTION...]: a finish of NAME that is cut off after its push; the plan of its completion is in $T/o, its token in TOK
+  local n=$1 o=''; shift; [ "${1:-}" != --without-review ] || o=$1
+  # shellcheck disable=SC2086  # an option or none
+  plan "$n" $o; d0=$(tip develop); PUSH_MODE=lie finish "$n" --plan "$TOK" "$@"
   [ "$rc" = 1 ] && [ "$(otip develop)" != "$d0" ] && [ "$(tip develop)" = "$d0" ] || no "(setup) the finish of $n was not cut off after its push: rc=$rc $(out)"
   plan "$n"
 }
@@ -42,14 +44,14 @@ counted "1 0 0 1 0" '1 finish \(ra\)' && facts ra "$ha" && ok "and of the finish
 # no line of the audit log shows it
 feature rb 'echo b > b.txt'; verify rb; review rb; cut_off rb; cp "$log" "$T/log"
 grep -v 'finish-begin' "$T/log" > "$log"; rules person finish '"ask"'; plan rb
-saw "^needs the owner's words: rule$" && ok "without that line the conditions count" || no "plan without the line: $(out)"
+saw "^needs the owner's words: rule \(origin holds the merge already: words complete the finish as it began" && ok "without that line the conditions count" || no "plan without the line: $(out)"
 s0=$(state rb); finish rb --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=rule"' "$T/e" && [ "$(state rb)" = "$s0" ] && ok "a completion that no line shows is refused while a condition fails" || no "no line: rc=$rc $(out)"
 for wrong in 's/ merge [0-9a-f]*/ merge 1111111111111111111111111111111111111111/' 's/ head [0-9a-f]*/ head 1111111111111111111111111111111111111111/' 's/"approved":""/"approved":"yes"/' 's/app rb merge/app rx merge/'; do
   sed "/app rb merge/{$wrong}" "$T/log" > "$log"; finish rb --plan "$TOK"
   [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && ok "  a line of another finish does not count ($wrong)" || no "wrong line $wrong: rc=$rc $(out)"
 done
-run env QARGI_MEMBER_RUN=1 "$DA" feature finish rb --plan "$TOK"; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && ok "a member run completes no finish without words" || no "member: rc=$rc $(out)"
+s0=$(state rb); run env QARGI_MEMBER_RUN=1 "$DA" feature finish rb --plan "$TOK" --approved "yes"; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state rb)" = "$s0" ] && ok "a member run completes no finish, with words either" || no "member: rc=$rc $(out)"
 grep -v 'finish-begin' "$T/log" > "$log"; norules; finish rb --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip feature/rb)" = none ] && ok "with nothing moved here and every condition met it is completed without the line" || no "conditions met: rc=$rc $(out)"
 
@@ -67,17 +69,17 @@ cp "$T/log" "$T/elsewhere.log"; rm "$log"; ln -s "$T/elsewhere.log" "$log"; s0=$
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && [ "$(state rg)" = "$s0" ] && ok "a log that is a link does not count" || no "linked log: rc=$rc $(out)"
 rm "$log"; cp "$T/log" "$log"; finish rg --plan "$TOK"; [ "$rc" = 0 ] && [ "$(tip feature/rg)" = none ] && ok "the whole line completes it" || no "completed rg: rc=$rc $(out)"; norules
 
-# a finish that pushes nothing: develop here has to hold the merge that the line names
+# a finish that pushes nothing: until develop here holds the merge, it is a finish like any other
 feature rh 'echo h > h.txt'; answers '.branches.push_develop = false'; verify rh; review rh; plan rh
 s1=$(tip develop); PUSH_MODE=stop finish rh --plan "$TOK"; [ "$rc" = 1 ] && [ "$(tip develop)" = "$s1" ] && [ -e "$S/finish-intent/app-feature-rh.json" ] || no "(setup) the finish of rh was not cut off: rc=$rc $(out)"
-rules person finish '"ask"'; plan rh; s0=$(state rh); finish rh --plan "$TOK"
-[ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=rule"' "$T/e" && [ "$(state rh)" = "$s0" ] && ok "while develop does not hold the merge, the line does not complete a finish that pushes nothing" || no "no push, develop before: rc=$rc $(out)"
+rules person finish '"ask"'; plan rh; cp "$T/e" "$T/said"; s0=$(state rh); finish rh --plan "$TOK"
+[ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=rule"' "$T/e" && [ "$(state rh)" = "$s0" ] && grep -q 'an earlier finish of rh stopped before anything' "$T/said" && ok "while develop does not hold the merge, the line does not complete a finish that pushes nothing" || no "no push, develop before: rc=$rc $(out)"
 git -C "$R" update-ref refs/heads/develop "$(jq -r '.refs[0].new' "$S/finish-intent/app-feature-rh.json")"; plan rh; finish rh --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip feature/rh)" = none ] && ok "once develop holds it, it does" || no "no push, develop after: rc=$rc $(out)"
 norules; answers 'del(.branches.push_develop)'; git -C "$R" push -q origin develop
 
 # begun with words
-feature rc 'echo c > c.txt'; verify rc; rules person finish '"ask"'; cut_off rc --approved "yes, finish rc"
+feature rc 'echo c > c.txt'; verify rc; rules person finish '"ask"'; cut_off rc --without-review --approved "yes, finish rc"
 s0=$(state rc); finish rc --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && [ "$(state rc)" = "$s0" ] && ok "a finish that began with words is not completed without them while a condition fails" || no "with words: rc=$rc $(out)"
 # develop moved here already: the conditions cannot be read of it any more
@@ -86,6 +88,14 @@ jq '.done = ["journal", "refs"]' "$S/finish-intent/app-feature-rc.json" > "$T/i"
 plan rc; saw "^needs the owner's words: the audit log does not say" && s0=$(state rc) && finish rc --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && grep -q 'conditions=begun"' "$T/e" && [ "$(state rc)" = "$s0" ] && ok "once develop moved here, only the line or the words complete it" || no "moved: rc=$rc $(out)"
 finish rc --plan "$TOK" --approved "yes, finish rc"; [ "$rc" = 0 ] && [ "$(tip feature/rc)" = none ] && ok "with words it is completed as before" || no "with words: rc=$rc $(out)"
+lines() { jq -r --arg n "app $1 " 'select((.verb | startswith("feature:finish")) and (.detail | startswith($n))) | "\(.verb)|\(.approved)|\(.detail | sub("^.* review "; ""))"' "$log"; }
+[ "$(lines rc)" = "feature:finish-begin|yes, finish rc|none, with the owner's words for a finish without a review, unmet review,rule"$'\n'"feature:finish|yes, finish rc|none, with the owner's words for a finish without a review, unmet review,rule" ] \
+  && ok "and both its lines have the words and what was unmet as it began" || no "lines of rc: $(lines rc)"
+feature ri 'echo i > i.txt'; verify ri; rules person finish '"ask"'; w0=$("$DA" report approvals --project app --json | jq '.finishes[0].with_words')
+cut_off ri --without-review --approved "yes, finish ri"; norules; review ri; plan ri; finish ri --plan "$TOK"
+[ "$rc" = 0 ] && [ "$(tip feature/ri)" = none ] && [ "$(lines ri)" = "feature:finish-begin|yes, finish ri|none, with the owner's words for a finish without a review, unmet review,rule"$'\n'"feature:finish||none, begun with the owner's words for a finish without a review, unmet review,rule" ] \
+  && ok "one that began with words and is completed with the plan token alone says so, with what was unmet then" || no "begun with words: rc=$rc $(out) $(lines ri)"
+[ "$("$DA" report approvals --project app --json | jq -r '.finishes[0].with_words')" = $((w0 + 1)) ] && run "$DA" lead status app && ! saw '^  no words .*[(, ]ri[,)]' && ok "and the report counts it once, as one with words" || no "report of ri: $w0 $(out)"
 
 # --- joins
 join() { # JOIN A B: two signed features and the join of them

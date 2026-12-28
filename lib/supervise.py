@@ -772,11 +772,16 @@ def cmd_nudge_record(argv):
     return 0
 
 
+HOOKS_RUNTIME = "claude-code"
+
+
 def hooks_snippet(qargi="qargi"):
-    spec = [("SubagentStart", "subagent-start"), ("SubagentStop", "subagent-stop"), ("PostToolUse", "tool-use"),
-            ("PostToolUseFailure", "tool-failure"), ("Notification", "notification"), ("StopFailure", "stop-failure"),
-            ("PreCompact", "pre-compact")]
-    return {"hooks": {ev: [{"hooks": [{"type": "command", "command": "%s hook %s" % (qargi, verb), "timeout": 5}]}] for ev, verb in spec}}
+    import provider
+    try:
+        events = provider.lead_session_of(HOOKS_RUNTIME)["run_events"]
+    except (provider.ProviderError, KeyError) as e:
+        raise ValueError("the run events of %s cannot be read from its definition: %s" % (HOOKS_RUNTIME, e))
+    return {"hooks": {e["event"]: [{"hooks": [{"type": "command", "command": "%s hook %s" % (qargi, e["verb"]), "timeout": e["timeout"]}]}] for e in events}}
 
 
 def cmd_hooks(argv):
