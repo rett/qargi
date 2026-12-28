@@ -18,7 +18,7 @@ The setup, once per project and host:
 
 1. On the other host: what [the next section](#what-the-host-needs) lists.
 2. Here: `qargi feature verify NAME --on DEST` names the key of that host and the command that accepts it (`remote-verify-host-unknown`). Compare the key with `credentials/marshal_ed25519.pub` there; the owner accepts it with [`qargi marshal signers add --suite`](../flow/marshal.md).
-3. Here: one local whole-suite pass that landed on develop by a `feature finish` with the owner's words, whose suite reported what it did not run. It leaves the [list of this host](skip-report.md#the-reference), without which a run elsewhere cannot be compared (`remote-verify-no-reference`).
+3. Here: one local whole-suite pass that landed on develop, whose suite reported what it did not run. A first list with lines in it is made only by a `feature finish` with the owner's words. It leaves the [list of this host](skip-report.md#the-reference), without which a run elsewhere cannot be compared (`remote-verify-no-reference`).
 
 What the verb does:
 

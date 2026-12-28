@@ -773,6 +773,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
   `finish-needs-review` all the same, a join that needs a review of its own too. Only when the owner said exactly that, a finish without a review, the lead gives `--without-review`, in the plan and in the apply. The plan then
   asks for "a finish without a review", its token covers what was missing (a token of a plan without the option does not serve, and a review that says `revise` after the plan voids the words), and it takes `--approved`.
   On a head with a sign-off the option does nothing.
+- When the conditions cannot be read at all, no sign-off is known, also on a head that has one: a finish with the owner's words is refused as `finish-needs-review` and goes only with `--without-review`.
 - `paths` compares the head with the commit where the feature parted from develop. Both names of a moved file and a change of mode count; a path that was changed and changed back does not. CI definitions are not on the list, because the sign-off names and accepts each one.
 - The set-up answer is asked once, by `qargi project init`, `new` and `attach`. A project stored before that has none, so its first finish without words is refused and names the answer and the command that stores it.
 - A separate clone of the same origin is another repository here: a project that is stored for it is not found.
