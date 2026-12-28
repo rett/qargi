@@ -1242,8 +1242,11 @@ skips_local() {
   out=$(python3 -I "$(dirname "$HISTW")/suite_remote.py" local --reference "$(skips_reference "$(jq -r '.command // ""' <<<"$j")" "$(jq -r '.environment.id // ""' <<<"$j")")" <<<"$j" 2>/dev/null) || out=''
   jq -ce 'select((.ok | type) == "boolean" and (.text | type) == "string")' <<<"$out" 2>/dev/null || jq -c '{ok: false, text: (.text? // "the list of the lines that develop did not run could not be read")}' <<<"${out:-null}"
 }
-# skips_reference_keep [WORDS] -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on (docs/reference/skip-report.md).
-# It stays what it was after a record that is no pass with `skips`, and after a pass that left out more than it has, unless the finish has WORDS, the owner's.
+# skips_digest -> what a plan binds the owner's words to: the lines not run in the record on standard input
+skips_digest() { jq -c .skips | sha256sum | cut -c1-40; }
+# skips_reference_keep [DIGEST] -> the record on standard input, which just became the record of develop, is the skip reference of its identity from now on (docs/reference/skip-report.md).
+# It stays what it was after a record that is no pass with `skips`, and after a pass that left out more than it has, unless DIGEST (skips_digest) says that the owner's words were given for a plan
+# with just these lines.
 skips_reference_keep() {
   local j f held why
   j=$(jq -c 'select(.result == "pass" and (.skips | type) == "array") | {sha, at, command, environment_id: (.environment.id // null), skips}' 2>/dev/null) || j=''
@@ -1251,7 +1254,7 @@ skips_reference_keep() {
   held=$(jq -c '. + {environment: {id: .environment_id}}' <<<"$j" | skips_local); why=''
   if [ "$(jq -r .ok <<<"$held")" != true ]; then
     why=$(jq -r .text <<<"$held")
-    [ -n "${1:-}" ] || { echo "note: the list of the lines that develop does not run stays what it was, and changes only with a finish on the owner's words: $why"; return 0; }
+    [ "${1:-}" = "$(skips_digest <<<"$j")" ] || { echo "note: the list of the lines that develop does not run stays what it was, and changes only with a finish on the owner's words for these lines: $why"; return 0; }
   fi
   f=$(skips_reference "$(jq -r '.command' <<<"$j")" "$(jq -r '.environment_id // ""' <<<"$j")")
   rdir_put "$f" <<<"$j" || { echo "qargi: warning: the skip reference $f could not be written: it stays what it was" >&2; return 0; }

@@ -150,7 +150,8 @@ feature sb 'echo b > sb.txt'; left 'acl: no tool' 'group: one only' 'signer: uid
 refused sb finish-needs-words skips "a pass that left out a line that develop ran"
 grep -qE "skips: needs words: 1 line\(s\) were not run that ran at develop $(tip develop | cut -c1-7): signer: uid 0 is not mapped$" "$T/why" && ok "  the refusal names that line and no other" || no "skips text: $(cat "$T/why")"
 run "$DA" release verify 0.2.0; [ "$rc" = 0 ] && [ "$(list)" = 'acl: no tool,group: one only,zsh: none,fish: none' ] && saw '^note: the list of the lines that develop does not run stays what it was, .*signer: uid 0' && ok "  a run on develop does not make it part of the list either" || no "release verify: rc=$rc $(list) $(out)"
-left 'acl: no tool'; verify sb; plan sb; refused sb finish-needs-words skips "a pass without a complete report, where develop has a list"
+left 'acl: no tool'; verify sb; plan sb; ! saw 'become the list of develop' && ok "a run without a report makes no list, and the plan promises none" || no "promised list: $(out)"
+refused sb finish-needs-words skips "a pass without a complete report, where develop has a list"
 left 'acl: no tool' end; verify sb; plan sb; refused sb finish-needs-words skips "a report that lost more than half of the list"
 left 'acl: no tool' 'group: one only' end; verify sb; plan sb; finish sb --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip feature/sb)" = none ] && [ "$(list)" = 'acl: no tool,group: one only' ] && ok "a pass with lines of the list alone needs no words, and the list loses what it ran" || no "fewer lines: rc=$rc $(list) $(out)"
@@ -158,5 +159,20 @@ feature sc 'echo c > sc.txt'; verify sc; review sc; f=$(ls "$S/releases/"app.ski
 refused sc finish-needs-words skips "a list that cannot be read"; cp "$T/list" "$f"
 plan sc; left 'acl: no tool' 'group: one only' 'signer: uid 0 is not mapped' end; verify sc; s0=$(state sc); finish sc --plan "$TOK"
 [ "$rc" = 1 ] && [ "$(state sc)" = "$s0" ] && ok "a later run that left out more is seen by the apply" || no "later run: rc=$rc $(out)"
+
+# the list grows by the lines that a plan with words named, and by no others
+short='acl: no tool,group: one only'; both="$short,signer: gone"
+cut() { PUSH_MODE=lie finish "$@"; [ "$rc" = 1 ] && [ -e "$S/finish-intent/app-feature-$1.json" ] || no "(setup) $1 was not cut off: rc=$rc $(out)"; }
+left 'acl: no tool' 'group: one only' end; feature sd 'echo d > sd.txt'; verify sd; review sd; plan sd; cut sd --plan "$TOK"
+left 'acl: no tool' 'group: one only' 'signer: gone' end; verify sd; plan sd; finish sd --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(tip feature/sd)" = none ] && [ "$(list)" = "$short" ] && saw '^note: the list of the lines .* stays what it was, .*signer: gone' && ok "words for a completion do not put a line on the list that no plan named" || no "list by a completion: rc=$rc $(list) $(out)"
+feature se 'echo e > se.txt'; verify se; review se; plan se
+printf '#!/bin/sh\njq ".skips += [\\"late: 1\\"]" "%s" > "%s" && cat "%s" > "%s"\n' "$S/releases/app-feature_se.json" "$T/r" "$T/r" "$S/releases/app-feature_se.json" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
+finish se --plan "$TOK" --approved "yes"; rm "$R/.git/hooks/commit-msg"
+[ "$rc" = 0 ] && jq -e '.skips | index("late: 1")' "$S/releases/app-develop.json" >/dev/null && [ "$(list)" = "$short" ] && ok "nor do words when the record changed after the token was checked" || no "race: rc=$rc $(list) $(out)"
+feature sf 'echo f > sf.txt'; verify sf; review sf; plan sf; cut sf --plan "$TOK" --approved "yes"; plan sf; finish sf --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(list)" = "$both" ] && ok "the lines that the words of a cut-off finish covered are the list once it is completed" || no "completed list: rc=$rc $(list) $(out)"
+# another test command has no list yet
+answers '.test_command = "true"'; feature sg 'echo g > sg.txt'; verify sg; review sg; plan sg; refused sg finish-needs-words skips "no report under a new test command, where the suite left one before"
 
 exit $fail
