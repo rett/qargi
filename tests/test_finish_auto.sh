@@ -91,8 +91,11 @@ rules person finish '"ask"'; review fa revise; s0=$(state fa); finish fa --plan 
 [ "$rc" = 1 ] && [ "$(code)" = finish-needs-review ] && grep -q 'rule: needs words: ' "$T/e" && [ "$(state fa)" = "$s0" ] && ok "a missing review goes before the words, and both are named" || no "two: $(out)"
 cp "$T/hist" "$HF"; norules
 # a member run
-s0=$(state fa); run env QARGI_MEMBER_RUN=1 "$DA" feature finish fa --plan "$TOK"
-[ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state fa)" = "$s0" ] && ok "a member run is refused" || no "member: rc=$rc $(out)"
+s0=$(state fa); for o in "" "--plan $TOK" "--plan $TOK --approved yes" "--without-review --plan $TOK --approved yes" "--dry-run"; do
+  # shellcheck disable=SC2086  # the options are words
+  run env QARGI_MEMBER_RUN=1 "$DA" feature finish fa $o
+  [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state fa)" = "$s0" ] && ok "a member run is refused (${o:-the plan})" || no "member $o: rc=$rc $(out)"
+done
 # a revise that arrives while the merge is made
 printf '#!/bin/sh\ncat "%s" >> "%s"\n' "$T/late" "$HF" > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
 review fa revise; tail -n 1 "$HF" > "$T/late"; cp "$T/hist" "$HF"; s0=$(state fa); finish fa --plan "$TOK"

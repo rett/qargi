@@ -1108,22 +1108,15 @@ auto_plan() {
   # a cut-off finish is completed as it began (auto_resume_gate)
   [ -n "$AC_SIGNED$NOREVIEW$RESUMING" ] || echo "the owner's words do not stand for the missing review; only when the owner says exactly that, a finish without a review: qargi feature finish $NAME_ARG --without-review shows its plan"
 }
-# auto_gate HEAD DEVELOP -> for an apply without the owner's words: refused in a member's run, and when a condition does not hold now (finish-needs-review: the lead gets it;
+# auto_gate HEAD DEVELOP -> for an apply without the owner's words: refused when a condition does not hold now (finish-needs-review: the lead gets it;
 # finish-needs-words: each reason). With words only the sign-off is asked for, or what stands in for it (NRKEY). It is called once the token fits, and again right before the first change
 # that others see
 auto_gate() {
-  local mrc=0
   if [ -n "$APPROVED" ]; then
     auto_conditions "$1" "$2"
     if [ -n "$AC_SIGNED" ] || [ "$(noreview_key)" = "$NRKEY" ]; then return 0; fi
     noreview_refuse "$1"
   fi
-  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$SIGNOFF")" || mrc=$?
-  case $mrc in
-    3) ;;
-    0) echo "qargi: feature finish is not available in a member run; report what you need in your task output" >&2; refuse member-lead-verb;;
-    *) echo "qargi: feature finish could not tell whether this is a member run (the check failed with status $mrc); refused; nothing was changed" >&2; exit 2;;
-  esac
   auto_conditions "$1" "$2"
   if [ -z "$AC_REVIEW$AC_WORDS" ]; then return 0; fi
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
@@ -1459,6 +1452,7 @@ case $verb in
     busy_end; hold_end
     [ "$res" = pass ];;
   finish)
+    lead_apply "feature finish"
     [ -n "$APPROVED" ] || PLAIN=(-c push.pushOption=)
     if [ -z "$DRY_RUN" ]; then marshal_gate "$NAME_ARG"
     else

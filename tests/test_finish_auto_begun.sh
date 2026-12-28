@@ -51,7 +51,7 @@ for wrong in 's/ merge [0-9a-f]*/ merge 1111111111111111111111111111111111111111
   sed "/app rb merge/{$wrong}" "$T/log" > "$log"; finish rb --plan "$TOK"
   [ "$rc" = 1 ] && [ "$(code)" = finish-needs-words ] && ok "  a line of another finish does not count ($wrong)" || no "wrong line $wrong: rc=$rc $(out)"
 done
-run env QARGI_MEMBER_RUN=1 "$DA" feature finish rb --plan "$TOK"; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && ok "a member run completes no finish without words" || no "member: rc=$rc $(out)"
+s0=$(state rb); run env QARGI_MEMBER_RUN=1 "$DA" feature finish rb --plan "$TOK" --approved "yes"; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(state rb)" = "$s0" ] && ok "a member run completes no finish, with words either" || no "member: rc=$rc $(out)"
 grep -v 'finish-begin' "$T/log" > "$log"; norules; finish rb --plan "$TOK"
 [ "$rc" = 0 ] && [ "$(tip feature/rb)" = none ] && ok "with nothing moved here and every condition met it is completed without the line" || no "conditions met: rc=$rc $(out)"
 
