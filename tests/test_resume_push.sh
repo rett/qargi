@@ -54,6 +54,8 @@ out=$($F finish --without-review bad 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "stopped before anything reached origin" <<<"$out" && ! grep -q "was cut off" <<<"$out" && [ -f "$INTENT/app-feature-bad.json" ] && ok "the re-run finds origin unchanged and starts over with a fresh plan (the plan alone keeps the record)" || no "feature bad re-run: rc=$rc $out"
 grep -qxF "  journal: takes 1 commit made with git on feature/bad (${d0:0:7}..${b1:0:7}): journaled with the deletion, so a run prepared before it still verifies" <<<"$out" \
   && ok "and the fresh plan lists the commit made with git on the feature branch, which the deletion takes into the ref journal" || no "feature bad re-run, journal line: $out"
+git -C "$R" update-ref refs/heads/develop "$(jq -r '.refs[0].new' "$INTENT/app-feature-bad.json")"; out=$($F finish --without-review bad 2>&1); git -C "$R" update-ref refs/heads/develop "$d0"
+grep -q "stopped before anything reached origin, though develop here holds its merge; its record is removed when this plan is applied" <<<"$out" && ok "with develop here moved to the merge by hand, the note says so" || no "feature bad, moved by hand: $out"
 out=$($F finish --without-review bad --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$O" develop)" != "$od" ] && [ ! -e "$INTENT/app-feature-bad.json" ] && ok "and that finish goes through" || no "feature bad apply: rc=$rc $out"
 rel_ready() { # VERSION: a release branch ready to finish

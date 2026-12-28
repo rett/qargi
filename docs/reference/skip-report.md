@@ -56,6 +56,8 @@ A pass that left out more than the list has does not become the list by itself: 
   out cases that the same host runs elsewhere, and it passes all the same: run it again where those cases run (`qargi feature verify NAME`), or show the owner the lines.
 - **Without a list** nothing says which lines are not run here. A pass that ran every line counts and becomes the list. One that left lines out takes the owner's words once, and the plan names the lines. A suite
   that writes no report is not held to anything, since nothing can be said of it; once the project has a list, of this identity or of another, a run without a report does not count.
+  There is no way out of that today for a project that moves for good to a suite without reports: every finish takes the owner's words, since a run without a report writes no list and no verb removes the old
+  one. It ends when the suite reports again.
 - **The list grows only with the owner's words.** The plan of such a finish says that the lines become the list of develop, and its token covers them. The words are for those lines and no others: when the report changed since, or a finish with words was cut off and the
   feature was verified again before it was completed, the list stays what it was. A pass that lands on develop otherwise (`release verify`, or a finish without
   words) replaces the list when it counts by the rule above, so a list can lose lines by itself. When it does not count, a `note:` names the lines and the list stays what it was.

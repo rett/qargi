@@ -252,7 +252,7 @@ finishable_gate() {
     if [ "$rc" != 0 ]; then
       echo "qargi: note: a finish of $NAME_ARG left a record that could not be judged ($(printf '%s' "${ip#qargi: }" | head -1 | cut -c1-200)): feature finish stops at it; all of these checks are made" >&2
     elif [ "${ip##*$'\n'}" = old ]; then
-      echo "qargi: note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks, and so are all of these" >&2
+      echo "qargi: note: an earlier finish of $NAME_ARG $(stale_says): feature finish removes its record and makes all of its checks, and so are all of these" >&2
     else
       cut=1; echo "qargi: note: a finish of $NAME_ARG was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref of the head" >&2
     fi
@@ -1144,6 +1144,13 @@ finish_probe() {
   { read -r lo; read -r new; } < <(intent_get "feature-$NAME_ARG" '.refs[0] | .local_old, .new')
   [ "$lo" = "$new" ] || [ "$(sha_of develop)" != "$lo" ] || IP=old
 }
+# stale_says -> how far the finish of an old record (finish_probe) came: develop here can hold its merge although origin does not, when somebody moved it by hand
+stale_says() {
+  local lo new
+  { read -r lo; read -r new; } < <(intent_get "feature-$NAME_ARG" '.refs[0] | .local_old, .new')
+  if [ "$lo" != "$new" ] && g merge-base --is-ancestor "$new" refs/heads/develop 2>/dev/null; then echo "stopped before anything reached origin, though develop here holds its merge"
+  else echo "stopped before anything reached origin or moved here"; fi
+}
 # auto_begun -> true when the audit log says that this very finish was begun without words. That develop holds the merge it names is asked before (finish_probe)
 auto_begun() {
   local line log=$DA_STATE/audit.log
@@ -1475,7 +1482,7 @@ case $verb in
       if [ "$IP" = old ]; then
         # the record is removed with the apply (after the plan token is checked), never by a plan alone
         STALE_REC=1
-        if [ -z "$APPROVED$PLAN_ARG" ]; then echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed when this plan is applied" >&2; fi
+        if [ -z "$APPROVED$PLAN_ARG" ]; then echo "note: an earlier finish of $NAME_ARG $(stale_says); its record is removed when this plan is applied" >&2; fi
       else
         [ "$IP" != new ] || feat_resume_dests "feature-$NAME_ARG"   # finish_probe asked the fetch address: every push address must hold what the finish pushed
         feature_finish_resume; exit 0
@@ -1635,7 +1642,7 @@ case $verb in
     if [ -n "$pushd" ]; then remote_tip develop; sbase=$(secret_scan_base "$RSTATE" "$RTIP" "$d0" develop "$MERGED"); fi
     secret_scan_gate "feature finish" "nothing was pushed, develop here was not moved and $BR was not deleted" "develop=$sbase..$MERGED"
     # the record of an earlier finish that stopped before anything reached origin is removed only now, once the token and the tree gates passed (intent_write replaces it next)
-    if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
+    if [ -n "${STALE_REC:-}" ]; then stale=$(stale_says); intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG $stale; its record is removed and this one starts again" >&2; fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     # origin is read again right before the push, which names it: a push that would go to other addresses than the plan covered (or an origin added or removed since)
     # is not made, and nothing has moved (the merge commit is not on develop yet)
