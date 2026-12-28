@@ -1205,7 +1205,7 @@ record_suite() {
   local j
   j=$(suite_record "$2" "$3" "$4") || j=''
   record_keep "$1" "$2" "$3" <<<"$j"
-  [ "$1" != develop ] || skips_reference_keep <<<"$j"
+  [ "$1" != develop ] || skips_reference_keep "" <<<"$j"
 }
 # record_keep BRANCH SHA RESULT -> the record on standard input (empty: it could not be made) becomes the record of BRANCH, or the verb ends as record_suite says
 record_keep() {
