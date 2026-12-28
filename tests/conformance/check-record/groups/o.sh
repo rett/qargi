@@ -48,15 +48,23 @@ o_files() {
   [ -n "$t" ] || return 0
   cr_git -C "$REM" ls-tree -r --name-only "$t" | LC_ALL=C sort
 }
+# o_gate_said: the end of the stderr of every gate call of the fixture, whole lines: a failed push shows only there.
+o_gate_said() {
+  local f
+  for f in "$FX"/err.* "$FX"/bg.*.err; do
+    [ -s "$f" ] && printf '%s: %s ' "${f##*/}" "$(tail -n 4 "$f" | tr '\n' '|')"
+  done
+  return 0
+}
 # o_expect_mirror TREE PREFIX KEYDIR NAME...: the mirror's files under PREFIX/ are exactly NAME and NAME.sig for each NAME, and each
 # is byte-equal to the file of the same name in KEYDIR (the ledger's key directory).
 o_expect_mirror() {
   local tree=$1 prefix=$2 kd=$3 tip n f p got want; shift 3
   tip=$(o_tip "$tree")
-  [ -n "$tip" ] || fail "rem.git has no refs/check-record/1/$tree"
+  [ -n "$tip" ] || fail "rem.git has no refs/check-record/1/$tree; the gate said: $(o_gate_said)"
   want=$(for n in "$@"; do printf '%s/%s\n%s/%s.sig\n' "$prefix" "$n" "$prefix" "$n"; done | LC_ALL=C sort)
   got=$(o_files "$tree" | while IFS= read -r p; do case $p in "$prefix"/*) printf '%s\n' "$p" ;; esac; done)
-  [ "$got" = "$want" ] || fail "the mirror under $prefix holds [$(printf '%s' "$got" | tr '\n' ' ')], wanted [$(printf '%s' "$want" | tr '\n' ' ')]"
+  [ "$got" = "$want" ] || fail "the mirror under $prefix holds [$(printf '%s' "$got" | tr '\n' ' ')], wanted [$(printf '%s' "$want" | tr '\n' ' ')]; the gate said: $(o_gate_said)"
   for n in "$@"; do
     for f in "$n" "$n.sig"; do
       cr_git -C "$REM" cat-file blob "$tip:$prefix/$f" > "$FX/o-blob" || fail "cannot read $prefix/$f from rem.git"
