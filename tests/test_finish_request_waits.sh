@@ -30,6 +30,12 @@ start; saw "$W" && ok "the start of a session names it" || no "start: $(out)"
 run "$DA" lead move-check; [ "$rc" = 1 ] && saw 'waits for origin' && ok "lead move-check lists it" || no "move-check: rc=$rc $(out)"
 run "$DA" lead state export --out "$T/bundle"; [ "$rc" = 1 ] && [ "$(code)" = finish-request-waits ] && [ ! -e "$T/bundle" ] && saw 'feature/fa' && ok "lead state export is refused" || no "export: rc=$rc $(out)"
 run "$DA" project unset app push_request; [ "$rc" = 1 ] && [ "$(code)" = finish-request-waits ] && [ "$(jq -r .push_request.role "$P")" = lead ] && ok "project unset of push_request is refused" || no "unset: rc=$rc $(out)"
+cp "$P" "$T/answers"; jq '.push_request.role = "other"' "$P" > "$T/whole"
+kept() { local what=$1; shift; run "$DA" project "$@"; [ "$rc" = 1 ] && [ "$(code)" = finish-request-waits ] && cmp -s "$P" "$T/answers" && ok "$what is refused" || no "$what: rc=$rc $(out)"; cp "$T/answers" "$P"; }
+kept "project set of push_request to null" set app push_request null; kept "  to another object" set app push_request "$(jq -c .push_request "$T/whole")"
+for x in 'next push/other' "mailbox $T" 'role other' 'owner_first []'; do kept "  of push_request.${x% *}" set app "push_request.${x% *}" "${x#* }"; done
+kept "  and project init --force with another one" init app --answers "$T/whole" --force
+answers 'del(.push_request)'; run "$DA" project set app push_request "$(jq -c .push_request "$T/answers")"; [ "$rc" = 0 ] && ok "one that is gone can be put back" || no "put back: rc=$rc $(out)"
 stale
 other claim fa; [ "$rc" = 1 ] && saw 'gets no other lead now' && saw 'qargi feature finish fa' && ok "claim is refused after the lease has lapsed" || no "claim: rc=$rc $(out)"
 other takeover fa --approved "take it"; [ "$rc" = 1 ] && saw 'gets no other lead now' && ok "  and takeover with the person's words" || no "takeover: rc=$rc $(out)"

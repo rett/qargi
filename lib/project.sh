@@ -1150,13 +1150,23 @@ request_member_refuse() {
     *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes where the push requests of the lead go (push_request)" >&2; exit 2;;
   esac
 }
-# request_refuse NEWFILE [STOREDFILE]: request_member_refuse on the routes that store a whole answers file, when push_request is not as it is stored
+# request_refuse NEWFILE [STOREDFILE]: request_member_refuse and request_waits_refuse on the routes that store a whole answers file, when push_request is not as it is stored
 request_refuse() {
   local n was=null
   [ ! -f "${2:-}" ] || was=$(jq -cS '.push_request' "$2")
   [ "$(jq -cS '.push_request' "$1")" != "$was" ] || return 0
   n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
   request_member_refuse "$verb" "$n" "$n"
+  [ ! -f "${2:-}" ] || request_waits_refuse "$verb" "$n"
+}
+# request_waits_refuse VERB NAME: push_request stays as it is while a finish of the project waits for origin. An answer that is gone can be put back
+request_waits_refuse() {
+  local held
+  [ "$(jq -r '.push_request != null' "$PROJ_DIR/$2.json")" != false ] || return 0
+  held=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import finish_request as F; print("\n".join(F.waits(*sys.argv[2:])))' "$(dirname "$(readlink -f "$0")")" "$DA_STATE" "$2") \
+    || fail "whether a finish of $2 waits for origin could not be read; nothing changed"
+  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/lib.sh)
+  if [ -n "$held" ]; then REFUSE_MORE=$held; QARGI_VERB="project $1" refuse finish-request-waits; fi
 }
 # push_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH push_path names, after validate. A change that widens no push answer
 # passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the eight rows ($PLAN_ARG) and
@@ -1969,6 +1979,7 @@ PY
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
     case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" set || exit 1;; esac
     if check_path "$path"; then check_answer_gate "$n" "$path" "$ANS_TMP" set || exit 1; fi
+    case $path in push_request|push_request.*) request_waits_refuse set "$n";; esac
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"
@@ -2021,11 +2032,7 @@ PY
     if trailer_path "$path"; then trailer_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
     case $path in repo|repo.path) repo_path_gate "$n" "$path" "$ANS_TMP" unset || exit 1;; esac
     if check_path "$path"; then check_answer_gate "$n" "$path" "$ANS_TMP" unset || exit 1; fi
-    case $path in push_request|push_request.*)
-      held=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import finish_request as F; print("\n".join(F.waits(*sys.argv[2:])))' "$(dirname "$(readlink -f "$0")")" "$DA_STATE" "$n") \
-        || fail "whether a finish of $n waits for origin could not be read; nothing changed"
-      # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/lib.sh)
-      if [ -n "$held" ]; then REFUSE_MORE=$held; QARGI_VERB="project unset" refuse finish-request-waits; fi;; esac
+    case $path in push_request|push_request.*) request_waits_refuse unset "$n";; esac
     if owned_path "$path"; then owned_drop "$n"; fi
     answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac

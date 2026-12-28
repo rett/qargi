@@ -102,8 +102,8 @@ prints a plan token for the new words (with `--without-review` when a review is 
 - **Something else stands on `next`.** A merge that develop holds, or whose finish was closed, is explained and removed. Anything else is
   refused (`develop-next-unknown`) and never overwritten.
 
-While a finish waits, `marshal claim`, `take` and `takeover` of its feature are refused, whatever its lease says, and so is `project unset`
-of `push_request`. The handoff, `feature
+While a finish waits, `marshal claim`, `take` and `takeover` of its feature are refused, whatever its lease says, and so are
+`project set` and `unset` of `push_request` or a part of it (and `project init --force` with another one). The handoff, `feature
 list`, `feature status` and the start of a session name it, and another session completes it with the same command. `lead state export`,
 and an upgrade to a version that does not know the record, are refused (`finish-request-waits`).
 
