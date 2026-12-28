@@ -90,6 +90,10 @@ The **second half** is the same command. It needs no plan token and no new yes: 
 - **Something else stands on `next`.** A merge that develop holds, or whose finish was closed, is explained and removed. Anything else is
   refused (`develop-next-unknown`) and never overwritten.
 
+While a finish waits, `marshal claim`, `take` and `takeover` of its feature are refused, whatever its lease says. The handoff, `feature
+list`, `feature status` and the start of a session name it, and another session completes it with the same command. `lead state export`,
+and an upgrade to a version that does not know the record, are refused (`finish-request-waits`).
+
 `push-request develop` takes a merge only when the last line of the ref journal about `next` is the one that `feature finish` writes for it
 (the verb is `evidence` in `lib/push-request.json`). That line is the proof of the review, the owner's rules and the plan. A merge made
 there by hand has none, nor does one that was dropped and put back (`push-request-no-finish`).

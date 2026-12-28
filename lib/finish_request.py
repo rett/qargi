@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The finish in two halves of a lead that cannot write to origin (lib/finish_request.sh is the caller, docs/flow/push-requests.md the page).
 
-  finish_request.py plan|verdict|end|make|again|close|line   one JSON object on standard input, one on standard output
+  finish_request.py plan|verdict|end|make|again|close|line|notes   one JSON object on standard input, one on standard output
 
 end: a person looked; make, again: the merge commit from its kept bytes, and another commit of the same merge; close: keep that it was refused; line: the last
-line of the ref journal about the ref of the merges. Exit 10: refused, as lib/push_request.py. Standard library only."""
+line of the ref journal about the ref of the merges; notes: the lines of a session's start. Exit 10: refused, as lib/push_request.py. Standard library only."""
 import base64
 import json
 import os
@@ -50,6 +50,25 @@ def open_finishes(state, project, bad=None):
         if doc:
             out.append((m[1], doc))
     return out
+
+
+def waits(state, project, name=None):
+    """A line for each finish that waits for origin (NAME: only of that feature, or of a join that holds it)."""
+    bad = []
+    out = ["the finish of feature/%s waits for origin (%s): qargi feature finish %s reads the answer and goes on" % (n, d["phase"], n) for n, d in open_finishes(state, project, bad)
+           if name in (None, n) or any(m.get("name") == name for m in (d.get("ctx") or {}).get("members") or [])]
+    return out + ["the finish of feature/%s has a record that this version cannot use (%s)" % (n, why) for n, why in bad if name in (None, n)]
+
+
+def notes(ctx):
+    """What a session is told at its start. Writes nothing."""
+    out = waits(ctx["state"], ctx["home"])
+    if ctx["pushes"]:
+        bad = broken(ctx, P.take_in(ctx))
+        if bad:
+            out.append("the run of develop failed at %s, which origin holds: mend that first, on a feature that contains it, and finish that one with --fixes-develop; "
+                       "no other feature is finished until then, and the owner gets a report" % ", ".join(b[:12] for b in bad))
+    return {"lines": out}
 
 
 def broken(ctx, recs):
@@ -175,7 +194,7 @@ def close(ctx):
 
 def main(argv):
     verb = argv[0] if argv else ""
-    verbs = {"line": lambda c: dict(zip(("verb", "new"), (P.journaled(c, "refs/heads/" + c["next"]) or [("", "")])[-1])), "plan": plan, "verdict": verdict, "end": end, "make": make, "again": lambda c: make(c, True), "close": close}
+    verbs = {"line": lambda c: dict(zip(("verb", "new"), (P.journaled(c, "refs/heads/" + c["next"]) or [("", "")])[-1])), "plan": plan, "verdict": verdict, "end": end, "make": make, "again": lambda c: make(c, True), "close": close, "notes": notes}
     if verb not in verbs:
         print(__doc__, file=sys.stderr)
         return 2
@@ -184,12 +203,14 @@ def main(argv):
     os.umask(0o077)
     try:
         doc = json.loads(P.slurp(ctx["answers"]))
-        if not isinstance(doc.get("push_request"), dict):
-            raise P.Refused("push-request-unset")
-        bad = P.config_problems(doc)
-        if bad:
-            raise P.Failed("; ".join(bad))
-        ctx.update({**ctx["form"]["defaults"], **doc["push_request"]})
+        ctx["pushes"] = isinstance(doc.get("push_request"), dict)
+        if ctx["pushes"] or verb != "notes":
+            if not ctx["pushes"]:
+                raise P.Refused("push-request-unset")
+            bad = P.config_problems(doc)
+            if bad:
+                raise P.Failed("; ".join(bad))
+            ctx.update({**ctx["form"]["defaults"], **doc["push_request"]})
         out = verbs[verb](ctx)
     except P.Refused as e:
         print(json.dumps({"refuse": e.code, "fields": e.fields, "more": e.more}))

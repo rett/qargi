@@ -3781,6 +3781,19 @@
         "host": "show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again"
       }
     },
+    "finish-request-waits": {
+      "rule": "while a finish waits for origin, its record stays where it is, under a version that can read it",
+      "why": "the record alone says which merge was sent; elsewhere, or under a version without this finish, the merge would land on origin and nobody here would know it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "a finish waits for origin; nothing was changed",
+      "next": {
+        "lead": "end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits",
+        "host": "end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits"
+      }
+    },
     "develop-run-failed": {
       "rule": "while the run of a merge that origin holds has failed, only the feature that mends develop is finished",
       "why": "another merge on top hides which change broke develop",

@@ -126,6 +126,11 @@ fr_send() {
   printf '%s\n' "$out" | sed '/^next: /d'
   intent_update "$FR_KEY" '.phase = "sent" | .nonce = $n' --arg n "$(sed -n 's/^request \([0-9a-f]*\) .*/\1/p' <<<"$out")"
 }
+# fr_notes -> what a session should know: the finishes that wait and a failed run of develop
+fr_notes() {
+  jq -e '.push_request != null' "$af" >/dev/null || compgen -G "$DA_STATE/finish-intent/$PROJ-feature-*.json" >/dev/null || return 0
+  ( fr_load; DRY_RUN=1; fr_ask notes && fr_get '.lines[]' ) || echo "qargi: note: which finishes wait for origin could not be read (above)" >&2
+}
 fr_waits() {
   echo "the finish of $NAME_ARG waits for origin: develop here is at ${d0:0:12} until an answer says that origin holds the merge ${MERGED:0:12}"
   echo "next: qargi feature finish $NAME_ARG reads the answer and goes on"

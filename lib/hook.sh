@@ -113,6 +113,13 @@ tail = "\nBefore starting work or changing a plan run: qargi marshal check <feat
 room = int(sys.argv[2]) - len(head) - len(tail)
 print(head + os.environ["MOUT"][:room].rstrip("\n") + tail)' "$PRJ" "$MROOM" 2>/dev/null) || MBLOCK=''
 fi
+# the finishes that wait for origin and a failed run of develop, before the open features: at every start, for a project whose lead asks for its pushes
+if jq -e '.push_request != null' "$PCFG" >/dev/null 2>&1 || compgen -G "$DA_STATE/finish-intent/$PRJ-feature-*.json" >/dev/null; then
+  FBLOCK=$(jq -c --arg answers "$PCFG" --arg state "$DA_STATE" --arg home "$PRJ" '{repo: ((.repo.path // "") | sub("^~"; env.HOME)), answers: $answers, state: $state, home: $home, dir: "\($state)/push-requests/\($home)", journal: "\($state)/ref-journal.jsonl", dry: true}' "$PCFG" |
+    timeout 5 python3 -I "$lib/finish_request.py" notes 2>/dev/null | jq -er '.lines | join("\n")' | tr -d '\000-\010\013-\037' | head -c 1200; exit "$((PIPESTATUS[1] | PIPESTATUS[2]))") ||
+    FBLOCK="Which finishes of $PRJ wait for origin could not be read: qargi feature list says why"
+  [ -z "$FBLOCK" ] || MBLOCK=$FBLOCK${MBLOCK:+$'\n\n'$MBLOCK}
+fi
 export QARGI_MARSHAL_BLOCK=$MBLOCK
 
 # the tiers, composed by tiercontext.py (all reading is there; 12 s at most). On failure the context is the summary and the marshal block.

@@ -1401,7 +1401,7 @@ case $verb in
     push_feature "$BR" "feature sync";;
   list)
     branches=$(g for-each-ref --format='%(refname:short)' 'refs/heads/feature/*')
-    [ -n "$branches" ] || { echo "no open features (qargi feature start NAME)"; wt_outside_report; exit 0; }
+    [ -n "$branches" ] || { echo "no open features (qargi feature start NAME)"; fr_notes; wt_outside_report; exit 0; }
     # the lead of each feature, from the marshal's brief lines "NAME  lead=ID  ..."; unavailable -> no suffix
     leads=$("$(dirname "$0")/marshal.sh" status --all --brief --project "$PROJ" 2>/dev/null) || leads=''
     jpairs=' '   # "JOIN:MEMBER" pairs: a join and its member change the same files by design, which is no overlap
@@ -1422,6 +1422,7 @@ case $verb in
     done; done
     rm -f "$DA_STATE"/.files.$$.*
     [ -n "$any" ] || echo "no file is changed by more than one open feature"
+    fr_notes
     wt_outside_report;;
   status)
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
@@ -1441,7 +1442,7 @@ case $verb in
     elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head$(remote_note "$BR")"; gates_line "$BR"; skips_line "$BR"
     else echo "full suite: ${v##* } at an older head ($(g rev-parse --short "$ran" 2>/dev/null || echo "$ran"))"; stale_why "$BR" "$ran"; echo "  next: qargi feature verify $NAME_ARG"; fi
     suite_history_line "$h"
-    review_note "$h"; develop_inside_lines   # notes, never a refusal
+    review_note "$h"; develop_inside_lines; fr_notes   # notes, never a refusal
     suite_env_status "$BR" "qargi feature verify $NAME_ARG"
     remote_report "$BR"; remote_report develop
     wt_outside_report

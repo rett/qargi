@@ -123,6 +123,7 @@ compares them with that page.
 | [`develop-next-busy`](#develop-next-busy) | feature | 1 | live | one merge into develop waits for origin at a time |
 | [`develop-next-unknown`](#develop-next-unknown) | feature | 1 | live | only feature finish moves the branch where a merge waits for origin |
 | [`develop-next-moved`](#develop-next-moved) | feature | 1 | live | develop here goes forward to the merge that origin took, and is never reset |
+| [`finish-request-waits`](#finish-request-waits) | feature | 1 | live | while a finish waits for origin, its record stays where it is, under a version that can read it |
 | [`develop-run-failed`](#develop-run-failed) | feature | 1 | live | while the run of a merge that origin holds has failed, only the feature that mends develop is finished |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
@@ -1055,6 +1056,15 @@ compares them with that page.
 - Fields: `branch` (ref).
 - Message: `origin took the merge of {branch}, and develop here has other commits since; develop was not moved`
 - Next, for a lead: show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again
+
+### finish-request-waits
+
+- Rule: while a finish waits for origin, its record stays where it is, under a version that can read it.
+- Why: the record alone says which merge was sent; elsewhere, or under a version without this finish, the merge would land on origin and nobody here would know it.
+- Exit 1, live.
+- Fields: none.
+- Message: `a finish waits for origin; nothing was changed`
+- Next, for a lead: end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits
 
 ### develop-run-failed
 

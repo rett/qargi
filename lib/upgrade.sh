@@ -140,6 +140,21 @@ conditions() {
   SIGNED=${NEEDS[0]#*$'\t'}; RULE_WHY=${NEEDS[1]#*$'\t'}; RULE_FIX=${NEEDS[2]#*$'\t'}; NEWVERBS=${NEEDS[3]#*$'\t'}; NEEDS=("${NEEDS[@]:4:${#NEEDS[@]}-5}")
   [ "$QARGI_TOOL" = "$(readlink -f "$root")" ] || NEEDS=($'tool\t'"this is the qargi of $QARGI_TOOL, and only the installed one ($root) judges without words" "${NEEDS[@]}")
 }
+# waits_there -> the finishes in two halves that the target could not go on with (lib/finish_request.py: a version without that file, or with a lower SCHEMA), one a line
+waits_there() {
+  local there
+  there=$(g show "$new_sha:lib/finish_request.py" 2>/dev/null | sed -n 's/^SCHEMA = \([0-9][0-9]*\)\b.*/\1/p' | head -n 1)
+  python3 -I -c '
+import os, re, sys
+sys.path.insert(0, sys.argv[1])
+import finish_request as F
+d = os.path.join(sys.argv[2], "finish-intent")
+names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+if int(sys.argv[3] or 0) < F.SCHEMA:
+    for p in sorted({m[1] for m in (re.fullmatch(r"(.+?)-feature-.+\.json", n) for n in names) if m}):
+        for line in F.waits(sys.argv[2], p):
+            print("%s: %s" % (p, line))' "$lib" "$live_state" "$there"
+}
 # unsigned -> status 0 when the rule asks for a signature and the target has none that verifies with a key in use here
 unsigned() { [ "$SIGNED" != any ] && [[ $SIG_BASIS != "signed "* ]]; }
 
@@ -209,6 +224,8 @@ if [ -z "$PLAN_ARG" ]; then
   echo "commits: $ahead new$listed"; g log --oneline --no-decorate "-$LISTED" "$cur_sha..$new_sha" 2>/dev/null | ascii | sed 's/^/  /'
   [ "$behind" = 0 ] || echo "commits left behind: $behind that the installed checkout has and the target does not"
   g diff --stat "$cur_sha" "$new_sha" | tail -1 | sed 's/^/files:/'
+  held=$(waits_there) || held='which finishes wait for origin could not be read'
+  [ -z "$held" ] || printf 'note: the apply refuses this target, which cannot go on with a finish that waits: %s\n' "$held" | ascii
   words=' --approved "..."'
   if unsigned; then
     echo "note: the apply refuses this target, with the owner's words too: the rule upgrade_signed $([ -n "$RULE_WHY" ] && echo "reads as" || echo is) $SIGNED, and it carries no signature of a key in use here${RULE_WHY:+; not understood: $RULE_WHY; the way out: $RULE_FIX}"
@@ -238,6 +255,8 @@ at_branch=$(g branch --show-current); at_sha=$(g rev-parse HEAD)
   fail "the installed checkout moved during the apply (now $(where "$at_branch" "$at_sha"), planned $(where "$cur_branch" "$cur_sha")); nothing was changed; plan again"
 # the conditions and the rules as they are now: nothing is changed before this
 conditions
+held=$(waits_there) || fail "whether a finish waits for origin could not be read; the installed checkout is not changed"
+[ -z "$held" ] || { printf '  %s\n' "$held" | ascii >&2; refuse finish-request-waits; }
 if unsigned; then
   if [ -n "$RULE_WHY" ]; then ( refuse upgrade-rules-unread ) || rc=$?; printf '  not understood: %s\n  repair: %s\n' "$RULE_WHY" "$RULE_FIX" >&2
   else ( refuse upgrade-unsigned ) || rc=$?; fi

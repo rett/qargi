@@ -89,6 +89,24 @@ class T(unittest.TestCase):
         self.assertNotIn("qargi agent refresh", r.stdout)             # no list of every member
         self.assertRegex(r.stderr, re.escape(self.NOT_CHECKED).replace("%s", "exit 127: [^\n]*No such file or directory"))               # this checkout has no bin/qargi, so its check cannot run
 
+    def test_a_target_that_cannot_go_on_with_a_waiting_finish_is_refused(self):
+        os.makedirs(os.path.join(self.state, "finish-intent"))
+        rec, sha = os.path.join(self.state, "finish-intent", "app-feature-fa.json"), "a" * 40
+        with open(rec, "w") as f:
+            json.dump({"schema": 3, "mode": "request", "phase": "sent", "old": sha, "merge": sha, "head": sha, "ctx": {}}, f)
+        self.commit("0.2.0", "older kind")
+        before, plan = self.head(), self.q("--branch", "develop")
+        self.assertIn("cannot go on with a finish that waits: app: the finish of feature/fa waits for origin (sent)", plan.stdout)
+        r = self.q("--branch", "develop", "--plan", re.search(r"^plan token: (\S+)", plan.stdout, re.M)[1], "--approved", "go")
+        self.assertEqual((r.returncode, self.head()), (1, before), r.stdout + r.stderr)
+        self.assertIn("refused [finish-request-waits]", r.stderr)
+        os.mkdir(os.path.join(self.origin, "lib"))
+        with open(os.path.join(self.origin, "lib", "finish_request.py"), "w") as f:
+            f.write("SCHEMA = 3      # of the record\n")
+        self.commit("0.3.0", "knows the record")
+        self.assertNotIn("a finish that waits", self.q("--branch", "develop").stdout)
+        self.assertEqual(self.apply_upgrade().returncode, 0)
+
     # ---- the end of an apply: every stored project, checked by the version now installed
 
     HEADING = "stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):"
