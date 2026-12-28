@@ -137,6 +137,11 @@ git -C "$U" checkout -q release/0.4.0
 out=$($REL push 0.4.0 2>&1)
 grep -q "^warning: release/0.4.0 is checked out in $U, which is not a worktree qargi made" <<<"$out" && ok "the plan warns that a branch checked out in the main checkout will refuse the join" || no "plan blocker: $out"
 git -C "$U" checkout -q parked
+# a worktree under qargi's root whose .git is gone: nothing can be read of it, and the plan names it
+W=$T/s/worktrees/un/release/0.4.0; mkdir -p "${W%/*}"; git -C "$U" worktree add -q "$W" release/0.4.0
+rm -f "$W/.git"; out=$($REL push 0.4.0 2>&1)
+grep -q "^warning: release/0.4.0 is checked out in $W: .*The join moves the branch, and that worktree stays as it is" <<<"$out" && ok "the plan names a worktree of the branch whose .git is gone" || no "torn worktree: $out"
+rm -rf "$W"; git -C "$U" worktree prune
 
 # --- a hotfix whose develop shares no history with master, with no release open: no release is named that does not exist
 mk hf unrelated; export QARGI_PROJECT=hf

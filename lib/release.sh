@@ -509,13 +509,14 @@ rel_merge_trailers() {
   trailer_gate "release finish" "$BR" "$m" "They came in with the merge into $target as built (${m:0:12}): the commits of $BR at the head the plan covers have no such line. The merge has to be made anew, from $made alone$kept"
   unset 'TRAILER_NOT[-1]'
 }
-# join_blocker BRANCH -> prints why the join would be refused for a checked-out BRANCH (nothing when it will not): need_free_wt lets only a clean worktree
+# join_blocker BRANCH -> prints why the join would be refused for a checked-out BRANCH, or which worktree it would leave behind (nothing for neither): need_free_wt lets only a clean worktree
 # under qargi's worktree root hold it
 join_blocker() {
   local h w
   h=$(held "$1"); [ -n "$h" ] || return 0
   w=$(wt_of "$1")
   if [ -z "$w" ]; then echo "$1 is checked out in $h, which is not a worktree qargi made under its root: the join will be refused until it is checked out elsewhere (leave the branch there, or remove that worktree)"; return 0; fi
+  if h=$(wt_torn "$w"); then echo "$1 is checked out in $w: $h. The join moves the branch, and that worktree stays as it is"; return 0; fi
   ! wt_dirty "$w" >/dev/null || echo "$1 is checked out in $w, which has uncommitted changes: the join will be refused until they are committed or discarded"
 }
 open_release() { g for-each-ref --format='%(refname:short)' "refs/heads/${RELPREFIX}*"; }   # the open release branches
