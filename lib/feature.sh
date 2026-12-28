@@ -235,7 +235,7 @@ open_run_gate() {
 # (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as
 # finish asks it again), the history of a detached branch (detached-history) and a replace ref of the head (finish-head-replaced, which finish reads once the merge is
 # built). What needs the run (its record, its tree, the merge as built, the secret scan of the merge) and what a lead clears without a commit at finish time (a branch
-# checked out somewhere) is left to finish. An intent record of a finish of the feature is asked as finish asks it (intent_probe, which reads and changes nothing): a
+# checked out somewhere) is left to finish. An intent record of a finish of the feature is asked as finish asks it (finish_probe, which reads and changes nothing): a
 # finish that was cut off and waits to be completed (origin, or the refs here, hold what it made) is completed by the next finish, which makes only the graft file and
 # the replace ref of these checks, so only those are made; a record of a finish that stopped before anything reached origin or moved here is stale (finish removes it
 # and makes all of its checks), and so is one the probe cannot judge (finish stops at it): all the checks are made. Every check that fails is named, with what clears
@@ -246,9 +246,9 @@ finishable_gate() {
   local h=$1 out='' rc=0 d sl ro st cmd extra n bad gf base msg ov behind lines='' note='' cut='' ip
   local -a codes=()
   # a finish of the feature that was cut off is completed by the next finish (feature_finish_resume), which makes only its own checks: of these, the graft file and the replace ref.
-  # The record is asked as finish asks it, in a subshell (intent_probe moves nothing): old is a stale record, which finish removes before it makes all of its checks
+  # The record is asked as finish asks it, in a subshell (finish_probe moves nothing): old is a stale record, which finish removes before it makes all of its checks
   if intent_has "feature-$NAME_ARG"; then
-    rc=0; ip=$( (intent_probe "feature-$NAME_ARG" >/dev/null; printf '\n%s' "$IP") 2>&1) || rc=$?   # the answer is the last line: what the probe says on stderr stands before it
+    rc=0; ip=$( (finish_probe >/dev/null; printf '\n%s' "$IP") 2>&1) || rc=$?   # the answer is the last line: what the probe says on stderr stands before it
     if [ "$rc" != 0 ]; then
       echo "qargi: note: a finish of $NAME_ARG left a record that could not be judged ($(printf '%s' "${ip#qargi: }" | head -1 | cut -c1-200)): feature finish stops at it; all of these checks are made" >&2
     elif [ "${ip##*$'\n'}" = old ]; then
@@ -1135,8 +1135,16 @@ noreview_refuse() {
 auto_said() { printf "with the owner's words%s, unmet %s" "${1:+ for a finish without a review}" "${AC_UNMET:-unknown}"; }
 # auto_facts MERGE OLD -> what the audit line of a finish holds beside the name: the head, the merged tree, develop before, the whole-suite run and the sign-off
 auto_facts() { printf 'merge %s head %s tree %s develop-before %s suite-run %s review %s' "$1" "$h" "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$1^{tree}")" "$2" "${AC_RUN:-unknown}" "${AC_ENTRY:-unknown}"; }
-# auto_begun -> true when the audit log says that this very finish was begun without words and develop holds the merge it names: on origin, which intent_probe and
-# feat_resume_dests just asked, or here when nothing was to be pushed
+# finish_probe -> intent_probe for the record of a cut-off finish of the feature. A completion makes few of the checks of a finish, so it is only for a merge that develop
+# holds, on origin or, when nothing was to be pushed, here. Before that the record is old: what is left is a finish like any other, with every check, condition and word of one
+finish_probe() {
+  local lo new
+  intent_probe "feature-$NAME_ARG"
+  [ "$IP" = local ] || return 0
+  { read -r lo; read -r new; } < <(intent_get "feature-$NAME_ARG" '.refs[0] | .local_old, .new')
+  [ "$lo" = "$new" ] || [ "$(sha_of develop)" != "$lo" ] || IP=old
+}
+# auto_begun -> true when the audit log says that this very finish was begun without words. That develop holds the merge it names is asked before (finish_probe)
 auto_begun() {
   local line log=$DA_STATE/audit.log
   # a line that a crash cut off is passed over, and only a whole line that names this finish in full counts; a log that is a link or no file is not one of qargi's
@@ -1144,14 +1152,13 @@ auto_begun() {
   line=$(grep -aF '"feature:finish-begin"' "$log" 2>/dev/null | jq -cR --arg p "$PROJ $NAME_ARG merge $MERGED head $h tree $(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}" 2>/dev/null) develop-before $d0 suite-run " '
     fromjson? | select(type == "object" and .verb == "feature:finish-begin" and .approved == "" and (.detail | type) == "string" and (.detail | startswith($p))
       and (.detail[($p | length):] | test("^[0-9a-z]+ review [0-9a-z]+( [0-9a-z]+)*, by qargi\u0027s rule$")))' | tail -n 1) || return 1
-  [ -n "$line" ] || return 1
-  [ -n "$pushd" ] || [ "$(sha_of develop)" = "$MERGED" ]
+  [ -n "$line" ]
 }
 # auto_resume_gate -> for the completion of a cut-off finish without the owner's words: it was begun without them (auto_begun), or nothing moved here yet and every condition holds
 # now. Else it is refused: the owner's words were for the finish that was cut off, and nobody can tell from its record what they were
 auto_resume_gate() {
   if [ -n "$APPROVED" ]; then
-    # a record without the key was written when any words of the owner let a finish go without a review: it is completed as it began
+    # the merge is held, so words complete the finish as it began; one begun without a review was asked for as that, and is asked for so again
     if [ "$WR" != true ] || [ -n "$NOREVIEW" ]; then return 0; fi
     auto_conditions "$h" "$d0"
     [ -n "$AC_SIGNED" ] || noreview_refuse "$h"
@@ -1464,13 +1471,13 @@ case $verb in
     # a finish that was cut off after its push left a record (gitflow.sh, intent_*): complete it, or drop it when the push never happened
     [ -n "$DRY_RUN" ] || intent_lock "feature-$NAME_ARG"
     if intent_has "feature-$NAME_ARG"; then
-      intent_probe "feature-$NAME_ARG"
+      finish_probe
       if [ "$IP" = old ]; then
         # the record is removed with the apply (after the plan token is checked), never by a plan alone
         STALE_REC=1
         if [ -z "$APPROVED$PLAN_ARG" ]; then echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed when this plan is applied" >&2; fi
       else
-        [ "$IP" != new ] || feat_resume_dests "feature-$NAME_ARG"   # intent_probe asked the fetch address: every push address must hold what the finish pushed
+        [ "$IP" != new ] || feat_resume_dests "feature-$NAME_ARG"   # finish_probe asked the fetch address: every push address must hold what the finish pushed
         feature_finish_resume; exit 0
       fi
     fi

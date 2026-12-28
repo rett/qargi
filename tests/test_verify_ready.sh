@@ -142,6 +142,10 @@ run $F verify rh
 { [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw '^qargi: note: an earlier finish of rh stopped before anything reached origin or moved here: feature finish removes its record and makes all of its checks' \
     && ! saw 'was cut off' && cmp -s "$IR" "$T/ir.before" && [ ! -e "$T/ran" ]; } \
   && ok "a record of a finish whose push never reached origin is stale: every check is made, and the record is left as it was" || no "stale record: rc=$rc $(out)"
+jq '.pushed = false' "$T/ir.before" > "$IR"; rm -f "$T/ran"
+run $F verify rh
+{ [ "$rc" = 1 ] && contract | grep -q 'checks=develop-not-contained"' && saw 'an earlier finish of rh stopped before anything' && [ ! -e "$T/ran" ]; } \
+  && ok "  and so is one of a finish that pushes nothing, while develop here does not hold the merge" || no "unmoved record: rc=$rc $(out)"
 intent "0000000000000000000000000000000000000001" "$od"; rm -f "$T/ran"
 run $F verify rh
 { [ "$rc" = 0 ] && [ -e "$T/ran" ] && saw '^qargi: note: a finish of rh was cut off, and feature finish completes it: of these checks it makes only the graft file and the replace ref' && ! saw 'verify-not-finishable'; } \

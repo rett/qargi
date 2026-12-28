@@ -77,13 +77,13 @@ ft=$($F finish --without-review fa | tok)
 chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha push-dest:name without-review:sha"
 [ "$ft" = "$dt" ] && [ "$(jq -r '.lines | map(.value) | .[1]' "$PLANS/$ft.json")" = feature/fa ] && ok "the dry run's token is the plain plan's, and the branch line holds the branch" || no "finish: $ft $dt"
 # a finish that was cut off: its plan is the record, one line
-fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop)
+fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop); git -C "$R" update-ref refs/heads/develop "$fh"
 mkdir -p "$T/s/finish-intent"
 jq -nc --arg d0 "$dv" --arg m "$fh" --arg h "$fh" '{schema:1, verb:"feature:finish", project:"fin", name:"fa", pushed:false, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:"", new:$m}], ctx:{head:$h, keep:"1", pushd:"", pushwhy:"the repository has no origin", rdel:"", k:"k"}, done:[]}' > "$T/s/finish-intent/fin-feature-fa.json"
 rt=$($F finish --without-review fa | tok)
 chk "$rt" "feature finish" "fin:fa" "record:name" "feature finish (cut off)"
 [ "$(jq -r '.lines | length' "$PLANS/$rt.json")" = 1 ] && jq -e '.lines[0].value | fromjson | .name == "fa"' "$PLANS/$rt.json" >/dev/null && ok "the record of a cut-off finish is one line: the intent record as the plan hashed it" || no "finish record line: $(jq -c .lines "$PLANS/$rt.json")"
-rm -f "$T/s/finish-intent/fin-feature-fa.json"
+rm -f "$T/s/finish-intent/fin-feature-fa.json"; git -C "$R" update-ref refs/heads/develop "$dv"
 
 # ---------------------------------------------------------------------------------------------------------------------------- release plan, start and push
 mkproj rel

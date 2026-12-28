@@ -142,7 +142,8 @@ dry $F finish --without-review fb --dry-run
 dry $F finish --without-review nope --dry-run
 [ "$rc" = 1 ] && grep -q "no branch feature/nope" "$T/de" && [ "$s0" = "$s1" ] && ok "a feature that does not exist: refused, and no record is made of it" || no "finish dry run, no feature: rc=$rc $(cat "$T/do" "$T/de")"
 # an earlier finish that was cut off left a record: the dry run shows what finishing it would do, and the record, its lock and the refs stay
-fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop)
+# (develop is at the merge: before that the record would be dropped, tests/test_finish_no_review.sh)
+fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop); git -C "$R" update-ref refs/heads/develop "$fh"
 mkdir -p "$T/s/finish-intent"
 jq -nc --arg d0 "$dv" --arg m "$fh" --arg h "$fh" '{schema:1, verb:"feature:finish", project:"fin", name:"fa", pushed:false, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:"", new:$m}], ctx:{head:$h, keep:"1", pushd:"", pushwhy:"the repository has no origin", rdel:"", k:"k"}, done:[]}' > "$T/s/finish-intent/fin-feature-fa.json"
 dry $F finish --without-review fa --dry-run
@@ -155,7 +156,7 @@ dry $F finish --without-review fa --dry-run --plan "$ct" --approved go
 [ -n "$ct" ] && [ "$rc" = 0 ] && grep -q "the plan $ct is the one shown: the apply of finish would go on" "$T/do" && ! grep -q 'defect' "$T/de" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] \
   && [ "$s0" = "$s1" ] && [ -f "$T/s/finish-intent/fin-feature-fa.json" ] \
   && ok "a finish that was cut off, with the token of its plan: the dry run passes the tree gate, says the apply would go on, 0 would refuse, nothing changed" || no "finish dry run, cut off with the token: rc=$rc $(cat "$T/do" "$T/de")"
-rm -f "$T/s/finish-intent/fin-feature-fa.json"
+rm -f "$T/s/finish-intent/fin-feature-fa.json"; git -C "$R" update-ref refs/heads/develop "$dv"
 out=$($F status fa --dry-run 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -q "belongs to feature finish" <<<"$out" && ok "--dry-run belongs to feature finish: another feature verb refuses it" || no "--dry-run on status: rc=$rc $out"
 
