@@ -320,6 +320,12 @@ def take_in(ctx):
         first.setdefault(content(n), n)
     ctx["bad"] = {n: ctx["bad"][n] for n in first.values()}
     for rec in recs:
+        # what it answers is not known, so the doubt ends only when that very file can be read
+        old = {content(n) for n in rec["state"]["bad_before"]}
+        unread = {n for n in rec["state"].get("unread", []) if not any(n == g or n.startswith(g + " ") for g in good)}
+        unread |= {n for n in ctx["bad"] if content(n) not in old and ctx["bad_of"].get(n, rec["nonce"]) == rec["nonce"]}
+        if rec["req"]["branch"] == "develop" and unread != set(rec["state"].get("unread", [])):
+            rec["state"]["unread"], rec["changed"] = sorted(unread), True
         if rec.pop("changed", False):
             save(ctx, rec)
     ctx["failed"] = {r["req"]["new"] for r in recs if "failure" in proofs(ctx, r).values()}

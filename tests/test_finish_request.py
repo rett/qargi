@@ -142,6 +142,31 @@ class Verdict(unittest.TestCase):
         self.put("shape", number=2)
         self.assertEqual(self.says()["is"], "land")
 
+    def test_the_doubt_outlives_the_file_that_cannot_be_read(self):
+        def drop_after(change):
+            self.setUp()
+            self.put("pushed", v=2)
+            path = os.path.join(self.box, os.listdir(self.box)[0])
+            self.says()
+            change(path)
+            self.put("shape")
+            return self.says()["is"], self.says()["giveup"], self.says(closing=True)["is"]
+        self.assertEqual(drop_after(os.unlink), ("look", "no", "look"))
+        self.assertEqual(drop_after(lambda p: os.truncate(p, 3)), ("look", "no", "look"))
+
+        def mend(path):
+            with open(path) as f:
+                doc = dict(json.load(f), v=1, word="owner-first")
+            with open(path, "w") as f:
+                f.write(json.dumps(doc) + "\n")
+        self.assertEqual(drop_after(mend), ("drop", "now", "drop"))
+        os.unlink(os.path.join(self.box, min(os.listdir(self.box))))
+        self.assertEqual(self.says()["is"], "drop")
+        self.request("2" * 32)
+        self.put("unheard", v=2)
+        self.says(dry=True)
+        self.assertNotIn("unread", P.kept(self.ctx())[-1]["state"])
+
     def test_answers_that_contradict_each_other_need_a_person_also_after_a_look(self):
         for words in (("pushed", "shape"), ("shape", "pushed"), ("origin-moved", "tip-moved"), ("tip-moved", "origin-moved")):
             with self.subTest(words):

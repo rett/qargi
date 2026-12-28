@@ -84,9 +84,9 @@ prints a plan token for the new words (with `--without-review` when a review is 
 `push-request develop` does not make such a request while the finish waits.
 
 - **Nothing is dropped on a doubt.** Origin may hold the merge after `unclear` (also when somebody looked), after a word about its run while
-  no `pushed` came, after answers that contradict each other, and after a file that cannot be read. From then on no later word drops the
-  merge, `--give-up` is refused, and only three things end the finish: a `pushed`, origin's develop brought in with the merge, or the words
-  of a person who looked. A `pushed` that comes late lands it.
+  no `pushed` came, after answers that contradict each other, and after a file that cannot be read, also once that file is gone. From
+  then on no later word drops the merge, `--give-up` is refused, and only three things end the finish: a `pushed`, origin's develop
+  brought in with the merge, or the words of a person who looked. A `pushed` that comes late lands it.
 - **A person looked.** `feature finish NAME --origin-has` lands the merge, `--origin-lacks` drops it. Each prints a plan token and takes
   `--approved` with the words of the person who looked.
 - **Giving up.** `feature finish NAME --give-up` drops a merge that was never requested. A request that is still open outside has to be

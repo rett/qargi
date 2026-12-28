@@ -138,8 +138,7 @@ def doubt(ctx, mine):
                 return "the answer %s leaves open whether origin holds the merge" % P.show(state["answers"][n]["word"], 60)
         if state["looked"] or state["closed"]:
             return "a person looked because nobody could tell whether origin holds the merge"
-        seen = {P.content(n) for n in state["bad_before"]}
-        if any(P.content(n) not in seen and ctx["bad_of"].get(n, r["nonce"]) == r["nonce"] for n in ctx["bad"]):
+        if state.get("unread"):
             return "an answer that cannot be read may be the one that says that origin holds the merge"
     return ""
 
