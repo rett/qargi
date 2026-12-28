@@ -99,6 +99,7 @@ NONFF_RE = re.compile(r'\[rejected\] \((non-fast-forward|fetch first)\)|\[remote
 # another push holds the lock of the ref and has not moved it yet: the ref still names the fetched tip, and git calls a new ref one
 # that already exists
 BUSY_RE = re.compile(r'\[remote rejected\] \((reference already exists|failed to update ref|cannot lock ref)\b')
+NO_REF_RE = re.compile(r"couldn't find remote ref")
 BUSY_WAIT = 0.25   # seconds before the next round after such a refusal, doubled each time (3.75 s in all over the five rounds)
 _pause = time.sleep
 
@@ -207,15 +208,18 @@ def _fetch_tip(repo, remote, tree, timeout):
     ref = ref_name(tree)
     check_remote(remote)
     priv = '%s%s/%s' % (FETCH_PREFIX, tree, C.new_run_id())
-    rc, _, err = _git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--refmap=',
-                             '--', remote, '%s:%s' % (ref, priv)], timeout=timeout)
-    if rc != 0:
+    for again in (True, False):
+        rc, _, err = _git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--refmap=',
+                                 '--', remote, '%s:%s' % (ref, priv)], timeout=timeout)
+        if rc == 0:
+            break
         lrc, out, lerr = _git(repo, ['ls-remote', '--', remote, ref], timeout=timeout)
         if lrc != 0:
             raise RefError('cannot fetch %s from %s: %s' % (ref, remote, _tail(lerr or err)))
-        if any(ln.split('\t', 1)[-1] == ref for ln in out.decode('utf-8', 'replace').splitlines()):
+        if not any(ln.split('\t', 1)[-1] == ref for ln in out.decode('utf-8', 'replace').splitlines()):
+            return None, None
+        if not (again and NO_REF_RE.search(err)):   # with it, another push made the ref between the two questions
             raise RefError('cannot fetch %s from %s: %s' % (ref, remote, _tail(err)))
-        return None, None
     tip = _rev(repo, priv)
     if tip is None:
         raise RefError('the fetch of %s from %s left no private ref' % (ref, remote))
