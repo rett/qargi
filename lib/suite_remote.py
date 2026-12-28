@@ -35,6 +35,7 @@ The directory of a commit is STATE/suite-remote/PROJECT/COMMIT (lib/suite_serve.
 import argparse
 import calendar
 import collections
+import glob
 import hashlib
 import json
 import os
@@ -630,18 +631,27 @@ def read_reference(path):
     return ref
 
 
+def other_references(path):
+    """The skip references of the project beside PATH (lib/gitflow.sh skips_reference names them)."""
+    stem = re.sub(r"\.skips-[0-9a-f]+\.json\Z", "", os.path.basename(path))
+    return glob.glob(os.path.join(glob.escape(os.path.dirname(path)), glob.escape(stem) + ".skips-*.json"))
+
+
 def local_skips(record, path):
     """The same rule for a pass of this host, held to its skip reference in the file PATH: {ok, what, sha (of the reference), text}. Without a reference a pass that left lines
-    out does not count (first); a suite that never reported any (silent) is not held to anything, or no project without skip reports could finish."""
+    out does not count (first); a suite that never reported any (silent) is not held to anything, or no project without skip reports could finish.
+    Whether it ever did is asked of the lists of every identity of the project: another test command or environment has no list of its own yet."""
     report, ref = record.get("skips"), read_reference(path)
     if ref is None:
-        if report is None:
+        if report is None and other_references(path):
+            what, text = "missing", "the run left no complete skip report, and the suite of this project left one under another test command or environment, so what it did not run is not known"
+        elif report is None:
             what, text = "silent", "the suite does not report lines that it did not run"
         elif report:
             what, text = "first", "%d line(s) were not run, and no list of develop says that they are not run here: %s" % (len(report), some_lines(report))
         else:
             what, text = None, "every line of the suite ran"
-        return {"ok": what != "first", "what": what, "sha": None, "text": text}
+        return {"ok": what in (None, "silent"), "what": what, "sha": None, "text": text}
     s, at = compare_skips(report, ref["skips"]), ref["sha"][:7]
     if s["ok"]:
         text = "%d line(s) were not run, each also not run at develop %s" % (s["there"], at)
