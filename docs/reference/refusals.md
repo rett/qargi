@@ -106,7 +106,7 @@ compares them with that page.
 | [`remote-verify-skips`](#remote-verify-skips) | feature | 1 | live | A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list |
 | [`remote-verdict-invalid`](#remote-verdict-invalid) | feature | 1 | live | A result from another host is taken only when it is the signed result of exactly the commit, tree, command and verify.environment that this host asked for |
 | [`finish-remote-unproven`](#finish-remote-unproven) | feature | 1 | live | feature finish takes a pass from another host only while its record says what was signed there and the owner still accepts the key |
-| [`push-request-unset`](#push-request-unset) | feature | 1 | live | a push request needs the project answer push_request |
+| [`push-request-unset`](#push-request-unset) | feature | 1 | live | a push request needs the project answer push_request, with mailbox, project and role |
 | [`push-request-shape`](#push-request-shape) | feature | 1 | live | a push request is written only for commits that the program outside takes by the form |
 | [`push-request-no-finish`](#push-request-no-finish) | feature | 1 | live | a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way |
 | [`push-request-final`](#push-request-final) | feature | 1 | live | a commit whose answer cannot change is not requested again |
@@ -898,12 +898,12 @@ compares them with that page.
 
 ### push-request-unset
 
-- Rule: a push request needs the project answer push_request.
-- Why: without it nothing says where the answers arrive, and a request whose answer cannot be read must not be sent.
+- Rule: a push request needs the project answer push_request, with mailbox, project and role.
+- Why: without it nothing says where the answers arrive and which of them are for this lead, and a request whose answer cannot be read must not be sent.
 - Exit 1, live.
 - Fields: none.
-- Message: `the project has no answer push_request, so there is no way out for a request; nothing was sent`
-- Next, for a lead: where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{"mailbox": "/path/mailbox"}' (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish
+- Message: `the project answer push_request is missing or incomplete, so there is no way out for a request; nothing was sent`
+- Next, for a lead: where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{"mailbox": "/path/mailbox", "project": "NAME", "role": "ROLE"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish
 
 ### push-request-shape
 

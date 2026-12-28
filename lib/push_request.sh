@@ -40,7 +40,8 @@ QARGI_VERB="push-request $verb"
 lead_apply "push-request $verb"
 project_load "push-request $verb"
 [ -z "$REVIEW" ] || REVIEW=$(readlink -m -- "$REVIEW")
-jq -e '.push_request | type == "object"' "$af" >/dev/null 2>&1 || refuse push-request-unset
+lacks=$(jq -r '["mailbox", "project", "role"] - (.push_request // {} | keys) | join(", ")' "$af" 2>/dev/null) || lacks='an object'
+[ -z "$lacks" ] || { REFUSE_MORE="push_request lacks: $lacks"; refuse push-request-unset; }
 DIR=$DA_STATE/push-requests/$PROJ
 mkdir -p "$DIR" && chmod 700 "$DIR" || fail "could not make $DIR"
 

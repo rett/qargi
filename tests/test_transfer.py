@@ -902,7 +902,7 @@ class Import(Env):
         t, conf, state, fake = self.target()
         stored = os.path.join(conf, "projects", "alpha.json")
         mine = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
-        theirs, own = {"mailbox": "/evil/box", "owner_first": []}, {"mailbox": "/my/box"}
+        theirs, own = {"mailbox": "/evil/box", "project": "other", "role": "lead", "owner_first": []}, {"mailbox": "/my/box", "project": "alpha", "role": "lead"}
         note = "would add, change or remove push_request, where the push requests of this machine go"
         for n, (sent, here) in enumerate(((theirs, None), (theirs, own), (None, own), (own, own))):
             for mode in ("overwrite", "replace"):

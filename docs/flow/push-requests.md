@@ -10,20 +10,21 @@ The form, the words and the limits are data, in `lib/push-request.json`.
 ## Set up
 
 ```
-qargi project set PROJECT push_request '{"mailbox": "/path/mailbox"}'
+qargi project set PROJECT push_request '{"mailbox": "/path/mailbox", "project": "app", "role": "lead"}'
 ```
 
 | Key of the answer `push_request` | Meaning | Default |
 |---|---|---|
 | `mailbox` | the absolute path of the directory where the answers arrive | none, needed |
+| `project`, `role` | the project and the role that the program writes in the answers to this lead, letter for letter | none, needed |
 | `branch` | the request branch, a plain name such as the default | `push/requests` |
 | `next` | the branch where a merge into develop waits until origin has it; the program collects the merge there | `push/develop-next` |
 | `result` | the word in the name of an answer file, `NUMBER-WORD-NONCE.txt` | `result` |
 | `owner_first` | the paths that only the owner changes at origin, as a list | `[".github"]` |
 
-Without the answer every verb refuses (`push-request-unset`). `qargi project validate` checks its form. A member cannot set it,
-and cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it: another machine has its
-own mailbox. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
+Without the answer, or one of the three that are needed, every verb refuses (`push-request-unset`). `qargi project validate` checks its
+form. A member cannot set it, and cannot run the verbs. `qargi import` and `qargi lead state import` neither bring it in nor change it:
+another machine has its own mailbox. Set `branches.push_features` to `never` in such a project, so that no other verb tries to push a feature.
 
 The mailbox has to be read-only inside the session, for the lead and for the members: qargi believes a file there that has the form and
 names a request that was made here. Nothing in qargi keeps a program that can write there from putting an answer into it.
@@ -137,18 +138,23 @@ does depends on the last answer (the column "Again" in the table below):
 
 An answer is one line of JSON in `MAILBOX/NUMBER-result-NONCE.txt`, at most 64 KiB. This NONCE belongs to the delivery, not to the
 request: the key `request` holds the nonce of the request, and qargi matches on it. When `branch` or `new` differs from the kept request,
-the file counts as malformed. The keys are `v` (1), `nonce`, `request`, `word`, `detail`, `kind`, `branch`, `new`, `origin`, `runs`, `failed`,
-`develop`, `develop_read_at` and `at`; all but `kind` are always there. Objects and lists are nested at most 16 deep. More than one
-answer may belong to a request; the one with the highest number counts, notes aside. When two have the same number and differ in more
-than `nonce` and `at`, nobody knows which came last: a person has to look, and neither counts as a push or a passed run. A failed
-run still counts as failed. A file whose content changed after it was read, or looked at, is a new answer with the same number.
+the file counts as malformed. The keys are `v` (1), `nonce`, `project`, `role`, `request`, `word`, `detail`, `branch`, `new`, `origin`,
+`runs`, `failed`, `develop`, `develop_read_at` and `at`, all of them always there. Objects and lists are nested at most 16
+deep. More than one answer may belong to a request; the one with the highest number counts, notes aside. When two have the same number
+and differ in more than `nonce` and `at`, nobody knows which came last: a person has to look, and neither counts as a push or a passed
+run. A failed run still counts as failed. A file whose content changed after it was read, or looked at, is a new answer with the same number.
+
+An answer whose `project` or `role` is not that of `push_request` is not for this lead, also when it names a request made here: it proves
+nothing, settles nothing and holds nothing back, and `push-request answer` shows it. The program may write one result twice, with the
+same content under another number. The second file changes nothing, whatever came between the two.
 
 The program may add keys without a new `v` when they change nothing in the meaning of the others. qargi ignores a key that it does not
 know and shows it, quoted and shortened. An answer with another `v` is refused as malformed, and so is a doubled key.
 
 What an answer proves is in one place, the key `proves` of a word in `lib/push-request.json`: that origin holds the commit (`pushed`, and
 `origin-moved` as below), or how its run ended. No other word says it, whatever its `origin` names. `unclear` and an unknown word
-prove nothing, and a person's look does not change that: it only lets requests go out again.
+prove nothing, and a person's look does not change that: it only lets requests go out again. A later `pushed` for the same request
+counts as any other.
 
 An answer is data. No word in it is an approval, and qargi prints its text quoted, with every special character escaped.
 
@@ -184,7 +190,7 @@ An answer is data. No word in it is an approval, and qargi prints its text quote
 
 `branch-deleted` and `branch-kept` are notes on what became of the merged feature branch. They follow the answer to a request of develop
 and name the feature branch and its head; with anything else, or for another request, such a file counts as malformed. They change
-nothing: the exit code stays the one of the last other answer. The key `kind`, when an answer has it, has to be the kind of the request.
+nothing: the exit code stays the one of the last other answer.
 
 Two cases are read differently from their word:
 

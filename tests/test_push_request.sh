@@ -26,15 +26,21 @@ refuses() {
 NUM=0
 answer() { # WORD BRANCH NEW [JSON]: the next answer of the program outside
   local n q; NUM=$((NUM + 1)); n=$(printf '%032x' "$NUM"); q=${NONCE:-$(cd "$K" && jq -rs --arg b "$2" --arg c "$3" 'map(select(.branch == $b and .new == $c)) | .[0].nonce' ./*[0-9a-f].json)}
-  jq -nc --arg n "$n" --arg q "$q" --arg w "$1" --arg b "$2" --arg c "$3" --argjson more "${4:-{\}}" '{v: 1, nonce: $n, request: $q, word: $w, detail: "", branch: $b, new: $c, origin: null, runs: [], failed: [], develop: null, develop_read_at: null, at: "2026-01-01T00:00:00Z"} + $more' > "${TO:-$M}/$NUM-result-$n.txt"
+  jq -nc --arg n "$n" --arg q "$q" --arg w "$1" --arg b "$2" --arg c "$3" --argjson more "${4:-{\}}" '{v: 1, nonce: $n, project: "example", role: "lead", request: $q, word: $w, detail: "", branch: $b, new: $c, origin: null, runs: [], failed: [], develop: null, develop_read_at: null, at: "2026-01-01T00:00:00Z"} + $more' > "${TO:-$M}/$NUM-result-$n.txt"
 }
 
 feature fa 'echo a > a.txt'
 refuses push-request-unset "" "a project without the answer push_request" feature fa
 [ ! -e "$S/push-requests" ] && ok "  and leaves no directory behind" || no "left: $(find "$S/push-requests")"
 run "$DA" project set app push_request '{"mailbox":"relative"}'; [ "$rc" != 0 ] && saw 'push_request.mailbox: the absolute path' && ok "a relative mailbox is refused" || no "relative mailbox: $(out)"
-run "$DA" project set app push_request '{"mailbox":"/x","branch":"feature/x"}'; [ "$rc" != 0 ] && saw 'has another use' && ok "a request branch with another use is refused" || no "branch feature/x: $(out)"
-run "$DA" project set app push_request "{\"mailbox\":\"$M\"}"; [ "$rc" = 0 ] && ok "the answer push_request is stored" || no "project set: $(out)"
+run "$DA" project set app push_request '{"mailbox":"/x","project":"example","role":"lead","branch":"feature/x"}'; [ "$rc" != 0 ] && saw 'has another use' && ok "a request branch with another use is refused" || no "branch feature/x: $(out)"
+run "$DA" project set app push_request "{\"mailbox\":\"$M\"}"; [ "$rc" != 0 ] && saw 'push_request.project: the project' && saw 'push_request.role: the role' && ok "a mailbox without the project and the role is refused" || no "no project: $(out)"
+cp "$P" "$T/unset.json"; answers ".push_request = {mailbox: \"$M\", project: \"example\"}"
+refuses push-request-unset "" "an answer push_request without the role" feature fa
+saw 'push_request lacks: role' && [ ! -e "$S/push-requests" ] && ok "  and it says what is missing" || no "lacks: $(out)"
+pr answer; [ "$rc" = 1 ] && [ "$(code)" = push-request-unset ] && ok "  push-request answer refuses too" || no "answer, no role: rc=$rc $(out)"
+cp "$T/unset.json" "$P"
+run "$DA" project set app push_request "{\"mailbox\":\"$M\",\"project\":\"example\",\"role\":\"lead\"}"; [ "$rc" = 0 ] && ok "the answer push_request is stored" || no "project set: $(out)"
 answers '.branches.push_develop = false'
 stored=$(jq -S . "$P")
 for how in "set app push_request.owner_first []" "set app push_request null" "unset app push_request.owner_first"; do
@@ -71,6 +77,8 @@ git -C "$R" rm -q --cached staged; rm "$R/staged" "$R/loose"
 
 # --- the same bytes again
 pr answer feature/fa; [ "$rc" = 3 ] && saw 'no answer yet' && ok "no answer yet: exit 3" || no "no answer: rc=$rc $(out)"
+answer pushed feature/fa "$fa" '{"project":"other"}'; answer run-passed feature/fa "$fa" '{"role":"build"}'
+pr answer feature/fa; [ "$rc" = 3 ] && saw 'no answer yet' && saw 'not for this lead, without weight' && ok "an answer for another project or role is shown and settles nothing" || no "foreign answer: rc=$rc $(out)"
 pr feature fa
 [ "$rc" = 0 ] && saw 'the same bytes' && newest | cmp -s - "$T/sent" && [ "$(git -C "$R" rev-parse "$RB^")" = "$first" ] && ok "a second call sends the same bytes with the same nonce" || no "again: rc=$rc $(out)"
 commit_on feature/fa 'echo b > b.txt'; second=$(tip feature/fa); verify fa
@@ -125,7 +133,7 @@ pr looked develop; tk=$(token); pr looked develop --plan "$tk" --approved "I loo
 pr develop fa; [ "$rc" = 0 ] && newest | cmp -s - "$T/sent" && ok "after a person looked the same bytes are sent again" || no "after looked: rc=$rc $(out)"
 answer origin-moved develop "$dev" "{\"origin\":\"$dev\"}"; pr answer develop; [ "$rc" = 0 ] && saw 'counts as pushed' && ok "origin-moved with our commit at origin is read as pushed" || no "origin-moved: rc=$rc $(out)"
 
-answer branch-deleted develop "$dev" "{\"branch\":\"feature/fa\",\"new\":\"$second\",\"kind\":\"push-develop\"}"
+answer branch-deleted develop "$dev" "{\"branch\":\"feature/fa\",\"new\":\"$second\"}"
 pr answer develop; [ "$rc" = 0 ] && saw 'note "branch-deleted"' && ok "a word on the merged branch is a note of the request of develop" || no "branch-deleted: rc=$rc $(out)"
 long=$(printf 'a%.0s' $(seq 64)); refuses push-request-shape name "a name with more than 63 characters" feature "$long"
 

@@ -14,8 +14,7 @@
     "develop": {"kind": "push-develop", "keys": ["version", "nonce", "kind", "branch", "old", "new", "head", "feature"], "optional": ["members"]}
   },
   "evidence": {"verb": "feature:finish-next"},
-  "answer_keys": ["v", "nonce", "request", "word", "detail", "kind", "branch", "new", "origin", "runs", "failed", "develop", "develop_read_at", "at"],
-  "answer_optional": ["kind"],
+  "answer_keys": ["v", "nonce", "project", "role", "request", "word", "detail", "branch", "new", "origin", "runs", "failed", "develop", "develop_read_at", "at"],
   "states": {
     "done": {"exit": 0, "is": "done"},
     "refused": {"exit": 1, "is": "not done"},

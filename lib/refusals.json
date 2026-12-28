@@ -3536,16 +3536,16 @@
       "next": {"lead": "upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)", "host": "upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)"}
     },
     "push-request-unset": {
-      "rule": "a push request needs the project answer push_request",
-      "why": "without it nothing says where the answers arrive, and a request whose answer cannot be read must not be sent",
+      "rule": "a push request needs the project answer push_request, with mailbox, project and role",
+      "why": "without it nothing says where the answers arrive and which of them are for this lead, and a request whose answer cannot be read must not be sent",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {},
-      "message": "the project has no answer push_request, so there is no way out for a request; nothing was sent",
+      "message": "the project answer push_request is missing or incomplete, so there is no way out for a request; nothing was sent",
       "next": {
-        "lead": "where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{\"mailbox\": \"/path/mailbox\"}' (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish",
-        "host": "where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{\"mailbox\": \"/path/mailbox\"}' (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish"
+        "lead": "where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{\"mailbox\": \"/path/mailbox\", \"project\": \"NAME\", \"role\": \"ROLE\"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish",
+        "host": "where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{\"mailbox\": \"/path/mailbox\", \"project\": \"NAME\", \"role\": \"ROLE\"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish"
       }
     },
     "push-request-shape": {

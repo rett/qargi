@@ -52,16 +52,21 @@ def show(value, most=300):
 # ---- the answer push_request of the project
 
 def config_problems(doc):
-    """What is wrong with the answer push_request of the answers DOC; [] when it is absent or right."""
+    """What is wrong with push_request in DOC; [] when it is absent or right."""
     pr, repo = doc.get("push_request"), doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
     if pr is None:
         return []
     if not isinstance(pr, dict):
-        return ['push_request: an object like {mailbox: "/path/mailbox", branch: "push/requests", result: "result"}']
-    out = ["push_request.%s: unknown key (mailbox, branch, next, result, owner_first)" % k for k in pr if k not in ("mailbox", "branch", "next", "result", "owner_first")]
+        return ['push_request: an object like {mailbox: "/path/mailbox", project: "app", role: "lead"}']
+    known = ("mailbox", "project", "role", "branch", "next", "result", "owner_first")
+    out = ["push_request.%s: unknown key (%s)" % (k, ", ".join(known)) for k in pr if k not in known]
     box, br, res = pr.get("mailbox"), pr.get("branch", "push/requests"), pr.get("result", "result")
     if not (isinstance(box, str) and os.path.isabs(box) and os.path.normpath(box) == box and box.isprintable()):
         out.append("push_request.mailbox: the absolute path of the directory where the answers arrive")
+    for key in ("project", "role"):
+        name = pr.get(key)
+        if not (isinstance(name, str) and 0 < len(name) <= 100 and name.isprintable() and name == name.strip()):
+            out.append("push_request.%s: the %s that the pushing program writes in the answers to this lead, letter for letter" % (key, key))
     nxt = pr.get("next", "push/develop-next")
     for key, name, use in (("branch", br, "requests"), ("next", nxt, "merges on their way")):
         if not (isinstance(name, str) and BRANCH.fullmatch(name) and ".." not in name and "//" not in name and not name.endswith(("/", ".", ".lock"))):
@@ -208,14 +213,14 @@ def read_answer(dirfd, name, nonce, form, mark):
     doc = json.loads(text, object_pairs_hook=no_doubles, parse_constant=no_constant)
     if not isinstance(doc, dict) or type(doc.get("v")) is not int or doc["v"] != form["version"]:
         raise ValueError("it is no answer of version %d" % form["version"])
-    if set(keys) - set(form["answer_optional"]) - set(doc):
+    if set(keys) - set(doc):
         raise ValueError("it lacks a key of the form")
     if not isinstance(doc.get("word"), str) or doc.get("nonce") != nonce:
         raise ValueError("its word or its nonce is not as the form says")
     if not (doc["request"] is None or isinstance(doc["request"], str) and NONCE.fullmatch(doc["request"])):
         raise ValueError("it does not say which request it answers")
-    if any(not isinstance(doc.get(k), (str, type(None))) for k in ("kind", "branch", "new", "origin", "develop")):
-        raise ValueError("a kind, a branch or a commit in it is no text")
+    if any(not isinstance(doc.get(k), (str, type(None))) for k in ("branch", "new", "origin", "develop")) or not all(isinstance(doc[k], str) for k in ("project", "role")):
+        raise ValueError("a project, a role, a branch or a commit in it is no text")
     return doc
 
 
@@ -251,21 +256,33 @@ def number(name):
     return len(digits), digits
 
 
+def content(name):
+    """The key NAME of a file that could not be used, without its number."""
+    m = re.fullmatch(r"[0-9]+-(\S+\.txt [0-9a-f]{12})", name)
+    return m.group(1) if m else name
+
+
 def take_in(ctx):
-    """The kept requests with the answers of the mailbox added to their state, which outlives the mailbox."""
+    """The kept requests with the answers of the mailbox added to their state, which outlives the mailbox. One result may come twice, under two numbers."""
     recs = kept(ctx)
     good, ctx["bad"] = mailbox(ctx)
-    ctx["stray"], ctx["bad_of"] = {}, {}
-    for name, (doc, mark) in good.items():
+    ctx["stray"], ctx["foreign"], ctx["bad_of"] = {}, {}, {}
+    for name, (doc, mark) in sorted(good.items(), key=lambda g: (number(g[0]), g[0])):
         rec = next((r for r in recs if r["nonce"] == doc["request"]), None)
-        if rec is None:
+        if (doc["project"], doc["role"]) != (ctx["project"], ctx["role"]):
+            ctx["foreign"][name] = doc
+        elif rec is None:
             ctx["stray"][name] = doc
         elif not agrees(ctx, rec, doc):
             ctx["bad"][name + " " + mark] = "its branch or commit is not that of the request it names"
             ctx["bad_of"][name + " " + mark] = rec["nonce"]
-        elif doc not in (rec["state"]["answers"].get(n) for n in (name, name + " " + mark)):
+        elif doc not in rec["state"]["answers"].values():
             rec["state"]["answers"][name + " " + mark if name in rec["state"]["answers"] else name] = doc      # written anew: both count, as two with one number
             rec["changed"] = True
+    first = {}
+    for n in sorted(ctx["bad"], key=lambda n: (number(n), n)):
+        first.setdefault(content(n), n)
+    ctx["bad"] = {n: ctx["bad"][n] for n in first.values()}
     for rec in recs:
         if rec.pop("changed", False):
             save(ctx, rec)
@@ -287,8 +304,6 @@ def agrees(ctx, rec, doc):
     """Is DOC about the branch and the commit of the request it names? Only a word that settles nothing well may leave them out. A note is about the merged
     feature branch and its head, and belongs to the request of develop alone."""
     req, said = rec["req"], (doc.get("branch"), doc.get("new"))
-    if doc.get("kind") not in (None, req["kind"]):
-        return False
     if is_note(ctx, doc):
         return req["branch"] == "develop" and said == (req["feature"], req["head"])
     if said == (req["branch"], req["new"]):
@@ -334,9 +349,9 @@ def judge(ctx, rec):
     now = word(names[-1]) if names else None
     settled = max([number(n) for n in names if proven[n] == "push"], default=(0, ""))
     look = [n for n in names if n not in state["looked"] and word(n)["state"] == "look" and number(n) >= settled]
-    bad = []
+    bad, seen = [], {content(n) for n in state["looked"] + state["bad_before"]}
     if now is None or now["state"] in ("wait", "look") or now["state"] == "refused" and now["repeat"] == "same":
-        bad = [n for n in sorted(ctx["bad"], key=number) if n not in state["looked"] + state["bad_before"] and number(n) >= last
+        bad = [n for n in sorted(ctx["bad"], key=number) if content(n) not in seen and number(n) >= last
                and ctx["bad_of"].get(n, rec["nonce"]) == rec["nonce"]]
     out = {"repeat": "same", "file": names[-1] if names else None, "look": look + bad, "word": state["answers"][names[-1]]["word"] if names else None}
     if look:
@@ -728,11 +743,16 @@ def answer(ctx):
         if is_note(ctx, d):
             out.append("  note %s: %s %s" % (show(d["word"], 60), form["words"][d["word"]]["meaning"], show(d.get("detail"))))
     out += ["  not read, and newer than the answer: %s (%s)" % (show(n), ctx["bad"][n]) for n in sorted(ctx["bad"], key=number)
-            if j["file"] and ctx["bad_of"].get(n, rec["nonce"]) == rec["nonce"] and n not in j["look"] + rec["state"]["looked"] + rec["state"]["bad_before"] and number(n) > number(j["file"])][-5:]
+            if j["file"] and ctx["bad_of"].get(n, rec["nonce"]) == rec["nonce"] and content(n) not in {content(o) for o in j["look"] + rec["state"]["looked"] + rec["state"]["bad_before"]} and number(n) > number(j["file"])][-5:]
     out += ["  to look at: %s%s" % (show(n), " (%s)" % ctx["bad"][n] if n in ctx["bad"] else "") for n in j["look"][:20]]
     for n in sorted(ctx["stray"], key=number)[-3:] if not said_of(ctx, rec) else []:
         d = ctx["stray"][n]
         out.append("  another answer, to no request that is kept here: %s: %s %s" % (show(n), show(d["word"], 60), show(d.get("detail"))))
+    others = sorted(ctx["foreign"], key=number)
+    for n in others[-3:]:
+        d = ctx["foreign"][n]
+        out.append("  not for this lead, without weight: %s, for project %s and role %s: %s %s" % (show(n), show(d["project"], 60), show(d["role"], 60), show(d["word"], 60), show(d.get("detail"), 120)))
+    out += ["  and %d more answers that are not for this lead" % (len(others) - 3)] * (len(others) > 3)
     out.append("next: " + j["next"])
     return {"text": "\n".join(out), "exit": form["states"][j["state"]]["exit"]}
 
