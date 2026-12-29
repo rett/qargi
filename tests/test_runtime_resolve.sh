@@ -21,6 +21,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 
 TOOL=$T/tool; mkdir -p "$TOOL"
 copy_tool "$SRC" "$TOOL"
+no_managed_settings "$TOOL"
 DA=$TOOL/bin/qargi
 NX=$SRC/tests/fixtures/runtime-no-extras
 

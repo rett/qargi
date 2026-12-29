@@ -97,7 +97,7 @@ def resolve(hook, data, runtime, pointer):
     if len(near) != 1 or near[0] not in found:
         raise Unresolved("the directory the session was started in (%s) belongs to %s, and the member %s is one of %s"
                          % (shown(here), "no registered project" if not near else "project " + near[0] if len(near) == 1 else "more than one project (%s)" % ", ".join(near),
-                            shown(name), ", ".join(sorted(found))), "member-managed")
+                            shown(name), ", ".join(sorted(found))), "member-managed-shared" if len(near) > 1 else "member-managed")
     project = near[0]
     record = found[project]
     roles = record.get("roles") if isinstance(record, dict) else None

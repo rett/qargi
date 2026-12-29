@@ -155,6 +155,14 @@ class Report(Case):
         said = self.qargi("lead", "status", "alpha")
         self.assertRegex(said, r"\n  no words .*: 0 finishes; .*; 1 finish begun and not completed \(d\)\n")
 
+    def test_a_dropped_finish_is_no_open_one(self):
+        self.write([line(6 * DAY, "feature:finish-begin", asked("c", "m3", "rule", "00aa"), GO), line(5 * DAY, "feature:finish-dropped", "alpha c merge m3 head h1 (origin lacks it)"),
+                    line(4 * DAY, "feature:finish-begin", auto("alpha", "d", "m4", "x")), line(3 * DAY, "feature:finish-dropped", "alpha d merge m4 head h1 (given up)")])
+        d = self.doc()
+        self.assertEqual([r["verb"] for r in d["rows"]], [])
+        self.assertEqual([f["not_completed"] for f in d["finishes"]], [0] * len(d["finishes"]))
+        self.assertNotIn("begun and not completed", self.qargi("lead", "status", "alpha"))
+
     def test_the_text_says_the_same(self):
         self.write(LOG)
         out = self.qargi("report", "approvals")

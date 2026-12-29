@@ -152,6 +152,9 @@ def why(finishes):
             "sign_off_unknown": sum(fact(f, "review") is None and fact(f, "unmet") is not None for f in of), "not_said": unmet.count([""])}
 
 
+FINISH_LINES = ("feature:finish", "feature:finish-begin", "feature:finish-dropped")
+
+
 class Finishes:
     """done: the lines of the finishes; open: {(project, feature): begin line} of those not completed. take() wants them in order and says whether a line is a finish."""
 
@@ -165,6 +168,8 @@ class Finishes:
             self.open[key] = doc
             return False
         self.open.pop(key, None)
+        if doc["verb"] == "feature:finish-dropped":
+            return False
         merge = fact(doc, "merge")
         if merge and (key, merge) in self.merges:                       # a finish killed after its line, before it marked it written, writes it again
             return False
@@ -214,7 +219,7 @@ def report(days=DAYS, project=None, state=None, now=None):
             last[words] = doc["at"]
         named = project_of(doc)
         mine = doc["at"] >= since and (project is None or named == project)
-        if doc["verb"] in ("feature:finish", "feature:finish-begin") and not fin.take(doc) or doc["verb"] == "upgrade" and SECOND.search(doc.get("detail", "")):
+        if doc["verb"] in FINISH_LINES and not fin.take(doc) or doc["verb"] == "upgrade" and SECOND.search(doc.get("detail", "")):
             second += mine and doc["verb"] == "upgrade"
             continue
         if doc["at"] >= since and named is None:
@@ -354,7 +359,7 @@ def status(project, state=None, now=None):
                 damaged += 1
             elif doc["at"] < since:
                 continue
-            elif doc["verb"] in ("feature:finish", "feature:finish-begin") and project_of(doc) == project:
+            elif doc["verb"] in FINISH_LINES and project_of(doc) == project:
                 fin.take(doc)
             elif doc["verb"] == "upgrade":
                 if not SECOND.search(doc.get("detail", "")):
