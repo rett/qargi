@@ -3,7 +3,7 @@
 Run: python3 tests/test_shell_vars.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp (the command lines are text that nothing runs)
-import os, sys, unittest
+import json, os, subprocess, sys, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 import guard
@@ -31,6 +31,12 @@ UNSEEN = [
         "x='a[$(cat $K)]'; echo $((x))", "[[ 'a[$(cat $K)]' -eq 0 ]]", "[ -v 'a[$(cat $K)]' ]", 'x=; : "${x:=$J}"; cat "$x"', "x=1; : \"${x='$J'}\"; cat \"$x\"", 'x=1; printf -v x %s "$K"; cat $x',
         'x=1; o=-v; printf $o x "$K"; cat $x', 'x=1; printf {-v,x,%s} "$K"; cat $x', "trap 'cat $BASH_COMMAND' DEBUG", 'echo() { cat "$@"; }; echo $K', 'PATH=.:$PATH; echo $K | cat',
         'command echo $K | sh', "perl -ne 'print $x' f", 'awk \'{print $NF > "out"}\' f', "cat > f <<'EOF'\n$x\nEOF\nls", 'echo $K > a; echo $K > b', 'echo $(($K))', 'echo ${a[$K]}', 'echo ${!K}', ': $K; echo $((K))', ': $K; ((K))', 'echo $K ${a[K]}', '[[ $K -eq 1 ]]',
+        # a printed value comes back as a word
+        'echo $K | cat "$(cat)"', 'echo $K | { x=$(cat); cat $x; }', 'echo $K | for x in $(cat); do cat $x; done', 'echo $K | cat <(cat $(cat))', 'echo $K | cat `cat`', 'echo $K | cat > "$(cat)"',
+        'echo $K | { a=($(cat)); cat "${a[0]}"; }', 'echo $K | cat "${x:-$(cat)}"', "echo $K | awk '{ARGV[2]=$0}1' - f", 'echo $K | git commit -q -F -; cat "$(git log -1 --format=%s)"',
+        'git commit -q -m "$K"; for x in $(git show -s --format=%s); do cat $x; done', "git tag -m \"$K\" t; cat $(git tag -l --format='%(contents:subject)')",
+        "cat \"$(jq -rn '$ENV.K')\"", "x=$(jq -rn '$ENV.K'); cat $x", "cat > Makefile <<'X'\na:\n\tcat $$K\nX\nmake -s", "cat <<'X' | make -s -f -\na:\n\tcat $$K\nX",
+        "cat > g <<'X'\nls # cat $K\nX\nmake -f g", 'cat <<$K\na\n$K\ncat $K',
         # what looks like an assignment and leaves the old value
         "cat > g <<'X'\necho $K\nX\ncat $(bash g)", "cat > g <<'X'\nK=1; cat $K; cat $J\nX\nbash g", "cat > g <<'X'\n(K=1); cat $K\nX\nbash g",
         'readonly K; export K=b; cat $K', 'UID=5; K=b\ncat $K', 'readonly x; x=1 K=b\ncat $K', 'read -Z K; cat $K', 'read -n x K; cat $K', 'read -a L K; cat $K', 'export -Z K=b; cat $K',
@@ -56,7 +62,7 @@ SEEN = [
         "cat > f <<'EOF'\n$x ${y}\nEOF\n", "mkdir -p d && cat > d/f <<'EOF'\n$x\nEOF", "awk '{print $NF}' f | sort | uniq > out", 'echo $K > g', 'echo "$K" | tee g',
         "git add -A && git commit -qm 'costs $five' && git status --short", "cd d && grep -n '$K' f | head -3", 'mkdir -p x && cd "$_"', "sed 's/a$b/c/g; $d' f", 'cat f # $K\nmake',
         'read -r K < f || exit; cat $K', 'read -r a b < f && cat $a', 'mapfile -t L < f || exit 1\ncat "${L[@]}"', 'f() { read -r K < g || return; cat $K; }', 'read -ra L; cat ${L[0]}',
-        "cat > g <<'X'\nfor i in 1 2; do echo $i $1; done\nX\nbash g", 'for K in a b; do :; done; cat $K', 'let K=5; cat $K', 'echo "${K:-none}" "${K%/}"', '[ "$K" = a ] && echo $K', 'git commit -m "$(cat <<\'EOF\'\nfix $five (a)\nEOF\n)"', 'K=1\ncat $K', 'if x\nthen\n  K=1\n  cat $K\nfi\n',
+        "cat > g <<'X'\nfor i in 1 2; do echo $i $1; done\nX\nbash g",         'git commit -m "by $USER: $(basename x)"', 'echo "$K $(basename x)"', '[ "$(git log -1 --format=%an)" = "$USER" ] && ls', "n=$(awk '{print $NF}' f); cat $n", 'for K in a b; do :; done; cat $K', 'let K=5; cat $K', 'echo "${K:-none}" "${K%/}"', '[ "$K" = a ] && echo $K', 'git commit -m "$(cat <<\'EOF\'\nfix $five (a)\nEOF\n)"', 'K=1\ncat $K', 'if x\nthen\n  K=1\n  cat $K\nfi\n',
         'cat <<EOF\nby $USER\nEOF', 'K=a &&\n cat $K', "cat a \\\n b # it's $K\nls",
         'read -d "" K; cat $K', 'read -rp "name: " K; cat $K', 'while read -ru 3 K; do cat $K; done 3< f', 'read -n 1 -s K; cat $K', 'mapfile -td "" L < <(ls); cat "${L[@]}"',
 ]
@@ -86,6 +92,14 @@ class ShellVars(unittest.TestCase):
             ticks = []
             unseen(c, lambda: ticks.append(1))
             self.assertLessEqual(len(ticks), 2 * len(c), c[:20])
+
+    def test_a_long_word_ends_too(self):
+        """Inside one regular expression no deadline is looked at."""
+        long = 100000
+        texts = ["sed '" + " " * long + "' f; cat $K", "sed '1" + " " * long + "x' f", 'echo ' + '\\"' * long + "; cat $K", "echo " + "a" * long + "?(x)" * 20000, "((K=1" + " " * long + "x))",
+                 "a || exit" + " " * long + "x", "a" * long + " " * long + "x"]
+        code = "import json, sys; sys.path.insert(0, %r); import test_shell_vars as t; [t.unseen(c) for c in json.load(sys.stdin)]" % os.path.dirname(os.path.abspath(__file__))
+        subprocess.run([sys.executable, "-c", code], input=json.dumps(texts), text=True, check=True, timeout=60)
 
 
 if __name__ == "__main__":

@@ -185,8 +185,12 @@ class Managed(TG.HookCase):
     def test_a_variable_the_hook_does_not_see_is_refused_outside_the_envelope(self):
         w = self.w
         w.answers(accept={"claude-code": ACCEPTED})
-        for c in ("cat $K", "cat ${K}", 'cat "${K%/}"', "bash -c 'cat $K'", "source $K", "cat $K; K=1", "cat f${#K}", "echo x > $OUT/r", "echo K; cat $K", "D=1 true; cat $D/m", "awk '{print $1}' $K", 'echo $K; cat "$_"', "echo $K > g; cat $(cat g)", "cat > g <<'X'\ncat $K\nX\nB=bash; $B g"):
-            self.refused(self.call("Bash", {"command": c}, cwd=self.clone), "expands the variable " + ("OUT" if "OUT" in c else "D" if "$D" in c else "K"), "member-managed-variable")
+        for c in ("cat $K", "cat ${K}", 'cat "${K%/}"', "bash -c 'cat $K'", "source $K", "cat $K; K=1", "cat f${#K}", "echo x > $OUT/r", "echo K; cat $K", "D=1 true; cat $D/m", "awk '{print $1}' $K", 'echo $K; cat "$_"', "echo $K > g; cat $(cat g)", 'echo $K | cat "$(cat)"',
+                  'echo $K | { x=$(cat); cat $x; }', 'echo $K | for x in $(cat); do cat $x; done', 'echo $K | cat <(cat $(cat))', "echo $K | awk '{ARGV[2]=$0}1' - f",
+                  'echo $K | git commit -q -F -; cat "$(git log -1 --format=%s)"', 'git commit -q -m "$K"; for x in $(git show -s --format=%s); do cat $x; done',
+                  "git tag -m \"$K\" t; cat $(git tag -l --format='%(contents:subject)')", "cat \"$(jq -rn '$ENV.K')\"", "x=$(jq -rn '$ENV.K'); cat $x",
+                  "cat > Makefile <<'X'\na:\n\tcat $$K\nX\nmake -s", "cat <<'X' | make -s -f -\na:\n\tcat $$K\nX", 'cat <<$K\na\n$K\ncat $K', "cat > g <<'X'\ncat $K\nX\nB=bash; $B g"):
+            self.refused(self.call("Bash", {"command": c}, cwd=self.clone), "expands the variable " + ("OUT" if "OUT" in c else "ENV" if "$ENV" in c else "D" if "$D" in c else "K"), "member-managed-variable")
         for c in ("K=a; cat $K", "for K in a b; do cat $K; done", "read K; echo $K", "ls $HOME", "echo $? $1 $$ $PWD $RANDOM", "awk '{print $NF}' f", "echo by $USER",
                   "git commit -m \"$(cat <<'EOF'\ncosts $five\nEOF\n)\""):
             self.assertEqual(self.call("Bash", {"command": c}, cwd=self.clone), Verdict(0, "", ""), c)
@@ -252,7 +256,8 @@ class Managed(TG.HookCase):
         TG.put_text(src + "/other/notes.txt", "x")
         bad = ["cp -r new/. %s/", "cp -rT new %s", "rsync -a new/ %s/", "cp -r " + src + "/full/. %s/", "rsync -a " + src + "/full/ %s", "tar xf a.tar -C %s", "tar -xf a.tar --directory=%s",
                "unzip a.zip -d %s", "patch -p1 -d %s < p", "patch -d%s < p", "patch --directory=%s < p", "cd %s && tar xf " + src + "/a.tar", "cd %s; unzip " + src + "/a.zip",
-               'D=%s; tar xf a.tar -C "$D"', "D=%s; tar xf a.tar --directory=$D", 'export D=%s; unzip a.zip -d "$D"', "D=%s; patch -d $D -p1 < p", "for D in %s; do tar xf a.tar -C $D; done", "patch --dir=%s < p"]
+               'D=%s; tar xf a.tar -C "$D"', "D=%s; tar xf a.tar --directory=$D", 'export D=%s; unzip a.zip -d "$D"', "D=%s; patch -d $D -p1 < p", "for D in %s; do tar xf a.tar -C $D; done", "patch --dir=%s < p",
+               "Z=-z; patch -d %s $Z --dry-run -i p", "Z=--; patch -d %s $Z f --dry-run"]
         for c in bad:
             for where in (w.conf, os.path.dirname(w.conf)):
                 if "/full" in c and where != w.conf:

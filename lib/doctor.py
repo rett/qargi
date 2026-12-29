@@ -763,19 +763,46 @@ def worktrees(project, repo, problems):
         if "not a git repository (or any" not in err or any(os.path.lexists(os.path.join(d, ".git")) for d in above) or os.path.lexists(os.path.join(here, "HEAD")):
             problems.append("the worktrees of project %s cannot be listed" % clean(project))
         return []
-    tops = []
+    main, common = main_tree(repo) if out.startswith("worktree ") and "\0bare\0" not in out.split("\0\0")[0] + "\0" else ([], None)
+    if main is None:
+        problems.append("the main work tree of project %s cannot be found, git does not say where it is; set repo.path to it" % clean(project))
+    tops = [os.path.realpath(t) for t in main or ()]
     for entry in out.split("\0\0"):
         lines = entry.split("\0")
         if not lines[0].startswith("worktree ") or "bare" in lines:
             continue
         top = lines[0][len("worktree "):]
+        if main and top == common:                                       # listed in place of the main tree
+            continue
         if os.path.isdir(top):
-            tops.append(os.path.realpath(top))
+            tops += [t for t in [os.path.realpath(top)] if t not in tops]
         else:
             problems.append("the worktree %s of project %s cannot be looked at (git worktree prune when it was deleted, git worktree repair PATH when it was moved)"
                             % (clean(top, 160), clean(project)))
     below = None if here in tops else min((os.path.relpath(here, t) for t in tops if here.startswith(t.rstrip("/") + "/")), key=len, default=None)
     return [d for t in tops for d in ([t] if below is None else [t, os.path.join(t, below)]) if d != here]
+
+
+def main_tree(repo):
+    """(the main work tree where git does not list it: [] when it does, None when nothing says where it is; the git directory)"""
+    def ask(*args):
+        rc, out, _ = run(["git", *args], env={"LC_ALL": "C"}, drop="GIT_")
+        return rc, out[:-1]
+
+    rc, out = ask("-C", repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+    own, _, common = out.partition("\n")
+    if rc != 0:
+        return None, None
+    rc, moved = ask("--git-dir=" + common, "config", "--get", "core.worktree")
+    if rc == 0:
+        top = os.path.join(common, moved)
+        return [top] if os.path.isdir(top) else None, common
+    if rc != 1:
+        return None, common
+    if os.path.basename(common) == ".git":
+        return [], common
+    rc, top = ask("-C", repo, "rev-parse", "--show-toplevel")
+    return [top] if rc == 0 and own == common else None, common
 
 
 def not_there(path):

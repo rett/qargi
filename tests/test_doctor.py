@@ -1361,6 +1361,18 @@ class MemberSandbox(Base):
         self.assertEqual(found(bare), ([other], []))
         with mock.patch.dict(os.environ, GIT_DIR=bare, GIT_WORK_TREE=other):
             self.assertEqual(found(repo), ([tree], []))
+        away, linked, cored, there = (os.path.realpath(self.t) + n for n in ("/away", "/linked", "/cored", "/there"))
+        git(self.t, "clone", "-q", "--separate-git-dir", away + ".git", repo, away)
+        git(away, "worktree", "add", "-q", "-b", "l", linked)
+        self.assertEqual(found(away), ([linked], []))
+        self.assertEqual(found(away + "/sub"), ([away, linked, linked + "/sub"], []))
+        trees, problems = found(linked)                                  # nothing in the repository names away
+        self.assertEqual((trees, len(problems)), ([away + ".git"], 1))
+        self.assertIn("the main work tree of project app cannot be found", problems[0])
+        git(self.t, "clone", "-q", repo, cored)
+        os.makedirs(there)
+        git(cored, "config", "core.worktree", there)
+        self.assertEqual(found(cored), ([there], []))
         os.rename(tree, tree + "2")                                      # git still names the old place
         trees, problems = found(repo)
         self.assertEqual((trees, len(problems)), ([], 1))

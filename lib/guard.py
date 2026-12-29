@@ -3045,7 +3045,7 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-managed-shared": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)",
     "member-managed-record": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)",
     "member-managed-hook": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)",
-    "member-managed-variable": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); text that only holds a $NAME goes to a file with your file tool",
+    "member-managed-variable": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); put a test or a print of it in a call of its own; text that only holds a $NAME goes to a file with your file tool",
     "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
@@ -3483,8 +3483,15 @@ def asks_only(prog, rest, pre):
 
 
 def patch_tries(rest):
-    """Whether these words of patch say --dry-run, and surely as an option: not as the value of the one before."""
-    return any(t == "--dry-run" and (not k or not rest[k - 1].startswith("-") or re.fullmatch(r"-p\d+", rest[k - 1])) and "--" not in rest[:k] for k, t in enumerate(rest))
+    """Whether these words of patch say --dry-run, and surely as an option: not as the value of the one before, nor past a word whose value is open."""
+    before = ""
+    for t in rest:
+        if t == "--dry-run" and (not before.startswith("-") or re.fullmatch(r"-p\d+", before)):
+            return True
+        if t == "--" or re.search(r"[$`*?\[{]", t):
+            return False
+        before = t
+    return False
 
 
 PATCH_DIR = tuple("--directory"[:n] for n in range(4, 12))         # GNU programs take any beginning of a long option that no other one has
@@ -3511,7 +3518,7 @@ def write_targets(toks, i):
         elif prog in WRITERS:
             targets += [(prog, a) for a in args]
             if prog == "patch":
-                targets += [(prog, v) for k in range(len(rest)) if not patch_tries(rest) for v in (cluster_value(rest, k, "d"), option_value(rest, k, PATCH_DIR)) if v]
+                targets += [(prog, v) for k in range(0 if patch_tries(rest) else len(rest)) for v in (cluster_value(rest, k, "d"), option_value(rest, k, PATCH_DIR)) if v]
             if prog == "patch" and not any(cluster_value(rest, k, "d") is not None for k in range(len(rest))):
                 targets.append((prog, "."))                                   # patch writes the files the patch names, below where the shell is (or -d DIR)
         elif prog in COPIERS and args:

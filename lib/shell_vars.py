@@ -2,7 +2,7 @@
 
 A name counts as set only where the line surely gives it a value before the use: not by a mention, not in a subshell, not on a path that may not run. A name that
 the line only prints, or that stands in text the shell does not expand, is free only when every command of the line is one that can neither run nor open what
-it is given (harmless). What this reader cannot follow counts as not set. It is no barrier: printenv, envsubst and `x=K; $((x))` read the environment with no $."""
+it is given (harmless), and a printed one only when no output of a substitution becomes a word that is more than printed. What this reader cannot follow counts as not set. It is no barrier: printenv, envsubst and `x=K; $((x))` read the environment with no $."""
 import os
 import re
 
@@ -13,7 +13,6 @@ PLAIN = re.compile(r"[^\s;&|<>()\\'\"$`]+(?=[\s;&|<>()]|\Z)")
 REDIR = re.compile(r"(?:\d+|\{\w+\})?(<<<|<<-|<<|<>|>>|>\||>&|<&|&>>|&>|>|<)")
 FUNCTION = re.compile(r"[^\s;&|<>()\\'\"$`={}]+[ \t]*\([ \t]*\)")
 ARITH_SET = re.compile(r"\s*([A-Za-z_]\w*)\s*=\s*(?:0|[1-9]\d*)\s*(?=[;,]|\Z)")        # another value can be an error (08, 1/0), which leaves the old one
-QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\$\{""", re.S)
 LEAVES = re.compile(r"(exit|return)(?:[ \t]+\d{1,3})?[ \t]*(?=[;\n)]|\Z)")
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
 RUNS_TEXT = SHELLS | {"eval", "source", ".", "xargs", "parallel", "at", "batch", "crontab", "ssh", "envsubst", "trap", "su", "script", "watch", "tmux", "screen", "systemd-run"}
@@ -35,8 +34,9 @@ GIT_VERBS = {"commit", "tag", "log", "show", "diff", "add", "status"}
 GIT_LONG = {"--message", "--amend", "--no-edit", "--all", "--quiet", "--signoff", "--allow-empty", "--format", "--pretty", "--oneline", "--stat", "--name-only", "--name-status",
             "--annotate", "--short", "--cached", "--staged", "--graph", "--date", "--author", "--porcelain", "--no-color", "--update", "--", "--branch", "--shortstat", "--numstat"}
 SED_AT = r"(?:\d+|\$|/(?:\\[^\n]|[^/\\\n])*/)"
-SED_ONE = SED_AT.join(["(?:", "(?:,", ")?)?"]) + r"[ \t]*!?[ \t]*(?:[pdqQnNhHgGxPD=]|s([/|#,@:])(?:\\[^\n]|(?!\1)[^\\\n])*\1(?:\\[^\n]|(?!\1)[^\\\n])*\1[gpI0-9]*)[ \t]*"
+SED_ONE = SED_AT.join(["(?:", "(?:,", ")?)?"]) + r"[ \t]*(?:![ \t]*)?(?:[pdqQnNhHgGxPD=]|s([/|#,@:])(?:\\[^\n]|(?!\1)[^\\\n])*\1(?:\\[^\n]|(?!\1)[^\\\n])*\1[gpI0-9]*)[ \t]*"
 SED_STEP = re.compile(SED_ONE + r"(?:[;\n]\s*|\Z)")
+OUTPUT = "\0"                                                            # in the names of a word: a substitution
 MAX_DEPTH = 40
 
 
@@ -74,7 +74,7 @@ def harmless(prog, args):
         while k < len(args) and re.match(r"-[Fv]", args[k]):
             k += 2 if len(args[k]) == 2 else 1
         body = args[k].replace(">=", "").replace("||", "") if k < len(args) else "-"
-        return not body.startswith("-") and not re.search(r"[\0>|@]|\\\n|system|getline", body)
+        return not body.startswith("-") and not re.search(r"[\0>|@]|\\\n|system|getline|ARG|ENVIRON|PROCINFO|SYMTAB|FUNCTAB", body)
     if prog == "sed":
         operands = []
         while k < len(args):
@@ -89,7 +89,7 @@ def harmless(prog, args):
         return all(sed_filters(s) for s in scripts or operands[:1])
     if prog == "jq":
         while k < len(args):
-            if args[k].startswith("-") and not (args[k] in JQ_FLAGS or args[k] in JQ_VALUES or re.fullmatch(r"-[rcnsSMCajeR]+", args[k])):
+            if "$ENV" in args[k] or args[k].startswith("-") and not (args[k] in JQ_FLAGS or args[k] in JQ_VALUES or re.fullmatch(r"-[rcnsSMCajeR]+", args[k])):
                 return False
             k += 1 + JQ_VALUES.get(args[k], 0)
         return True
@@ -131,7 +131,8 @@ class Line:
     def __init__(self, known, skip, programs, tick):
         self.known, self.skip, self.programs, self.tick = known, skip, programs, tick
         self.printed = self.quoted = self.pieces = None                  # pieces: a variable that holds a lone $, for an eval to join
-        self.runs = self.busy = self.inside = self.parallel = self.git = False
+        self.runs = self.busy = self.inside = self.parallel = self.git = self.returns = False
+        self.given = set()
         self.commands = self.loops = self.jumps = 0
         self.writes, self.frozen = [], set(READONLY)
 
@@ -140,21 +141,22 @@ class Line:
         self.busy = self.busy or self.loops > 0
 
     def hides(self):
-        """The name that something on the line could pick up again, or None. The last command may write one file when nothing beside it reads that back into words."""
+        """The name that something on the line could pick up again, or None. The last command may write one file when nothing beside it reads that back."""
         wrote = self.writes and (self.writes != [self.commands] or self.inside or self.parallel or self.git)
-        return (self.quoted or self.printed) if self.busy or wrote else None
+        return self.quoted or self.printed if self.busy or wrote else self.printed if self.returns else None
 
     def set(self, names):
         """The names a command sets. One that is read-only keeps its value, and the rest of the text line does not run."""
         if self.frozen & set(names):
             raise Lost()
+        self.given |= set(names)
         self.busy = self.busy or any(STEERS.match(n) for n in names)
         return set(names)
 
 
 class Word:
     def __init__(self):
-        self.text, self.names, self.src = "", [], ""                    # names: those the shell expands in it, in order; a $ in text is one it does not expand
+        self.text, self.names, self.src, self.brace = "", [], "", False                    # names: those the shell expands in it, in order; a $ in text is one it does not expand
 
 
 class Reader:
@@ -215,7 +217,7 @@ class Reader:
             Reader(text, line, self.depth + 1).whole(Scope())
         except (Unseen, Lost):
             return False
-        return not (line.printed or line.quoted or line.pieces)
+        return not (line.printed or line.quoted or line.pieces) and all(n in line.given or line.known(n) for n in MENTION.findall(text))
 
     def sub(self, text, func=None):
         r = Reader(text, self.line, self.depth + 1, self.func if func is None else func)
@@ -225,14 +227,22 @@ class Reader:
     # --- names
     def check(self, names, scope):
         for name in names:
+            self.line.returns = self.line.returns or name == OUTPUT
             if not self.seen(name, scope):
                 raise Unseen(name)
 
     def seen(self, name, scope):
+        if name == OUTPUT:
+            return True
         if name == "_":
             self.line.busy = True
             return self.line.commands > 1
         return not name.startswith("!") and (scope.has(name) or self.line.known(name))
+
+    def unexpanded(self, names):
+        for name in names:
+            if name != OUTPUT:
+                raise Unseen(name)
 
     def keep(self, names, scope):
         if self.inner or any(n.startswith("!") for n in names):           # ${!K} evaluates the value of K
@@ -240,12 +250,11 @@ class Reader:
         self.line.printed = self.line.printed or next((n for n in names if not self.seen(n, scope)), None)
 
     def literal(self, w, scope, kind):
-        """The $ of a word that the shell leaves as they are. kind: "print" for a program that takes the word as text, "shell" for one that runs it."""
+        """The $ that the shell leaves in a word. kind: "print" for a program that takes the word as text, "shell" for one that runs it."""
         if "$" not in w.text:
             return
         if kind == "shell":
-            if w.names:
-                raise Unseen(w.names[0])
+            self.unexpanded(w.names)
             self.sub(w.text).whole(Scope(scope))
             return
         names = [n for n in MENTION.findall(w.text) if n != "_" and not self.seen(n, scope)]
@@ -265,15 +274,16 @@ class Reader:
                     break
                 self.i += 2
                 self.command_text(scope)
+                w.names.append(OUTPUT)
                 w.text += "\0"
             elif c == ")":
                 break
             elif c == "(":
-                before = self.t[start:self.i]
-                if ASSIGN.match(before) and before.endswith("="):
+                before = self.t[self.i - 1:self.i] if self.i > start else ""
+                if before == "=" and ASSIGN.match(self.t[start:self.i]):
                     self.i += 1
                     self.array(w, scope)
-                elif before[-1:] and before[-1] in "?*+@!":
+                elif before and before in "?*+@!":
                     self.i += 1
                     self.region(w, ")", scope, False)
                 else:
@@ -291,6 +301,7 @@ class Reader:
             elif c == "`":
                 self.backticks(w, scope)
             else:
+                w.brace = w.brace or c == "{"
                 w.text += c
                 self.i += 1
         w.src = self.t[start:self.i]
@@ -372,6 +383,7 @@ class Reader:
             else:
                 self.i += 2
                 self.command_text(scope)
+                w.names.append(OUTPUT)
         elif nxt == "{":
             self.brace(w, scope, quoted)
         elif nxt == "[":
@@ -448,6 +460,7 @@ class Reader:
         self.line.inside = True
         r.whole(Scope(scope))
         self.i = k + 1
+        w.names.append(OUTPUT)
         w.text += "\0"
 
     # --- commands: each gives (the names it surely sets, those it sets when it succeeds)
@@ -704,6 +717,8 @@ class Reader:
                 if not w.src:
                     raise Lost()
                 if op in ("<<", "<<-"):
+                    if "$" in w.src or "`" in w.src:
+                        raise Lost()
                     fed.append([w.text, op == "<<-", bool(re.search(r"['\"\\]", w.src))])
                     continue
                 self.check(w.names, scope)
@@ -741,7 +756,7 @@ class Reader:
         prog, bases = os.path.basename(texts[j]), {os.path.basename(t) for t in texts}
         plain = j == k                                                   # no wrapper: a builtin sets the variable of this shell
         self.line.runs = self.line.runs or prog in RUNS_TEXT or bool(bases & ANYWHERE)
-        braces = any("{" in QUOTED.sub("", w.src) for w in words)        # {-f,g} is two words
+        braces = any(w.brace for w in words)                             # {-f,g} is two words
         self.line.busy = self.line.busy or braces or not (plain and words[j].src == prog and harmless(prog, texts[j + 1:]))
         self.line.git = self.line.git or prog == "git"
         self.line.jumps += prog in ("break", "continue")
@@ -784,8 +799,7 @@ class Reader:
         self.check(names, scope)
         if "$" not in text:
             return set(), set()
-        if names:
-            raise Unseen(names[0])
+        self.unexpanded(names)
         inside = self.sub(text).whole(Scope(scope))
         return (inside.names if safe else set()), set()
 
