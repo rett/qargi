@@ -620,3 +620,32 @@ fx_Y30() {
   y_usage 'a graft file' --repo "$REPO" --commit "$a" --owner-signers "$FX/owner.signers"
   rm -f "$grafts"
 }
+
+# Y31 (E4 condition 5) a submodule that .gitmodules hides: the parent R1 has a .gitmodules whose entry for `sub` says `ignore = all`, and
+# it is checked out. The bootstrap commit adds the three trust files and a submodule (mode 160000) at `sub`, signed by the owner key.
+# Item 2 rejects it without --policy, with it, and with the commit pinned; the same commit without the submodule is accepted.
+fx_Y31() {
+  local r1 c g t idx=$FX/y-index gm='[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'
+  fx_unsandboxed
+  y_setup
+  r1=$(mkc "$REPO" "$R0" 'a submodule entry, no submodule' ".gitmodules=$gm") || fail "cannot make R1"
+  cr_git -C "$REPO" checkout -q --detach "$r1" || fail "cannot check out R1"
+  c=$(y_commit "$r1" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  y_bootstrap "$c"
+  y_expect accepted
+  rm -f "$idx"
+  t=$(GIT_INDEX_FILE=$idx cr_git -C "$REPO" read-tree "$c" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" update-index --add --cacheinfo "160000,$S1,sub" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" write-tree) || fail "cannot make the tree with a submodule"
+  g=$(cr_git -C "$REPO" -c gpg.format=ssh -c "user.signingkey=$KEYDIR/owner" commit-tree -S "$t" -p "$r1" -m 'bootstrap the trust set' 2>"$FX/y-sign.err") ||
+    fail "cannot sign the commit with a submodule: $(cr_tail "$FX/y-sign.err")"
+  [ "$(cr_git -C "$REPO" diff-tree -r --name-only "$r1" "$g" | grep -c '^sub$')" = 0 ] || fail "the setup does not hide the submodule from a plain comparison"
+  y_bootstrap "$g"
+  y_expect rejected
+  grep -q "^bootstrap rejected: item 2: .*A 'sub'" "$Y_OUT" || fail "item 2 does not name the submodule: $(cr_tail "$Y_OUT")"
+  y_policy "$g"
+  y_expect rejected
+  y_pins "$g"
+  y_pinned "$g"
+  y_expect rejected
+}

@@ -1206,6 +1206,30 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn('item 2', out)
 
+    def test_a_hidden_submodule(self):
+        """Y31: neither the .gitmodules of the work tree nor the configuration hides an added gitlink from item 2."""
+        r = self.repo
+        gm = {'tracked.txt': b'tracked\n', '.gitmodules': b'[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'}
+        r1 = r.commit(gm, [r.r0], 'R1')
+        plain = self.signed(dict(self.trust_added(), **gm), [r1])
+        idx = os.path.join(self.w.tmp, 'index.link')
+        git(r.path, 'read-tree', plain, GIT_INDEX_FILE=idx)
+        git(r.path, 'update-index', '--add', '--cacheinfo', '160000,%s,sub' % r.s1, GIT_INDEX_FILE=idx)
+        tree, make = git(r.path, 'write-tree', GIT_INDEX_FILE=idx), r.tree
+        r.tree = lambda files: tree
+        linked = self.signed({}, [r1])
+        r.tree = make
+        for name, hide in (('nothing hides it', lambda: None),
+                           ('.gitmodules', lambda: git(r.path, 'checkout', '-q', '--detach', r1)),
+                           ('diff.ignoreSubmodules', lambda: git(r.path, 'config', 'diff.ignoreSubmodules', 'all'))):
+            hide()
+            with self.subTest(name):
+                self.assertEqual(self.boot(plain)[0], 0)
+                rc, out = self.boot(linked)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("item 2: the commit does not differ", out)
+                self.assertIn("A 'sub'", out)
+
     def test_trust_set_present(self):
         """Y06: on B0, the change goes through the gate."""
         files = dict(self.repo.b0_files, **{'.check-record/envs': b'none\nabc123def456\nx\n'})

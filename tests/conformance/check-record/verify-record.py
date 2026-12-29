@@ -1856,7 +1856,8 @@ def cmd_bootstrap(a, workdir):
         return reject('item 1: the commit has %d parents, not one' % len(parents))
     if git.ls_tree(parents[0], '.check-record', recursive=False):
         return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
-    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', parents[0], c)
+    # --ignore-submodules=none: the subject's own .gitmodules can have `ignore = all`, which leaves a gitlink out of the comparison
+    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', '--ignore-submodules=none', parents[0], c)
     if rc != 0:
         raise Usage('cannot compare the commit with its parent: %s' % err.decode(errors='replace').strip())
     fields = out.split(b'\0')
