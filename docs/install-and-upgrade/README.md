@@ -9,6 +9,22 @@ Installing qargi, keeping it current, binding a project to a cloud profile, and 
 
 ## Install
 
+qargi needs Linux and these tools:
+
+| Tool | What needs it |
+|---|---|
+| bash, GNU coreutils (including `timeout`) and findutils | the command itself |
+| git 2.36 or newer | everything; the secret scan reads a merge commit as its remerge diff |
+| jq | the JSON records, the installer's included |
+| python3 3.11 or newer | the command and the installer |
+| `flock` | the locks |
+| `ssh-keygen` | the marshal's and the gate's signed records |
+| `ssh` | only a whole-suite run on another host, `qargi feature verify --on` |
+| `gitleaks` | the secret scanner of `qargi secret-scan`: without it the scan fails, never passes or skips |
+| `bwrap` | `qargi gate`, the step sandbox, and `qargi try` |
+
+qargi uses GNU options throughout and nothing checks the platform before a verb runs, so another system is not supported. `make doctor` checks the tools of a checkout.
+
 Choose one installation level. For a Claude Code lead, install user skills in `~/.claude/skills`:
 
 ```sh

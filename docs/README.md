@@ -10,9 +10,11 @@ and what was learned is kept in memory.
 Qargi is a CLI and a set of skills that dispatch one-off, task-scoped development
 tasks to agents and take the work back as reviewable patches. An agent
 works on one task in its own clone, whose git has no credentials and whose only remote is
-a copy with its push URL disabled. The dispatching session compares selected before/after
+a copy with its push URL disabled, so an ordinary push has nothing to reach or authenticate
+with. That is what qargi supports, not a proof that no push can happen: the dispatching session compares selected before/after
 ref snapshots under the documented exclusions and acceptance rules, verifies the result
-and applies it.
+and applies it. Claude Code and Codex are the leads and local runtimes qargi ships definitions for
+([what is verified of Codex](members-and-providers/codex.md)); another runtime is defined as data.
 
 Two kinds of agent do the work, each on a **runtime** the project names for that surface (see
 [Providers and runtimes](members-and-providers/providers.md); there is no default):
@@ -36,9 +38,9 @@ request.
 ## Start here
 
 - [The first task, step by step](start/first-task.md): no account needed; see a false report caught.
+- [Your own repository](start/own-repository.md): `qargi setup`, the approval and the first real task.
 - [Check a record without qargi](start/check-a-record.md): what a signed record of checks says, and how to check one with git,
   OpenSSH and one script.
-- [Your own repository](start/own-repository.md): `qargi setup`, the approval and the first real task.
 
 ## Topics
 
@@ -52,3 +54,12 @@ request.
 | [Development](development/README.md) | Setting up a checkout, tests, contributing, the [architecture](development/architecture.md) |
 
 The task-oriented guides are on the documentation site, <https://qargi.rettware.com/>.
+
+## What else qargi does
+
+- A read-only report on how backlog items depend on each other: [backlog graph](reference/backlog-graph.md).
+- A check of one feature's task plan before anything is dispatched: [run plan](reference/run-plan.md).
+- A history of whole-suite runs and review reports, with what the runs cost: [history](reference/history.md).
+- One first-in, first-out queue for whole-suite runs on a host: [suite queue](reference/suite-queue.md).
+- Signed records of the checks run on one exact tree: [the exact-tree gate](flow/gate.md).
+- What agents need beyond a plain checkout, from the need to a closed record: [capabilities on demand](skills-tools-and-memory/finding-tools.md#capabilities-on-demand).
