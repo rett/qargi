@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `examples/check-record/` holds a small repository made with git alone (`make-repo.sh`), a signed pass and a signed fail record of it, and the public key that checks them. `ssh-keygen` and the reference verifier check the records on a machine without qargi.
 - `SECURITY.md` says how to report a security problem in private, when to expect an answer (7 days), a first assessment (30 days) and publication (after the fix or 90 days), that only the latest release is supported, what counts and which limits are known.
 - `./install.sh --user|--project DIR --dry-run` prints every path the run would write or remove, and writes nothing. A first install without `--runtime` installs the lead skills of each shipped runtime whose program is on PATH; with none it installs the command, the manual page and the completions alone, which `qargi upgrade` and `qargi doctor` accept. Before, it installed `claude-code` whether or not it was there.
 - `./install.sh --user` ends by naming the tools this machine lacks and the one package line for the distribution (Arch, Debian and Ubuntu, Fedora). It prints the line and never runs it. Without a tool the installer itself needs (`python3`, `flock`, `jq`, and `git` for `--project`) it now stops before writing anything and names it; a machine without `flock` was told that another install was running.
