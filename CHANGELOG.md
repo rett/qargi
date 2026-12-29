@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- The page [Check a record without qargi](docs/start/check-a-record.md) walks through the example records with `ssh-keygen` and the reference verifier, says what each check proves and what neither does, and how a record relates to SLSA provenance and in-toto attestations.
 - `examples/check-record/` holds a small repository made with git alone (`make-repo.sh`), a signed pass and a signed fail record of it, and the public key that checks them. `ssh-keygen` and the reference verifier check the records on a machine without qargi.
 - `SECURITY.md` says how to report a security problem in private, when to expect an answer (7 days), a first assessment (30 days) and publication (after the fix or 90 days), that only the latest release is supported, what counts and which limits are known.
 - `./install.sh --user|--project DIR --dry-run` prints every path the run would write or remove, and writes nothing. A first install without `--runtime` installs the lead skills of each shipped runtime whose program is on PATH; with none it installs the command, the manual page and the completions alone, which `qargi upgrade` and `qargi doctor` accept. Before, it installed `claude-code` whether or not it was there.

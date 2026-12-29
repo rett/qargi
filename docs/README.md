@@ -33,6 +33,11 @@ coordinate several members (a team): your session, a cloud lead or a lead starte
 Local is the default. Cloud is used only when the user asks for it in that
 request.
 
+## Start here
+
+- [Check a record without qargi](start/check-a-record.md): what a signed record of checks says, and how to check one with git,
+  OpenSSH and one script.
+
 ## Topics
 
 | Topic | Contents |
