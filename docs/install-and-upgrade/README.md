@@ -21,7 +21,7 @@ qargi needs Linux and these tools:
 | `ssh-keygen` | the marshal's and the gate's signed records |
 | `ssh` | only a whole-suite run on another host, `qargi feature verify --on` |
 | `gitleaks` | the secret scanner of `qargi secret-scan`: without it the scan fails, never passes or skips |
-| `bwrap` | `qargi gate`, the step sandbox, and `qargi try` |
+| `bwrap` | the step sandbox of `qargi gate`, the member sandbox, and `qargi try` |
 
 qargi uses GNU options throughout and nothing checks the platform before a verb runs, so another system is not supported. `make doctor` checks the tools of a checkout.
 
