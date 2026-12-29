@@ -50,7 +50,7 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 
 ## E4: what is refused beyond the frozen text
 
-The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more.
+The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more, with the one exception for replaced objects that the last paragraph states (condition 3).
 
 **Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1), 11.4, items 2, 6 and 7 (conditions 2 and 4) and the sections 10.3, 10.4, 11.1 and 11.4 wherever a commit is read (condition 3), 10.4 item 2 (condition 5), the log of a run, `log` in section 8 (condition 6), the subject of sections 6.1 and 12 (condition 7), and 11.4 item 8 (condition 8).
 
