@@ -759,10 +759,11 @@ class Pins(unittest.TestCase):
         need_yaml()
         steps = yaml.safe_load(text(ACTIONS[1]))["runs"]["steps"]
         release, = [s for s in steps if s.get("id") == "release"]
-        scan = text(os.path.join(ROOT, "lib", "secret_scan.py"))
+        scan = text(os.path.join(ROOT, "lib", "gitleaks.py"))
         required, = re.findall(r'^GITLEAKS_VERSION\s*=\s*"([^"]+)"', scan, re.M)
         self.assertEqual(release["env"]["GITLEAKS_VERSION"], required)
-        self.assertRegex(release["env"]["GITLEAKS_SHA256"], r"^[0-9a-f]{64}$")
+        sha, = re.findall(r'^    "x64": "([0-9a-f]{64})",$', scan, re.M)
+        self.assertEqual(release["env"]["GITLEAKS_SHA256"], sha)
 
     def test_gitleaks_tarball_is_verified_even_on_a_cache_hit(self):
         need_yaml()

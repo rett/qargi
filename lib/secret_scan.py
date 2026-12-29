@@ -91,11 +91,13 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import gitleaks as GL  # noqa: E402
+
+GITLEAKS_VERSION = GL.GITLEAKS_VERSION
 
 PRIVATE_KEY_RULES = frozenset({"private-key"})      # the gitleaks rules a key entry may allow
 KEY_MISMATCH = "key-entry-mismatch"                # the rule of a key entry whose file was scanned and does not match it
 LEAKS_EXIT = 42                                    # the exit status gitleaks is told to give when it found something (0: nothing; else an error)
-GITLEAKS_VERSION = "8.30.1"                         # the gitleaks release whose default rules RULES pins
 GIT_MIN = (2, 36)                                  # the first git with git log --diff-merges=remerge, how a merge commit is read
 GIT_VERSION_RE = re.compile(r"^git version ([0-9]+)\.([0-9]+)(?:[.\s]|$)")
 LOG_OPTS = "--text --no-textconv --no-ext-diff --diff-merges=remerge"   # the log options gitleaks is given before the commits
@@ -423,6 +425,10 @@ def _scan(repo, mode, target, allow_path, project):
     gitleaks = shutil.which("gitleaks")
     if not gitleaks:
         res.reason = "gitleaks is not on PATH, so nothing was scanned (a scan that did not run fails)"
+        return res
+    why = GL.problem(gitleaks)
+    if why:
+        res.reason = "%s, so nothing was scanned. Replace it: qargi doctor shows the lines" % why
         return res
     if mode != "tree":
         have = git_version()

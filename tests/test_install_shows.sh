@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh shows first and says what is missing: --dry-run writes nothing and lists what the real run then writes and removes; a first
 # install takes the runtimes whose programs are on PATH, or the command alone; the closing rows name the missing tools, with the package line
-# of the Makefile's bootstrap, printed and never run. Hermetic homes and a copy of the tool. Run: tests/test_install_shows.sh
+# of the Makefile's bootstrap and, where its gitleaks is too old, the lines that fetch a release, all printed and never run. Hermetic homes and a copy of the tool. Run: tests/test_install_shows.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -82,23 +82,48 @@ out=$(inst --user 2>&1); rc=$?
 # --- the missing tools and the package line
 H=$T/home4; mkdir -p "$H"
 sed -i "s#/etc/os-release#$T/os-release#g" "$TL/install.sh"
-BARE=$(python3 -I tests/hermetic.py hide "$T/bare" git jq flock setsid timeout ssh-keygen bwrap gitleaks) || exit 1
+BARE=$(python3 -I tests/hermetic.py hide "$T/bare" git jq flock setsid timeout cmp ssh-keygen bwrap gitleaks) || exit 1
 rows() { local p=$PATH; PATH=$1; inst --user --dry-run 2>&1 | grep -v '^would '; PATH=$p; }
-devonly=' bash shellcheck ShellCheck python python3 python-yaml python3-yaml python3-pyyaml '
+devonly=' bash shellcheck ShellCheck python python3 python-yaml python3-yaml python3-pyyaml curl ca-certificates '
 for d in 'arch:ID=arch' 'debian:ID=ubuntu\nID_LIKE=debian' 'fedora:ID="fedora"'; do
   printf '%b\n' "${d#*:}" > "$T/os-release"
-  want=''; for w in $(make -s -n -C "$ROOT" bootstrap OS_IDS="${d%%:*}"); do [[ $devonly == *" $w "* ]] || want="$want $w"; done
+  want=''; for w in $(make -s -n -C "$ROOT" bootstrap OS_IDS="${d%%:*}" | grep '^sudo'); do [[ $devonly == *" $w "* ]] || want="$want $w"; done
   out=$(rows "$BARE")
   got=$(sed -n '/install them/{n;p;}' <<<"$out")
-  { [ -n "$want" ] && [ "$got" = "   $want" ] && grep -q "missing  git, jq, flock, setsid, timeout, ssh-keygen, bwrap, gitleaks" <<<"$out"; } \
+  { [ -n "$want" ] && [ "$got" = "   $want" ] && grep -q "missing  git, jq, flock, setsid, timeout, cmp, ssh-keygen, bwrap, gitleaks" <<<"$out"; } \
     && ok "${d%%:*}: the package line is the bootstrap's, less the packages only a contributor needs" || no "${d%%:*}: got '$got', want '$want': $out"
   [ "$(grep -cE '^ *(sudo|doas|su) ' <<<"$out")" = 1 ] && ok "${d%%:*}: that is the only line that starts a privileged command" || no "${d%%:*}: $out"
+  if [ "${d%%:*}" = debian ]; then
+    { grep -q "your distribution's package is too old" <<<"$out" && grep -q "^    curl -sSfLO https://.*/gitleaks_.*\.tar\.gz$" <<<"$out" && grep -q 'sha256sum -c - && .*-C ~/.local/bin gitleaks$' <<<"$out"; } \
+      && ok "debian: its gitleaks is too old, so the lines that fetch a release into ~/.local/bin" || no "debian scanner lines: $out"
+  else
+    ! grep -q "sha256sum" <<<"$out" && ok "${d%%:*}: its gitleaks package is named, no download" || no "${d%%:*}: $out"
+  fi
 done
 echo 'ID=other' > "$T/os-release"; out=$(rows "$BARE")
 { grep -q "missing  git," <<<"$out" && [ "$(grep -cE '^ *(sudo|doas|su) ' <<<"$out")" = 0 ]; } && ok "an unknown distribution gets the list and no package line" || no "unknown distribution: $out"
 mkdir -p "$T/oldgit"; printf '#!/bin/sh\necho git version 2.34.1\n' > "$T/oldgit/git"; chmod 755 "$T/oldgit/git"
 echo 'ID=debian' > "$T/os-release"; out=$(rows "$T/oldgit:$PATH")
 grep -q "missing  .*git (2.36 or newer; 2.34.1 is here)" <<<"$out" && ok "an older git counts as missing" || no "old git: $out"
+mkdir -p "$T/oldgl"; printf '#!/bin/sh\necho gitleaks version 8.26.0\n' > "$T/oldgl/gitleaks"; chmod 755 "$T/oldgl/gitleaks"
+echo 'ID=arch' > "$T/os-release"; out=$(rows "$T/oldgl:$PATH")
+{ grep -q "missing  .*gitleaks (gitleaks 8.26.0 .* is older than 8.27.0" <<<"$out" && grep -q "sha256sum -c -" <<<"$out" && ! grep -q "^    sudo .* gitleaks" <<<"$out"; } \
+  && ok "an older gitleaks counts as missing, with the lines that replace it" || no "old gitleaks: $out"
+NOGL=$(python3 -I tests/hermetic.py hide "$T/nogl" gitleaks) || exit 1
+mkdir -p "$H/.local/bin"; printf '#!/bin/sh\necho gitleaks version 8.30.1\n' > "$H/.local/bin/gitleaks"; chmod 755 "$H/.local/bin/gitleaks"
+out=$(rows "$NOGL"); ! grep -q "missing  .*gitleaks" <<<"$out" && ok "a gitleaks in ~/.local/bin counts before the directory is on PATH" || no "the local bin directory: $out"
+# a fresh Debian machine without an agent program: the lines a newcomer reads
+echo 'ID=debian' > "$T/os-release"; H=$T/home6; mkdir -p "$H"
+FRESH=$(python3 -I tests/hermetic.py hide "$T/fresh" claude codex bwrap gitleaks) || exit 1
+PATH=$FRESH; out=$(inst --user 2>&1); rc=$?; PATH=$ALL
+{ [ "$rc" = 0 ] && [ "$(wc -l <<<"$out")" -le 12 ] && [ "$(grep -A1 'does not have ~/.local/bin' <<<"$out" | tail -n 1)" = '    export PATH="$HOME/.local/bin:$PATH"' ] \
+  && [ "$(grep -n 'export PATH=' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^next: ' <<<"$out" | head -n 1 | cut -d: -f1)" ] && ! grep -q "installed the command at\|^note:" <<<"$out"; } \
+  && ok "a fresh --user install: at most 12 lines, the PATH line before the next command" || no "fresh install (rc=$rc, $(wc -l <<<"$out") lines): $out"
+out=$(inst --user --verbose 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q "installed the command at " <<<"$out" && grep -q "^checking this machine" <<<"$out"; } && ok "--verbose names every part and the tools found" || no "verbose (rc=$rc): $out"
+out=$(PATH=$H/.local/bin:$PATH; inst --user 2>&1); ! grep -q "export PATH" <<<"$out" && ok "with ~/.local/bin on PATH there is no PATH line" || no "PATH line: $out"
+got=$(cd "$TL" && python3 -I -B -c 'import sys; sys.path.insert(0, "lib"); import gitleaks as G; print("\n".join(G.lines("aarch64") + G.lines("riscv64")))')
+{ grep -q "linux_arm64.tar.gz" <<<"$got" && grep -q "^echo \"e4a487ee" <<<"$got" && grep -q "^# no build for this machine" <<<"$got"; } && ok "arm64 has its own file and checksum; another machine gets a note" || no "arches: $got"
 # --- a tool the installer itself needs: named with its package, before the lock, nothing written
 echo 'ID=debian' > "$T/os-release"
 H=$T/home5; mkdir -p "$H"
@@ -107,7 +132,7 @@ needs() {
   local t=$1 pkg=$2 p before out rc; shift 2
   p=$(python3 -I tests/hermetic.py hide "$T/no-$t-$#" "$t") || exit 1
   before=$(sums); local all=$PATH; PATH=$p; out=$(inst "$@" 2>&1); rc=$?; PATH=$all
-  { [ "$rc" = 1 ] && [ "$(sums)" = "$before" ] && grep -q "$t.*; nothing was written" <<<"$out" && grep -qx "    sudo apt-get install -y $pkg" <<<"$out" && ! grep -q "another install" <<<"$out"; } \
+  { [ "$rc" = 1 ] && [ "$(sums)" = "$before" ] && grep -q "$t.*; nothing was written" <<<"$out" && grep -qE "^    sudo apt-get install -y (.* )?$pkg( |\$)" <<<"$out" && grep -q "^then run this again: .*install.sh $1" <<<"$out" && ! grep -q "another install" <<<"$out"; } \
     && ok "without $t, install.sh $1 names it and writes nothing" || no "without $t, $* (rc=$rc): $out"
 }
 needs flock util-linux --user
@@ -115,6 +140,10 @@ needs flock util-linux --user --uninstall
 needs jq jq --user
 needs git git --project "$T/nogit"
 needs python3 python3 --user
+p=$(python3 -I tests/hermetic.py hide "$T/three" jq bwrap gitleaks) || exit 1
+all=$PATH; PATH=$p; out=$(inst --user 2>&1); rc=$?; PATH=$all
+{ [ "$rc" = 1 ] && grep -q "missing  jq, bwrap, gitleaks" <<<"$out" && grep -qx "    sudo apt-get install -y jq bubblewrap" <<<"$out" && grep -q "sha256sum -c -" <<<"$out"; } \
+  && ok "stopped for jq, it names everything missing at once, the scanner included" || no "all at once (rc=$rc): $out"
 [ ! -e "$T/sudo-ran" ] && ok "the installer never ran sudo" || no "sudo ran"
 
 [ "$fail" = 0 ] && echo "test_install_shows: all passed" || { echo "test_install_shows: FAILED"; exit 1; }

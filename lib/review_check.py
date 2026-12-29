@@ -303,8 +303,9 @@ def rescan_problems(out, patches, man):
     if res.ok:
         print("secret scan of the returned series (project %s): %s" % (project or "none: an empty allowlist", res.line()))
         return []
-    return [pre + "did not pass (project %s): %s; the gate in the manifest is a claim, and this scan decides: take the secret out of the series, or report "
-            "BLOCKED" % (project or "none: an empty allowlist", res.line())]
+    way = "take the secret out of the series" if res.findings else "make the scan run"
+    return [pre + "did not pass (project %s): %s; the gate in the manifest is a claim, and this scan decides: %s, or report "
+            "BLOCKED" % (project or "none: an empty allowlist", res.line(), way)]
 
 def exactly_zero(code):
     """True when an exit code is exactly the number 0 or the string "0" (0.5, 0.0, true, false, "00", " 0" are not: a value that only reads as 0 after a

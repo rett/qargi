@@ -7,7 +7,7 @@
 #                                                 ~/.local/bin, man page and completions
 #   install.sh --project DIR [--runtime NAME] [--copy] [--force]   the skills in the project skills directory of DIR only
 #   install.sh --user|--project DIR --uninstall [--runtime NAME]
-#   --dry-run (not with --uninstall)              only list the paths the run would write or remove
+#   --dry-run (not with --uninstall): only list the paths. --verbose: name every part
 #   --runtime NAME                                the runtime whose session loads the lead skills; without it every runtime
 #                                                 installed there is refreshed. A first --user install takes each shipped local
 #                                                 runtime whose program is on PATH, else the command, man page and completions
@@ -50,18 +50,23 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 commas() { local out='' x; for x in "$@"; do out="${out:+$out, }$x"; done; printf '%s' "$out"; }
-# how_to_install TOOL...: the line that installs them, printed and never run. Its packages are those of the bootstrap lines of the Makefile,
+scanner() { python3 -I -B "$here/lib/gitleaks.py" "$@"; }
+python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }
+# how_to_install TOOL...: the lines that install them, printed and never run. The packages are those of the bootstrap lines of the Makefile,
 # so there is one list
 how_to_install() {
-  local t w want=() words=() out=() ids='' mgr='' line=''
+  local t w want=() words=() out=() ids='' mgr='' line='' old=''
   for t in "$@"; do
     case $t in
       ssh-keygen) want+=(openssh openssh-client openssh-clients);;
       flock|setsid) want+=(util-linux);;
       timeout) want+=(coreutils);;
+      cmp) want+=(diffutils);;
       bwrap) want+=(bubblewrap);;
       python3) want+=(python python3);;
       'git ('*) want+=(git);;
+      'gitleaks ('*) old=1;;
+      'python3 ('*) want+=(python python3);;
       *) want+=("$t");;
     esac
   done
@@ -71,22 +76,58 @@ how_to_install() {
     *" debian "*|*" ubuntu "*) mgr=apt-get;;
     *" fedora "*|*" rhel "*) mgr=dnf;;
   esac
+  # the scanner comes as a release where the distribution's package is too old or unknown, or where a too old one is already here
+  if [[ " ${want[*]} " == *" gitleaks "* ]] && [ "$mgr" != pacman ] && [ "$mgr" != dnf ]; then old=1; fi
+  [ -z "$old" ] || command -v curl >/dev/null 2>&1 || want+=(curl ca-certificates)
   [ -z "$mgr" ] || line=$(sed -n "s/^INSTALL := \(sudo $mgr .*\)/\1/p" "$here/Makefile" 2>/dev/null) || line=''
-  if [ -z "$line" ]; then echo "  install them with your package manager (no package line is known for this distribution)"; return 0; fi
-  read -ra words <<<"$line"
-  for w in "${words[@]:0:3}"; do out+=("$w"); done
-  for w in "${words[@]:3}"; do
-    case $w in -*) out+=("$w");; *) case " ${want[*]} " in *" $w "*) out+=("$w");; esac;; esac
-  done
-  echo "  install them (the one line that needs root; qargi never runs it for you):"
-  echo "    ${out[*]}"
+  if [ -n "$line" ]; then
+    read -ra words <<<"$line"
+    for w in "${words[@]:3}"; do
+      case $w in
+        -*) out+=("$w");;
+        gitleaks) [ -n "$old" ] || [[ " ${want[*]} " != *" $w "* ]] || out+=("$w");;
+        *) [[ " ${want[*]} " != *" $w "* ]] || out+=("$w");;
+      esac
+    done
+    if [[ " ${out[*]} " =~ \ [a-zA-Z] ]]; then
+      echo "  install them (the one line that needs root; qargi never runs it for you):"
+      echo "    ${words[*]:0:3} ${out[*]}"
+    fi
+  elif [ ${#want[@]} -gt 0 ]; then
+    echo "  install them with your package manager (no package line is known for this distribution)"
+  fi
+  [ -n "$old" ] || return 0
+  echo "  gitleaks: your distribution's package is too old; these lines fetch a release, with no root:"
+  if python_ok; then scanner lines | sed '/^export PATH=/d; s/^/    /'
+  else echo "    (run this again once python3 is here: it prints them)"; fi
 }
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || { echo "qargi: install.sh needs python3 3.11 or newer; nothing was written" >&2; how_to_install python3 >&2; exit 1; }
+# the tools qargi runs that this machine lacks, and the lines that install them, all at once. ~/.local/bin, where the scanner lines put
+# it, counts before it is on PATH
+checks() {
+  local t v why ok=() miss=()
+  for t in git jq python3 flock setsid timeout cmp ssh-keygen bwrap gitleaks; do
+    if [ "$t" = python3 ] && command -v python3 >/dev/null 2>&1 && ! python_ok; then miss+=("python3 (3.11 or newer)")
+    elif [ "$t" = gitleaks ] && python_ok; then
+      if why=$(PATH=$HOME/.local/bin:$PATH scanner check); then ok+=("$t")
+      elif [ -z "${why##*is not installed*}" ]; then miss+=("$t")
+      else miss+=("gitleaks ($why)"); fi
+    elif ! command -v "$t" >/dev/null 2>&1; then miss+=("$t")
+    elif [ "$t" = git ] && v=$(git --version | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1) && [ "$(printf '%s\n' 2.36 "$v" | sort -V | head -n 1)" != 2.36 ]; then
+      miss+=("git (2.36 or newer; $v is here)")
+    else ok+=("$t"); fi
+  done
+  [ -z "${1:-}" ] || { echo "checking this machine"; echo "  ok       $(commas "${ok[@]}")"; }
+  [ ${#miss[@]} -gt 0 ] || return 0
+  echo "  missing  $(commas "${miss[@]}")"
+  how_to_install "${miss[@]}"
+}
+python_ok || { { echo "qargi: install.sh needs python3 3.11 or newer; nothing was written"; checks; echo "then run this again: $0 $*"; } >&2; exit 1; }
 # what --copy puts in the data directory: the tool's directories and files (tests/test_tool_copy.sh keeps this list covering TOOL_DIRS of
 # tests/hermetic.sh, the directories a modified copy of the tool needs to run, and the end of tests/test_install.sh runs the copy)
 tool_dirs="bin lib provision contract canon catalog roles methodologies packs skills agents examples man completions VERSION"
 skills="qargi-task qargi-project qargi-instances qargi-provision qargi-memory qargi-packs qargi-providers qargi-verify qargi-flow qargi-team qargi-session"
-proj='' mode='' copy='' force='' uninstall='' runtime='' dry=''
+proj='' mode='' copy='' force='' uninstall='' runtime='' dry='' verbose=''
+again=("$0" "$@")
 while [ $# -gt 0 ]; do
   case $1 in
     --user) mode=user; shift;;
@@ -99,7 +140,8 @@ while [ $# -gt 0 ]; do
     --force) force=1; shift;;
     --uninstall) uninstall=1; shift;;
     --dry-run) dry=1; shift;;
-    *) echo "usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--uninstall | --dry-run]" >&2; exit 2;;
+    --verbose) verbose=1; shift;;
+    *) echo "usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--verbose] [--uninstall | --dry-run]" >&2; exit 2;;
   esac
 done
 [ -n "$mode" ] || { echo "choose --user or --project DIR" >&2; exit 2; }
@@ -112,7 +154,9 @@ need=() miss=()
 [ "$mode" != project ] || need+=(git)
 for t in "${need[@]}"; do command -v "$t" >/dev/null 2>&1 || miss+=("$t"); done
 if [ ${#miss[@]} -gt 0 ]; then
-  { echo "qargi: install.sh cannot run without: $(commas "${miss[@]}"); nothing was written"; how_to_install "${miss[@]}"; } >&2
+  { echo "qargi: install.sh cannot run without: $(commas "${miss[@]}"); nothing was written"
+    checks
+    echo "then run this again: ${again[*]}"; } >&2
   exit 1
 fi
 
@@ -346,21 +390,6 @@ for r in $runs; do
     if [ -n "$copy" ]; then item C "$sk/$s" "$here/skills/$s"; else item L "$sk/$s" "$here/skills/$s"; fi
   done
 done
-# the tools qargi runs that this machine lacks, and the line that installs them
-checks() {
-  local t v ok=() miss=()
-  for t in git jq python3 flock setsid timeout ssh-keygen bwrap gitleaks; do
-    if ! command -v "$t" >/dev/null 2>&1; then miss+=("$t")
-    elif [ "$t" = git ] && v=$(git --version | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1) && [ "$(printf '%s\n' 2.36 "$v" | sort -V | head -n 1)" != 2.36 ]; then
-      miss+=("git (2.36 or newer; $v is here)")
-    else ok+=("$t"); fi
-  done
-  echo "checking this machine"
-  echo "  ok       $(commas "${ok[@]}")"
-  [ ${#miss[@]} -gt 0 ] || return 0
-  echo "  missing  $(commas "${miss[@]}")"
-  how_to_install "${miss[@]}"
-}
 how_found() {
   [ -n "$looked" ] || return 0
   if [ -n "$found" ]; then echo "agent programs found on PATH: $found"
@@ -377,7 +406,7 @@ if [ -n "$dry" ]; then
     [ -d "$(dirname "$exclude_file")" ] || echo "would write $(dirname "$exclude_file")"
     echo "would write $exclude_file"
   fi
-  [ "$mode" != user ] || checks
+  [ "$mode" != user ] || checks verbose
   exit 0
 fi
 
@@ -399,23 +428,37 @@ for r in $runs; do echo "installed the skills of $r in ${skdir[$r]} ($kind)"; do
 if [ "$mode" = user ]; then
   records record --conf "$liveconf" --tool-root "$(cd "$src" && pwd -P)" --version "$(cat "$src/VERSION")" --source "$how" || exit 1
   read_state
-  echo "installed the command at $cmd, the man page at $manpage ($kind)"
-  echo "completion: bash $completion, zsh $zshcomp, fish $fishcomp"
-  echo "recorded what was written in $rdir (--uninstall removes exactly that)"
-  # shellcheck disable=SC2086
-  echo "installed runtimes: $(commas ${RUNTIMES:-none})"
+  echo "installed qargi: $cmd (what was written is listed in $rdir)"
+  if [ -n "$verbose" ]; then
+    echo "installed the command at $cmd, the man page at $manpage ($kind)"
+    echo "completion: bash $completion, zsh $zshcomp, fish $fishcomp"
+    echo "--uninstall removes exactly what is recorded"
+    # shellcheck disable=SC2086
+    echo "installed runtimes: $(commas ${RUNTIMES:-none})"
+    echo "recorded the install in $liveconf/install.json (a checkout run from elsewhere keeps its data in its own .qargi)"
+  fi
   how_found
-  echo "recorded the install in $liveconf/install.json (a checkout run from elsewhere keeps its data in its own .qargi)"
   # the baseline packs go into the library (only the missing ones, unlinked: an unlinked pack reaches nobody)
-  "$src/bin/qargi" packs seed --install || echo "note: the baseline packs were not seeded; run: qargi packs seed" >&2
-  ! command -v zsh >/dev/null 2>&1 || echo "note: for zsh add this to ~/.zshrc before compinit: fpath=($(dirname "$zshcomp") \$fpath)" >&2
-  command -v man >/dev/null 2>&1 && ! man -w qargi >/dev/null 2>&1 && echo "note: man does not find it yet; add $xdg/man to MANPATH (or: man -l $manpage)" >&2 || true
-  echo "note: bash loads the completion in new shells when bash-completion is installed; otherwise add to ~/.bashrc: source $completion" >&2
+  if ! seeded=$("$src/bin/qargi" packs seed --install); then
+    [ -z "$seeded" ] || echo "$seeded"
+    echo "note: the baseline packs were not seeded; run: qargi packs seed" >&2
+  elif [ -n "$verbose" ] && [ -n "$seeded" ]; then echo "$seeded"; fi
+  if [ -n "$verbose" ]; then
+    ! command -v zsh >/dev/null 2>&1 || echo "note: for zsh add this to ~/.zshrc before compinit: fpath=($(dirname "$zshcomp") \$fpath)" >&2
+    command -v man >/dev/null 2>&1 && ! man -w qargi >/dev/null 2>&1 && echo "note: man does not find it yet; add $xdg/man to MANPATH (or: man -l $manpage)" >&2 || true
+    echo "note: bash loads the completion in new shells when bash-completion is installed; otherwise add to ~/.bashrc: source $completion" >&2
+  fi
 else
   command -v qargi >/dev/null 2>&1 || echo "note: the qargi command is not on PATH; run: install.sh --user" >&2
 fi
 
-[ "$mode" != user ] || checks
+if [ "$mode" = user ]; then
+  checks "$verbose"
+  case :$PATH: in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "your PATH does not have ~/.local/bin yet; type this before the next command:"; echo '    export PATH="$HOME/.local/bin:$PATH"';;
+  esac
+fi
 if [ -n "$runs" ]; then
   echo "next: create the members that do the work, with names you choose, for example:"
   echo "  qargi agent add worker --project NAME    (and reviewer: qargi agent add reviewer --project NAME)"
