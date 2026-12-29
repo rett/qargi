@@ -78,16 +78,29 @@ The **second half** is the same command. It needs no plan token and no new yes: 
 | `unclear`, a word or a file that cannot be read | stays open (exit 4) until a person has looked at origin |
 
 A request that goes out for the first time, or anew after `tip-moved` or `malformed`, is no reading of an answer. Before it the whole gate of
-the first half runs again: the review, the whole-suite pass, the rules, the conditions, develop here and at origin, open runs. The
-owner's words of the first half stand only for the failed conditions that its plan (not a dry run) showed, letter for letter; a
-condition that could not be checked is asked for each time. When the gate does not hold, nothing is sent: the finish prints a plan token
-for the new words (with `--without-review` when a review is what lacks), and `--give-up` leads out unless origin may hold the merge.
-`push-request develop` does not make such a request while the finish waits.
+the first half runs again: the review, the whole-suite pass, the rules, the conditions, develop here and at origin, open runs. When the
+gate does not hold, nothing is sent: the finish prints a plan token for the new words (with `--without-review` when a review is what
+lacks), and `--give-up` leads out unless origin may hold the merge. `push-request develop` does not make such a request while the finish
+waits. In a workspace that lacks the merge commit a dry run cannot check this gate and says so (exit 1); the real call makes the commit again.
+
+The owner's words of the first half stand here for the failed conditions that its plan showed, letter for letter. They are not kept, and the
+new request asks again, for
+
+- every condition, when only `--dry-run` showed the plan. Where the words shall last, show the plan without `--dry-run` and ask with that one;
+- a condition that an earlier plan with the same token did not show, or that began to fail after the plan;
+- a condition that could not be checked, each time;
+- lines that the suite did not run, when they are others than those of the words.
 
 - **Nothing is dropped on a doubt.** Origin may hold the merge after `unclear` (also when somebody looked), after a word about its run while
   no `pushed` came, after answers that contradict each other, and after a file that cannot be read, also once that file is gone. From
   then on no later word drops the merge, `--give-up` is refused, and only three things end the finish: a `pushed`, origin's develop
-  brought in with the merge, or the words of a person who looked. A `pushed` that comes late lands it.
+  brought in with the merge, or the words of a person who looked. A `pushed` that comes late lands it. The doubt from a file that cannot
+  be read ends by itself only when that very file can be read. The same answer sent again under another number does not end it: a person
+  has to look at origin.
+- **The mailbox is gone or was moved.** Then no answer can be read, and every way to go on is refused (`push-request-mailbox`), as is a
+  change of `push_request.mailbox`: a directory without an answer that came before could let a merge be dropped that origin holds. Put the
+  directory back at its path, with its files. When it is gone for good, make an empty one at that path. Its answers are lost, so before
+  any other call a person looks at origin and ends the finish with `--origin-has` or `--origin-lacks`. After that the path can be changed.
 - **A person looked.** `feature finish NAME --origin-has` lands the merge, `--origin-lacks` drops it. Each prints a plan token and takes
   `--approved` with the words of the person who looked.
 - **Giving up.** `feature finish NAME --give-up` drops a merge that was never requested. A request that is still open outside has to be
