@@ -7,8 +7,8 @@ Usage:
   verify-record.py key   [KEYDIR] [--ledger L --tree T --base B|root --digest D --env E] (--trust DIR | --repo R [--trust-rev REV])
                          [--repo R] [--require-objects] [--checks FILE [--pin FILE]...] [--no-lock] [--expect WORD]
   verify-record.py audit LEDGER
-  verify-record.py ci    --repo R --commit C [--target T] [--ref REF] (--digest D | --checks FILE [--pin FILE]...) [--env E]
-                         [--require-objects]
+  verify-record.py ci    --repo R --commit C --target T --require-objects [--ref REF] (--digest D | --checks FILE [--pin FILE]...)
+                         [--env E]
   verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A [--pins PINS]]
 
 key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
@@ -21,23 +21,25 @@ unexpected name, then `verdict WORD`. Exit 0 when the directory holds no invalid
 (whatever the verdict), 1 otherwise; with --expect WORD, exit 0 only when the verdict is WORD. Exit 2: usage, or a trust set
 that is missing or invalid.
 
+Every mode reads --repo without replacement objects; a graft file that is not empty is exit 2.
+
 audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
 `broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
 
-ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from the trusted revision: --target, or
-else C's first parent (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
+ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of
+the target branch before the push or the base of the pull request (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
 with its first-parent history, which item 8 (late roots) needs. Prints `reject: why` lines, then `ci accepted|rejected
 verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
-A CI MUST check the subject commits of the records as present (rev 3, D4): with --require-objects a record whose subject commit is not
-in --repo is invalid; without it such a record is not checked, as in key mode. A CI that runs without the flag is not conformant.
+--target and --require-objects are required (ERRATA.md E4). Without the first the commit's own parent would choose the trust set. With the
+second a record whose subject commit is not in --repo is invalid; the key mode has it as an option.
 
 bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
 (an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
 its keys. Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
 
 bootstrap --policy qargi-owner (ERRATA.md E2; not part of the spec, which the mode without --policy reads unchanged): items 1 and 2
-as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are read with replacement
-objects off and hashed again (a grafts file, or bytes that are not the object C, is exit 2). The signature must be by one fixed
+as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are hashed again (bytes that
+are not the object C are exit 2). The signature must be by one fixed
 principal P (no loop over the principals the file lists), in namespace git, from a key of one of three types: sk-ssh-ed25519@openssh.com
 or sk-ecdsa-sha2-nistp256@openssh.com with the application A and the flags touch and PIN (flags & 0x05 == 0x05), or a software
 ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar
@@ -51,7 +53,7 @@ time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (
 bootstrap --policy qargi-owner --pins PINS (rev 3 D9): PINS lists commits the owner has pinned, one full commit id per line in the
 repository's object format (40 hex digits for sha1, 64 for sha256, lower case); blank lines are ignored. An abbreviated id, an id of the
 other object format, a pattern or any other text in PINS is exit 2, and so is --pins without --policy. Items 1 and 2 apply as above.
-Item 3 is met when C (the object read with replacement objects off, its id computed again from its bytes) is listed in PINS: the
+Item 3 is met when C (its id computed again from its bytes) is listed in PINS: the
 signature is then not checked, and acceptance is `bootstrap accepted pinned=C policy=qargi-owner pins=sha256:...` (the sha256 of
 PINS). A commit that is not listed is decided by its signature, as without --pins; a pin of another commit changes nothing for it.
 
@@ -84,7 +86,7 @@ TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
 RUN_ID = re.compile(r'[0-9a-f]{32}\Z')
-ENV = re.compile(r'(?:none|[A-Za-z0-9._-]{1,64})\Z')
+ENV = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}\Z')   # not `.` or `..`: an env id is a directory name
 PROFILE_ID = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
 PIN_NAME = re.compile(r'[A-Za-z0-9._-]{1,128}\Z')
 STEP_NAME = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
@@ -142,7 +144,10 @@ def strict_load(data):
         text = data.decode('ascii')
     except UnicodeDecodeError:
         raise ValueError('a byte outside ASCII')
-    return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
+    try:
+        return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
+    except RecursionError:
+        raise ValueError('nested too deep')
 
 
 def sha256(data):
@@ -204,21 +209,34 @@ def run(argv, data=None):
 
 
 class Git:
-    def __init__(self, repo, no_replace=False):
+    """Read-only access to a repository's objects as they are stored (ERRATA.md E4): replacement objects are off in every call, and
+    a repository whose graft file is not empty is a Usage error, since a graft changes the parents git reads whatever that option says."""
+
+    def __init__(self, repo):
         if not shutil.which('git'):
             raise Usage('git is not installed')
         self.repo = repo
         self.blobs = {}
-        self.no_replace = no_replace
         rc, out, err = self.run('rev-parse', '--git-dir')
         if rc != 0:
             raise Usage('%s is not a git repository: %s' % (repo, err.decode(errors='replace').strip()))
         rc, out, _ = self.run('rev-parse', '--show-object-format')
         self.format = out.decode().strip() if rc == 0 and out.strip() else 'sha1'
+        rc, out, err = self.run('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
+        grafts = os.fsdecode(out).rstrip('\n')
+        if rc != 0 or not grafts:
+            raise Usage('cannot find the graft file of %s: %s' % (repo, err.decode(errors='replace').strip()))
+        try:
+            st = os.lstat(grafts)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            raise Usage('cannot read the graft file %s: %s' % (grafts, e.strerror))
+        if not stat.S_ISREG(st.st_mode) or st.st_size:
+            raise Usage("%s has a graft file that is not empty (%s): the history it shows is not the objects' own" % (repo, grafts))
 
     def run(self, *args, data=None):
-        pre = ['--no-replace-objects'] if self.no_replace else []
-        return run(['git'] + pre + ['-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
+        return run(['git', '--no-replace-objects', '-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
 
     def commit(self, rev):
         """The commit oid REV names, or None."""
@@ -260,6 +278,21 @@ class Git:
             mode, typ, oid = meta.decode().split(' ')
             items.append((mode, typ, oid, path.decode('utf-8', errors='surrogateescape')))
         return items
+
+    def record_tree(self, rev):
+        """ls_tree of a commit of a record ref; a directory with the all-zero id, at which git lists nothing, is an entry of type tree."""
+        try:
+            return self.ls_tree(rev)
+        except Usage:
+            items, todo = [], [(rev, '')]
+            while todo:
+                oid, at = todo.pop()
+                for mode, typ, o, path in self.ls_tree(oid, recursive=False):
+                    if typ == 'tree' and o.strip('0'):
+                        todo.append((o, at + path + '/'))
+                    else:
+                        items.append((mode, typ, o, at + path))
+            return items
 
     def blob(self, oid):
         if oid not in self.blobs:
@@ -747,10 +780,10 @@ def standalone(entries, rec, ctx):
     rec.data, rec.sha = data, sha256(data)
     try:
         obj = strict_load(data)
-    except ValueError as ex:
+        if canonical(obj) != data:
+            return ['not the canonical JSON of its own parse']
+    except (ValueError, RecursionError) as ex:
         return ['not JSON of check-record/1 (%s)' % ex]
-    if canonical(obj) != data:
-        return ['not the canonical JSON of its own parse']
     rec.obj = obj
     p = record_problems(obj, rec.sha)
     if p:
@@ -1057,9 +1090,9 @@ class Mirror:
 
     def __init__(self, git, commit):
         self.keys, self.records, self.stray = {}, {}, []
-        for mode, typ, oid, path in git.ls_tree(commit):
+        for mode, typ, oid, path in git.record_tree(commit):
             parts = path.split('/')
-            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755')
+            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755') or not oid.strip('0')
                     or not (parts[0] == 'root' or OID.match(parts[0])) or not HEX64.match(parts[1])
                     or not ENV.match(parts[2]) or not PRINCIPAL.match(parts[3])):
                 self.stray.append(path)
@@ -1074,9 +1107,50 @@ class Mirror:
                 self.records[sha256(data)] = data
 
 
-def record_set(git, commit):
-    """{(path, blob oid)} of the record files of a record ref commit."""
-    return {(path, oid) for mode, typ, oid, path in git.ls_tree(commit)
+PLACE = ('the tree', 'the base', 'the checks digest', 'the env', 'the signer', 'the seq', 'the result')
+
+
+def _misplaced_record(data, place):
+    """Why the bytes DATA are no record of PLACE (the values of PLACE's names, the base as `root` or an oid), or None."""
+    if len(data) > MAX_RECORD:
+        return 'it is larger than %d bytes' % MAX_RECORD
+    try:
+        obj = strict_load(data)
+        if canonical(obj) != data:
+            return 'it is not the canonical JSON of its own parse'
+    except (ValueError, RecursionError) as e:
+        return 'it is not canonical JSON (%s)' % e
+    problems = record_problems(obj, sha256(data))
+    if problems:
+        return '; '.join(problems)
+    key = obj['key']
+    says = (key['tree'], key['base'] or 'root', key['checks_digest'], key['env'], obj['runner']['signer'], obj['seq'], obj['result'])
+    wrong = ['%s %s, not %s' % (what, a, b) for what, a, b in zip(PLACE, says, place) if a != b]
+    return 'it says ' + ', '.join(wrong) if wrong else None
+
+
+def misplaced(mirror, tree):
+    """[(path, why)] of the files of the mirror of TREE that do not belong where they lie (ERRATA.md E4). No signature is looked at:
+    tree_prev fixes the bytes of a record, so one that was moved out of sight still says where it belongs."""
+    out = []
+    for (base, digest, env), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()):
+            for name in sorted(entries):
+                m = REC_NAME.match(name)
+                if m:
+                    why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
+                elif not SIG_NAME.match(name):
+                    why = 'its name is not that of a record or of a signature'
+                else:
+                    why = None if name[:-len('.sig')] in entries else 'the record it signs is not beside it'
+                if why:
+                    out.append(('/'.join((base, digest, env, principal, name)), why))
+    return out
+
+
+def record_set(items):
+    """{(path, blob oid)} of the record files among the entries of a record ref commit."""
+    return {(path, oid) for mode, typ, oid, path in items
             if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME.match(path.rsplit('/', 1)[1])}
 
 
@@ -1091,11 +1165,15 @@ def _tree_prev(data):
 
 def first_root(git, ref):
     """Spec 11.4 item 8: the sha256 of the first root of the record ref's first-parent history, or None when there is none."""
+    history = [git.record_tree(commit) for commit in git.first_parent_history(ref)]
+    if any(typ == 'tree' for items in history for _, typ, _, _ in items):   # what such a commit added cannot be known
+        return None
     prev = set()
-    for commit in git.first_parent_history(ref):
-        cur = record_set(git, commit)
+    for cur in map(record_set, history):
         added = cur - prev
         if added:
+            if any(not oid.strip('0') for _, oid in added):   # the all-zero id names no object
+                return None
             roots = [sha256(git.blob(oid)) for path, oid in added if _tree_prev(git.blob(oid)) is None]
             return roots[0] if len(roots) == 1 else None
         prev = cur
@@ -1124,13 +1202,13 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, git, late, require_objects=False):
+def mirror_key_verdict(mirror, tree, mkey, trust, git, late):
     """Spec 11.4: the mirror verdict of one key path, and {principal: KeyResult}."""
     base, digest, env = mkey
     key = (tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(mkey, {}).items()):
-        ctx = Ctx(trust, key, git=git, require_objects=require_objects, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, git=git, require_objects=True, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = [r.verdict for r in results.values()]
     for w in ('fail', 'invalid', 'pass'):
@@ -1146,7 +1224,9 @@ def principal_audit(mirror):
     for data in mirror.records.values():
         try:
             obj = strict_load(data)
-            by.setdefault(obj['runner']['signer'], {}).setdefault(obj['ledger_seq'], []).append((obj['ledger_prev'], sha256(data)))
+            ls, signer = obj['ledger_seq'], obj['runner']['signer']
+            if is_int(ls) and isinstance(signer, str) and PRINCIPAL.match(signer):   # misplaced() rejects the others
+                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha256(data)))
         except (ValueError, KeyError, TypeError):
             continue
     for principal, seqs in sorted(by.items()):
@@ -1161,6 +1241,12 @@ def principal_audit(mirror):
 
 
 def cmd_ci(a, workdir):
+    if not a.target:
+        raise Usage("ci: --target is missing: give the head of the target branch before the push, or the base of the pull request. The trust "
+                    "set is read there; read from the commit's own parent, a push of two commits could bring its own signer, and so could one for which the caller computes COMMIT^")
+    if not a.require_objects:
+        raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4, rev 3 D4), or a '
+                    'record could speak of a commit that nobody can look at')
     git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
@@ -1192,12 +1278,9 @@ def cmd_ci(a, workdir):
         return 1 if reasons else 0
 
     # item 1: the trust set of the trusted revision
-    target = git.commit(a.target) if a.target else first
-    if a.target and target is None:
-        raise Usage('--target %s is not a commit' % a.target)
+    target = git.commit(a.target)
     if target is None:
-        reasons.append('a root commit has no trusted revision, and CI uses no override (spec 10.3)')
-        return done('none')
+        raise Usage('--target %s is not a commit' % a.target)
     try:
         trust = Trust.from_rev(git, target, workdir)
     except TrustError as e:
@@ -1216,11 +1299,15 @@ def cmd_ci(a, workdir):
         reasons.append('item 4: there is no record ref %s' % ref)
         return done('none')
     mirror = Mirror(git, tip)
-    if mirror.stray:
-        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(mirror.stray[:5]))
+    if mirror.stray:   # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
+        reasons.append('the mirror holds paths outside the layout of spec 9.3, or that are no ordinary file: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
+    astray = misplaced(mirror, tree)
+    reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
+    if len(astray) > 5:
+        reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
     late = late_check(mirror, first_root(git, tip))
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, a.require_objects)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
@@ -1241,7 +1328,7 @@ def cmd_ci(a, workdir):
     # item 6: the any-digest refusal on the mirror
     for (b, d, e) in sorted(mirror.keys):
         if b == base and e == a.env and d != digest:
-            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late, a.require_objects)
+            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late)
             if w in ('fail', 'invalid'):
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
     # item 7: tree chain presence
@@ -1725,15 +1812,7 @@ def owner_check(signers_data, principal, application, namespace, message, armore
 
 
 def ow_exact_commit(git, oid):
-    """The raw bytes of commit OID read with replacement objects off, after the object id is computed again from them; Usage when
-    a grafts file could change the history or the bytes are not the object OID names."""
-    rc, out, _ = git.run('rev-parse', '--git-path', 'info/grafts')
-    grafts = out.decode().strip()
-    if rc != 0:
-        raise Usage('cannot find the grafts file of %s' % git.repo)
-    grafts = grafts if os.path.isabs(grafts) else os.path.join(git.repo, grafts)
-    if os.path.exists(grafts) and os.path.getsize(grafts) > 0:
-        raise Usage('%s has a grafts file: the history it shows is not the objects\' own' % git.repo)
+    """The raw bytes of commit OID, after the object id is computed again from them; Usage when they are not the object OID names."""
     raw = git.raw_commit(oid)
     h = hashlib.new('sha256' if git.format == 'sha256' else 'sha1', b'commit %d\0' % len(raw) + raw).hexdigest()
     if h != oid:
@@ -1778,7 +1857,7 @@ def cmd_bootstrap(a, workdir):
             raise Usage('--application %r is not printable ASCII' % a.application)
     elif a.principal is not None or a.application is not None or a.pins is not None:
         raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
-    git = Git(a.repo, no_replace=policy)
+    git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
         raise Usage('%s is not a commit' % a.commit)
@@ -1800,7 +1879,8 @@ def cmd_bootstrap(a, workdir):
         return reject('item 1: the commit has %d parents, not one' % len(parents))
     if git.ls_tree(parents[0], '.check-record', recursive=False):
         return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
-    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', parents[0], c)
+    # --ignore-submodules=none: the subject's own .gitmodules can have `ignore = all`, which leaves a gitlink out of the comparison
+    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', '--ignore-submodules=none', parents[0], c)
     if rc != 0:
         raise Usage('cannot compare the commit with its parent: %s' % err.decode(errors='replace').strip())
     fields = out.split(b'\0')
@@ -1820,7 +1900,7 @@ def cmd_bootstrap(a, workdir):
     except TrustError as e:
         return reject('item 2: %s' % e)
     if c in pins:
-        # item 3 by the pin (rev 3 D9): c is the object whose bytes ow_exact_commit hashed again, read with replacement objects off
+        # item 3 by the pin (rev 3 D9): c is the object whose bytes ow_exact_commit hashed again, read as stored
         print('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
         return 0
     payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)

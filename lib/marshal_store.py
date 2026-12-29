@@ -1340,7 +1340,7 @@ def open_features(ctx):
 def feature_files(ctx, name):
     if git(ctx, "rev-parse", "-q", '--verify', "refs/heads/develop") is None:
         return set()
-    return set((git(ctx, "diff", '--name-only', "develop...feature/" + name) or "").split("\n")) - {""}
+    return set((git(ctx, "diff", '--ignore-submodules=none', '--name-only', "develop...feature/" + name) or "").split("\n")) - {""}
 
 
 def join_members(ctx, name):

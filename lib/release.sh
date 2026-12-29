@@ -1218,7 +1218,7 @@ release_site_run() {
   # empty. A _site/ that an earlier build committed is removed by the commit (the git rm above).
   rm -rf "${WT:?}/_site"
   git -C "$WT" add -A -- "$SITE_CONF"
-  if git -C "$WT" diff --cached --quiet; then
+  if git -C "$WT" diff --cached --ignore-submodules=none --quiet; then
     # the site branch is the build of VER already. When its tip is that build's commit and origin lacks it (a push that failed, or one never made), the run goes on to push it;
     # otherwise there is nothing to do
     sub=$(g log -1 --format=%s "$s0" --)
@@ -1270,7 +1270,7 @@ release_site_run() {
     else echo "the repository has no origin remote: nothing is pushed"; fi
   fi
   printf '%s\n' "$bout" | grep -E '^(warning|error|note):|^build:' | head -20 | sed 's/^/  | /'
-  echo "  changes: $(git -C "$WT" diff --cached --shortstat | sed 's/^ *//')"
+  echo "  changes: $(git -C "$WT" diff --cached --ignore-submodules=none --shortstat | sed 's/^ *//')"
   [ "$SD_PUSH" != true ] || echo "  the approval covers the push of $SITE_BR to origin at $SD_SHOW (the push addresses, exactly); it is refused if the branch, origin or one of its push addresses is not this when it is applied"
   remote_report "$SITE_BR"
   if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release site $VER --plan $tok --approved \"...\")"; exit 0; fi
@@ -3458,7 +3458,7 @@ case $verb in
     fi
     # the plan: the branch, where it is cut from, the bump commit and the files it changes (all made in the temporary worktree above, so a refusal comes
     # before a token does); the token covers them, the date and the head of the base
-    bumped=$(git -C "$WT" diff --cached --name-only)
+    bumped=$(git -C "$WT" diff --cached --ignore-submodules=none --name-only)
     tok=$({ printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$KIND" "$BR" "$BASE" "$b0" "$VER" "$DATE"; printf '%s\n' "$bumped"; } | tee "$PSF" | plan_token --basis "project:name kind:label branch:ref base:ref head:sha version:name date:label files:path" --verb "release start" --target "$PROJ:$VER")
     echo "start $KIND $VER of $PROJ: create $BR from $BASE (at ${b0:0:7}), as one commit \"Bumped version number to $VER\" on top of it; nothing is pushed"
     bl='none (an empty commit)'; [ -z "$bumped" ] || bl=$(printf '%s' "$bumped" | paste -sd, - | sed 's/,/, /g')
