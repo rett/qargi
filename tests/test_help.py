@@ -173,8 +173,8 @@ class Sync(unittest.TestCase):
         # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`; medium_judge.py asks git `--show-toplevel` and prepares the
         # judge's run with local prepare `--role`, `--slug`, `--task-file` and `--done`, flags described under local prepare and no flags of `qargi medium judge`
         # prefs.py asks git rev-parse `--git-common-dir` for the repository of a work tree
-        # doctor.py passes `--null`, `--get-regexp`, `--git-dir`, `--batch` and `--porcelain` on to git config, rev-parse, cat-file and worktree list
-        passed_on = {("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("doctor.py", "--porcelain"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        # doctor.py passes its flags below on to git config, rev-parse, cat-file and worktree list
+        passed_on = {("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("doctor.py", "--porcelain"), ("doctor.py", "--git-common-dir"), ("doctor.py", "--show-toplevel"), ("doctor.py", "--get"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}
