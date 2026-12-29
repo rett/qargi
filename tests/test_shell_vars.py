@@ -38,6 +38,9 @@ UNSEEN = [
         'enable -n export; export K=b; cat $K', 'if ! read K <&77; then cat $K; fi', 'export() { :; }; export K=b; cat $K', 'declare -i K=J; cat f$K', 'read -r a b < f; cat $a', 'mapfile -t L < f; cat "${L[@]}"',
         'read K < f || exit | cat; cat $K', 'false || read K < f || exit; cat $K', 'read K < f || return; cat $K', 'exit() { :; }; read K < f || exit; cat $K', 'for K in *; do :; done; cat $K',
         'declare -A m; m[a]=1; cat ${m[a]}', 'let K=1/0; cat $K',
+        # a name that the builtin sets and the line does not name
+        'read; cat $REPLY', 'mapfile < <(ls); cat "${MAPFILE[@]}"', "while getopts ab: o; do cat $OPTARG; done", 'getopts a o; cat f$OPTIND',
+        'for x in 1 2; do x=$(read; cat $REPLY\n)\necho $((K))\ndone', 'if read; cat $REPLY\nthen echo "$(echo $((K))\n)"\nfi',
         'read -a; cat $K', 'read -- K < f; cat $K', 'read K <&-; cat $K', 'read 1x K; cat $K', 'read -u 9 K; cat $K', 'read -t1 K; cat $K',
 ]
 SEEN = [
@@ -47,7 +50,7 @@ SEEN = [
         'cat f | while IFS= read -r a b; do cat $a $b; done', "n=$(awk '{print $NF}' f); cat $n", "awk '{print $NF}' f | sort | uniq",
         'if x; then K=a; else K=b; fi; cat $K', 'for ((i=0;i<3;i++)); do cat $i; done', '{ K=1; cat $K; }; cat $K', 'export K=1; cat $K', 'printf -v K x; cat $K',
         'mapfile -t L < <(ls); cat "${L[@]}"', 'a=(1 2); for i in "${!a[@]}"; do cat ${a[$i]}; done', 'K=1 2>/dev/null; cat $K',
-        'while getopts ab: o; do case $o in a) x=1;; b) cat $OPTARG;; esac; done', 'f() { local x=$1; cat $x; }; f a', '((i=1)); cat $i', 'K=$(x) || exit 1; cat $K',
+        'while getopts ab: o; do case $o in a) x=1;; b) cat $o;; esac; done', 'read REPLY; cat $REPLY', 'f() { local x=$1; cat $x; }; f a', '((i=1)); cat $i', 'K=$(x) || exit 1; cat $K',
         'if K=$(x); then cat $K; fi', '[ -n "$USER" ] && ls', 'case $K in a|b) ls;; *) ls;; esac', 'ls 2>&1 >/dev/null',
         '[[ a =~ ^(a|b)$ ]] && ls', 'x=$((1+2)); cat $x', 'cat x$', 'echo "a $"', 'time ls; ! ls', 'select x in a; do cat $x; done', "git log --format='%H $x'; ls",
         "cat > f <<'EOF'\n$x ${y}\nEOF\n", "mkdir -p d && cat > d/f <<'EOF'\n$x\nEOF", "awk '{print $NF}' f | sort | uniq > out", 'echo $K > g', 'echo "$K" | tee g',

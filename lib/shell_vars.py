@@ -817,9 +817,9 @@ class Reader:
             args = texts[k:] if array is None else [array]
             if not all(NAME.fullmatch(t) for t in args) or prog != "read" and len(args) > 1:
                 return set()
-            return set(args) or {"REPLY" if prog == "read" else "MAPFILE"}
+            return set(args)
         if prog == "getopts" and len(texts) > 1 and NAME.fullmatch(texts[1]):
-            return {texts[1], "OPTARG", "OPTIND"}
+            return {texts[1]}
         if prog == "let" and texts and ARITH_SET.fullmatch(texts[0]):
             return {ARITH_SET.fullmatch(texts[0]).group(1)}
         if prog == "printf" and len(texts) > 2 and texts[0] == "-v" and NAME.fullmatch(texts[1]):
