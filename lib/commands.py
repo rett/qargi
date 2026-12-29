@@ -314,7 +314,7 @@ COMMANDS = {
             "attach": verb("Attach to an existing repository: read it, show the answers and the gaps, store on approval", [("[DIR]", "dir")],
                            [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
                             opt("--methodology", "the methodology to compare with (default gitflow)", "NAME", "methodology"),
-                            opt("--url", "the repository URL, when it has no origin remote", "URL"),
+                            opt("--url", "the repository URL, when it has no origin remote. Without one the project is of this machine only: no cloud runtime can be set, and the cloud verbs and release publish refuse it (project-no-url)", "URL"),
                             opt("--provider", "the provider the project's agents run on (models.provider, with its models); not stored when omitted (qargi provider list)", "NAME"),
                          opt("--provider-local", "the runtime of the local surface (models.provider.local); use it with --provider-cloud instead of --provider", "NAME"),
                          opt("--provider-cloud", "the runtime of the cloud surface (models.provider.cloud)", "NAME"),

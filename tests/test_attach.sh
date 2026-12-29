@@ -62,9 +62,10 @@ jq 'del(.gates)' "$T/c/projects/widgettool.json" > "$T/g.json" && cp "$T/g.json"
 # no remote, no tests: it asks instead of guessing
 N=$T/bare; git init -q -b trunk "$N"; $G -C "$N" commit -q --allow-empty -m x
 out=$($DA project attach "$N" --name plain 2>&1)
-grep -q "repo.url: the repository has no origin remote" <<<"$out" && grep -q "test_command: no test command was recognised" <<<"$out" && ok "what it cannot determine becomes a question" || no "questions: $out"
+grep -q "repo.url: the repository has no origin remote, so none is stored" <<<"$out" && grep -q "test_command: no test command was recognised" <<<"$out" && ok "what it cannot determine becomes a question" || no "questions: $out"
 tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
-$DA project attach "$N" --name plain --plan "$tok" --approved go >/dev/null 2>&1 && no "stored with the placeholder URL" || ok "it will not store a placeholder repository URL"
+tok=$($DA project attach "$N" --name nourl 2>&1 | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
+$DA project attach "$N" --name nourl --plan "$tok" --approved go >/dev/null 2>&1; [ "$(jq -c .repo.url "$T/c/projects/nourl.json")" = '""' ] && ok "without a remote it stores an empty repository URL, never a placeholder" || no "no url: $(cat "$T/c/projects/nourl.json" 2>&1)"
 out=$($DA project attach "$N" --name plain --url https://github.com/acme/plain 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA project attach "$N" --name plain --url https://github.com/acme/plain --plan "$tok" --approved go >/dev/null 2>&1 && ok "--url supplies the missing remote" || no "url"
 $DA project attach "$T" >/dev/null 2>&1 && no "a directory that is not a repository was attached" || ok "a directory that is not a repository is refused"

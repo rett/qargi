@@ -3873,6 +3873,22 @@
         "lead": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report",
         "host": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report"
       }
+    },
+    "project-no-url": {
+      "rule": "A verb that needs the repository's address on a host runs only on a project that has one",
+      "why": "a cloud agent clones the repository from its URL and a release is published at it; a project whose repo.url is empty is on this machine only",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "verb": "verb",
+        "project": "label"
+      },
+      "message": "{verb} needs the URL of the repository, and {project} has none stored (repo.url is empty)",
+      "next": {
+        "lead": "give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)",
+        "host": "give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)"
+      }
     }
   }
 }

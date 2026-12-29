@@ -372,7 +372,7 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
     pname = name or project_name(dpath, remote)
     questions = []
     if not remote:
-        questions.append("repo.url: the repository has no origin remote; give its https URL (qargi project set %s repo.url ...)" % pname)
+        questions.append("repo.url: the repository has no origin remote, so none is stored and the project is of this machine only. Cloud agents need one: --url URL, or later qargi project set %s repo.url URL" % pname)
     if not long_lived:
         questions.append("repo.long_lived: no master, main, trunk or develop branch was found; name the branches no agent may touch")
     if not cmd:
@@ -403,7 +403,7 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
             roles[r]["model"] = default_model
     answers = {
         "schema": 1, "project": pname, "methodology": methodology,
-        "repo": {"url": https_url(remote) if remote else "https://github.com/OWNER/REPO", "path": dpath, "credential_file": "",
+        "repo": {"url": https_url(remote) if remote else "", "path": dpath, "credential_file": "",
                  "long_lived": long_lived or list((m.get("branches") or {}).get("long_lived") or ["master", "develop"])},
         "roles": roles, "memory": {"memory_store": "", "reference_store": ""}, "budget_cents": 500,
     }
