@@ -1688,7 +1688,7 @@
       "status": "live",
       "fields": {},
       "message": "the run is another agent's, or the agent has another run",
-      "next": {"lead": "work in your own run only, the RUN of your task block; if this is your run, stop and report it: the lead frees it with qargi local reassign RUN, for a new agent", "host": "work in your own run only, the RUN of your task block; if this is your run, stop and report it: the lead frees it with qargi local reassign RUN, for a new agent"},
+      "next": {"lead": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN", "host": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN"},
       "sites": [
         {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: the run RUN belongs to another agent."},
         {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: this agent works in the run RUN, and an agent works in one run."},

@@ -12542,7 +12542,7 @@ class SandboxPaths(HookCase):
         never judged as before; the same calls from a hook that names no project, with no member mark, are judged as before."""
         w = self.w
         free = os.path.join(w.t, "free.txt")
-        calls = [("Read", {"file_path": free}), ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "*"}), ("Glob", {"pattern": w.t + "/*.txt"}),
+        calls = [("Read", {"file_path": free}), ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "*"}), ("Glob", {"pattern": w.repo + "/*.txt"}),
                  ("Write", {"file_path": free}), ("Edit", {"file_path": free}), ("Bash", {"command": "ls"}), ("Monitor", {"command": "ls"})]
         for args in (MEMBER, REVIEWER, ("--project", "alpha", "--roles", "build,review")):
             for tool, inp in calls:

@@ -615,6 +615,8 @@ SCRIPTS = SCRIPTS + ("owned_approval.py",)
 # attempts.py changes the lifecycle records of the runs for the verbs of qargi local (its reading commands stay open: ATTEMPTS_READ), and lib.sh, sourced, gives a shell the
 # functions by which those verbs call it (lc) and write the registry; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("attempts.py", "lib.sh"), OWN_ONLY + ("attempts.py", "lib.sh")
+# run_owner.py changes which agent works in which run, and guard.py (qargi __guard) ties the two for whatever input it is given
+SCRIPTS, OWN_ONLY = SCRIPTS + ("run_owner.py", "guard.py"), OWN_ONLY + ("run_owner.py", "guard.py")
 # suite_env.py approved set and forget change the accepted declaration of verify.environment for qargi project; its other commands stay open
 SCRIPTS, OWN_ONLY = SCRIPTS + ("suite_env.py",), OWN_ONLY + ("suite_env.py",)
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
@@ -3041,7 +3043,7 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
     "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
     "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
-    "member-run-owner": "work in your own run only, the RUN of your task block; if this is your run, stop and report it: the lead frees it with qargi local reassign RUN, for a new agent",
+    "member-run-owner": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN",
     "member-run-owner-record": "report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN",
     "member-agent-id": "report it in your task output; the administrator corrects the managed hook or the runtime's definition, and a member is started as an agent of a session, not as the session itself",
     "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project",
@@ -8758,6 +8760,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             return None
         return OwnReason("lib/attempts.py %s changes the lead's lifecycle record of a run (the refs it is compared with, whether its member ended, what may be removed), and is not "
                          "available to an agent; the commands that only read (show, gate, base-sha) are allowed, written out" % (words[0] if words else "(no command)"))
+    if name == "run_owner.py":
+        return OwnReason("lib/run_owner.py changes the lead's record of which agent works in which run, and is not available to an agent; report in your task output the run "
+                         "you need freed")
+    if name == "guard.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["__guard"]):
+        return OwnReason("qargi __guard is run by the hook: fed by hand it would tie any agent to any run, and it is not available to an agent")
     if name == "suite_env.py":                           # approved set and forget change the accepted declaration; approved get and check, and every other command, do not
         unread = [t for t in words[:2] if any(c in t for c in UNREADABLE)]
         if (words[:1] == ["approved"] and (words[1:2] not in (["get"], ["check"]) or "set" in words[2:] or "forget" in words[2:])) or (unread and unread[0] == words[0]) \
@@ -10078,7 +10085,7 @@ def agent_id(hook, data):
 
 def runs_reached(call, need, body):
     """The runs of the lead's registry that a call which passed every other rule works in: the one it is made in, the one its envelope names and the one its path
-    lies in. Under the sandbox a file call made in a run is held to that run's box, whatever its path lies in (file_refusal)."""
+    lies in, for a search also those inside its path. Under the sandbox a file call made in a run is held to that run's box, whatever its path lies in (file_refusal)."""
     named = {need.run} if need.run else set()
     boxed = {os.path.realpath(os.path.dirname(body.cwd))} if body else set()
     rows = dict(registry_rows())
@@ -10087,6 +10094,8 @@ def runs_reached(call, need, body):
         above = [(place, run) for run, row in rows.items() if "cleaned" not in row for place in (run, registered_tmp(row)) if place and inside(full, place)]
         if above:
             named.add(max(above, key=lambda x: len(x[0]))[1])
+        if call.kind == "search":
+            named.update(run for run, row in rows.items() if any(place and inside(place, full) for place in (run, registered_tmp(row))))
     return sorted(boxed | {run for run in named if run in rows and "cleaned" not in rows[run]})
 
 

@@ -125,6 +125,23 @@ class Neighbour(Owner):
             self.refused(self.at(args, "Bash", {"command": "ls"}, cwd=self.run_b + "/clone"), "this agent works in the run", "member-run-owner")
             self.assertEqual(self.at(args, "Read", {"file_path": self.w.repo + "/x"}), PASS)
 
+    def test_a_search_reaches_the_runs_inside_its_path(self):
+        w = self.w
+        w.answers(accept={"claude-code": ACCEPTED})
+        above = os.path.dirname(self.run_a)
+        for args in self.both():
+            self.assertEqual(self.at(args, "Read", {"file_path": self.run_a + "/task.md"}), PASS)
+            for tool, inp in (("Grep", {"pattern": "x", "path": above}), ("Glob", {"pattern": above + "/**"}), ("Grep", {"pattern": "x", "path": os.path.dirname(self.tmp_a)})):
+                self.refused(self.at(args, tool, inp), "the call reaches more than one run", "member-run-owner")
+            self.assertEqual(self.at(args, "Read", {"file_path": above + "/notes"}), PASS)
+            self.assertEqual(self.at(args, "Grep", {"pattern": "x", "path": w.repo}), PASS)
+            self.assertEqual(self.at(args, "Grep", {"pattern": "x", "path": self.run_a}), PASS)
+        with open(os.path.join(w.state, "local-runs.jsonl"), "r+") as f:
+            for row in [json.loads(line) for line in f]:
+                if row["run"] != self.run_a:
+                    f.write(json.dumps(dict(row, cleaned="2026-12-16T12:00:00Z")) + "\n")
+        self.assertEqual(self.at(args, "Grep", {"pattern": "x", "path": above}), PASS)
+
     def test_a_run_another_registry_calls_cleaned_is_tied_as_well(self):
         """The box asks one registry, the other rules every place of the state: a line there must not switch the rule off."""
         w = self.w
@@ -252,6 +269,14 @@ class Record(Owner):
                 self.assertIn("which agent works in which run", self.at(args, "Write", {"file_path": p}).stderr)
                 self.assertIn("which agent works in which run", self.at(args, "Bash", {"command": "rm -rf " + p}).stderr)
             self.assertEqual(self.at(args, "Bash", {"command": "qargi local reassign " + self.run_a}).returncode, 2)
+            script, guard = (os.path.join(LIB, n) for n in ("run_owner.py", "guard.py"))
+            for c in ("python3 %s reassign %s" % (script, self.run_b), "python3 -I %s forget %s" % (script, self.run_b), "%s reassign %s" % (script, self.run_b),
+                      "cd %s && python3 -m run_owner reassign %s" % (LIB, self.run_b), "cd %s && python3 run_owner.py forget %s" % (LIB, self.run_b)):
+                self.refused(self.at(args, "Bash", {"command": c}), "which agent works in which run", "member-lead-verb")
+            for c in ("qargi __guard --managed < f", "cat f | %s __guard" % BIN, "python3 -I %s --managed < f" % guard, "cd %s && python3 -m guard < f" % LIB):
+                self.refused(self.at(args, "Bash", {"command": c}), "is run by the hook", "member-lead-verb")
+            for c in ("cat %s %s" % (script, guard), "python3 tests/test_run_owner.py", "python3 -m py_compile lib/guard.py", "python3 tools/guard.py"):
+                self.assertEqual(self.at(args, "Bash", {"command": c}), PASS, c)
 
     def test_nothing_but_the_two_files_is_left(self):
         self.assertEqual(self.at(MANAGED, *self.READ), PASS)
@@ -311,7 +336,7 @@ class Lead(Owner):
             self.assertEqual(self.at(args, *self.READ_A), PASS)
             r = self.reassign(self.run_a)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("is free: the agent a1 reaches it no more, and no other run either", r.stdout)
+            self.assertIn("is free: the agent a1 reaches it no more, and no other run either; a command it already started goes on", r.stdout)
             self.refused(self.at(args, *self.READ_A), "the lead took the run %s from this agent" % self.run_a, "member-run-owner")
             self.refused(self.at(args, *self.READ_B), "this agent works in the run", "member-run-owner")
             self.assertEqual(self.at(args, *self.READ_A, "a2"), PASS)

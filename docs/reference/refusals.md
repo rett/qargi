@@ -1192,7 +1192,7 @@ compares them with that page.
 - Exit 2, live.
 - Fields: none.
 - Message: `the run is another agent's, or the agent has another run`
-- Next, for a lead: work in your own run only, the RUN of your task block; if this is your run, stop and report it: the lead frees it with qargi local reassign RUN, for a new agent
+- Next, for a lead: work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN
 - Printed at 5 sites; `qargi help guard` says what a member's guard refuses.
 
 ### member-run-owner-record

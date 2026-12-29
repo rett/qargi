@@ -3349,7 +3349,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     gone=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" reassign "$RUN") || exit 1
     gone=${gone//$'\n'/ }
     audit_log "local:reassign" "$RUN ${gone:-no agent}"
-    if [ -n "$gone" ]; then echo "$RUN is free: the agent $gone reaches it no more, and no other run either"
+    if [ -n "$gone" ]; then echo "$RUN is free: the agent $gone reaches it no more, and no other run either; a command it already started goes on"
     else echo "$RUN is free: no agent held it"; fi
     echo "the next agent of the same member role whose call names it takes it";;
   close)
