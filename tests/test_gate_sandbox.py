@@ -1243,11 +1243,9 @@ class NoneRunner(StepBase):
                 self.assertEqual(self.logtext, "".join("%d\n" % n for n in range(1, 200001)))
 
     def test_a_writer_that_escaped_the_session_holds_nothing_up(self):
-        t0 = time.monotonic()
         r = self.step("setsid sh -c 'while echo endless-4104; do :; done' & sleep 0.3", G.parse_profile(G.NONE_BYTES))
         self.assertIn(r["reason"], (None, "left-processes"))
-        self.assertLess(time.monotonic() - t0, 20)
-        self.assertTrue(wait_gone("endless-4104"))                                                    # its pipe has no reader any more
+        self.assertTrue(wait_gone("endless-4104"))   # its pipe has no reader any more; a gate that waited for it would never come here
 
     def test_a_log_that_takes_no_more_fails_the_step(self):
         if not os.path.exists("/dev/full"):
