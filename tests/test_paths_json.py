@@ -16,7 +16,8 @@ one project and which network destinations it contacts, so that a sandbox profil
 
 Offline; temporary state only. Run: python3 tests/test_paths_json.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
@@ -315,6 +316,14 @@ class TheTable(Scratch):
         self.assertEqual(r.stdout.split(), [by["instances"], by["sessions"], by["members"]], r.stderr)
         self.assertEqual(by["check-records"], os.path.join(state, "check-records"))
         self.assertEqual(by["check-record-profiles"], os.path.join(conf, "check-record", "profiles"))
+
+    def test_a_document_that_does_not_validate_is_a_defect_with_its_findings(self):
+        doc = self.doc()
+        doc["paths"][0]["role"] = "no-such-role"
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "document", return_value=doc), contextlib.redirect_stderr(err):
+            self.assertEqual(D.main(["--json"]), 70)
+        self.assertRegex(err.getvalue(), r"defect: the document does not validate.*\n  enum-unknown \$\.paths\[0\]\.role: \S")
 
     def test_the_verb_writes_nothing(self):
         self.seat()

@@ -1369,6 +1369,13 @@ class MemberSandbox(Base):
         trees, problems = found(linked)                                  # nothing in the repository names away
         self.assertEqual((trees, len(problems)), ([away + ".git"], 1))
         self.assertIn("the main work tree of project app cannot be found", problems[0])
+        store, named = (os.path.realpath(self.t) + n for n in ("/store", "/named"))
+        os.makedirs(store)
+        git(self.t, "clone", "-q", "--separate-git-dir", store + "/.git", repo, named)
+        trees, problems = found(named + "/sub")
+        self.assertIn(named, trees)
+        self.assertEqual(problems, [])
+        self.assertNotIn(named, found(named)[0])                         # the directory itself is looked at by the caller
         git(self.t, "clone", "-q", repo, cored)
         os.makedirs(there)
         git(cored, "config", "core.worktree", there)
