@@ -306,6 +306,7 @@
 18 python3 tests/test_help_json.py
 1 python3 tests/test_json_registry.py
 6 python3 tests/test_docs_links.py
+1 python3 tests/test_readme.py
 1 python3 tests/test_security_policy.py
 41 python3 tests/test_review_check_red.py
 72 bash tests/conformance.sh codex

@@ -19,8 +19,8 @@ You need Linux, git and python3. Run:
 git clone https://github.com/rett/qargi && ./qargi/install.sh --user
 ```
 
-The installer writes only below your home directory and never calls `sudo`. To see first what it would write, run
-`./qargi/install.sh --user --dry-run`. Keep the `qargi` directory: the command runs from it.
+The installer writes below your home directory and in the clone, and never calls `sudo` itself. To see first what it
+would write, run `./qargi/install.sh --user --dry-run`. Keep the `qargi` directory: the command runs from it.
 
 The installer ends by checking your machine. A tool marked `missing` is one that qargi needs and did not find. For Arch,
 Debian, Ubuntu and Fedora it prints one line that installs the missing packages. You run that line yourself. The next step
