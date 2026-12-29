@@ -72,6 +72,7 @@ if _py=$(command -v python3); then
   chmod 755 "$HERMETIC/bin/python3"
 fi
 unset _py _pyc _d
+export QARGI_HOOK_SETTINGS_ROOT=$HERMETIC/none   # what the settings of this host say of hooks (lib/doctor.py) decides no answer of a test
 export HOME=$HERMETIC/home QARGI_CONF=$HERMETIC/conf QARGI_STATE=$HERMETIC/state PATH=$HERMETIC/bin:$HERMETIC/stop:$_path
 unset _path
 export XDG_CONFIG_HOME=$HERMETIC/home/.config XDG_STATE_HOME=$HERMETIC/home/.local/state

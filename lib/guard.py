@@ -3042,9 +3042,10 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
     "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
     "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project",
+    "member-managed-shared": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)",
     "member-managed-record": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)",
     "member-managed-hook": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)",
-    "member-managed-variable": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool",
+    "member-managed-variable": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use; text that only holds a $NAME goes in single quotes or to a file with your file tool",
     "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
@@ -3501,6 +3502,8 @@ def write_targets(toks, i):
             pass                                                              # split --help, patch --version, unzip -h: they print and write nothing
         elif prog in WRITERS:
             targets += [(prog, a) for a in args]
+            if prog == "patch":
+                targets += [(prog, v) for k in range(len(rest)) for v in (cluster_value(rest, k, "d"), option_value(rest, k, ("--directory",))) if v]
             if prog == "patch" and not any(cluster_value(rest, k, "d") is not None for k in range(len(rest))):
                 targets.append((prog, "."))                                   # patch writes the files the patch names, below where the shell is (or -d DIR)
         elif prog in COPIERS and args:
@@ -4927,6 +4930,22 @@ def protected_roots():
     return _ROOTS[key]
 
 
+def managed_places(P, home):
+    """What --managed tells the member, its project and its class by."""
+    return {os.path.join(conf, name) for conf in conf_dirs(P, home) for name in ("agents.json", "projects", "roles")} if MANAGED[0] else set()
+
+
+UNPACKERS = {"tar", "unzip", "patch"}                        # what they write is named in a file that the guard does not read
+
+
+def unpacked_over(what, full):
+    """The place of managed_places below the directory full, when `what` unpacks into it, or None."""
+    if not MANAGED[0] or what not in UNPACKERS:
+        return None
+    import paths as P                                         # protected_roots put the directory on the path
+    return next((r for r in sorted(managed_places(P, os.path.expanduser("~"))) if inside(real_dir(r), full) or inside(r, full)), None)
+
+
 def _protected_roots():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import paths as P                                     # here, not at the top: an import failure is then a refusal (see main)
@@ -4942,8 +4961,7 @@ def _protected_roots():
     # (the live configuration directory is one of these: QARGI_CONF, QARGI_HOME/config or ~/.qargi/config)
     for conf in conf_dirs(P, home):
         roots.update(os.path.join(conf, name) for name in ("packs", "credentials", "install.json", "install.d", "install.lock", "secret-scan", "preferences"))
-        if MANAGED[0]:                                       # what --managed tells the member, its project and its class by
-            roots.update(os.path.join(conf, name) for name in ("agents.json", "projects", "roles"))
+    roots.update(managed_places(P, home))
     roots.add(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "anthropic"))   # the ant profiles and logins
     # the installed copy of the tool: ~/.claude/skills/qargi-* are links into it, and a write through such a link resolves
     # here, so it must be a root itself (it holds the skills, the member definition and the roles a member is launched with)
@@ -9023,6 +9041,7 @@ def protected_write(toks, i, here, assigned=None):
     xargs = any(os.path.basename(t) == "xargs" for t in toks[:i])
     args = operands(rest, xargs)
     cands = list(write_targets(toks, i))
+    direct = len(cands)                                       # the rest are operands, of which some are only read
     for words in [args] if prog in SCRIPTS else [operands(rest[k + 1:], xargs) for k in scripts_of(prog, rest)]:   # a script an interpreter runs, past its options (bash -o errexit lib/packs.sh packs render)
         if words[:2] == ["packs", "render"]:                 # render writes its output directory: judge every operand
             cands += [("qargi packs render", c) for t in words[2:] for c in {t, t.split("=", 1)[-1]}]
@@ -9064,7 +9083,7 @@ def protected_write(toks, i, here, assigned=None):
                         root = protected(os.path.join(d, name))   # the link itself: DIR/NAME, made where a skills directory would be
                         if root:
                             return refusal_text(linker, os.path.join(d, name), root)
-    for what, dest in cands:
+    for n, (what, dest) in enumerate(cands):
         tick()
         if not dest or dest.startswith("-") and dest != "-":
             continue
@@ -9084,7 +9103,7 @@ def protected_write(toks, i, here, assigned=None):
                                  "a member changes the configuration of its clone only" % dest)
             if (what == "mv" or over) and protected(full) is None and fits_beside(copy_places(prog, rest, here), one, full, here, lambda p: protected(p, True)):
                 continue                                     # only a directory above the protected location, and what is moved or copied into it neither is, holds nor meets one
-            root = protected(full, takes_whole(what) or what == "find -delete" or over)
+            root = protected(full, takes_whole(what) or what == "find -delete" or over) or (unpacked_over(what, full) if n < direct else None)
             if root:
                 return refusal_text(what, dest, root)
     return None
@@ -9300,13 +9319,13 @@ def copy_places(prog, rest, here):
 def copy_contents(word, here):
     """The sources a copy of the word stands for: the word itself, or for SRC/. and . the entries of SRC (SRC/NAME each), whose names are the ones made in the
     directory; none when SRC is not there or cannot be read (the copy copies nothing), the word as it is (a name that fits nowhere) when SRC holds more than
-    COPY_CONTENTS entries."""
+    COPY_CONTENTS entries, and under --managed when it cannot be read (the line may make it first)."""
     if os.path.basename(word) != ".":
         return [word]
     try:
         names = os.listdir(resolve(here, word))
     except OSError:
-        return []
+        return [word] if MANAGED[0] else []
     return [os.path.join(word[:-1], n) for n in names] if len(names) <= COPY_CONTENTS else [word]
 
 
@@ -10000,21 +10019,26 @@ def managed_refusal(run, row):
 
 
 # What bash sets itself, whatever its environment holds.
-SHELL_OWN = {"PWD", "OLDPWD", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "PPID", "UID", "EUID", "GROUPS", "IFS", "BASHPID", "BASH_VERSION", "EPOCHSECONDS", "EPOCHREALTIME", "PIPESTATUS"}
-NAME_IN_TEXT = re.compile(r"(\$\{?[#!]?)?\b([A-Za-z_]\w*)")
+SHELL_OWN = {"PWD", "OLDPWD", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "PPID", "UID", "EUID", "GROUPS", "IFS", "BASHPID", "BASH_VERSION", "EPOCHSECONDS", "EPOCHREALTIME", "PIPESTATUS",
+             "_", "SHLVL", "BASH", "BASH_VERSINFO", "BASH_SOURCE", "BASH_COMMAND", "FUNCNAME", "OPTIND"}
 
 
 def unseen_variable(command):
-    """A managed hook may run the guard without the environment the member's shell has. A command outside the envelope that expands a variable missing here, before the
-    text mentions the name otherwise, is refused: with the value the guard might have refused the path."""
-    seen = set()
-    for m in NAME_IN_TEXT.finditer(command):
-        name = m.group(2)
-        if m.group(1) and name not in seen and name not in SHELL_OWN and name not in os.environ:
-            return with_code("member-managed-variable", "qargi guard: the command expands the variable %s, whose value the managed hook does not see, so the guard cannot tell what "
-                             "the command names; refusing the call." % name[:80])
-        seen.add(name)
-    return None
+    """A managed hook may run the guard without the environment the member's shell has. A command outside the envelope that expands a variable missing here, which
+    the command does not surely set itself, is refused: with the value the guard might have refused the path."""
+    if "$" not in command:
+        return None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shell_vars
+    _DEADLINE[0] = _CLOCK[0]() + BUDGET
+    try:
+        name = shell_vars.unseen(command, lambda n: n in SHELL_OWN or n in os.environ, lambda toks: skip_wrappers(toks)[0], command_program, tick)
+    except TooSlow:
+        return with_code("member-managed-variable", "qargi guard: reading the variables of the command took longer than %d seconds; refusing the call." % BUDGET)
+    if name is None:
+        return None
+    return with_code("member-managed-variable", "qargi guard: the command expands the variable %s, whose value the managed hook does not see, so the guard cannot tell what "
+                     "the command names; refusing the call." % name[:80])
 
 
 def screen(call):

@@ -1143,7 +1143,7 @@ class MemberSandbox(Base):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(mock.patch.object(D, "hook_settings", return_value=(["/none"], [], [])))   # never this host's own settings
+        self.enterContext(mock.patch.object(D, "hook_settings", return_value=(["/none"], [], [], [])))   # never this host's own settings
 
     def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, outer=None, leaks=(True, "")):
         results = [per_call, nested] if process is None else [per_call, process, nested]
@@ -1218,7 +1218,8 @@ class MemberSandbox(Base):
         if accept:
             models["accept_no_sandbox"] = {"local": accept}
         self.project(models=models, repo={"path": etc + "/repo"})
-        with (mock.patch.object(P, "definition", side_effect=lambda n, *a, **k: copy.deepcopy(doc) if n == "claude-code" else real(n, *a, **k)),
+        with (mock.patch.dict(os.environ, QARGI_HOOK_SETTINGS_ROOT=""),
+              mock.patch.object(P, "definition", side_effect=lambda n, *a, **k: copy.deepcopy(doc) if n == "claude-code" else real(n, *a, **k)),
               mock.patch.object(D, "hook_settings", self.SOURCES)):
             return self.checks(**probes)
 
@@ -1286,6 +1287,7 @@ class MemberSandbox(Base):
             self.assertIn("Not seen from here: a start with --settings", row["detail"])
         for files in ({"user.json": "{nope"}, {"user.json": '{"disableAllHooks": "true"}'}, {"repo/.claude/settings.json": "[]"}):
             self.assertEqual(self.managed(files)["managed-hooks"]["status"], "unknown", files)
+        self.assertIn("disableAllHooks is neither true nor false", self.managed({"user.json": '{"disableAllHooks": "true"}'})["managed-hooks"]["detail"])
         row = self.managed({}, repo=False)["managed-hooks"]
         self.assertEqual(row["status"], "unknown")
         self.assertIn("the repository of project app (repo.path) cannot be looked at", row["detail"])
@@ -1299,9 +1301,40 @@ class MemberSandbox(Base):
         self.managed({"repo/.claude/settings.json": '{"disableAllHooks": true}'})
         with open(os.path.join(os.environ["QARGI_CONF"], "projects", "other.json"), "w") as f:
             json.dump({"repo": {"path": self.t + "/none"}}, f)
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "odd.json"), "w") as f:
+            json.dump({"repo": {"path": self.t + "/etc/repo/.claude/settings.json"}}, f)
+        problems, absent = [], []
+        self.assertEqual(D.project_repos(None, problems, absent), {"app": self.t + "/etc/repo"})
+        self.assertEqual((problems, absent), (["the repository of project odd (repo.path) cannot be looked at"], ["other"]))
+        problems, absent = [], []
+        self.assertEqual(D.project_repos("other", problems, absent), {})
+        self.assertEqual((problems, absent), (["the repository of project other (repo.path) cannot be looked at"], []))
+        with mock.patch.object(D, "hook_settings", return_value=(["/x"], [], [], ["other"])):
+            row = D.managed_hooks("claude-code")
+        self.assertEqual(row["status"], "ok")
+        self.assertIn("no repository is there for other", row["detail"])
+
+    def test_the_settings_of_the_worktrees_count(self):
+        repo, tree = self.t + "/etc/repo", self.t + "/tree"
+        self.managed({"repo/x": ""})
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        for args in (("init", "-q"), ("commit", "-q", "--allow-empty", "-m", "x"), ("worktree", "add", "-q", tree)):
+            subprocess.run(["git", "-C", repo, *args], check=True, env=env)
         problems = []
-        self.assertEqual(D.project_repos(None, problems), {"app": self.t + "/etc/repo"})
-        self.assertEqual(problems, ["the repository of project other (repo.path) cannot be looked at"])
+        self.assertEqual([os.path.realpath(t) for t in D.worktrees("app", repo, problems)], [os.path.realpath(tree)])
+        os.makedirs(tree + "/.claude")
+        with open(tree + "/.claude/settings.local.json", "w") as f:
+            f.write('{"disableAllHooks": true}')
+        spec = {"keys": [{"key": "/disableAllHooks", "in": "own"}], "sources": {"own": [{"project": ".claude/settings.local.json"}]}}
+        self.project(models={"provider": {"local": "claude-code"}}, repo={"path": repo})
+        looked, values, problems, _ = self.SOURCES(spec, "app")
+        self.assertEqual(([(os.path.realpath(p), on) for p, _, on in values], problems), ([(os.path.realpath(tree) + "/.claude/settings.local.json", True)], []))
+        self.assertIn("app and 1 of its worktrees", looked[0])
+        shutil.rmtree(repo + "/.git")
+        with open(repo + "/.git", "w") as f:
+            f.write("gitdir: /nowhere\n")
+        self.assertEqual(D.worktrees("app", repo, problems), [])
+        self.assertEqual(problems, ["the worktrees of project app cannot be listed"])
 
     def test_a_settings_file_of_undocumented_layout_counts_only_when_it_says_true(self):
         for text, status in (("{}", "unknown"), ('{"allowManagedHooksOnly": false}', "unknown"), ('{"allowManagedHooksOnly": true}', "warn")):

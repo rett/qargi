@@ -671,11 +671,15 @@ def make_member_doctor():
     print("%s: member-sandbox: %s" % ("ok" if ok else "expected", detail))
 
 
+class Unusable(ValueError):
+    """A file that is valid JSON and still does not say what is asked."""
+
+
 def hook_settings(spec, project):
-    """([places looked at], [(place, key of the spec, whether it is on)], [what could not be read]) of barrier.hook_settings here."""
+    """([places looked at], [(place, key of the spec, whether it is on)], [what could not be read], [repositories that are not there]) of barrier.hook_settings here."""
     import guard
 
-    looked, values, problems = [], [], []
+    looked, values, problems, absent = [], [], [], []
 
     def switched(entry, doc):
         """Whether the setting is on, or None when the document does not have it."""
@@ -683,28 +687,28 @@ def hook_settings(spec, project):
         if value is None or isinstance(value, bool):
             return value
         if "item" not in entry:
-            raise ValueError("%s is not true or false" % entry["key"].strip("/"))
+            raise Unusable("%s is neither true nor false" % clean(entry["key"].strip("/"), 80))
         return entry["item"] in value if isinstance(value, list) else True
 
     def read(path, keys, undocumented=False):
         try:
             with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), encoding="utf-8") as f:
                 if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    raise ValueError("no regular file")
+                    raise Unusable("it is no regular file")
                 doc = json.load(f)
             if not isinstance(doc, dict):
-                raise ValueError("not in the expected form")
+                raise Unusable("it is not a JSON object")
             found = [(path, entry, switched(entry, doc)) for entry in keys]
         except (OSError, ValueError, TypeError, RecursionError) as e:
             if isinstance(e, FileNotFoundError) and not os.path.islink(path):
                 return
-            problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
+            problems.append("%s cannot be used (%s)" % (clean(path, 160), e) if isinstance(e, Unusable) else "%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
             return
         if undocumented and not any(on for _, _, on in found):
             problems.append("the layout of %s is not documented" % clean(path, 160))
         values.extend(found)
 
-    repos = None
+    repos, etc = None, os.environ.get("QARGI_HOOK_SETTINGS_ROOT")      # for the tests: the row names the places below it
     for name, sources in spec["sources"].items():
         keys = [entry for entry in spec["keys"] if entry["in"] == name]
         for source in sources:
@@ -715,13 +719,18 @@ def hook_settings(spec, project):
                 continue
             if "project" in source:
                 if repos is None:
-                    repos = project_repos(project, problems)
-                for repo in repos.values():
-                    read(os.path.join(repo, source["project"]), keys)
+                    repos = project_repos(project, problems, absent)
+                    trees = {name: worktrees(name, repo, problems) for name, repo in repos.items()}
+                for name, repo in repos.items():
+                    for top in (repo, *trees[name]):
+                        read(os.path.join(top, source["project"]), keys)
                 if repos:
-                    looked.append("%s in the repository of %s" % (source["project"], ", ".join(sorted(repos))))
+                    looked.append("%s in the repository of %s" % (source["project"], ", ".join(
+                        name + (" and %d of its worktrees" % len(trees[name]) if trees[name] else "") for name in sorted(repos))))
                 continue
             path = os.path.expanduser(source.get("path") or source["dir"])
+            if etc and not (source.get("path") or source["dir"]).startswith("~"):
+                path = os.path.join(etc, path.lstrip("/"))
             moved = os.environ.get(source.get("home_env") or "")
             if moved:
                 path = os.path.join(moved, os.path.basename(path))
@@ -739,11 +748,24 @@ def hook_settings(spec, project):
             for entry in entries:
                 read(os.path.join(path, entry), keys)
     problems.extend("%s is set" % clean(n) for n in spec.get("env", ()) if os.environ.get(n))
-    return looked, values, problems
+    return looked, values, problems, absent
 
 
-def project_repos(project, problems):
-    """{project: its repository} of the project, or of every project; one that cannot be looked at goes to problems."""
+def worktrees(project, repo, problems):
+    """The other work trees of the repository that are there: a session started in one reads the project settings of that one."""
+    if not os.path.lexists(os.path.join(repo, ".git")):
+        return []
+    rc, out, _ = run(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"], env={"LC_ALL": "C"})
+    if rc != 0:
+        problems.append("the worktrees of project %s cannot be listed" % clean(project))
+        return []
+    tops = [line[len("worktree "):] for line in out.split("\0") if line.startswith("worktree ")]
+    return [t for t in tops if os.path.isdir(t) and not os.path.samefile(t, repo)]
+
+
+def project_repos(project, problems, absent):
+    """{project: its repository} of the project, or of every project; one that cannot be looked at goes to problems. Of every project, one whose repository is not
+    there goes to absent: no session starts in it."""
     import paths
     import provider as P
     try:
@@ -760,6 +782,8 @@ def project_repos(project, problems):
         path = os.path.expanduser(path) if isinstance(path, str) else ""
         if os.path.isabs(path) and os.path.isdir(path):
             out[name] = path
+        elif not project and os.path.isabs(path) and not os.path.lexists(path):
+            absent.append(clean(name))
         else:
             problems.append("the repository of project %s (repo.path) cannot be looked at" % clean(name))
     return out
@@ -780,7 +804,7 @@ def managed_hooks(runtime, project=None):
     if not spec:
         return check(name, "unknown", "%s: its definition does not say which settings keep a member's own hook from running (barrier.hook_settings)" % who)
     try:
-        looked, values, problems = hook_settings(spec, project)
+        looked, values, problems, absent = hook_settings(spec, project)
     except (KeyError, TypeError, AttributeError):
         return check(name, "unknown", "%s: barrier.hook_settings of its definition cannot be used" % who)
 
@@ -808,7 +832,7 @@ def managed_hooks(runtime, project=None):
         return check(name, "unknown", "%s: not known whether a setting keeps a member's own hook from running: %s"
                      % (who, "; ".join(problems) or "the definition names no place for this platform"))
     return check(name, "ok", "%s: %s not on in the settings looked at (%s)%s" % (
-        who, ", ".join(dict.fromkeys(named(entry) for entry in spec["keys"])), "; ".join(looked),
+        who, ", ".join(dict.fromkeys(named(entry) for entry in spec["keys"])), "; ".join(looked) + ("; no repository is there for %s" % ", ".join(absent) if absent else ""),
         ". Not seen from here: " + clean(spec["not_seen"], 200) if spec.get("not_seen") else ""))
 
 

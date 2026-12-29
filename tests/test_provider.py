@@ -477,7 +477,12 @@ class Barrier(Tree):
               mock.patch("member_sandbox.probe", return_value=(True, ""))):
             self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "write"),
                              "weak (accepted by %(by)s at %(at)s)" % self.ACC)
-            self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "read-only"), "strong")
+            for row, want in ((None, "strong"), ({"status": "ok", "detail": "x"}, "strong"), ({"status": "warn", "detail": "K in\n/x"}, "unknown (qargi doctor, managed-hooks: K in /x)"),
+                              ({"status": "unknown", "detail": "y"}, "unknown (qargi doctor, managed-hooks: y)")):
+                with mock.patch("doctor.managed_hooks", return_value=row) as looked:
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "read-only"), want)
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "codex", "write"), "strong")
+                looked.assert_called_once_with("claude-code", "alpha")
             self.assertEqual(rolecard.dispatch_sandbox("alpha", "codex", "write"), "strong")
         for answer in (None, "yes", {"local": {}}, {"local": {"codex": self.ACC}}, {"local": {"claude-code": {"by": "me"}}},
                        {"local": {"claude-code": dict(self.ACC, at="yesterday")}}, {"cloud": {"claude-code": self.ACC}},
