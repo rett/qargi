@@ -108,8 +108,10 @@ class Setup:
         if not self.commit:
             self.need("a commit", "the repository has none yet, and a task starts from one: git add and git commit first")
         elif not self.found["long_lived"] and not self.stored:
-            self.need("branches", "none of master, main, trunk or develop is here. Store the project with qargi project attach, name its branch with "
-                                  "qargi project set %s repo.long_lived '[\"BRANCH\"]', then run qargi setup again" % name)
+            self.need("branches", "none of master, main, trunk or develop is here. Three steps: store the project with\n"
+                                  "    qargi project attach%s --name %s --methodology %s\n  name the branch that tasks start from with\n"
+                                  "    qargi project set %s repo.long_lived '[\"BRANCH\"]'\n  then run qargi setup again" % (
+                                      "" if self.dir == "." else " " + shlex.quote(self.dir), name, flow, name))
         url = self.opts.get("--url") or self.found["remote"]
         if not self.stored and urllib.parse.urlsplit(url).scheme in ("http", "https") and "@" in urllib.parse.urlsplit(url).netloc:
             # never shown or stored: what stands before the @ is a sign-in, often a token
@@ -351,7 +353,9 @@ def main(argv):
             s.first_task()
             return 0
         s.bind()
-        words = opts.get("--approved", "")
+        words = opts.get("--approved", "").strip()
+        if "--approved" in opts and not words:
+            return refusal.refuse("approval-missing", [("token", s.token)], verb="setup")
         if not words:
             s.show()
             if "--plan" in opts:

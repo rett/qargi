@@ -366,7 +366,7 @@
       "why": "the owner's words are the approval: a verb that needs them cannot be told they were given",
       "class": "approval",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"verb": "verb", "token": "token"},
       "message": "{verb} needs --approved with the owner's own words",
       "next": {"lead": "show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words", "host": "show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words"}

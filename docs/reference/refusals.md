@@ -55,7 +55,7 @@ compares them with that page.
 | [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
 | [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
-| [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
+| [`approval-missing`](#approval-missing) | approval | 1 | live | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
 | [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review |
 | [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
@@ -433,7 +433,7 @@ compares them with that page.
 
 - Rule: An apply that the owner must approve is given the owner's own words with --approved.
 - Why: the owner's words are the approval: a verb that needs them cannot be told they were given.
-- Exit 1, planned.
+- Exit 1, live.
 - Fields: `verb` (verb), `token` (token).
 - Message: `{verb} needs --approved with the owner's own words`
 - Next, for a lead: show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words
