@@ -1011,6 +1011,20 @@ class Gitleaks(Base):
         self.assertIn("older than 8.27.0", c["detail"])
         self.assertIn("sha256sum -c -", "\n".join(c["fix"]))
 
+    def test_a_good_gitleaks_behind_an_older_one_is_named(self):
+        import gitleaks as GL
+        with tempfile.TemporaryDirectory() as home:
+            old, good = os.path.join(home, "old"), os.path.join(home, ".local/bin")
+            for d, v in ((old, "8.26.0"), (good, "8.30.1")):
+                os.makedirs(d)
+                script(os.path.join(d, "gitleaks"), '#!/bin/sh\necho "gitleaks version %s"\n' % v)
+            with mock.patch.dict(os.environ, HOME=home, PATH=os.pathsep.join((old, good, "/usr/bin"))):
+                c = D.check_gitleaks()
+                self.assertEqual(GL.problem(os.path.join(good, "gitleaks")), None)
+            self.assertEqual(c["status"], "fail", c)
+            self.assertIn("%s/gitleaks is new enough, but PATH finds the older one first and that one is used" % good, c["detail"])
+            self.assertIn("export PATH=", c["fix"][-1])
+
     def test_a_build_without_a_version_that_lacks_what_the_scan_needs_fails(self):
         c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "version is set by build process"\n',
                        pacman='#!/bin/sh\necho "gitleaks 8.30.1-1"\n')

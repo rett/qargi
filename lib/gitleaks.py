@@ -48,6 +48,14 @@ def shown_version(path):
 
 
 def problem(path):
+    why = _problem(path)
+    local = os.path.expanduser("~/.local/bin/gitleaks")
+    if why and os.access(local, os.X_OK) and not os.path.samefile(local, path) and not _problem(local):
+        why += "; %s is new enough, but PATH finds the older one first and that one is used: put ~/.local/bin first on PATH" % local
+    return why
+
+
+def _problem(path):
     found = reported_version(path)
     if found:
         number = tuple(int(x) for x in (found + ".0.0").split(".")[:3])
@@ -66,7 +74,8 @@ def lines(machine=None):
     name = "gitleaks_%s_linux_%s.tar.gz" % (GITLEAKS_VERSION, arch)
     out = ["curl -sSfLO %s/download/v%s/%s" % (RELEASES, GITLEAKS_VERSION, name),
            'echo "%s  %s" | sha256sum -c - && mkdir -p ~/.local/bin && tar -xzf %s -C ~/.local/bin gitleaks' % (SHA256[arch], name, name)]
-    if os.path.expanduser("~/.local/bin") not in os.environ.get("PATH", "").split(os.pathsep):
+    local, first = os.path.expanduser("~/.local/bin"), shutil.which("gitleaks")
+    if local not in os.environ.get("PATH", "").split(os.pathsep) or first and os.path.dirname(first) != local:
         out.append('export PATH="$HOME/.local/bin:$PATH"')
     return out
 

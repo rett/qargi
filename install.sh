@@ -104,11 +104,12 @@ how_to_install() {
 # the tools qargi runs that this machine lacks, and the lines that install them, all at once. ~/.local/bin, where the scanner lines put
 # it, counts before it is on PATH
 checks() {
-  local t v why ok=() miss=()
+  local t v why hidden='' ok=() miss=()
   for t in git jq python3 flock setsid timeout cmp ssh-keygen bwrap gitleaks; do
     if [ "$t" = python3 ] && command -v python3 >/dev/null 2>&1 && ! python_ok; then miss+=("python3 (3.11 or newer)")
     elif [ "$t" = gitleaks ] && python_ok; then
       if why=$(PATH=$HOME/.local/bin:$PATH scanner check); then ok+=("$t")
+        case :$PATH: in *:"$HOME/.local/bin":*) hidden=$(scanner check) && hidden='';; esac
       elif [ -z "${why##*is not installed*}" ]; then miss+=("$t")
       else miss+=("gitleaks ($why)"); fi
     elif ! command -v "$t" >/dev/null 2>&1; then miss+=("$t")
@@ -117,6 +118,7 @@ checks() {
     else ok+=("$t"); fi
   done
   [ -z "${1:-}" ] || { echo "checking this machine"; echo "  ok       $(commas "${ok[@]}")"; }
+  [ -z "$hidden" ] || printf '%s\n' "$hidden" '    export PATH="$HOME/.local/bin:$PATH"'
   [ ${#miss[@]} -gt 0 ] || return 0
   echo "  missing  $(commas "${miss[@]}")"
   how_to_install "${miss[@]}"
