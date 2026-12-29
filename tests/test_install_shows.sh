@@ -74,7 +74,8 @@ out=$(inst --user --uninstall 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$H/.local/bin" ] && [ ! -e "$R" ] && [ ! -e "$H/.qargi/config/install.json" ]; } && ok "uninstall from the command-only state removes what was recorded" || no "uninstall command only (rc=$rc): $out"
 H=$T/home3; mkdir -p "$H"
 PATH=$(python3 -I tests/hermetic.py hide "$T/nocodex" codex); out=$(inst --user 2>&1); rc=$?; PATH=$ALL
-{ [ "$rc" = 0 ] && [ -L "$H/.claude/skills/qargi-task" ] && [ ! -e "$H/.codex" ] && grep -q "agent programs found on PATH: claude -> claude-code$" <<<"$out"; } \
+{ [ "$rc" = 0 ] && [ -L "$H/.claude/skills/qargi-task" ] && [ ! -e "$H/.codex" ] && grep -q "agent programs found on PATH: claude -> claude-code$" <<<"$out" \
+  && grep -q "^next: cd your-repository && qargi setup " <<<"$out" && ! grep -q "qargi agent add" <<<"$out"; } \
   && ok "with one program on PATH only that runtime's skills" || no "claude only (rc=$rc): $out"
 out=$(inst --user 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$H/.codex" ]; } && ok "and a later bare run keeps to the recorded runtime" || no "rerun added codex (rc=$rc): $out"

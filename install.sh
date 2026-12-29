@@ -417,8 +417,7 @@ fi
 
 [ "$mode" != user ] || checks
 if [ -n "$runs" ]; then
-  echo "next: create the members that do the work, with names you choose, for example:"
-  echo "  qargi agent add worker --project NAME    (and reviewer: qargi agent add reviewer --project NAME)"
+  echo "next: cd your-repository && qargi setup    (it shows a plan, and stores nothing before you approve it)"
 else
   echo "next: qargi try    (a first task from start to end, which needs no agent program)"
 fi
