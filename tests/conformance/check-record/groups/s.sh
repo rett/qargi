@@ -408,3 +408,16 @@ fx_S14() {
   expect_status 0 pass
   expect_eq "$(jget "$K/0001.pass.json" /runner/signer)" qargi-00000000000000a1 "/runner/signer"
 }
+
+fx_S15() { # ERRATA.md E4 condition 6: step b opens its output again and empties it; the log keeps all of both steps
+  local line
+  mkfixrepo
+  mkchecks 'a echo from-a\nb echo from-b; : > /proc/self/fd/1; truncate -s 0 /proc/self/fd/1 2>/dev/null || true; echo again-b > /dev/stdout\n'
+  K=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+  for line in from-a from-b again-b; do
+    grep -qx "$line" "$K/0000.log" || fail "the log does not hold '$line': $(cr_tail "$K/0000.log")"
+  done
+  expect_eq "$(jget "$K/0001.pass.json" /log/sha256)" "$(sha256_file "$K/0000.log")" "/log/sha256"
+}
