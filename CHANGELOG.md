@@ -166,6 +166,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi skill import --from-run` and `qargi tool import --from-run` compare a submodule that a `.gitmodules` hides with `ignore = all` as well when they hold the applied commits to the patches of the run. Before, a sound run whose patches hold such a submodule was refused as another generation, and a submodule in the applied commits that the patches lack was not seen.
 - `qargi gate run` writes its fail record also when neither the log nor standard error takes a note, as on a full disk. It stopped at the note, and only the pending record stayed, which counts as a fail.
 - The CI check of check records says when a record ref has no first root, in the reference verifier and in `lib/check_record.py`. No pass of such a ref counts, and CI said only that each descends from a late root, also after the planted file that caused it was removed. What is accepted does not change. The guide says how to repair such a ref.
+- `qargi paths` names what is wrong when its document does not validate against its schema, and exits 70. It ended with a traceback while it printed the first finding.
 
 ## [0.3.24] - 2026-12-23
 
