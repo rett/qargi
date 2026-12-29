@@ -5,13 +5,11 @@ usage: run_owner.py reassign|forget RUN
 
 Two files tie them, one named after each. link(2) makes a file whole and only once, so of two hooks one wins without a lock. The agent's comes first: a hook that
 dies before the second leaves an agent that can finish its claim and a run that is still free."""
-import hashlib
 import json
 import os
 import re
 import stat
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,6 +33,7 @@ def base():
 
 
 def half(kind, name):
+    import hashlib                                             # here and in write(), not at the top: the guard imports this module before every call
     return os.path.join(base(), kind, hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest() + ".json")
 
 
@@ -86,6 +85,7 @@ def read(path):
 
 
 def write(path, doc, replace=False):
+    import tempfile
     temp = None
     try:
         fd, temp = tempfile.mkstemp(prefix=TEMP, dir=os.path.dirname(path))
