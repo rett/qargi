@@ -14,7 +14,7 @@
 # the application ssh:qargi-owner, owner keys of three types (sk-ed25519 and sk-ecdsa with touch and PIN, flags 0x05; software
 # ssh-ed25519) and the strict grammar of the owner signers file. The sk signatures are made by skforge.py (test-only credentials derived
 # from public labels: no device, no private key in the repository); ssh-keygen authenticates them. The mode without --policy is the
-# spec's and stays as Y02 to Y07 test it; Y12, Y15, Y22 and Y23 show commits it accepts and the policy refuses. Y29 and later test
+# spec's and stays as Y02 to Y07 test it; Y12, Y15 and Y22 show commits it accepts and the policy refuses. Y29 and later test
 # ERRATA.md E4 in both modes.
 
 # ---- helpers ------------------------------------------------------------------------------------------------------------------------
@@ -447,9 +447,9 @@ fx_Y22() {
   y_expect accepted
 }
 
-# Y23 the exact commit: with a replacement ref that puts an owner-signed commit in the place of the unsigned C, the policy reads C's own
-# bytes and rejects it (item 3: no signature), where the mode without --policy reads the replacement and accepts. A commit named by a
-# ref instead of its object id, and a repository with a grafts file, are usage errors (exit 2).
+# Y23 the exact commit: with a replacement ref that puts an owner-signed commit in the place of the unsigned C, both modes read C's own
+# bytes and reject it (item 3: no signature). A commit named by a ref instead of its object id, and a repository with a grafts file,
+# are usage errors (exit 2).
 fx_Y23() {
   local c s grafts
   fx_unsandboxed
@@ -458,7 +458,7 @@ fx_Y23() {
   s=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
   cr_git -C "$REPO" replace "$c" "$s" || fail "cannot make the replacement ref"
   y_bootstrap "$c"
-  y_expect accepted
+  y_expect rejected
   y_policy "$c"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 3: the commit carries no single commit signature' "$Y_OUT" ||
     fail "the policy did not read the commit's own bytes (exit $Y_RC): $(cr_tail "$Y_OUT")"
