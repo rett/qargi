@@ -366,7 +366,7 @@
       "why": "the owner's words are the approval: a verb that needs them cannot be told they were given",
       "class": "approval",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"verb": "verb", "token": "token"},
       "message": "{verb} needs --approved with the owner's own words",
       "next": {"lead": "show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words", "host": "show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words"}
@@ -3872,6 +3872,19 @@
       "next": {
         "lead": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report",
         "host": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report"
+      }
+    },
+    "repo-url-sign-in": {
+      "rule": "The stored address of a repository holds no sign-in",
+      "why": "the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "from": "enum:origin,option,stored"},
+      "message": "{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored",
+      "next": {
+        "lead": "run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git",
+        "host": "run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git"
       }
     },
     "project-no-url": {

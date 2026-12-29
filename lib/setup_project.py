@@ -9,7 +9,6 @@ import re
 import shlex
 import subprocess
 import sys
-import urllib.parse
 
 import attach
 import codex_version
@@ -108,11 +107,11 @@ class Setup:
         if not self.commit:
             self.need("a commit", "the repository has none yet, and a task starts from one: git add and git commit first")
         elif not self.found["long_lived"] and not self.stored:
-            self.need("branches", "none of master, main, trunk or develop is here. Store the project with qargi project attach, name its branch with "
-                                  "qargi project set %s repo.long_lived '[\"BRANCH\"]', then run qargi setup again" % name)
-        url = self.opts.get("--url") or self.found["remote"]
-        if not self.stored and urllib.parse.urlsplit(url).scheme in ("http", "https") and "@" in urllib.parse.urlsplit(url).netloc:
-            # never shown or stored: what stands before the @ is a sign-in, often a token
+            self.need("branches", "none of master, main, trunk or develop is here. Three steps: store the project with\n"
+                                  "    qargi project attach%s --name %s --methodology %s\n  name the branch that tasks start from with\n"
+                                  "    qargi project set %s repo.long_lived '[\"BRANCH\"]'\n  then run qargi setup again" % (
+                                      "" if self.dir == "." else " " + shlex.quote(self.dir), name, flow, name))
+        if not self.stored and (attach.holds_sign_in(self.opts["--url"]) if "--url" in self.opts else self.found["sign_in"]):
             self.need("url", "the address of the repository holds a sign-in, which is not stored. Give it without: --url https://HOST/OWNER/REPO")
         if self.stored:
             self.same_as_stored()
@@ -121,7 +120,7 @@ class Setup:
         s = self.stored
         for flag, key, value in (("--url", "repo.url", s["repo"].get("url")), ("--flow", "methodology", s.get("methodology")), ("--test", "test_command", s.get("test_command"))):
             if flag in self.opts and self.opts[flag] != value:
-                raise Stop("%s is stored with %s %s, and setup changes no stored answer: qargi project set %s %s VALUE" % (self.name, key, json.dumps(value), self.name, key))
+                raise Stop("%s is stored with %s %s, and setup changes no stored answer: qargi project set %s %s VALUE" % (self.name, key, json.dumps(url_shown(value)), self.name, key))
 
     def read_agent(self):
         """The members' runtime: the stored one, else a shipped one whose program is on PATH."""
@@ -229,7 +228,7 @@ class Setup:
         a = self.answers if hasattr(self, "answers") else self.stored or {"repo": {"url": "", "long_lived": self.found["long_lived"]}, "test_command": self.opts.get("--test") or self.found["test_command"]}
         held = "stored" if self.stored else ""
         say("qargi setup: read %s. Nothing is changed yet.\n\nfound" % self.top)
-        row("name", self.name, held or ("given" if "--name" in self.opts else "from the remote" if self.found["remote"] else "the directory's name"), "--name NAME")
+        row("name", self.name, held or ("given" if "--name" in self.opts else "from the remote" if self.found["remote"] and not self.found["sign_in"] else "the directory's name"), "--name NAME")
         row("branches", ", ".join(a["repo"]["long_lived"]) or "none", "%s: tasks start from %s" % (self.flow, self.base or "a commit"), "--flow %s" % ("plain" if self.flow == "gitflow" else "gitflow"))
         test = a.get("test_command")
         row("test command", test or "none", held or ("given" if "--test" in self.opts else self.found["test_command_from"]) if test else "none recognised; tasks work without it", "--test 'COMMAND'")
@@ -239,7 +238,7 @@ class Setup:
             row("agent program", "none", "no %s on PATH: stored without one" % self.looked.replace(", ", " or "))
         if not any(n == "url" for n, _ in self.needed):
             url = a["repo"].get("url") or self.opts.get("--url") or self.found["url"]
-            row("remote", url or "none", held or ("" if url else "a local repository is fine; cloud agents need a URL"), "--url URL")
+            row("remote", url_shown(url) or "none", held or ("" if url else "a local repository is fine; cloud agents need a URL"), "--url URL")
         if self.needed:
             say("\nneeded")
             for name, why in self.needed:
@@ -307,6 +306,10 @@ class Setup:
         say("  qargi local run $RUN && qargi local verify $RUN\n  qargi review check $RUN/out && qargi review apply $RUN")
 
 
+def url_shown(value):
+    return "(holds a sign-in)" if isinstance(value, str) and attach.holds_sign_in(value) else value
+
+
 def shown(words):
     return [shlex.quote(w) for w in words]
 
@@ -351,7 +354,9 @@ def main(argv):
             s.first_task()
             return 0
         s.bind()
-        words = opts.get("--approved", "")
+        words = opts.get("--approved", "").strip()
+        if "--approved" in opts and not words:
+            return refusal.refuse("approval-missing", [("token", s.token)], verb="setup")
         if not words:
             s.show()
             if "--plan" in opts:

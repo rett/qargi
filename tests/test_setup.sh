@@ -56,6 +56,11 @@ su a "claude codex" "$T/mk"; held "two agent programs" "agent program +2 found: 
 su a "claude codex" "$T/mk" --plan 0123456789ab --approved go; held "and with words" "nothing stored"
 git init -q -b main "$T/empty"; su a codex "$T/empty"; held "a repository without a commit" "a commit +the repository has none yet"
 repo "$T/odd" a x; git -C "$T/odd" branch -m work; su a codex "$T/odd"; held "no known branch" "none of master, main, trunk or develop"
+# the steps the message gives, run as they are printed
+route() { (cd "$T/odd" && PATH=$T/codex:$NONE QARGI_HOME=$T/g eval "$1" 2>&1); }
+step=$(sed -n "s#^    qargi \\(project attach .*\\)#$DA \\1#p" <<<"$OUT"); name=$(sed -n "s#^    qargi \\(project set .*\\)#$DA \\1#p" <<<"$OUT")
+t=$(route "$step" | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p'); { route "$step --plan $t --approved go" && route "${name/BRANCH/work}"; } > "$T/route"
+su g codex "$T/odd"; { [ $RC = 0 ] && [ -n "$(tok)" ] && grep -Eq "^  branches +work +plain: tasks start from work " <<<"$OUT"; } && ok "the steps that message gives lead to a plan" || no "route (rc=$RC): $(cat "$T/route") $OUT"
 repo "$T/tokenurl" a x; git -C "$T/tokenurl" remote add origin https://me:s3cret@example.net/acme/x.git
 su a codex "$T/tokenurl"; held "an origin with a sign-in" "--url https://HOST/OWNER/REPO"
 grep -q s3cret <<<"$OUT" && no "the sign-in was printed" || ok "and the sign-in is not printed"
@@ -76,7 +81,17 @@ A=(project attach "$M" --name mk --methodology plain --provider-local claude-cod
 h=$(hand "${A[@]}" | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p'); { hand "${A[@]}" --plan "$h" --approved go && hand agent add worker --project mk && hand agent add reviewer --project mk; } >/dev/null || no "by hand"
 cp -r "$M/.claude" "$T/handfiles"; rm -r "$M/.claude"; : > "$M/.git/info/exclude"
 su a claude "$M" --plan "$t"; { [ $RC = 1 ] && [ -z "$(stored a)" ]; } && ok "a token without words stores nothing" || no "token alone (rc=$RC): $OUT"
-su a claude "$M" --plan "$t" --approved '  '; [ -z "$(stored a)" ] && ok "blank words are none" || no "blank words"
+# blank HOME WHAT CHECK: blank words, through bin/qargi and as the verb itself gets them, with the token of the plan in t
+blank() {
+  local h=$1 d=$2 p; shift 2
+  su "$h" claude "$d" --plan "$t" --approved '  '; { [ $RC = 1 ] && grep -qF "[approval-missing]" <<<"$OUT" && "$@"; } || return 1
+  for p in '  ' $'\t'; do
+    OUT=$(cd "$d" && PATH=$T/claude:$NONE QARGI_HOME=$T/$h python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import setup_project; sys.exit(setup_project.main(sys.argv[1:]))' "$ROOT/lib" --plan "$t" --approved "$p" 2>&1); RC=$?
+    { [ $RC = 1 ] && grep -qF "[approval-missing]" <<<"$OUT" && "$@"; } || return 1
+  done
+}
+unstored() { [ -z "$(stored a)" ] && [ ! -e "$M/.claude" ]; }
+blank a "$M" unstored && ok "blank words are refused, and a new project is not stored" || no "blank words, new project (rc=$RC): $OUT"
 su a claude "$M" --approved go; { [ $RC = 1 ] && grep -qF "[plan-missing]" <<<"$OUT" && [ -z "$(stored a)" ]; } && ok "words without a token store nothing" || no "words alone (rc=$RC): $OUT"
 OUT=$(cd "$M" && QARGI_MEMBER_RUN=$T/run PATH=$T/claude:$NONE QARGI_HOME=$T/a $DA setup --plan "$t" --approved go 2>&1); RC=$?
 { [ $RC = 2 ] && grep -qF "[member-lead-verb]" <<<"$OUT" && [ -z "$(stored a)" ]; } && ok "a member run is refused" || no "member (rc=$RC): $OUT"
@@ -107,6 +122,9 @@ repo "$T/half" Makefile 'test:\n\ttrue\n'; echo x > "$T/half/.claude"; su c clau
   && ok "a step that fails: what is stored, what is not, and how to go on" || no "half way (rc=$RC): $OUT"
 rm "$T/half/.claude"; su c claude "$T/half"; t=$(tok)
 { [ $RC = 0 ] && ! grep -q "qargi project attach" <<<"$OUT" && grep -q "one approval for these 2 commands" <<<"$OUT"; } && ok "the next plan holds what is left" || no "next plan (rc=$RC): $OUT"
+kept=$(cat "$T/c/config/agents.json" "$T/c/state/audit.log")
+unchanged() { [ ! -e "$T/half/.claude" ] && [ "$(cat "$T/c/config/agents.json" "$T/c/state/audit.log")" = "$kept" ]; }
+blank c "$T/half" unchanged && ok "blank words are refused with only the members left to add, and none is added" || no "blank words, stored project (rc=$RC): $OUT"
 su c claude "$T/half" --plan "$t" --approved go; { [ $RC = 0 ] && [ -f "$T/half/.claude/agents/reviewer.md" ]; } && ok "and its approval completes the set-up" || no "completed (rc=$RC): $OUT"
 
 repo "$T/own" .claude/agents/reviewer.md 'mine\n'; su d claude "$T/own"; t=$(tok); su d claude "$T/own" --plan "$t" --approved go

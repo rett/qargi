@@ -5,15 +5,15 @@
                                                    print JSON: what was found, the draft answers, the gaps, the questions
   attach.py check-provider [--provider P | --provider-local L --provider-cloud C]
                                                    exit 1 and the reason when a provider named there cannot be used (nothing is written)
+  attach.py holds-sign-in < URL                    exit 0: it does, 3: it does not
   attach.py adopt-plan PROJECT ANSWERS [--methodology M]   print JSON: the safe gaps `qargi project adopt` would close (reads only)
   attach.py adopt-apply PROJECT ANSWERS < PLAN          create what that plan lists (stdin is the plan adopt-plan printed)
 
 detect only reads DIR (files and `git` queries). The draft answers are what `qargi project init` would store; the gaps are what
 the chosen methodology has that the repository lacks (`qargi project adopt` closes the safe ones, as a branch to review); the
-questions are the facts it could not determine. There is no default provider: models.provider (and the roles' models, which are the provider's)
-is in the draft only when --provider (one name for both surfaces) or --provider-local / --provider-cloud (the object form, one runtime per
-surface) names one; otherwise a question says so, and a surface the object leaves out is a question too. Nothing is written by detect or adopt-plan, and nothing about the project goes
-into its repository.
+questions are what it could not determine. No provider is the default: models.provider (and the roles' models, which are the provider's)
+is in the draft only when --provider (both surfaces) or --provider-local / --provider-cloud (one runtime per surface) names one; a surface
+without one is a question. Nothing is written by detect or adopt-plan, and nothing about the project goes into its repository.
 
 adopt-apply writes exactly two kinds of thing: local branches that did not exist (git branch, never -f), and one commit of
 files that did not exist, made with git plumbing in a temporary index on a new branch, so the checked-out branch, the index
@@ -163,9 +163,20 @@ def integration_ref(d, long_lived, branches):
     return "", "no commit yet"
 
 
+def holds_sign_in(url):
+    """An http address with a user name counts too (often a token), and a password with an unescaped /, at which a parser ends the host."""
+    m = re.match(r"\s*([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)", url, re.I | re.S)
+    if not m:
+        return False
+    scheme, authority, rest = m.group(1).lower(), m.group(2), m.group(3)
+    user, at, _ = authority.rpartition("@")
+    cut = not at and "@" in rest and re.search(r":(?!\d*$)[^\]]*$", authority) is not None
+    return cut or ":" in user or scheme in ("http", "https") and (bool(at) or "?" in rest)
+
+
 def project_name(d, remote):
     base = ""
-    if remote:
+    if remote and not holds_sign_in(remote):         # a part of it could end up in the name
         base = re.sub(r"\.git$", "", remote.rstrip("/").split("/")[-1].split(":")[-1])
     base = base or os.path.basename(d.rstrip("/"))
     name = re.sub(r"[^a-z0-9]", "", base.lower())
@@ -371,6 +382,9 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
         "url": https_url(remote) if remote else "", "env": ev["found"],
     }
     pname = name or project_name(dpath, remote)
+    found["sign_in"] = holds_sign_in(remote)
+    if found["sign_in"]:
+        remote, found["remote"], found["url"] = "", "(an address with a sign-in, not shown)", ""
     questions = []
     if not remote:
         questions.append("repo.url: the repository has no origin remote, so none is stored and the project is of this machine only. Cloud agents need one: --url URL, or later qargi project set %s repo.url URL" % pname)
@@ -697,6 +711,8 @@ def adopt_apply(project, answers_file, plan):
 
 
 def main(argv):
+    if argv == ["holds-sign-in"]:
+        return sys.exit(0 if holds_sign_in(sys.stdin.read()) else 3)
     if argv and argv[0] in ("adopt-plan", "adopt-apply"):
         if len(argv) < 3:
             raise SystemExit("usage: attach.py %s PROJECT ANSWERS [--methodology M]" % argv[0])
