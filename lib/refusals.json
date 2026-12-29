@@ -1646,6 +1646,7 @@
       "message": "a member may not work in this run",
       "next": {"lead": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP", "host": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP"},
       "sites": [
+        {"verbs": ["guard"], "text": "[member-box-run] qargi guard: the lead's registry says that the run RUN this call is made in is a run of project \"OTHER\", not of PROJECT."},
         {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."},
         {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows."}
       ]
@@ -1677,6 +1678,70 @@
       "next": {"lead": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)", "host": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)"},
       "sites": [
         {"verbs": ["guard"], "text": "[member-hook-stale] qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (QARGI_MEMBER_RUN is set), so the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed (qargi agent refresh NAME --project P), which writes its project and roles into the hook command."}
+      ]
+    },
+    "member-managed": {
+      "rule": "Under a managed hook every call is tied to one registered member, or refused",
+      "why": "where managed settings let only the administrator's hooks run, the member's own hook command, which names its project, roles and class, does not run; the managed hook knows the member by name and by the directory of its session, and members of several projects have the same name",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a managed hook's call cannot be tied to one registered member",
+      "next": {"lead": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project", "host": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: no project has a member \"NAME\", so nothing says what it may do; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to no registered project, and the member \"NAME\" is one of PROJECTS; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to project OTHER, and the member \"NAME\" is one of PROJECTS; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to more than one project (PROJECTS), and the member \"NAME\" is one of PROJECTS; refusing the call."}
+      ]
+    },
+    "member-managed-record": {
+      "rule": "Under a managed hook the records that say what a member may do are readable and valid",
+      "why": "the project, the roles and the class of a call come from the registry of members, the answers of the projects and the roles; with one of them unreadable the call could be judged more loosely than the member's own hook would",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a record a managed hook's call is judged by cannot be used",
+      "next": {"lead": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)", "host": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the registry of members (agents.json) cannot be read (REASON); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the registry of members (agents.json) is not in the current shape; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the registry of members gives \"NAME\" of project PROJECT no valid roles; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the answers of project PROJECT cannot be read (REASON); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the role ROLE cannot be read (REASON); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the member \"NAME\" of project PROJECT is not a member of the runtime RUNTIME; refusing the call."}
+      ]
+    },
+    "member-managed-hook": {
+      "rule": "A managed hook hands over what the guard finds the member by",
+      "why": "the guard takes the member's name from the hook's input and the directory of the session from the hook's environment; without them nothing reliable says whose the call is",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the managed hook does not give the guard what it needs",
+      "next": {"lead": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)", "host": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: the hook's input names no member (/agent_type is missing, empty or no text); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: VARIABLE, which names the directory the session was started in, is not set to an absolute path in the environment of the hook; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: the definition of the runtime RUNTIME does not say where its hook names the member (barrier.hook.member_pointer); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: the runtime's definition names no variable for the directory of the session (barrier.hook.project_dir_env); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: --managed takes no option but --provider NAME (the member's project, roles and class come from the registry of members); refusing every call until the hook command is fixed."}
+      ]
+    },
+    "member-managed-variable": {
+      "rule": "Under a managed hook a command outside the envelope expands no variable the hook does not see",
+      "why": "the managed hook may run without the environment of the member's shell, so a variable that names a key or a record of the lead would pass where the member's own hook refuses it",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the command expands a variable the managed hook does not see",
+      "next": {"lead": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool", "host": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: the command expands the variable NAME, whose value the managed hook does not see, so the guard cannot tell what the command names; refusing the call."}
       ]
     },
     "seat-record-invalid": {
@@ -3556,7 +3621,7 @@
       "status": "live",
       "fields": {
         "verb": "verb",
-        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size"
+        "cause": "enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,message,head-differs,feature-not-passed,members,request-path,screen,review,size"
       },
       "message": "{verb}: the commits do not fit a push request ({cause}); nothing was sent",
       "next": {
@@ -3571,10 +3636,10 @@
       "exit": 1,
       "status": "live",
       "fields": {},
-      "message": "nothing shows that feature finish made this merge; nothing was sent",
+      "message": "only feature finish sends this merge, and nothing shows that it did all of its checks for this request; nothing was sent",
       "next": {
-        "lead": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand",
-        "host": "qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand"
+        "lead": "run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand",
+        "host": "run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand"
       }
     },
     "push-request-final": {
@@ -3585,9 +3650,9 @@
       "status": "live",
       "fields": {
         "branch": "ref",
-        "word": "enum:run-failed,not-supported"
+        "word": "enum:run-failed,not-supported,ended"
       },
-      "message": "{branch}: this commit was answered {word}, which a further request does not change; nothing was sent",
+      "message": "{branch}: no further request can change what became of this commit ({word}); nothing was sent",
       "next": {
         "lead": "do what the line under more says; a new commit is verified and requested",
         "host": "do what the line under more says; a new commit is verified and requested"
@@ -3663,8 +3728,8 @@
       "fields": {},
       "message": "the mailbox of the answers cannot be read; nothing was sent",
       "next": {
-        "lead": "see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it",
-        "host": "see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it"
+        "lead": "see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it. While a finish waits, the answer push_request cannot be changed: put a directory that was moved back at its path, with its files. When it is gone for good, its answers are lost: make an empty one there, and before any other call a person looks at origin and ends the finish with qargi feature finish NAME --origin-has or --origin-lacks",
+        "host": "see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it. While a finish waits, the answer push_request cannot be changed: put a directory that was moved back at its path, with its files. When it is gone for good, its answers are lost: make an empty one there, and before any other call a person looks at origin and ends the finish with qargi feature finish NAME --origin-has or --origin-lacks"
       }
     },
     "push-request-record": {
@@ -3691,6 +3756,122 @@
       "next": {
         "lead": "qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one",
         "host": "qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one"
+      }
+    },
+    "finish-request-record": {
+      "rule": "a finish that waits for origin is gone on with from its record, or not at all",
+      "why": "the record says which merge was sent to origin; one that is damaged or of another version must not be taken for none, or a second merge would be made",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "the record of this finish cannot be used; nothing was changed",
+      "next": {
+        "lead": "use the version of qargi that wrote it. When the record is damaged, show the person the line above: they look at what origin's develop holds before anybody removes the file",
+        "host": "use the version of qargi that wrote it. When the record is damaged, show the person the line above: they look at what origin's develop holds before anybody removes the file"
+      }
+    },
+    "finish-request-base": {
+      "rule": "a finish for a push request starts from the commit that origin's develop is known to have",
+      "why": "the push then holds the reviewed feature and its merge and nothing else; origin cannot be asked from here, so what an answer said or refs/remotes/origin/develop shows is what counts",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "cause": "enum:unknown,differs"
+      },
+      "message": "develop here is not known to be where origin's develop is ({cause}); nothing was changed",
+      "next": {
+        "lead": "bring in what origin holds, so that refs/remotes/origin/develop stands there, and develop here to the same commit; then qargi feature sync NAME, verify and request it again",
+        "host": "bring in what origin holds, so that refs/remotes/origin/develop stands there, and develop here to the same commit; then qargi feature sync NAME, verify and request it again"
+      }
+    },
+    "finish-request-setting": {
+      "rule": "no other project setting contradicts push_request",
+      "why": "with branches.push_develop false nobody meant develop to reach origin, and a request would send it there; the shared marshal writes to origin on nearly every action, which this seat cannot",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "cause": "enum:push-develop,marshal"
+      },
+      "message": "a setting of the project contradicts push_request ({cause}); nothing was changed",
+      "next": {
+        "lead": "ask the owner which of the two holds. For push-develop: qargi project unset PROJECT push_request, or qargi project set PROJECT branches.push_develop true (feature finish still pushes nothing itself while push_request is set). For marshal: qargi marshal disable",
+        "host": "ask the owner which of the two holds. For push-develop: qargi project unset PROJECT push_request, or qargi project set PROJECT branches.push_develop true (feature finish still pushes nothing itself while push_request is set). For marshal: qargi marshal disable"
+      }
+    },
+    "develop-next-busy": {
+      "rule": "one merge into develop waits for origin at a time",
+      "why": "the second would need the first as its parent, and nobody knows yet whether origin takes that one",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "the finish of {branch} waits for origin; nothing was changed",
+      "next": {
+        "lead": "go on with the finish that waits (qargi feature finish with its name). After it has landed, sync this feature, verify and request it, then finish it",
+        "host": "go on with the finish that waits (qargi feature finish with its name). After it has landed, sync this feature, verify and request it, then finish it"
+      }
+    },
+    "develop-next-unknown": {
+      "rule": "only feature finish moves the branch where a merge waits for origin",
+      "why": "a commit there that no finish explains is somebody's work, or a merge that passed no check: it is neither sent nor overwritten",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "commit": "sha"
+      },
+      "message": "the branch of the waiting merge stands at {commit}, which no finish here explains; nothing was changed",
+      "next": {
+        "lead": "see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again",
+        "host": "see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again"
+      }
+    },
+    "develop-next-moved": {
+      "rule": "develop here goes forward to the merge that origin took, and is never reset",
+      "why": "commits that develop here gained meanwhile would be lost, and origin does not have them",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "branch": "ref"
+      },
+      "message": "origin took the merge of {branch}, and develop here has other commits since; develop was not moved",
+      "next": {
+        "lead": "show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again",
+        "host": "show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again"
+      }
+    },
+    "finish-request-waits": {
+      "rule": "while a finish waits for origin, its record stays where it is, under a version that can read it",
+      "why": "the record alone says which merge was sent; elsewhere, or under a version without this finish, the merge would land on origin and nobody here would know it",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {},
+      "message": "a finish waits for origin; nothing was changed",
+      "next": {
+        "lead": "end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits",
+        "host": "end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits"
+      }
+    },
+    "develop-run-failed": {
+      "rule": "while the run of a merge that origin holds has failed, only the feature that mends develop is finished",
+      "why": "another merge on top hides which change broke develop",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "commit": "sha"
+      },
+      "message": "the run of develop failed at {commit}; nothing was changed",
+      "next": {
+        "lead": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report",
+        "host": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report"
       }
     }
   }

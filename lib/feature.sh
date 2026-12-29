@@ -68,7 +68,7 @@
 verb=${1:-}; shift || true
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="feature $verb"
-NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT='' SCRATCH='' NOREVIEW=''
+NAME_ARG='' EXTRA='' PROJ='' PLAN_ARG='' APPROVED='' KEEP='' RESOLVED='' PURPOSE='' WORKTREE='' ASSUME_UNREACHABLE='' WAIVE_ENV='' WAIVE_SET='' DRY_RUN='' QUEUE_WAIT='' EXPECT_TREE='' ON_DEST='' AGAIN='' CHECKPOINT='' SCRATCH='' NOREVIEW='' FIXES='' GIVEUP='' ENDED=''
 # shellcheck disable=SC2034  # WAIVE_ENV and WAIVE_SET are read by suite_env_prepare (gitflow.sh)
 while [ $# -gt 0 ]; do
   case $1 in
@@ -79,6 +79,9 @@ while [ $# -gt 0 ]; do
     --again) AGAIN=1; shift;;
     --scratch) need_val "$1" $#; SCRATCH=$2; shift 2;;
     --checkpoint) CHECKPOINT=1; shift;;
+    --fixes-develop) FIXES=1; shift;;
+    --give-up) GIVEUP=1; shift;;
+    --origin-has|--origin-lacks) [ -z "$ENDED" ] || usage_die "--origin-has and --origin-lacks exclude each other"; ENDED=${1#--origin-}; shift;;
     --project) need_val "$1" $#; PROJ=$2; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; --keep) KEEP=1; shift;; --without-review) NOREVIEW=1; shift;; --resolved) RESOLVED=1; shift;; --purpose) need_val "$1" $#; PURPOSE=$2; shift 2;; --worktree) WORKTREE=1; shift;; --assume-unreachable-ok) ASSUME_UNREACHABLE=1; shift;; --dry-run) DRY_RUN=1; shift;;
     -*) usage_die "unknown option $1";;
     *) if [ -z "$NAME_ARG" ]; then NAME_ARG=$1; else EXTRA=$1; fi; shift;;
@@ -101,10 +104,13 @@ export RESOLVED
 [ -z "$ON_DEST" ] || [ -z "$WAIVE_SET" ] || usage_die "--waive-environment does not go with --on: a part of verify.environment is waived for a run on this host only"
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
 [ -z "$NOREVIEW" ] || [ "$verb" = finish ] || usage_die "--without-review belongs to feature finish"
+[ -z "$FIXES$GIVEUP$ENDED" ] || [ "$verb" = finish ] || usage_die "--fixes-develop, --give-up, --origin-has and --origin-lacks belong to feature finish"
+[ -z "$GIVEUP" ] || [ -z "$ENDED$PLAN_ARG$APPROVED$FIXES" ] || usage_die "--give-up goes alone"
 [ -z "$EXPECT_TREE" ] || [ "$verb" = merge ] || [ "$verb" = finish ] || usage_die "--expect-tree belongs to feature merge and feature finish"
 case $verb in start|sync|merge|review|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, review, verify and finish";; esac
 . "$(dirname "$0")/gitflow.sh"
 . "$(dirname "$0")/feature_review.sh"
+. "$(dirname "$0")/finish_request.sh"
 [ -z "$ON_DEST" ] || { . "$(dirname "$0")/suite_on.sh"; on_not_member; }
 # shellcheck disable=SC2034  # MERGE_EXPECT_TREE is read by merge_step (gitflow.sh)
 MERGE_EXPECT_TREE=$EXPECT_TREE   # it refuses a merge whose tree is not this one before it returns, so no ref moves
@@ -579,7 +585,7 @@ join_plan() {
   JMEMB='[]'
   for i in "${!JN[@]}"; do
     n=${JN[i]} cur=${JC[i]} rd='' JRNOTE[i]=''
-    if [ -n "$cur" ] && [ -z "$KEEP" ] && [ "$DELETE_MERGED" = local+remote ] && g remote get-url origin >/dev/null 2>&1; then
+    if [ -n "$cur" ] && [ -z "$KEEP$FR" ] && [ "$DELETE_MERGED" = local+remote ] && g remote get-url origin >/dev/null 2>&1; then
       remote_tip "feature/$n"
       case $RSTATE in
         found) if g merge-base --is-ancestor "$RTIP" "$cur" 2>/dev/null; then rd=$RTIP JRDEL=1; else JRNOTE[i]="origin/feature/$n (${RTIP:0:7}) has commits the member lacks: it is not deleted there"; fi;;
@@ -993,6 +999,7 @@ feature_finish_tail() {
       skips_reference_keep "$(intent_get "$key" '.ctx.facts.skips? // ""')" <<<"$carried"
     fi
     intent_mark "$key" refs
+    [ -z "$FR_LAND" ] || intent_update "$key" '.phase = "landed"'
   fi
   if [ -z "$KEEP" ] && ! intent_marked "$key" branch; then
     # commits the lead made on the branch with git moved it without a journal line, so the journal is first brought up to the merged head (journal_reach):
@@ -1031,7 +1038,8 @@ feature_finish_tail() {
       fi
     fi
   fi
-  if [ -n "$pushd" ]; then echo "pushed develop"; else echo "develop was not pushed ($pushwhy)"; fi
+  if [ -n "$FR_LAND" ]; then echo "origin holds develop at ${MERGED:0:12}; it was pushed outside"; fr_leave
+  elif [ -n "$pushd" ]; then echo "pushed develop"; else echo "develop was not pushed ($pushwhy)"; fi
   lead_advice
   intent_clear "$key"
 }
@@ -1068,6 +1076,7 @@ auto_conditions() {
     case $RSTATE in found) sent+=(--push "$RTIP");; absent) sent+=(--push absent);; *) sent+=(--push "no answer: ${RWHY:-there is no origin}");; esac
     [ -z "$AUTO_LANDED" ] || sent+=(--landed "$AUTO_LANDED")
   fi
+  [ -z "$FR" ] || sent+=(--request "$FR_KNOWN")
   if [ -n "$rdel" ] || jq -e 'any(.[]?; .rdel != "")' <<<"${JMEMB:-[]}" >/dev/null; then sent+=(--delete); fi
   [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
   out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" --record "$(rec "$BR")" --skips "$(skips_reference "$TESTCMD" "${SUITE_ENV_ID:-}")" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
@@ -1106,7 +1115,7 @@ auto_plan() {
   elif [ -n "$AC_WORDS" ]; then echo "needs the owner's words: $AC_WORDS$([ -z "$AC_REVIEW" ] || echo "; and first a review, which is not asked for but got: qargi feature review $NAME_ARG")"
   elif [ -n "$AC_REVIEW" ]; then AUTO=1; echo "needs no words of the owner but a review first, which is not asked for but got: qargi feature review $NAME_ARG"
   else AUTO=1; echo "needs no words of the owner: every condition holds now"; fi
-  [ -n "$AUTO" ] || echo "what a yes covers: ${NOREVIEW:+a finish without a review: }the merge of $BR at ${1:0:7}, on which the whole suite passed, into develop${pushd:+, the push of develop to origin}$([ -n "$KEEP" ] || echo ", the deletion of the branch${rdel:+, on origin too}")$([ -z "$JMEMB" ] || echo ", and the same for each member named above")$([ -z "$slabel" ] || echo ", and that the lines this run did not run become the list of develop")"
+  [ -n "$AUTO" ] || echo "what a yes covers: ${NOREVIEW:+a finish without a review: }the merge of $BR at ${1:0:7}, on which the whole suite passed, into develop${pushd:+, the push of develop to origin}${FR:+, the request to push it and, once origin holds it, develop here}$([ -n "$KEEP" ] || echo ", the deletion of the branch${rdel:+, on origin too}")$([ -z "$JMEMB" ] || echo ", and the same for each member named above")$([ -z "$slabel" ] || echo ", and that the lines this run did not run become the list of develop")"
   # a cut-off finish is completed as it began (auto_resume_gate)
   [ -n "$AC_SIGNED$NOREVIEW$RESUMING" ] || echo "the owner's words do not stand for the missing review; only when the owner says exactly that, a finish without a review: qargi feature finish $NAME_ARG --without-review shows its plan"
 }
@@ -1392,7 +1401,7 @@ case $verb in
     push_feature "$BR" "feature sync";;
   list)
     branches=$(g for-each-ref --format='%(refname:short)' 'refs/heads/feature/*')
-    [ -n "$branches" ] || { echo "no open features (qargi feature start NAME)"; wt_outside_report; exit 0; }
+    [ -n "$branches" ] || { echo "no open features (qargi feature start NAME)"; fr_notes; wt_outside_report; exit 0; }
     # the lead of each feature, from the marshal's brief lines "NAME  lead=ID  ..."; unavailable -> no suffix
     leads=$("$(dirname "$0")/marshal.sh" status --all --brief --project "$PROJ" 2>/dev/null) || leads=''
     jpairs=' '   # "JOIN:MEMBER" pairs: a join and its member change the same files by design, which is no overlap
@@ -1413,6 +1422,7 @@ case $verb in
     done; done
     rm -f "$DA_STATE"/.files.$$.*
     [ -n "$any" ] || echo "no file is changed by more than one open feature"
+    fr_notes
     wt_outside_report;;
   status)
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi feature start $NAME_ARG)"
@@ -1432,7 +1442,7 @@ case $verb in
     elif [ "$ran" = "$h" ]; then echo "full suite: ${v##* } at this head$(remote_note "$BR")"; gates_line "$BR"; skips_line "$BR"
     else echo "full suite: ${v##* } at an older head ($(g rev-parse --short "$ran" 2>/dev/null || echo "$ran"))"; stale_why "$BR" "$ran"; echo "  next: qargi feature verify $NAME_ARG"; fi
     suite_history_line "$h"
-    review_note "$h"; develop_inside_lines   # notes, never a refusal
+    review_note "$h"; develop_inside_lines; fr_notes   # notes, never a refusal
     suite_env_status "$BR" "qargi feature verify $NAME_ARG"
     remote_report "$BR"; remote_report develop
     wt_outside_report
@@ -1470,6 +1480,7 @@ case $verb in
   finish)
     lead_apply "feature finish"
     [ -n "$APPROVED" ] || PLAIN=(-c push.pushOption=)
+    export QARGI_FINISHING=$NAME_ARG
     if [ -z "$DRY_RUN" ]; then marshal_gate "$NAME_ARG"
     else
       # a dry run renews no lease and takes no lock; the marshal is asked only for a branch that exists (a record of a branch that is gone is abandoned by the question)
@@ -1477,6 +1488,10 @@ case $verb in
     fi
     # a finish that was cut off after its push left a record (gitflow.sh, intent_*): complete it, or drop it when the push never happened
     [ -n "$DRY_RUN" ] || intent_lock "feature-$NAME_ARG"
+    fr_load
+    if intent_has "feature-$NAME_ARG" && fr_open; then fr_resume; exit 0; fi
+    [ -z "$GIVEUP$ENDED" ] || fail "no finish of $NAME_ARG waits for origin; nothing was changed"
+    [ -z "$FIXES" ] || [ -n "$FR" ] || usage_die "--fixes-develop belongs to a project with the answer push_request"
     if intent_has "feature-$NAME_ARG"; then
       finish_probe
       if [ "$IP" = old ]; then
@@ -1512,7 +1527,8 @@ case $verb in
     # and the tree gates. A tip this repository does not have cannot be in develop's history, so it is refused (reconcile first), and so is one that develop does not
     # contain: finish-develop-behind-origin, the same in a dry run, which asks origin the same way. otip is the tip the push starts from.
     otip=''
-    if g remote get-url origin >/dev/null 2>&1; then
+    if [ -n "$FR" ]; then fr_plan "$h" "$d0"
+    elif g remote get-url origin >/dev/null 2>&1; then
       [ -z "$DRY_RUN" ] || echo "not fetched: origin is asked with ls-remote (the apply asks it the same way)"
       remote_tip develop
       case $RSTATE in
@@ -1528,7 +1544,7 @@ case $verb in
     # branches.delete_merged local+remote: the feature branch is deleted on origin too, when origin has it (asked live) and everything on
     # it is in the feature. The plan says so and its token covers the remote tip, so a branch that moved there is a new plan.
     rdel='' rnote=''
-    if [ -z "$KEEP" ] && [ "$DELETE_MERGED" = local+remote ] && g remote get-url origin >/dev/null 2>&1; then
+    if [ -z "$KEEP$FR" ] && [ "$DELETE_MERGED" = local+remote ] && g remote get-url origin >/dev/null 2>&1; then
       remote_tip "$BR"
       case $RSTATE in
         found) if g merge-base --is-ancestor "$RTIP" "$h" 2>/dev/null; then rdel=$RTIP; else rnote="origin/$BR (${RTIP:0:7}) has commits the feature lacks: it is not deleted there"; fi;;
@@ -1537,7 +1553,8 @@ case $verb in
     fi
     # whether develop is pushed: origin exists and the answer branches.push_develop is not false (default true)
     pushd='' pushwhy=''
-    if ! g remote get-url origin >/dev/null 2>&1; then pushwhy="the repository has no origin"
+    if [ -n "$FR" ]; then pushwhy="the program outside pushes it"
+    elif ! g remote get-url origin >/dev/null 2>&1; then pushwhy="the repository has no origin"
     elif [ "$PUSH_DEVELOP" = false ]; then pushwhy="branches.push_develop is false"
     else pushd=1; fi
     # the proof line (gitflow.sh proof_line): what the verify record says of the head, written into the merge message; the token binds the claim as it will be emitted (the first 40 hex of its sha256, of the empty text when there is none)
@@ -1559,9 +1576,9 @@ case $verb in
     ! jq -e 'has("skips") and (has("remote") | not)' "$(rec "$BR")" >/dev/null 2>&1 || [ "$(skips_local < "$(rec "$BR")" | jq -r .ok)" = true ] || slabel=$(skips_digest < "$(rec "$BR")")
     noreview_plan "$h" "$d0"
     # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; [ -z "$NRKEY" ] || printf '%s\n' "$NRKEY"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}${NRKEY:+ without-review:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
-    if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; [ -z "$NRKEY" ] || printf '%s\n' "$NRKEY"; [ -z "$FR" ] || printf '%s\n' "$FR_NEXT $FR_STALE $FR_MENDS"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}${NRKEY:+ without-review:sha}${FR:+ request:name}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    if [ -n "$FR" ]; then fr_plan_lines; elif [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     trailer_plan_line "$BR" "$h"   # with the rule on, that no commit has a refused line; nothing with it off
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
@@ -1574,7 +1591,7 @@ case $verb in
     # the commits the lead made with git on the branch, which the deletion takes into the journal (journal_reach): how many, and from where to where
     [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/$BR" "$h"
     [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
-    remote_report develop; remote_report "$BR"
+    [ -n "$FR" ] || { remote_report develop; remote_report "$BR"; }
     suite_env_waived_line "$BR"
     remote_lines "$BR"
     skips_line "$BR"; suite_history_line "$h"   # shown, never a refusal: the newest whole pass of the head is what counts
@@ -1582,10 +1599,11 @@ case $verb in
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
       auto_plan "$h" "$d0"
-      echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
+      [ -z "$FR" ] || [ -n "$DRY_RUN" ] || fr_shown "$tok"
+      echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review}${FIXES:+ --fixes-develop} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}${NRKEY:+ without-review}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}${NRKEY:+ without-review}${FR:+ request}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"
@@ -1616,13 +1634,15 @@ case $verb in
         if [ "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" != "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$h^{tree}")" ]; then
           remake=1 why="the merge does not have the tree of the head that the proof line names (a replacement of the head, say)"
         elif ! cmp -s "$BODY_FILE" "$MERGE_MSG_FILE"; then
-          if [ "$(sed -n 3p "$BODY_FILE")" = "$PROOF_LINE" ]; then
+          if [ -z "$FR" ] && [ "$(sed -n 3p "$BODY_FILE")" = "$PROOF_LINE" ]; then
             echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
           else remake=1; fi
         fi
         rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
       elif grep -q '^\[qargi-proof\] ' "$BODY_FILE"; then
         remake=1
+      elif [ -n "$FR" ] && ! cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR"); then
+        remake=1 why="a hook or a setting changed the merge message, which will be public"
       fi
       if [ -n "$remake" ]; then
         echo "note: ${why:-the claim in the merge message is not the one the plan approved (a hook or a setting changed it)}: the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
@@ -1659,6 +1679,12 @@ case $verb in
     [ -z "$WR" ] || echo "note: $BR goes without a review, on the owner's words for that ($(auto_rows failing | sed -n '1s/^ *//p'))" >&2
     audit_log "feature:finish-begin" "$PROJ $NAME_ARG $(auto_facts "$MERGED" "$d0"), $why"
     rd0=''; [ -z "$pushd" ] || rd0=$otip   # what origin has (asked live above, never fetched): the journal line of the push starts there
+    if [ -n "$FR" ]; then
+      [ "$MERGED" != "$d0" ] || fail "develop holds $BR already, so there is no merge to request; nothing was changed"
+      fr_write "$h" "$d0" "$(jq -nc --arg keep "$KEEP" --arg k "$k" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" \
+        --argjson noreview "${WR:-false}" --arg skips "${APPROVED:+$slabel}" --arg asked "${APPROVED:+$(fr_covered "$tok")}" '{keep:$keep, k:$k, members:$members, worktrees:$wts, facts:{run:$run, review:$review, unmet:$unmet, words:$words, without_review:$noreview, skips:$skips, asked:$asked}}')"
+      fr_place; fr_send; hold_end; fr_waits; exit 0
+    fi
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \
       --arg d0 "$d0" --arg rd0 "$rd0" --arg m "$MERGED" --arg h "$h" --arg keep "$KEEP" --arg pushd "$pushd" --arg pushwhy "$pushwhy" --arg rdel "$rdel" --arg k "$k" --arg dest "$pdest" --arg dfp "$pfp" --argjson members "${JMEMB:-[]}" --argjson wts "$WTS" --arg run "$AC_RUN" --arg review "$AC_ENTRY" --arg unmet "$AC_UNMET" --argjson words "$([ -n "$APPROVED" ] && echo true || echo false)" --argjson noreview "${WR:-false}" --arg skips "${APPROVED:+$slabel}" \
       '{schema:1, verb:"feature:finish", project:$project, name:$name, pushed:$pushed, refs:[{ref:"refs/heads/develop", local_old:$d0, origin_old:$rd0, new:$m, receipt:{state:"unknown"}}],

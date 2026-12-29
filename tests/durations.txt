@@ -191,6 +191,13 @@
 66 bash tests/test_push_request.sh
 69 bash tests/test_push_request_answers.sh
 1 python3 tests/test_push_request.py
+180 bash tests/test_finish_request.sh
+109 bash tests/test_finish_request_death.sh
+106 bash tests/test_finish_request_doubt.sh
+56 bash tests/test_finish_request_waits.sh
+74 bash tests/test_finish_request_words.sh
+1 python3 tests/test_finish_request.py
+2 python3 tests/test_owner_first.py
 17 bash tests/test_gate.sh
 26 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G
@@ -223,6 +230,7 @@
 8 bash tests/test_methodology.sh
 37 python3 tests/test_help.py
 20 python3 tests/test_guard_grant.py
+20 python3 tests/test_guard_managed.py
 2 bash tests/test_watch.sh
 18 bash tests/test_nested_plan.sh
 34 python3 tests/test_packs_check.py

@@ -22,7 +22,6 @@ saw 'push_request lacks: role' && [ ! -e "$S/push-requests" ] && ok "  and it sa
 pr answer; [ "$rc" = 1 ] && [ "$(code)" = push-request-unset ] && ok "  push-request answer refuses too" || no "answer, no role: rc=$rc $(out)"
 cp "$T/unset.json" "$P"
 run "$DA" project set app push_request "{\"mailbox\":\"$M\",\"project\":\"example\",\"role\":\"lead\"}"; [ "$rc" = 0 ] && ok "the answer push_request is stored" || no "project set: $(out)"
-answers '.branches.push_develop = false'
 stored=$(jq -S . "$P")
 for how in "set app push_request.owner_first []" "set app push_request null" "unset app push_request.owner_first"; do
   # shellcheck disable=SC2086  # the words of one call
@@ -87,7 +86,10 @@ answer run-passed feature/fa "$second"
 one=$(git -C "$R" commit-tree "$second^{tree}" -p "$odev" -m one); place "$one"; finished "$one"; refuses push-request-shape parents "a commit with one parent" develop fa
 turned=$(merge_of "$odev" "$second"); place "$turned"; finished "$turned"; refuses push-request-shape parents "the parents in the wrong order" develop fa
 other=$(git -C "$R" commit-tree "$odev^{tree}" -p "$odev" -p "$second" -m other); place "$other"; finished "$other"; refuses push-request-shape head-differs "a merge with other files than the head" develop fa
-place "$dev"; [ "$(tip develop)" = "$odev" ] || no "(setup) develop here moved"
+for text in "Merge branch 'feature/fb' into develop" "Merge branch 'feature/fa' into push/develop-next" $'Merge branch \'feature/fa\' into develop\nmore' $'Merge branch \'feature/fa\' into develop\n\nmade on push/develop-next'; do
+  other=$(merge_of "$second" "$odev" "$text"); place "$other"; finished "$other"; refuses push-request-shape message "a merge with the message ${text@Q}" develop fa
+done
+place "$dev"; finished "$dev"; [ "$(tip develop)" = "$odev" ] || no "(setup) develop here moved"
 refuses push-request-shape parents "develop with an old commit that is not the first parent" develop fa --old "$fa"
 refuses push-request-shape members "a member twice" develop fa --member "$fa" --member "$fa"
 pr develop fa --member "$fa"; dn=$(newest | jq -r .nonce)

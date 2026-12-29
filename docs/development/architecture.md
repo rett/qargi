@@ -36,7 +36,7 @@ State (`state/`), what the commands write as they run:
 | `scrub_ok/ID` | the hash of a series whose take-in scrub passed |
 | `approved/owned-refs.json` | per project, the `runs.owned_refs` the lead gave to `project set`, with the project id, the common Git directory and the configuration directory it was given for (`lib/owned_approval.py`); a plain `local clean` uses the stored answer of today only while it equals this copy; a member's guard refuses a write there, and in `attempts/` |
 | `lead-state/` | the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the release records it archived as facts; a member's guard refuses a write there |
-| `finish-intent/` | the intent of a `feature finish` or `release finish`, so a re-run after a death completes it |
+| `finish-intent/` | the intent of a `feature finish` or `release finish`, so a re-run after a death completes it; also a [finish that waits for origin](../flow/push-requests.md#the-finish-in-two-halves) |
 | `push-requests/PROJECT/` | the [push requests](../flow/push-requests.md) as they were sent, the state of each and the answers to it |
 | `conflicts/` | the kept worktree of a merge that conflicted, to resolve and resume |
 | `suite-logs/` | the last whole-suite log, gate list and [skip reports](../reference/skip-report.md) of each project and branch |
