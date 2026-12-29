@@ -983,7 +983,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: none.
 - Message: `the mailbox of the answers cannot be read; nothing was sent`
-- Next, for a lead: see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it
+- Next, for a lead: see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it. While a finish waits, the answer push_request cannot be changed: put a directory that was moved back at its path, with its files. When it is gone for good, its answers are lost: make an empty one there, and before any other call a person looks at origin and ends the finish with qargi feature finish NAME --origin-has or --origin-lacks
 
 ### push-request-record
 

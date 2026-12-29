@@ -1161,12 +1161,14 @@ request_refuse() {
 }
 # request_waits_refuse VERB NAME: push_request stays as it is while a finish of the project waits for origin. An answer that is gone can be put back
 request_waits_refuse() {
-  local held
+  local held box
   [ "$(jq -r '.push_request != null' "$PROJ_DIR/$2.json")" != false ] || return 0
   held=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import finish_request as F; print("\n".join(F.waits(*sys.argv[2:])))' "$(dirname "$(readlink -f "$0")")" "$DA_STATE" "$2") \
     || fail "whether a finish of $2 waits for origin could not be read; nothing changed"
-  # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/lib.sh)
-  if [ -n "$held" ]; then REFUSE_MORE=$held; QARGI_VERB="project $1" refuse finish-request-waits; fi
+  [ -n "$held" ] || return 0
+  box=$(jq -r '.push_request.mailbox? // ""' "$PROJ_DIR/$2.json")
+  [ -d "$box" ] && [ ! -L "$box" ] && [ -r "$box" ] || held+=$'\n'"its mailbox $box cannot be read, and a new path could lose an answer: put the directory back there, with its files (qargi help refusal push-request-mailbox)"
+  printf '%s\n' "$held" | sed 's/^/  /' >&2; QARGI_VERB="project $1" refuse finish-request-waits
 }
 # push_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH push_path names, after validate. A change that widens no push answer
 # passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the eight rows ($PLAN_ARG) and
