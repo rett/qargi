@@ -155,6 +155,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conformance suite checks that `run` and `merge` refuse a tree with a submodule entry below any directory with exit 2 and leave no record, ref or clone behind (fixture X12). `qargi gate` already did.
 - A push request sees a submodule that a `.gitmodules` hides. With `ignore = all` for its path in the checkout, a commit that adds or moves a submodule was in none of the listings that `qargi push-request` checks, so it passed the rule that refuses submodules, the rule for drafts and the paths of `push_request.owner_first`. Each refuses it now.
 - The plan of a merge and the draft gate see a submodule that a `.gitmodules` hides with `ignore = all`: `feature merge`, `feature finish`, `release finish` and `upstream sync` did not list it in the plan that is approved, and one under `.qargi-drafts/` was not refused. The notes on overlapping files, `upstream review`, `release start`, `release site` and `upgrade` list it too.
+- The CI check of check-record/1 answers with a decision for every damaged record. A record with a number as its signer ended both programs with a traceback, one with text as its `ledger_seq` the reference verifier, and an entry with the all-zero id was reported as a repository that cannot be read; each is a rejection now. All of them were refused before too, by the exit status.
 
 ## [0.3.24] - 2026-12-23
 

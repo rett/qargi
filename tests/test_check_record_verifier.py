@@ -841,6 +841,54 @@ class CI(unittest.TestCase):
         word = last.split()[2].split('=')[1]
         return rc, last.split()[1], word, out + err
 
+    def test_a_field_of_the_wrong_type_crashes_nothing(self):
+        """Each part of the ci mode that reads the records, on a record with one value of another kind, beside whole records."""
+        class Stored:   # the mirror's files as ls_tree and blob show them; everything else is the repository's
+            def __init__(self, git, files):
+                self.git, self.files = git, files
+
+            def __getattr__(self, name):
+                return getattr(self.git, name)
+
+            def ls_tree(self, rev, *paths, **kw):
+                return [('100644', 'blob', sha(d), p) for p, d in self.files.items()]
+
+            def blob(self, oid):
+                return next(d for d in self.files.values() if sha(d) == oid)
+
+        self.w.run('pass')
+        self.push(self.la)
+        self.fetch(self.lb)
+        self.w.run('pass', key=self.key(b'b true\n'), ledger=self.lb, checks_bytes=b'b true\n')
+        self.push(self.lb)
+        v = load_verifier()
+        real = v.Git(self.repo.path)
+        trust = v.Trust.from_rev(real, self.repo.b0, self.w.tmp)
+        good = next(p for p in self.files if p.endswith('/%s/0001.pass.json' % A))
+        rec, mkey = json.loads(self.files[good]), tuple(good.split('/')[:3])
+
+        def paths(x, at=()):
+            for k, y in x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, list) else ():
+                yield at + (k,)
+                yield from paths(y, at + (k,))
+        for path in paths(rec):
+            for value in (-7, 'x', True, [], {}, [[]]):
+                bad = json.loads(json.dumps(rec))
+                at = bad
+                for k in path[:-1]:
+                    at = at[k]
+                if at[path[-1]] == value:
+                    continue
+                at[path[-1]] = value
+                g = Stored(real, dict(self.files, **{good: canonical(bad)}))
+                m = v.Mirror(g, None)
+                late = v.late_check(m, None)
+                for s in m.records:
+                    late(s)
+                self.assertNotEqual(v.mirror_key_verdict(m, self.tree, mkey, trust, g, late)[0], 'pass', (path, value))
+                v.misplaced(m, self.tree)
+                self.assertFalse([w for w in v.principal_audit(m) if not w.startswith((A, B))], (path, value))
+
     def key(self, checks=None, env='none'):
         return self.w.key(dig=digest(checks or World.CHECKS), env=env)
 

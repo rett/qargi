@@ -1077,7 +1077,7 @@ class Mirror:
         self.keys, self.records, self.stray = {}, {}, []
         for mode, typ, oid, path in git.ls_tree(commit):
             parts = path.split('/')
-            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755')
+            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755') or not oid.strip('0')
                     or not (parts[0] == 'root' or OID.match(parts[0])) or not HEX64.match(parts[1])
                     or not ENV.match(parts[2]) or not PRINCIPAL.match(parts[3])):
                 self.stray.append(path)
@@ -1155,6 +1155,8 @@ def first_root(git, ref):
         cur = record_set(git, commit)
         added = cur - prev
         if added:
+            if any(not oid.strip('0') for _, oid in added):   # the all-zero id names no object
+                return None
             roots = [sha256(git.blob(oid)) for path, oid in added if _tree_prev(git.blob(oid)) is None]
             return roots[0] if len(roots) == 1 else None
         prev = cur
@@ -1205,7 +1207,9 @@ def principal_audit(mirror):
     for data in mirror.records.values():
         try:
             obj = strict_load(data)
-            by.setdefault(obj['runner']['signer'], {}).setdefault(obj['ledger_seq'], []).append((obj['ledger_prev'], sha256(data)))
+            ls, signer = obj['ledger_seq'], obj['runner']['signer']
+            if is_int(ls) and isinstance(signer, str) and PRINCIPAL.match(signer):   # misplaced() rejects the others
+                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha256(data)))
         except (ValueError, KeyError, TypeError):
             continue
     for principal, seqs in sorted(by.items()):

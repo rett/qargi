@@ -84,6 +84,28 @@ def verifier(*args):
     return p.returncode, p.stdout.decode(), p.stderr.decode()
 
 
+def put(obj, path, value):
+    """A copy of OBJ with VALUE at PATH, a list of keys and indexes."""
+    new = json.loads(json.dumps(obj))
+    at = new
+    for k in path[:-1]:
+        at = at[k]
+    at[path[-1]] = value
+    return new
+
+
+def wrong_types(obj):
+    """(path, copy) for each value of a record, at any depth, with each value of another kind in its place."""
+    def paths(v, at):
+        for k, x in v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ():
+            yield at + [k], x
+            yield from paths(x, at + [k])
+    for path, old in paths(obj, []):
+        for value in (-7, 'x', True, [], {}, [[]], {'x': {}}):
+            if type(value) is not type(old) or value != old and not isinstance(old, str):
+                yield path, put(obj, path, value)
+
+
 class World:
     """One repository and two keys. R0 has no trust set; B0 = R0 plus the trust set (signers SIGNERS, profiles none and default,
     envs none and abc123def456); S1 = B0 plus a file; B1 = B0 plus another file; S2 has tree(S1) on B1. One ledger per principal."""
@@ -1672,6 +1694,57 @@ class CiAcceptance(unittest.TestCase):
             with self.subTest(mode):
                 self.w.push(self.tree, dict(good, **dict(away, **{rec: (mode, away[rec])})))
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=['no ordinary file: ', rec])
+
+    def raw_tree(self, files):
+        """The tree of {path: blob oid}, written as it is: the index refuses the all-zero id."""
+        here, below = {}, {}
+        for path, oid in files.items():
+            head, _, rest = path.partition('/')
+            if rest:
+                below.setdefault(head, {})[rest] = oid
+            else:
+                here[head] = (b'100644', oid)
+        here.update({name: (b'40000', self.raw_tree(sub)) for name, sub in below.items()})
+        data = b''.join(m + b' ' + n.encode() + b'\0' + bytes.fromhex(o) for n, (m, o) in sorted(here.items(), key=lambda e: e[0] + '/' * (e[1][0] == b'40000')))
+        return git(self.w.repo, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally', data=data)
+
+    def test_an_entry_with_the_all_zero_id_rejects(self):
+        """With a decision, not as a repository that cannot be read; also in the history, where item 8 reads it."""
+        key, _ = self.w.run('pass')
+        good = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in self.files(A, key).items()}
+        rec, zero = next(p for p in good if p.endswith('0001.pass.json')), '0' * 40
+        ref = 'refs/check-record/1/%s' % self.tree
+        for trees, verdict in (([dict(good, x=zero)], 'pass'), ([dict(good, **{rec: zero})], None), ([dict(good, **{rec: zero}), good], 'invalid'),
+                               ([dict(good, **{rec.replace('/none/', '/zzz/'): zero})], None)):
+            tip = None
+            for files in trees:
+                tip = git(self.w.repo, 'commit-tree', self.raw_tree(files), '-m', 'raw', *(['-p', tip] if tip else []))
+            git(self.w.repo, 'update-ref', ref, tip)
+            with self.subTest(verdict=verdict, n=len(trees)):
+                self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict=verdict)
+
+    def test_a_field_of_the_wrong_type_rejects(self):
+        """A decision and no traceback, whatever field of a record it is, beside whole records of both principals."""
+        ka, outa = self.w.run('pass')
+        self.w.run('pass', private=self.w.checks(b'b true\n'), principal=B, known=[d for _, d, _ in outa])
+        kb = self.w.key(private=self.w.checks(b'b true\n'))
+        good = dict(self.files(A, ka), **self.files(B, kb))
+        self.w.push(self.tree, good)
+        self.w.ci_both(self.w.s1, ka.digest, accepted=True, verdict='pass')
+        at = '%s/%s/zzz/%s/0001.pass.json' % (ka.base, ka.digest, A)
+        rec = json.loads(self.files(A, ka)[at.replace('/zzz/', '/none/')])
+        git_, tree = self.w.git, self.tree
+        trust, tip = self.w.trust(), git_.commit('refs/check-record/1/%s' % tree)
+        files, first = git_.tree_files(tip), git_.first_root(tip)
+        _, _, parents = git_.subject(self.w.s1)
+        for path, bad in wrong_types(rec):
+            m = C.Mirror(dict(files, **{at.replace('/zzz/', '/none/'): canon(bad)}))
+            res = C.ci_accept(tree, parents, self.w.b0, trust, ka.digest, 'none', m, first, git_.subject)
+            self.assertFalse(res.accepted, path)
+        for path, value in ((['runner', 'signer'], 7), (['ledger_seq'], 'x'), (['runner', 'signer'], 'a\nci accepted verdict=pass'), (['tree_prev'], [])):
+            with self.subTest(path=path, value=value):
+                self.w.push(self.tree, dict(good, **{at: canon(put(rec, path, value))}))
+                self.w.ci_both(self.w.s1, ka.digest, accepted=False, verdict='pass', says=['does not belong at its place'])
 
     def test_what_a_removed_fail_leaves(self):
         """The stated limit: a fail is missed only while a record that is left names it, directly or through others."""

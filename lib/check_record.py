@@ -1816,8 +1816,8 @@ def _tree_prev(data):
 
 def first_root(history, load=None):
     """Spec 11.4 item 8: the first root of a record ref -> its sha256, or None when there is none. history: for each commit of the
-    ref's first-parent history, oldest first, {path: token} of its record files; load(token) -> bytes (default: the token is the
-    bytes). The first commit that adds any record decides: the one root it adds, or no first root when it adds none or several."""
+    ref's first-parent history, oldest first, {path: token} of its record files; load(token) -> bytes, or None for a blob
+    that cannot exist: then there is no first root (default: the token is the bytes). The first commit that adds any record decides: the one root it adds, or no first root when it adds none or several."""
     load = load or (lambda t: t)
     prev = set()
     for files in history:
@@ -1827,6 +1827,8 @@ def first_root(history, load=None):
             roots = []
             for _, token in added:
                 data = load(token)
+                if data is None:
+                    return None
                 if _tree_prev(data) is None:
                     roots.append(sha256(data))
             return roots[0] if len(roots) == 1 else None
@@ -1878,10 +1880,9 @@ def principal_audit(mirror):
     for sha, data in mirror.records.items():
         try:
             obj = strict_load(data)
-            ls = obj['ledger_seq']
-            if not _is_int(ls):
-                continue
-            by.setdefault(obj['runner']['signer'], {}).setdefault(ls, []).append((obj['ledger_prev'], sha))
+            ls, signer = obj['ledger_seq'], obj['runner']['signer']
+            if _is_int(ls) and _match(PRINCIPAL_RE, signer):   # misplaced() rejects the others
+                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha))
         except (ValueError, RecursionError, KeyError, TypeError):
             continue
     for principal, seqs in sorted(by.items()):
@@ -2113,10 +2114,11 @@ class GitRepo:
         return Trust(files)
 
     def tree_files(self, rev):
-        """{path: bytes, or None for an entry that is not a regular blob} of REV's whole tree."""
-        items = self._ls_tree(rev)
-        blobs = self._blobs(oid for mode, typ, oid, _ in items if typ == 'blob' and mode in ('100644', '100755'))
-        return {path: (blobs[oid] if typ == 'blob' and mode in ('100644', '100755') else None) for mode, typ, oid, path in items}
+        """{path: bytes, or None for an entry that is not a regular blob or has the all-zero id, which names no object} of REV's whole tree."""
+        items = [(path, oid if typ == 'blob' and mode in ('100644', '100755') and oid.strip('0') else None)
+                 for mode, typ, oid, path in self._ls_tree(rev)]
+        blobs = self._blobs(oid for _, oid in items if oid)
+        return {path: blobs[oid] if oid else None for path, oid in items}
 
     def mirror(self, rev):
         return Mirror(self.tree_files(rev))
@@ -2136,6 +2138,8 @@ class GitRepo:
         cache = {}
 
         def load(oid):
+            if not oid.strip('0'):
+                return None
             if oid not in cache:
                 cache.update(self._blobs([oid]))
             return cache[oid]
