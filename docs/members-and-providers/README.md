@@ -138,7 +138,7 @@ On such a host a managed hook has to pass the members' calls on. Match every too
 
 1. run `qargi __guard --managed` by the absolute path of the installed qargi, for another runtime than Claude Code with `--provider NAME`; no other option is taken;
 2. give it the hook's input unchanged on standard input, and an environment the hook makes itself (below);
-3. return its exit status and its output, and treat every status but 0, and any failure to run it, as a refusal. The hook needs `onFailure: "block"` and a timeout of at least 10 seconds.
+3. return its exit status and its output, and treat every status but 0, and any failure to run it, as a refusal. The hook needs `onFailure: "block"` and a timeout of at least 20 seconds: the guard may take 5 seconds to judge the call and 5 more to read its variables, besides the start of python. A hook stopped at its timeout refuses the call too, but the member then sees a timeout in place of the reason.
 
 A settings file can put variables into the environment of the hook, so the hook starts from an empty one. The guard reads these for its decision:
 
@@ -160,8 +160,8 @@ A variable of the member's shell that the guard does not see could name a key or
 therefore refused (`member-managed-variable`), unless the command surely gives it a value before: an assignment, `export NAME=VALUE`, `read`, `for` and the like, on a path that is always run or in the
 same `&&` chain. A mention is not enough, nor is an assignment in a subshell, a pipeline or one branch of an `if`, nor a command that may fail and leave the old value: write `read -r A B < FILE || exit`.
 A variable that the line only prints (`echo`, `test`, a commit message), and text that the shell does not expand (`awk '{print $NF}'`, a quoted heredoc), is free on a line that cannot pick it up again. That is a
-line whose every command is one of a short list that neither runs nor opens what it is given: `echo`, `printf`, `test`, `cat`, `grep`, `head`, `tail`, `cut`, `tr`, `sort`, `uniq`, `wc`, `ls`, `cd`, `mkdir`,
-`jq`, `rg`, `awk` without `system`, `getline`, a pipe or a file of its own, `sed` with commands that print, delete and replace, and `git add`, `commit`, `tag`, `status`, `log`, `show` and `diff`, each
+line whose every command is one of a short list that neither runs nor opens what it is given: `echo`, `printf`, `test`, `:`, `true`, `false`, `cat`, `tee`, `nl`, `grep` (`egrep`, `fgrep`), `head`, `tail`, `cut`, `tr`, `sort`, `uniq`, `wc`,
+`ls`, `cd`, `pwd`, `exit`, `mkdir`, `basename`, `dirname`, `seq`, `jq`, `rg`, `awk` (`gawk`, `mawk`) without `system`, `getline`, a pipe or a file of its own, `sed` with commands that print, delete and replace, and `git add`, `commit`, `tag`, `status`, `log`, `show` and `diff`, each
 without an option that runs or reads a program or a list of files. The line may write one file, with its last command. `$_`, `${X@P}`, a name in arithmetic, a function, or any other command on the line, and the variable counts as used.
 So does a printed variable on a line that uses the output of a substitution as anything but printed text (`echo $K | cat "$(cat)"`, `X=$(...)`): the value could come back as a word. Text that only holds a
 `$NAME` is not expanded again, so it stays free there. Where a line needs both, put the test or the print in a call of its own: `[ -n "$CI" ]`, then the command.
