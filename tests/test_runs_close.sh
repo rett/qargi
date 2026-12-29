@@ -322,7 +322,11 @@ out=$($DA marshal status cl 2>&1)
 grep -q "closed (applied by hand): closed-run" <<<"$out" && ! grep -q "$R  closed-run" <<<"$out" && ok "marshal status lists it as closed, not as a task" || no "marshal status: $out"
 out=$($DA review apply "$R" 2>&1); rc=$?
 [ $rc = 3 ] && grep -q "lifecycle run is closed or cleaned" <<<"$out" && [ -z "$(git -C "$A" branch --list agent/closed-run)" ] && ok "review apply refuses a closed run: its patches are not applied a second time" || no "apply closed: rc=$rc $out"
+# an agent of the lead's session is tied to the run (lib/run_owner.py), and clean forgets it
+OWNERS=$T/s/run-owners
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_owner; run_owner.claim("a1", sys.argv[2]); run_owner.claim("a2", "/other")' "$ROOT/lib" "$R" || no "(setup) claim"
 out=$($DA local clean "$R" 2>&1); rc=$?
+[ "$(find "$OWNERS" -type f | wc -l)" = 2 ] && grep -rqF '"a2"' "$OWNERS" && ! grep -rqF '"a1"' "$OWNERS" && ok "clean forgets the agent of the run and no other" || no "owners after clean: $(grep -r . "$OWNERS")"
 [ $rc = 0 ] && grep -q "cleaned $R" <<<"$out" && ok "clean removes a closed run without asking for an applied tip" || no "clean closed: rc=$rc $out"
 # a read-only run is not closed this way, and a discarded or cleaned run does not block finish
 R2=$(mkrun ro-run feature/cl review); echo "# report" > "$R2/out/report.md"

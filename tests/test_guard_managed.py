@@ -4,7 +4,7 @@ member's own hook command does, and refuses a call it cannot tie to one register
 Run: python3 tests/test_guard_managed.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
-import json, os, re, subprocess, unittest
+import json, os, re, shutil, subprocess, unittest
 
 import test_guard as TG
 from test_guard import ACCEPTED, BIN, Verdict
@@ -339,6 +339,7 @@ class Installed(unittest.TestCase):
             self.assertEqual(own, {"__guard " + " ".join(OWN[name])})
             for tool, inp in (("Edit", {"file_path": w.runs["build"] + "/clone/src/a.py"}), ("Write", {"file_path": w.runs["review"] + "/out/r.md"}), ("Bash", {"command": "ls"})):
                 payload = {"tool_name": tool, "tool_input": inp, "cwd": "/", "agent_type": name, "agent_id": "a1"}
+                shutil.rmtree(os.path.join(w.state, "run-owners"), ignore_errors=True)
                 want = self.run_hook(own.copy().pop().split(), payload)
                 self.assertEqual(self.run_hook(["__guard", "--managed"], payload), want, (name, tool))
                 codes.add(want.returncode)

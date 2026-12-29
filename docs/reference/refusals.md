@@ -135,6 +135,9 @@ compares them with that page.
 | [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
 | [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
 | [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
+| [`member-run-owner`](#member-run-owner) | guard | 2 | live | One agent works in one run, and one run has one agent |
+| [`member-run-owner-record`](#member-run-owner-record) | guard | 2 | live | The record of the agents and their runs is readable and writable |
+| [`member-agent-id`](#member-agent-id) | guard | 2 | live | The hook's input names the agent that makes the call |
 | [`member-managed`](#member-managed) | guard | 2 | live | Under a managed hook every call is tied to one registered member, or refused |
 | [`member-managed-record`](#member-managed-record) | guard | 2 | live | Under a managed hook the records that say what a member may do are readable and valid |
 | [`member-managed-hook`](#member-managed-hook) | guard | 2 | live | A managed hook hands over what the guard finds the member by |
@@ -1180,6 +1183,36 @@ compares them with that page.
 - Message: `a hook command that names no project may not run in a member's run`
 - Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
 - Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+
+### member-run-owner
+
+- Rule: One agent works in one run, and one run has one agent.
+- Why: members of a session all start in the project's directory, so the run is known only by the path a call names; the first call that names a run ties the agent to it, and without that a member could reach the run of another one of its role.
+- Exit 2, live.
+- Fields: none.
+- Message: `the run is another agent's, or the agent has another run`
+- Next, for a lead: work in your own run only, the RUN of your task block; if this is your run, stop and report it: the lead frees it with qargi local reassign RUN, for a new agent
+- Printed at 5 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-run-owner-record
+
+- Rule: The record of the agents and their runs is readable and writable.
+- Why: a call that cannot be tied to one agent and one run could be a call in another member's run.
+- Exit 2, live.
+- Fields: none.
+- Message: `the record of the agents and their runs cannot be used`
+- Next, for a lead: report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-agent-id
+
+- Rule: The hook's input names the agent that makes the call.
+- Why: two agents of one member differ in nothing else, so without the id nothing keeps them apart; a session that was itself started as an agent has the member's name and no id.
+- Exit 2, live.
+- Fields: none.
+- Message: `the hook's input names no agent`
+- Next, for a lead: report it in your task output; the administrator corrects the managed hook or the runtime's definition, and a member is started as an agent of a session, not as the session itself
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
 
 ### member-managed
 

@@ -177,6 +177,15 @@ class TickClock:
         return self.now
 
 
+def first_call(payload, env=None):
+    """The payload with the id of an agent (as the runtime sends one), and nothing left of what an earlier call tied that agent to (lib/run_owner.py)."""
+    env = os.environ if env is None else env
+    state = env.get("QARGI_STATE") or os.path.join(env.get("QARGI_HOME") or os.path.join(env.get("HOME") or "/nonexistent", ".qargi"), "state")
+    if multiprocessing.parent_process() is None:                 # the workers of in_parallel share the state: their calls are one agent's, side by side
+        shutil.rmtree(os.path.join(state, "run-owners"), ignore_errors=True)
+    return dict({"agent_id": "a1"}, **payload) if isinstance(payload, dict) else payload
+
+
 class HookCase(unittest.TestCase):
     """A test class whose calls to the guard run its entry point in this process (_Judge.main) instead of a `qargi __guard` process each: one module of
     guard.py per class, loaded in setUpClass and dropped after it, so nothing a class leaves in the module reaches the next class; each call clears the
@@ -191,8 +200,10 @@ class HookCase(unittest.TestCase):
         shutil.rmtree(cls.cwd, ignore_errors=True)
         del cls.J
 
+    FRESH = True                                                 # each call is the first one of its agent: tests/test_run_owner.py holds the rule of one agent and one run
+
     def hook(self, args, payload, env=None):
-        return self.J.main(args, payload, env)
+        return self.J.main(args, first_call(payload, env) if self.FRESH else payload, env)
 
     def budget(self, readings):
         return self.J.budget(readings)
@@ -1017,7 +1028,7 @@ class RefusalCodes(HookCase):
         self.assertEqual(sorted(guard), sorted(self.J.m.GUARD_NEXT))
         self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record",
                                                 "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale", "member-managed", "member-managed-record",
-                                                "member-managed-hook", "member-managed-variable"]))
+                                                "member-managed-hook", "member-managed-variable", "member-run-owner", "member-run-owner-record", "member-agent-id"]))
         for code, e in guard.items():
             self.assertEqual((e["exit"], e["status"], e["fields"]), (2, "live", {}), code)
             self.assertEqual(e["next"], {"lead": self.J.m.GUARD_NEXT[code], "host": self.J.m.GUARD_NEXT[code]}, code)
@@ -9510,6 +9521,7 @@ def case_pool(t):
 def process(args, payload, env):
     """One `qargi __guard ARGS` process, as the hook runs it: payload on its standard input (bytes or a string as they are, anything else as JSON), the
     verdict with both streams as bytes (what the hook reads)."""
+    payload = first_call(payload, env)
     data = payload if isinstance(payload, bytes) else (payload if isinstance(payload, str) else json.dumps(payload)).encode()
     r = subprocess.run([BIN, "__guard", *args], input=data, capture_output=True, env=env)
     return Verdict(r.returncode, r.stdout, r.stderr)

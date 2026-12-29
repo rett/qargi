@@ -158,7 +158,8 @@ therefore refused (`member-managed-variable`), unless the command mentions the n
 
 Otherwise the call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook:
 
-- The name must be a registered member. The runtime's own agent types (`Explore`, `general-purpose`) are none, and nothing would confine them, so a session on such a host cannot use them. A session started as an agent (`claude --agent NAME`) carries the field as well and is judged as that member.
+- The name must be a registered member. The runtime's own agent types (`Explore`, `general-purpose`) are none, and nothing would confine them, so a session on such a host cannot use them.
+- The input must also give the id of the agent (`agent_id`, refused as `member-agent-id`). The calls of an agent of the session carry it, those of the session itself do not; a session started as an agent (`claude --agent NAME`) carries the name without the id and is refused. The id ties the agent to [one run](#one-agent-one-run).
 - The directory in `CLAUDE_PROJECT_DIR` must lie in the project of that member: in its `repo.path`, or in the directory qargi makes its worktrees in (`worktrees.root`). Of all registered projects
   the one that lies nearest around the directory counts, so of two nested repositories the inner one. This holds for a name that only one project has too: a session of another project may still run a member of that name after it was renamed or removed there.
   The runtime sets the variable for its hooks and a member's `cd` does not change it, while the `cwd` of a call follows the member. A session started anywhere else, for example in a worktree made by hand, is refused: start it in the repository.
@@ -174,7 +175,24 @@ Known limits:
 - A role or a member that the lead changes from read-only to write in the registry gets the write class in sessions that already run, whose own hook command still says `--class read-only`.
 - A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. A verb the text does not show (a name built by the command, a list handed to `xargs`, a script of qargi run by its path, an archive unpacked over a directory) can pass, as it can with the member's own hook.
 
-The definition of a runtime says all of this as data: `barrier.hook.member_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.hook_settings` for doctor.
+The definition of a runtime says all of this as data: `barrier.hook.member_pointer`, `barrier.hook.agent_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.hook_settings` for doctor.
+
+## One agent, one run
+
+The members of a session all start in the directory of the project, so a call does not show which run is the member's: the run is the one its path or its envelope names.
+The guard therefore ties the agent to the run by the id in the hook's input (`barrier.hook.agent_pointer` of the runtime's definition, `agent_id` for Claude Code):
+
+- The first call that names a run and passes every other rule ties the two to each other. From then on that agent reaches no other run, and no other agent reaches that run (`member-run-owner`). A call that is refused ties nothing.
+- `QARGI_MEMBER_RUN` and a directory inside a run come first: a call made in a run is a call in that run. When the agent is tied to another one it is refused.
+- The record lies in `run-owners/` of the state directory. Only the hook, `qargi local reassign` and `qargi local clean` write it, and a member can neither write it nor see it from its box. A record that cannot be read or written refuses the call (`member-run-owner-record`).
+- An agent that is resumed keeps its id, and so its run. When it is gone for good, `qargi local reassign RUN` frees the run for a new agent; the old one gets no run any more. `qargi local clean` forgets who worked in the run.
+- Give every run an agent of its own. An agent that is sent into a second run is refused until the first is cleaned.
+- A call without an id is refused when it names a run, and under `--managed` always (`member-agent-id`).
+
+The rule holds for the envelope, for the file tools and for every tool called from a directory in a run. A writer whom the owner's exception leaves outside the sandbox is held to it only there: a bare shell command
+can still read another run. On a runtime whose definition names no `agent_pointer` members are not kept apart, and `qargi doctor` says so in the row `member-runs`.
+
+Known limit: a run that no agent has begun can be taken by the first call of the wrong member. The rightful one is then refused at its first call, so it shows; `qargi local reassign` frees the run.
 
 ## What the guard is
 

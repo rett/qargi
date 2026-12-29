@@ -3340,6 +3340,18 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     [ -z "$acc" ] || printf '%s\n' "$acc"
     [ "$LOST_N" = 0 ] || echo "the former commits of the $LOST_N ref(s) moved or deleted among them are in $DA_STATE/audit.log (local:clean-refs)"
     echo "cleaned $RUN${rt:+ and $rt}";;
+  reassign)
+    [ $# = 1 ] && case $1 in ''|-*) false;; esac || usage_die "usage: qargi local reassign RUN_DIR"
+    lead_apply "local reassign"
+    reg_load; reg_has "$1" || fail "$1 is not in the lead's registry ($DA_STATE/local-runs.jsonl)"
+    RUN=$(readlink -m -- "$1")
+    reg_val rcl "$RUN" cleaned; [ -z "$rcl" ] || fail "$RUN was cleaned already"
+    gone=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" reassign "$RUN") || exit 1
+    gone=${gone//$'\n'/ }
+    audit_log "local:reassign" "$RUN ${gone:-no agent}"
+    if [ -n "$gone" ]; then echo "$RUN is free: the agent $gone reaches it no more, and no other run either"
+    else echo "$RUN is free: no agent held it"; fi
+    echo "the next agent of the same member role whose call names it takes it";;
   close)
     # the lead took a verified run's patches in by hand (git am): the run is closed, so it is no longer open (compact-check, feature finish, marshal status). The
     # mark is in the lead's registry (closed: a time, closed_by: applied-by-am), never in the run directory, which a member can write. The files are kept: clean removes them.
