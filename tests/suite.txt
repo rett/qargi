@@ -51,7 +51,7 @@ fast | par | 300 | 19 | bash tests/test_runtime_resolve.sh | lib/agent.sh lib/pr
 full | par | 600 | 150 | bash tests/test_run_options.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/gated_answers.py lib/project.sh lib/agent.sh lib/local.sh lib/local_run.py lib/prepared_request.py lib/refusals.json lib/commands.py tests/fakeprov.sh tests/dummy_signin.py
 full | par | 300 | 40 | bash tests/test_instruction_budget.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/project.sh lib/local.sh lib/local_run.py lib/prepared_request.py lib/commands.py tests/fakeprov.sh tests/dummy_signin.py
 full | par | 300 | 48 | python3 tests/test_run_options.py | lib/prepared_request.py lib/local_run.py lib/local.sh lib/provider.py lib/providers/* lib/agent.sh tests/prepared_request_cases.py tests/golden/run-options-request.json
-full | par | 1100 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/review.sh lib/attempts.py lib/local_run.py lib/member_skills.py lib/refusals.json tests/fakeprov.sh tests/fixtures/runtime-no-extras/* tests/dummy_signin.py
+full | par | 1100 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/review.sh lib/attempts.py lib/local_run.py lib/member_skills.py lib/refusals.json lib/agent.sh lib/rolecard.py lib/doctor.py lib/provider*.sh lib/provider*.py lib/providers/* lib/prepared_request.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/* tests/dummy_signin.py
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
 fast | par | 300 | 8 | bash tests/conformance.sh claude-platform
 fast | par | 300 | 5 | bash tests/conformance.sh codex | lib/conformance/run.sh lib/conformance/cases.py lib/local_run.py lib/providers/codex.json lib/local.sh lib/lib.sh lib/attempts.py
@@ -113,7 +113,7 @@ full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh l
 full | serial | 900 | 112 | python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths | lib/guard.py lib/packs_mcp.py lib/member_sandbox.py lib/member-sandbox.json lib/member_policy.py lib/providers/*
 fast | serial | 300 | 15 | python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts PrefsScript SubprocessContract McpTools | lib/guard.py lib/packs_mcp.py lib/packs_check.py
 fast | par | 300 | 23 | python3 tests/test_guard_managed.py | lib/managed_member.py lib/shell_vars.py lib/guard.py lib/agent.sh lib/role.py lib/provider.py lib/providers/* tests/test_guard.py tests/hermetic.py
-full | par | 120 | 3 | python3 tests/test_shell_vars.py | lib/shell_vars.py lib/guard.py
+fast | par | 120 | 3 | python3 tests/test_shell_vars.py | lib/shell_vars.py lib/guard.py
 fast | par | 300 | 8 | python3 tests/test_guard_grant.py | lib/guard.py tests/test_guard.py tests/hermetic.py
 # Checkpoint2 8a7a675: agent alone timed out at 678s without assertion failures (137 steps passed);
 # its agent code/test match 408b8ae's passing lead DONE (440.82s). Serial scheduling mitigates
@@ -230,7 +230,7 @@ full | par | 300 | 37 | python3 tests/test_member_box.py | bin/qargi lib/member_
 # Escape corpus measured 3 s with live containment skipped on the same probe.
 full | par | 300 | 4 | python3 tests/test_escape_corpus.py | lib/conformance/* bin/qargi lib/member_box.py lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py lib/member_policy.py lib/providers/*
 # Dispatch measured 114 s with fake helpers for both sandbox modes.
-full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi lib/local.sh lib/agent.sh lib/rolecard.py lib/refusals.json lib/provider.py lib/providers/* lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py tests/fakeprov.sh tests/fixtures.sh
+full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi lib/local.sh lib/agent.sh lib/rolecard.py lib/doctor.py lib/refusals.json lib/provider.py lib/providers/* lib/member_sandbox.py lib/member-sandbox.json lib/gate_sandbox.py tests/fakeprov.sh tests/fixtures.sh
 # The eight-CPU reference run on tree 7aa5bbface64 measured these groups at 9, 36, 130, 12 and 8 s in row order.
 # Each budget is ceil(seconds x 1.1).
 # That run came before the tests for a run's identity across a reboot and for the allocation of a TMP, so the 12 and 8 s (StateRecovery RegistryAndLocks, Receipts CleanupOutputs)
