@@ -316,7 +316,7 @@ finishable_gate() {
       codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: the repository has no develop branch to finish into"
     elif ! GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$(sha_of develop)" "$h"; then
       behind=$(g rev-list --count "$h..develop" 2>/dev/null) || behind='?'
-      ov=$(comm -12 <(g diff --name-only --no-renames "develop...$h" | sort) <(g diff --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
+      ov=$(comm -12 <(g diff --ignore-submodules=none --name-only --no-renames "develop...$h" | sort) <(g diff --ignore-submodules=none --name-only --no-renames "$h...develop" | sort) | head -5 | tr '\n' ' ')
       codes+=(develop-not-contained); lines+=$'\n'"  develop-not-contained: develop has $behind commit(s) that $BR lacks${ov:+ (both changed: ${ov% })}; clear it: qargi feature sync $NAME_ARG"
     fi
     if branch_exists develop && g remote get-url origin >/dev/null 2>&1; then
@@ -1411,7 +1411,7 @@ case $verb in
       jl=$(join_members "$b" "$b" | awk '{print "feature/" $1}' | paste -sd, - | sed 's/,/, /g')   # the members of a join, read from its history
       for jx in ${jl//,/ }; do jpairs+="$b:$jx "; done
       echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $(python3 -I "$QARGI_TOOL/lib/feature_purpose.py" "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}${jl:+ [join of $jl]}"
-      g diff --name-only "develop...$b" > "$DA_STATE/.files.$$.$n" 2>/dev/null || true
+      g diff --ignore-submodules=none --name-only "develop...$b" > "$DA_STATE/.files.$$.$n" 2>/dev/null || true
     done
     any=''
     for a in $branches; do for b in $branches; do
@@ -1510,7 +1510,7 @@ case $verb in
     # behind develop, with files both sides changed since they parted: a sync is due, and the files are named. A feature behind develop
     # with no such file is not refused here: the check on develop below says the same without the list.
     if branch_exists develop && ! g merge-base --is-ancestor develop "$BR"; then
-      ov=$(comm -12 <(g diff --name-only --no-renames "develop...$BR" | sort) <(g diff --name-only --no-renames "$BR...develop" | sort))
+      ov=$(comm -12 <(g diff --ignore-submodules=none --name-only --no-renames "develop...$BR" | sort) <(g diff --ignore-submodules=none --name-only --no-renames "$BR...develop" | sort))
       [ -z "$ov" ] || die "$BR is behind develop, and both changed these files since they parted:"$'\n'"$(printf '%s\n' "$ov" | head -20 | sed 's/^/  /')"$'\n'"run qargi feature sync $NAME_ARG first (resolve any conflict), verify again, then finish. Nothing was changed."
     fi
     # a draft that reached the feature some other way (a merge from before this rule, a commit made on the branch) is not carried into develop either

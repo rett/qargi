@@ -380,4 +380,31 @@ gok=1; for c in "qargi gate run --repo . --checks c" "qargi gate merge --repo . 
 done
 [ "$gok" = 1 ] && ok "the guard refuses gate run, merge, gc-subjects and key (member-lead-verb), by name and through xargs"
 
+# --- a note of the gate that the log does not take (a full disk) goes to standard error, whatever characters it holds
+if [ -c /dev/full ]; then
+  python3 -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+import gate
+g = gate.Gate.__new__(gate.Gate)
+g.log_fd = os.open("/dev/full", os.O_WRONLY)
+g._note("step a: output lost \udcff")' "$ROOT/lib" 2>"$T/e" && grep -qx 'qargi gate: step a: output lost ?' "$T/e" && ok "a note that the log does not take is said on standard error" || no "note: $(cat "$T/e")"
+  # and with standard error full as well the run still writes its fail record
+  printf 'a echo lost\n' > "$T/lost"
+  python3 -c 'import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+import gate
+real = os.open
+def full(path, *a, **k):   # the log is made, and takes nothing
+    fd = real(path, *a, **k)
+    if str(path).endswith(".log"):
+        os.close(fd)
+        fd = real("/dev/full", os.O_WRONLY)
+    return fd
+os.open = full
+sys.exit(gate.main(sys.argv[1:]))' "$ROOT/lib" run --repo "$R" --ledger "$T/LN" --private-root "$PR" --key "$KEY" --profiles "$P" \
+    --commit "$S1" --checks "$T/lost" --sandbox none >"$T/o" 2>/dev/full
+  got=$(find "$T/LN" -name '*.fail.json' -exec jq -r '.result + " " + .reason' {} +)
+  [ "$got" = "fail error" ] && ok "a step whose output is lost gets its fail record when standard error takes nothing either" || { no "records: $(find "$T/LN" -name '*.json') [$got]"; shown; }
+fi
+
 exit "$fail"

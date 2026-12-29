@@ -69,6 +69,10 @@
   "dispatch": {"mode": "in-session"},
   "barrier": {
     "kind": "hook",
+    "hook_settings": {
+      "keys": [{"key": "/hooks_off", "in": "own"}],
+      "sources": {"own": [{"project": ".fakemd/settings.json"}]}
+    },
     "hook": {
       "input": "json-stdin",
       "tool_pointer": "/event/tool",

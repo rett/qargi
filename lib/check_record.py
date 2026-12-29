@@ -117,7 +117,7 @@ Git (read only)
   GitRepo(path)                              every call with -c core.hooksPath=/dev/null, no GIT_* variable of the caller (spec 6.2)
                                              and --no-replace-objects (the objects as stored: no replace ref is followed);
                                              .object_format() .commit(rev) .subject(commit) .trust(rev) .tree_files(rev)
-                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target=None, ref=None)
+                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target, ref=None)
                                              .graft_file() (a graft file that is not empty, which ci refuses)
                                              .gitlinks(rev) (the submodule entries of a tree, which the gate refuses)"""
 import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time  # noqa: E401
@@ -154,7 +154,7 @@ DEFAULT_SHA = 'aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac'
 HEX64_RE = re.compile(r'[0-9a-f]{64}')
 OID_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 RUN_ID_RE = re.compile(r'[0-9a-f]{32}')
-ENV_RE = re.compile(r'none|[A-Za-z0-9._-]{1,64}')
+ENV_RE = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}')   # not `.` or `..`: an env id is a directory name
 PROFILE_ID_RE = re.compile(r'[A-Za-z0-9._-]{1,64}')
 PIN_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,128}')
 STEP_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,64}')
@@ -520,15 +520,14 @@ Key = collections.namedtuple('Key', 'tree base digest env')
 
 
 def check_key(key):
-    """A Key whose parts are well formed; UsageError otherwise. The env ids `.` and `..` are refused too: they would name another
-    directory of the ledger."""
+    """A Key whose parts are well formed; UsageError otherwise."""
     try:
         tree, base, digest, env = key
     except (TypeError, ValueError):
         raise UsageError('a key is (tree, base, checks digest, env)')
     if not is_oid(tree) or not (base is None or is_oid(base, len(tree))) or not is_hex64(digest):
         raise UsageError('the key %r is not (oid, oid or none, hex64, env)' % (tuple(key),))
-    if not _match(ENV_RE, env) or env in ('.', '..'):
+    if not _match(ENV_RE, env):
         raise UsageError('%r is not an env id' % (env,))
     return Key(tree, base, digest, env)
 
@@ -1524,7 +1523,7 @@ class Ledger:
         for t in trees:
             for b in _layout_dirs(os.path.join(self.base, t), lambda n: n == 'root' or OID_RE.fullmatch(n) is not None):
                 for d in _layout_dirs(b.path, lambda n: HEX64_RE.fullmatch(n) is not None):
-                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None and n not in ('.', '..')):
+                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None):
                         out += [LedgerFile(t, b.name, d.name, e.name, name, os.path.join(e.path, name))
                                 for name in sorted(os.listdir(e.path)) if REC_NAME_RE.fullmatch(name)]
         return out
@@ -1682,7 +1681,7 @@ def _safe_relpath(rel):
     parts = rel.split('/')
     return (len(parts) == 5 and OID_RE.fullmatch(parts[0]) is not None and (parts[1] == 'root' or OID_RE.fullmatch(parts[1]))
             and HEX64_RE.fullmatch(parts[2]) is not None and ENV_RE.fullmatch(parts[3]) is not None
-            and parts[3] not in ('.', '..') and REC_NAME_RE.fullmatch(parts[4]) is not None)
+            and REC_NAME_RE.fullmatch(parts[4]) is not None)
 
 
 # ---- the ledger audit (spec 11.5) ----------------------------------------------------------------------------------------------------
@@ -1766,6 +1765,47 @@ class Mirror:
                 self.records[sha256(data)] = data
 
 
+PLACE = ('the tree', 'the base', 'the checks digest', 'the env', 'the signer', 'the seq', 'the result')
+
+
+def _misplaced_record(data, place):
+    """Why the bytes DATA are no record of PLACE (the values of PLACE's names, the base as `root` or an oid), or None."""
+    if len(data) > MAX_RECORD:
+        return 'it is larger than %d bytes' % MAX_RECORD
+    try:
+        obj = strict_load(data)
+        if canonical(obj) != data:
+            return 'it is not the canonical JSON of its own parse'
+    except (ValueError, RecursionError) as e:
+        return 'it is not canonical JSON (%s)' % e
+    problems = record_problems(obj, sha256(data))
+    if problems:
+        return '; '.join(problems)
+    key = obj['key']
+    says = (key['tree'], key['base'] or 'root', key['checks_digest'], key['env'], obj['runner']['signer'], obj['seq'], obj['result'])
+    wrong = ['%s %s, not %s' % (what, a, b) for what, a, b in zip(PLACE, says, place) if a != b]
+    return 'it says ' + ', '.join(wrong) if wrong else None
+
+
+def misplaced(mirror, tree):
+    """[(path, why)] of the files of the mirror of TREE that do not belong where they lie (ERRATA.md E4). No signature is looked at:
+    tree_prev fixes the bytes of a record, so one that was moved out of sight still says where it belongs."""
+    out = []
+    for (base, digest, env), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()):
+            for name in sorted(entries):
+                m = REC_NAME_RE.fullmatch(name)
+                if m:
+                    why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
+                elif not SIG_NAME_RE.fullmatch(name):
+                    why = 'its name is not that of a record or of a signature'
+                else:
+                    why = None if name[:-len('.sig')] in entries else 'the record it signs is not beside it'
+                if why:
+                    out.append(('/'.join((base, digest, env, principal, name)), why))
+    return out
+
+
 def _tree_prev(data):
     try:
         tp = strict_load(data)['tree_prev']
@@ -1776,14 +1816,17 @@ def _tree_prev(data):
 
 def first_root(history, load=None):
     """Spec 11.4 item 8: the first root of a record ref -> its sha256, or None when there is none. history: for each commit of the
-    ref's first-parent history, oldest first, {path: token} of its record files; load(token) -> bytes (default: the token is the
-    bytes). The first commit that adds any record decides: the one root it adds, or no first root when it adds none or several."""
+    ref's first-parent history, oldest first, {path: token} of its record files, the token None for a blob that cannot exist;
+    load(token) -> bytes (default: the token is the bytes). The first commit that adds any record decides:
+    the one root it adds, or no first root when it adds none, several or a None."""
     load = load or (lambda t: t)
     prev = set()
     for files in history:
         cur = set(files.items())
         added = cur - prev
         if added:
+            if any(token is None for _, token in added):
+                return None
             roots = []
             for _, token in added:
                 data = load(token)
@@ -1838,10 +1881,9 @@ def principal_audit(mirror):
     for sha, data in mirror.records.items():
         try:
             obj = strict_load(data)
-            ls = obj['ledger_seq']
-            if not _is_int(ls):
-                continue
-            by.setdefault(obj['runner']['signer'], {}).setdefault(ls, []).append((obj['ledger_prev'], sha))
+            ls, signer = obj['ledger_seq'], obj['runner']['signer']
+            if _is_int(ls) and _match(PRINCIPAL_RE, signer):   # misplaced() rejects the others
+                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha))
         except (ValueError, RecursionError, KeyError, TypeError):
             continue
     for principal, seqs in sorted(by.items()):
@@ -1868,7 +1910,7 @@ class CiResult:
 
 def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects):
     """Spec 11.4 items 1 to 8 for a commit of tree `tree` and parents `parents`: target is the trusted revision (the target head
-    before the push, or the base of the pull request; None for a root commit), trust the Trust read from it or the TrustError it gave,
+    before the push, or the base of the pull request), trust the Trust read from it or the TrustError it gave,
     mirror the Mirror of the record ref (None when there is none), first its first root (first_root), objects the subject lookup (the
     subjects must be present: rev 3 D4). -> CiResult."""
     if objects is None:
@@ -1877,7 +1919,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
     first_parent = parents[0] if parents else None
     base = first_parent or 'root'
     if target is None:
-        return CiResult('none', ['a root commit has no trusted revision, and CI uses no override (spec 10.3)'])
+        return CiResult('none', ['there is no trusted revision, and CI uses no override (spec 10.3)'])
     if not isinstance(trust, Trust):
         return CiResult('none', ['item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept'
                                  % (target, trust)])
@@ -1887,8 +1929,12 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
         reasons.append('item 3: the env %s is not in the trusted envs' % env)
     if mirror is None:
         return CiResult('none', reasons + ['item 4: there is no record ref for the tree %s' % tree])
-    if mirror.stray:
-        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(mirror.stray[:5]))
+    if mirror.stray:   # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
+        reasons.append('the mirror holds paths outside the layout of spec 9.3, or that are no ordinary file: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
+    astray = misplaced(mirror, tree)
+    reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
+    if len(astray) > 5:
+        reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
     late = late_check(mirror, first)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late)
     for principal, res in sorted(results.items()):
@@ -2022,8 +2068,8 @@ class GitRepo:
         parents = [ln[7:] for ln in head if ln.startswith('parent ')]
         return self.object_format(), tree, parents
 
-    def _ls_tree(self, rev, *paths):
-        args = ['ls-tree', '-r', '-z', '--full-tree', rev] + (['--'] + list(paths) if paths else [])
+    def _ls_tree(self, rev, *paths, recursive=True):
+        args = ['ls-tree'] + (['-r'] if recursive else []) + ['-z', '--full-tree', rev] + (['--'] + list(paths) if paths else [])
         rc, out, err = self.run(*args)
         if rc != 0:
             raise UsageError('cannot list the tree of %s: %s' % (rev, err.decode(errors='replace').strip()))
@@ -2034,6 +2080,22 @@ class GitRepo:
                 mode, typ, oid = meta.decode().split(' ')
                 items.append((mode, typ, oid, path.decode('utf-8', 'surrogateescape')))
         return items
+
+    def _record_tree(self, rev):
+        """_ls_tree of the whole tree of a commit of a record ref. git lists nothing at all when a directory has the all-zero id; here
+        such a directory is an entry of type tree."""
+        try:
+            return self._ls_tree(rev)
+        except UsageError:
+            items, todo = [], [(rev, '')]
+            while todo:
+                oid, at = todo.pop()
+                for mode, typ, o, path in self._ls_tree(oid, recursive=False):
+                    if typ == 'tree' and o.strip('0'):
+                        todo.append((o, at + path + '/'))
+                    else:
+                        items.append((mode, typ, o, at + path))
+            return items
 
     def _blobs(self, oids):
         """{oid: bytes} through one `git cat-file --batch`."""
@@ -2069,10 +2131,11 @@ class GitRepo:
         return Trust(files)
 
     def tree_files(self, rev):
-        """{path: bytes, or None for an entry that is not a regular blob} of REV's whole tree."""
-        items = self._ls_tree(rev)
-        blobs = self._blobs(oid for mode, typ, oid, _ in items if typ == 'blob' and mode in ('100644', '100755'))
-        return {path: (blobs[oid] if typ == 'blob' and mode in ('100644', '100755') else None) for mode, typ, oid, path in items}
+        """{path: bytes, or None for an entry that is not a regular blob or has the all-zero id, which names no object} of REV's whole tree."""
+        items = [(path, oid if typ == 'blob' and mode in ('100644', '100755') and oid.strip('0') else None)
+                 for mode, typ, oid, path in self._record_tree(rev)]
+        blobs = self._blobs(oid for _, oid in items if oid)
+        return {path: blobs[oid] if oid else None for path, oid in items}
 
     def mirror(self, rev):
         return Mirror(self.tree_files(rev))
@@ -2085,10 +2148,11 @@ class GitRepo:
         commits = out.decode().split()
         if commits and self.subject(commits[0])[2]:
             raise UsageError('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
-        history = []
-        for c in commits:
-            history.append({path: oid for mode, typ, oid, path in self._ls_tree(c)
-                            if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME_RE.fullmatch(path.rsplit('/', 1)[1])})
+        trees = [self._record_tree(c) for c in commits]
+        if any(typ == 'tree' for items in trees for _, typ, _, _ in items):   # what such a commit added cannot be known
+            return None
+        history = [{path: oid if oid.strip('0') else None for mode, typ, oid, path in items
+                    if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME_RE.fullmatch(path.rsplit('/', 1)[1])} for items in trees]
         cache = {}
 
         def load(oid):
@@ -2097,9 +2161,12 @@ class GitRepo:
             return cache[oid]
         return first_root(history, load)
 
-    def ci(self, commit, digest, env, target=None, ref=None):
+    def ci(self, commit, digest, env, target, ref=None):
         """CI acceptance (spec 11.4) of COMMIT against the record ref (default refs/check-record/1/<tree>) as this repository holds
-        it -> (CiResult, tree, base). The trust set is read from target, else the commit's first parent; never an override."""
+        it -> (CiResult, tree, base). The trust set is read from target, the head of the target branch before the push or the base of the
+        pull request, never from the commit's own parent: a push of two commits could then bring its own signer."""
+        if not target:
+            raise UsageError('CI needs the target: the trust set is read there, not from the parent of the commit it judges')
         g = self.graft_file()
         if g:
             raise UsageError('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so no '
@@ -2111,15 +2178,13 @@ class GitRepo:
             raise UsageError('a CI key needs a hex64 digest and an env id')
         _, tree, parents = self.subject(c)
         first_parent = parents[0] if parents else None
-        tgt = self.commit(target) if target else first_parent
-        if target and tgt is None:
+        tgt = self.commit(target)
+        if tgt is None:
             raise UsageError('the target %s is not a commit' % target)
-        trust = None
-        if tgt is not None:
-            try:
-                trust = self.trust(tgt)
-            except TrustError as e:
-                trust = e
+        try:
+            trust = self.trust(tgt)
+        except TrustError as e:
+            trust = e
         tip = self.commit(ref or 'refs/check-record/1/%s' % tree)
         mirror = self.mirror(tip) if tip else None
         first = self.first_root(tip) if tip else None

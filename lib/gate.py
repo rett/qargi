@@ -661,8 +661,11 @@ class Gate:
         if self.log_fd is not None:
             try:
                 os.write(self.log_fd, ('gate: %s\n' % text).encode('ascii', 'replace'))
-            except OSError:
-                pass
+            except OSError:   # the log takes no more: a full disk
+                try:
+                    say(text.encode('ascii', 'replace').decode())
+                except OSError:   # standard error takes no more either; the run still has its result to record
+                    pass
 
     def _make_clone(self):
         d = self.priv.dir

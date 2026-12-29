@@ -225,7 +225,7 @@ if [ -z "$PLAN_ARG" ]; then
   listed=''; if [ "$ahead" != '?' ] && [ "$ahead" -gt "$LISTED" ]; then listed=" (the newest $LISTED are listed)"; fi
   echo "commits: $ahead new$listed"; g log --oneline --no-decorate "-$LISTED" "$cur_sha..$new_sha" 2>/dev/null | ascii | sed 's/^/  /'
   [ "$behind" = 0 ] || echo "commits left behind: $behind that the installed checkout has and the target does not"
-  g diff --stat "$cur_sha" "$new_sha" | tail -1 | sed 's/^/files:/'
+  g diff --ignore-submodules=none --stat "$cur_sha" "$new_sha" | tail -1 | sed 's/^/files:/'
   held=$(waits_there) || held='which finishes wait for origin could not be read'
   [ -z "$held" ] || printf 'note: the apply refuses this target, which cannot go on with a finish that waits: %s\n' "$held" | ascii
   words=' --approved "..."'

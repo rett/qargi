@@ -403,7 +403,7 @@ def uncommitted(out, status):
     names = lambda ps: ", ".join(ps[:5]) + (" ..." if len(ps) > 5 else "")
     if ch[0] and status != "BLOCKED":
         F("%s holds %d uncommitted change(s) to tracked files (%s) and OUT holds no patches: that is a refusal, not a finished task. Commit and collect the work "
-          "(git format-patch into OUT/patches), or report BLOCKED with the reason" % (clone, len(ch[0]), names(ch[0])))
+          "(git format-patch --binary --ignore-submodules=none into OUT/patches), or report BLOCKED with the reason" % (clone, len(ch[0]), names(ch[0])))
     elif ch[0]:
         N("%s holds %d uncommitted change(s) to tracked files (%s); the run is BLOCKED and returns no patches" % (clone, len(ch[0]), names(ch[0])))
     if ch[1]:
