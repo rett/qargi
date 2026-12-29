@@ -32,6 +32,7 @@ UNSEEN = [
         'x=1; o=-v; printf $o x "$K"; cat $x', 'x=1; printf {-v,x,%s} "$K"; cat $x', "trap 'cat $BASH_COMMAND' DEBUG", 'echo() { cat "$@"; }; echo $K', 'PATH=.:$PATH; echo $K | cat',
         'command echo $K | sh', "perl -ne 'print $x' f", 'awk \'{print $NF > "out"}\' f', "cat > f <<'EOF'\n$x\nEOF\nls", 'echo $K > a; echo $K > b', 'echo $(($K))', 'echo ${a[$K]}', 'echo ${!K}', ': $K; echo $((K))', ': $K; ((K))', 'echo $K ${a[K]}', '[[ $K -eq 1 ]]',
         # what looks like an assignment and leaves the old value
+        "cat > g <<'X'\necho $K\nX\ncat $(bash g)", "cat > g <<'X'\nK=1; cat $K; cat $J\nX\nbash g", "cat > g <<'X'\n(K=1); cat $K\nX\nbash g",
         'readonly K; export K=b; cat $K', 'UID=5; K=b\ncat $K', 'readonly x; x=1 K=b\ncat $K', 'read -Z K; cat $K', 'read -n x K; cat $K', 'read -a L K; cat $K', 'export -Z K=b; cat $K',
         'mapfile -n x K; cat $K', 'mapfile L K; cat $K', 'printf -v K; cat $K', '((K=08)); cat $K', '((K=1/0)); cat $K', '{ K=b; } <&77; cat $K', 'while break; K=b; do :; done; cat $K',
         'enable -n export; export K=b; cat $K', 'if ! read K <&77; then cat $K; fi', 'export() { :; }; export K=b; cat $K', 'declare -i K=J; cat f$K', 'read -r a b < f; cat $a', 'mapfile -t L < f; cat "${L[@]}"',
@@ -52,7 +53,7 @@ SEEN = [
         "cat > f <<'EOF'\n$x ${y}\nEOF\n", "mkdir -p d && cat > d/f <<'EOF'\n$x\nEOF", "awk '{print $NF}' f | sort | uniq > out", 'echo $K > g', 'echo "$K" | tee g',
         "git add -A && git commit -qm 'costs $five' && git status --short", "cd d && grep -n '$K' f | head -3", 'mkdir -p x && cd "$_"', "sed 's/a$b/c/g; $d' f", 'cat f # $K\nmake',
         'read -r K < f || exit; cat $K', 'read -r a b < f && cat $a', 'mapfile -t L < f || exit 1\ncat "${L[@]}"', 'f() { read -r K < g || return; cat $K; }', 'read -ra L; cat ${L[0]}',
-        'for K in a b; do :; done; cat $K', 'let K=5; cat $K', 'echo "${K:-none}" "${K%/}"', '[ "$K" = a ] && echo $K', 'git commit -m "$(cat <<\'EOF\'\nfix $five (a)\nEOF\n)"', 'K=1\ncat $K', 'if x\nthen\n  K=1\n  cat $K\nfi\n',
+        "cat > g <<'X'\nfor i in 1 2; do echo $i $1; done\nX\nbash g", 'for K in a b; do :; done; cat $K', 'let K=5; cat $K', 'echo "${K:-none}" "${K%/}"', '[ "$K" = a ] && echo $K', 'git commit -m "$(cat <<\'EOF\'\nfix $five (a)\nEOF\n)"', 'K=1\ncat $K', 'if x\nthen\n  K=1\n  cat $K\nfi\n',
         'cat <<EOF\nby $USER\nEOF', 'K=a &&\n cat $K', "cat a \\\n b # it's $K\nls",
         'read -d "" K; cat $K', 'read -rp "name: " K; cat $K', 'while read -ru 3 K; do cat $K; done 3< f', 'read -n 1 -s K; cat $K', 'mapfile -td "" L < <(ls); cat "${L[@]}"',
 ]

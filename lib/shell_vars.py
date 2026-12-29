@@ -198,7 +198,7 @@ class Reader:
     def heredoc(self, body, quoted, scope, kind):
         w = Word()
         if quoted:
-            w.text = body
+            w.text = "" if kind == "print" and self.complete(body) else body
         else:
             r = self.sub(body)
             r.region(w, None, scope, True)
@@ -207,6 +207,15 @@ class Reader:
         else:
             self.check(w.names, scope)
         self.literal(w, scope, kind)
+
+    def complete(self, text):
+        """Whether the text is a script that sets every variable it names, printed ones too: the line may run it and catch what it prints."""
+        line = Line(self.line.known, self.line.skip, self.line.programs, self.line.tick)
+        try:
+            Reader(text, line, self.depth + 1).whole(Scope())
+        except (Unseen, Lost):
+            return False
+        return not (line.printed or line.quoted or line.pieces)
 
     def sub(self, text, func=None):
         r = Reader(text, self.line, self.depth + 1, self.func if func is None else func)
