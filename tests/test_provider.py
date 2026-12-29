@@ -506,7 +506,7 @@ class Barrier(Tree):
                                              ({}, "write", True, "strong\nattached\n"), ({}, "write", False, "")):
             with (self.subTest(answers=answers, cls=cls, probe_ok=probe_ok), mock.patch.object(P, "PROVIDERS", self.root),
                   mock.patch.dict(os.environ, QARGI_CONF=self.conf), mock.patch("member_sandbox.probe", return_value=(probe_ok, "")),
-                  contextlib.redirect_stdout(io.StringIO()) as out):
+                  mock.patch("doctor.managed_hooks", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out):
                 self.answers("alpha", answers)
                 self.assertEqual(rolecard.main(["sandbox", "alpha", "claude-code", cls, "attached"]), int(not want))
                 self.assertEqual(out.getvalue(), want)
