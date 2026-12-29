@@ -123,6 +123,7 @@
     "render launch": {"class": "lead", "group": "money", "why": "a paid service works", "undo": "none", "lead": "sending a render"},
     "render retransmit": {"class": "lead", "group": "money", "why": "a paid service works", "undo": "none", "lead": "sending a render"},
     "review apply": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
+    "review done": {"class": "go", "say": "the project's checks", "why": "the check runs in a sandbox on a clone", "undo": "nothing to undo"},
     "review check": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "review save": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "secret-scan": {"class": "go", "say": "the project's checks", "why": "a check changes no branch", "undo": "none needed"},

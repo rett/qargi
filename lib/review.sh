@@ -4,13 +4,14 @@
 #
 #   review.sh check OUT [--allow-empty] [--lead]                     checks a member's output (RUN_DIR/out, or the run directory) with review_check.py; the
 #       registered run's class is validated before the lead's lease is renewed
-#   review.sh apply RUN_DIR [--branch BRANCH] [--project P]   agent/<slug> at the run's base with the patches applied; only a run whose manifest, in the
-#       copy local verify saved, says status DONE (a BLOCKED run passes review check, as the record of a failed task, and is never applied)
+#   review.sh apply RUN_DIR [--branch BRANCH] [--project P]  agent/<slug> at the run's base with the patches applied; only a run whose manifest, in the
+#       copy local verify saved, says DONE
 #   review.sh apply --from-saved ID [--branch BRANCH] [--project P]
 #       the same from the copy `local verify` saved of the run when it passed ($QARGI_STATE/runs/ID: its OUT, its snapshots, its record),
 #       for a run whose directory is gone (a reboot that emptied a tmpfs); the same checks: review check of the saved OUT, local verify
 #       --saved ID (the refs against the saved snapshot), the lead's registry for the repository, slug and base. Refused while the run
 #       directory still exists (apply that), and once applied (the saved copy records it, as RUN/applied does).
+#   review.sh done RUN_DIR|ID    the last step of apply, the task check (docs/flow/task-check.md)
 #   review.sh save RUN [--force]                              the final message of a read-only run (standard input) stored as RUN/out/report.md, with a minimal
 #       manifest.json when OUT has none; the lead's, for a member whose file tool was refused. No overwrite of a report without --force.
 #   review.sh widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT   the lead accepts paths outside the run's SCOPE: a record in its registry line
@@ -587,6 +588,19 @@ done
 # with --project only (its repository is still checked against the project's below); a registry that names a project with no stored answers is refused here, with
 # the name, rather than as "no stored answers for ''". A run the registry does not know is left to the checks below, which refuse it; with no project to be had
 # from --project or from here, it is refused now by the registry's own message.
+if [ "$verb" = "done" ]; then
+  # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
+  QARGI_VERB="review done"
+  [ -n "${RUN_ARG%/}" ] && [ -z "$BRANCH$PROJ$SAVED" ] || usage_die "usage: qargi review done RUN"
+  mcrc=0; member_call || mcrc=$?
+  case $mcrc in 0) refuse member-lead-verb;; 1) ;; *) member_call_refuse "review done";; esac
+  reg_load
+  if ! PRUN=$(reg_id "$RUN_ARG"); then PRUN=$(readlink -m -- "$RUN_ARG") || fail "no such run: $RUN_ARG"; fi
+  reg_has "$PRUN" || fail "the lead's registry names no run $RUN_ARG: nothing was run"
+  actor_run_check "review done" "$PRUN" || exit $?
+  PROJ=$(run_project "$PRUN")
+  [ -z "$PROJ" ] || { valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ]; } || fail "$PRUN was prepared for project $PROJ, which has no stored answers: nothing was run"
+fi
 if [ "$verb" = apply ]; then
   PRUN=''
   if [ -n "$SAVED" ]; then
@@ -630,9 +644,9 @@ run_repo_refusal() {
 }
 # The repository of the run against the selected project's, before anything of the apply is read or resumed (an earlier apply of the run included): a run made from
 # a URL is taken to a project only when the URL is the project's own, whether the project came from the registry or from --project.
-if [ "$verb" = apply ] && [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then
+if [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then
   msg=$(run_repo_refusal "$(reg_get "$PRUN" repo)" "$(reg_get "$PRUN" url)")
-  [ -z "$msg" ] || fail "$msg; nothing was applied"
+  [ -z "$msg" ] || fail "$msg; nothing was $([ "$verb" = apply ] && echo applied || echo run)"
 fi
 
 # The apply marker. A run is applied once, and what says so is a record in the lead's own state, $DA_STATE/apply/RUNID.json, not the file `applied` in the run directory
@@ -646,6 +660,26 @@ fi
 apply_rec_file() { printf '%s/apply/%s.json' "$DA_STATE" "${1##*/}"; }   # RUN
 apply_mark() { json_update "$amark" '.steps = ((.steps + [$s]) | unique)' --arg s "$1"; }   # STEP
 apply_marked() { jq -e --arg s "$1" '.steps | index($s) != null' "$amark" >/dev/null 2>&1; }
+# applied_line RUN BRANCH BASE TIP (a reg_rewrite FN): the run's line gets applied_tip. The gate of the merges reads it: this line outlives `local clean`.
+applied_line() {
+  local r
+  case $line in *"${1##*/}"*) ;; *) return 0;; esac
+  r=$(_reg_run_of)
+  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  line=$(jq -c --arg b "$2" --arg f "$3" --arg t "$4" '.applied_tip = {branch: $b, base: $f, tip: $t}' <<<"$line") && hit=1
+}
+# done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of lib/task_check.py run
+done_check_run() {
+  local t sb rc=0
+  t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check: apply the run first (qargi review apply)"
+  # shellcheck disable=SC2154  # af comes from project_load
+  sb=$(jq -r '(.task_check? // {}) | objects | .sandbox // ""' "$af") || fail "could not read task_check.sandbox of $PROJ"
+  python3 -I "$QARGI_TOOL/lib/task_check.py" run --repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "$3" --project "$PROJ" --sandbox "$sb" </dev/null 7>&- || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  echo "next:"
+  echo "  qargi feature merge NAME $2    (NAME: the feature this task belongs to)"
+  echo "  qargi local clean $1$([ -d "$1" ] || echo "   (its directory is gone: once the work is merged, clean drops its record and the saved copy)")"
+}
 # apply_record -> the steps after the branch is built: the journal line, the audit line, the scrub record, the `applied` file of the run (and of its saved copy), the
 # snapshot the run is compared against; the marker is `done` last. Reads RUN SRC SAVED BRANCH sha tip AUTH_LINE npatch amark (set by the apply, or from the marker).
 apply_record() {
@@ -687,10 +721,8 @@ apply_record() {
   ! apply_marker_ok "$SRC" || IFS= read -r aline < "$SRC/applied" || aline="$BRANCH $tip $(now)"
   apply_marker "$rec" "$aline" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
   apply_marker "$RUN" "$aline" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
+  apply_marked registry || { reg_rewrite --hit applied_line "$RUN" "$BRANCH" "$sha" "$tip" || fail "could not record the apply in the lead's registry: run qargi review apply again to finish it"; apply_mark registry; }
   json_update "$amark" '.status = "done"'
-  echo "next:"
-  echo "  qargi feature merge NAME $BRANCH    (NAME: the feature this task belongs to)"
-  echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
 }
 # apply_marker_ok DIR: DIR/applied is a plain file whose first two words name BRANCH at tip, as the record of the apply says (reads BRANCH tip)
 apply_marker_ok() {
@@ -791,7 +823,8 @@ except (A.Refuse, OSError, ValueError, KeyError, TypeError) as e:
         refuse apply-built-moved run="$(refusal_text "$RUN")" branch="$(refusal_text "$BRANCH")" tip="${tip:0:12}" record="$(refusal_text "$amark")"
       fi
       echo "an earlier apply of $RUN was cut off after $BRANCH was built at ${tip:0:12}: finishing it (the patches are not applied again)"
-      apply_record || exit 1; exit 0;;
+      apply_record || exit 1
+      done_check_run "$RUN" "$BRANCH" "$sha"; exit $?;;
     started) retry_legacy_start "$mb" "$mbase";;
     *) die "$amark is not a record of an apply (status '$st'): remove it if you are sure the run was not applied. Nothing was changed";;
   esac
@@ -956,6 +989,14 @@ case $verb in
     else AUTH_LINE="author kept as the member's ($AUTH_SRC): $MEMBERS"; fi
     json_update "$amark" '.status = "built" | .tip = $t | .auth_line = $a | .npatch = ($n | tonumber)' --arg t "$tip" --arg a "$AUTH_LINE" --arg n "${#patches[@]}"
     npatch=${#patches[@]}
-    apply_record;;
-  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
+    apply_record || exit 1
+    done_check_run "$RUN" "$BRANCH" "$sha"; exit $?;;
+  "done")
+    RUN=$PRUN
+    [ "$(reg_get "$RUN" class)" != read-only ] || fail "$RUN is a read-only run: its product is a report, and there is nothing to check"
+    at=$(reg_json "$RUN" 'if (.applied_tip | type) == "object" then .applied_tip else empty end') || exit 1
+    [ -n "$at" ] || at=$(jq -c 'select(.status == "done")' "$(apply_rec_file "$RUN")" 2>/dev/null) || at=''
+    [ -n "$at" ] || at=$(jq -nc --arg s "$(reg_get "$RUN" slug)" '{branch: "agent/\($s)", base: "", tip: ""}')
+    done_check_run "$RUN" "$(jq -r .branch <<<"$at")" "$(jq -r .base <<<"$at")" "$(jq -r .tip <<<"$at")"; exit $?;;
+  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review done RUN | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
 esac

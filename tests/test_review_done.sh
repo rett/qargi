@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# The task check in the flow (docs/flow/task-check.md): review apply ends with it, review done runs it alone, and feature merge and feature finish refuse work
+# without a pass. lib/task_check.py itself: tests/test_task_check.py. Needs the step sandbox. Run: tests/test_review_done.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+umask 077
+T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_LEAD=lead-one QARGI_PROJECT=app
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/scr" "$T/shm"
+R=$T/app; git init -q -b master "$R"; echo base > "$R/work.txt"; printf '# Changelog\n\n## [Unreleased]\n' > "$R/CHANGELOG.md"
+git -C "$R" add -A; git -C "$R" commit -q -m base; git -C "$R" branch develop; git -C "$R" checkout -q -b parked
+jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true",
+  roles:{build:{base:"develop", push:{mode:"none"}, effort:"high"}}, models:{provider:{local:"claude-code"}}, memory:{}, budget_cents:100}' > "$T/c/projects/app.json"
+CHECK='! grep -q bad work.txt'
+newrun() { # SLUG BASE TEXT [DONE] -> RUN with one commit collected into OUT: TEXT in work.txt, and SLUG.txt
+  local r c b
+  r=$($DA local prepare --repo "$R" --base "$2" --slug "$1" --scratch "$T/scr" --done "${4:-$CHECK}" 2>/dev/null | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
+  echo "$3" > "$c/work.txt"; echo "$3" > "$c/$1.txt"; git -C "$c" add -A; git -C "$c" commit -q -m "$1: change the text" -m "The text changes because the task says so."
+  mkdir -p "$r/out/patches"; git -C "$c" format-patch -q -o "$r/out/patches" "$b..HEAD"; echo "# series" > "$r/out/series.md"
+  git -C "$c" log --format='%H%x09%s' "$b..HEAD" | jq -R -s -c --arg d "${4:-$CHECK}" '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
+    | {status:"DONE", done:{command:$d, exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}],
+       commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"g", why:"one change", commits:($c|map(.sha))}]}' > "$r/out/manifest.json"
+  echo "$r"
+}
+fix() { # BRANCH TEXT: the lead's commit on BRANCH
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$2" > "$w/work.txt"; git -C "$w" commit -qam "fix on $1"; git -C "$R" worktree remove --force "$w"
+}
+x() { out=$("$@" 2>&1); rc=$?; }
+is() { # LABEL STATUS TEXT...: the last x ended with STATUS and printed each TEXT
+  local label=$1 want=$2 t; shift 2
+  [ "$rc" = "$want" ] || { no "$label: rc=$rc, not $want: $out"; return; }
+  for t in "$@"; do grep -qF -- "$t" <<<"$out" || { no "$label: no '$t' in: $out"; return; }; done
+  ok "$label"
+}
+head_of() { git -C "$R" rev-parse -q --verify "refs/heads/$1"; }
+reg() { jq -c --arg r "$1" "select(.run == \$r) | $2" "$T/s/local-runs.jsonl"; }
+$DA feature start one >/dev/null 2>&1 || no "setup: feature start"
+
+echo "== review apply and review done"
+GOOD=$(newrun good feature/one good)
+x $DA review apply "$GOOD"; is "review apply ends with a pass of the check" 0 "task check: pass (" "qargi feature merge NAME agent/good"
+[ "$(reg "$GOOD" .applied_tip.tip)" = "\"$(head_of agent/good)\"" ] && [ "$(reg "$GOOD" .applied_tip.branch)" = '"agent/good"' ] && ok "the registry line keeps the branch and the tip" || no "applied_tip: $(reg "$GOOD" .)"
+BAD=$(newrun bad feature/one bad)
+x $DA review apply "$BAD"; is "review apply of a broken attempt whose report says that it passed exits 1, and names the log, the profile and the page" 1 \
+  "task check: FAIL (exit 1, " "log: $T/s/task-checks/" "$T/c/check-record/profiles/NAME.json" "docs/flow/task-check.md" "qargi review done $BAD"
+grep -q 'qargi feature merge NAME' <<<"$out" && no "a failed check proposes the merge" || ok "and proposes no merge"
+head_of agent/bad >/dev/null && ok "and the branch stays" || no "agent/bad is gone"
+x env QARGI_BWRAP=/bin/false $DA review "done" "${BAD##*/}"; is "review done takes the id too, and prints the stored fail without a run" 1 "so nothing was run"
+NONE=$(newrun none feature/one good)
+x env QARGI_BWRAP=/bin/false $DA review apply "$NONE"; is "without a working sandbox review apply applies and exits 3" 3 "no verdict" "nothing was recorded"
+x $DA review "done" "$NONE"; is "and review done gives the verdict later" 0 "task check: pass"
+x env QARGI_MEMBER_RUN="$GOOD" $DA review "done" "$GOOD"; is "a member is refused" 2 "[member-lead-verb]"
+x $DA review "done" "$T/scr/qargi.nosuch"; is "a run the registry does not name is refused" 1 "names no run"
+x $DA review "done"; is "review done needs a run" 2 "usage: qargi review done RUN"
+RV=$($DA local prepare --repo "$R" --base develop --slug rv --scratch "$T/scr" --role review 2>/dev/null | sed -n 's/^RUN=//p')
+x $DA review "done" "$RV"; is "a read-only run has nothing to check" 1 "read-only run"
+CUT=$(newrun cut feature/one cut); x $DA review apply "$CUT"
+jq '.status = "built" | .steps -= ["registry"] | .pid = 999999999 | .ptoken = "1"' "$T/s/apply/${CUT##*/}.json" > "$T/m" && cat "$T/m" > "$T/s/apply/${CUT##*/}.json"
+jq -c 'del(.applied_tip)' "$T/s/local-runs.jsonl" > "$T/m" && cp "$T/s/local-runs.jsonl" "$T/reg" && cat "$T/m" > "$T/s/local-runs.jsonl"
+x $DA review apply "$CUT"; is "an apply that was cut off is finished with the check too" 0 "finishing it" "task check: pass"
+[ "$(reg "$CUT" .applied_tip.branch)" = '"agent/cut"' ] && ok "and records the tip" || no "applied_tip after the resume: $(reg "$CUT" .)"
+cat "$T/reg" > "$T/s/local-runs.jsonl"
+printf '{"binds":[],"env":{"pass":[],"set":[{"name":"WANTED","value":"yes"}]},"id":"mine","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}' > "$T/mine.json"
+mkdir -p "$T/c/check-record/profiles"; cp "$T/mine.json" "$T/c/check-record/profiles/"
+$DA project set app task_check.sandbox mine >/dev/null 2>&1 || no "project set task_check.sandbox"
+PROF=$(newrun prof feature/one good "test \"\$WANTED\" = yes"); x $DA review apply "$PROF"; is "the check runs in the profile the project names" 0 "task check: pass"
+x $DA project set app task_check.sandbox none; is "the profile none is refused" 1 "none is refused"
+$DA project unset app task_check.sandbox >/dev/null 2>&1 || no "project unset"
+
+[ $fail = 0 ] && echo "task check flow tests passed" || { echo "task check flow tests FAILED"; exit 1; }

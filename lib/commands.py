@@ -2749,8 +2749,16 @@ COMMANDS = {
                                 "When the run's project declared a take-in scrub (review.scrub, review.trailer_policy), apply runs it too, before anything is made, unless a passing review check recorded the same "
                                 "series (the patches in order and the declared scrub): then it prints the one line scrub: skipped (review check passed it for this series). A series changed after the check is scrubbed "
                                 "again; a failing scrub (scrub: FAIL and the first lines of the output) refuses the apply and nothing is applied. The record is the lead's, in its state directory. "
-                                "A call with the member mark (QARGI_MEMBER_RUN) is refused (apply-lead-only, exit 1, nothing applied): a member reports its output and the lead applies it."),
+                                "A call with the member mark (QARGI_MEMBER_RUN) is refused (apply-lead-only, exit 1, nothing applied): a member reports its output and the lead applies it. "
+                                "The last step is the task check, qargi review done, and the exit status is its own: 0 pass, 1 fail, 3 no verdict; the branch is made and stays in each case."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
+            "done": verb("Run the task check: the --done command of a run, in a sandbox, on the tip of its task branch", [("RUN", "dir", True)], [],
+                         desc=("review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its "
+                               "name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory "
+                               "and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task-check.md says how a check is made to run there. "
+                               "The verdict is stored for the tree and the command: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
+                               "Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
+                         examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd"]),
             "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
                           [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space or comma, and no . or .. component (repeat for several)", "PATH"),
                            opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],
@@ -3988,7 +3996,7 @@ TOPICS = {
         "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; prefs; ref record; memory init, "
-        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
+        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, done, save and widen; env plan and apply; team run and task; --grant (any verb).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "

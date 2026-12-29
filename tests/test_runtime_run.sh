@@ -405,7 +405,7 @@ invops2() { # RUN: verify, close (the patches were applied by hand) and clean
     echo "--- ${op%% $1*}"; "$DA" $op 2>&1 | invmask "$1"; echo "exit ${PIPESTATUS[0]}"
   done
 }
-invops "$RA" inva > "$T/inv-a.out"; invops "$RB" invb > "$T/inv-b.out"
+invops "$RA" inva > "$T/inv-a.out"; rm -r "$T/s/task-checks"; invops "$RB" invb > "$T/inv-b.out"
 invops2 "$RC" > "$T/inv-c.out"; invops2 "$RD" > "$T/inv-d.out"
 INVCASES_A=$(grep -c . "$T/inv-a.out")
 diff <(grep -v '^runtime=' "$T/inv-b.out") <(grep -v '^runtime=' "$T/inv-a.out") >"$T/inv-ab.diff" 2>&1; ab=$?

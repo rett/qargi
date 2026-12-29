@@ -46,7 +46,7 @@ qargi local prepare --repo DIR --base main --slug first-note --scratch DIR2 \
   --task-file task.txt --done 'test -s artifacts/a.md' --scope artifacts/
 qargi local verify RUN
 qargi review check RUN/out
-qargi review apply RUN            # agent/first-note, cut at main
+qargi review apply RUN            # agent/first-note, cut at main; then the --done check on it
 ```
 
 A read-only review run on the applied branch (`qargi local prepare --role review --base agent/first-note`) returns a report with findings and a

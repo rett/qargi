@@ -61,7 +61,7 @@ concurrency:
 # That is only the lower bound: pr runs the fast tier and every step covering a changed file in one job, which can exceed one shard.
 # The widest pull requests need an estimated 91 to 110 min, so pr has 115 min.
 # CI balances the six suite shards by measured durations in tests/durations.txt. The commands in the heaviest
-# shard by budget add up to 3800 s, so 1.5 x 3800 s + 600 s = 6300 s = 105 min; suite has 110 min.
+# shard by budget add up to 4072 s, so 1.5 x 4072 s + 600 s = 6708 s = 111.8 min; suite has 115 min.
 # Running all steps in sequence at the slow threshold would take over eight hours before setup
 # (now 20506 s x 1.5 = 513 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
@@ -183,7 +183,7 @@ jobs:
       || contains(github.event.pull_request.labels.*.name, 'full-suite'))
     name: shard ${{ matrix.shard }} of 6
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 115
     strategy:
       fail-fast: false
       matrix:
