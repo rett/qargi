@@ -22,29 +22,42 @@ H=$T/home1; mkdir -p "$H"
 inst() { env -u QARGI_CONF -u QARGI_STATE -u QARGI_HOME HOME="$H" XDG_CONFIG_HOME="$H/.config" bash "$TL/install.sh" "$@"; }
 paths() { find "$H" "$TL" | sort; }
 sums() { paths; find "$H" "$TL" -type f -exec md5sum {} + | sort; }
-# dry NAME FLAGS...: a dry run that must change nothing, then the real run; what it made and removed against what was listed
+stamps() { find "$H" "$TL" ! -type d -printf '%p\t%s %T@ %i\n' | sort; }
+# shows NAME FLAGS...: a dry run that must change nothing, then the real run; what it made and removed against what was listed
 shows() {
   local what=$1; shift
   local before out rc
   before=$(sums); out=$(inst --user "$@" --dry-run 2>&1); rc=$?
   { [ "$rc" = 0 ] && [ "$(sums)" = "$before" ]; } && ok "$what: --dry-run changes nothing in the home or the tool" || no "$what dry run (rc=$rc): $(diff <(echo "$before") <(sums) | head -5)"
   sed -n 's/^would write //p' <<<"$out" | sort > "$T/write"; sed -n 's/^would remove //p' <<<"$out" | sort > "$T/remove"
-  paths > "$T/before"; out=$(inst --user "$@" 2>&1); rc=$?; paths > "$T/after"
+  paths > "$T/before"; stamps > "$T/s0"; out=$(inst --user "$@" 2>&1); rc=$?; paths > "$T/after"; stamps > "$T/s1"
   [ "$rc" = 0 ] || no "$what: the real run (rc=$rc): $out"
-  comm -13 "$T/before" "$T/after" > "$T/made"; comm -23 "$T/before" "$T/after" > "$T/gone"
+  { comm -13 "$T/before" "$T/after"; comm -13 "$T/s0" "$T/s1" | cut -f1; } | sort -u > "$T/made"; comm -23 "$T/before" "$T/after" > "$T/gone"
 }
 lists() { [ -s "$T/write" ] && [ -z "$(comm -23 "$T/made" "$T/write")" ]; }
 shows "a first install"
 { lists && [ -z "$(comm -13 "$T/made" "$T/write")" ]; } && ok "and lists exactly the paths the real run then makes" || no "listed and made differ: $(diff "$T/write" "$T/made" | head -10)"
+shows "the same install again"
+lists && ok "a rerun: every file it writes or rewrites is listed" || no "rerun: $(comm -23 "$T/made" "$T/write" | head -5)"
 shows "--copy over links" --copy
 { lists && [ -z "$(comm -23 "$T/gone" <(sort -u "$T/remove" "$T/write"))" ]; } && ok "over an install: it lists the paths made and those removed" || no "copy: $(comm -23 "$T/made" "$T/write" | head -5) / $(comm -23 "$T/gone" "$T/remove" | head -5)"
+shows "--copy again" --copy
+lists && ok "a --copy rerun: the rewritten copies and their bytecode are listed" || no "copy rerun: $(comm -23 "$T/made" "$T/write" | head -5)"
 shows "links over the copy"
 { lists && [ -s "$T/gone" ] && [ -z "$(comm -23 "$T/gone" <(sort -u "$T/remove" "$T/write"))" ]; } && ok "back to links: the removal of the tool copy is listed" || no "relink: $(comm -23 "$T/gone" "$T/remove" | head -5)"
 out=$(inst --user --uninstall --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && [ -L "$H/.local/bin/qargi" ]; } && ok "--dry-run with --uninstall is refused and removes nothing" || no "uninstall --dry-run (rc=$rc): $out"
-out=$(inst --project "$T/p" --dry-run 2>&1); rc=$?
-{ [ "$rc" = 2 ] && [ ! -e "$T/p" ]; } && ok "--dry-run with --project is refused and writes nothing" || no "project --dry-run (rc=$rc): $out"
 inst --user --uninstall >/dev/null 2>&1
+git init -q "$T/repo"
+for P in "$T/repo/new/dir" "$T/plain"; do
+  all() { find "$H" "$TL" "$T/repo" "$T/plain" ! -type d -printf '%p\t%s %T@ %i\n' 2>/dev/null | sort; find "$H" "$TL" "$T/repo" "$T/plain" -type d 2>/dev/null; }
+  all | sort > "$T/before"; out=$(inst --project "$P" --dry-run 2>&1); rc=$?; all | sort > "$T/after"
+  { [ "$rc" = 0 ] && cmp -s "$T/before" "$T/after"; } && ok "--project ${P##*/}: --dry-run changes nothing" || no "project dry run (rc=$rc): $out"
+  sed -n 's/^would write //p' <<<"$out" | sort > "$T/write"; inst --project "$P" >/dev/null 2>&1; all | sort > "$T/after"
+  comm -13 "$T/before" "$T/after" | cut -f1 | sort -u > "$T/made"
+  { grep -q qargi-task "$T/made" && [ -z "$(comm -23 "$T/made" "$T/write")" ]; } && ok "--project ${P##*/}: and lists every path the run writes" || no "project: $(comm -23 "$T/made" "$T/write" | head -5)"
+  inst --project "$P" --uninstall >/dev/null 2>&1
+done
 
 # --- no agent program: the command alone, which later bare runs keep so
 ALL=$PATH
@@ -86,6 +99,22 @@ echo 'ID=other' > "$T/os-release"; out=$(rows "$BARE")
 mkdir -p "$T/oldgit"; printf '#!/bin/sh\necho git version 2.34.1\n' > "$T/oldgit/git"; chmod 755 "$T/oldgit/git"
 echo 'ID=debian' > "$T/os-release"; out=$(rows "$T/oldgit:$PATH")
 grep -q "missing  .*git (2.36 or newer; 2.34.1 is here)" <<<"$out" && ok "an older git counts as missing" || no "old git: $out"
+# --- a tool the installer itself needs: named with its package, before the lock, nothing written
+echo 'ID=debian' > "$T/os-release"
+H=$T/home5; mkdir -p "$H"
+# needs TOOL PACKAGE FLAGS...
+needs() {
+  local t=$1 pkg=$2 p before out rc; shift 2
+  p=$(python3 -I tests/hermetic.py hide "$T/no-$t-$#" "$t") || exit 1
+  before=$(sums); local all=$PATH; PATH=$p; out=$(inst "$@" 2>&1); rc=$?; PATH=$all
+  { [ "$rc" = 1 ] && [ "$(sums)" = "$before" ] && grep -q "$t.*; nothing was written" <<<"$out" && grep -qx "    sudo apt-get install -y $pkg" <<<"$out" && ! grep -q "another install" <<<"$out"; } \
+    && ok "without $t, install.sh $1 names it and writes nothing" || no "without $t, $* (rc=$rc): $out"
+}
+needs flock util-linux --user
+needs flock util-linux --user --uninstall
+needs jq jq --user
+needs git git --project "$T/nogit"
+needs python3 python3 --user
 [ ! -e "$T/sudo-ran" ] && ok "the installer never ran sudo" || no "sudo ran"
 
 [ "$fail" = 0 ] && echo "test_install_shows: all passed" || { echo "test_install_shows: FAILED"; exit 1; }

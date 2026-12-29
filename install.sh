@@ -3,10 +3,11 @@
 # bash, zsh and fish completion. It installs no agent definition: you create the members
 # (the local workers) yourself, with the names you choose: qargi agent add NAME.
 #
-#   install.sh --user [--runtime NAME] [--copy] [--force] [--dry-run]   the lead skills in the user skills directory, the command
-#                                                 in ~/.local/bin, man page and completions; --dry-run only lists the paths
+#   install.sh --user [--runtime NAME] [--copy] [--force]   the lead skills in the user skills directory, the command in
+#                                                 ~/.local/bin, man page and completions
 #   install.sh --project DIR [--runtime NAME] [--copy] [--force]   the skills in the project skills directory of DIR only
 #   install.sh --user|--project DIR --uninstall [--runtime NAME]
+#   --dry-run (not with --uninstall)              only list the paths the run would write or remove
 #   --runtime NAME                                the runtime whose session loads the lead skills; without it every runtime
 #                                                 installed there is refreshed. A first --user install takes each shipped local
 #                                                 runtime whose program is on PATH, else the command, man page and completions
@@ -48,7 +49,39 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd -P)
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || { echo "qargi: install.sh needs python3 3.11 or newer" >&2; exit 1; }
+commas() { local out='' x; for x in "$@"; do out="${out:+$out, }$x"; done; printf '%s' "$out"; }
+# how_to_install TOOL...: the line that installs them, printed and never run. Its packages are those of the bootstrap lines of the Makefile,
+# so there is one list
+how_to_install() {
+  local t w want=() words=() out=() ids='' mgr='' line=''
+  for t in "$@"; do
+    case $t in
+      ssh-keygen) want+=(openssh openssh-client openssh-clients);;
+      flock|setsid) want+=(util-linux);;
+      timeout) want+=(coreutils);;
+      bwrap) want+=(bubblewrap);;
+      python3) want+=(python python3);;
+      'git ('*) want+=(git);;
+      *) want+=("$t");;
+    esac
+  done
+  ids=" $(sed -nE 's/^ID(_LIKE)?=//p' /etc/os-release 2>/dev/null | tr -d "\"'" | tr '\n' ' ') "
+  case $ids in
+    *" arch "*) mgr=pacman;;
+    *" debian "*|*" ubuntu "*) mgr=apt-get;;
+    *" fedora "*|*" rhel "*) mgr=dnf;;
+  esac
+  [ -z "$mgr" ] || line=$(sed -n "s/^INSTALL := \(sudo $mgr .*\)/\1/p" "$here/Makefile" 2>/dev/null) || line=''
+  if [ -z "$line" ]; then echo "  install them with your package manager (no package line is known for this distribution)"; return 0; fi
+  read -ra words <<<"$line"
+  for w in "${words[@]:0:3}"; do out+=("$w"); done
+  for w in "${words[@]:3}"; do
+    case $w in -*) out+=("$w");; *) case " ${want[*]} " in *" $w "*) out+=("$w");; esac;; esac
+  done
+  echo "  install them (the one line that needs root; qargi never runs it for you):"
+  echo "    ${out[*]}"
+}
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || { echo "qargi: install.sh needs python3 3.11 or newer; nothing was written" >&2; how_to_install python3 >&2; exit 1; }
 # what --copy puts in the data directory: the tool's directories and files (tests/test_tool_copy.sh keeps this list covering TOOL_DIRS of
 # tests/hermetic.sh, the directories a modified copy of the tool needs to run, and the end of tests/test_install.sh runs the copy)
 tool_dirs="bin lib provision contract canon catalog roles methodologies packs skills agents examples man completions VERSION"
@@ -66,11 +99,22 @@ while [ $# -gt 0 ]; do
     --force) force=1; shift;;
     --uninstall) uninstall=1; shift;;
     --dry-run) dry=1; shift;;
-    *) echo "usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--uninstall] [--dry-run with --user]" >&2; exit 2;;
+    *) echo "usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--uninstall | --dry-run]" >&2; exit 2;;
   esac
 done
 [ -n "$mode" ] || { echo "choose --user or --project DIR" >&2; exit 2; }
-[ -z "$dry" ] || { [ "$mode" = user ] && [ -z "$uninstall" ]; } || { echo "qargi: install.sh: --dry-run goes with --user, without --uninstall; nothing was changed" >&2; exit 2; }
+[ -z "$dry" ] || [ -z "$uninstall" ] || { echo "qargi: install.sh: --dry-run does not go with --uninstall; nothing was changed" >&2; exit 2; }
+# what this run cannot do without, asked before the lock and before any write: without flock the lock would read as another install running,
+# without jq the packs would be left out, without git a project's exclude file and tracked files cannot be read
+need=() miss=()
+[ -n "$dry" ] || need+=(flock)
+[ "$mode" != user ] || [ -n "$uninstall$dry" ] || need+=(jq)
+[ "$mode" != project ] || need+=(git)
+for t in "${need[@]}"; do command -v "$t" >/dev/null 2>&1 || miss+=("$t"); done
+if [ ${#miss[@]} -gt 0 ]; then
+  { echo "qargi: install.sh cannot run without: $(commas "${miss[@]}"); nothing was written"; how_to_install "${miss[@]}"; } >&2
+  exit 1
+fi
 
 records() { python3 -I -B "$here/lib/install_record.py" "$@"; }   # -B: the only bytecode written is what the compile below writes, and --dry-run lists
 excl() { python3 -I -B "$here/lib/checkout_exclude.py" "$@"; }   # the exclude line of each path written in a checkout
@@ -78,7 +122,6 @@ excl() { python3 -I -B "$here/lib/checkout_exclude.py" "$@"; }   # the exclude l
 layout_of() {   # layout_of NAME FIELD: the field, or a clear refusal (no such runtime, or the runtime has no such directory) and status 1
   python3 -B "$here/lib/provider.py" layout "$1" "$2" --would "install the skills" || { echo "qargi: install.sh: cannot take $2 from the definition of runtime '$1' (--runtime NAME chooses another)" >&2; return 1; }
 }
-commas() { local out='' x; for x in "$@"; do out="${out:+$out, }$x"; done; printf '%s' "$out"; }
 
 data=${XDG_DATA_HOME:-$HOME/.local/share}/qargi
 cmd=$HOME/.local/bin/qargi
@@ -94,8 +137,9 @@ rdir=$liveconf/install.d
 
 key=
 if [ "$mode" = project ]; then
-  [ -n "$uninstall" ] || mkdir -p "$proj"
-  key=$( (cd "$proj" 2>/dev/null && pwd -P || printf %s "$proj") | cksum | cut -d' ' -f1)   # names the records of this project directory
+  [ -n "$uninstall$dry" ] || mkdir -p "$proj"
+  [ -z "$dry" ] || proj=$(realpath -m "$proj")
+  key=$( (cd "$proj" 2>/dev/null && pwd -P || printf "%s${dry:+\n}" "$proj") | cksum | cut -d' ' -f1)   # names the records of this project directory
   if real=$(cd "$proj" 2>/dev/null && pwd -P); then proj=$real; fi
 fi
 mfile() { if [ "$mode" = user ]; then printf '%s' "$rdir/runtime-$1.manifest"; else printf '%s' "$rdir/project-$key-$1.manifest"; fi; }
@@ -104,9 +148,10 @@ mfile() { if [ "$mode" = user ]; then printf '%s' "$rdir/runtime-$1.manifest"; e
 # confirms DIR is in no work tree (nothing to hide from, nothing tracked); any other doubt (a git directory the work tree's registration
 # does not confirm, a path git reports that cannot be read whole, a link at info/ or at the file) stops the run here, so the tracked
 # checks below are never skipped
-exclude_file=
-if [ "$mode" = project ] && [ -d "$proj" ]; then
-  xrc=0; exclude_file=$(excl file "$proj") || xrc=$?
+exclude_file='' look=$proj   # a dry run makes no DIR: its exclude file is that of the directory the run would make it in
+while [ -n "$dry" ] && [ "$mode" = project ] && [ ! -d "$look" ] && [ "$look" != / ]; do look=$(dirname "$look"); done
+if [ "$mode" = project ] && [ -d "$look" ]; then
+  xrc=0; exclude_file=$(excl file "$look") || xrc=$?
   case $xrc in
     0) ;;
     3) exclude_file='';;
@@ -260,7 +305,7 @@ runs=$keep
 
 # a path the repository tracks is never written over: each skill path this run writes, and (as before) any tracked file under the skills or
 # project agents directory named after one of the skills, is refused with checkout-tracked-conflict before anything is written
-if [ -n "$exclude_file" ]; then
+if [ -n "$exclude_file" ] && [ -d "$proj" ]; then
   pat=$(printf '%s|' $skills); pat=${pat%|}
   want=()
   for r in $runs; do
@@ -301,42 +346,20 @@ for r in $runs; do
     if [ -n "$copy" ]; then item C "$sk/$s" "$here/skills/$s"; else item L "$sk/$s" "$here/skills/$s"; fi
   done
 done
-# the tools qargi runs that this machine lacks, and the line that installs them: its packages are those of the bootstrap lines of the
-# Makefile, so there is one list. It is printed, never run
+# the tools qargi runs that this machine lacks, and the line that installs them
 checks() {
-  local t v w ok=() miss=() want=() words=() out=() ids='' mgr='' line=''
+  local t v ok=() miss=()
   for t in git jq python3 flock setsid timeout ssh-keygen bwrap gitleaks; do
     if ! command -v "$t" >/dev/null 2>&1; then miss+=("$t")
     elif [ "$t" = git ] && v=$(git --version | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1) && [ "$(printf '%s\n' 2.36 "$v" | sort -V | head -n 1)" != 2.36 ]; then
       miss+=("git (2.36 or newer; $v is here)")
-    else ok+=("$t"); continue; fi
-    case $t in
-      ssh-keygen) want+=(openssh openssh-client openssh-clients);;
-      flock|setsid) want+=(util-linux);;
-      timeout) want+=(coreutils);;
-      bwrap) want+=(bubblewrap);;
-      *) want+=("$t");;
-    esac
+    else ok+=("$t"); fi
   done
   echo "checking this machine"
   echo "  ok       $(commas "${ok[@]}")"
   [ ${#miss[@]} -gt 0 ] || return 0
   echo "  missing  $(commas "${miss[@]}")"
-  ids=" $(sed -nE 's/^ID(_LIKE)?=//p' /etc/os-release 2>/dev/null | tr -d "\"'" | tr '\n' ' ') "
-  case $ids in
-    *" arch "*) mgr=pacman;;
-    *" debian "*|*" ubuntu "*) mgr=apt-get;;
-    *" fedora "*|*" rhel "*) mgr=dnf;;
-  esac
-  line=''; [ -z "$mgr" ] || line=$(sed -n "s/^INSTALL := \(sudo $mgr .*\)/\1/p" "$here/Makefile" 2>/dev/null) || line=''
-  if [ -z "$line" ]; then echo "  install them with your package manager (no package line is known for this distribution)"; return 0; fi
-  read -ra words <<<"$line"
-  for w in "${words[@]:0:3}"; do out+=("$w"); done
-  for w in "${words[@]:3}"; do
-    case $w in -*) out+=("$w");; *) case " ${want[*]} " in *" $w "*) out+=("$w");; esac;; esac
-  done
-  echo "  install them (the one line that needs root; qargi never runs it for you):"
-  echo "    ${out[*]}"
+  how_to_install "${miss[@]}"
 }
 how_found() {
   [ -n "$looked" ] || return 0
@@ -345,11 +368,16 @@ how_found() {
 }
 
 if [ -n "$dry" ]; then
-  echo "dry run of install.sh --user from $here ($how); nothing is written"
+  echo "dry run of install.sh --$mode from $here ($how); nothing is written"
   how_found
-  state=${QARGI_STATE:-${QARGI_HOME:-$HOME/.qargi}/state}
-  printf '%s' "$plan" | records apply --conf "$liveconf" ${force:+--force} --dry-run --from "$here" --tool "$src" --state "$state" || exit 1
-  checks
+  state=''; [ "$mode" != user ] || state=${QARGI_STATE:-${QARGI_HOME:-$HOME/.qargi}/state}
+  printf '%s' "$plan" | records apply --conf "$liveconf" ${force:+--force} --dry-run --from "$here" --tool "$src" ${state:+--state "$state"} || exit 1
+  d=$proj; while [ "$mode" = project ] && [ ! -d "$d" ] && [ "$d" != / ]; do echo "would write $d"; d=$(dirname "$d"); done
+  if [ -n "$exclude_file" ] && [ -n "$runs" ]; then
+    [ -d "$(dirname "$exclude_file")" ] || echo "would write $(dirname "$exclude_file")"
+    echo "would write $exclude_file"
+  fi
+  [ "$mode" != user ] || checks
   exit 0
 fi
 
