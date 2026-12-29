@@ -205,7 +205,7 @@ The guard therefore ties the agent to the run by the id in the hook's input (`ba
 - An agent that is resumed keeps its id, and so its run. When it is gone for good, `qargi local reassign RUN` frees the run for a new agent; the old one gets no run any more, though a command it already started goes on. `qargi local clean` forgets who worked in the run.
 - Give every run an agent of its own. An agent that is sent into a second run is refused until the first is cleaned; `qargi local reassign` does not help it, a new agent does.
 - A search counts for every open run inside its path, a glob for those below the directory its fixed part names: one above the runs is refused when it would reach another run than the agent's.
-- A call without an id is refused when it names a run, and under `--managed` always (`member-agent-id`).
+- A call without an id is refused when it names a run, and under `--managed` always (`member-agent-id`). A client too old to send the id has every such call of its members refused: update it.
 
 The rule holds for the envelope, for the file tools and for every tool called from a directory in a run. A writer whom the owner's exception leaves outside the sandbox is held to it only there: a bare shell command
 can still read another run. On a runtime whose definition names no `agent_pointer` members are not kept apart, and `qargi doctor` says so in the row `member-runs`.

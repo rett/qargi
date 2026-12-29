@@ -15,8 +15,8 @@ The order is close, sync, sign-off, verify, finish: a pass counts only for the t
 
 - **Accept** (exit 0): verify, then finish.
 - **Revise** (exit 1): read the report it names. Settle each finding in a new commit (a fix, or a text that says why it is none), run the covering checks of the new head and review that. Nothing else clears a revise, or a report whose verdict cannot be read (`signoff-disputed`): `--again` is refused on such a head. Only a reviewer that itself failed without a verdict may be replaced with `--again`.
-- **Exit 4**: the reviewer is a member of your session. Hand the task block it names to a new agent, then repeat the command.
-- **`signoff-not-taken`**: there is no sign-off; do what its lines say.
+- **Exit 4**: the reviewer is a member of your own session. Hand the task block it names to a new agent, then repeat the command.
+- **`signoff-not-taken`**: there is no sign-off; do as it says.
 - **`signoff-history-damaged`**: look at the lines it names, then `qargi history repair` and review again.
 - **A join** needs a sign-off of its own only when a conflict was resolved by hand or work was added on it, or both members changed the same CI definition in different ways. A clean join of signed features needs none, and `qargi feature status JOIN` says which it is.
 
