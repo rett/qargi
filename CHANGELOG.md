@@ -157,6 +157,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The plan of a merge and the draft gate see a submodule that a `.gitmodules` hides with `ignore = all`: `feature merge`, `feature finish`, `release finish` and `upstream sync` did not list it in the plan that is approved, and one under `.qargi-drafts/` was not refused. The notes on overlapping files, `upstream review`, `release start`, `release site` and `upgrade` list it too.
 - The CI check of check-record/1 answers with a decision for every damaged record. A record with a number as its signer ended both programs with a traceback, one with text as its `ledger_seq` the reference verifier, and an entry with the all-zero id was reported as a repository that cannot be read; each is a rejection now. All of them were refused before too, by the exit status.
 - `qargi local clean` keeps the clone of a member whose patches lack a submodule. With `ignore = all` in `.gitmodules`, git leaves a submodule out of the patches, and out of the patches that the clean-up makes for comparison: the commit counted as collected, and the clone that held the submodule was removed. Members are told to make patches with `--ignore-submodules=none`; patches made without it still count when no submodule is missing.
+- `qargi skill import --from-run` and `qargi tool import --from-run` compare a submodule that a `.gitmodules` hides with `ignore = all` as well when they hold the applied commits to the patches of the run.
 
 ## [0.3.24] - 2026-12-23
 
