@@ -1142,9 +1142,10 @@ def check_install():
         except (OSError, UnicodeDecodeError):
             pass
         head.append("%s (%s, %s)" % (clean(tilde(root)), clean(source or "source not recorded", 40), clean(facts["version"] or "no version", 40)))
+    command_only = not facts["runtimes"] and any(kind == "shared" for kind, _, _ in found)
     rts = ", ".join("%s (%d skill%s in %s)" % (clean(r["name"], 60), r["skills"], "" if r["skills"] == 1 else "s", ", ".join(clean(tilde(d)) for d in r["skills_dir"]))
                     for r in facts["runtimes"])
-    head.append("runtimes " + rts if rts else "no user runtime recorded")
+    head.append("runtimes " + rts if rts else "no user runtime recorded" + (" (the command alone: install.sh --user --runtime NAME adds one)" if command_only else ""))
     if facts["projects"]:
         head.append("in projects " + ", ".join("%s (%d skill%s in %s)" % (clean(p["name"], 60), p["skills"], "" if p["skills"] == 1 else "s",
                                                                           clean(tilde(p["project"]))) for p in facts["projects"]))
@@ -1165,7 +1166,7 @@ def check_install():
     if rec is None and facts["runtimes"]:
         problems.append("runtimes are recorded but install.json is not there")
         fix.append("fix: %s records the tool again" % install)
-    if rec is not None and root and not facts["runtimes"] and not facts["unreadable"]:
+    if rec is not None and root and not facts["runtimes"] and not command_only and not facts["unreadable"]:
         problems.append("install.json names the tool, but no user runtime is recorded in install.d")
         fix.append("fix: %s installs the lead skills (the default runtime; --runtime NAME for another)" % install)
     if facts["missing"]:

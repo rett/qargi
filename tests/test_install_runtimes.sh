@@ -15,9 +15,10 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/hermetic.sh
 unset XDG_DATA_HOME
 ROOT=$PWD; T=$(mktemp -d); fail=0
-trap 'kill_bg; rm -rf "$T"; rm -rf "$HERMETIC"' EXIT
+trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+PATH=$(python3 -I tests/hermetic.py hide "$T/nocodex" codex) || exit 1   # a first install takes claude alone
 INSTALL="$ROOT/install.sh"
 NSKILLS=$(sed -n 's/^skills="\(.*\)"$/\1/p' "$INSTALL" | wc -w)
 

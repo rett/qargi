@@ -792,6 +792,17 @@ class T(unittest.TestCase):
         self.assertFalse(os.path.exists(self.mark))
         self.assertFalse(os.path.exists(os.path.join(self.state, "audit.log")))
 
+    def test_a_command_installed_alone_is_upgraded(self):
+        self.commit("0.2.0", "next")
+        os.remove(os.path.join(self.conf, "install.d", "runtime-claude-code.manifest"))
+        IR.write(os.path.join(self.conf, "install.d", "shared.manifest"),
+                 {"kind": "shared", "root": [], "data": [os.path.join(self.t, "data", "qargi")], "slot": [os.path.join(self.t, "bin", "qargi")]}, [])
+        r = self.q("--branch", "develop")
+        self.assertIn("runtimes: none, the command is installed without skills", r.stdout)
+        r = self.q("--branch", "develop", "--plan", self.plan_token(r.stdout), "--approved", "go")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.marked(), "--user\n")
+
     def test_a_record_that_cannot_be_read_stops_the_plan_and_the_apply(self):
         self.commit("0.2.0", "next")
         with open(os.path.join(self.conf, "install.d", "runtime-claude-code.manifest"), "a") as f:
