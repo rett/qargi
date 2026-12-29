@@ -420,7 +420,7 @@ if [ -n "$runs" ]; then
   echo "next: create the members that do the work, with names you choose, for example:"
   echo "  qargi agent add worker --project NAME    (and reviewer: qargi agent add reviewer --project NAME)"
 else
-  echo "next: with your agent program installed, $here/install.sh --user --runtime NAME adds its skills"
+  echo "next: qargi try    (a first task from start to end, which needs no agent program)"
 fi
 
 if [ -n "$exclude_file" ]; then

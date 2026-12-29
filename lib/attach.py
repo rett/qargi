@@ -183,23 +183,24 @@ def https_url(remote):
 
 
 def test_command(d):
-    mk = read(d, "Makefile")
-    if re.search(r"(?m)^test\s*:", mk):
-        return "make test", "Makefile has a test target"
+    mk = next((f for f in ("GNUmakefile", "makefile", "Makefile") if exists(d, f)), "")     # the one make reads
+    if mk and re.search(r"(?m)^(?:[\w./-]+[ \t]+)*test(?:[ \t]+[\w./-]+)*[ \t]*::?(?![:=])", read(d, mk)):
+        return "make test", "%s has a test target" % mk
     if exists(d, "tests/run.sh"):
         return "bash tests/run.sh", "tests/run.sh"
     pj = read(d, "package.json")
     if pj:
         try:
-            if (json.loads(pj).get("scripts") or {}).get("test"):
+            script = (json.loads(pj).get("scripts") or {}).get("test")
+            if script and "no test specified" not in script:           # what npm init writes: it only fails
                 return "npm test", "package.json has a test script"
-        except ValueError:
+        except (ValueError, AttributeError, TypeError):
             pass
     if exists(d, "go.mod"):
         return "go test ./...", "go.mod"
     if exists(d, "Cargo.toml"):
         return "cargo test", "Cargo.toml"
-    if exists(d, "pyproject.toml") or exists(d, "pytest.ini") or exists(d, "setup.cfg") or exists(d, "tox.ini"):
+    if exists(d, "pyproject.toml") or exists(d, "pytest.ini") or exists(d, "setup.cfg") or exists(d, "tox.ini") or exists(d, "conftest.py") or exists(d, "tests/conftest.py"):
         return "python3 -m pytest", "Python project files"
     return "", ""
 

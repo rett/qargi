@@ -54,6 +54,7 @@ full | par | 300 | 48 | python3 tests/test_run_options.py | lib/prepared_request
 fast | par | 1100 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/review.sh lib/attempts.py lib/local_run.py lib/member_skills.py lib/refusals.json tests/fakeprov.sh tests/fixtures/runtime-no-extras/* tests/dummy_signin.py
 full | par | 300 | 40 | bash tests/test_stand_in.sh | lib/first-task/* lib/provider.py
 full | par | 600 | 65 | bash tests/test_try.sh | lib/first_task.py lib/first-task/* lib/gate.py lib/gate_merge.py lib/doctor.py
+full | par | 600 | 60 | bash tests/test_setup.sh | lib/setup_project.py lib/attach.py lib/agent.sh lib/install_record.py
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
 fast | par | 300 | 8 | bash tests/conformance.sh claude-platform
 fast | par | 300 | 5 | bash tests/conformance.sh codex | lib/conformance/run.sh lib/conformance/cases.py lib/local_run.py lib/providers/codex.json lib/local.sh lib/lib.sh lib/attempts.py

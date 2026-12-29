@@ -67,7 +67,7 @@ Removing work not kept elsewhere, because it is gone: local clean.
 .PP
 By hand with git: any push (the lead.push grant covers only its branch pattern) and a merge into a long\-lived branch, because others build on what is pushed, and no verb checked it.
 .PP
-Asked by the verb in this version, though not on that list: canon apply, canon promote, canon seed\-role, feature finish, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, upgrade.
+Asked by the verb in this version, though not on that list: canon apply, canon promote, canon seed\-role, feature finish, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, setup, upgrade.
 .PP
 On the list, but not asked by the verb yet, so the lead asks before it runs one: binding a project to a cloud account (cloud set, cloud unset); gate merge into a long\-lived branch (gate merge); storing a whole answers file (project init) (project init); changing budget_cents (project set, project unset); sending a render (render launch, render retransmit); linking, switching or removing a skill or tool (skill disable, skill enable, skill link, skill remove, skill unlink, tool disable, tool enable, tool link, tool remove, tool unlink).
 .PP
@@ -155,6 +155,51 @@ print the three commands that check the signed record of the newest first task w
 .TP
 .B \-\-clean
 remove every directory qargi try made and recorded, and nothing else: one that was replaced, one whose qargi try still runs and what it did not make are left alone, and named.
+.RE
+.TP
+.B qargi setup
+Set qargi up for your own repository: one plan, one approval.
+.PP
+Run it in the repository, or give its directory. It reads the repository and the programs on PATH, prints what it found with the option that changes each line, and changes nothing. The plan names every command that the one approval stands for: qargi project attach (the answers, stored outside the repository) and, for a runtime that keeps member files, qargi agent add worker and reviewer, whose files in the checkout are hidden from git through .git/info/exclude; for a project stored before without a runtime for its members, qargi project set. It gives no approval itself: \-\-plan with the printed token and \-\-approved with your words run those commands, and the words are recorded with each that takes them. The token covers the commit read, the answers, the agent program (its path and content) and the commands: when one of them changes the token is refused (plan\-stale). It asks no question at the terminal. What it cannot decide (two agent programs, a name that another project has, a repository without a commit) is listed under needed with the option to add, there is no token, and the exit status is 1. A missing test command or a missing agent program does not hold the plan back. The flow is gitflow when there is a develop branch, else plain. Only a program whose definition gives a version command is asked for its version. When a command fails after an earlier one stored something, it says what is stored and what is left, and exits 1; run it again and the plan holds only what is left. It changes no answer that is stored: with everything there it says so and prints the first task. Refused in a member run (member\-lead\-verb, exit 2).
+.RS
+.nf
+qargi setup [[DIR]]
+.fi
+.RE
+.RS
+.TP
+.BI "\-\-name " "NAME"
+the project name (default: from the remote or the directory).
+.RE
+.RS
+.TP
+.BI "\-\-url " "URL"
+the repository URL, when origin is missing or not the one to store.
+.RE
+.RS
+.TP
+.BI "\-\-flow " "plain|gitflow"
+plain (tasks start from the main branch) or gitflow.
+.RE
+.RS
+.TP
+.BI "\-\-test " "COMMAND"
+the command that runs the whole test suite, when none or a wrong one was recognised.
+.RE
+.RS
+.TP
+.BI "\-\-agent " "NAME"
+the runtime of the members, one that qargi ships and whose program is on PATH.
+.RE
+.RS
+.TP
+.BI "\-\-plan " "TOKEN"
+the plan token printed by the same command without \-\-approved.
+.RE
+.RS
+.TP
+.BI "\-\-approved " "WORDS"
+your go\-ahead for exactly that plan, in your words.
 .RE
 .SS Set up
 .TP
@@ -273,6 +318,11 @@ the methodology to compare with (default gitflow).
 .TP
 .BI "\-\-url " "URL"
 the repository URL, when it has no origin remote. Without one the project is of this machine only: no cloud runtime can be set, and the cloud verbs and release publish refuse it (project\-no\-url).
+.RE
+.RS
+.TP
+.BI "\-\-test " "COMMAND"
+the command that runs the whole test suite (test_command), instead of the one recognised.
 .RE
 .RS
 .TP
@@ -6611,7 +6661,7 @@ See it work:
 .PP
 Your repository:
 .nf
-    qargi project attach                      # in it; then with \-\-plan and \-\-approved
+    qargi setup                               # in it; then with \-\-plan and \-\-approved
 .fi
 .PP
 One task, local:
