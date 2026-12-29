@@ -799,10 +799,10 @@ def main_tree(repo):
         return [top] if os.path.isdir(top) else None, common
     if rc != 1:
         return None, common
-    if os.path.basename(common) == ".git":
-        return [], common
-    rc, top = ask("-C", repo, "rev-parse", "--show-toplevel")
-    return [top] if rc == 0 and own == common else None, common
+    rc, top = ask("-C", repo, "rev-parse", "--show-toplevel") if own == common else (1, "")
+    if rc == 0:                                                          # before the name: a separate git directory can be named .git too
+        return [top], common
+    return [] if os.path.basename(common) == ".git" else None, common
 
 
 def not_there(path):
