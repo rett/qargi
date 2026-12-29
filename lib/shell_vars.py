@@ -802,8 +802,8 @@ class Reader:
                     array = value
                 elif at and (texts[k][at] == "t" and prog == "read" or texts[k][at] not in "dip" and not value.isdigit()):
                     return set()                                         # -t may give up, no number is an error
-                k += 2 if at == len(texts[k]) - 1 else 1
-                if texts[k - 1] == "--":
+                last, k = texts[k] == "--", k + (2 if at == len(texts[k]) - 1 else 1)
+                if last:
                     break
             args = texts[k:] if array is None else [array]
             if not all(NAME.fullmatch(t) for t in args) or prog != "read" and len(args) > 1:

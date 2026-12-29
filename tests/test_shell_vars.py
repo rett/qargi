@@ -37,7 +37,7 @@ UNSEEN = [
         'enable -n export; export K=b; cat $K', 'if ! read K <&77; then cat $K; fi', 'export() { :; }; export K=b; cat $K', 'declare -i K=J; cat f$K', 'read -r a b < f; cat $a', 'mapfile -t L < f; cat "${L[@]}"',
         'read K < f || exit | cat; cat $K', 'false || read K < f || exit; cat $K', 'read K < f || return; cat $K', 'exit() { :; }; read K < f || exit; cat $K', 'for K in *; do :; done; cat $K',
         'declare -A m; m[a]=1; cat ${m[a]}', 'let K=1/0; cat $K',
-        'read K <&-; cat $K', 'read 1x K; cat $K', 'read -u 9 K; cat $K', 'read -t1 K; cat $K',
+        'read -a; cat $K', 'read -- K < f; cat $K', 'read K <&-; cat $K', 'read 1x K; cat $K', 'read -u 9 K; cat $K', 'read -t1 K; cat $K',
 ]
 SEEN = [
         'K=a; cat $K', 'for K in a b; do cat $K; done', 'read K; echo $K', 'ls $HOME', 'echo $? $1 $$ $PWD $RANDOM', "awk '{print $NF}' f", "sed -n '$p' f",
