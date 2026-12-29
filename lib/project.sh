@@ -1512,6 +1512,7 @@ PY
     [ -f "$ans" ] || usage_die "init needs --answers FILE (see: project template $n)"
     out=$(validate "$ans") || { echo "$out" >&2; die "the answers are not valid; nothing stored"; }
     [ "$(jq -r .project "$ans")" = "$n" ] || die "the answers are for project '$(jq -r .project "$ans")', not '$n'"
+    ! url_signed_in "$(jq -r .repo.url "$ans")" || refuse repo-url-sign-in verb="project init" from=answers
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
     answers_lock "$n"      # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
@@ -1548,6 +1549,7 @@ PY
     export PLAN_ARG   # need_plan reads it
     lib=$(dirname "$0")
     case $deploys in ''|yes|no) ;; *) usage_die "--develop-deploys takes yes (a push to develop deploys or publishes something) or no";; esac
+    ! url_signed_in "$url" || refuse repo-url-sign-in verb="project new" from=option
     [ -z "$deploys" ] || [ -n "$url" ] || usage_die "--develop-deploys is stored with the answers, which needs --url too (without it: answer it after qargi project attach)"
     [ -n "$dir" ] || dir=$PWD/$n
     dir=${dir/#\~/$HOME}; case $dir in /*) ;; *) dir=$PWD/$dir;; esac
@@ -1992,6 +1994,7 @@ PY
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"
        then .models.provider = (if $carry == "" then {} else {local: $carry, cloud: $carry} end) else . end)
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    case $path in repo|repo.url) ! url_signed_in "$(jq -r '.repo.url? // "" | strings' "$ANS_TMP")" || refuse repo-url-sign-in verb="project set" from=value;; esac
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac

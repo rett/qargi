@@ -2379,9 +2379,9 @@ compares them with that page.
 - Rule: The stored address of a repository holds no sign-in.
 - Why: the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password.
 - Exit 1, live.
-- Fields: `verb` (verb), `from` (enum:origin,option,stored).
+- Fields: `verb` (verb), `from` (enum:origin,option,answers,value,stored).
 - Message: `{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored`
-- Next, for a lead: run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git
+- Next, for a lead: run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git
 
 ### project-no-url
 
