@@ -108,9 +108,9 @@ print("; ".join(bad))
 sys.exit(1 if bad else 0)
 ' "$FX/o-mirror" 2>&1) || fail "a tree_prev of the mirror names a record that is not in it: $why"
 }
-# o_ref_edit TREE drop PATH... | TREE move FROM TO: rewrite rem.git's refs/check-record/1/TREE to a new commit, a child of its tip,
-# whose tree is the tip's without PATH... (drop), or with every path starting with FROM renamed to start with TO (move). The ref is
-# moved with a compare-and-swap, retried when a push of the implementation lands in between.
+# o_ref_edit TREE drop PATH... | TREE move FROM TO | TREE put PATH CONTENT | TREE link|gitlink PATH: rewrite rem.git's refs/check-record/1/TREE to a new commit,
+# a child of its tip, whose tree is the tip's without PATH... (drop), with every path starting with FROM renamed to start with TO (move)
+# or with the file PATH holding CONTENT (put), or with PATH as a symbolic link or a submodule entry. The ref is moved with a compare-and-swap, retried when a push lands in between.
 o_ref_edit() {
   local tree=$1 mode=$2 ref tip new t n meta path p keep; shift 2
   ref=refs/check-record/1/$tree
@@ -125,6 +125,9 @@ o_ref_edit() {
           for p in "$@"; do [ "$path" = "$p" ] && keep=0; done
           [ "$keep" = 1 ] || continue ;;
         move) case $path in "$1"*) path=$2${path#"$1"} ;; esac ;;
+        link) [ "$path" != "$1" ] || meta="120000 ${meta#* }" ;;
+        gitlink) [ "$path" != "$1" ] || meta="160000 commit $SK" ;;
+        put) [ "$path" != "$1" ] || meta="100644 blob $(printf %s "$2" | cr_git -C "$REM" hash-object -w --stdin)" ;;
       esac
       printf '%s\t%s\n' "$meta" "$path" >> "$FX/o-entries"
     done < <(cr_git -C "$REM" ls-tree -r "$tip")
@@ -163,7 +166,7 @@ o_release() { rm -f "$FX/o-hold"; }
 # with its history. Sets CI_RC, CI_OUT (a file), CI_LINE (the `ci accepted|rejected ...` line), CI_WORD (accepted or rejected) and
 # CI_VERDICT (the key's mirror verdict). A verifier that cannot decide (exit 2) fails the fixture.
 o_ci() {
-  local c=$1 t=$2 d=$3 e=${4:-none} ci=$FX/ci.git fmt x i=0 re
+  local c=$1 t=$2 d=$3 e=${4:-none} ci=$FX/ci.git fmt x i=0
   shift 3; [ "$#" = 0 ] || shift
   rm -rf "$ci"
   fmt=$(cr_git -C "$REPO" rev-parse --show-object-format) || fail "cannot read the object format"
@@ -173,8 +176,13 @@ o_ci() {
     cr_git -C "$REPO" -c core.hooksPath=/dev/null push -q "$ci" "$x:refs/ci/$i" || fail "cannot give $x to the CI repository"
   done
   cr_git -C "$ci" fetch -q "$REM" '+refs/check-record/1/*:refs/check-record/1/*' || fail "CI cannot fetch the record refs of rem.git"
-  CI_OUT=$FX/ci.out.$i.$RANDOM
-  python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$c" --target "$t" --digest "$d" --env "$e" --require-objects >"$CI_OUT" 2>&1 </dev/null
+  o_decide "$c" "$t" "$d" "$e"
+}
+# o_decide COMMIT TARGET DIGEST ENV: the decision itself, in the CI repository that the last o_ci made. Sets what o_ci sets.
+o_decide() {
+  local re
+  CI_OUT=$FX/ci.out.$RANDOM$RANDOM
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$1" --target "$2" --digest "$3" --env "$4" --require-objects >"$CI_OUT" 2>&1 </dev/null
   CI_RC=$?
   [ "$CI_RC" != 2 ] || fail "the CI verifier could not decide (exit 2, a usage error): $(cr_tail "$CI_OUT")"
   CI_LINE=$(grep '^ci \(accepted\|rejected\) ' "$CI_OUT" | tail -n 1)
@@ -645,4 +653,181 @@ fx_O23() {
   gate run --commit "$SK" --checks "$cb"
   expect_status 0 pass
   expect_eq "$(o_field "$kb/0000.pending.json" /tree_prev)" "$(o_sha "$ka/0001.pass.json")" "the second run's /tree_prev"
+}
+
+# ---- ERRATA.md E4 condition 2: a record in the mirror lies where it says it belongs ----------------------------------------------------
+
+# o_hidden: the setup of O24 and O25: A fails SK under digest A and pushes; B, which fetches that fail, passes SK under digest B and
+# pushes. CI rejects digest B by the any-digest refusal. Sets DB (digest B) and O_FAIL (the mirror path of A's principal directory).
+o_hidden() {
+  local ca cb da
+  o_setup_k
+  mkchecks 'a false\n' "$W/ca"; ca=$CHECKS; da=$(digest "$ca")
+  mkchecks 'a true\n' "$W/cb"; cb=$CHECKS; DB=$(digest "$cb")
+  O_FAIL=$BK/$da/none/$PA
+  gate run --commit "$SK" --checks "$ca" --remote "$REM"
+  expect_status 1 fail
+  gate run --commit "$SK" --checks "$cb" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$SK" "$BK" "$DB"
+  o_expect_ci rejected pass
+}
+# o_astray PATH WHY: the last o_ci rejected for the file PATH of the mirror, and says WHY (a grep pattern).
+o_astray() {
+  o_expect_ci rejected pass
+  grep -qF "reject: the mirror file '$1' does not belong at its place: " "$CI_OUT" && grep -q "^reject: the mirror file .*$2" "$CI_OUT" ||
+    fail "CI does not say that $1 does not belong at its place ($2): $(cr_tail "$CI_OUT")"
+}
+
+# O24 a fail moved to another env: A's records are moved from env none to env zzz of the same base and digest. Every record is still in
+# the ref, so item 7 is met, and item 6 looks under env none alone. CI rejects digest B: the records say env none.
+fx_O24() {
+  o_hidden
+  o_ref_edit "$TREE_SK" move "$O_FAIL/" "${O_FAIL%/none/*}/zzz/$PA/"
+  o_ci "$SK" "$BK" "$DB"
+  o_astray "${O_FAIL%/none/*}/zzz/$PA/0001.fail.json" 'it says the env none, not zzz'
+}
+
+# O25 a fail moved to another base: as O24, with A's records moved from the base BK to root.
+fx_O25() {
+  o_hidden
+  o_ref_edit "$TREE_SK" move "$O_FAIL/" "root/${O_FAIL#*/}/"
+  o_ci "$SK" "$BK" "$DB"
+  o_astray "root/${O_FAIL#*/}/0001.fail.json" "it says the base $BK, not root"
+}
+
+# o_unnamed: B's pass is pushed first and A's fail after it, so that no tree_prev names the fail. Sets DA, DB and O_FAIL.
+o_unnamed() {
+  local ca cb
+  o_setup_k
+  mkchecks 'a false\n' "$W/ca"; ca=$CHECKS; DA=$(digest "$ca")
+  mkchecks 'a true\n' "$W/cb"; cb=$CHECKS; DB=$(digest "$cb")
+  O_FAIL=$BK/$DA/none/$PA
+  gate run --commit "$SK" --checks "$cb" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  gate run --commit "$SK" --checks "$ca" --remote "$REM"
+  expect_status 1 fail
+}
+
+# O26 a fail made unreadable or renamed, with no record that names it (o_unnamed). (a) A's records are moved to env zzz, and the
+# fail is cut short; (b) in place, they get names that a key directory ignores (NAME.log); (c) the fail is a symbolic link, then a
+# submodule entry. CI rejects digest B: a file of the mirror is a record of its place, or that record's signature.
+fx_O26() {
+  local da db dir n
+  o_unnamed
+  da=$DA; db=$DB
+  dir=$BK/$da/zzz/$PA
+  o_ref_edit "$TREE_SK" move "$BK/$da/none/$PA/" "$dir/"
+  o_ref_edit "$TREE_SK" drop "$dir/0000.pending.json" "$dir/0000.pending.json.sig"
+  o_ref_edit "$TREE_SK" put "$dir/0001.fail.json" '{"key":'
+  o_ci "$SK" "$BK" "$db"
+  o_astray "$dir/0001.fail.json" 'it is not canonical JSON'
+  dir=$BK/$da/none/$PA
+  o_ref_edit "$TREE_SK" move "$BK/$da/zzz/$PA/" "$dir/"
+  for n in 0001.fail.json.sig 0001.fail.json; do o_ref_edit "$TREE_SK" move "$dir/$n" "$dir/$n.log"; done
+  o_ci "$SK" "$BK" "$db"
+  o_astray "$dir/0001.fail.json.log" 'its name is not that of a record or of a signature'
+  for n in 0001.fail.json.sig 0001.fail.json; do o_ref_edit "$TREE_SK" move "$dir/$n.log" "$dir/$n"; done
+  for n in link gitlink; do
+    o_ref_edit "$TREE_SK" "$n" "$dir/0001.fail.json"
+    o_ci "$SK" "$BK" "$db"
+    o_expect_ci rejected pass
+    grep -q "^reject: the mirror holds paths .*no ordinary file: .*$dir/0001.fail.json" "$CI_OUT" || fail "CI does not name the $n: $(cr_tail "$CI_OUT")"
+  done
+}
+
+# ---- ERRATA.md E4 condition 3: the objects as stored ------------------------------------------------------------------------------------
+
+# O27 a replacement ref: S1 has a pass and CI accepts it. X, another child of B0 with other content, has none. With a replacement ref
+# in the CI repository that shows S1 in the place of X, CI still judges X itself, and rejects it: its tree has no record ref.
+fx_O27() {
+  local d x
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  x=$(mkc "$REPO" "$B0" 'not gated' 's1.txt=not gated\n') || fail "cannot make X"
+  o_ci "$S1" "$B0" "$d" none "$x"
+  o_expect_ci accepted pass
+  cr_git -C "$FX/ci.git" replace "$x" "$S1" || fail "cannot make the replacement ref"
+  o_decide "$x" "$B0" "$d" none
+  o_expect_ci rejected none
+}
+
+# O28 a graft file in the CI repository, even one that changes nothing: the ci mode and the key mode cannot decide (exit 2). An empty
+# graft file changes nothing.
+fx_O28() {
+  local d k gf
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS"); k=$(keydir "$TREE_S1" "$B0" "$d" none)
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  gf=$FX/ci.git/info/grafts
+  mkdir -p "${gf%/*}" && : > "$gf" || fail "cannot make the graft file"
+  o_decide "$S1" "$B0" "$d" none
+  o_expect_ci accepted pass
+  printf '%s %s\n' "$S1" "$B0" > "$gf"
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --require-objects >"$FX/o-graft.out" 2>&1 </dev/null
+  expect_eq "$?" 2 "the exit of the ci mode with a graft file"
+  python3 -I "$CR_VERIFY" key "$k" --repo "$FX/ci.git" >"$FX/o-graft.out" 2>&1 </dev/null
+  expect_eq "$?" 2 "the exit of the key mode with a graft file"
+}
+
+# O29 (E4 condition 4) CI is told what it trusts: C1, a child of B0, adds k-other to the trust set, and C2 on it has a pass by k-other.
+# The ci mode without --target or without --require-objects is a usage error (exit 2) that prints no decision and names the option;
+# with the real head B0 as the target it rejects.
+fx_O29() {
+  local d opts
+  o_setup_k
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$SK" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$SK" "$B0" "$d" none "$BK"
+  o_expect_ci rejected
+  for opts in "--require-objects" "--target $B0" ""; do
+    # shellcheck disable=SC2086  # the words of opts are options and an oid
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$SK" --digest "$d" $opts >"$FX/o-usage.out" 2>&1 </dev/null
+    expect_eq "$?" 2 "the exit of the ci mode with only '$opts'"
+    ! grep -q '^ci ' "$FX/o-usage.out" || fail "the ci mode with only '$opts' printed a decision: $(cr_tail "$FX/o-usage.out")"
+    case $opts in --target*) opts=--require-objects ;; *) opts=--target ;; esac
+    grep -q -e "$opts is missing" "$FX/o-usage.out" || fail "the ci mode does not name the missing $opts: $(cr_tail "$FX/o-usage.out")"
+  done
+}
+
+# O30 a fail removed with its pending record, its signature left behind: CI rejects, for the signature has no record beside it.
+fx_O30() {
+  o_unnamed
+  o_ref_edit "$TREE_SK" drop "$O_FAIL/0000.pending.json" "$O_FAIL/0000.pending.json.sig" "$O_FAIL/0001.fail.json"
+  o_ci "$SK" "$BK" "$DB"
+  o_astray "$O_FAIL/0001.fail.json.sig" 'the record it signs is not beside it'
+}
+
+# O31 the history of the record ref must be whole (item 8): fetched with --depth 1 it is a usage error with no decision. A shallow
+# fetch of the subject and of the target changes nothing.
+fx_O31() {
+  local d ref
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  ref=refs/check-record/1/$TREE_S1
+  o_ref_edit "$TREE_S1" drop no-such-path
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  mv "$FX/ci.git" "$FX/whole.git"
+  cr_git init -q --bare --object-format="$(cr_git -C "$REPO" rev-parse --show-object-format)" "$FX/ci.git" &&
+    cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$FX/whole.git" '+refs/ci/*:refs/ci/*' &&
+    cr_git -C "$FX/ci.git" fetch -q "file://$REM" "+$ref:$ref" || fail "cannot make the shallow CI repository"
+  [ "$(cr_git -C "$FX/ci.git" rev-parse --is-shallow-repository)" = true ] || fail "the setup is not shallow"
+  o_decide "$S1" "$B0" "$d" none
+  o_expect_ci accepted pass
+  cr_git -C "$FX/ci.git" update-ref -d "$ref"
+  cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$REM" "+$ref:$ref" || fail "cannot fetch the record ref with --depth 1"
+  [ "$(cr_git -C "$FX/ci.git" rev-list --count "$ref")" = 1 ] || fail "the record ref is not cut"
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --require-objects >"$FX/o-shallow.out" 2>&1 </dev/null
+  expect_eq "$?" 2 "the exit of the ci mode with a cut history of the record ref"
+  ! grep -q '^ci ' "$FX/o-shallow.out" || fail "a decision was printed: $(cr_tail "$FX/o-shallow.out")"
+  grep -q 'incomplete (a shallow fetch)' "$FX/o-shallow.out" || fail "the message does not say why: $(cr_tail "$FX/o-shallow.out")"
 }

@@ -800,15 +800,15 @@ class Environment(unittest.TestCase):
         w = World(self)
         key_a, a_recs = w.run(A, variant=1)
         self.assertEqual(w.push(A)[0].status, 'pushed')
-        res, tree, base = C.GitRepo(w.rem).ci(w.s1, key_a.digest, 'none')
+        res, tree, base = C.GitRepo(w.rem).ci(w.s1, key_a.digest, 'none', w.b0)
         self.assertTrue(res.accepted, res.reasons + res.notes)
         f = G.fetch(w.repo_b, w.rem, w.tree)
         key_b, b_recs = w.run(B, variant=2, started='2026-01-02T00:00:00Z', known=f.records)
         self.assertEqual(C.strict_load(b_recs[0][1])['tree_prev'], a_recs[1][2])
         self.assertEqual(w.push(B)[0].status, 'pushed')
-        res, _, _ = C.GitRepo(w.rem).ci(w.s1, key_b.digest, 'none')
+        res, _, _ = C.GitRepo(w.rem).ci(w.s1, key_b.digest, 'none', w.b0)
         self.assertTrue(res.accepted, res.reasons + res.notes)
-        res, _, _ = C.GitRepo(w.repo_b).ci(w.s1, key_b.digest, 'none')
+        res, _, _ = C.GitRepo(w.repo_b).ci(w.s1, key_b.digest, 'none', w.b0)
         self.assertTrue(res.accepted, 'the local record ref of B is the pushed commit: %s' % (res.reasons + res.notes))
 
 

@@ -35,7 +35,7 @@ def say(text=""):
 
 
 def row(name, value, why, flag=""):
-    say(("  %-14s  %-18s  %-50s  %s" % (name, value, why, flag)).rstrip())
+    say(("  %-14s  %-18s  %-50s  %s" % (name, attach.one_line(value), why, flag)).rstrip())
 
 
 def verb(*words):
@@ -73,7 +73,9 @@ class Setup:
         self.dir, self.opts, self.needed, self.notes = directory, opts, [], []
         self.top = attach.git(directory, *"rev-parse --show-toplevel".split()) if os.path.isdir(directory) else ""
         if not self.top:
-            raise Stop("%s is not in a git repository. Go to yours, or make one: git init, then a first commit" % directory)
+            raise Stop("%s is not in a git repository. Go to yours, or make one: git init, then a first commit" % attach.one_line(directory))
+        if not directory.isprintable():
+            raise Stop("the name of the directory holds a line break or another character that is not printable: %s. Nothing is stored; rename it" % ascii(directory))
         self.top = os.path.realpath(self.top)
         self.read_project()
         self.read_agent()
@@ -196,12 +198,11 @@ class Setup:
         """The token: over the repository's commit, the answers with the token of project attach, the agent program and every step."""
         self.attach_token, answers = "", json.dumps(self.stored, sort_keys=True)
         if not self.stored:
-            rc, out, err = verb(*self.steps[0][0])
-            token = re.search(r"^plan token: ([0-9a-f]{12}) ", out, re.M)
-            if rc or not token:
-                raise Stop("qargi project attach gives no plan for this repository:\n%s" % (err.strip() or out.strip()))
-            self.attach_token = token.group(1)
-            self.answers = json.JSONDecoder().raw_decode(out, out.index("{", out.index("\nstored answers would be:\n")))[0]
+            rc, out, err = verb(*self.steps[0][0], "--data")
+            if rc or not out:
+                raise Stop("qargi project attach gives no plan for this repository:\n%s" % err.strip())
+            plan = json.loads(out)
+            self.attach_token, self.answers = plan["token"], plan["answers"]
             answers = json.dumps(self.answers, sort_keys=True)
         else:
             self.answers = self.stored

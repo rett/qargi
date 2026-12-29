@@ -362,7 +362,8 @@ COMMANDS = {
                             opt("--provider", "the provider the project's agents run on (models.provider, with its models); not stored when omitted (qargi provider list)", "NAME"),
                          opt("--provider-local", "the runtime of the local surface (models.provider.local); use it with --provider-cloud instead of --provider", "NAME"),
                          opt("--provider-cloud", "the runtime of the cloud surface (models.provider.cloud)", "NAME"),
-                            PLAN, APPROVED, opt("--force", "replace the detected answers, keep the rest")],
+                            PLAN, APPROVED, opt("--force", "replace the detected answers, keep the rest"),
+                            opt("--data", "print the token and the answers of the plan as one JSON object and no text, as qargi setup reads them")],
                            desc=("Reads the repository (branches, tags, version and changelog files, test command, CI) and changes nothing in it. Prints the answers it "
                                  "would store, the gaps against the methodology and what it could not determine, and a plan token. With --plan and --approved it "
                                  "stores the answers outside the repository. The safe gaps are closed by qargi project adopt, the rest by hand. It reads the tree of the "
@@ -562,7 +563,7 @@ COMMANDS = {
                          opt("--opt-in", "cloud only: confirm an opt-in profile such as researcher"),
                          opt("--json", "Return one object. Local fields are role, class, profile, profile_source, base, member, tier, model, model_id, effort, opt_in, purpose and sandbox, plus runtime with extra local runtimes and mode for command runtimes. Cloud fields are instance, base, model, effort, profile, class")],
                         desc="On the local surface, the first line is MEMBER MODEL EFFORT PROFILE. A project with extra local runtimes (models.extra_runtimes.local) gets a fifth word RUNTIME even when using its own runtime. "
-                             "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN). It does not look at settings that keep a member's own hook from running (qargi doctor, row managed-hooks). Only a write role can use an accepted exception. "
+                             "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN), or SANDBOX=unknown (REASON) when a setting may keep a member's own hook from running (qargi doctor, row managed-hooks). Only a write role can use an accepted exception. "
                              "With one, an in-session write role is weak even when the probe passes, because the guard then allows shell commands outside the sandbox. A command runtime is weak only when its process sandbox is missing or fails its probe. "
                              "EFFORT is default when unset. In local JSON, sandbox holds the value after SANDBOX= and runtime appears only with extra local runtimes. The model field holds the alias and model_id holds the full ID. A missing alias or effort is null. "
                              "With --surface cloud, plain output is one line, INSTANCE MODEL EFFORT PROFILE. "
@@ -2480,7 +2481,7 @@ COMMANDS = {
                               "The run starts on the runtime it was prepared for (the runtime of its registry line; for a run whose project had no extra runtimes at prepare, the project's own): it is refused with runtime-drift, nothing started, when that runtime is no longer enabled for the project, no longer sealed, local and started by a command, or when its definition, catalog, composition, profile or policy changed since prepare; prepare the run again. --runtime is not an option here. "
                               "Exit status: 0 the command succeeded, 1 it failed (or a usage error, such as no task block, or a private sign-in that ends inside the run's bound: runtime-signin-expiring), 2 refused (a barrier the run cannot have, a refused definition), 3 the runtime cannot be run this way (not a command runtime, its command is not on PATH), 4 transport (the definition maps the command's exit to it).")),
             "prepare": verb("Make the clone and the wrapper for a local agent", [],
-                            [opt("--repo", "the local repository", "DIR", "dir"), opt("--repo-url", "clone a private repository from this https URL (no user name or password in it: that is --credential-file)", "URL"),
+                            [opt("--repo", "the local repository", "DIR", "dir"), opt("--repo-url", "clone a private repository from this https URL (no user name, password, query or # in it: a token goes in --credential-file)", "URL"),
                              opt("--credential-file", "token file for --repo-url", "FILE", "file"), opt("--base", "the base branch", "BRANCH", "branch"),
                              opt("--slug", "the task slug (branch agent/<slug>)", "SLUG"), opt("--scratch", "where to put the run", "DIR", "dir"),
                              opt("--role", "the task's role, written to RUN/ability, with its class in RUN/class and in your registry (the registry's decides); a read-only role keeps the clone unchanged (default build)", "ROLE", "workrole"),
@@ -2509,7 +2510,7 @@ COMMANDS = {
                                   "prepare prints one qargi: warning line on standard error naming the ID, the profile and the member, and MODEL stays -; a tier, a command runtime and a profile with no model print none. "
                                   "Every input is checked before anything is made, and a refusal makes no run. Without the flag no task.md is written, and the member is given no profile. "
                                   "After the blank line prepare prints REPO_PROFILE=PATH (sha256 FIRST-12-DIGITS), in the task block, or REPO_PROFILE=none: REASON (no such file, and what it is named after; a link; not a regular file; not readable; empty; a SCOPE: line; no task block). The registry line of the run keeps it as repo_profile ({file, sha256}, or {file: null, why: REASON-WORD}; file is null too for a name that is not of the form [A-Za-z0-9][A-Za-z0-9._-]{0,63}.md) and the effort asked for as effort, and the outcome receipt of qargi local clean copies both (repo_profile, asked_effort).\n"
-                                  "For a selected local runtime the sandbox probe reports SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN). Only a write role can use a sandbox exception. "
+                                  "For a selected local runtime the sandbox probe reports SANDBOX=strong, SANDBOX=unknown (REASON) or SANDBOX=weak (accepted by WHO at WHEN). Only a write role can use a sandbox exception. "
                                   "With one, an in-session write run is weak even when the probe passes. A command runtime is weak only when its process sandbox is missing or fails its probe. "
                                   "An in-session task card supplies a BOX envelope for each shell call. A command runtime uses a process sandbox and gets no envelope. "
                                   "Prints KEY=value lines: RUN, ROLE, CLASS, PROFILE (the resolved command profile; in-session, the role's own unless --profile), MEMBER, MODEL and EFFORT (for a command request or explicit --profile), CLONE, OUT, TMP, GIT, "

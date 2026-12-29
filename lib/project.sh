@@ -151,11 +151,6 @@ try:
 except OSError as e:
     sys.exit("qargi: could not write %s (%s): it is as it was" % (f, e.strerror or e))' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$1" < "$2"
 }
-url_signed_in() { # URL
-  local rc=0
-  printf '%s' "$1" | python3 -I "$(dirname "$0")/attach.py" holds-sign-in || rc=$?
-  case $rc in 0) return 0;; 3) return 1;; *) fail "whether the address of the repository holds a sign-in could not be told; nothing was done";; esac
-}
 # answers_id FILE: the id the answers hold as JSON text (a quoted string), nothing when they hold none (no key, or null)
 answers_id() { jq -r 'if type == "object" and .id != null then (.id | tojson) else empty end' "$1"; }
 new_id() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }
@@ -1512,6 +1507,7 @@ PY
     [ -f "$ans" ] || usage_die "init needs --answers FILE (see: project template $n)"
     out=$(validate "$ans") || { echo "$out" >&2; die "the answers are not valid; nothing stored"; }
     [ "$(jq -r .project "$ans")" = "$n" ] || die "the answers are for project '$(jq -r .project "$ans")', not '$n'"
+    ! url_signed_in "$(jq -r .repo.url "$ans")" || refuse repo-url-sign-in verb="project init" from=answers
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
     answers_lock "$n"      # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
@@ -1548,6 +1544,7 @@ PY
     export PLAN_ARG   # need_plan reads it
     lib=$(dirname "$0")
     case $deploys in ''|yes|no) ;; *) usage_die "--develop-deploys takes yes (a push to develop deploys or publishes something) or no";; esac
+    ! url_signed_in "$url" || refuse repo-url-sign-in verb="project new" from=option
     [ -z "$deploys" ] || [ -n "$url" ] || usage_die "--develop-deploys is stored with the answers, which needs --url too (without it: answer it after qargi project attach)"
     [ -n "$dir" ] || dir=$PWD/$n
     dir=${dir/#\~/$HOME}; case $dir in /*) ;; *) dir=$PWD/$dir;; esac
@@ -1650,9 +1647,11 @@ PY
     [ "$flow" = plain ] || echo "      a first release: qargi release start $(jq -r '.[] | select(.dest == "VERSION") | .content' <<<"$files" | tr -d '\n') (not built yet)";;
   attach)
     # an existing repository: read it, show what qargi would store and what the methodology has that it lacks; store only after approval
-    dir=. name='' meth=gitflow url='' testc='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
+    dir=. name='' meth=gitflow url='' testc='' force='' DATA='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
-      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
+      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;;
+        --data) exec {DATA}>&1 >/dev/null; shift;;   # for qargi setup: the answers and the token of the plan as one JSON object, and no text
+        --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; -*) usage_die "unknown option $1";; *) dir=$1; shift;; esac
     done
@@ -1717,6 +1716,7 @@ PY
     if [ -n "$stored" ] && [ -n "$force" ]; then repo_path_move "$n" /dev/stdin <<<"$ans" || exit 1; fi
     [ -z "$MOVE_OLD" ] || moved="the rules of $n that ask more ($MOVE_KEYS) would no longer be read by the sessions in $MOVE_OLD: the owner's words are for that too"
     tok=$({ jq -S -c . <<<"$ans"; [ -z "$CHECK_CHANGES" ] || printf '%s\n' "$CHECK_CHANGES"; [ -z "$moved" ] || printf '%s\n' "$moved"; } | plan_token)
+    det=$(python3 -I "$(dirname "$0")/attach.py" one-line <<<"$det") || fail "what was found could not be made ready to print; nothing stored"
     jq -r '"project \(.answers.project) from \(.found.path)\nread from: \(.found.ref | if . == "" then "no commit" else . end) (\(.found.ref_why); the checked-out branch is \(.found.current_branch | if . == "" then "none" else . end), the working tree is not read)\nmethodology: \(.methodology)\nremote (origin as read): \(.found.remote // "none")" + (if (.found.remote // "") != "" and .found.url != .found.remote then "\nrepo.url (normalised to https, no .git, no credentials): \(.found.url)" else "" end) + "\nlong-lived branches: \(.answers.repo.long_lived | join(", "))\nversion: \(.found.version.file // "not found") \(.found.version.value // "")\ntags: \(.found.tags.count) (\(.found.tags.pattern | if . == "" then "no semantic pattern" else . end))\nchangelog: \(.found.changelog.file // "none")\ntest command: \(.found.test_command | if . == "" then "not found" else . end)\nCI workflows: \(.found.ci_workflows | if length == 0 then "none" else join(", ") end)"' <<<"$det"
     [ -z "$stored" ] || gates_lines "$sf"   # the stored answers' gates: they replace the detected test command in the verify verbs
     if [ -n "$stored" ]; then
@@ -1759,6 +1759,7 @@ PY
       exit 0
     fi
     if [ -z "$APPROVED" ]; then
+      [ -z "$DATA" ] || jq -c --arg token "$tok" '{token: $token, answers: .}' <<<"$ans" >&"$DATA"
       echo "stored answers would be:"; jq . <<<"$ans"
       [ -z "$moved" ] || echo "$moved"
       reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")" "" "$n"
@@ -1992,6 +1993,7 @@ PY
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"
        then .models.provider = (if $carry == "" then {} else {local: $carry, cloud: $carry} end) else . end)
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    case $path in repo|repo.url) ! url_signed_in "$(jq -r '.repo.url? // "" | strings' "$ANS_TMP")" || refuse repo-url-sign-in verb="project set" from=value;; esac
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac

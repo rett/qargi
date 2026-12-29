@@ -136,6 +136,7 @@ compares them with that page.
 | [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
 | [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
 | [`member-managed`](#member-managed) | guard | 2 | live | Under a managed hook every call is tied to one registered member, or refused |
+| [`member-managed-shared`](#member-managed-shared) | guard | 2 | live | Under a managed hook the directory of the session belongs to one project |
 | [`member-managed-record`](#member-managed-record) | guard | 2 | live | Under a managed hook the records that say what a member may do are readable and valid |
 | [`member-managed-hook`](#member-managed-hook) | guard | 2 | live | A managed hook hands over what the guard finds the member by |
 | [`member-managed-variable`](#member-managed-variable) | guard | 2 | live | Under a managed hook a command outside the envelope expands no variable the hook does not see |
@@ -1191,7 +1192,17 @@ compares them with that page.
 - Fields: none.
 - Message: `a managed hook's call cannot be tied to one registered member`
 - Next, for a lead: report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project
-- Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-shared
+
+- Rule: Under a managed hook the directory of the session belongs to one project.
+- Why: two projects registered on one repository both claim a session started there, and the member of one of them could be judged by the rules of the other.
+- Exit 2, live.
+- Fields: none.
+- Message: `the session's directory belongs to more than one project`
+- Next, for a lead: report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
 
 ### member-managed-record
 
@@ -1220,8 +1231,8 @@ compares them with that page.
 - Exit 2, live.
 - Fields: none.
 - Message: `the command expands a variable the managed hook does not see`
-- Next, for a lead: write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool
-- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+- Next, for a lead: write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); put a test or a print of it in a call of its own; text that only holds a $NAME goes to a file with your file tool
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state
 
@@ -2379,9 +2390,9 @@ compares them with that page.
 - Rule: The stored address of a repository holds no sign-in.
 - Why: the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password.
 - Exit 1, live.
-- Fields: `verb` (verb), `from` (enum:origin,option,stored).
+- Fields: `verb` (verb), `from` (enum:origin,option,answers,value,stored,archive).
 - Message: `{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored`
-- Next, for a lead: run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git
+- Next, for a lead: run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git
 
 ### project-no-url
 

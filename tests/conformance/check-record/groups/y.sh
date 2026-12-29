@@ -7,14 +7,15 @@
 # since ssh-keygen refuses a private key that others can read), and the owner signers file is keys/owner.signers, copied out of the
 # repository (spec 10.4 item 3: CI holds it outside the repository). A bootstrap commit is signed as git signs a commit with an
 # ssh key (gpg.format ssh, namespace git), which is what the verifier's bootstrap mode checks.
-# The ci call passes --require-objects (rev 3 delta D4). Helper functions are named y_* and only used here.
+# Helper functions are named y_* and only used here.
 #
 # Y08 to Y28 are not in the frozen plan: they test the reference verifier's policy mode, `bootstrap --policy qargi-owner` (ERRATA.md
 # E2; Y25 to Y28 its pins, `--pins FILE`, rev 3 D9), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
 # the application ssh:qargi-owner, owner keys of three types (sk-ed25519 and sk-ecdsa with touch and PIN, flags 0x05; software
 # ssh-ed25519) and the strict grammar of the owner signers file. The sk signatures are made by skforge.py (test-only credentials derived
 # from public labels: no device, no private key in the repository); ssh-keygen authenticates them. The mode without --policy is the
-# spec's and stays as Y02 to Y07 test it; Y12, Y15, Y22 and Y23 show commits it accepts and the policy refuses.
+# spec's and stays as Y02 to Y07 test it; Y12, Y15 and Y22 show commits it accepts and the policy refuses. Y29 and later test
+# ERRATA.md E4 in both modes.
 
 # ---- helpers ------------------------------------------------------------------------------------------------------------------------
 
@@ -446,9 +447,9 @@ fx_Y22() {
   y_expect accepted
 }
 
-# Y23 the exact commit: with a replacement ref that puts an owner-signed commit in the place of the unsigned C, the policy reads C's own
-# bytes and rejects it (item 3: no signature), where the mode without --policy reads the replacement and accepts. A commit named by a
-# ref instead of its object id, and a repository with a grafts file, are usage errors (exit 2).
+# Y23 the exact commit: with a replacement ref that puts an owner-signed commit in the place of the unsigned C, both modes read C's own
+# bytes and reject it (item 3: no signature). A commit named by a ref instead of its object id, and a repository with a grafts file,
+# are usage errors (exit 2).
 fx_Y23() {
   local c s grafts
   fx_unsandboxed
@@ -457,7 +458,7 @@ fx_Y23() {
   s=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
   cr_git -C "$REPO" replace "$c" "$s" || fail "cannot make the replacement ref"
   y_bootstrap "$c"
-  y_expect accepted
+  y_expect rejected
   y_policy "$c"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 3: the commit carries no single commit signature' "$Y_OUT" ||
     fail "the policy did not read the commit's own bytes (exit $Y_RC): $(cr_tail "$Y_OUT")"
@@ -580,4 +581,71 @@ fx_Y28() {
   y_usage '--pins without --policy' --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers" --pins "$FX/pins"
   rm -f "$FX/pins" || fail "cannot remove the pins file"
   y_usage 'a pins file that does not exist' "$@"
+}
+
+# ---- ERRATA.md E4 --------------------------------------------------------------------------------------------------------------------
+
+# Y29 (E4 condition 1) an env id is no `.` or `..`: a bootstrap commit whose envs lists either is rejected (item 2, an invalid trust
+# file), and the ci mode takes neither as --env.
+fx_Y29() {
+  local c id
+  fx_unsandboxed
+  y_setup
+  for id in . ..; do
+    c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}" ".check-record/envs=none\n$id\n")
+    y_bootstrap "$c"
+    y_expect rejected
+    grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "the env id '$id' is not rejected by item 2: $(cr_tail "$Y_OUT")"
+    python3 -I "$CR_VERIFY" ci --repo "$REPO" --commit "$S1" --target "$B0" --digest "$SHA_NONE" --env "$id" --require-objects >"$FX/y-ci.out" 2>&1 </dev/null
+    RC=$?
+    expect_eq "$RC" 2 "the exit of the ci mode with --env $id"
+  done
+}
+
+# Y30 (E4 condition 3) the mode without --policy reads the objects as stored too: an unsigned bootstrap commit is rejected although a
+# replacement ref shows the owner-signed one in its place, and a graft file is a usage error.
+fx_Y30() {
+  local a b grafts
+  fx_unsandboxed
+  y_setup
+  a=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  b=$(y_commit "$R0" 'bootstrap the trust set, unsigned' - "${Y_TRUST[@]}")
+  cr_git -C "$REPO" replace "$b" "$a" || fail "cannot make the replacement ref"
+  y_bootstrap "$b"
+  y_expect rejected
+  y_bootstrap "$a"
+  y_expect accepted
+  grafts=$(cr_git -C "$REPO" rev-parse --path-format=absolute --git-path info/grafts) || fail "cannot find the graft file"
+  mkdir -p "${grafts%/*}" && printf '%s %s\n' "$a" "$R0" > "$grafts" || fail "cannot write the graft file"
+  y_usage 'a graft file' --repo "$REPO" --commit "$a" --owner-signers "$FX/owner.signers"
+  rm -f "$grafts"
+}
+
+# Y31 (E4 condition 5) a submodule that .gitmodules hides: the parent R1 has a .gitmodules whose entry for `sub` says `ignore = all`, and
+# it is checked out. The bootstrap commit adds the three trust files and a submodule (mode 160000) at `sub`, signed by the owner key.
+# Item 2 rejects it without --policy, with it, and with the commit pinned; the same commit without the submodule is accepted.
+fx_Y31() {
+  local r1 c g t idx=$FX/y-index gm='[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'
+  fx_unsandboxed
+  y_setup
+  r1=$(mkc "$REPO" "$R0" 'a submodule entry, no submodule' ".gitmodules=$gm") || fail "cannot make R1"
+  cr_git -C "$REPO" checkout -q --detach "$r1" || fail "cannot check out R1"
+  c=$(y_commit "$r1" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  y_bootstrap "$c"
+  y_expect accepted
+  rm -f "$idx"
+  t=$(GIT_INDEX_FILE=$idx cr_git -C "$REPO" read-tree "$c" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" update-index --add --cacheinfo "160000,$S1,sub" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" write-tree) || fail "cannot make the tree with a submodule"
+  g=$(cr_git -C "$REPO" -c gpg.format=ssh -c "user.signingkey=$KEYDIR/owner" commit-tree -S "$t" -p "$r1" -m 'bootstrap the trust set' 2>"$FX/y-sign.err") ||
+    fail "cannot sign the commit with a submodule: $(cr_tail "$FX/y-sign.err")"
+  [ "$(cr_git -C "$REPO" diff-tree -r --name-only "$r1" "$g" | grep -c '^sub$')" = 0 ] || fail "the setup does not hide the submodule from a plain comparison"
+  y_bootstrap "$g"
+  y_expect rejected
+  grep -q "^bootstrap rejected: item 2: .*A 'sub'" "$Y_OUT" || fail "item 2 does not name the submodule: $(cr_tail "$Y_OUT")"
+  y_policy "$g"
+  y_expect rejected
+  y_pins "$g"
+  y_pinned "$g"
+  y_expect rejected
 }

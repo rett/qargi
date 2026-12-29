@@ -68,7 +68,7 @@ case $verb in
     branch_exists develop || die "no develop branch: the overlay is what develop changed since it parted from $INTO"
     mb=$(g merge-base "$INTO" develop 2>/dev/null) || die "$INTO and develop have no common history: upstream.into should be the branch the fork was taken from"
     OV=$(mktemp "$DA_STATE/.overlay.XXXXXX")
-    g diff --name-only "$mb" develop | LC_ALL=C sort -u > "$OV"
+    g diff --ignore-submodules=none --name-only "$mb" develop | LC_ALL=C sort -u > "$OV"
     n=$(g rev-list --count "$INTO..$RT")
     echo "upstream commits not in $INTO: $n ($UREM/$UBR at ${U:0:7}, as of the last fetch); overlay: $(wc -l < "$OV") file(s) develop changed since ${mb:0:7}"
     [ "$n" != 0 ] || { rm -f "$OV"; exit 0; }
@@ -76,7 +76,7 @@ case $verb in
     shown=0 hits=0
     while read -r sha; do
       shown=$((shown + 1)); [ "$shown" -le "$LIMIT" ] || break
-      files=$(g log -1 -m --first-parent --name-only --format= "$sha" | grep -v '^$' | LC_ALL=C sort -u)
+      files=$(g log -1 -m --first-parent --ignore-submodules=none --name-only --format= "$sha" | grep -v '^$' | LC_ALL=C sort -u)
       hit=$(comm -12 <(printf '%s\n' "$files") "$OV" | tr '\n' ' '); hit=${hit% }
       [ -z "$hit" ] || hits=$((hits + 1))
       echo "  $(log1 "$sha")${hit:+  [overlay: $hit]}"

@@ -132,7 +132,7 @@ Some settings let only the hooks of managed settings run. For Claude Code these 
 (`true`, or a list with `hooks`) in the managed settings, and `disableAllHooks` in the user's, the project's or the local settings. The hook in a member's own
 file then does not run, and nothing in the session says so: the member can run a bare shell command, outside the sandbox. `qargi doctor` shows
 this as a warning in its row `managed-hooks`. `disableAllHooks` in the managed settings stops the managed hooks as well, so nothing holds a member there.
-The row counts a setting that is on in any of the places. It cannot see a start with `--settings`, `--safe-mode` or `--bare`, nor a folder that is not trusted, where a project member's hook does not run either.
+The row counts a setting that is on in any of the places, the worktrees of a project's repository included. A main work tree that git does not name (a separate git directory) makes the row `unknown`; so does a worktree that git lists and doctor cannot look at: `git worktree prune` when it was deleted, `git worktree repair PATH` when it was moved. It cannot see a start with `--settings`, `--safe-mode` or `--bare`, nor a folder that is not trusted, where a project member's hook does not run either.
 
 On such a host a managed hook has to pass the members' calls on. Match every tool, and for each call whose input has `agent_type`:
 
@@ -151,10 +151,21 @@ A settings file can put variables into the environment of the hook, so the hook 
 | `BASH_ENV`, `CLAUDE_ENV_FILE` | a file the shell reads before each command, which a member may not write | refuses when one is set, or passes it on |
 | `CDPATH` | that a `cd` can lead elsewhere than its text says | refuses when it is set, or passes it on |
 | `QARGI_MEMBER_RUN` | the one run the call may be made in | refuses when it is set, or passes it on |
-| `CHECK_RECORD_KEY`, `GATE_LEDGER`, `QARGI_AUTH` | places of the lead's keys and records outside the default ones, which no member may see | refuses when one is set, or passes it on |
+| `CHECK_RECORD_KEY`, `GATE_LEDGER`, `QARGI_AUTH`, `CODEX_HOME` | places of the lead's keys, records and logins outside the default ones, which no member may see | refuses when one is set, or passes it on |
+| `XDG_RUNTIME_DIR` | the directory of the login's sockets, which no member may see | passes it on; it is set in every login, so refusing would stop every call |
+
+A runtime pack in the library can name more variables of this kind in its definition (`home_env`, `user_dir_env`, `file_env`); treat those as `CODEX_HOME`.
 
 A variable of the member's shell that the guard does not see could name a key or a record of the lead. Under `--managed` a command outside the envelope that expands such a variable is
-therefore refused (`member-managed-variable`), unless the command mentions the name before, as an assignment does.
+therefore refused (`member-managed-variable`), unless the command surely gives it a value before: an assignment, `export NAME=VALUE`, `read`, `for` and the like, on a path that is always run or in the
+same `&&` chain. A mention is not enough, nor is an assignment in a subshell, a pipeline or one branch of an `if`, nor a command that may fail and leave the old value: write `read -r A B < FILE || exit`.
+A variable that the line only prints (`echo`, `test`, a commit message), and text that the shell does not expand (`awk '{print $NF}'`, a quoted heredoc), is free on a line that cannot pick it up again. That is a
+line whose every command is one of a short list that neither runs nor opens what it is given: `echo`, `printf`, `test`, `cat`, `grep`, `head`, `tail`, `cut`, `tr`, `sort`, `uniq`, `wc`, `ls`, `cd`, `mkdir`,
+`jq`, `rg`, `awk` without `system`, `getline`, a pipe or a file of its own, `sed` with commands that print, delete and replace, and `git add`, `commit`, `tag`, `status`, `log`, `show` and `diff`, each
+without an option that runs or reads a program or a list of files. The line may write one file, with its last command. `$_`, `${X@P}`, a name in arithmetic, a function, or any other command on the line, and the variable counts as used.
+So does a printed variable on a line that uses the output of a substitution as anything but printed text (`echo $K | cat "$(cat)"`, `X=$(...)`): the value could come back as a word. Text that only holds a
+`$NAME` is not expanded again, so it stays free there. Where a line needs both, put the test or the print in a call of its own: `[ -n "$CI" ]`, then the command.
+`$TMPDIR`, `$USER` or `$OUT` in a path stays refused, since only the member's shell knows what they hold.
 
 Otherwise the call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook:
 
@@ -165,14 +176,19 @@ Otherwise the call is judged as the member's own hook command judges it. The pro
 - The records that decide this must be readable: the registry, the answers of every project and the roles of the member.
 - A call made in a run of another project, of a role the member does not have or, for a read-only member, of the write class is refused as `member-box-run`.
 
-A refusal has the code [`member-managed`](../reference/refusals.md#member-managed) for the name and the directory, `member-managed-record` for a record and `member-managed-hook` for what the managed hook did not hand over.
+A refusal has the code [`member-managed`](../reference/refusals.md#member-managed) for the name and the directory, `member-managed-shared` when two projects are registered on one repository, `member-managed-record` for a record and `member-managed-hook` for what the managed hook did not hand over.
 Under `--managed` a member may also not change what decides: the files `agents.json`, `projects/` and `roles/` of the
 configuration directory, `qargi agent add` and `rename`, `qargi project attach` and `adopt`, and the answers `repo.path` and `worktrees`.
+An archive or a patch unpacked into a directory above one of those files (`tar -C`, `unzip -d`, `patch -d`) is refused, and so is a copy of a directory's content over one (`cp -r x/. DIR`,
+`rsync -a x/ DIR`) when the content holds such a name or cannot be read yet. Unpack into a new directory and copy from there by name.
+
+Two projects registered on one repository: a session started in that repository belongs to both, so every member of both is refused there. Start the session in a worktree that qargi makes for the project
+(`qargi feature start NAME --project P --worktree`), or give each project a checkout of its own (`qargi project set P repo.path DIR`).
 
 Known limits:
 
 - A role or a member that the lead changes from read-only to write in the registry gets the write class in sessions that already run, whose own hook command still says `--class read-only`.
-- A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. A verb the text does not show (a name built by the command, a list handed to `xargs`, a script of qargi run by its path, an archive unpacked over a directory) can pass, as it can with the member's own hook.
+- A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. What the text does not show can pass, as it can with the member's own hook: a verb whose name the command builds, a list handed to `xargs`, a script or a build, a script of qargi run by its path, `find DIR -exec sed -i`, `sponge`, the output file of a database shell, `chmod -R` on the directory, `git -C DIR init`, an unpacker other than `tar`, `unzip` and `patch` (`git apply` too), the names in an archive that leave its directory, `TAR_OPTIONS`, an unpack directory that a substitution, `read`, `printf -v` or an array gives, a source directory the same command changes before it copies it, and a variable read without its `$` (`printenv`, `envsubst`, `env.K` in `jq`, `declare -n`, a name in arithmetic such as `$((K))`, `$_` after a command that names the file, the environment as `awk` or `python3` reads it), and an assignment that fails or reads another name without the text saying so (`readonly "K"` or `x=K; readonly $x` before `K=b`, `declare -aA K=b`, `declare -i K=J` after `K=b`, `eval break` in the condition of a loop, `true && K=b & cat $K`). Only a place that the agent's user cannot write keeps these files from such a member for certain.
 
 The definition of a runtime says all of this as data: `barrier.hook.member_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.hook_settings` for doctor.
 

@@ -74,14 +74,15 @@ $DA project attach "$T" >/dev/null 2>&1 && no "a directory that is not a reposit
 K=$T/signed; git init -q -b main "$K"; $G -C "$K" commit -q --allow-empty -m x; git -C "$K" remote add origin x
 clean() { ! grep -q s3cr3t <<<"$out" && ! grep -rqs s3cr3t "$T/c" "$T/s" "$HOME"; }
 refused() { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q "^plan token" <<<"$out" && clean; }
-for u in https://me:s3cr3t@example.net/acme/x.git https://s3cr3t@example.net/acme/x HTTPS://me:s3cr3t@example.net https://me:s3cr3t/a@example.net/x 'https://example.net/x?private_token=s3cr3t' ssh://me:s3cr3t@example.net/x; do
+for u in https://me:s3cr3t@example.net/acme/x.git https://s3cr3t@example.net/acme/x HTTPS://me:s3cr3t@example.net https://me:s3cr3t/a@example.net/x 'https://example.net/x?private_token=s3cr3t' ssh://me:s3cr3t@example.net/x \
+         https::https://me:s3cr3t@example.net/x ftp://s3cr3t@example.net/x https://example.net/x#s3cr3t ssh://me%3As3cr3t@example.net/x me:s3cr3t@example.net:acme/x me:s3cr3t@example.net/acme/x; do
   git -C "$K" remote set-url origin "$u"; w=${u//s3cr3t/SECRET}
   out=$($DA project attach "$K" 2>&1); rc=$?; refused && ok "origin $w is refused, and not shown" || no "origin $w: rc=$rc $out"
   out=$($DA project attach "$K" --name signed --plan 0123456789ab --approved go 2>&1); rc=$?; refused && [ ! -e "$T/c/projects/signed.json" ] && ok "with words too, and nothing is stored" || no "origin $w, approved: rc=$rc $out"
   git -C "$K" remote set-url origin https://example.net/acme/x
   out=$($DA project attach "$K" --name signed --url "$u" 2>&1); rc=$?; refused && ok "--url $w is refused, and not shown" || no "--url $w: rc=$rc $out"
 done
-for u in git@example.net:acme/x.git ssh://git@example.net/acme/x https://example.net:8443/@scope/x /srv/x@y.git; do
+for u in git@example.net:acme/x.git ssh://git@example.net/acme/x git+ssh://git@example.net/x 'ssh://[::1]/x' https://example.net:8443/@scope/x /srv/x@y.git example.net:/srv/x@y example.net:x/y@z '[::1]:x' ../x; do
   git -C "$K" remote set-url origin "$u"; out=$($DA project attach "$K" --name signed 2>&1); grep -q "^plan token" <<<"$out" && ok "$u holds none" || no "$u: $out"
 done
 git -C "$K" remote set-url origin https://me:s3cr3t@example.net/acme/x
@@ -92,6 +93,24 @@ jq '.repo.url = "https://me:s3cr3t@example.net/acme/x"' "$T/c/projects/signed.js
 out=$($DA "${A[@]}" 2>&1); rc=$?; { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q s3cr3t <<<"$out"; } && ok "one in the stored answers is not shown either" || no "stored: rc=$rc $out"
 out=$($DA project set signed repo.url https://example.net/acme/x 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^was: (an address with a sign-in, not shown)" <<<"$out" && clean; } && ok "and project set takes it out without printing or logging it" || no "set: rc=$rc $out; $(grep -rl s3cr3t "$T/c" "$T/s")"
+# the other verbs that store an address
+E=$T/entry; mkdir "$E"; plain=$(cat "$T/c/projects/signed.json")
+for u in https://me:s3cr3t@example.net/acme/x https://s3cr3t@example.net/acme/x 'https://example.net/x?private_token=s3cr3t' ssh://me:s3cr3t@example.net/x; do
+  w=${u//s3cr3t/SECRET}
+  jq --arg u "$u" '.project = "entry" | del(.id) | .repo.path = "/srv/entry" | .repo.url = $u' <<<"$plain" > "$E/a.json"
+  out=$($DA project init entry --answers "$E/a.json" 2>&1); rc=$?; refused && [ ! -e "$T/c/projects/entry.json" ] && ok "init with $w is refused" || no "init $w: rc=$rc $out"
+  out=$($DA project new made --dir "$E/n" --url "$u" 2>&1); rc=$?; refused && ok "new --url $w is refused" || no "new $w: rc=$rc $out"
+  out=$($DA project new made --dir "$E/n" --url "$u" --plan 0123456789ab --approved go 2>&1); rc=$?; refused && [ ! -e "$E/n" ] && ok "with words too, and nothing is made" || no "new $w, approved: rc=$rc $out"
+  out=$($DA project set signed repo.url "$u" 2>&1); rc=$?; refused && ok "set repo.url $w is refused" || no "set $w: rc=$rc $out"
+  out=$($DA project set signed repo "$(jq -c --arg u "$u" '.repo | .url = $u' <<<"$plain")" 2>&1); rc=$?
+  refused && [ "$(cat "$T/c/projects/signed.json")" = "$plain" ] && ok "and as a part of repo, with nothing changed" || no "set repo $w: rc=$rc $out"
+done
+jq '.repo.url = "https://example.net/acme/entry"' "$E/a.json" > "$E/b.json"; out=$($DA project init entry --answers "$E/b.json" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .repo.url "$T/c/projects/entry.json")" = https://example.net/acme/entry ]; } && ok "init with the plain address stores it" || no "init plain: rc=$rc $out"
+jq '.repo.url = "https://me:s3cr3t@example.net/acme/x"' <<<"$plain" > "$T/c/projects/signed.json"
+{ $DA project show signed && $DA project validate signed && $DA project set signed budget_cents 700; } >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .repo.url "$T/c/projects/signed.json")" = https://me:s3cr3t@example.net/acme/x ]; } && ok "one stored earlier is read, and another answer is set beside it" || no "old one: rc=$rc"
+out=$($DA project set signed repo.url https://example.net/acme/x 2>&1); rc=$?; [ $rc = 0 ] && clean && ok "and the plain address replaces it" || no "replace: rc=$rc $out"
 
 # detection reads the integration branch, not the checked-out working tree
 S=$T/feat; git init -q -b master "$S"; mkdir -p "$S/.github/workflows"

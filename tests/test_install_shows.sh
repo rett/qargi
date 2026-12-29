@@ -113,6 +113,9 @@ echo 'ID=arch' > "$T/os-release"; out=$(rows "$T/oldgl:$PATH")
 NOGL=$(python3 -I tests/hermetic.py hide "$T/nogl" gitleaks) || exit 1
 mkdir -p "$H/.local/bin"; printf '#!/bin/sh\necho gitleaks version 8.30.1\n' > "$H/.local/bin/gitleaks"; chmod 755 "$H/.local/bin/gitleaks"
 out=$(rows "$NOGL"); ! grep -q "missing  .*gitleaks" <<<"$out" && ok "a gitleaks in ~/.local/bin counts before the directory is on PATH" || no "the local bin directory: $out"
+out=$(rows "$T/oldgl:$H/.local/bin:$PATH")
+{ ! grep -q "missing  .*gitleaks" <<<"$out" && grep -q "^gitleaks 8.26.0 ($T/oldgl/gitleaks) is older .*$H/.local/bin/gitleaks is new enough, but PATH finds the older one first and that one is used" <<<"$out" \
+  && grep -qxF '    export PATH="$HOME/.local/bin:$PATH"' <<<"$out"; } && ok "an older gitleaks before it on PATH: which one is used, and the line that changes it" || no "hidden gitleaks: $out"
 # a fresh Debian machine without an agent program: the lines a newcomer reads
 echo 'ID=debian' > "$T/os-release"; H=$T/home6; mkdir -p "$H"
 FRESH=$(python3 -I tests/hermetic.py hide "$T/fresh" claude codex bwrap gitleaks) || exit 1

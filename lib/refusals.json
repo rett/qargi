@@ -1692,8 +1692,20 @@
       "sites": [
         {"verbs": ["guard"], "text": "[member-managed] qargi guard: no project has a member \"NAME\", so nothing says what it may do; refusing the call."},
         {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to no registered project, and the member \"NAME\" is one of PROJECTS; refusing the call."},
-        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to project OTHER, and the member \"NAME\" is one of PROJECTS; refusing the call."},
-        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to more than one project (PROJECTS), and the member \"NAME\" is one of PROJECTS; refusing the call."}
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to project OTHER, and the member \"NAME\" is one of PROJECTS; refusing the call."}
+      ]
+    },
+    "member-managed-shared": {
+      "rule": "Under a managed hook the directory of the session belongs to one project",
+      "why": "two projects registered on one repository both claim a session started there, and the member of one of them could be judged by the rules of the other",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the session's directory belongs to more than one project",
+      "next": {"lead": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)", "host": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-shared] qargi guard: the directory the session was started in (\"DIR\") belongs to more than one project (PROJECTS), and the member \"NAME\" is one of PROJECTS; refusing the call."}
       ]
     },
     "member-managed-record": {
@@ -1739,9 +1751,10 @@
       "status": "live",
       "fields": {},
       "message": "the command expands a variable the managed hook does not see",
-      "next": {"lead": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool", "host": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool"},
+      "next": {"lead": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); put a test or a print of it in a call of its own; text that only holds a $NAME goes to a file with your file tool", "host": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); put a test or a print of it in a call of its own; text that only holds a $NAME goes to a file with your file tool"},
       "sites": [
-        {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: the command expands the variable NAME, whose value the managed hook does not see, so the guard cannot tell what the command names; refusing the call."}
+        {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: the command expands the variable NAME, whose value the managed hook does not see, so the guard cannot tell what the command names; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: reading the variables of the command took longer than N seconds; refusing the call."}
       ]
     },
     "seat-record-invalid": {
@@ -3880,11 +3893,11 @@
       "class": "project-rule",
       "exit": 1,
       "status": "live",
-      "fields": {"verb": "verb", "from": "enum:origin,option,stored"},
+      "fields": {"verb": "verb", "from": "enum:origin,option,answers,value,stored,archive"},
       "message": "{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored",
       "next": {
-        "lead": "run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git",
-        "host": "run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git"
+        "lead": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git",
+        "host": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git"
       }
     },
     "project-no-url": {

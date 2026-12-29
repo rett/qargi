@@ -118,7 +118,9 @@ new request asks again, for
 
 While a finish waits, `marshal claim`, `take` and `takeover` of its feature are refused, whatever its lease says, and so are
 `project set` and `unset` of `push_request` or a part of it (and `project init --force` with another one). The handoff, `feature
-list`, `feature status` and the start of a session name it, and another session completes it with the same command. `lead state export`,
+list`, `feature status` and the start of a session name it. Another session completes it with the same command once the lease of the first is
+stale; until then the marshal refuses it as for any feature. From then on anyone can also mark the feature finished in the marshal's records
+by hand (`qargi marshal finish NAME`): that changes only the record, and the waiting finish stays open. `lead state export`,
 and an upgrade to a version that does not know the record, are refused (`finish-request-waits`).
 
 `push-request develop` takes a merge only when the last line of the ref journal about `next` is the one that `feature finish` writes for it
