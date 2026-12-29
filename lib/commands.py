@@ -2756,7 +2756,7 @@ COMMANDS = {
                          desc=("review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its "
                                "name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory "
                                "and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task-check.md says how a check is made to run there. "
-                               "The verdict is stored for the tree and the command: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
+                               "The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
                                "Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
                          examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd"]),
             "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],

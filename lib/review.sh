@@ -672,8 +672,7 @@ applied_line() {
 done_check_run() {
   local t sb rc=0
   t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check: apply the run first (qargi review apply)"
-  # shellcheck disable=SC2154  # af comes from project_load
-  sb=$(jq -r '(.task_check? // {}) | objects | .sandbox // ""' "$af") || fail "could not read task_check.sandbox of $PROJ"
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
   python3 -I "$QARGI_TOOL/lib/task_check.py" run --repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "$3" --project "$PROJ" --sandbox "$sb" </dev/null 7>&- || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   echo "next:"

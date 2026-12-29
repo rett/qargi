@@ -12,9 +12,9 @@ is a claim. The task check is qargi's own run of that command, on the commit tha
   line with `set -e;`. `qargi review check` and `local prepare` say so when a line has that form. Files that the command writes do not fail it, and a
   process it leaves running is killed and named. There is no time limit.
 
-A verdict belongs to the tree of the commit and the command. A second run of the same two prints the stored verdict and starts nothing, so **a fail is
-final**: a commit with other content gets a new run, and a commit with another message only does not. A run that was stopped, or a sandbox that could not
-start, gives no verdict, and nothing is stored.
+A verdict belongs to the tree of the commit, the command and the sandbox profile. A second run of the same three prints the stored verdict and starts
+nothing, so **a fail is final**: a commit with other content gets a new run, and a commit with another message only does not. A run
+that was stopped, or a sandbox that could not start, gives no verdict, and nothing is stored.
 
 ## The sandbox
 
@@ -52,13 +52,14 @@ qargi project set PROJECT task_check.sandbox go
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer
 `task_check.sandbox` the built-in profile `terminal` is used; `none` is refused.
 
-A verdict that is stored already stays when the profile changes. After a fail for want of a tool, name the profile and run the check on the next commit.
+Another profile, or another content of its file, makes every earlier verdict void, a pass as well as a fail: run `qargi review done RUN` again, in the new
+profile. The refusal of a merge says when there is a verdict for another profile only.
 
 ## The record
 
-`STATE/task-checks/TREE/SHA256.json` holds the result, the exit status, the commit, the branch, the run, the command, the profile with its sha256, the times
-and the sha256 of the log beside it (`SHA256.log`); SHA256 is that of the command. It is written once and never changed, and with a project the run is also
-an entry of kind `check` in the [history](../reference/history.md). When the series changed a file that the command names, the record and the output say
+`STATE/task-checks/TREE/COMMAND.PROFILE.json`, named by two sha256, holds the result, the exit status, the commit, the branch, the run, the
+command, the profile, the times and the sha256 of the log beside it (`.log`). It is written once and never changed, and with a project the run is also an
+entry of kind `check` in the [history](../reference/history.md). When the series changed a file that the command names, the record and the output say
 `the check's own files changed in this series: PATH`: a task may add tests, and somebody should read what they test.
 
 The record is unsigned. It is the lead's own note, kept from members by their guard and sandbox, and proves nothing to anybody else. For a record that others

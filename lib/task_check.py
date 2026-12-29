@@ -7,7 +7,7 @@
           Exit 0 for none, 1 with lines, 3 when it cannot be told
   block   what of the task block FILE is not as the registry line on standard input has it: missing, done, scope or nothing
 
-A record is written once, at STATE/task-checks/TREE/DONE_SHA256.json; the commit in it is information."""
+A record is written once, at STATE/task-checks/TREE/DONE_SHA256.PROFILE_SHA256.json; the commit in it is information."""
 import argparse
 import datetime
 import errno
@@ -35,6 +35,7 @@ PAGE = "docs/flow/task-check.md"
 DEFAULT_PROFILE = "terminal"
 TAIL = 20
 MAX_RECORD = 1 << 20
+RECORD = re.compile(r"[0-9a-f]{64}\.[0-9a-f]{64}\.json\Z")
 HEX = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 
 
@@ -100,12 +101,62 @@ def sha(text):
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def record_base(tree, done):
-    return os.path.join(PA.state(), "task-checks", tree, sha(done))
+class Box:
+    """The sandbox profile of the project, read once: the verdict is looked up by the same bytes that a run would use."""
+
+    def __init__(self, name):
+        self.name = name or DEFAULT_PROFILE
+        self._read = None
+
+    def read(self):
+        if self._read is None:
+            if self.name == "none":
+                raise NoVerdict("task_check.sandbox is none: a task check always runs in a sandbox")
+            try:
+                profile, _, digest = GS.load_profile(self.name, GA.default_profiles())
+            except GS.Refused as e:
+                raise NoVerdict("%s (task_check.sandbox; %s)" % (e, os.path.join(os.path.dirname(HERE), PAGE)))
+            self._read = profile, digest
+        return self._read
+
+    @property
+    def profile(self):
+        return self.read()[0]
+
+    @property
+    def sha(self):
+        return self.read()[1]
 
 
-def stored(tree, done):
-    path = record_base(tree, done) + ".json"
+def record_base(tree, done, box_sha):
+    return os.path.join(PA.state(), "task-checks", tree, sha(done) + "." + box_sha)
+
+
+def stored(tree, done, box_sha):
+    return read_record(record_base(tree, done, box_sha) + ".json", tree)
+
+
+def records(tree):
+    """Every verdict on TREE, of any command and any profile."""
+    d = os.path.join(PA.state(), "task-checks", tree)
+    try:
+        names = sorted(n for n in os.listdir(d) if RECORD.match(n))
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise NoVerdict("the records in %s cannot be read: %s" % (d, e.strerror or e))
+    return [r for r in (read_record(os.path.join(d, n), tree) for n in names) if r]
+
+
+def elsewhere(tree, done, box):
+    """What a verdict of the same command in another sandbox profile adds to a line that says there is none."""
+    old = [r for r in records(tree) if r["done"] == done and r["profile"]["sha256"] != box.sha]
+    return "; %s in another sandbox profile (%s) is recorded and does not count: the profile of the project is now %s, %s" % (
+        "a " + " and a ".join(sorted({r["result"] for r in old})), ", ".join(sorted({"%s %s" % (r["profile"]["id"], r["profile"]["sha256"][:12]) for r in old})),
+        box.name, box.sha[:12]) if old else ""
+
+
+def read_record(path, tree):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -118,7 +169,8 @@ def stored(tree, done):
             if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
                 raise ValueError("not a private file of yours")
             r = json.loads(f.read(MAX_RECORD))
-        ok = (r["schema"] == SCHEMA and r["tree"] == tree and r["done"] == done and r["done_sha256"] == sha(done)
+        ok = (r["schema"] == SCHEMA and r["tree"] == tree and r["done_sha256"] == sha(r["done"]) and isinstance(r["profile"]["id"], str)
+              and os.path.basename(path) == "%s.%s.json" % (r["done_sha256"], r["profile"]["sha256"])
               and (r["result"], type(r["exit"])) in (("pass", int), ("fail", int)) and (r["result"] == "pass") == (r["exit"] == 0)
               and isinstance(r["commit"], str) and isinstance(r["log"]["path"], str))
         if not ok:
@@ -128,9 +180,9 @@ def stored(tree, done):
     return r
 
 
-def store(tree, done, rec):
+def store(rec):
     """Linked into place: whole or absent, and none is ever replaced."""
-    path = record_base(tree, done) + ".json"
+    path = record_base(rec["tree"], rec["done"], rec["profile"]["sha256"]) + ".json"
     fd, tmp = tempfile.mkstemp(prefix=".record.", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="ascii") as f:
@@ -177,12 +229,9 @@ def history(a, tree, done, result, exit_status, started, seconds, load):
     subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
 
 
-def execute(a, repo, tree, done, profile_id, log_path):
-    """-> (exit status, whether a process was left, (profile id, sha256))"""
+def execute(a, repo, tree, done, profile, log_path):
+    """-> (exit status, whether a process was left)"""
     profiles = GA.default_profiles()
-    if profile_id == "none":
-        raise NoVerdict("task_check.sandbox is none: a task check always runs in a sandbox")
-    profile, _, profile_sha = GS.load_profile(profile_id, profiles)
     xdg = os.environ.get("XDG_RUNTIME_DIR") or None
     root = GA.CR.check_private_root(GA.CR.private_root(), [repo.top, repo.main_top, repo.common])
     d = tempfile.mkdtemp(prefix="qargi-task-check.", dir=root)
@@ -211,7 +260,7 @@ def execute(a, repo, tree, done, profile_id, log_path):
             os.close(fd)
         if res["exit"] is None or res["reason"] not in (None, "exit", "left-processes"):
             raise NoVerdict(res["detail"] or "the sandbox ended without a result (%s)" % res["reason"])
-        return res["exit"], res["left"], (profile["id"], profile_sha)
+        return res["exit"], res["left"]
     except GA.Terminated:
         GA.kill_children()                                     # before the directory they write in is removed
         raise
@@ -251,7 +300,7 @@ def verdict(a, rec, new):
     for line in tail(rec["log"]["path"]):
         out("  | " + line)
     out("  log: %s" % rec["log"]["path"])
-    sandbox_help(a, (rec.get("profile") or {}).get("id") or DEFAULT_PROFILE)
+    sandbox_help(a, rec["profile"]["id"])
     out("  next: send the task back, or commit a fix on %s and run qargi review done %s" % (shown(a.branch), a.run))
     out("task check: FAIL (exit %d, %s)%s" % (rec["exit"], shown(rec["done"]), "; a fail is final for this tree" if new else
                                                ", as recorded %s; a fail is final for this tree, so nothing was run" % rec.get("ended")))
@@ -273,8 +322,9 @@ def subject(a):
 def verb_run(a):
     sig = GA.SIGNALS
     repo, tree, done = subject(a)
+    box = Box(a.sandbox)
+    base = record_base(tree, done, box.sha)
     sig.install()
-    base = record_base(tree, done)
     os.makedirs(os.path.dirname(base), mode=0o700, exist_ok=True)
     lock = os.open(base + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     begun = None
@@ -286,22 +336,22 @@ def verb_run(a):
                 raise
             out("another check of this tree runs: waiting for its verdict")
             fcntl.flock(lock, fcntl.LOCK_EX)
-        rec = stored(tree, done)
+        rec = stored(tree, done, box.sha)
         if rec is not None:
             return verdict(a, rec, False)
-        out("task check: %s at %s" % (shown(done), a.commit[:12]))
+        out("task check: %s at %s%s" % (shown(done), a.commit[:12], elsewhere(tree, done, box)))
         begun = (now(), time.monotonic(), "%.2f" % os.getloadavg()[0])
         changed = check_files(repo.path, a.base, a.commit, done)
         host, tool = GA._instance_id(), "qargi-task-check/" + GA._version()
-        code, left, (pid, psha) = execute(a, repo, tree, done, a.sandbox or DEFAULT_PROFILE, base + ".log")
+        code, left = execute(a, repo, tree, done, box.profile, base + ".log")
         with open(base + ".log", "rb") as f:
             log_sha = hashlib.file_digest(f, "sha256").hexdigest()
         secs = int(round(time.monotonic() - begun[1]))
         rec = {"schema": SCHEMA, "result": "pass" if code == 0 else "fail", "exit": code, "tree": tree, "commit": a.commit, "branch": a.branch, "run": a.run,
-               "done": done, "done_sha256": sha(done), "done_from": "registry", "profile": {"id": pid, "sha256": psha}, "check_files_changed": changed,
+               "done": done, "done_sha256": sha(done), "done_from": "registry", "profile": {"id": box.profile["id"], "sha256": box.sha}, "check_files_changed": changed,
                "started": begun[0], "ended": now(), "seconds": secs, "log": {"path": base + ".log", "sha256": log_sha}, "host": host, "tool": tool}
         with sig.held():
-            store(tree, done, rec)
+            store(rec)
         history(a, tree, done, rec["result"], code, begun[0], secs, begun[2])
         if left:
             out("the check left processes running; they were killed (the exit status decides)")
@@ -321,9 +371,10 @@ def verb_run(a):
 
 def verb_status(a):
     _, tree, done = subject(a)
-    rec = stored(tree, done)
+    box = Box(a.sandbox)
+    rec = stored(tree, done, box.sha)
     if rec is None:
-        out("task check: none for %s (%s)" % (tree[:12], shown(done)))
+        out("task check: none for %s (%s)%s" % (tree[:12], shown(done), elsewhere(tree, done, box)))
         return 3
     return verdict(a, rec, False)
 
@@ -349,7 +400,7 @@ def row_slug(row):
     return row.get("slug") if isinstance(row.get("slug"), str) else None
 
 
-def problems(repo, target, head, branch, project):
+def problems(repo, target, head, branch, project, box):
     """The task branch needs a pass on its tip. Another applied run whose tip comes in needs one there or on a commit after it: a checked fix counts."""
     table = rows()
     applied = {r: applied_of(r, row) for r, row in table.items()}
@@ -378,18 +429,18 @@ def problems(repo, target, head, branch, project):
         if done is None:
             found.append(("missing", run, where, "its DONE is not in the registry: it was prepared before the task check existed"))
             continue
-        recs = [r for r in (stored(t, done) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
+        recs = [r for r in (stored(t, done, box.sha) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
         if any(r["result"] == "pass" for r in recs):
             continue
         failed = next((r for r in recs if r["tree"] == commits[at[0]][0]), None)
-        found.append(("failed", run, where, record_base(failed["tree"], done) + ".json, log " + failed["log"]["path"]) if failed
-                     else ("missing", run, where, "no check of %s" % at[0][:12]))
+        found.append(("failed", run, where, record_base(failed["tree"], done, box.sha) + ".json, log " + failed["log"]["path"]) if failed
+                     else ("missing", run, where, "no check of %s%s" % (at[0][:12], elsewhere(commits[at[0]][0], done, box))))
     return found
 
 
 def verb_gate(a):
     repo = GA.Repo(a.repo)
-    found = problems(repo, repo.commit(a.target), repo.commit(a.head), a.branch, a.project)
+    found = problems(repo, repo.commit(a.target), repo.commit(a.head), a.branch, a.project, Box(a.sandbox))
     for row in found:
         out("\t".join(shown(x).replace("\t", " ") for x in row))
     return 1 if found else 0
@@ -422,7 +473,7 @@ def main(argv):
         s.add_argument("--branch", required=verb != "status", default="")
         for o in ("--target", "--head") if verb == "gate" else ("--run", "--commit"):
             s.add_argument(o, required=True)
-        for o in ("--project", "--sandbox", "--base") if verb != "gate" else ("--project",):
+        for o in ("--project", "--sandbox") + (("--base",) if verb != "gate" else ()):
             s.add_argument(o, default="")
     sub.add_parser("block").add_argument("file")
     a = p.parse_args(argv)

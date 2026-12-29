@@ -16,6 +16,9 @@ import task_check as T  # noqa: E402
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
 
 
+BOX = G.sha256(G.TERMINAL_BYTES)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.d = os.path.realpath(tempfile.mkdtemp(prefix="tcheck."))
@@ -63,13 +66,22 @@ class Base(unittest.TestCase):
         self.said = p.stdout + p.stderr
         return p.returncode
 
-    def record(self, done, commit=None):
-        path = os.path.join(self.state, "task-checks", self.git("rev-parse", (commit or self.tip) + "^{tree}"), T.sha(done) + ".json")
+    def record(self, done, commit=None, box=BOX):
+        d = os.path.join(self.state, "task-checks", self.git("rev-parse", (commit or self.tip) + "^{tree}"))
         try:
-            with open(path) as f:
+            with open(os.path.join(d, "%s.%s.json" % (T.sha(done), box))) as f:
                 return json.load(f)
         except FileNotFoundError:
             return None
+
+    def profile(self, name, **more):
+        """A profile file NAME: the built-in one with MORE. -> its sha256"""
+        d = os.path.join(self.conf, "check-record", "profiles")
+        os.makedirs(d, exist_ok=True)
+        data = G.profile_bytes({**json.loads(G.TERMINAL_BYTES), "id": name, **more})
+        with open(os.path.join(d, name + ".json"), "wb") as f:
+            f.write(data)
+        return G.sha256(data)
 
     def private_dirs(self):
         return [n for n in os.listdir(self.d) if n.startswith("qargi-task-check.")]
@@ -91,7 +103,7 @@ class Verdicts(Base):
         r = self.record(done)
         self.assertEqual((r["result"], r["exit"], r["commit"], r["branch"], r["run"], r["done"], r["done_from"], r["profile"]["id"], r["check_files_changed"]),
                          ("pass", 0, self.tip, "agent/x", run, done, "registry", "terminal", []))
-        path = os.path.join(self.state, "task-checks", r["tree"], r["done_sha256"] + ".json")
+        path = os.path.join(self.state, "task-checks", r["tree"], "%s.%s.json" % (r["done_sha256"], BOX))
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         self.assertEqual(self.private_dirs(), [])
 
@@ -154,18 +166,26 @@ class Verdicts(Base):
         os.mkdir(cache)
         with open(os.path.join(cache, "module"), "w") as f:
             f.write("cached\n")
-        profiles = os.path.join(self.conf, "check-record", "profiles")
-        os.makedirs(profiles)
-        p = json.loads(G.TERMINAL_BYTES)
-        p.update(id="go", binds=[{"mode": "ro", "path": cache}], env={"pass": [], "set": [{"name": "MODCACHE", "value": cache}]})
-        with open(os.path.join(profiles, "go.json"), "wb") as f:
-            f.write(G.profile_bytes(p))
+        go = self.profile("go", binds=[{"mode": "ro", "path": cache}], env={"pass": [], "set": [{"name": "MODCACHE", "value": cache}]})
         done = 'grep -q cached "$MODCACHE/module" && ! touch "$MODCACHE/x" 2>/dev/null && python3 -c "import pty; pty.openpty()"'
         run = self.run_line(done=done)
         self.assertEqual(self.check(run, None, "--sandbox", "go"), 0, self.said)
-        self.assertEqual(self.record(done)["profile"]["id"], "go")
+        self.assertEqual(self.record(done, box=go)["profile"], {"id": "go", "sha256": go})
         self.assertEqual(self.check(self.run_line(done="exit 1"), None, "--sandbox", "go"), 1)
-        self.assertIn("the sandbox profile of this project is " + os.path.join(profiles, "go.json"), self.said)
+        self.assertIn("the sandbox profile of this project is " + os.path.join(self.conf, "check-record", "profiles", "go.json"), self.said)
+
+    def test_another_profile_voids_a_fail_and_a_pass(self):
+        fail_, pass_ = 'test "$WANTED" = yes', 'test -z "$WANTED"'
+        self.assertEqual(self.check(self.run_line(done=fail_)), 1)
+        run = self.run_line("qargi.bbbbbb", done=pass_)
+        self.assertEqual(self.check(run), 0)
+        self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "yes"}]})
+        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", "mine"), 0, self.said)
+        self.assertIn("a fail in another sandbox profile (terminal %s) is recorded and does not count" % BOX[:12], self.said)
+        self.assertEqual(self.check(run, None, "--sandbox", "mine"), 1, self.said)
+        self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "no"}]})                # the same name with other content
+        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", "mine", QARGI_BWRAP="/bin/false"), 3, self.said)
+        self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 0, self.said)                          # back to the first: its verdicts count again
 
     def test_files_of_the_check_that_the_series_changed_are_named(self):
         self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
@@ -239,11 +259,12 @@ class NoVerdict(Base):
 
     def test_a_file_that_is_no_record_is_no_pass_and_stays(self):
         run = self.run_line(done="true")
-        base = os.path.join(self.state, "task-checks", self.git("rev-parse", self.tip + "^{tree}"), T.sha("true") + ".json")
+        base = os.path.join(self.state, "task-checks", self.git("rev-parse", self.tip + "^{tree}"), "%s.%s.json" % (T.sha("true"), BOX))
         os.makedirs(os.path.dirname(base))
         good = {"schema": T.SCHEMA, "result": "pass", "exit": 0, "tree": os.path.basename(os.path.dirname(base)), "commit": self.tip, "done": "true",
-                "done_sha256": T.sha("true"), "log": {"path": "/nowhere", "sha256": ""}}
-        for bad in ({}, dict(good, done="false"), dict(good, tree="0" * 40), dict(good, exit=1), dict(good, result="ok"), dict(good, schema="other/1")):
+                "done_sha256": T.sha("true"), "profile": {"id": "terminal", "sha256": BOX}, "log": {"path": "/nowhere", "sha256": ""}}
+        for bad in ({}, dict(good, done="false"), dict(good, done="false", done_sha256=T.sha("false")), dict(good, tree="0" * 40), dict(good, exit=1),
+                    dict(good, result="ok"), dict(good, schema="other/1"), dict(good, profile={"id": "terminal", "sha256": "0" * 64})):
             with open(base, "w") as f:
                 json.dump(bad, f)
             os.chmod(base, 0o600)
@@ -261,19 +282,20 @@ class NoVerdict(Base):
 class Merge(Base):
     """Which runs `gate` names. The records are written by hand: no sandbox is needed."""
 
-    def verdict(self, commit, done, result="pass"):
+    def verdict(self, commit, done, result="pass", box=("terminal", BOX), **more):
         os.environ["QARGI_STATE"] = self.state
         self.addCleanup(os.environ.pop, "QARGI_STATE", None)
         tree = self.git("rev-parse", commit + "^{tree}")
-        os.makedirs(os.path.dirname(T.record_base(tree, done)), exist_ok=True)
-        T.store(tree, done, {"schema": T.SCHEMA, "result": result, "exit": int(result == "fail"), "tree": tree, "commit": commit, "done": done,
-                             "done_sha256": T.sha(done), "log": {"path": "/log", "sha256": ""}})
+        os.makedirs(os.path.dirname(T.record_base(tree, done, box[1])), exist_ok=True)
+        T.store({"schema": T.SCHEMA, "result": result, "exit": int(result == "fail"), "tree": tree, "commit": commit, "done": done, "done_sha256": T.sha(done),
+                 "profile": {"id": box[0], "sha256": box[1]}, "log": {"path": "/log", "sha256": ""}, **more})
 
-    def gate(self, branch="agent/x", head="agent/x", target="develop"):
+    def gate(self, branch="agent/x", head="agent/x", target="develop", *more):
         p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "task_check.py"), "gate", "--repo", self.repo, "--target", target, "--head", head,
-                            "--branch", branch], env=self.env, capture_output=True, text=True)
+                            "--branch", branch, *more], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.stderr, "")
         rows = [line.split("\t") for line in p.stdout.splitlines()]
+        self.whys = [r[3] for r in rows]
         self.assertEqual(p.returncode, 1 if rows else 0)
         return [(r[0], os.path.basename(r[1]), r[2]) for r in rows]
 
@@ -291,6 +313,17 @@ class Merge(Base):
         self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
         self.verdict(fix, "make a", "fail")
         self.assertEqual(self.gate(), [("failed", os.path.basename(run), "agent/x")])
+
+    def test_a_verdict_of_another_profile_is_none(self):
+        run = os.path.basename(self.run_line(done="make a", **self.applied()))
+        self.verdict(self.tip, "make a")
+        mine = self.profile("mine", binds=[{"mode": "ro", "path": "/opt"}])
+        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine"), [("missing", run, "agent/x")])
+        self.assertIn("a pass in another sandbox profile (terminal %s) is recorded and does not count: the profile of the project is now mine, %s" % (BOX[:12], mine[:12]),
+                      self.whys[0])
+        self.verdict(self.tip, "make a", "fail", ("mine", mine))
+        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine"), [("failed", run, "agent/x")])
+        self.assertEqual(self.gate(), [])
 
     def test_another_name_a_hand_merge_and_a_checked_fix(self):
         run = self.run_line(done="make a", cleaned="2026-01-01T00:00:00Z", **self.applied())

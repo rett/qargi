@@ -200,9 +200,10 @@ run_verified_gate() {
 # task_check_rows TARGET HEAD BRANCH -> TC_CODE and TC_LINES, a line for each run whose work the merge of HEAD (BRANCH) into TARGET brings in without a passing
 # task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed
 task_check_rows() {
-  local out rc=0 kind run br why
+  local out rc=0 kind run br why sb
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
   TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0
-  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" </dev/null 2>&1) || rc=$?
+  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" --sandbox "$sb" </dev/null 2>&1) || rc=$?
   case $rc in 0) return 0;; 1) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
   while IFS=$'\t' read -r kind run br why; do
     case $kind in
