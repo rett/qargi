@@ -165,6 +165,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local clean` keeps the clone of a member whose patches lack a submodule. With `ignore = all` in `.gitmodules`, git leaves a submodule out of the patches, and out of the patches that the clean-up makes for comparison: the commit counted as collected, and the clone that held the submodule was removed. Members are told to make patches with `--ignore-submodules=none`; patches made without it still count when no submodule is missing.
 - `qargi skill import --from-run` and `qargi tool import --from-run` compare a submodule that a `.gitmodules` hides with `ignore = all` as well when they hold the applied commits to the patches of the run.
 - `qargi gate run` writes its fail record also when neither the log nor standard error takes a note, as on a full disk. It stopped at the note, and only the pending record stayed, which counts as a fail.
+- The CI check of check records says when a record ref has no first root, in the reference verifier and in `lib/check_record.py`. No pass of such a ref counts, and CI said only that each descends from a late root, also after the planted file that caused it was removed. What is accepted does not change. The guide says how to repair such a ref.
 
 ## [0.3.24] - 2026-12-23
 

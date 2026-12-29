@@ -1075,7 +1075,9 @@ class CI(unittest.TestCase):
         self.w.run('pass')
         self.w.run('pass', ledger=self.lb, key=self.key(b'a false\nb true\n'), checks_bytes=b'a false\nb true\n')
         self.push(self.la, self.lb)
-        self.assertEqual(self.ci()[:3], (1, 'rejected', 'invalid'))
+        rc, decision, word, out = self.ci()
+        self.assertEqual((rc, decision, word), (1, 'rejected', 'invalid'))
+        self.assertIn('the record ref has no first root', out)
 
     def test_item8_fail_from_late_root_counts(self):
         """A fail that descends from a late root still counts."""

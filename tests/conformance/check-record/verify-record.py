@@ -1306,7 +1306,12 @@ def cmd_ci(a, workdir):
     if len(astray) > 5:
         reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
-    late = late_check(mirror, first_root(git, tip))
+    root = first_root(git, tip)
+    if mirror.records and root is None:
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
+                       'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
+                       'with the all-zero id')
+    late = late_check(mirror, root)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late)
     for principal, res in sorted(results.items()):
         for r in res.records:
