@@ -142,13 +142,15 @@ def check(name, status, detail, fix=()):
     return {"name": name, "status": status, "detail": detail, "fix": list(fix)}
 
 
-def run(argv, stdin=None, cwd=None, env=None, secs=PROBE_SECS):
-    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env.
+def run(argv, stdin=None, cwd=None, env=None, secs=PROBE_SECS, drop=None):
+    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env, without
+    the variables whose names start with drop.
     The output is decoded as UTF-8 with surrogateescape: a byte that is no UTF-8 (a value of git's configuration, say) is kept as a lone surrogate,
     never a traceback, and clean() shows it as ?."""
     try:
+        kept = {k: v for k, v in os.environ.items() if not (drop and k.startswith(drop))}
         r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=secs, cwd=cwd,
-                           env=dict(os.environ, **env) if env else None, stdin=None if stdin is not None else subprocess.DEVNULL)
+                           env=dict(kept, **(env or {})), stdin=None if stdin is not None else subprocess.DEVNULL)
     except FileNotFoundError:
         return None, "", "%s not found" % argv[0]
     except PermissionError:
@@ -726,7 +728,7 @@ def hook_settings(spec, project):
                         read(os.path.join(top, source["project"]), keys)
                 if repos:
                     looked.append("%s in the repository of %s" % (source["project"], ", ".join(
-                        name + (" and %d of its worktrees" % len(trees[name]) if trees[name] else "") for name in sorted(repos))))
+                        name + (" and its worktrees (directories: %d)" % len(trees[name]) if trees[name] else "") for name in sorted(repos))))
                 continue
             path = os.path.expanduser(source.get("path") or source["dir"])
             moved = os.environ.get(source.get("home_env") or "")
@@ -750,15 +752,41 @@ def hook_settings(spec, project):
 
 
 def worktrees(project, repo, problems):
-    """The other work trees of the repository that are there: a session started in one reads the project settings of that one."""
-    if not os.path.lexists(os.path.join(repo, ".git")):
-        return []
-    rc, out, _ = run(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"], env={"LC_ALL": "C"})
+    """The other work trees of the repository of a directory: a session started in one reads the project settings there. For a directory below the top of its
+    work tree, the same directory in each of the others too. One that is listed and cannot be looked at goes to problems."""
+    rc, out, err = run(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"], env={"LC_ALL": "C"}, drop="GIT_")
+    here = os.path.realpath(repo)
     if rc != 0:
-        problems.append("the worktrees of project %s cannot be listed" % clean(project))
+        above = [here]
+        while os.path.dirname(above[-1]) != above[-1]:
+            above.append(os.path.dirname(above[-1]))
+        if "not a git repository (or any" not in err or any(os.path.lexists(os.path.join(d, ".git")) for d in above) or os.path.lexists(os.path.join(here, "HEAD")):
+            problems.append("the worktrees of project %s cannot be listed" % clean(project))
         return []
-    tops = [line[len("worktree "):] for line in out.split("\0") if line.startswith("worktree ")]
-    return [t for t in tops if os.path.isdir(t) and not os.path.samefile(t, repo)]
+    tops = []
+    for entry in out.split("\0\0"):
+        lines = entry.split("\0")
+        if not lines[0].startswith("worktree ") or "bare" in lines:
+            continue
+        top = lines[0][len("worktree "):]
+        if os.path.isdir(top):
+            tops.append(os.path.realpath(top))
+        else:
+            problems.append("the worktree %s of project %s cannot be looked at (git worktree prune when it was deleted, git worktree repair PATH when it was moved)"
+                            % (clean(top, 160), clean(project)))
+    below = None if here in tops else min((os.path.relpath(here, t) for t in tops if here.startswith(t.rstrip("/") + "/")), key=len, default=None)
+    return [d for t in tops for d in ([t] if below is None else [t, os.path.join(t, below)]) if d != here]
+
+
+def not_there(path):
+    """Whether it is certain that nothing is at the path: a directory above it that cannot be entered leaves it open."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def project_repos(project, problems, absent):
@@ -780,7 +808,7 @@ def project_repos(project, problems, absent):
         path = os.path.expanduser(path) if isinstance(path, str) else ""
         if os.path.isabs(path) and os.path.isdir(path):
             out[name] = path
-        elif not project and os.path.isabs(path) and not os.path.lexists(path):
+        elif not project and os.path.isabs(path) and not_there(path):
             absent.append(clean(name))
         else:
             problems.append("the repository of project %s (repo.path) cannot be looked at" % clean(name))

@@ -132,7 +132,7 @@ Some settings let only the hooks of managed settings run. For Claude Code these 
 (`true`, or a list with `hooks`) in the managed settings, and `disableAllHooks` in the user's, the project's or the local settings. The hook in a member's own
 file then does not run, and nothing in the session says so: the member can run a bare shell command, outside the sandbox. `qargi doctor` shows
 this as a warning in its row `managed-hooks`. `disableAllHooks` in the managed settings stops the managed hooks as well, so nothing holds a member there.
-The row counts a setting that is on in any of the places, the worktrees of a project's repository included. It cannot see a start with `--settings`, `--safe-mode` or `--bare`, nor a folder that is not trusted, where a project member's hook does not run either.
+The row counts a setting that is on in any of the places, the worktrees of a project's repository included. A worktree that git lists and doctor cannot look at makes the row `unknown`: `git worktree prune` when it was deleted, `git worktree repair PATH` when it was moved. It cannot see a start with `--settings`, `--safe-mode` or `--bare`, nor a folder that is not trusted, where a project member's hook does not run either.
 
 On such a host a managed hook has to pass the members' calls on. Match every tool, and for each call whose input has `agent_type`:
 
@@ -158,8 +158,11 @@ A runtime pack in the library can name more variables of this kind in its defini
 
 A variable of the member's shell that the guard does not see could name a key or a record of the lead. Under `--managed` a command outside the envelope that expands such a variable is
 therefore refused (`member-managed-variable`), unless the command surely gives it a value before: an assignment, `export NAME=VALUE`, `read`, `for` and the like, on a path that is always run or in the
-same `&&` chain. A mention is not enough, nor is an assignment in a subshell, a pipeline or one branch of an `if`. Text the shell leaves alone does not count: single quotes for `awk`, `sed`,
-`jq`, `grep`, `git commit` and the like (`awk '{print $NF}'`), as long as the line starts no shell that could run it, and an argument that `echo`, `test` or a commit message only prints.
+same `&&` chain. A mention is not enough, nor is an assignment in a subshell, a pipeline or one branch of an `if`, nor a command that may fail and leave the old value: write `read -r A B < FILE || exit`.
+A variable that the line only prints (`echo`, `test`, a commit message), and text that the shell does not expand (`awk '{print $NF}'`, a quoted heredoc), is free on a line that cannot pick it up again. That is a
+line whose every command is one of a short list that neither runs nor opens what it is given: `echo`, `printf`, `test`, `cat`, `grep`, `head`, `tail`, `cut`, `tr`, `sort`, `uniq`, `wc`, `ls`, `cd`, `mkdir`,
+`jq`, `rg`, `awk` without `system`, `getline`, a pipe or a file of its own, `sed` with commands that print, delete and replace, and `git add`, `commit`, `tag`, `status`, `log`, `show` and `diff`, each
+without an option that runs or reads a program or a list of files. The line may write one file, with its last command. `$_`, `${X@P}`, a name in arithmetic, a function, or any other command on the line, and the variable counts as used.
 `$TMPDIR`, `$USER` or `$OUT` in a path stays refused, since only the member's shell knows what they hold.
 
 Otherwise the call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook:
@@ -183,7 +186,7 @@ Two projects registered on one repository: a session started in that repository 
 Known limits:
 
 - A role or a member that the lead changes from read-only to write in the registry gets the write class in sessions that already run, whose own hook command still says `--class read-only`.
-- A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. What the text does not show can pass, as it can with the member's own hook: a verb whose name the command builds, a list handed to `xargs`, a script or a build, a script of qargi run by its path, `find DIR -exec sed -i`, `sponge`, the output file of a database shell, `chmod -R` on the directory, `git -C DIR init`, an unpacker other than `tar`, `unzip` and `patch`, a source directory the same command changes before it copies it, and a variable read without its `$` (`printenv`, `envsubst`, `declare -n`, the environment as `awk` or `python3` reads it). Only a place that the agent's user cannot write keeps these files from such a member for certain.
+- A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. What the text does not show can pass, as it can with the member's own hook: a verb whose name the command builds, a list handed to `xargs`, a script or a build, a script of qargi run by its path, `find DIR -exec sed -i`, `sponge`, the output file of a database shell, `chmod -R` on the directory, `git -C DIR init`, an unpacker other than `tar`, `unzip` and `patch` (`git apply` too), the names in an archive that leave its directory, `TAR_OPTIONS`, an unpack directory that a substitution names, a source directory the same command changes before it copies it, and a variable read without its `$` (`printenv`, `envsubst`, `declare -n`, a name in arithmetic such as `$((K))`, `$_` after a command that names the file, the environment as `awk` or `python3` reads it). Only a place that the agent's user cannot write keeps these files from such a member for certain.
 
 The definition of a runtime says all of this as data: `barrier.hook.member_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.hook_settings` for doctor.
 

@@ -1328,12 +1328,49 @@ class MemberSandbox(Base):
         self.project(models={"provider": {"local": "claude-code"}}, repo={"path": repo})
         looked, values, problems, _ = self.SOURCES(spec, "app")
         self.assertEqual(([(os.path.realpath(p), on) for p, _, on in values], problems), ([(os.path.realpath(tree) + "/.claude/settings.local.json", True)], []))
-        self.assertIn("app and 1 of its worktrees", looked[0])
+        self.assertIn("app and its worktrees (directories: 1)", looked[0])
         shutil.rmtree(repo + "/.git")
         with open(repo + "/.git", "w") as f:
             f.write("gitdir: /nowhere\n")
         self.assertEqual(D.worktrees("app", repo, problems), [])
         self.assertEqual(problems, ["the worktrees of project app cannot be listed"])
+
+    def test_the_worktrees_are_found_from_any_kind_of_repository(self):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        repo, tree, bare, other = (os.path.realpath(self.t) + n for n in ("/r", "/tree", "/b.git", "/shut/other"))
+
+        def git(where, *args):
+            subprocess.run(["git", "-C", where, *args], check=True, env=env, capture_output=True)
+
+        def found(path):
+            problems = []
+            return D.worktrees("app", path, problems), problems
+
+        os.makedirs(repo + "/sub")
+        os.makedirs(repo + "x")
+        self.assertEqual(found(repo + "x"), ([], []))
+        git(repo, "init", "-q")
+        open(repo + "/sub/x", "w").close()
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "x")
+        git(repo, "worktree", "add", "-q", tree)
+        self.assertEqual(found(repo + "/sub"), ([repo, tree, tree + "/sub"], []))
+        self.assertEqual(found(tree), ([repo], []))
+        git(repo, "clone", "-q", "--bare", repo, bare)
+        git(bare, "worktree", "add", "-q", "-b", "o", other)
+        self.assertEqual(found(bare), ([other], []))
+        with mock.patch.dict(os.environ, GIT_DIR=bare, GIT_WORK_TREE=other):
+            self.assertEqual(found(repo), ([tree], []))
+        os.rename(tree, tree + "2")                                      # git still names the old place
+        trees, problems = found(repo)
+        self.assertEqual((trees, len(problems)), ([], 1))
+        self.assertIn("cannot be looked at (git worktree prune", problems[0])
+        if os.geteuid():
+            os.chmod(os.path.dirname(other), 0)
+            self.addCleanup(os.chmod, os.path.dirname(other), 0o700)
+            self.assertEqual((found(bare)[0], len(found(bare)[1])), ([], 1))
+            self.assertFalse(D.not_there(other))
+        self.assertTrue(D.not_there(self.t + "/none/x"))
 
     def test_a_settings_file_of_undocumented_layout_counts_only_when_it_says_true(self):
         for text, status in (("{}", "unknown"), ('{"allowManagedHooksOnly": false}', "unknown"), ('{"allowManagedHooksOnly": true}', "warn")):

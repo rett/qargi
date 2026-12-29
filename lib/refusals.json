@@ -1751,7 +1751,7 @@
       "status": "live",
       "fields": {},
       "message": "the command expands a variable the managed hook does not see",
-      "next": {"lead": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use; text that only holds a $NAME goes in single quotes or to a file with your file tool", "host": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use; text that only holds a $NAME goes in single quotes or to a file with your file tool"},
+      "next": {"lead": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); text that only holds a $NAME goes to a file with your file tool", "host": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); text that only holds a $NAME goes to a file with your file tool"},
       "sites": [
         {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: the command expands the variable NAME, whose value the managed hook does not see, so the guard cannot tell what the command names; refusing the call."},
         {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: reading the variables of the command took longer than N seconds; refusing the call."}

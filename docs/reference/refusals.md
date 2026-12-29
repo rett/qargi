@@ -1229,7 +1229,7 @@ compares them with that page.
 - Exit 2, live.
 - Fields: none.
 - Message: `the command expands a variable the managed hook does not see`
-- Next, for a lead: write the value out, or set the variable in the same command, on a path that surely runs, before its first use; text that only holds a $NAME goes in single quotes or to a file with your file tool
+- Next, for a lead: write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); text that only holds a $NAME goes to a file with your file tool
 - Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state

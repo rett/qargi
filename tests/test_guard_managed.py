@@ -185,7 +185,7 @@ class Managed(TG.HookCase):
     def test_a_variable_the_hook_does_not_see_is_refused_outside_the_envelope(self):
         w = self.w
         w.answers(accept={"claude-code": ACCEPTED})
-        for c in ("cat $K", "cat ${K}", 'cat "${K%/}"', "bash -c 'cat $K'", "source $K", "cat $K; K=1", "cat f${#K}", "echo x > $OUT/r", "echo K; cat $K", "D=1 true; cat $D/m", "awk '{print $1}' $K"):
+        for c in ("cat $K", "cat ${K}", 'cat "${K%/}"', "bash -c 'cat $K'", "source $K", "cat $K; K=1", "cat f${#K}", "echo x > $OUT/r", "echo K; cat $K", "D=1 true; cat $D/m", "awk '{print $1}' $K", 'echo $K; cat "$_"', "echo $K > g; cat $(cat g)", "cat > g <<'X'\ncat $K\nX\nB=bash; $B g"):
             self.refused(self.call("Bash", {"command": c}, cwd=self.clone), "expands the variable " + ("OUT" if "OUT" in c else "D" if "$D" in c else "K"), "member-managed-variable")
         for c in ("K=a; cat $K", "for K in a b; do cat $K; done", "read K; echo $K", "ls $HOME", "echo $? $1 $$ $PWD $RANDOM", "awk '{print $NF}' f", "echo by $USER",
                   "git commit -m \"$(cat <<'EOF'\ncosts $five\nEOF\n)\""):
@@ -251,14 +251,16 @@ class Managed(TG.HookCase):
         TG.put_text(src + "/full/agents.json", "{}")
         TG.put_text(src + "/other/notes.txt", "x")
         bad = ["cp -r new/. %s/", "cp -rT new %s", "rsync -a new/ %s/", "cp -r " + src + "/full/. %s/", "rsync -a " + src + "/full/ %s", "tar xf a.tar -C %s", "tar -xf a.tar --directory=%s",
-               "unzip a.zip -d %s", "patch -p1 -d %s < p", "patch -d%s < p", "patch --directory=%s < p", "cd %s && tar xf " + src + "/a.tar", "cd %s; unzip " + src + "/a.zip"]
+               "unzip a.zip -d %s", "patch -p1 -d %s < p", "patch -d%s < p", "patch --directory=%s < p", "cd %s && tar xf " + src + "/a.tar", "cd %s; unzip " + src + "/a.zip",
+               'D=%s; tar xf a.tar -C "$D"', "D=%s; tar xf a.tar --directory=$D", 'export D=%s; unzip a.zip -d "$D"', "D=%s; patch -d $D -p1 < p", "for D in %s; do tar xf a.tar -C $D; done", "patch --dir=%s < p"]
         for c in bad:
             for where in (w.conf, os.path.dirname(w.conf)):
                 if "/full" in c and where != w.conf:
                     continue
                 r = self.call("Bash", {"command": c % where}, cwd=self.clone)
                 self.assertEqual(r.returncode, 2, (c % where, r))
-        for c in ("cp -r " + src + "/other/. %s/" % w.conf, "tar xf a.tar -C " + src, "unzip a.zip -d " + src, "patch -p1 < p", "tar tf %s/a.tar" % w.conf, "tar cf a.tar -C " + src + " other", "tar xf a.tar",
+        for c in ("cp -r " + src + "/other/. %s/" % w.conf, "tar xf a.tar -C " + src, "unzip a.zip -d " + src, "patch -p1 < p", "tar tf %s/a.tar" % w.conf, "D=" + src + "; tar xf a.tar -C $D", "D=%s; tar tf $D/a.tar" % w.conf, "patch --dry-run -d %s < p" % w.conf, "patch -p1 --dry-run -d %s < p" % w.conf,
+                  "for D in " + src + "; do unzip a.zip -d $D; done", "tar cf a.tar -C " + src + " other", "tar xf a.tar",
                   "cp -r new/. " + src):
             self.assertEqual(self.call("Bash", {"command": c}, cwd=self.clone), Verdict(0, "", ""), c)
 

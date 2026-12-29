@@ -1,8 +1,8 @@
 """Which variable of a shell command line has a value only the member's shell knows (lib/guard.py, unseen_variable).
 
-A name counts as set only where the line surely gives it a value before the use: not by a mention, not in a subshell, not on a path that may not run. What this
-reader cannot follow counts as not set, so a mistake refuses. It is no barrier: ${!x} through a builtin, printenv, envsubst and other programs read the
-environment in ways no text shows."""
+A name counts as set only where the line surely gives it a value before the use: not by a mention, not in a subshell, not on a path that may not run. A name that
+the line only prints, or that stands in text the shell does not expand, is free only when every command of the line is one that can neither run nor open what
+it is given (harmless). What this reader cannot follow counts as not set. It is no barrier: printenv, envsubst and `x=K; $((x))` read the environment with no $."""
 import os
 import re
 
@@ -12,17 +12,88 @@ ASSIGN = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?(\+?)=")
 PLAIN = re.compile(r"[^\s;&|<>()\\'\"$`]+(?=[\s;&|<>()]|\Z)")
 REDIR = re.compile(r"(?:\d+|\{\w+\})?(<<<|<<-|<<|<>|>>|>\||>&|<&|&>>|&>|>|<)")
 FUNCTION = re.compile(r"[^\s;&|<>()\\'\"$`={}]+[ \t]*\([ \t]*\)")
-ARITH_SET = re.compile(r"\s*([A-Za-z_]\w*)\s*=(?!=)")
+ARITH_SET = re.compile(r"\s*([A-Za-z_]\w*)\s*=\s*(?:0|[1-9]\d*)\s*(?=[;,]|\Z)")        # another value can be an error (08, 1/0), which leaves the old one
+QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\$\{""", re.S)
+LEAVES = re.compile(r"(exit|return)(?:[ \t]+\d{1,3})?[ \t]*(?=[;\n)]|\Z)")
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
-# They may run text that is printed or written elsewhere on the line, or open the names it holds.
 RUNS_TEXT = SHELLS | {"eval", "source", ".", "xargs", "parallel", "at", "batch", "crontab", "ssh", "envsubst", "trap", "su", "script", "watch", "tmux", "screen", "systemd-run"}
 ANYWHERE = SHELLS | {"eval", "xargs", "envsubst"}                        # also as the argument of a program that runs another one
-PRINTS = {"echo", "printf", "test", "[", ":", "true", "false"}           # they open no file that an argument names
-READS_TEXT = PRINTS | {"cat", "tee", "grep", "egrep", "fgrep", "rg", "jq", "awk", "gawk", "mawk", "sed", "perl"}     # a $ that the shell leaves is no variable of the environment to them
-PROGRAMS = {"awk", "gawk", "mawk", "sed", "perl"}                        # but their program can run a command
+PRINTS = {"echo", "printf", "test", "[", ":", "true", "false"}
+AWKS = {"awk", "gawk", "mawk"}
+READS_TEXT = PRINTS | AWKS | {"cat", "tee", "grep", "egrep", "fgrep", "rg", "jq", "sed"}     # a $ that the shell leaves is no variable of the environment to them
+PROGRAMS = AWKS | {"sed"}
 READERS = {"read", "mapfile", "readarray"}
 BUILTINS = {"export", "declare", "typeset", "local", "readonly"}
+SETTERS = READERS | BUILTINS | {"printf", "getopts", "let", "exit", "return"}
+READONLY = {"UID", "EUID", "PPID", "BASHOPTS", "SHELLOPTS", "BASH_VERSINFO"}
+# A value of these decides which program a name starts, or what a listed program runs or reads.
+STEERS = re.compile(r"(?:PATH|ENV|PS4|IFS|SHELLOPTS|PROMPT_COMMAND|PAGER|EDITOR|VISUAL|POSIXLY_CORRECT)\Z|BASH|LD_|GIT_|AWK|JQ|RIPGREP|GREP")
+FREE = PRINTS | {"cat", "grep", "egrep", "fgrep", "head", "tail", "cut", "tr", "nl", "basename", "dirname", "seq", "ls", "mkdir", "cd", "pwd", "exit"}
+JQ_VALUES = {"--arg": 2, "--argjson": 2, "--indent": 1}
+JQ_FLAGS = {"--raw-output", "--compact-output", "--null-input", "--slurp", "--sort-keys", "--exit-status", "--tab", "--raw-input", "--join-output"}
+GIT_VERBS = {"commit", "tag", "log", "show", "diff", "add", "status"}
+GIT_LONG = {"--message", "--amend", "--no-edit", "--all", "--quiet", "--signoff", "--allow-empty", "--format", "--pretty", "--oneline", "--stat", "--name-only", "--name-status",
+            "--annotate", "--short", "--cached", "--staged", "--graph", "--date", "--author", "--porcelain", "--no-color", "--update", "--", "--branch", "--shortstat", "--numstat"}
+SED_AT = r"(?:\d+|\$|/(?:\\[^\n]|[^/\\\n])*/)"
+SED_ONE = SED_AT.join(["(?:", "(?:,", ")?)?"]) + r"[ \t]*!?[ \t]*(?:[pdqQnNhHgGxPD=]|s([/|#,@:])(?:\\[^\n]|(?!\1)[^\\\n])*\1(?:\\[^\n]|(?!\1)[^\\\n])*\1[gpI0-9]*)[ \t]*"
+SED_STEP = re.compile(SED_ONE + r"(?:[;\n]\s*|\Z)")
 MAX_DEPTH = 40
+
+
+def sed_filters(script):
+    at = 0
+    while at < len(script):
+        m = SED_STEP.match(script, at)
+        if not m or m.end() == at:
+            return False
+        at = m.end()
+    return True
+
+
+def harmless(prog, args):
+    """Whether the program, given these words, can neither run nor open what the line prints, quotes or hands it on standard input. What is not known is no."""
+    if prog == "printf" and args[:1] and args[0][:1] in ("-", "\0"):       # -v, or a word that may turn out to be it
+        return False
+    if prog in ("test", "["):
+        said = args[:-1] if prog == "[" else args
+        return not {"-v", "-R"} & set(said) and (len(said) in (0, 1, 3) and said[:1] != ["!"] or not any(a[:1] == "\0" for a in said[:-1]))
+    if prog in FREE:
+        return True
+    if any(re.match(r"[\0{*?\[~]", a) for a, before in zip(args, ["", *args]) if not (prog == "git" and before in ("-m", "-am", "--message") or prog in AWKS | {"sed", "jq"} and a[:1] in "{[~")):    # a word that may turn out to be an option
+        return False
+    if prog in ("wc", "rg", "tee"):
+        return not any(a.startswith("--") for a in args)
+    if prog == "sort":
+        return all(re.match(r"-(?:[bdfghinrsuVzMcC]+\Z|[kt])|[^-]", a) for a in args)
+    if prog == "uniq":
+        return sum(not a.startswith("-") for a in args) < 2 and not any(a.startswith("--") for a in args)
+    if prog == "git":
+        return args[:1] != [] and args[0] in GIT_VERBS and all(not a.startswith("--") or a.split("=")[0] in GIT_LONG for a in args[1:])
+    k, scripts = 0, []
+    if prog in AWKS:
+        while k < len(args) and re.match(r"-[Fv]", args[k]):
+            k += 2 if len(args[k]) == 2 else 1
+        body = args[k].replace(">=", "").replace("||", "") if k < len(args) else "-"
+        return not body.startswith("-") and not re.search(r"[\0>|@]|\\\n|system|getline", body)
+    if prog == "sed":
+        operands = []
+        while k < len(args):
+            if re.fullmatch(r"-[nErsuz]*e", args[k]):
+                scripts += args[k + 1:k + 2]
+                k += 1
+            elif not args[k].startswith("-"):
+                operands.append(args[k])
+            elif not re.fullmatch(r"-[nErsuz]+", args[k]):
+                return False
+            k += 1
+        return all(sed_filters(s) for s in scripts or operands[:1])
+    if prog == "jq":
+        while k < len(args):
+            if args[k].startswith("-") and not (args[k] in JQ_FLAGS or args[k] in JQ_VALUES or re.fullmatch(r"-[rcnsSMCajeR]+", args[k])):
+                return False
+            k += 1 + JQ_VALUES.get(args[k], 0)
+        return True
+    return False
 
 
 class Unseen(Exception):
@@ -55,11 +126,30 @@ class Scope:
 
 
 class Line:
-    """What the texts of one command line have in common. printed and quoted: names that harm only when something on the line runs or opens the text."""
+    """What the texts of one command line have in common. printed and quoted: names that are free only when the line is harmless (busy says it is not)."""
 
     def __init__(self, known, skip, programs, tick):
         self.known, self.skip, self.programs, self.tick = known, skip, programs, tick
-        self.printed, self.quoted, self.runs, self.pipes = None, None, False, False
+        self.printed = self.quoted = self.pieces = None                  # pieces: a variable that holds a lone $, for an eval to join
+        self.runs = self.busy = self.inside = self.parallel = self.git = False
+        self.commands = self.loops = self.jumps = 0
+        self.writes, self.frozen = [], set(READONLY)
+
+    def write(self):
+        self.writes.append(self.commands)
+        self.busy = self.busy or self.loops > 0
+
+    def hides(self):
+        """The name that something on the line could pick up again, or None. The last command may write one file when nothing beside it reads that back into words."""
+        wrote = self.writes and (self.writes != [self.commands] or self.inside or self.parallel or self.git)
+        return (self.quoted or self.printed) if self.busy or wrote else None
+
+    def set(self, names):
+        """The names a command sets. One that is read-only keeps its value, and the rest of the text line does not run."""
+        if self.frozen & set(names):
+            raise Lost()
+        self.busy = self.busy or any(STEERS.match(n) for n in names)
+        return set(names)
 
 
 class Word:
@@ -130,11 +220,13 @@ class Reader:
                 raise Unseen(name)
 
     def seen(self, name, scope):
+        if name == "_":
+            self.line.busy = True
+            return self.line.commands > 1
         return not name.startswith("!") and (scope.has(name) or self.line.known(name))
 
     def keep(self, names, scope):
-        """The names only a print expands."""
-        if self.inner:
+        if self.inner or any(n.startswith("!") for n in names):           # ${!K} evaluates the value of K
             return self.check(names, scope)
         self.line.printed = self.line.printed or next((n for n in names if not self.seen(n, scope)), None)
 
@@ -147,7 +239,7 @@ class Reader:
                 raise Unseen(w.names[0])
             self.sub(w.text).whole(Scope(scope))
             return
-        names = [n for n in MENTION.findall(w.text) if not self.seen(n, scope)]
+        names = [n for n in MENTION.findall(w.text) if n != "_" and not self.seen(n, scope)]
         if names and kind != "print":
             raise Unseen(names[0])
         self.line.quoted = self.line.quoted or (names[0] if names else None)
@@ -258,7 +350,7 @@ class Reader:
     def dollar(self, w, scope, quoted):
         nxt = self.t[self.i + 1:self.i + 2]
         m = NAME.match(self.t, self.i + 1)
-        if self.t.startswith("\\\n", m.end() if m else self.i + 1):         # the name goes on in the next line
+        if self.t.startswith("\\\n", m.end() if m else self.i + 1):
             raise Lost()
         if m:
             w.names.append(m.group())
@@ -266,8 +358,7 @@ class Reader:
         elif nxt == "(":
             end = self.arithmetic() if self.at("$((") else None
             if end:
-                r = self.sub(self.t[self.i + 3:end - 2])
-                r.region(w, None, scope, True)
+                self.strict(self.sub(self.t[self.i + 3:end - 2]), None, scope, True)
                 self.i = end
             else:
                 self.i += 2
@@ -276,7 +367,7 @@ class Reader:
             self.brace(w, scope, quoted)
         elif nxt == "[":
             self.i += 2
-            self.region(w, "]", scope, True)
+            self.strict(self, "]", scope, True)
         elif nxt == "'" and not quoted:
             return self.ansi(w)
         elif nxt == '"' and not quoted:
@@ -300,7 +391,23 @@ class Reader:
             w.names.append(("!" if m.group(1) == "!" and not lists else "") + m.group(2))
         elif self.t[self.i:self.i + 1] not in ("}", "") and self.t[self.i] in "?!$#@*-0123456789":
             self.i += 1
-        self.region(w, "}", scope, quoted)
+        if re.compile(r":?[-+]|[#%/}]").match(self.t, self.i):
+            self.region(w, "}", scope, quoted)
+        else:                                                            # it is assigned (:=), evaluated ([..], :N) or expanded once more (@P)
+            start = self.i
+            self.strict(self, "}", scope, quoted)
+            again = bool(re.search(r"@\w\}\Z", self.t[start:self.i]))
+            self.line.runs, self.line.busy = self.line.runs or again, self.line.busy or again
+
+    def strict(self, reader, close, scope, quoted):
+        w = Word()
+        reader.region(w, close, scope, quoted)
+        self.evaluated_word(w, scope)
+
+    def evaluated_word(self, w, scope):
+        self.check(w.names, scope)
+        self.literal(w, scope, "other")
+        self.line.busy = self.line.busy or bool(NAME.search(w.text))     # a sum reads a name without a $, and runs the subscript in its value
 
     def arithmetic(self):
         """The end of the $(( )) or (( )) that starts here, or None when the parentheses do not close as one."""
@@ -314,6 +421,7 @@ class Reader:
         return None
 
     def command_text(self, scope):
+        self.line.inside = True
         self.inner += 1
         if self.inner > MAX_DEPTH:
             raise Lost()
@@ -328,6 +436,7 @@ class Reader:
             raise Lost()
         r = self.sub(re.sub(r"\\([`$\\])", r"\1", self.t[self.i + 1:k]))
         r.inner += 1
+        self.line.inside = True
         r.whole(Scope(scope))
         self.i = k + 1
         w.text += "\0"
@@ -343,7 +452,7 @@ class Reader:
 
     def run(self, until, scope):
         """The list of commands up to one of until, which is consumed: (it, the names set when the last command of the list succeeded)."""
-        chain, op = Scope(scope), ";"
+        chain, op, kept = Scope(scope), ";", set()
         while True:
             self.blank(True)
             if self.i >= self.n:
@@ -362,18 +471,22 @@ class Reader:
             if op != "&&":
                 chain = Scope(scope)
             sure, won = self.pipeline(Scope(chain))
+            scope.names |= kept                                          # A || exit: past it A has succeeded
             before, op = op, self.operator()
             if op != "&":
                 if before == ";":
                     scope.names |= sure
                 if before != "||":
                     chain.names |= sure | won
+            self.blank()
+            leaves = LEAVES.match(self.t, self.i) if op == "||" and before != "||" else None
+            kept = set(chain.names) if leaves and (leaves.group(1) == "exit" or self.func) else set()
             if op in (";;", ";&", ";;&"):
                 if ";;" not in until:
                     raise Lost()
                 return ";;", chain
             if op == "&":
-                op = ";"
+                op, self.line.parallel = ";", True
 
     def operator(self):
         self.blank()
@@ -392,12 +505,13 @@ class Reader:
             if not self.at("|") or self.at("||"):
                 return got if single else (set(), set())
             self.i += 2 if self.at("|&") else 1
-            single, self.line.pipes = False, True
+            single = False
             self.blank(True)
             self.command(scope)
 
     def command(self, scope):
         self.line.tick()
+        self.line.commands += 1
         self.blank()
         negated = False
         while self.ahead() in ("!", "time"):
@@ -420,12 +534,15 @@ class Reader:
             self.run({")"}, Scope(scope))
             sure = set()
         elif named or word == "function":
-            self.i = named.end() if named else start + len(word)
+            self.i, self.line.busy = named.end() if named else start + len(word), True
+            name = named.group().rstrip("() \t") if named else ""
             if not named:
                 self.blank()
-                self.word(scope)
+                name = self.word(scope).text
                 self.blank()
                 self.i += 2 if self.at("()") else 0
+            if name in SETTERS:
+                raise Lost()
             self.blank(True)
             func, self.func = self.func, True
             self.command(Scope(scope))
@@ -443,9 +560,9 @@ class Reader:
     def numbers(self, text, scope):
         w = Word()
         self.sub(text).region(w, None, scope, True)
-        self.check(w.names, scope)
+        self.evaluated_word(w, scope)
         m = ARITH_SET.match(text)
-        return {m.group(1)} if m else set()
+        return self.line.set({m.group(1)}) if m else set()
 
     def group(self, scope):
         inside = Scope(scope)
@@ -457,7 +574,7 @@ class Reader:
         inside = Scope(scope)
         while True:
             _, chain = self.run({"then"}, inside)
-            first = first if first is not None else set(inside.names)     # only the first condition surely runs
+            first = first if first is not None else set(inside.names)
             branch = Scope(chain)
             word, _ = self.run({"elif", "else", "fi"}, branch)
             always = branch.names if always is None else always & branch.names
@@ -471,12 +588,15 @@ class Reader:
             return first
 
     def loop(self, scope, until=False):
-        inside = Scope(scope)
+        inside, jumps = Scope(scope), self.line.jumps
+        self.line.loops += 1
         _, chain = self.run({"do"}, inside)
+        jumps = self.line.jumps - jumps
         self.run({"done"}, Scope(inside if until else chain))
-        return inside.names
+        self.line.loops -= 1
+        return set() if jumps else inside.names
 
-    def each(self, scope):
+    def each(self, scope, picks=False):
         self.blank()
         if self.at("(("):
             end = self.arithmetic()
@@ -489,7 +609,7 @@ class Reader:
             m = NAME.match(self.t, self.i)
             if not m:
                 raise Lost()
-            self.i, sure, names = m.end(), set(), {m.group()}
+            self.i, sure, names = m.end(), set(), self.line.set({m.group()})
             self.blank(True)
             if self.ahead() == "in":
                 self.i += 2
@@ -501,7 +621,9 @@ class Reader:
                     if not w.src:
                         raise Lost()
                     self.check(w.names, scope)
-                    self.literal(w, scope, "print")
+                    self.literal(w, scope, "other")
+                    if not picks and re.fullmatch(r"[\w./:@%+-]+", w.src):
+                        sure = set(names)
         self.blank()
         if self.at(";"):
             self.i += 1
@@ -509,13 +631,16 @@ class Reader:
         if self.ahead() != "do":
             raise Lost()
         self.i += 2
+        self.line.loops += 1
         self.run({"done"}, Scope(scope, names))
+        self.line.loops -= 1
         return sure
 
     def case(self, scope):
         self.blank()
         w = self.word(scope)
         self.keep(w.names, scope)
+        self.literal(w, scope, "other")
         self.blank(True)
         if self.ahead() != "in":
             raise Lost()
@@ -529,24 +654,31 @@ class Reader:
             pattern = Word()
             self.region(pattern, ")", scope, False)
             self.keep(pattern.names, scope)
+            self.literal(pattern, scope, "other")
             word, _ = self.run({";;", "esac"}, Scope(scope))
             if word == "esac":
                 return set()
 
     def condition(self, scope):
+        words = []
         while True:
             self.blank(True)
             if self.i >= self.n:
                 raise Lost()
             if self.ahead() == "]]":
                 self.i += 2
+                evaluates = any(re.fullmatch(r"-(?:eq|ne|l[te]|g[te]|v|R)", w.text) for w in words)
+                for w in words:
+                    (self.check if evaluates else self.keep)(w.names, scope)
+                    self.literal(w, scope, "other")
                 return set()
             if self.t[self.i] in "()<>|&;":
                 self.i += 1
                 continue
-            self.keep(self.word(scope).names, scope)
+            words.append(self.word(scope))
 
-    COMPOUND = {"{": group, "if": choice, "while": loop, "until": lambda self, scope: self.loop(scope, True), "for": each, "select": each, "case": case, "[[": condition}
+    COMPOUND = {"{": group, "if": choice, "while": loop, "until": lambda self, scope: self.loop(scope, True), "for": each,
+                "select": lambda self, scope: self.each(scope, True), "case": case, "[[": condition}
 
     def words(self, scope):
         """(words, True when no redirection can keep the command from running, the heredocs and here-strings: [word, dash, quoted] or the word)."""
@@ -568,8 +700,10 @@ class Reader:
                 self.check(w.names, scope)
                 if op == "<<<":
                     fed.append(w)
-                elif not (w.text == "/dev/null" or op in (">&", "<&") and re.fullmatch(r"\d+", w.text) or op == "<" and w.src.startswith("<(")):
+                elif not (w.text == "/dev/null" or op in (">&", "<&") and w.text in ("0", "1", "2") or op == "<" and w.src.startswith("<(")):
                     safe = False
+                    if op != "<" and not (op in (">&", "<&") and re.fullmatch(r"\d+-?|-", w.text)):
+                        self.line.write()
                 continue
             w = self.word(scope)
             if not w.src:
@@ -583,9 +717,10 @@ class Reader:
         while k < len(words) and ASSIGN.match(words[k].src):
             m, w = ASSIGN.match(words[k].src), words[k]
             self.check(w.names + ([m.group(1)] if m.group(3) else []), given)
-            if "$" in w.text:                                            # a $ alone is a piece for an eval to join
-                self.literal(w, given, "print")
-                self.line.quoted = self.line.quoted or m.group(1)
+            if "$" in w.text:
+                self.literal(w, given, "other")
+                self.line.pieces = self.line.pieces or m.group(1)
+            self.line.set({m.group(1)})
             if not m.group(2):
                 given.names.add(m.group(1))
             k += 1
@@ -597,12 +732,20 @@ class Reader:
         prog, bases = os.path.basename(texts[j]), {os.path.basename(t) for t in texts}
         plain = j == k                                                   # no wrapper: a builtin sets the variable of this shell
         self.line.runs = self.line.runs or prog in RUNS_TEXT or bool(bases & ANYWHERE)
+        braces = any("{" in QUOTED.sub("", w.src) for w in words)        # {-f,g} is two words
+        self.line.busy = self.line.busy or braces or not (plain and words[j].src == prog and harmless(prog, texts[j + 1:]))
+        self.line.git = self.line.git or prog == "git"
+        self.line.jumps += prog in ("break", "continue")
+        if prog == "tee" and any(not t.startswith("-") and t != "/dev/null" for t in texts[j + 1:]):
+            self.line.write()
+        if prog in ("enable", "alias") or prog == "unset" and self.func:  # the builtins are others then, or an outer variable is back
+            raise Lost()
         if prog == "eval" and plain:
             return self.evaluated(words[j + 1:], scope, safe)
         kind = "shell" if bases & SHELLS else "print" if prog in READS_TEXT else "other"
         git = prog == "git" and texts[j + 1:j + 2] in (["commit"], ["tag"], ["log"], ["show"], ["diff"])
         for n, w in enumerate(words[k:], k):
-            message = git and (texts[n - 1] in ("-m", "-am", "--message") or w.src.startswith("--message="))
+            message = git and texts[j + 1] in ("commit", "tag") and (texts[n - 1] in ("-m", "-am", "--message") or w.src.startswith("--message="))
             if n > j and (message or prog in PRINTS and texts[j + 1:j + 2] != ["-v"]):
                 self.keep(w.names, scope)
             else:
@@ -615,7 +758,7 @@ class Reader:
                 elif "$" in body:
                     self.sub(body).whole(Scope(scope))
         self.feed(fed, scope, kind)
-        sets = self.setter(prog, words[j + 1:], texts[j + 1:]) if plain else set()
+        sets = self.line.set(self.setter(prog, words[j + 1:], texts[j + 1:])) if plain else set()
         sure = safe and not (prog in READERS and any(t.startswith("-") and "u" in t for t in texts))     # -u FD: it may not be open
         return (sets if sure else set()), sets
 
@@ -639,23 +782,38 @@ class Reader:
 
     def setter(self, prog, words, texts):
         if prog in BUILTINS:
-            if any(t.startswith("-") and re.search(r"[npfF]", t) for t in texts) or prog == "local" and not self.func:
-                return set()
+            options = [t for t in texts if t[:1] in ("-", "+")]
+            if prog == "readonly" or any("r" in t for t in options):
+                names = {m.group() for m in (NAME.match(w.src) for w in words) if m}
+                self.line.set(names)
+                self.line.frozen |= names
+            if not all(re.fullmatch(r"--|[-+][aAglrtux]+" if prog != "export" else "--", t) for t in options) or prog == "local" and not self.func:
+                return set()                                             # not every option is one: -n names another variable, -i reads the value as a sum
             return {m.group(1) for m in (ASSIGN.match(w.src) for w in words) if m and not m.group(2) and not m.group(3)}
         if prog in READERS:
-            k, valued = 0, "adinNptu" if prog == "read" else "dnOsuCc"       # the letters that take a value
+            array = None
+            k, valued, flags = 0, "adinNptu" if prog == "read" else "dnOsuCc", "ers" if prog == "read" else "t"
             while k < len(texts) and re.match(r"-.", texts[k]):
                 at = next((n for n, c in enumerate(texts[k]) if n and c in valued), None)
-                if prog == "read" and at and texts[k][at] == "t":
+                if texts[k] != "--" and texts[k][1:at].strip(flags):
                     return set()
+                value = (texts[k][at + 1:] or "".join(texts[k + 1:k + 2])) if at else "0"
+                if at and prog == "read" and texts[k][at] == "a":
+                    array = value
+                elif at and (texts[k][at] == "t" and prog == "read" or texts[k][at] not in "dip" and not value.isdigit()):
+                    return set()                                         # -t may give up, no number is an error
                 k += 2 if at == len(texts[k]) - 1 else 1
-            args = texts[k:]
-            if not all(NAME.fullmatch(t) for t in args):
-                return set()                                             # it stops at the first that is no name
+                if texts[k - 1] == "--":
+                    break
+            args = texts[k:] if array is None else [array]
+            if not all(NAME.fullmatch(t) for t in args) or prog != "read" and len(args) > 1:
+                return set()
             return set(args) or {"REPLY" if prog == "read" else "MAPFILE"}
         if prog == "getopts" and len(texts) > 1 and NAME.fullmatch(texts[1]):
             return {texts[1], "OPTARG", "OPTIND"}
-        if prog == "printf" and len(texts) > 1 and texts[0] == "-v" and NAME.fullmatch(texts[1]):
+        if prog == "let" and texts and ARITH_SET.fullmatch(texts[0]):
+            return {ARITH_SET.fullmatch(texts[0]).group(1)}
+        if prog == "printf" and len(texts) > 2 and texts[0] == "-v" and NAME.fullmatch(texts[1]):
             return {texts[1]}
         return set()
 
@@ -664,12 +822,11 @@ def unseen(command, known, skip, programs, tick=lambda: None):
     """The name of a variable the command expands whose value cannot be told, or None. known(name): the caller has its value. skip(words): the index of the
     program past the wrappers. programs(text): guard.command_program."""
     line = Line(known, skip, programs, tick)
+    unread = lambda: next((n for text in (command, command.replace("\\\n", "")) for n in MENTION.findall(text) if not known(n)), None)
     try:
         Reader(command, line).whole(Scope())
     except Unseen as e:
         return str(e).lstrip("!")
     except (Lost, RecursionError):
-        return next((n for text in (command, command.replace("\\\n", "")) for n in MENTION.findall(text) if not known(n)), None)
-    if line.runs and line.quoted:
-        return line.quoted
-    return line.printed if line.runs or line.pipes else None
+        return unread()
+    return (line.pieces if line.runs else None) or line.hides()

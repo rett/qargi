@@ -3045,7 +3045,7 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-managed-shared": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)",
     "member-managed-record": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)",
     "member-managed-hook": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)",
-    "member-managed-variable": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use; text that only holds a $NAME goes in single quotes or to a file with your file tool",
+    "member-managed-variable": "write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); text that only holds a $NAME goes to a file with your file tool",
     "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
@@ -3482,6 +3482,14 @@ def asks_only(prog, rest, pre):
     return prog in ASKS_ONLY and bool(words) and all(t in ASKS_ONLY[prog] for t in words) and not any(os.path.basename(t) == "xargs" for t in pre)
 
 
+def patch_tries(rest):
+    """Whether these words of patch say --dry-run, and surely as an option: not as the value of the one before."""
+    return any(t == "--dry-run" and (not k or not rest[k - 1].startswith("-") or re.fullmatch(r"-p\d+", rest[k - 1])) and "--" not in rest[:k] for k, t in enumerate(rest))
+
+
+PATCH_DIR = tuple("--directory"[:n] for n in range(4, 12))         # GNU programs take any beginning of a long option that no other one has
+
+
 def write_targets(toks, i):
     """(what, destination) of everything a segment writes, by its redirections and its program (git included). A destination of "" is a redirection with no
     target left in the segment. Sources that a command removes (mv, rm) are targets too."""
@@ -3503,7 +3511,7 @@ def write_targets(toks, i):
         elif prog in WRITERS:
             targets += [(prog, a) for a in args]
             if prog == "patch":
-                targets += [(prog, v) for k in range(len(rest)) for v in (cluster_value(rest, k, "d"), option_value(rest, k, ("--directory",))) if v]
+                targets += [(prog, v) for k in range(len(rest)) if not patch_tries(rest) for v in (cluster_value(rest, k, "d"), option_value(rest, k, PATCH_DIR)) if v]
             if prog == "patch" and not any(cluster_value(rest, k, "d") is not None for k in range(len(rest))):
                 targets.append((prog, "."))                                   # patch writes the files the patch names, below where the shell is (or -d DIR)
         elif prog in COPIERS and args:
@@ -4585,7 +4593,7 @@ def tail_meets(word, at):
     return None
 
 
-def unresolved_root(what, dest, here, assigned=None, whole=False):
+def unresolved_root(what, dest, here, assigned=None, whole=False, unpacks=False):
     """The reason the target of a write or a removal (a source of mv, the source of ln: whole) can name a protected location through a variable or a
     substitution the guard cannot resolve, else None. A bare $NAME or ${NAME} the line assigns is read as each value the line gives it (with_assigned), never
     as the environment's (the line may change it); one whose value the line builds from a substitution, and an expansion with an operator (operated: ${X%x},
@@ -4615,7 +4623,7 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
                     why = glob_root(what, word, here)
                     if why:
                         return why
-                    root = protected(resolve(here, word))
+                    root = protected(resolve(here, word)) or (unpacked_over(what, resolve(here, word)) if unpacks else None)
                 if root:
                     return OwnReason("%s on %s would change %s, a protected location (skills, the pack library, credentials), with a value the line gives a variable; "
                                      "write the path out" % (what, dest, root))
@@ -9041,7 +9049,7 @@ def protected_write(toks, i, here, assigned=None):
     xargs = any(os.path.basename(t) == "xargs" for t in toks[:i])
     args = operands(rest, xargs)
     cands = list(write_targets(toks, i))
-    direct = len(cands)                                       # the rest are operands, of which some are only read
+    direct = 0 if prog == "patch" and patch_tries(rest) else len(cands)     # the rest are operands, of which some are only read
     for words in [args] if prog in SCRIPTS else [operands(rest[k + 1:], xargs) for k in scripts_of(prog, rest)]:   # a script an interpreter runs, past its options (bash -o errexit lib/packs.sh packs render)
         if words[:2] == ["packs", "render"]:                 # render writes its output directory: judge every operand
             cands += [("qargi packs render", c) for t in words[2:] for c in {t, t.split("=", 1)[-1]}]
@@ -9089,7 +9097,7 @@ def protected_write(toks, i, here, assigned=None):
             continue
         for one in brace_expand(dest):                       # cp a DIR/{x,packs}/: each word it stands for
             over = what in COPY_OVER and copy_over(prog, rest, one, here)    # a copy into (or over) the directory: judged as mv judges its destination
-            why = glob_root(what, one, here) or unresolved_root(what, one, here, assigned)
+            why = glob_root(what, one, here) or unresolved_root(what, one, here, assigned, unpacks=n < direct)
             if why:
                 return why
             full = resolve(here, one)
@@ -10019,8 +10027,7 @@ def managed_refusal(run, row):
 
 
 # What bash sets itself, whatever its environment holds.
-SHELL_OWN = {"PWD", "OLDPWD", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "PPID", "UID", "EUID", "GROUPS", "IFS", "BASHPID", "BASH_VERSION", "EPOCHSECONDS", "EPOCHREALTIME", "PIPESTATUS",
-             "_", "SHLVL", "BASH", "BASH_VERSINFO", "BASH_SOURCE", "BASH_COMMAND", "FUNCNAME", "OPTIND"}
+SHELL_OWN = {"PWD", "OLDPWD", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "PPID", "UID", "EUID", "GROUPS", "IFS", "BASHPID", "BASH_VERSION", "EPOCHSECONDS", "EPOCHREALTIME", "PIPESTATUS"}
 
 
 def unseen_variable(command):
