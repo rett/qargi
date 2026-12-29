@@ -449,6 +449,18 @@ def snapshot(clone):
 
 # ---- one run of a key (spec 6.1) ---------------------------------------------------------------------------------------------------------
 
+def private_clone(source, clone, commit):
+    """CLONE, a new clone of the repository at SOURCE that shares its objects, with COMMIT checked out detached. It has none of the caller's git
+    configuration, and its hooks do not run. Raises OSError. Also the clone of a task check (lib/task_check.py)."""
+    rc, _, err = git(os.path.dirname(clone), 'clone', '-q', '--shared', '--no-checkout', source, clone, clone=True)
+    if rc != 0:
+        raise OSError('the private clone cannot be made: %s' % (err or 'exit status %d' % rc))
+    git_ok(clone, 'update-ref', CLONE_SUBJECT, commit, clone=True)
+    rc, _, err = git(clone, 'checkout', '-q', '--detach', commit, clone=True)
+    if rc != 0:
+        raise OSError('the subject cannot be checked out in the private clone: %s' % (err or 'exit status %d' % rc))
+
+
 def _version():
     try:
         with open(os.path.join(os.path.dirname(HERE), 'VERSION')) as f:
@@ -671,13 +683,7 @@ class Gate:
         d = self.priv.dir
         self.clone = os.path.join(d, 'clone')
         self.home, self.tmp = os.path.join(d, 'home'), os.path.join(d, 'tmp')
-        rc, _, err = git(d, 'clone', '-q', '--shared', '--no-checkout', self.repo.source, self.clone, clone=True)
-        if rc != 0:
-            raise OSError('the private clone cannot be made: %s' % (err or 'exit status %d' % rc))
-        git_ok(self.clone, 'update-ref', CLONE_SUBJECT, self.commit, clone=True)
-        rc, _, err = git(self.clone, 'checkout', '-q', '--detach', self.commit, clone=True)
-        if rc != 0:
-            raise OSError('the subject cannot be checked out in the private clone: %s' % (err or 'exit status %d' % rc))
+        private_clone(self.repo.source, self.clone, self.commit)
         self.declared = self.priv.checks.ignored
         c = clean_check(self.clone, self.commit, self.tree, self.declared)
         if c.reason or c.count:

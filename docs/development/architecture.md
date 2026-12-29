@@ -33,6 +33,7 @@ State (`state/`), what the commands write as they run:
 | `local-runs.jsonl` | the lead's registry of local runs, written by `local prepare`; the only record `verify`, `clean` and `review apply` believe about a run; `review widen` appends to a run's line the paths the lead adds to its SCOPE |
 | `runs/ID/` | the lead's copy of a verified run's output, so `review apply --from-saved ID` works after the run directory is gone |
 | `apply/ID.json` | the record that a run was applied, and how far the apply got |
+| `task-checks/TREE/` | the verdict and the log of each [task check](../flow/task-check.md), by the tree and the sha256 of the command |
 | `scrub_ok/ID` | the hash of a series whose take-in scrub passed |
 | `approved/owned-refs.json` | per project, the `runs.owned_refs` the lead gave to `project set`, with the project id, the common Git directory and the configuration directory it was given for (`lib/owned_approval.py`); a plain `local clean` uses the stored answer of today only while it equals this copy; a member's guard refuses a write there, and in `attempts/` |
 | `lead-state/` | the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the release records it archived as facts; a member's guard refuses a write there |

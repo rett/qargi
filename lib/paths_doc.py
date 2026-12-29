@@ -656,7 +656,7 @@ def _paths(ctx):
     s("ref-journal", "ref-journal.jsonl", "file")
     s("sessions", "sessions.json", "file", must=True, note="made by qargi's setup together with instances.json and agents.json of the configuration: provide it with them")
     for role, rel in (("history", "history"), ("suite-logs", "suite-logs"), ("suite-queue", "suite-queue"), ("suite-remote", "suite-remote"), ("busy", "busy"), ("apply", "apply"),
-                      ("finish-intent", "finish-intent"), ("push-requests", "push-requests"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
+                      ("finish-intent", "finish-intent"), ("push-requests", "push-requests"), ("task-checks", "task-checks"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
                       ("capabilities", "capabilities"), ("research", "research"), ("media", "media"), ("artifacts", "artifacts"),
                       ("packs-state", "packs"), ("providers-state", "providers"), ("backups", "backups")):
         s(role, rel, "dir")

@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""lib/task_check.py: the DONE of a run on the tip of its task branch, in the step sandbox: the verdicts, the record, what a stop or a missing sandbox
+leaves, and which runs a merge asks for. The classes that start the sandbox are skipped, saying why, where this host cannot set one up.
+Run: python3 tests/test_task_check.py"""
+import os
+REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
+import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
+import json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest  # noqa: E401
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import done_words  # noqa: E402
+import gate_sandbox as G  # noqa: E402
+import task_check as T  # noqa: E402
+
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.d = os.path.realpath(tempfile.mkdtemp(prefix="tcheck."))
+        self.addCleanup(G.remove_tree, self.d)
+        self.repo, self.state, self.conf = (os.path.join(self.d, n) for n in ("repo", "state", "conf"))
+        for p in (self.repo, self.state, self.conf):
+            os.mkdir(p, 0o700)
+        self.env = dict(os.environ, QARGI_STATE=self.state, QARGI_CONF=self.conf, TMPDIR=self.d)
+        self.git("init", "-q", "-b", "develop")
+        self.base = self.commit("base", {"tracked.txt": "base\n"})
+        self.git("checkout", "-q", "-b", "agent/x")
+        self.tip = self.commit("work", {"tests/check.sh": "true\n", "tracked.txt": "work\n"})
+        self.runs = {}
+
+    def git(self, *args):
+        return subprocess.run([*GIT, "-C", self.repo, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, subject, files):
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.repo, name)), exist_ok=True)
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+    def run_line(self, name="qargi.aaaaaa", done="true", **more):
+        """Registers the run NAME, as local prepare does. -> its directory"""
+        d = os.path.join(self.d, "runs", name)
+        os.makedirs(d, exist_ok=True)
+        row = {"run": d, "slug": "x", "class": "write", "repo": self.repo, "scope": [], "task_block": False, **more}
+        if done is not None:
+            row["done"] = done
+        self.runs[d] = {k: v for k, v in row.items() if v is not None}
+        with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in self.runs.values())
+        return d
+
+    def argv(self, run, commit=None, *more):
+        return [sys.executable, "-I", os.path.join(ROOT, "lib", "task_check.py"), "run", "--repo", self.repo, "--run", run, "--commit", commit or self.tip,
+                "--branch", "agent/x", "--base", self.base, *more]
+
+    def check(self, run, commit=None, *more, **env):
+        p = subprocess.run(self.argv(run, commit, *more), env={**self.env, **env}, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.said = p.stdout + p.stderr
+        return p.returncode
+
+    def record(self, done, commit=None):
+        path = os.path.join(self.state, "task-checks", self.git("rev-parse", (commit or self.tip) + "^{tree}"), T.sha(done) + ".json")
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return None
+
+    def private_dirs(self):
+        return [n for n in os.listdir(self.d) if n.startswith("qargi-task-check.")]
+
+
+class Verdicts(Base):
+    @classmethod
+    def setUpClass(cls):
+        ok, why = G.probe_namespaces(G.parse_profile(G.TERMINAL_BYTES))
+        if not ok and not REQUIRE:
+            raise unittest.SkipTest("the step sandbox cannot be set up on this host (probe: %s)" % why)
+        assert ok, why
+
+    def test_a_pass_is_recorded_for_the_tree(self):
+        done = 'test "$(cat tracked.txt)" = work'
+        run = self.run_line(done=done)
+        self.assertEqual(self.check(run), 0, self.said)
+        self.assertRegex(self.said.splitlines()[-1], r"^task check: pass \([0-9a-f]{12}, ")
+        r = self.record(done)
+        self.assertEqual((r["result"], r["exit"], r["commit"], r["branch"], r["run"], r["done"], r["done_from"], r["profile"]["id"], r["check_files_changed"]),
+                         ("pass", 0, self.tip, "agent/x", run, done, "registry", "terminal", []))
+        path = os.path.join(self.state, "task-checks", r["tree"], r["done_sha256"] + ".json")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(self.private_dirs(), [])
+
+    def test_a_fail_is_final_and_a_second_run_starts_nothing(self):
+        run = self.run_line(done="echo a-line-of-the-check; exit 7")
+        self.assertEqual(self.check(run), 1)
+        self.assertRegex(self.said.splitlines()[-1], r"^task check: FAIL \(exit 7, ")
+        for text in ("  | a-line-of-the-check", "qargi review done " + run, os.path.join(self.conf, "check-record", "profiles", "NAME.json"),
+                     os.path.join(ROOT, "docs/flow/task-check.md")):
+            self.assertIn(text, self.said)
+        first = self.record("echo a-line-of-the-check; exit 7")
+        self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 1)                 # a run would end in 3
+        self.assertIn("a fail is final for this tree, so nothing was run", self.said)
+        self.assertEqual(self.record("echo a-line-of-the-check; exit 7"), first)
+
+    def test_the_tree_decides_and_not_the_commit(self):
+        run = self.run_line(done="test -s tracked.txt")
+        self.assertEqual(self.check(run), 0)
+        self.git("commit", "-q", "--amend", "-m", "another message")
+        self.assertEqual(self.check(run, self.git("rev-parse", "HEAD"), QARGI_BWRAP="/bin/false"), 0, self.said)
+        new = self.commit("a fix", {"tracked.txt": "fixed\n"})
+        self.assertEqual(self.check(run, new, QARGI_BWRAP="/bin/false"), 3, self.said)
+
+    def test_the_network_is_off(self):
+        srv = socket.socket()
+        self.addCleanup(srv.close)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+        done = "python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", %d), 5)'" % srv.getsockname()[1]
+        self.assertEqual(subprocess.run(["bash", "-c", done]).returncode, 0)
+        self.assertEqual(self.check(self.run_line(done=done)), 1, self.said)
+
+    def test_what_the_check_writes_is_gone_and_the_tree_is_writable(self):
+        real = os.path.join(self.env["HOME"], "from-the-check")
+        run = self.run_line(done='mkdir build && echo x > build/out && echo x > tracked.txt && echo x > ~/f && ! echo x 2>/dev/null > "%s"' % real)
+        os.makedirs(self.env["HOME"], exist_ok=True)
+        self.assertEqual(self.check(run), 0, self.said)
+        self.assertFalse(os.path.lexists(real) or os.path.lexists(os.path.join(self.env["HOME"], "f")))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_the_run_the_repository_and_the_state_are_hidden(self):
+        run = self.run_line(done="true")
+        with open(os.path.join(run, "from-the-member"), "w"):
+            pass
+        done = 'test ! -e "%s/from-the-member" && test ! -e "%s/tracked.txt" && test ! -e "%s/local-runs.jsonl"' % (run, self.repo, self.state)
+        self.assertEqual(self.check(self.run_line(done=done)), 0, self.said)
+
+    def test_the_command_is_run_as_a_plain_bash_line(self):
+        self.assertEqual(self.check(self.run_line(done="seq 200000 | head -n 1 | grep -q 1")), 0, self.said)
+        self.assertEqual(self.check(self.run_line(done="false; true")), 0, self.said)
+
+    def test_a_process_left_behind_is_killed_and_no_failure(self):
+        nap = "4999.%d" % os.getpid()
+        self.assertEqual(self.check(self.run_line(done="sleep %s >/dev/null 2>&1 &" % nap)), 0, self.said)
+        self.assertIn("left processes running", self.said)
+        self.assertNotEqual(subprocess.run(["pgrep", "-f", "^sleep " + nap], stdout=subprocess.DEVNULL).returncode, 0)
+
+    def test_a_terminal_a_bind_and_a_value_in_one_profile(self):
+        cache = os.path.join(self.d, "cache")
+        os.mkdir(cache)
+        with open(os.path.join(cache, "module"), "w") as f:
+            f.write("cached\n")
+        profiles = os.path.join(self.conf, "check-record", "profiles")
+        os.makedirs(profiles)
+        p = json.loads(G.TERMINAL_BYTES)
+        p.update(id="go", binds=[{"mode": "ro", "path": cache}], env={"pass": [], "set": [{"name": "MODCACHE", "value": cache}]})
+        with open(os.path.join(profiles, "go.json"), "wb") as f:
+            f.write(G.profile_bytes(p))
+        done = 'grep -q cached "$MODCACHE/module" && ! touch "$MODCACHE/x" 2>/dev/null && python3 -c "import pty; pty.openpty()"'
+        run = self.run_line(done=done)
+        self.assertEqual(self.check(run, None, "--sandbox", "go"), 0, self.said)
+        self.assertEqual(self.record(done)["profile"]["id"], "go")
+        self.assertEqual(self.check(self.run_line(done="exit 1"), None, "--sandbox", "go"), 1)
+        self.assertIn("the sandbox profile of this project is " + os.path.join(profiles, "go.json"), self.said)
+
+    def test_files_of_the_check_that_the_series_changed_are_named(self):
+        self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
+        self.assertIn("the check's own files changed in this series: tests/check.sh\n", self.said)
+        self.assertIn("the check's own files changed in this series: tracked.txt\n", self.said)
+
+    def test_a_stop_leaves_no_verdict(self):
+        nap = "4998.%d" % os.getpid()
+        done = "sleep " + nap
+        run = self.run_line(done=done)
+        p = subprocess.Popen(self.argv(run), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
+        end = time.monotonic() + 60
+        while subprocess.run(["pgrep", "-f", "^sleep " + nap], stdout=subprocess.DEVNULL).returncode and time.monotonic() < end:
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        said, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 3, said)
+        self.assertIn("no verdict: stopped by signal 15; nothing was recorded", said)
+        self.assertIsNone(self.record(done))
+        self.assertEqual(self.private_dirs(), [])
+        self.assertNotEqual(subprocess.run(["pgrep", "-f", "^sleep " + nap], stdout=subprocess.DEVNULL).returncode, 0)
+
+    def test_two_at_a_time_run_once(self):
+        done = "date +%s%N; sleep 1"
+        run = self.run_line(done=done)
+        ps = [subprocess.Popen(self.argv(run), env=self.env, stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL) for _ in range(2)]
+        said = [p.communicate(timeout=60)[0] for p in ps]
+        self.assertEqual([p.returncode for p in ps], [0, 0], said)
+        self.assertEqual(sorted("as recorded" in s for s in said), [False, True], said)
+
+    def test_the_history_gets_one_line_of_each_end(self):
+        for done, status in (("exit 4", 1), ("true", 0)):
+            self.assertEqual(self.check(self.run_line(done=done), None, "--project", "demo"), status)
+        self.assertEqual(self.check(self.run_line(done="echo other"), None, "--project", "demo", QARGI_BWRAP="/bin/false"), 3)
+        p = subprocess.run([os.path.join(ROOT, "bin", "qargi"), "history", "--project", "demo", "--kind", "check", "--json"], env=self.env, capture_output=True, text=True)
+        got = json.loads(p.stdout)
+        rows = got if isinstance(got, list) else got["entries"]
+        self.assertEqual(sorted((r["command"], r["result"], r["status"]) for r in rows), [("echo other", "interrupted", None), ("exit 4", "fail", 4), ("true", "pass", 0)])
+
+
+class NoVerdict(Base):
+    def test_a_host_without_a_sandbox_records_nothing(self):
+        run = self.run_line(done="true")
+        self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 3)
+        self.assertIn("nothing was recorded", self.said)
+        self.assertIn("qargi doctor", self.said)
+        self.assertIsNone(self.record("true"))
+
+    def test_none_and_an_unknown_profile_are_no_sandbox(self):
+        run = self.run_line(done="true")
+        for name in ("none", "nowhere"):
+            self.assertEqual(self.check(run, None, "--sandbox", name), 3, self.said)
+            self.assertIsNone(self.record("true"))
+
+    def test_the_profile_of_the_page_is_one(self):
+        with open(os.path.join(ROOT, "docs/flow/task-check.md")) as f:
+            code = f.read().split("<<'PY'\n")[1].split("\nPY\n")[0]
+        for n in ("go/pkg/mod", "sdk/go"):
+            os.makedirs(os.path.join(self.d, n))
+        p = subprocess.run([sys.executable, "-I", "-c", code], env=dict(self.env, HOME=self.d), capture_output=True, check=True)
+        with open(os.path.join(self.conf, "go.json"), "wb") as f:
+            f.write(p.stdout)
+        profile, _, _ = G.load_profile("go", self.conf)
+        self.assertEqual((profile["terminal"], [b["path"] for b in profile["binds"]]), ("private", [self.d + "/go/pkg/mod", self.d + "/sdk/go"]))
+        G.check_binds_exist(profile)
+
+    def test_a_run_without_a_done_or_a_line(self):
+        self.assertEqual(self.check(self.run_line(done=None)), 3)
+        self.assertIn("no DONE", self.said)
+        self.assertEqual(self.check(os.path.join(self.d, "runs", "qargi.zzzzzz")), 3)
+
+    def test_a_file_that_is_no_record_is_no_pass_and_stays(self):
+        run = self.run_line(done="true")
+        base = os.path.join(self.state, "task-checks", self.git("rev-parse", self.tip + "^{tree}"), T.sha("true") + ".json")
+        os.makedirs(os.path.dirname(base))
+        good = {"schema": T.SCHEMA, "result": "pass", "exit": 0, "tree": os.path.basename(os.path.dirname(base)), "commit": self.tip, "done": "true",
+                "done_sha256": T.sha("true"), "log": {"path": "/nowhere", "sha256": ""}}
+        for bad in ({}, dict(good, done="false"), dict(good, tree="0" * 40), dict(good, exit=1), dict(good, result="ok"), dict(good, schema="other/1")):
+            with open(base, "w") as f:
+                json.dump(bad, f)
+            os.chmod(base, 0o600)
+            self.assertEqual(self.check(run), 3, bad)
+        os.unlink(base)
+        with open(base + ".real", "w") as f:
+            json.dump(good, f)
+        os.chmod(base + ".real", 0o600)
+        os.symlink(base + ".real", base)
+        self.assertEqual(self.check(run), 3, self.said)
+        os.rename(base + ".real", base)
+        self.assertEqual(self.check(run), 0, self.said)                                # the same bytes in a plain file
+
+
+class Merge(Base):
+    """Which runs `gate` names. The records are written by hand: no sandbox is needed."""
+
+    def verdict(self, commit, done, result="pass"):
+        os.environ["QARGI_STATE"] = self.state
+        self.addCleanup(os.environ.pop, "QARGI_STATE", None)
+        tree = self.git("rev-parse", commit + "^{tree}")
+        os.makedirs(os.path.dirname(T.record_base(tree, done)), exist_ok=True)
+        T.store(tree, done, {"schema": T.SCHEMA, "result": result, "exit": int(result == "fail"), "tree": tree, "commit": commit, "done": done,
+                             "done_sha256": T.sha(done), "log": {"path": "/log", "sha256": ""}})
+
+    def gate(self, branch="agent/x", head="agent/x", target="develop"):
+        p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "task_check.py"), "gate", "--repo", self.repo, "--target", target, "--head", head,
+                            "--branch", branch], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.stderr, "")
+        rows = [line.split("\t") for line in p.stdout.splitlines()]
+        self.assertEqual(p.returncode, 1 if rows else 0)
+        return [(r[0], os.path.basename(r[1]), r[2]) for r in rows]
+
+    def applied(self, branch="agent/x", tip=None):
+        return {"applied_tip": {"branch": branch, "base": self.base, "tip": tip or self.tip}}
+
+    def test_the_task_branch_needs_a_pass_on_its_tip(self):
+        run = self.run_line(done="make a", **self.applied())
+        self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
+        self.verdict(self.tip, "make b")                                               # the pass of another check
+        self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
+        self.verdict(self.tip, "make a")
+        self.assertEqual(self.gate(), [])
+        fix = self.commit("a fix", {"tracked.txt": "fixed\n"})
+        self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
+        self.verdict(fix, "make a", "fail")
+        self.assertEqual(self.gate(), [("failed", os.path.basename(run), "agent/x")])
+
+    def test_another_name_a_hand_merge_and_a_checked_fix(self):
+        run = self.run_line(done="make a", cleaned="2026-01-01T00:00:00Z", **self.applied())
+        self.git("branch", "mine")
+        self.assertEqual(self.gate("mine", "mine"), [("missing", os.path.basename(run), "agent/x")])
+        self.git("checkout", "-q", "-b", "feature/f", "develop")
+        self.git("merge", "-q", "--no-ff", "-m", "by hand", "mine")
+        self.assertEqual(self.gate("feature/f", "feature/f"), [("missing", os.path.basename(run), "agent/x")])
+        self.verdict(self.tip, "make a", "fail")
+        self.assertEqual(self.gate("feature/f", "feature/f"), [("failed", os.path.basename(run), "agent/x")])
+        self.commit("elsewhere", {"other.txt": "x\n"})
+        self.git("checkout", "-q", "mine")
+        fix = self.commit("a fix", {"tracked.txt": "fixed\n"})
+        self.verdict(fix, "make a")
+        self.assertEqual(self.gate("feature/f", "feature/f"), [("failed", os.path.basename(run), "agent/x")])      # the fix is not in it
+        self.assertEqual(self.gate("mine", "mine"), [])
+
+    def test_a_stacked_run_and_work_that_is_in_the_target(self):
+        low = self.run_line("qargi.lowlow", "make low", slug="low", **self.applied("agent/low"))
+        top = self.commit("stacked", {"top.txt": "x\n"})
+        self.run_line("qargi.toptop", "make top", **self.applied(tip=top))
+        self.verdict(top, "make top")
+        self.assertEqual(self.gate(), [("missing", os.path.basename(low), "agent/low")])
+        self.git("branch", "-f", "develop", self.tip)
+        self.assertEqual(self.gate(), [])
+
+    def test_a_run_applied_by_hand_or_before_the_upgrade(self):
+        run = self.run_line(done="make a")
+        self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
+        old = self.run_line(done=None, **self.applied())
+        self.assertEqual(self.gate(), [("missing", os.path.basename(old), "agent/x")])
+        self.run_line(done="make a", **{"class": "read-only"})
+        self.assertEqual(self.gate(), [])
+
+    def test_an_apply_record_stands_in_for_the_registry_line(self):
+        run = self.run_line(done="make a", slug="other")
+        os.mkdir(os.path.join(self.state, "apply"))
+        with open(os.path.join(self.state, "apply", os.path.basename(run) + ".json"), "w") as f:
+            json.dump({"status": "done", "branch": "agent/x", "base": self.base, "tip": self.tip}, f)
+        self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
+
+
+class Words(unittest.TestCase):
+    def test_a_line_that_loses_a_failure(self):
+        for line, want in (("a; b", True), ("a & b", True), ("cd x; (make)", True), ("a && b", False), ("a | b", False), ("a;", False), ("set -e; a; b", False),
+                           ("set -eu; a; b", False), ("if a; then b; fi", False), ("for i in 1 2; do a; done", False), ("echo 'a; b'", False)):
+            self.assertEqual(done_words.joined(line), want, line)
+
+
+if __name__ == "__main__":
+    unittest.main()

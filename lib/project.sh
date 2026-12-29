@@ -444,6 +444,13 @@ if isinstance(rvw, dict):
         need(keys_ok and len({x.lower() for x in rt}) == len(rt),
              "review.reject_trailers: a list of distinct trailer keys to refuse besides Co-Authored-By and Generated-with, each of letters, digits and hyphens where * stands for any run of them (for example [\"Signed-off-by\", \"Change-Id\", \"X-*\"])")
         need(rvw.get("trailer_policy", "none") == "reject", "review.reject_trailers: it adds to the built-in two under review.trailer_policy reject, which is not set (qargi project set PROJECT review.trailer_policy reject first)")
+# task_check.sandbox: the sandbox profile of the task checks (lib/task_check.py), a file of CONF/check-record/profiles or a built-in one; never none
+tkc = c.get("task_check", {})
+if isinstance(tkc, dict): tkc = {k: v for k, v in tkc.items() if v is not None}
+need(isinstance(tkc, dict) and set(tkc) <= {"sandbox"}, "task_check: an object like {sandbox: \"PROFILE\"} (unknown key: only sandbox)")
+if isinstance(tkc, dict) and "sandbox" in tkc:
+    need(isinstance(tkc["sandbox"], str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", tkc["sandbox"]) and tkc["sandbox"] != "none",
+         "task_check.sandbox: the id of a sandbox profile (a file ID.json of check-record/profiles, or the built-in terminal or default); none is refused, since a task check always runs in a sandbox")
 # gates: the declared gates (optional), an ordered list of {name, command, tier}: feature verify runs the feature tier, release verify the feature
 # tier then the release tier, and the CI jobs of a release are compared with the names (lib/gates.py)
 import gates as _gates
