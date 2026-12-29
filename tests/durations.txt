@@ -201,6 +201,7 @@
 2 python3 tests/test_owner_first.py
 17 bash tests/test_gate.sh
 5 bash tests/test_example_record.sh
+2 python3 tests/test_start_pages.py
 26 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G
 11 bash tests/test_audit_lock.sh
