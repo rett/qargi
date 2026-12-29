@@ -61,6 +61,7 @@ how_to_install() {
       ssh-keygen) want+=(openssh openssh-client openssh-clients);;
       flock|setsid) want+=(util-linux);;
       timeout) want+=(coreutils);;
+      cmp) want+=(diffutils);;
       bwrap) want+=(bubblewrap);;
       python3) want+=(python python3);;
       'git ('*) want+=(git);;
@@ -104,7 +105,7 @@ how_to_install() {
 # it, counts before it is on PATH
 checks() {
   local t v why ok=() miss=()
-  for t in git jq python3 flock setsid timeout ssh-keygen bwrap gitleaks; do
+  for t in git jq python3 flock setsid timeout cmp ssh-keygen bwrap gitleaks; do
     if [ "$t" = python3 ] && command -v python3 >/dev/null 2>&1 && ! python_ok; then miss+=("python3 (3.11 or newer)")
     elif [ "$t" = gitleaks ] && python_ok; then
       if why=$(PATH=$HOME/.local/bin:$PATH scanner check); then ok+=("$t")

@@ -520,16 +520,16 @@ def check_user_agents():
 
 # the programs qargi's scripts call that a minimal host may lack: name, what qargi uses it for
 TOOLS = (("flock", "the locks of the finishing verbs and the writers of the ref journal and the records"),
-         ("timeout", "the bound on a question put to a remote"))
+         ("timeout", "the bound on a question put to a remote"), ("cmp", "review apply's comparison of a patch with its copy"))
 
 
 def check_tools():
     name = "tools"
     missing = [(t, why) for t, why in TOOLS if shutil.which(t) is None]
     if not missing:
-        return check(name, "ok", "%s found on PATH" % " and ".join(t for t, _ in TOOLS))
+        return check(name, "ok", "%s found on PATH" % ", ".join(t for t, _ in TOOLS))
     detail = "; ".join("%s is not on PATH (%s)" % (t, why) for t, why in missing)
-    fix = ["fix: install %s (util-linux has flock, coreutils has timeout; make bootstrap installs both), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
+    fix = ["fix: install %s (util-linux has flock, coreutils has timeout, diffutils has cmp; make bootstrap installs them), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
     return check(name, "warn", detail, fix)
 
 

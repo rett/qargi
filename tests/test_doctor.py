@@ -908,12 +908,12 @@ class ProjectEnv(Base):
 
 
 class Tools(Base):
-    """flock and timeout: a host without one is told so, since the locks of the finishing verbs and the bound on a remote question depend on them."""
+    """flock, timeout and cmp: a host without one is told so."""
 
     def test_both_found_is_ok(self):
         rc, out, err = self.doctor()
         self.assertEqual(self.lines(out)["tools"][0], "ok", out)
-        self.assertIn("flock and timeout found on PATH", out)
+        self.assertIn("flock, timeout, cmp found on PATH", out)
 
     def test_a_missing_tool_warns_and_says_what_it_is_for(self):
         for gone in ("flock", "timeout"):

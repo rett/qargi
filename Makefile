@@ -8,6 +8,7 @@
 # A security key's signature (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256) needs OpenSSH 8.2 or newer. The doctor checks it by probe, never by version, against a fixed signature
 # (lib/owner_sig.py sk-probe), and an ssh-keygen that does not verify one gives an `expected:` line (the owner's security keys are then refused), not a problem.
 # flock (util-linux) keeps two runs of a finishing verb apart and timeout (coreutils) bounds a question put to a remote; `qargi doctor` warns when either is missing.
+# cmp (diffutils) is what review apply compares a patch with its copy by.
 # setsid (util-linux) starts the run of `qargi suite serve` in a session of its own, so that it outlives the ssh connection that asked for it.
 # bwrap (bubblewrap) sets up the gate and member sandboxes (lib/gate_sandbox.py and lib/member_sandbox.py). Both need unprivileged user namespaces.
 # What it can do on this host is found by probe, never by its version: the doctor adds an `expected:` line when the sandbox cannot be set up
@@ -15,7 +16,7 @@
 # gitleaks scans the repository for secrets (qargi secret-scan): a missing or too old scanner is a failure, never a skip, so the doctor prints `missing` or `fail:` for it
 # and the suite and the finish verbs fail without it. lib/gitleaks.py holds the oldest release that works. Debian's and Ubuntu's package is older, so their line leaves
 # it out: the bootstrap then prints the lines that fetch the release into ~/.local/bin, runs none of them and ends non-zero.
-TOOLS := bash git jq shellcheck python3 ssh-keygen flock setsid timeout bwrap gitleaks
+TOOLS := bash git jq shellcheck python3 ssh-keygen flock setsid timeout cmp bwrap gitleaks
 # PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks on a developer's machine and fail in CI (CI=true or GITHUB_ACTIONS=true), where the tools action installs it.
 # It comes from the system packages, not from pip: python-yaml (Arch), python3-yaml (Debian, Ubuntu), python3-pyyaml (Fedora). The doctor imports it.
 PYTHON_MIN := 3.11
@@ -32,11 +33,11 @@ SUITE_TOOLS := groff zsh fish setfacl localedef
 # The distribution, read from /etc/os-release (its ID and ID_LIKE words); the line that installs is the one that starts with sudo.
 OS_IDS := $(shell . /etc/os-release 2>/dev/null && echo "$$ID $$ID_LIKE")
 ifneq (,$(filter arch,$(OS_IDS)))
-INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python python-yaml openssh util-linux coreutils bubblewrap gitleaks
+INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python python-yaml openssh util-linux coreutils diffutils bubblewrap gitleaks
 else ifneq (,$(filter debian ubuntu,$(OS_IDS)))
-INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils bubblewrap curl ca-certificates
+INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils diffutils bubblewrap curl ca-certificates
 else ifneq (,$(filter fedora rhel,$(OS_IDS)))
-INSTALL := sudo dnf install -y bash git jq ShellCheck python3 python3-pyyaml openssh-clients util-linux coreutils bubblewrap gitleaks
+INSTALL := sudo dnf install -y bash git jq ShellCheck python3 python3-pyyaml openssh-clients util-linux coreutils diffutils bubblewrap gitleaks
 endif
 
 bootstrap:

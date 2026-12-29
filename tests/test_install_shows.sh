@@ -82,7 +82,7 @@ out=$(inst --user 2>&1); rc=$?
 # --- the missing tools and the package line
 H=$T/home4; mkdir -p "$H"
 sed -i "s#/etc/os-release#$T/os-release#g" "$TL/install.sh"
-BARE=$(python3 -I tests/hermetic.py hide "$T/bare" git jq flock setsid timeout ssh-keygen bwrap gitleaks) || exit 1
+BARE=$(python3 -I tests/hermetic.py hide "$T/bare" git jq flock setsid timeout cmp ssh-keygen bwrap gitleaks) || exit 1
 rows() { local p=$PATH; PATH=$1; inst --user --dry-run 2>&1 | grep -v '^would '; PATH=$p; }
 devonly=' bash shellcheck ShellCheck python python3 python-yaml python3-yaml python3-pyyaml curl ca-certificates '
 for d in 'arch:ID=arch' 'debian:ID=ubuntu\nID_LIKE=debian' 'fedora:ID="fedora"'; do
@@ -90,7 +90,7 @@ for d in 'arch:ID=arch' 'debian:ID=ubuntu\nID_LIKE=debian' 'fedora:ID="fedora"';
   want=''; for w in $(make -s -n -C "$ROOT" bootstrap OS_IDS="${d%%:*}" | grep '^sudo'); do [[ $devonly == *" $w "* ]] || want="$want $w"; done
   out=$(rows "$BARE")
   got=$(sed -n '/install them/{n;p;}' <<<"$out")
-  { [ -n "$want" ] && [ "$got" = "   $want" ] && grep -q "missing  git, jq, flock, setsid, timeout, ssh-keygen, bwrap, gitleaks" <<<"$out"; } \
+  { [ -n "$want" ] && [ "$got" = "   $want" ] && grep -q "missing  git, jq, flock, setsid, timeout, cmp, ssh-keygen, bwrap, gitleaks" <<<"$out"; } \
     && ok "${d%%:*}: the package line is the bootstrap's, less the packages only a contributor needs" || no "${d%%:*}: got '$got', want '$want': $out"
   [ "$(grep -cE '^ *(sudo|doas|su) ' <<<"$out")" = 1 ] && ok "${d%%:*}: that is the only line that starts a privileged command" || no "${d%%:*}: $out"
   if [ "${d%%:*}" = debian ]; then
