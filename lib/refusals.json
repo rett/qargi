@@ -1646,6 +1646,7 @@
       "message": "a member may not work in this run",
       "next": {"lead": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP", "host": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP"},
       "sites": [
+        {"verbs": ["guard"], "text": "[member-box-run] qargi guard: the lead's registry says that the run RUN this call is made in is a run of project \"OTHER\", not of PROJECT."},
         {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so a shell command runs only inside its envelope: the line TOOL/bin/qargi __box RUN <<'QARGI_BOX', the command on the lines after it, and a last line QARGI_BOX (the BOX: line of your CARD; RUN is the run directory of your task block)."},
         {"verbs": ["guard"], "text": "[member-box-run] qargi guard: WHY, and the member sandbox holds the members of project PROJECT, so TOOL reaches only what the box of the member's run shows."}
       ]
@@ -1677,6 +1678,70 @@
       "next": {"lead": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)", "host": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)"},
       "sites": [
         {"verbs": ["guard"], "text": "[member-hook-stale] qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (QARGI_MEMBER_RUN is set), so the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed (qargi agent refresh NAME --project P), which writes its project and roles into the hook command."}
+      ]
+    },
+    "member-managed": {
+      "rule": "Under a managed hook every call is tied to one registered member, or refused",
+      "why": "where managed settings let only the administrator's hooks run, the member's own hook command, which names its project, roles and class, does not run; the managed hook knows the member by name and by the directory of its session, and members of several projects have the same name",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a managed hook's call cannot be tied to one registered member",
+      "next": {"lead": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project", "host": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: no project has a member \"NAME\", so nothing says what it may do; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to no registered project, and the member \"NAME\" is one of PROJECTS; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to project OTHER, and the member \"NAME\" is one of PROJECTS; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed] qargi guard: the directory the session was started in (\"DIR\") belongs to more than one project (PROJECTS), and the member \"NAME\" is one of PROJECTS; refusing the call."}
+      ]
+    },
+    "member-managed-record": {
+      "rule": "Under a managed hook the records that say what a member may do are readable and valid",
+      "why": "the project, the roles and the class of a call come from the registry of members, the answers of the projects and the roles; with one of them unreadable the call could be judged more loosely than the member's own hook would",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "a record a managed hook's call is judged by cannot be used",
+      "next": {"lead": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)", "host": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the registry of members (agents.json) cannot be read (REASON); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the registry of members (agents.json) is not in the current shape; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the registry of members gives \"NAME\" of project PROJECT no valid roles; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the answers of project PROJECT cannot be read (REASON); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the role ROLE cannot be read (REASON); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-record] qargi guard: the member \"NAME\" of project PROJECT is not a member of the runtime RUNTIME; refusing the call."}
+      ]
+    },
+    "member-managed-hook": {
+      "rule": "A managed hook hands over what the guard finds the member by",
+      "why": "the guard takes the member's name from the hook's input and the directory of the session from the hook's environment; without them nothing reliable says whose the call is",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the managed hook does not give the guard what it needs",
+      "next": {"lead": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)", "host": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: the hook's input names no member (/agent_type is missing, empty or no text); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: VARIABLE, which names the directory the session was started in, is not set to an absolute path in the environment of the hook; refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: the definition of the runtime RUNTIME does not say where its hook names the member (barrier.hook.member_pointer); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: the runtime's definition names no variable for the directory of the session (barrier.hook.project_dir_env); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-managed-hook] qargi guard: --managed takes no option but --provider NAME (the member's project, roles and class come from the registry of members); refusing every call until the hook command is fixed."}
+      ]
+    },
+    "member-managed-variable": {
+      "rule": "Under a managed hook a command outside the envelope expands no variable the hook does not see",
+      "why": "the managed hook may run without the environment of the member's shell, so a variable that names a key or a record of the lead would pass where the member's own hook refuses it",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the command expands a variable the managed hook does not see",
+      "next": {"lead": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool", "host": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-managed-variable] qargi guard: the command expands the variable NAME, whose value the managed hook does not see, so the guard cannot tell what the command names; refusing the call."}
       ]
     },
     "seat-record-invalid": {

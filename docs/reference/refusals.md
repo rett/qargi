@@ -135,6 +135,10 @@ compares them with that page.
 | [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
 | [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
 | [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
+| [`member-managed`](#member-managed) | guard | 2 | live | Under a managed hook every call is tied to one registered member, or refused |
+| [`member-managed-record`](#member-managed-record) | guard | 2 | live | Under a managed hook the records that say what a member may do are readable and valid |
+| [`member-managed-hook`](#member-managed-hook) | guard | 2 | live | A managed hook hands over what the guard finds the member by |
+| [`member-managed-variable`](#member-managed-variable) | guard | 2 | live | Under a managed hook a command outside the envelope expands no variable the hook does not see |
 | [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
 | [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
 | [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
@@ -1155,7 +1159,7 @@ compares them with that page.
 - Fields: none.
 - Message: `a member may not work in this run`
 - Next, for a lead: name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP
-- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
 
 ### member-box-path
 
@@ -1175,6 +1179,46 @@ compares them with that page.
 - Fields: none.
 - Message: `a hook command that names no project may not run in a member's run`
 - Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+
+### member-managed
+
+- Rule: Under a managed hook every call is tied to one registered member, or refused.
+- Why: where managed settings let only the administrator's hooks run, the member's own hook command, which names its project, roles and class, does not run; the managed hook knows the member by name and by the directory of its session, and members of several projects have the same name.
+- Exit 2, live.
+- Fields: none.
+- Message: `a managed hook's call cannot be tied to one registered member`
+- Next, for a lead: report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project
+- Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-record
+
+- Rule: Under a managed hook the records that say what a member may do are readable and valid.
+- Why: the project, the roles and the class of a call come from the registry of members, the answers of the projects and the roles; with one of them unreadable the call could be judged more loosely than the member's own hook would.
+- Exit 2, live.
+- Fields: none.
+- Message: `a record a managed hook's call is judged by cannot be used`
+- Next, for a lead: report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)
+- Printed at 6 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-hook
+
+- Rule: A managed hook hands over what the guard finds the member by.
+- Why: the guard takes the member's name from the hook's input and the directory of the session from the hook's environment; without them nothing reliable says whose the call is.
+- Exit 2, live.
+- Fields: none.
+- Message: `the managed hook does not give the guard what it needs`
+- Next, for a lead: report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)
+- Printed at 5 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-variable
+
+- Rule: Under a managed hook a command outside the envelope expands no variable the hook does not see.
+- Why: the managed hook may run without the environment of the member's shell, so a variable that names a key or a record of the lead would pass where the member's own hook refuses it.
+- Exit 2, live.
+- Fields: none.
+- Message: `the command expands a variable the managed hook does not see`
+- Next, for a lead: write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool
 - Printed at 1 site; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state

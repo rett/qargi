@@ -518,7 +518,7 @@ COMMANDS = {
                          opt("--opt-in", "cloud only: confirm an opt-in profile such as researcher"),
                          opt("--json", "Return one object. Local fields are role, class, profile, profile_source, base, member, tier, model, model_id, effort, opt_in, purpose and sandbox, plus runtime with extra local runtimes and mode for command runtimes. Cloud fields are instance, base, model, effort, profile, class")],
                         desc="On the local surface, the first line is MEMBER MODEL EFFORT PROFILE. A project with extra local runtimes (models.extra_runtimes.local) gets a fifth word RUNTIME even when using its own runtime. "
-                             "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN). Only a write role can use an accepted exception. "
+                             "The second line is SANDBOX=strong or SANDBOX=weak (accepted by WHO at WHEN). It does not look at settings that keep a member's own hook from running (qargi doctor, row managed-hooks). Only a write role can use an accepted exception. "
                              "With one, an in-session write role is weak even when the probe passes, because the guard then allows shell commands outside the sandbox. A command runtime is weak only when its process sandbox is missing or fails its probe. "
                              "EFFORT is default when unset. In local JSON, sandbox holds the value after SANDBOX= and runtime appears only with extra local runtimes. The model field holds the alias and model_id holds the full ID. A missing alias or effort is null. "
                              "With --surface cloud, plain output is one line, INSTANCE MODEL EFFORT PROFILE. "
@@ -1677,6 +1677,8 @@ COMMANDS = {
                  "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
                  "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
                  "a warning when the ssh-keygen found is not root's, unknown when there is none. "
+                 "managed-hooks: whether a setting lets only managed hooks run, or none, so that the hook in a member's own file does not (one row per runtime that has such hooks; its definition names the places and the keys): "
+                 "a warning with what to do when one does, unknown when a place cannot be read or is not looked at, ok with the places looked at. While it is not ok no row says strong for that runtime. "
                  "member-sandbox-checkouts: printed only when a registered checkout is not a directory, cannot be resolved, is not an absolute path or is the filesystem root, as fail: it names the project and the setting (repo.path or worktrees.root), or the open run, "
                  "and what is wrong with the path, never the path itself, and for a path that cannot be resolved the fix offers to make it reachable again; it does not cover a checkout that contains a run's directories or TMP; unknown when the registered checkouts cannot be read. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
@@ -4098,6 +4100,7 @@ SUBTOPICS = {
         "refuse a member's run themselves, on every runtime, before any plan, request or write with member-lead-verb (exit 2). QARGI_NESTED cannot replace a token. "
         "A sandbox holds a member of a runtime that has no hook when local dispatch reports SANDBOX=strong. Codex shell commands have no network, though the client does. "
         "In-session shell calls use the CARD envelope with qargi __box for per-call isolation. Host file tools rely on path checks. See docs/members-and-providers/member-sandbox.md for write exceptions.",
+        "Where only managed hooks run, such a hook passes each member call to qargi __guard --managed [--provider NAME] (docs/members-and-providers/README.md; qargi doctor: managed-hooks).",
         "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with --set-origin; "
         "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
         "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py, refusal.py basis store|scratch (STATE/plans) and "

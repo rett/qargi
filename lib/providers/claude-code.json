@@ -276,8 +276,35 @@
         "search": ["Grep", "Glob"]
       },
       "glob_pointers": {"Glob": ["/tool_input/pattern"]},
+      "member_pointer": "/agent_type",
+      "project_dir_env": "CLAUDE_PROJECT_DIR",
       "deny": {"exit": 2, "stream": "stderr"},
       "allow": {"exit": 0}
+    },
+    "hook_settings": {
+      "keys": [
+        {"key": "/allowManagedHooksOnly", "in": "managed"},
+        {"key": "/strictPluginOnlyCustomization", "in": "managed", "item": "hooks"},
+        {"key": "/disableAllHooks", "in": "managed", "managed_too": true},
+        {"key": "/disableAllHooks", "in": "own"}
+      ],
+      "sources": {
+        "managed": [
+          {"os": "linux", "path": "/etc/claude-code/managed-settings.json"},
+          {"os": "linux", "dir": "/etc/claude-code/managed-settings.d"},
+          {"os": "darwin", "path": "/Library/Application Support/ClaudeCode/managed-settings.json"},
+          {"os": "darwin", "dir": "/Library/Application Support/ClaudeCode/managed-settings.d"},
+          {"os": "darwin", "unseen": "a device management profile (com.anthropic.claudecode)"},
+          {"path": "~/.claude/remote-settings.json", "home_env": "CLAUDE_CONFIG_DIR", "layout": "undocumented"}
+        ],
+        "own": [
+          {"path": "~/.claude/settings.json", "home_env": "CLAUDE_CONFIG_DIR"},
+          {"project": ".claude/settings.json"},
+          {"project": ".claude/settings.local.json"}
+        ]
+      },
+      "env": ["CLAUDE_CODE_MANAGED_SETTINGS_PATH", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE"],
+      "not_seen": "a start with --settings, --safe-mode or --bare, and a folder that is not trusted"
     }
   },
   "session": {
