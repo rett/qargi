@@ -87,6 +87,8 @@ compares them with that page.
 | [`signoff-history-damaged`](#signoff-history-damaged) | feature | 1 | live | A sign-off counts only beside a history that can be read whole |
 | [`signoff-not-taken`](#signoff-not-taken) | feature | 1 | live | A sign-off is written only for a whole review of exactly this head |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
+| [`task-check-missing`](#task-check-missing) | feature | 1 | live | The work of a run is merged only after its task check passed on it |
+| [`task-check-failed`](#task-check-failed) | feature | 1 | live | The work of a run whose task check failed is not merged |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
@@ -739,6 +741,24 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of {branch} have no passing verify: {runs}`
 - Next, for a lead: run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed
+
+### task-check-missing
+
+- Rule: The work of a run is merged only after its task check passed on it.
+- Why: the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
+- Message: `{verb}: {count} run(s) in {branch} have no task check for the work as it stands: {runs}`
+- Next, for a lead: run the command that the line of each run above names (qargi review done RUN), then {verb} again; nothing was merged or changed, and no option passes this
+
+### task-check-failed
+
+- Rule: The work of a run whose task check failed is not merged.
+- Why: the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
+- Message: `{verb}: the task check of the work in {branch} failed ({count} run(s) without a pass): {runs}`
+- Next, for a lead: read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done RUN and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this
 
 ### merge-tree-unexpected
 

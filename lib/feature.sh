@@ -157,6 +157,7 @@ merge_detached() {
   g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $d"
   draft_gate "$t" "$h" "feature merge" "$EXTRA"
   run_verified_gate "$EXTRA" "feature merge"
+  task_check_gate "feature merge" "$h" "$t" "$EXTRA"
   detached_mix "$EXTRA" "$d"
   tok=$( { printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } \
          | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha${EXPECT_TREE:+ expect-tree:sha}" --verb "feature merge" --target "$PROJ:$d")
@@ -195,6 +196,33 @@ run_verified_gate() {
   [ "$n" -gt 0 ] || return 0
   REFUSE_MORE="the refs of the repository were never checked for ${n} run(s) of $1; verify each, then merge:"$'\n'"${lines%$'\n'}"
   refuse feature-merge-unverified verb="$2" branch="$1" count="$n" runs="$(IFS=,; echo "${names[*]}")"
+}
+# task_check_rows TARGET HEAD BRANCH -> TC_CODE and TC_LINES, a line for each run whose work the merge of HEAD (BRANCH) into TARGET brings in without a passing
+# task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed
+task_check_rows() {
+  local out rc=0 kind run br why
+  TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0
+  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" </dev/null 2>&1) || rc=$?
+  case $rc in 0) return 0;; 1) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
+  while IFS=$'\t' read -r kind run br why; do
+    case $kind in
+      failed) TC_CODE=task-check-failed; TC_LINES+=$'\n'"  $run ($br): failed, $why";;
+      missing) TC_CODE=${TC_CODE:-task-check-missing}; TC_LINES+=$'\n'"  $run ($br): $why; qargi review done $run";;
+      *) fail "the task checks could not be read ($out); nothing was changed";;
+    esac
+    TC_N=$((TC_N + 1)); TC_RUNS+=${TC_RUNS:+,}$(printf '%s' "${run##*/}" | tr ',' '_' | cut -c1-200)
+  done <<<"$out"
+}
+# task_check_gate VERB TARGET HEAD BRANCH -> refuses when task_check_rows has a line. No option passes it
+# shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
+task_check_gate() {
+  task_check_rows "$2" "$3" "$4"
+  [ -n "$TC_CODE" ] || return 0
+  REFUSE_MORE="runs without a passing task check:$TC_LINES"
+  DRY_INDEP=1
+  if [ "$TC_CODE" = task-check-failed ]; then refuse task-check-failed verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"
+  else refuse task-check-missing verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"; fi
+  DRY_INDEP=''
 }
 # open_run_gate NAME [WHAT] -> refuses with the count, names and advice for each open run of feature/NAME; WHAT (default "feature NAME") is what the more lines call it.
 # lead_usage.py open-runs lists the same runs as compact-check. A failed inspection or a nested run keeps a run open
@@ -282,6 +310,10 @@ finishable_gate() {
   case $gf in /*) ;; *) gf=$REPO/$gf;; esac
   if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
   [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal, after the graft file as there
+  if [ -z "$cut" ] && [ ! -s "$gf" ] && branch_exists develop; then
+    task_check_rows develop "$h" "$BR"
+    [ -z "$TC_CODE" ] || { codes+=("$TC_CODE"); lines+=$'\n'"  $TC_CODE: $TC_N run(s) whose work the feature holds have no passing task check; clear it: as each line says, or a commit that mends it:${TC_LINES//$'\n'/$'\n'  }"; }
+  fi
   if [ -z "$cut" ]; then
     # the drafts: draft_gate's reading, where finish stops at a fork point or a diff it cannot read, a check that fails here
     if branch_exists develop; then
@@ -1369,6 +1401,7 @@ case $verb in
     esac
     draft_gate "$t" "$h" "feature merge" "$EXTRA"
     run_verified_gate "$EXTRA" "feature merge"
+    task_check_gate "feature merge" "$h" "$t" "$EXTRA"
     detached_mix "$EXTRA" "$BR"
     need_free_wt "$BR"
     # the commits the gates saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
@@ -1513,6 +1546,7 @@ case $verb in
       ov=$(comm -12 <(g diff --ignore-submodules=none --name-only --no-renames "develop...$BR" | sort) <(g diff --ignore-submodules=none --name-only --no-renames "$BR...develop" | sort))
       [ -z "$ov" ] || die "$BR is behind develop, and both changed these files since they parted:"$'\n'"$(printf '%s\n' "$ov" | head -20 | sed 's/^/  /')"$'\n'"run qargi feature sync $NAME_ARG first (resolve any conflict), verify again, then finish. Nothing was changed."
     fi
+    ! branch_exists develop || task_check_gate "feature finish" develop "$h" "$BR"
     # a draft that reached the feature some other way (a merge from before this rule, a commit made on the branch) is not carried into develop either
     if branch_exists develop; then draft_gate "$h" develop "feature finish" "$BR"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."

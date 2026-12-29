@@ -72,4 +72,43 @@ PROF=$(newrun prof feature/one good "test \"\$WANTED\" = yes"); x $DA review app
 x $DA project set app task_check.sandbox none; is "the profile none is refused" 1 "none is refused"
 $DA project unset app task_check.sandbox >/dev/null 2>&1 || no "project unset"
 
+echo "== feature merge"
+f0=$(head_of feature/one)
+x $DA feature merge one agent/bad; is "the broken attempt is not merged" 1 "refused [task-check-failed]" "$T/s/task-checks/"
+x $DA feature merge one agent/good; is "the good one is" 0 "merged agent/good into feature/one"
+fix agent/bad good; f1=$(head_of feature/one)
+x $DA feature merge one agent/bad; is "a fix commit without a check is not merged" 1 "refused [task-check-missing]" "qargi review done $BAD"
+git -C "$R" branch other agent/bad
+x $DA feature merge one other; is "nor the same commit under another name" 1 "refused [task-check-failed]" "(agent/bad): failed"
+[ "$(head_of feature/one)" = "$f1" ] && [ "$f0" != "$f1" ] && ok "and the feature did not move" || no "feature/one moved"
+x $DA review "done" "$BAD"; is "the fix gets a check of its own" 0 "task check: pass"
+g2=$(git -C "$R" commit-tree -p agent/bad~1 -m "the fix, reworded" "agent/bad^{tree}"); git -C "$R" update-ref refs/heads/agent/bad "$g2"
+x $DA feature merge one agent/bad; is "a reworded commit with the same tree keeps the pass" 0 "merged agent/bad into feature/one"
+
+echo "== feature finish after a merge by hand"
+$DA feature start two >/dev/null 2>&1 || no "setup: feature two"
+HAND=$(newrun hand feature/two bad); x $DA review apply "$HAND"; [ "$rc" = 1 ] || no "setup: hand"
+W=$T/two; git -C "$R" worktree add -q "$W" feature/two; git -C "$W" merge -q --no-ff -m "Merge by hand" agent/hand; git -C "$R" worktree remove --force "$W"
+x $DA feature verify two; is "feature verify says before the suite that finish would refuse" 1 "refused [verify-not-finishable]" "task-check-failed"
+x $DA feature verify two --checkpoint; [ "$rc" = 0 ] || no "setup: verify two: $out"
+x $DA feature finish two; { [ "$rc" = 1 ] && grep -qE 'refused \[(feature-runs-open|task-check-failed)\]' <<<"$out"; } && ok "finish refuses it while the run is there" || no "finish with the run: rc=$rc $out"
+x $DA local clean "$HAND"; [ "$rc" = 0 ] && [ ! -e "$HAND" ] || no "setup: clean: $out"
+git -C "$R" branch -D agent/hand >/dev/null 2>&1
+d0=$(head_of develop)
+x $DA feature finish two; is "and after local clean, with the branch gone" 1 "refused [task-check-failed]" "$T/s/task-checks/"
+[ "$(head_of develop)" = "$d0" ] && ok "develop did not move" || no "develop moved"
+rm -rf "$T/s/task-checks"
+x $DA feature finish two; is "a verdict that is gone is missing" 1 "refused [task-check-missing]" "qargi review done $HAND"
+x $DA review "done" "${HAND##*/}"; is "review done checks the applied tip when the branch and the directory are gone" 1 "task check: FAIL"
+W=$T/two; git -C "$R" worktree add -q "$W" feature/two; echo good > "$W/work.txt"; echo good > "$W/hand.txt"; git -C "$W" commit -qam "mend it"; git -C "$R" worktree remove --force "$W"
+git -C "$R" branch agent/hand feature/two
+x $DA review "done" "${HAND##*/}"; is "a mend that is checked" 0 "task check: pass"
+$DA feature verify two >/dev/null 2>&1
+x $DA feature finish two; { [ "$rc" = 0 ] || ! grep -q "task-check" <<<"$out"; } && ok "clears the way for finish" || no "finish after the mend: rc=$rc $out"
+
+echo "== a run from before the task check"
+OLD=$(newrun old feature/one good); x $DA review apply "$OLD"
+jq -c --arg r "$OLD" 'if .run == $r then del(.done) else . end' "$T/s/local-runs.jsonl" > "$T/m" && cat "$T/m" > "$T/s/local-runs.jsonl"
+x $DA feature merge one agent/old; is "has no DONE in the registry and is not merged" 1 "refused [task-check-missing]" "prepared before the task check existed"
+
 [ $fail = 0 ] && echo "task check flow tests passed" || { echo "task check flow tests FAILED"; exit 1; }
