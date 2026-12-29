@@ -6,14 +6,14 @@
   attach.py check-provider [--provider P | --provider-local L --provider-cloud C]
                                                    exit 1 and the reason when a provider named there cannot be used (nothing is written)
   attach.py holds-sign-in < URL                    exit 0: it does, 3: it does not
+  attach.py one-line < JSON     what is not printable written out
   attach.py adopt-plan PROJECT ANSWERS [--methodology M]   print JSON: the safe gaps `qargi project adopt` would close (reads only)
   attach.py adopt-apply PROJECT ANSWERS < PLAN          create what that plan lists (stdin is the plan adopt-plan printed)
 
 detect only reads DIR (files and `git` queries). The draft answers are what `qargi project init` would store; the gaps are what
-the chosen methodology has that the repository lacks (`qargi project adopt` closes the safe ones, as a branch to review); the
-questions are what it could not determine. No provider is the default: models.provider (and the roles' models, which are the provider's)
-is in the draft only when --provider (both surfaces) or --provider-local / --provider-cloud (one runtime per surface) names one; a surface
-without one is a question. Nothing is written by detect or adopt-plan, and nothing about the project goes into its repository.
+the methodology has that the repository lacks (`qargi project adopt` closes the safe ones, as a branch to review); the
+questions are what it could not determine. There is no default provider: models.provider and the roles' models, which are the provider's,
+are in the draft only when a --provider option names one; a surface without one is a question. Nothing is written by detect or adopt-plan, and nothing about the project goes into its repository.
 
 adopt-apply writes exactly two kinds of thing: local branches that did not exist (git branch, never -f), and one commit of
 files that did not exist, made with git plumbing in a temporary index on a new branch, so the checked-out branch, the index
@@ -30,9 +30,18 @@ import provider as PV  # noqa: E402
 import release_layout as RLAY  # noqa: E402  (the headings and the version file of the release flow)
 
 
+# what is read here is read before anyone approved anything, so no program the repository's configuration names may start: no fsmonitor or hook, and no
+# transport, which a missing object of a partial clone would start (GIT_NO_LAZY_FETCH alone is new in git 2.45). Never `git status` or `git diff`: a clean filter has no such switch
+QUIET = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def git_bytes(d, *args):
+    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", d] + list(args), capture_output=True, env=dict(os.environ, **QUIET))
+    return r.stdout if r.returncode == 0 else b""
+
+
 def git(d, *args):
-    r = subprocess.run(["git", "-C", d] + list(args), capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
+    return git_bytes(d, *args).decode("utf-8", "surrogateescape").strip()
 
 
 class Tree:
@@ -51,8 +60,7 @@ class Tree:
     def read(self, rel):
         if rel not in self.files:
             return ""
-        r = subprocess.run(["git", "-C", self.d, "show", "%s:%s" % (self.ref, rel)], capture_output=True)
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+        return git_bytes(self.d, "cat-file", "blob", "%s:%s" % (self.ref, rel)).decode("utf-8", "replace")
 
     def exists(self, rel):
         rel = rel.rstrip("/")
@@ -164,14 +172,30 @@ def integration_ref(d, long_lived, branches):
 
 
 def holds_sign_in(url):
-    """An http address with a user name counts too (often a token), and a password with an unescaped /, at which a parser ends the host."""
-    m = re.match(r"\s*([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)", url, re.I | re.S)
+    """An http address with a user name counts too (often a token), and a password with an unescaped /, at which a parser ends the host. Only ssh and scp-like
+    addresses may name a user. TRANSPORT::ADDRESS hands git's helper an address of any form, so it counts whole."""
+    url = "".join(c for c in url if c.isprintable()).strip()
+    if re.match(r"[a-z][a-z0-9+.-]*::", url, re.I):
+        return True
+    m = re.match(r"([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)", url, re.I) or re.match(r"(https?|ftps?):/*([^/?#]*)(.*)", url, re.I)
     if not m:
         return False
     scheme, authority, rest = m.group(1).lower(), m.group(2), m.group(3)
     user, at, _ = authority.rpartition("@")
     cut = not at and "@" in rest and re.search(r":(?!\d*$)[^\]]*$", authority) is not None
-    return cut or ":" in user or scheme in ("http", "https") and (bool(at) or "?" in rest)
+    return cut or ":" in user or bool(at) and scheme not in SSH or scheme in ("http", "https") and ("?" in rest or "#" in rest)
+
+
+SSH = ("ssh", "git+ssh", "ssh+git")
+
+
+def one_line(value):
+    """A JSON value with every character of its texts that is not printable written out: a repository chooses its file names, branches and version."""
+    if isinstance(value, dict):
+        return {one_line(k): one_line(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [one_line(v) for v in value]
+    return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode("ascii") for c in value) if isinstance(value, str) else value
 
 
 def project_name(d, remote):
@@ -359,7 +383,12 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
     if not top:
         raise SystemExit("qargi: %s is not inside a git repository (a new project: qargi project new)" % d)
     d = os.path.realpath(top)
+    if not d.isprintable():
+        raise SystemExit("qargi: the path of the repository holds a line break or another character that is not printable: %s. Nothing is stored; rename the directory" % ascii(d))
     remote = git(d, "remote", "get-url", "origin")
+    if not remote.isprintable():
+        raise SystemExit("qargi: the address of origin holds a line break or another character that is not printable, so it is not shown and nothing is stored. "
+                         "Look at it with git config --get remote.origin.url | cat -v, and put it right: git remote set-url origin URL")
     branches = sorted(set(b.strip().replace("origin/", "", 1) for b in git(d, "branch", "-a", "--format=%(refname:short)").splitlines()
                           if b.strip() and "HEAD" not in b))
     head = git(d, "symbolic-ref", "--short", "-q", "HEAD")
@@ -378,7 +407,6 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
         "changelog": changelog_info(d, *RLAY.templates(release)),
         "test_command": cmd, "test_command_from": why, "language": language(d), "ci_workflows": ci,
         "files": {f: exists(d, f) for f in ("README.md", "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md", "LICENSE", ".gitignore")},
-        "dirty": bool(git(dpath, "status", "--porcelain")),
         "url": https_url(remote) if remote else "", "env": ev["found"],
     }
     pname = name or project_name(dpath, remote)
@@ -713,6 +741,8 @@ def adopt_apply(project, answers_file, plan):
 def main(argv):
     if argv == ["holds-sign-in"]:
         return sys.exit(0 if holds_sign_in(sys.stdin.read()) else 3)
+    if argv == ["one-line"]:
+        return print(json.dumps(one_line(json.load(sys.stdin))))
     if argv and argv[0] in ("adopt-plan", "adopt-apply"):
         if len(argv) < 3:
             raise SystemExit("usage: attach.py %s PROJECT ANSWERS [--methodology M]" % argv[0])

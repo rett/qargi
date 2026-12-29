@@ -1652,9 +1652,11 @@ PY
     [ "$flow" = plain ] || echo "      a first release: qargi release start $(jq -r '.[] | select(.dest == "VERSION") | .content' <<<"$files" | tr -d '\n') (not built yet)";;
   attach)
     # an existing repository: read it, show what qargi would store and what the methodology has that it lacks; store only after approval
-    dir=. name='' meth=gitflow url='' testc='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
+    dir=. name='' meth=gitflow url='' testc='' force='' DATA='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
-      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
+      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;;
+        --data) exec {DATA}>&1 >/dev/null; shift;;   # for qargi setup: the answers and the token of the plan as one JSON object, and no text
+        --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; -*) usage_die "unknown option $1";; *) dir=$1; shift;; esac
     done
@@ -1719,6 +1721,7 @@ PY
     if [ -n "$stored" ] && [ -n "$force" ]; then repo_path_move "$n" /dev/stdin <<<"$ans" || exit 1; fi
     [ -z "$MOVE_OLD" ] || moved="the rules of $n that ask more ($MOVE_KEYS) would no longer be read by the sessions in $MOVE_OLD: the owner's words are for that too"
     tok=$({ jq -S -c . <<<"$ans"; [ -z "$CHECK_CHANGES" ] || printf '%s\n' "$CHECK_CHANGES"; [ -z "$moved" ] || printf '%s\n' "$moved"; } | plan_token)
+    det=$(python3 -I "$(dirname "$0")/attach.py" one-line <<<"$det") || fail "what was found could not be made ready to print; nothing stored"
     jq -r '"project \(.answers.project) from \(.found.path)\nread from: \(.found.ref | if . == "" then "no commit" else . end) (\(.found.ref_why); the checked-out branch is \(.found.current_branch | if . == "" then "none" else . end), the working tree is not read)\nmethodology: \(.methodology)\nremote (origin as read): \(.found.remote // "none")" + (if (.found.remote // "") != "" and .found.url != .found.remote then "\nrepo.url (normalised to https, no .git, no credentials): \(.found.url)" else "" end) + "\nlong-lived branches: \(.answers.repo.long_lived | join(", "))\nversion: \(.found.version.file // "not found") \(.found.version.value // "")\ntags: \(.found.tags.count) (\(.found.tags.pattern | if . == "" then "no semantic pattern" else . end))\nchangelog: \(.found.changelog.file // "none")\ntest command: \(.found.test_command | if . == "" then "not found" else . end)\nCI workflows: \(.found.ci_workflows | if length == 0 then "none" else join(", ") end)"' <<<"$det"
     [ -z "$stored" ] || gates_lines "$sf"   # the stored answers' gates: they replace the detected test command in the verify verbs
     if [ -n "$stored" ]; then
@@ -1761,6 +1764,7 @@ PY
       exit 0
     fi
     if [ -z "$APPROVED" ]; then
+      [ -z "$DATA" ] || jq -c --arg token "$tok" '{token: $token, answers: .}' <<<"$ans" >&"$DATA"
       echo "stored answers would be:"; jq . <<<"$ans"
       [ -z "$moved" ] || echo "$moved"
       reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")" "" "$n"

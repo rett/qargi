@@ -362,7 +362,8 @@ COMMANDS = {
                             opt("--provider", "the provider the project's agents run on (models.provider, with its models); not stored when omitted (qargi provider list)", "NAME"),
                          opt("--provider-local", "the runtime of the local surface (models.provider.local); use it with --provider-cloud instead of --provider", "NAME"),
                          opt("--provider-cloud", "the runtime of the cloud surface (models.provider.cloud)", "NAME"),
-                            PLAN, APPROVED, opt("--force", "replace the detected answers, keep the rest")],
+                            PLAN, APPROVED, opt("--force", "replace the detected answers, keep the rest"),
+                            opt("--data", "print the token and the answers of the plan as one JSON object and no text, as qargi setup reads them")],
                            desc=("Reads the repository (branches, tags, version and changelog files, test command, CI) and changes nothing in it. Prints the answers it "
                                  "would store, the gaps against the methodology and what it could not determine, and a plan token. With --plan and --approved it "
                                  "stores the answers outside the repository. The safe gaps are closed by qargi project adopt, the rest by hand. It reads the tree of the "

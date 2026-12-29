@@ -175,7 +175,7 @@ class Sync(unittest.TestCase):
         # prefs.py asks git rev-parse `--git-common-dir` for the repository of a work tree
         # doctor.py asks git config `--null` and `--get-regexp` for the keys that can carry a push credential, and git rev-parse `--git-dir` whether
         # git reads the repository, and git cat-file `--batch` for the trust set of the repository's commits (doctor --managed): arguments of git
-        passed_on = {("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        passed_on = {("setup_project.py", "--data"), ("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}
