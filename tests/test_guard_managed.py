@@ -190,7 +190,8 @@ class Managed(TG.HookCase):
                   'echo $K | git commit -q -F -; cat "$(git log -1 --format=%s)"', 'git commit -q -m "$K"; for x in $(git show -s --format=%s); do cat $x; done',
                   "git tag -m \"$K\" t; cat $(git tag -l --format='%(contents:subject)')", "cat \"$(jq -rn '$ENV.K')\"", "x=$(jq -rn '$ENV.K'); cat $x",
                   "cat > Makefile <<'X'\na:\n\tcat $$K\nX\nmake -s", "cat <<'X' | make -s -f -\na:\n\tcat $$K\nX", 'cat <<$K\na\n$K\ncat $K', "cat > g <<'X'\ncat $K\nX\nB=bash; $B g"):
-            self.refused(self.call("Bash", {"command": c}, cwd=self.clone), "expands the variable " + ("OUT" if "OUT" in c else "ENV" if "$ENV" in c else "D" if "$D" in c else "K"), "member-managed-variable")
+            with self.subTest(command=c):
+                self.refused(self.call("Bash", {"command": c}, cwd=self.clone), "expands the variable " + ("OUT" if "OUT" in c else "ENV" if "$ENV" in c else "D" if "$D" in c else "K"), "member-managed-variable")
         for c in ("K=a; cat $K", "for K in a b; do cat $K; done", "read K; echo $K", "ls $HOME", "echo $? $1 $$ $PWD $RANDOM", "awk '{print $NF}' f", "echo by $USER",
                   "git commit -m \"$(cat <<'EOF'\ncosts $five\nEOF\n)\""):
             self.assertEqual(self.call("Bash", {"command": c}, cwd=self.clone), Verdict(0, "", ""), c)
@@ -262,8 +263,8 @@ class Managed(TG.HookCase):
             for where in (w.conf, os.path.dirname(w.conf)):
                 if "/full" in c and where != w.conf:
                     continue
-                r = self.call("Bash", {"command": c % where}, cwd=self.clone)
-                self.assertEqual(r.returncode, 2, (c % where, r))
+                with self.subTest(command=c, where=where):
+                    self.assertEqual(self.call("Bash", {"command": c % where}, cwd=self.clone).returncode, 2)
         for c in ("cp -r " + src + "/other/. %s/" % w.conf, "tar xf a.tar -C " + src, "unzip a.zip -d " + src, "patch -p1 < p", "tar tf %s/a.tar" % w.conf, "D=" + src + "; tar xf a.tar -C $D", "D=%s; tar tf $D/a.tar" % w.conf, "patch --dry-run -d %s < p" % w.conf, "patch -p1 --dry-run -d %s < p" % w.conf,
                   "for D in " + src + "; do unzip a.zip -d $D; done", "tar cf a.tar -C " + src + " other", "tar xf a.tar",
                   "cp -r new/. " + src):
