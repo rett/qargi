@@ -135,6 +135,27 @@ A push answer (lead.push.local, cloud, branch_pattern, merge and release; branch
 .PP
 This guards against slips, not against a lead who goes around it. Not held are a hand edit of the answers file, a git push by hand, other answers through QARGI_CONF or QARGI_HOME, words that are relayed or made up (they are recorded, and whose they are cannot be told), and words fed to qargi lead grant through QARGI_TTY_IN in place of the terminal.
 .SH COMMANDS
+.SS Start here
+.TP
+.B qargi try
+See a first task from start to end, with a prepared stand\-in for the agent: no account, no network.
+.PP
+It makes a throwaway directory, ~/.cache/qargi\-try/N (below XDG_CACHE_HOME when that is set), with a small repository, a signing key and a data directory of its own, and runs the verbs of a task there. The stand\-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi runs the check on the exact tree, and main does not move. The second one is right, and its merge is let in by the signed record of the pass. It takes well under a minute. Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on. Two of the verbs take the owner's words; qargi gives them itself (qargi try: throwaway project), for the project in the directory it has just made and for no other. The stand\-in is a runtime in such a directory only: elsewhere qargi does not know its name. First it checks this machine as qargi doctor does (git, gitleaks, the tools, bubblewrap and the sandboxes). When something is missing it prints that row with its fix and exits 1, with nothing made: there is no mode without the sandbox or the secret scan. Exit 0 only when the first patch was stopped and the second one merged; anything else prints the command that went another way, its output and the place of the logs, and exits 1. Refused in a member run (member\-lead\-verb, exit 2).
+.RS
+.TP
+.B \-\-commands
+print the commands the newest first task ran, in their order; the output of each is in the directory log/ beside them.
+.RE
+.RS
+.TP
+.B \-\-verify\-lines
+print the three commands that check the signed record of the newest first task with ssh\-keygen and a program that shares no code with qargi.
+.RE
+.RS
+.TP
+.B \-\-clean
+remove every directory qargi try made and recorded, and nothing else: one that was replaced, one whose qargi try still runs and what it did not make are left alone, and named.
+.RE
 .SS Set up
 .TP
 .B qargi project
@@ -6583,19 +6604,21 @@ Print the version and the tool's root directory.
 qargi version, or qargi \-\-version, prints the version on the first line and "source: DIR", the tool's root directory, on the second. It changes nothing.
 .SH EXAMPLES
 .PP
-Once per project:
+See it work:
 .nf
-    qargi project template acme > acme.json   # edit it
-    qargi project init acme \-\-answers acme.json
-    qargi provision plan acme\-build    # then apply it with \-\-plan and \-\-approved
+    qargi try                                 # no account, no network
 .fi
 .PP
-One task, cloud:
+Your repository:
 .nf
-    qargi send acme\-build "$BRIEF" \-\-label rename\-verb \-\-asked "use the cloud builder"
-    qargi watch SID    # in the background
-    qargi collect SID ./out
-    qargi review check ./out
+    qargi project attach                      # in it; then with \-\-plan and \-\-approved
+.fi
+.PP
+One task, local:
+.nf
+    RUN=$(qargi local prepare \-\-repo . \-\-base main \-\-slug rename\-verb \-\-role build \-\-task\-file task.md \-\-done "make test" | sed \-n 's/^RUN=//p')
+    qargi local run $RUN && qargi local verify $RUN
+    qargi review check $RUN/out && qargi review apply $RUN
 .fi
 .PP
 A team:
@@ -6603,6 +6626,15 @@ A team:
     qargi team brief acme code\-docs \-\-task "rename the verb" \-\-done "make test" \-\-base develop
     qargi lead status acme
     qargi team check ./run
+.fi
+.PP
+One task, cloud:
+.nf
+    qargi provision plan acme\-build    # once; then apply it with \-\-plan and \-\-approved
+    qargi send acme\-build "$BRIEF" \-\-label rename\-verb \-\-asked "use the cloud builder"
+    qargi watch SID    # in the background
+    qargi collect SID ./out
+    qargi review check ./out
 .fi
 .SH FILES
 .TP

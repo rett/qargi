@@ -262,6 +262,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
+    ("Start here", ["try"]),
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "push-request", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
@@ -272,6 +273,26 @@ GROUPS = [
 ]
 
 COMMANDS = {
+    "try": {
+        "summary": "See a first task from start to end, with a prepared stand-in for the agent: no account, no network",
+        "desc": ("It makes a throwaway directory, ~/.cache/qargi-try/N (below XDG_CACHE_HOME when that is set), with a small repository, a signing key and a data directory of its own, and runs the "
+                 "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi runs the check on the exact tree, "
+                 "and main does not move. The second one is right, and its merge is let in by the signed record of the pass. It takes well under a minute. "
+                 "Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on. "
+                 "Two of the verbs take the owner's words; qargi gives them itself (qargi try: throwaway project), for the project in the directory it has just made and for no other. "
+                 "The stand-in is a runtime in such a directory only: elsewhere qargi does not know its name. "
+                 "First it checks this machine as qargi doctor does (git, gitleaks, the tools, bubblewrap and the sandboxes). When something is missing it prints that row with its fix and exits 1, "
+                 "with nothing made: there is no mode without the sandbox or the secret scan. "
+                 "Exit 0 only when the first patch was stopped and the second one merged; anything else prints the command that went another way, its output and the place of the logs, and exits 1. "
+                 "Refused in a member run (member-lead-verb, exit 2)."),
+        "scripts": ["first_task.py"],
+        "usage": [],
+        "global_opts": False,
+        "opts": [opt("--commands", "print the commands the newest first task ran, in their order; the output of each is in the directory log/ beside them"),
+                 opt("--verify-lines", "print the three commands that check the signed record of the newest first task with ssh-keygen and a program that shares no code with qargi"),
+                 opt("--clean", "remove every directory qargi try made and recorded, and nothing else: one that was replaced, one whose qargi try still runs and what it did not make are left alone, and named")],
+        "examples": ["qargi try", "qargi try --commands", "qargi try --verify-lines", "qargi try --clean"],
+    },
     "project": {
         "summary": "Store the answers about a project, once, outside the repository",
         "desc": ("The answers are the repository, its long-lived branches, the roles that exist (build, write, review, test) "
@@ -4156,10 +4177,13 @@ FILES = [
 ]
 
 WORKFLOW = [
-    ("Once per project", ["qargi project template acme > acme.json   # edit it", "qargi project init acme --answers acme.json",
-                          "qargi provision plan acme-build    # then apply it with --plan and --approved"]),
-    ("One task, cloud", ['qargi send acme-build "$BRIEF" --label rename-verb --asked "use the cloud builder"',
-                         "qargi watch SID    # in the background", "qargi collect SID ./out", "qargi review check ./out"]),
+    ("See it work", ["qargi try                                 # no account, no network"]),
+    ("Your repository", ["qargi project attach                      # in it; then with --plan and --approved"]),
+    ("One task, local", ["RUN=$(qargi local prepare --repo . --base main --slug rename-verb --role build --task-file task.md --done \"make test\" | sed -n 's/^RUN=//p')",
+                         "qargi local run $RUN && qargi local verify $RUN", "qargi review check $RUN/out && qargi review apply $RUN"]),
     ("A team", ["qargi team brief acme code-docs --task \"rename the verb\" --done \"make test\" --base develop",
                 "qargi lead status acme", "qargi team check ./run"]),
+    ("One task, cloud", ["qargi provision plan acme-build    # once; then apply it with --plan and --approved",
+                         'qargi send acme-build "$BRIEF" --label rename-verb --asked "use the cloud builder"',
+                         "qargi watch SID    # in the background", "qargi collect SID ./out", "qargi review check ./out"]),
 ]
