@@ -2752,13 +2752,21 @@ COMMANDS = {
                                 "A call with the member mark (QARGI_MEMBER_RUN) is refused (apply-lead-only, exit 1, nothing applied): a member reports its output and the lead applies it. "
                                 "The last step is the task check, qargi review done, and the exit status is its own: 0 pass, 1 fail, 3 no verdict; the branch is made and stays in each case."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
-            "done": verb("Run the task check: the --done command of a run, in a sandbox, on the tip of its task branch", [("RUN", "dir", True)], [],
+            "done": verb("Run the task check: the --done command of a run, in a sandbox, on the tip of its task branch", [("RUN", "dir", False)],
+                         [opt("--branch", "instead of RUN: the task branch agent/SLUG that no run stands behind (cloud work, or made by hand)", "BRANCH"),
+                          opt("--done", "the check, one command line: for such a branch, for a run that has none, or in place of the one the run has", "COMMAND"),
+                          opt("--why", "with a check that is replaced: the reason, one line of at most 500 characters", "TEXT"),
+                          opt("--project", "with --branch: the project (default: the one of the current directory)", "PROJECT")],
                          desc=("review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its "
                                "name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory "
                                "and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task-check.md says how a check is made to run there. "
                                "The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
+                               "Every branch agent/SLUG needs a pass to be merged. For one that no run stands behind, --branch and --done name its check; --done alone names the check of a run that was prepared "
+                               "before the task check existed. With --why it replaces the check of a run: the old command, the new one and the reason are kept in the registry and the record, and the plans of feature merge and "
+                               "feature finish show them. After a check failed, another command does not stand in for it on the same content (task-check-kept): commit a fix first. "
                                "Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
-                         examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd"]),
+                         examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done --branch agent/fix-names --done 'make test'",
+                                   "qargi review done ./run --done 'make unit' --why 'the first command named a suite that is gone'"]),
             "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
                           [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space or comma, and no . or .. component (repeat for several)", "PATH"),
                            opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],

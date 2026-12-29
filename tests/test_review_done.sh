@@ -109,6 +109,42 @@ x $DA feature finish two; { [ "$rc" = 0 ] || ! grep -q "task-check" <<<"$out"; }
 echo "== a run from before the task check"
 OLD=$(newrun old feature/one good); x $DA review apply "$OLD"
 jq -c --arg r "$OLD" 'if .run == $r then del(.done) else . end' "$T/s/local-runs.jsonl" > "$T/m" && cat "$T/m" > "$T/s/local-runs.jsonl"
-x $DA feature merge one agent/old; is "has no DONE in the registry and is not merged" 1 "refused [task-check-missing]" "prepared before the task check existed"
+x $DA feature merge one agent/old; is "has no DONE in the registry and is not merged" 1 "refused [task-check-missing]" "prepared before the task check existed" \
+  "qargi review done $OLD --done 'COMMAND'"
+x $DA review "done" "$OLD" --done "$CHECK" --why x; is "there is nothing to replace, so no reason either" 2 "has none yet"
+x $DA review "done" --branch agent/old --done "$CHECK"; is "the lead names its check, here by the branch" 0 "task check: pass" "qargi local clean $OLD"
+[ "$(reg "$OLD" '[.done, .done_from, .done_replaced]')" = "$(jq -nc --arg d "$CHECK" '[$d, "lead", null]')" ] && ok "and the registry keeps it" || no "the line of $OLD: $(reg "$OLD" .)"
+x $DA feature merge one agent/old; is "and then it is merged, with that check shown" 0 "check named by the lead: $CHECK" "merged agent/old into feature/one"
+
+echo "== a task branch without a run"
+W=$T/hm; git -C "$R" worktree add -q -b agent/cloud "$W" feature/one; echo good > "$W/work.txt"; echo x > "$W/cloud.txt"; git -C "$W" add -A; git -C "$W" commit -qm "cloud work"; git -C "$R" worktree remove --force "$W"
+x $DA feature merge one agent/cloud; is "is not merged unchecked" 1 "refused [task-check-missing]" "qargi review done --branch agent/cloud --done 'COMMAND'"
+x $DA review "done" --branch agent/cloud; is "the lead has to name the check" 2 "usage: qargi review done"
+x $DA review "done" --branch feature/one --done true; is "and only of a task branch" 2 "usage: qargi review done"
+x $DA review "done" --branch agent/cloud --done "it works, honest"; is "with a command" 2 "is not a command"
+x env QARGI_MEMBER_RUN="$GOOD" $DA review "done" --branch agent/cloud --done true; is "a member names none" 2 "[member-lead-verb]"
+x $DA review "done" --branch agent/cloud --done "grep -q absent cloud.txt"; is "a check that fails" 1 "task check: FAIL"
+x $DA review "done" --branch agent/cloud --done true; is "is not followed by an easier one" 1 "refused [task-check-kept]" "grep -q absent cloud.txt"
+x $DA feature merge one agent/cloud; is "and keeps the branch out" 1 "refused [task-check-failed]"
+fix agent/cloud "good again"
+x $DA review "done" --branch agent/cloud --done "$CHECK"; is "a fix is checked anew" 0 "task check: pass" "qargi feature merge NAME agent/cloud"
+x $DA feature merge one agent/cloud; is "and merged" 0 "check named by the lead: $CHECK" "merged agent/cloud"
+
+echo "== a check that the lead replaces"
+REP=$(newrun rep feature/one good "test -e gone.txt"); x $DA review apply "$REP"; is "a check that names a file that never was fails" 1 "task check: FAIL"
+x $DA review "done" "$REP" --done "$CHECK"; is "a replacement needs a reason" 2 "needs --why"
+x $DA review "done" --branch agent/rep --done "$CHECK"; is "and the run, whose check it is" 1 "is the branch of the run $REP"
+x env QARGI_MEMBER_RUN="$REP" $DA review "done" "$REP" --done true --why x; is "a member replaces none" 2 "[member-lead-verb]"
+x $DA review "done" "$REP" --done "$CHECK" --why "gone.txt was never part of the task"; is "after a failure it is refused for the same content" 1 "refused [task-check-kept]" "test -e gone.txt"
+[ "$(reg "$REP" .done_replaced)" = null ] && ok "and changes nothing" || no "the line of $REP: $(reg "$REP" .)"
+fix agent/rep "good, reworked"
+x $DA review "done" "$REP" --done "$CHECK" --why "gone.txt was never part of the task"; is "on a new commit it counts" 0 "check replaced by the lead: test -e gone.txt -> $CHECK (gone.txt was never part of the task)" "task check: pass"
+[ "$(reg "$REP" '.done_replaced[0] | [.old, .new, .why, .by]')" = "$(jq -nc --arg d "$CHECK" '["test -e gone.txt", $d, "gone.txt was never part of the task", "lead-one"]')" ] && ok "the registry keeps both and the reason" || no "the line of $REP: $(reg "$REP" .)"
+grep -q "review:done-named.*test -e gone.txt" "$T/s/audit.log" && ok "and the audit log" || no "no audit line"
+x $DA review check "$REP/out"; ! grep -q task-block-changed <<<"$out" && ok "the task block of the run is still the one prepare wrote" || no "review check: $out"
+x $DA feature merge one agent/rep; is "the merge shows it" 0 "check replaced by the lead: test -e gone.txt -> $CHECK" "merged agent/rep"
+for r in "$GOOD" "$BAD" "$OLD" "$REP" "$NONE" "$CUT" "$PROF"; do $DA local clean "$r" >/dev/null 2>&1 || $DA local clean "$r" --discard >/dev/null 2>&1; done
+$DA feature sync one >/dev/null 2>&1; $DA feature verify one >/dev/null 2>&1
+x $DA feature finish one; is "and so does the plan of the finish" 0 "check replaced by the lead: test -e gone.txt -> $CHECK (gone.txt was never part of the task)" "plan token:"
 
 [ $fail = 0 ] && echo "task check flow tests passed" || { echo "task check flow tests FAILED"; exit 1; }

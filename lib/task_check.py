@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""The task check: the DONE of a run on the tip of its task branch, in the step sandbox (docs/flow/task-check.md). For lib/review.sh and lib/feature.sh.
-
-  run     runs it, or prints the stored verdict: exit 0 pass, 1 fail, 3 no verdict (nothing is recorded)
-  status  the stored verdict, with the same exits
-  gate    the runs whose work HEAD brings into TARGET without a pass, a line each: missing|failed, run, branch, record or why, tab separated.
-          Exit 0 for none, 1 with lines, 3 when it cannot be told
-  block   what of the task block FILE is not as the registry line on standard input has it: missing, done, scope or nothing
-
-A record is written once, at STATE/task-checks/TREE/DONE_SHA256.PROFILE_SHA256.json; the commit in it is information."""
+"""The task check: the DONE of a task on the tip of its branch, in the step sandbox (docs/flow/task-check.md). For lib/review.sh and lib/feature.sh.
+  run, status  the check, or its stored verdict: exit 0 pass, 1 fail, 3 none (nothing is recorded). Without --run the lead names --done
+  gate   what HEAD brings into TARGET: lines of missing|failed|note, run or branch, branch, text, tab separated. Exit 1 when one is no note
+  owner  the run of a task branch and its DONE, tab separated, or nothing
+  bars   the fail that keeps --done from standing in for another check: exit 1 with its command and log
+  block  what of the task block FILE is not as the registry line on standard input has it: missing, done, scope or nothing
+Every verb exits 3 when it cannot tell."""
 import argparse
 import datetime
 import errno
@@ -16,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -79,6 +78,17 @@ def done_of(row):
     return d if isinstance(d, str) and d else None
 
 
+def replaced(row):
+    r = row.get("done_replaced")
+    return [e for e in r if isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("old", "new", "why"))] if isinstance(r, list) else []
+
+
+def notes(row):
+    if replaced(row):
+        return ["check replaced by the lead: %s -> %s (%s)" % (e["old"], e["new"], e["why"]) for e in replaced(row)]
+    return ["check named by the lead: %s" % done_of(row)] if row.get("done_from") == "lead" else []
+
+
 def applied_of(run, row):
     """{branch, tip, base} or None. The registry line stays after `local clean`, the apply record does not."""
     a = row.get("applied_tip")
@@ -129,6 +139,7 @@ class Box:
 
 
 def record_base(tree, done, box_sha):
+    """The record without its suffix. It is written once; the commit in it is information."""
     return os.path.join(PA.state(), "task-checks", tree, sha(done) + "." + box_sha)
 
 
@@ -154,6 +165,18 @@ def elsewhere(tree, done, box):
     return "; %s in another sandbox profile (%s) is recorded and does not count: the profile of the project is now %s, %s" % (
         "a " + " and a ".join(sorted({r["result"] for r in old})), ", ".join(sorted({"%s %s" % (r["profile"]["id"], r["profile"]["sha256"][:12]) for r in old})),
         box.name, box.sha[:12]) if old else ""
+
+
+def barred(tree, box, dones=None, but=""):
+    """The fail on TREE, in any profile, of one of the commands DONES (None: of every one) that did not pass in the present profile since: an easier
+    command does not stand in for it."""
+    recs = [r for r in records(tree) if r["done"] != but and (dones is None or r["done"] in dones)]
+    good = {r["done"] for r in recs if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
+    return next((r for r in recs if r["result"] == "fail" and r["done"] not in good), None)
+
+
+def earlier(row):
+    return {e["old"] for e in replaced(row)} - {done_of(row)}
 
 
 def read_record(path, tree):
@@ -238,7 +261,7 @@ def execute(a, repo, tree, done, profile, log_path):
     try:
         d = os.path.realpath(d)
         protected = GS.protected_paths(profiles_dir=profiles, private_dir=d, repo_worktree=repo.top, main_worktree=repo.main_top,
-                                       common_git_dir=repo.common, xdg_runtime_dir=xdg, state_dirs=GS.qargi_state_dirs() + [a.run])
+                                       common_git_dir=repo.common, xdg_runtime_dir=xdg, state_dirs=GS.qargi_state_dirs() + ([a.run] if a.run else []))
         GS.check_bind_paths(profile, os.environ.get("HOME"), protected, xdg or "")
         GS.check_binds_exist(profile)
         GS.refuse_root(profile)
@@ -290,6 +313,10 @@ def sandbox_help(a, profile_id):
     out("    how: %s" % os.path.join(os.path.dirname(HERE), PAGE))
 
 
+def again(a):
+    return a.run or "--branch %s --done %s" % (shown(a.branch), shlex.quote(shown(a.done)))
+
+
 def verdict(a, rec, new):
     for p in rec.get("check_files_changed") or []:
         out("the check's own files changed in this series: %s" % shown(p))
@@ -301,14 +328,15 @@ def verdict(a, rec, new):
         out("  | " + line)
     out("  log: %s" % rec["log"]["path"])
     sandbox_help(a, rec["profile"]["id"])
-    out("  next: send the task back, or commit a fix on %s and run qargi review done %s" % (shown(a.branch), a.run))
+    out("  next: send the task back, or commit a fix on %s and run qargi review done %s" % (shown(a.branch), again(a)))
     out("task check: FAIL (exit %d, %s)%s" % (rec["exit"], shown(rec["done"]), "; a fail is final for this tree" if new else
                                                ", as recorded %s; a fail is final for this tree, so nothing was run" % rec.get("ended")))
     return 1
 
 
 def subject(a):
-    row = rows().get(os.path.realpath(a.run))
+    """-> (repository, tree, DONE, registry line)"""
+    row = rows().get(os.path.realpath(a.run)) if a.run else {"done": a.done, "done_from": "lead"}
     if row is None:
         raise NoVerdict("the lead's registry names no run %s" % a.run)
     done = done_of(row)
@@ -316,13 +344,23 @@ def subject(a):
         raise NoVerdict("the lead's registry has no DONE for %s: it was prepared before the task check existed" % a.run)
     repo = GA.Repo(a.repo)
     a.commit = repo.commit(a.commit)
-    return repo, repo.subject(a.commit)[1], done
+    return repo, repo.subject(a.commit)[1], done, row
+
+
+def bar(a, tree, done, row, box):
+    return barred(tree, box, earlier(row)) if a.run else barred(tree, box, but=done)
 
 
 def verb_run(a):
     sig = GA.SIGNALS
-    repo, tree, done = subject(a)
+    repo, tree, done, row = subject(a)
     box = Box(a.sandbox)
+    for line in notes(row):
+        out(shown(line))
+    old = bar(a, tree, done, row, box)
+    if old:
+        out("another check of this tree failed before, and %s does not stand in for it: this one counts from a commit with other content" % shown(done))
+        return verdict(a, old, False)
     base = record_base(tree, done, box.sha)
     sig.install()
     os.makedirs(os.path.dirname(base), mode=0o700, exist_ok=True)
@@ -348,7 +386,7 @@ def verb_run(a):
             log_sha = hashlib.file_digest(f, "sha256").hexdigest()
         secs = int(round(time.monotonic() - begun[1]))
         rec = {"schema": SCHEMA, "result": "pass" if code == 0 else "fail", "exit": code, "tree": tree, "commit": a.commit, "branch": a.branch, "run": a.run,
-               "done": done, "done_sha256": sha(done), "done_from": "registry", "profile": {"id": box.profile["id"], "sha256": box.sha}, "check_files_changed": changed,
+               "done": done, "done_sha256": sha(done), "done_from": row.get("done_from") or "registry", "replaced": replaced(row), "profile": {"id": box.profile["id"], "sha256": box.sha}, "check_files_changed": changed,
                "started": begun[0], "ended": now(), "seconds": secs, "log": {"path": base + ".log", "sha256": log_sha}, "host": host, "tool": tool}
         with sig.held():
             store(rec)
@@ -370,9 +408,9 @@ def verb_run(a):
 
 
 def verb_status(a):
-    _, tree, done = subject(a)
+    _, tree, done, row = subject(a)
     box = Box(a.sandbox)
-    rec = stored(tree, done, box.sha)
+    rec = bar(a, tree, done, row, box) or stored(tree, done, box.sha)
     if rec is None:
         out("task check: none for %s (%s)%s" % (tree[:12], shown(done), elsewhere(tree, done, box)))
         return 3
@@ -400,6 +438,19 @@ def row_slug(row):
     return row.get("slug") if isinstance(row.get("slug"), str) else None
 
 
+def by_hand(tree, commit, branch, box):
+    """The lines of a task branch that no run stands behind: the lead named its check."""
+    recs = records(tree)
+    here = [r for r in recs if r["profile"]["sha256"] == box.sha]
+    failed = barred(tree, box) if any(r["result"] == "pass" for r in here) else next(iter(here), None)
+    if failed:
+        return [("failed", branch, branch, "%s, log %s" % (failed["done"], failed["log"]["path"]))]
+    if not here:
+        return [("missing", branch, branch, "no check of %s%s; qargi review done --branch %s --done 'COMMAND'" % (
+            commit[:12], "".join(elsewhere(tree, d, box) for d in dict.fromkeys(r["done"] for r in recs)), branch))]
+    return [("note", branch, branch, "check named by the lead: %s" % r["done"]) for r in here if r.get("done_from") == "lead"]
+
+
 def problems(repo, target, head, branch, project, box):
     """The task branch needs a pass on its tip. Another applied run whose tip comes in needs one there or on a commit after it: a checked fix counts."""
     table = rows()
@@ -411,7 +462,7 @@ def problems(repo, target, head, branch, project, box):
     if head not in commits:
         return []
     own = own_run(branch, table, applied, repo, project)
-    found = []
+    found = by_hand(commits[head][0], head, branch, box) if own is None and branch.startswith("agent/") else []
     for run, row in table.items():
         a = applied[run]
         if run == own:
@@ -427,14 +478,17 @@ def problems(repo, target, head, branch, project, box):
         where = branch if run == own else a["branch"]
         done = done_of(row)
         if done is None:
-            found.append(("missing", run, where, "its DONE is not in the registry: it was prepared before the task check existed"))
+            found.append(("missing", run, where, "its DONE is not in the registry: it was prepared before the task check existed; "
+                                                 "qargi review done %s --done 'COMMAND'" % run))
             continue
-        recs = [r for r in (stored(t, done, box.sha) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
+        olds = earlier(row)
+        recs = [r for r in ((barred(t, box, olds) if olds else None) or stored(t, done, box.sha) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
         if any(r["result"] == "pass" for r in recs):
+            found += [("note", run, where, n) for n in notes(row)]
             continue
         failed = next((r for r in recs if r["tree"] == commits[at[0]][0]), None)
-        found.append(("failed", run, where, record_base(failed["tree"], done, box.sha) + ".json, log " + failed["log"]["path"]) if failed
-                     else ("missing", run, where, "no check of %s%s" % (at[0][:12], elsewhere(commits[at[0]][0], done, box))))
+        found.append(("failed", run, where, "%s, log %s" % (failed["done"], failed["log"]["path"])) if failed
+                     else ("missing", run, where, "no check of %s%s; qargi review done %s" % (at[0][:12], elsewhere(commits[at[0]][0], done, box), run)))
     return found
 
 
@@ -443,7 +497,26 @@ def verb_gate(a):
     found = problems(repo, repo.commit(a.target), repo.commit(a.head), a.branch, a.project, Box(a.sandbox))
     for row in found:
         out("\t".join(shown(x).replace("\t", " ") for x in row))
-    return 1 if found else 0
+    return 1 if any(row[0] != "note" for row in found) else 0
+
+
+def verb_owner(a):
+    table = rows()
+    run = own_run(a.branch, table, {r: applied_of(r, row) for r, row in table.items()}, GA.Repo(a.repo), a.project)
+    if run:
+        out("%s\t%s" % (run, shown(done_of(table[run]) or "")))
+    return 0
+
+
+def verb_bars(a):
+    repo = GA.Repo(a.repo)
+    row = rows().get(os.path.realpath(a.run)) if a.run else {}
+    if row is None:
+        raise NoVerdict("the lead's registry names no run %s" % a.run)
+    old = barred(repo.subject(repo.commit(a.commit))[1], Box(a.sandbox), (earlier(row) | {done_of(row)}) if a.run else None, a.done)
+    if old:
+        out("%s: %s" % (shown(old["done"]), old["log"]["path"]))
+    return 1 if old else 0
 
 
 def verb_block(a):
@@ -457,7 +530,7 @@ def verb_block(a):
     except OSError:
         out("missing")
         return 0
-    if lines[-1] != "DONE: " + done:
+    if lines[-1] != "DONE: " + (replaced(row) or [{"old": done}])[0]["old"]:
         out("done")
     elif next((x for x in lines if re.match(r"[ \t]*(?:[-*][ \t]+)?SCOPE:", x)), "") != "SCOPE: " + (", ".join(scope or []) or "none"):
         out("scope")
@@ -467,18 +540,14 @@ def verb_block(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="task_check.py", allow_abbrev=False)
     sub = p.add_subparsers(dest="verb", required=True)
-    for verb in ("run", "status", "gate"):
+    for verb, wants in (("run", "repo branch commit"), ("status", "repo commit"), ("gate", "repo branch target head"), ("owner", "repo branch"), ("bars", "repo commit done")):
         s = sub.add_parser(verb)
-        s.add_argument("--repo", required=True)
-        s.add_argument("--branch", required=verb != "status", default="")
-        for o in ("--target", "--head") if verb == "gate" else ("--run", "--commit"):
-            s.add_argument(o, required=True)
-        for o in ("--project", "--sandbox") + (("--base",) if verb != "gate" else ()):
-            s.add_argument(o, default="")
+        for o in ("repo", "branch", "target", "head", "run", "commit", "done", "project", "sandbox", "base"):
+            s.add_argument("--" + o, required=o in wants.split(), default="")
     sub.add_parser("block").add_argument("file")
     a = p.parse_args(argv)
     try:
-        return {"run": verb_run, "status": verb_status, "gate": verb_gate, "block": verb_block}[a.verb](a)
+        return {"run": verb_run, "status": verb_status, "gate": verb_gate, "block": verb_block, "owner": verb_owner, "bars": verb_bars}[a.verb](a)
     except (NoVerdict, GA.Usage, GA.CR.UsageError) as e:
         print("qargi: %s" % ("task check: no verdict: %s; nothing was recorded" % shown(str(e)) if a.verb == "run" else shown(str(e))), file=sys.stderr)
         return 3

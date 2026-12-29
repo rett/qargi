@@ -411,12 +411,13 @@ def _cleaned_tmp(row):
         pin = row["report_scan_sha256"]
         if lifecycle or row.get("class") != "read-only" or not isinstance(pin, str) or not re.fullmatch("[0-9a-f]{64}", pin):
             return False
-    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened", "report_scan_sha256"}
+    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened", "report_scan_sha256",
+                                 "done", "done_from", "done_replaced", "applied_tip"}
     if lifecycle:
         if not _parents_without_links(run) or not _parents_without_links(tmp):
             return False
         extra |= {"lifecycle", "in_session_runtime", "actor", "feature", "medium", "medium_content",
-                  "command_request", "runtime", "model_confirmed", "model", "effort", "repo_profile", "done", "scope", "task_block", "applied_tip"}
+                  "command_request", "runtime", "model_confirmed", "model", "effort", "repo_profile", "scope", "task_block"}
     return _absent_historical_run(row, extra) and _absent(tmp)
 
 

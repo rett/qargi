@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
         return d
 
     def argv(self, run, commit=None, *more):
-        return [sys.executable, "-I", os.path.join(ROOT, "lib", "task_check.py"), "run", "--repo", self.repo, "--run", run, "--commit", commit or self.tip,
+        return [sys.executable, "-I", os.path.join(ROOT, "lib", "task_check.py"), "run", "--repo", self.repo, *(["--run", run] if run else []), "--commit", commit or self.tip,
                 "--branch", "agent/x", "--base", self.base, *more]
 
     def check(self, run, commit=None, *more, **env):
@@ -208,6 +208,29 @@ class Verdicts(Base):
         self.assertEqual(self.private_dirs(), [])
         self.assertNotEqual(subprocess.run(["pgrep", "-f", "^sleep " + nap], stdout=subprocess.DEVNULL).returncode, 0)
 
+    def test_a_replaced_check_does_not_turn_a_fail_round(self):
+        run = self.run_line(done="exit 5")
+        self.assertEqual(self.check(run), 1)
+        self.run_line(done="true", done_from="lead", done_replaced=[{"old": "exit 5", "new": "true", "why": "easier"}])
+        self.assertEqual(self.check(run), 1, self.said)
+        self.assertIn("check replaced by the lead: exit 5 -> true (easier)", self.said)
+        self.assertIn("task check: FAIL (exit 5, exit 5)", self.said)
+        self.assertIsNone(self.record("true"))
+        new = self.commit("a fix", {"tracked.txt": "fixed\n"})
+        self.assertEqual(self.check(run, new), 0, self.said)
+        r = self.record("true", new)
+        self.assertEqual((r["done_from"], [e["old"] for e in r["replaced"]]), ("lead", ["exit 5"]))
+
+    def test_a_branch_without_a_run(self):
+        self.assertEqual(self.check("", None, "--done=test -s tracked.txt"), 0, self.said)
+        r = self.record("test -s tracked.txt")
+        self.assertEqual((r["done_from"], r["run"], r["branch"]), ("lead", "", "agent/x"))
+        new = self.commit("broken", {"tracked.txt": "worse\n"})
+        self.assertEqual(self.check("", new, "--done=grep -q work tracked.txt"), 1)
+        self.assertIn("run qargi review done --branch agent/x --done 'grep -q work tracked.txt'", self.said)
+        self.assertEqual(self.check("", new, "--done=true", QARGI_BWRAP="/bin/false"), 1, self.said)
+        self.assertIn("another check of this tree failed before, and true does not stand in for it", self.said)
+
     def test_two_at_a_time_run_once(self):
         done = "date +%s%N; sleep 1"
         run = self.run_line(done=done)
@@ -295,6 +318,8 @@ class Merge(Base):
                             "--branch", branch, *more], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.stderr, "")
         rows = [line.split("\t") for line in p.stdout.splitlines()]
+        self.notes = [r[3] for r in rows if r[0] == "note"]
+        rows = [r for r in rows if r[0] != "note"]
         self.whys = [r[3] for r in rows]
         self.assertEqual(p.returncode, 1 if rows else 0)
         return [(r[0], os.path.basename(r[1]), r[2]) for r in rows]
@@ -355,7 +380,29 @@ class Merge(Base):
         self.assertEqual(self.gate(), [("missing", os.path.basename(run), "agent/x")])
         old = self.run_line(done=None, **self.applied())
         self.assertEqual(self.gate(), [("missing", os.path.basename(old), "agent/x")])
+        self.assertIn("qargi review done %s --done 'COMMAND'" % old, self.whys[0])
+        self.run_line(done="make a", done_from="lead", **self.applied())
+        self.verdict(self.tip, "make a")
+        self.assertEqual((self.gate(), self.notes), ([], ["check named by the lead: make a"]))
+
+    def test_a_task_branch_without_a_run_needs_a_check_too(self):
         self.run_line(done="make a", **{"class": "read-only"})
+        self.assertEqual(self.gate(), [("missing", "x", "agent/x")])
+        self.assertIn("qargi review done --branch agent/x --done 'COMMAND'", self.whys[0])
+        self.git("branch", "mine")
+        self.assertEqual(self.gate("mine", "mine"), [])
+        self.verdict(self.tip, "make a", done_from="lead")
+        self.assertEqual((self.gate(), self.notes), ([], ["check named by the lead: make a"]))
+        self.verdict(self.tip, "make b", "fail", done_from="lead")
+        self.assertEqual(self.gate(), [("failed", "x", "agent/x")])
+
+    def test_the_fail_of_a_replaced_check_counts_for_its_tree(self):
+        run = os.path.basename(self.run_line(done="make b", done_replaced=[{"old": "make a", "new": "make b", "why": "a\tis gone"}], **self.applied()))
+        self.verdict(self.tip, "make b")
+        self.assertEqual((self.gate(), self.notes), ([], ["check replaced by the lead: make a -> make b (a is gone)"]))
+        self.verdict(self.tip, "make a", "fail", ("mine", "0" * 64))
+        self.assertEqual((self.gate(), self.notes), ([("failed", run, "agent/x")], []))
+        self.verdict(self.commit("a fix", {"tracked.txt": "fixed\n"}), "make b")
         self.assertEqual(self.gate(), [])
 
     def test_an_apply_record_stands_in_for_the_registry_line(self):

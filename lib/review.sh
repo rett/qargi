@@ -11,7 +11,7 @@
 #       for a run whose directory is gone (a reboot that emptied a tmpfs); the same checks: review check of the saved OUT, local verify
 #       --saved ID (the refs against the saved snapshot), the lead's registry for the repository, slug and base. Refused while the run
 #       directory still exists (apply that), and once applied (the saved copy records it, as RUN/applied does).
-#   review.sh done RUN_DIR|ID    the last step of apply, the task check (docs/flow/task-check.md)
+#   review.sh done RUN|--branch BRANCH [--done CMD] [--why TEXT]   the task check
 #   review.sh save RUN [--force]                              the final message of a read-only run (standard input) stored as RUN/out/report.md, with a minimal
 #       manifest.json when OUT has none; the lead's, for a member whose file tool was refused. No overwrite of a report without --force.
 #   review.sh widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT   the lead accepts paths outside the run's SCOPE: a record in its registry line
@@ -573,8 +573,13 @@ apply_series() {
     fi
   done
 }
-RUN_ARG='' BRANCH='' PROJ='' SAVED=''
+RUN_ARG='' BRANCH='' PROJ='' SAVED='' DCMD='' DWHY='' DSET=''
+DUSE="usage: qargi review done RUN [--done COMMAND --why TEXT] | qargi review done --branch agent/SLUG --done COMMAND [--project P]"
 while [ $# -gt 0 ]; do
+  case $verb:$1 in
+    done:--done) need_val "$1" $#; DCMD=$2 DSET=1; shift 2; continue;;
+    done:--why) need_val "$1" $#; DWHY=$2 DSET=1; shift 2; continue;;
+  esac
   case $1 in
     --project) need_val "$1" $#; PROJ=$2; shift 2;; --branch) need_val "$1" $#; BRANCH=$2; shift 2;;
     --from-saved) need_val "$1" $#; SAVED=$2; shift 2;;
@@ -591,15 +596,21 @@ done
 if [ "$verb" = "done" ]; then
   # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
   QARGI_VERB="review done"
-  [ -n "${RUN_ARG%/}" ] && [ -z "$BRANCH$PROJ$SAVED" ] || usage_die "usage: qargi review done RUN"
+  case ${RUN_ARG:+run}:$BRANCH in
+    run:) [ -z "$PROJ$SAVED" ] && { [ -z "$DSET" ] || [ -n "$DCMD" ]; } || usage_die "$DUSE";;
+    :agent/?*) [ -z "$SAVED$DWHY" ] && [ -n "$DCMD" ] || usage_die "$DUSE";;
+    *) usage_die "$DUSE";;
+  esac
   mcrc=0; member_call || mcrc=$?
   case $mcrc in 0) refuse member-lead-verb;; 1) ;; *) member_call_refuse "review done";; esac
   reg_load
-  if ! PRUN=$(reg_id "$RUN_ARG"); then PRUN=$(readlink -m -- "$RUN_ARG") || fail "no such run: $RUN_ARG"; fi
-  reg_has "$PRUN" || fail "the lead's registry names no run $RUN_ARG: nothing was run"
-  actor_run_check "review done" "$PRUN" || exit $?
-  PROJ=$(run_project "$PRUN")
-  [ -z "$PROJ" ] || { valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ]; } || fail "$PRUN was prepared for project $PROJ, which has no stored answers: nothing was run"
+  if [ -n "$RUN_ARG" ]; then
+    if ! PRUN=$(reg_id "$RUN_ARG"); then PRUN=$(readlink -m -- "$RUN_ARG") || fail "no such run: $RUN_ARG"; fi
+    reg_has "$PRUN" || fail "the lead's registry names no run $RUN_ARG: nothing was run"
+    actor_run_check "review done" "$PRUN" || exit $?
+    PROJ=$(run_project "$PRUN")
+  fi
+  [ -z "$PROJ" ] || [ -z "$RUN_ARG" ] || { valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ]; } || fail "$PRUN was prepared for project $PROJ, which has no stored answers: nothing was run"
 fi
 if [ "$verb" = apply ]; then
   PRUN=''
@@ -642,6 +653,17 @@ run_repo_refusal() {
   fi
   return 0
 }
+# done_branch_run: a branch that a run stands behind takes its check from the run: PRUN is set when that run has none yet
+done_branch_run() {
+  local own rc=0 cmd
+  own=$(python3 -I "$QARGI_TOOL/lib/task_check.py" owner --repo "$REPO" --branch "$BRANCH" --project "$PROJ" </dev/null) || rc=$?
+  [ "$rc" = 0 ] || fail "whether a run stands behind $BRANCH could not be read: nothing was run"
+  [ -n "$own" ] || return 0
+  PRUN=${own%%$'\t'*} cmd=${own#*$'\t'}
+  [ -z "$cmd" ] || fail "$BRANCH is the branch of the run $PRUN, whose check is '$cmd': qargi review done $PRUN runs it, and with --done and --why the lead replaces it; nothing was run"
+  actor_run_check "review done" "$PRUN" || exit $?
+}
+if [ "$verb" = "done" ] && [ -n "$BRANCH" ]; then done_branch_run; fi
 # The repository of the run against the selected project's, before anything of the apply is read or resumed (an earlier apply of the run included): a run made from
 # a URL is taken to a project only when the URL is the project's own, whether the project came from the registry or from --project.
 if [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then
@@ -668,16 +690,59 @@ applied_line() {
   [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
   line=$(jq -c --arg b "$2" --arg f "$3" --arg t "$4" '.applied_tip = {branch: $b, base: $f, tip: $t}' <<<"$line") && hit=1
 }
-# done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of lib/task_check.py run
+# done_line RUN COMMAND WHY WHO TREE (a reg_rewrite FN): the run's line gets the check the lead named, and keeps the one it replaces
+done_line() {
+  local r
+  case $line in *"${1##*/}"*) ;; *) return 0;; esac
+  r=$(_reg_run_of)
+  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  line=$(jq -c --arg n "$2" --arg w "$3" --arg by "$4" --arg t "$5" --arg at "$(now)" '
+    (if (.done // "") == "" then . else .done_replaced = ((.done_replaced // []) + [{old: .done, new: $n, why: $w, by: $by, tree: $t, at: $at}]) end)
+    | .done = $n | .done_from = "lead"' <<<"$line") && hit=1
+}
+# done_name RUN BRANCH TIP: the lead's --done ($DCMD, $DWHY) becomes the check of RUN (empty: of a branch without a run), unless another one failed on the content of TIP
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+done_name() {
+  local old='' sb out rc=0 who=${QARGI_LEAD:-$(id -un 2>/dev/null || echo unknown)}
+  [ -z "$1" ] || old=$(reg_get "$1" "done")
+  [ "$old" != "$DCMD" ] || fail "'$DCMD' is the check of $1 already: qargi review done $1 runs it"
+  if [ -n "$old" ]; then
+    [[ $DWHY =~ [^[:space:]] ]] && [[ $DWHY != *[[:cntrl:]]* ]] && [ "${#DWHY}" -le 500 ] || usage_die "replacing the check '$old' needs --why TEXT: the reason in one line, at most 500 characters"
+  else [ -z "$DWHY" ] || usage_die "--why goes with a check that is replaced, and $1 has none yet"; fi
+  if branch_exists "$2"; then done_check "$DCMD" "$REPO" "$2"; else done_check "$DCMD" '' ''; fi
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
+  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" bars --repo "$REPO" --run "$1" --commit "$3" --sandbox "$sb" "--done=$DCMD" </dev/null) || rc=$?
+  case $rc in
+    0) ;;
+    1) REFUSE_MORE="failed on this content, with its log: $out"; refuse task-check-kept branch="$(refusal_text "$2")" commit="${3:0:12}";;
+    *) fail "whether another check failed on ${3:0:12} could not be read: nothing was changed or run";;
+  esac
+  [ -n "$1" ] || return 0
+  reg_rewrite --hit done_line "$1" "$DCMD" "$DWHY" "$who" "$(g rev-parse "$3^{tree}")" || fail "could not record the check in the lead's registry: nothing was changed or run"
+  audit_log "review:done-named" "$1 ${old:+$old -> }$DCMD${DWHY:+: $DWHY}"
+}
+# done_base TIP -> where TIP parted from the feature or long-lived branch nearest to it (empty: none)
+done_base() {
+  local b m n best='' min=''
+  while IFS= read -r b; do
+    m=$(g merge-base "$b" "$1" 2>/dev/null) && [ "$m" != "$1" ] || continue
+    n=$(g rev-list --count "$m..$1") || continue
+    if [ -z "$min" ] || [ "$n" -lt "$min" ]; then min=$n best=$m; fi
+  done < <(g for-each-ref --format='%(refname)' refs/heads/feature/ refs/heads/develop refs/heads/master refs/heads/main)
+  printf '%s' "$best"
+}
+# done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN (empty: the lead's --done) on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of
+# lib/task_check.py run
 done_check_run() {
   local t sb rc=0
-  t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check: apply the run first (qargi review apply)"
+  t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check${1:+: apply the run first (qargi review apply)}"
+  [ -z "$DCMD" ] || done_name "$1" "$2" "$t"
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
-  python3 -I "$QARGI_TOOL/lib/task_check.py" run --repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "$3" --project "$PROJ" --sandbox "$sb" </dev/null 7>&- || rc=$?
+  python3 -I "$QARGI_TOOL/lib/task_check.py" run --repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "${3:-$([ -n "$1" ] || done_base "$t")}" --project "$PROJ" --sandbox "$sb" "--done=$DCMD" </dev/null 7>&- || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   echo "next:"
   echo "  qargi feature merge NAME $2    (NAME: the feature this task belongs to)"
-  echo "  qargi local clean $1$([ -d "$1" ] || echo "   (its directory is gone: once the work is merged, clean drops its record and the saved copy)")"
+  [ -z "$1" ] || echo "  qargi local clean $1$([ -d "$1" ] || echo "   (its directory is gone: once the work is merged, clean drops its record and the saved copy)")"
 }
 # apply_record -> the steps after the branch is built: the journal line, the audit line, the scrub record, the `applied` file of the run (and of its saved copy), the
 # snapshot the run is compared against; the marker is `done` last. Reads RUN SRC SAVED BRANCH sha tip AUTH_LINE npatch amark (set by the apply, or from the marker).
@@ -991,11 +1056,12 @@ case $verb in
     apply_record || exit 1
     done_check_run "$RUN" "$BRANCH" "$sha"; exit $?;;
   "done")
-    RUN=$PRUN
+    RUN=${PRUN:-}
+    if [ -z "$RUN" ]; then done_check_run "" "$BRANCH" ""; exit $?; fi
     [ "$(reg_get "$RUN" class)" != read-only ] || fail "$RUN is a read-only run: its product is a report, and there is nothing to check"
     at=$(reg_json "$RUN" 'if (.applied_tip | type) == "object" then .applied_tip else empty end') || exit 1
     [ -n "$at" ] || at=$(jq -c 'select(.status == "done")' "$(apply_rec_file "$RUN")" 2>/dev/null) || at=''
     [ -n "$at" ] || at=$(jq -nc --arg s "$(reg_get "$RUN" slug)" '{branch: "agent/\($s)", base: "", tip: ""}')
     done_check_run "$RUN" "$(jq -r .branch <<<"$at")" "$(jq -r .base <<<"$at")" "$(jq -r .tip <<<"$at")"; exit $?;;
-  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review done RUN | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
+  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review done RUN [--done COMMAND --why TEXT] | qargi review done --branch agent/SLUG --done COMMAND | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
 esac

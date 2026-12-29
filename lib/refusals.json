@@ -612,26 +612,36 @@
       "next": {"lead": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed", "host": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed"}
     },
     "task-check-missing": {
-      "rule": "The work of a run is merged only after its task check passed on it",
+      "rule": "The work of a task is merged only after its task check passed on it",
       "why": "the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
-      "message": "{verb}: {count} run(s) in {branch} have no task check for the work as it stands: {runs}",
-      "next": {"lead": "run the command that the line of each run above names (qargi review done RUN), then {verb} again; nothing was merged or changed, and no option passes this",
-               "host": "run the command that the line of each run above names (qargi review done RUN), then {verb} again; nothing was merged or changed, and no option passes this"}
+      "message": "{verb}: {count} task(s) in {branch} have no task check for the work as it stands: {runs}",
+      "next": {"lead": "run the command that the line of each task above names (qargi review done), then {verb} again; nothing was merged or changed, and no option passes this",
+               "host": "run the command that the line of each task above names (qargi review done), then {verb} again; nothing was merged or changed, and no option passes this"}
     },
     "task-check-failed": {
-      "rule": "The work of a run whose task check failed is not merged",
+      "rule": "The work of a task whose check failed is not merged",
       "why": "the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox",
       "class": "feature",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
-      "message": "{verb}: the task check of the work in {branch} failed ({count} run(s) without a pass): {runs}",
-      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done RUN and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
-               "host": "read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done RUN and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
+      "message": "{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}",
+      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
+               "host": "read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
+    },
+    "task-check-kept": {
+      "rule": "A task check that failed is not replaced by another one for the same content",
+      "why": "a check that says no would otherwise be answered with an easier one; the lead may correct a check, and then the work it judges is a commit with other content",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "commit": "sha"},
+      "message": "review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run",
+      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content", "host": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content"}
     },
     "merge-tree-unexpected": {
       "rule": "A merge given --expect-tree moves a ref only when the merge has that tree",
