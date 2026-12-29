@@ -7,7 +7,7 @@ import os
 # hermetic removes QARGI_*, this test-only switch included.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest, uuid
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1243,9 +1243,10 @@ class NoneRunner(StepBase):
                 self.assertEqual(self.logtext, "".join("%d\n" % n for n in range(1, 200001)))
 
     def test_a_writer_that_escaped_the_session_holds_nothing_up(self):
-        r = self.step("setsid sh -c 'while echo endless-4104; do :; done' & sleep 0.3", G.parse_profile(G.NONE_BYTES))
+        word = "endless-" + uuid.uuid4().hex   # wait_gone reads the command lines of the whole machine
+        r = self.step("setsid sh -c 'while echo %s; do :; done' & sleep 0.3" % word, G.parse_profile(G.NONE_BYTES))
         self.assertIn(r["reason"], (None, "left-processes"))
-        self.assertTrue(wait_gone("endless-4104"))   # its pipe has no reader any more; a gate that waited for it would never come here
+        self.assertTrue(wait_gone(word))   # its pipe has no reader any more; a gate that waited for it would never come here
 
     def test_a_log_that_takes_no_more_fails_the_step(self):
         if not os.path.exists("/dev/full"):
@@ -1412,7 +1413,9 @@ class Live(StepBase):
         self.assertFalse(alive("sleep 4205.5"))
 
     def test_a_traced_main_process_that_a_signal_stops_is_a_failure_with_that_signal(self):
-        r = self.step("exec python3 -c 'import ctypes, os; ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
+        # A step inherits what the caller of the suite does with the signal, and a blocked one stops nothing.
+        r = self.step("exec python3 -c 'import ctypes, os, signal; signal.signal(10, signal.SIG_DFL); signal.pthread_sigmask(signal.SIG_UNBLOCK, {10}); "
+                      "ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
         self.assertEqual(r["exit"], 138)
         self.assertNotEqual(r["reason"], "error")
 
