@@ -615,6 +615,8 @@ SCRIPTS = SCRIPTS + ("owned_approval.py",)
 # attempts.py changes the lifecycle records of the runs for the verbs of qargi local (its reading commands stay open: ATTEMPTS_READ), and lib.sh, sourced, gives a shell the
 # functions by which those verbs call it (lc) and write the registry; a project may have files of those names too
 SCRIPTS, OWN_ONLY = SCRIPTS + ("attempts.py", "lib.sh"), OWN_ONLY + ("attempts.py", "lib.sh")
+# run_owner.py changes which agent works in which run, and guard.py (qargi __guard) ties the two for whatever input it is given
+SCRIPTS, OWN_ONLY = SCRIPTS + ("run_owner.py", "guard.py"), OWN_ONLY + ("run_owner.py", "guard.py")
 # suite_env.py approved set and forget change the accepted declaration of verify.environment for qargi project; its other commands stay open
 SCRIPTS, OWN_ONLY = SCRIPTS + ("suite_env.py",), OWN_ONLY + ("suite_env.py",)
 # gate.py is qargi gate (only check is open, read as AREA VERB) and gate_merge.py the merge behind gate merge, refused by name whether the file exists yet
@@ -715,7 +717,7 @@ ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
 MANAGED_VERBS = {("agent", "add"), ("agent", "rename"), ("project", "attach"), ("project", "adopt")}   # under --managed the registry of members and the repository of a project say whose the call is
-LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
+LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "reassign"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
 ATTEMPTS_READ = ("check-tmp", "lock-match", "lock-check", "base-sha", "applied", "current", "clean-legacy-report", "clean-product", "product-matches", "verify-product",
                  "clean-check", "clean-check-discard", "clean-pending", "clean-outputs", "legacy-check", "saved-copy", "compare-input", "show", "gate")   # lib/attempts.py READ_COMMANDS: any command added later changes a run's record
 MEMORY_NOTE = "propose it in your report"
@@ -3041,6 +3043,9 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
     "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
     "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
+    "member-run-owner": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN",
+    "member-run-owner-record": "report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN",
+    "member-agent-id": "report it in your task output; the administrator corrects the managed hook or the runtime's definition, and a member is started as an agent of a session, not as the session itself",
     "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project",
     "member-managed-shared": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)",
     "member-managed-record": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)",
@@ -4997,6 +5002,7 @@ def _protected_roots():
     roots.update(saved_runs_roots(P, home))
     roots.update(scrub_ok_roots(P, home))
     roots.update(attempts_roots(P, home))
+    roots.update(state_sub("run-owners", P, home))
     roots.update(approved_roots(P, home))
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
@@ -5225,6 +5231,8 @@ def refusal_text(what, dest, root):
     if root in attempts_roots():
         return OwnReason("%s on %s would change %s, the lead's lifecycle records of the runs (the snapshots the refs are compared with, what was dispatched and whether it "
                          "ended); a member does not write them" % (what, dest, root))
+    if root in state_sub("run-owners"):
+        return OwnReason("%s on %s would change %s, the record of which agent works in which run (lib/run_owner.py); a member does not write it" % (what, dest, root))
     if root in approved_roots():
         return OwnReason("%s on %s would change %s, the lead's approved copies of project answers (qargi local clean accepts changed refs by them); a member does not write "
                          "them: propose the answer in your report" % (what, dest, root))
@@ -8752,6 +8760,11 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             return None
         return OwnReason("lib/attempts.py %s changes the lead's lifecycle record of a run (the refs it is compared with, whether its member ended, what may be removed), and is not "
                          "available to an agent; the commands that only read (show, gate, base-sha) are allowed, written out" % (words[0] if words else "(no command)"))
+    if name == "run_owner.py":
+        return OwnReason("lib/run_owner.py changes the lead's record of which agent works in which run, and is not available to an agent; report in your task output the run "
+                         "you need freed")
+    if name == "guard.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["__guard"]):
+        return OwnReason("qargi __guard is run by the hook: fed by hand it would tie any agent to any run, and it is not available to an agent")
     if name == "suite_env.py":                           # approved set and forget change the accepted declaration; approved get and check, and every other command, do not
         unread = [t for t in words[:2] if any(c in t for c in UNREADABLE)]
         if (words[:1] == ["approved"] and (words[1:2] not in (["get"], ["check"]) or "set" in words[2:] or "forget" in words[2:])) or (unread and unread[0] == words[0]) \
@@ -9510,9 +9523,9 @@ def refuse(hook, reason):
     return deny["exit"]
 
 
-# member_pointer and project_dir_env, both optional, are for --managed alone (lib/managed_member.py).
+# member_pointer and project_dir_env, both optional, are for --managed alone (lib/managed_member.py). agent_pointer, optional too, is for every hook (lib/run_owner.py).
 
-HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "member_pointer", "project_dir_env", "deny", "allow")
+HOOK_KEYS = ("input", "tool_pointer", "command_pointer", "cwd_pointer", "path_pointers", "tool_names", "glob_pointers", "member_pointer", "agent_pointer", "project_dir_env", "deny", "allow")
 
 
 class HookError(Exception):
@@ -9542,7 +9555,7 @@ def hook_problem(h):
         return "barrier.hook.%s is not a key of the hook protocol" % k
     if h.get("input") != "json-stdin":
         return "barrier.hook.input must be \"json-stdin\""
-    for k in ("tool_pointer", "command_pointer") + tuple(k for k in ("cwd_pointer", "member_pointer") if k in h):
+    for k in ("tool_pointer", "command_pointer") + tuple(k for k in ("cwd_pointer", "member_pointer", "agent_pointer") if k in h):
         if not _is_pointer(h.get(k)):
             return "barrier.hook.%s must be a JSON pointer (it starts with /)" % k
     if "project_dir_env" in h and not (isinstance(h["project_dir_env"], str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", h["project_dir_env"])):
@@ -10055,12 +10068,65 @@ def unseen_variable(command):
                      "the command names; refusing the call." % name[:80])
 
 
+# The id of the agent that makes the call, "" when the hook's input has none that can be one, None when the runtime's definition does not say where it is.
+AGENT = [None]
+
+
+def agent_id(hook, data):
+    if not hook.get("agent_pointer"):
+        return None
+    import run_owner
+    try:
+        value = pointer(data, hook["agent_pointer"])
+    except TypeError:
+        value = None
+    return value if isinstance(value, str) and run_owner.AGENT.match(value) else ""
+
+
+def runs_reached(call, need, body):
+    """The runs of the lead's registry that a call which passed every other rule works in: the one it is made in, the one its envelope names and the one its path
+    lies in, for a search also those inside its path. Under the sandbox a file call made in a run is held to that run's box, whatever its path lies in (file_refusal)."""
+    named = {need.run} if need.run else set()
+    boxed = {os.path.realpath(os.path.dirname(body.cwd))} if body else set()
+    rows = dict(registry_rows())
+    if call.kind in ("write", "read", "search") and (call.path or call.kind == "search") and not (need.required and need.run):
+        full = resolve(call.cwd, call.path) if call.path else os.path.realpath(call.cwd)
+        above = [(place, run) for run, row in rows.items() if "cleaned" not in row for place in (run, registered_tmp(row)) if place and inside(full, place)]
+        if above:
+            named.add(max(above, key=lambda x: len(x[0]))[1])
+        if call.kind == "search":
+            named.update(run for run, row in rows.items() if any(place and inside(place, full) for place in (run, registered_tmp(row))))
+    return sorted(boxed | {run for run in named if run in rows and "cleaned" not in rows[run]})
+
+
+def owner_refusal(call, need, body=None):
+    """The refusal of a call in a run of another agent, or None. The last rule of all: it ties the agent to the run, which a call refused anyway must not do."""
+    if AGENT[0] is None:
+        return None
+    runs = runs_reached(call, need, body)
+    if not runs:
+        return None
+    if not AGENT[0]:
+        return with_code("member-agent-id", "qargi guard: the hook's input names no agent, and the call works in the run %s; refusing the call." % runs[0])
+    if len(runs) > 1:
+        return with_code("member-run-owner", "qargi guard: the call reaches more than one run (%s), and an agent works in one run." % ", ".join(runs))
+    import run_owner
+    try:
+        run_owner.claim(AGENT[0], runs[0])
+    except run_owner.Taken as e:
+        return with_code("member-run-owner", "qargi guard: %s." % e)
+    except run_owner.Unusable as e:
+        return with_code("member-run-owner-record", "qargi guard: the record of the agents and their runs: %s; refusing the call." % e)
+    return None
+
+
 def screen(call):
     """judge() with the member sandbox in front: the refusal a call earns, or None."""
     if call.kind not in KINDS:
         clear_caches()
-        run = member_run(call) if MANAGED[0] else None
-        return managed_refusal(run, registered_run(run) if run else None) or judge(call)
+        run = member_run(call) if MANAGED[0] or AGENT[0] is not None else None
+        row = registered_run(run) if run else None
+        return managed_refusal(run, row) or judge(call) or owner_refusal(call, Need(False, "", run, row))
     clear_caches()
     try:
         mark = os.environ.get(MEMBER_MARK)
@@ -10085,7 +10151,8 @@ def screen(call):
                 return with_code("member-box-run", "qargi guard: the current run is closed or cleaned.")
             why, body = file_refusal(call, need), None
             tick()
-        return why or judge(body or call) or (unseen_variable(call.command) if MANAGED[0] and call.kind == "shell" and body is None else None)
+        return (why or judge(body or call) or (unseen_variable(call.command) if MANAGED[0] and call.kind == "shell" and body is None else None)
+                or owner_refusal(call, need, body))
     except TooSlow:
         return with_code("member-box-run", "qargi guard: checking the registry of local runs took longer than %d seconds." % BUDGET)
     except SandboxUnread as e:
@@ -10229,6 +10296,11 @@ def decide(hook):
         except managed_member.Unresolved as e:
             return refuse(hook, with_code(e.code, "qargi guard: %s; refusing the call." % e))
         MEMBER["project"], MEMBER["roles"], CLASS = who.project, who.roles, who.cls
+    AGENT[0] = agent_id(hook, data)
+    if MANAGED[0] and not AGENT[0]:                       # a session started as an agent has the member's name and no id: nothing keeps it apart from the others
+        return refuse(hook, with_code("member-agent-id", "qargi guard: " + (
+            "the definition of the runtime %s does not say where its hook names the agent (barrier.hook.agent_pointer)" % _RUNTIME[0] if AGENT[0] is None else
+            "the hook's input names no agent (%s is missing, empty or no id)" % hook["agent_pointer"]) + "; refusing the call."))
     try:
         call = parse_call(hook, data)
     except GlobTraversal:

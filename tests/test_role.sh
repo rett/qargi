@@ -96,7 +96,7 @@ mkdir -p "$T/scr"
 jq -n --arg r "$T/repo" '{schema:1,project:"prepo",repo:{url:"https://github.com/example/prepo",path:$r,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/prepo.json"
 out=$($DA local prepare --repo "$T/repo" --base main --slug a1 --scratch "$T/scr" --role audit 2>&1); RUN=$(sed -n 's/^RUN=//p' <<<"$out")
 [ "$(cat "$RUN/class" 2>/dev/null)" = read-only ] && [ "$(cat "$RUN/ability")" = audit ] && grep -q '^CLASS=read-only$' <<<"$out" && ok "prepare records the role and its class" || no "prepare: $out"
-guard() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s"},"cwd":"%s"}' "$1" "$RUN/clone" | $DA __guard >/dev/null 2>&1; }
+guard() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s"},"cwd":"%s","agent_id":"%s"}' "$1" "$RUN/clone" "${RUN##*/}" | $DA __guard >/dev/null 2>&1; }
 guard "$RUN/clone/x.txt"; [ $? = 2 ] && ok "under a read-only role of yours the clone is refused" || no "clone write allowed"
 guard "$RUN/out/report.md"; [ $? = 0 ] && ok "and the report is allowed" || no "report refused"
 guard "$RUN/class"; [ $? = 2 ] && ok "a member cannot change the run's class" || no "class file writable"

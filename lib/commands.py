@@ -1679,6 +1679,7 @@ COMMANDS = {
                  "a warning when the ssh-keygen found is not root's, unknown when there is none. "
                  "managed-hooks: whether a setting lets only managed hooks run, or none, so that the hook in a member's own file does not (one row per runtime that has such hooks; its definition names the places and the keys): "
                  "a warning with what to do when one does, unknown when a place cannot be read or is not looked at, ok with the places looked at. While it is not ok no row says strong for that runtime. "
+                 "member-runs: printed only for a runtime whose definition does not say where its hook names the agent of a call, as a warning: two members of one role there can reach each other's run. "
                  "member-sandbox-checkouts: printed only when a registered checkout is not a directory, cannot be resolved, is not an absolute path or is the filesystem root, as fail: it names the project and the setting (repo.path or worktrees.root), or the open run, "
                  "and what is wrong with the path, never the path itself, and for a path that cannot be resolved the fix offers to make it reachable again; it does not cover a checkout that contains a run's directories or TMP; unknown when the registered checkouts cannot be read. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
@@ -2553,6 +2554,12 @@ COMMANDS = {
                                 "or a run already closed or cleaned. Close suggests merging a branch only while it points to this run's private applied tip. A marker alone gives no branch advice. "
                                 "A hint to use qargi ref record --rewrite BRANCH OLD NEW --why ... requires the latest review:apply entry for that branch to match the private tip, identical trees and no recorded rewrite. Not available in a member run."),
                           examples=["qargi local close ./run --applied-by-am"]),
+            "reassign": verb("Free a run for a new agent when the one that worked in it is gone", [("RUN_DIR", "dir")],
+                             desc=("For members that work in the lead's own session, on a runtime whose hook names the agent of a call: the first call that names a run ties the run and the agent to each other, "
+                                   "and the guard then refuses the run to every other agent and every other run to that agent (member-run-owner). An agent that is resumed keeps its id and its run. When it is gone, "
+                                   "this lets go of it: the next agent whose call names the run takes it, and the old one reaches this run and any other one no more. Nothing in the run changes. "
+                                   "It also clears a record of the run that is damaged. Writes an audit line. qargi local clean forgets who worked in the run by itself. Not available in a member run."),
+                             examples=["qargi local reassign ./run"]),
             "clean": verb("Remove a collected, verified run and its temporary directory", [("RUN_DIR", "dir", True)],
                           [opt("--discard", "drop the run on purpose, including untracked files and uncommitted tracked changes, once all of it is archived in <state>/runs-archive. Also drops a run whose output holds no manifest, whose commits were never merged or whose ref comparison fails (verify's outcome is printed as a warning)"),
                            opt("--applied", "clean every run under --scratch whose work is recorded applied (review apply) and merged into a branch other than agent/*; the others are kept and named, one line each (a warning precedes any legacy discard advice), and the exit status is 1 when an applied run was kept"),

@@ -1739,12 +1739,36 @@ class CiAcceptance(unittest.TestCase):
                 tip = git(self.w.repo, 'commit-tree', self.raw_tree(files), '-m', 'raw', *(['-p', tip] if tip else []))
             git(self.w.repo, 'update-ref', ref, tip)
             with self.subTest(name):
-                self.w.ci_both(self.w.s1, key.digest, accepted=False)
+                self.w.ci_both(self.w.s1, key.digest, accepted=False, says=['the record ref has no first root'])
         # The zero id decides whatever order the entries are read in; blobs of this commit that are not in the repository are never read.
         first = dict(good, **{p.replace('/none/', '/%s/' % env): oid for p in good for env, oid in (('aaa', gone), ('mmm', zero), ('zzz', gone))})
         tip = git(self.w.repo, 'commit-tree', self.raw_tree(first), '-m', 'raw')
         git(self.w.repo, 'update-ref', ref, git(self.w.repo, 'commit-tree', self.raw_tree(good), '-m', 'raw', '-p', tip))
         self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='invalid')
+
+    def test_a_ref_without_a_first_root_says_so(self):
+        """The planted file is gone from the tip, so nothing but this line tells why no pass counts."""
+        key, _ = self.w.run('pass')
+        good = self.files(A, key)
+        ref, says = 'refs/check-record/1/%s' % self.tree, 'the record ref has no first root'
+
+        def plant(end):
+            rec = next(p for p in good if p.endswith(end))
+            data = good[rec].replace(b'"env":"none"', b'"env":"zzz"')
+            self.assertNotEqual(data, good[rec])
+            return {rec.replace('/none/', '/zzz/'): data}
+        root, later = plant('.pending.json'), plant('.pass.json')
+        for name, trees, accepted, told in (('a second root', [dict(good, **root), good], False, True), ('no root', [later, good], False, True),
+                                            ('the only root', [root, good], False, False), ('beside the root', [dict(good, **later), good], True, False),
+                                            ('after the root', [good, dict(good, **root), good], True, False), ('pushed again', [good], True, False)):
+            tip = None
+            for files in trees:
+                oids = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in files.items()}
+                tip = git(self.w.repo, 'commit-tree', self.raw_tree(oids), '-m', 'raw', *(['-p', tip] if tip else []))
+            git(self.w.repo, 'update-ref', ref, tip)
+            with self.subTest(name):
+                res = self.w.ci_both(self.w.s1, key.digest, accepted=accepted, says=[says] if told else [])
+                self.assertEqual(any(says in r for r in res.reasons), told)
 
     def test_a_field_of_the_wrong_type_rejects(self):
         """A decision and no traceback, whatever field of a record it is, beside whole records of both principals."""

@@ -247,7 +247,10 @@ class Dispatch(Tree):
             json.dump({"models": {"accept_no_sandbox": {"local": {"claude-code": accepted}}}}, f)
         req = {"surface": "local", "class": "write", "tool_call": {"tool": "Bash", "command": "true", "cwd": cwd}}
         register("claude-code")
-        self.assertEqual(run(self.code, "barrier-check", req, env), (0, {"decision": "allow", "reason": ""}))
+        rc, out = run(self.code, "barrier-check", req, env)
+        self.assertEqual((rc, out["decision"]), (0, "deny"))
+        self.assertIn("[member-agent-id]", out["reason"], "past the sandbox by the exception, and a question names no agent")
+        self.assertFalse(os.path.exists(os.path.join(state, "run-owners")))
         copied = os.path.join(self.tool, "lib", "providers", "copied", "adapter")
         rc, out = run(copied, "barrier-check", req, env)
         self.assertEqual((rc, out["decision"]), (0, "deny"))

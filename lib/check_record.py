@@ -1935,6 +1935,10 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
     reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
     if len(astray) > 5:
         reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
+    if mirror.records and first is None:
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
+                       'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
+                       'with the all-zero id')
     late = late_check(mirror, first)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late)
     for principal, res in sorted(results.items()):

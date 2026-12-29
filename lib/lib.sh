@@ -620,6 +620,10 @@ reg_edit() {
   # Resolving a replacement symlink here could edit a different run's row too.
   if [ "${3:-}" = exact ]; then rr=$1
   else rr=$(readlink -m -- "$1" 2>/dev/null) || return 1; fi
+  # Which agent worked in the run: gone before the line says cleaned, so a clean that stops here is repeated and forgets it again.
+  if [ -e "$DA_STATE/run-owners" ] || [ -L "$DA_STATE/run-owners" ]; then
+    QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" forget "$rr" || return 1
+  fi
   reg_rewrite _reg_edit_line "$rr" "$2" "${3:-}" "$(now)"
 }
 # a line is the run's when its run, resolved as far as it exists (as it is written: exact), is the same path; any other line, a malformed one too, is kept as it is
