@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The install records of install.sh. Every path an install writes is recorded before it is written, so --uninstall removes exactly what
-an install made and nothing else. The records live in the live configuration directory CONF (~/.qargi/config, or QARGI_CONF / QARGI_HOME):
+an install made and nothing else. The records are in the live configuration directory CONF (~/.qargi/config, or QARGI_CONF / QARGI_HOME):
 
   CONF/install.d/shared.manifest            the command, its manual page and completions, the --copy tool copy, the parents they needed
   CONF/install.d/runtime-NAME.manifest      the lead skills of one runtime in its user skills directory
@@ -8,7 +8,7 @@ an install made and nothing else. The records live in the live configuration dir
   CONF/install.lock                         held (flock) by install.sh while a run reads or changes the records
   CONF/install.json                         the tool the user install came from: tool_root, installed_at, version, source (link or copy)
 
-A manifest is text. Its first line is the header: "#qargi-manifest", "2" and KEY=VALUE fields, separated by tabs: kind (runtime, shared or
+A manifest is text. Its header line is "#qargi-manifest", "2" and KEY=VALUE fields, separated by tabs: kind (runtime, shared or
 project), name (the runtime), root (its skills directory; two while a refresh moves it), project (the project directory), data (the --copy
 tool directory) and slot (the fixed path of the command, the man page or a completion). Each further line is one path:
 
@@ -22,30 +22,30 @@ Every line is checked when a manifest is read, and a manifest with one bad line 
 absolute normalized path with no '..', and a place the kind of the manifest allows. A runtime or project manifest holds qargi-* entries
 directly in one of its roots, what is inside them and the parents of a root (a project's inside the project directory); a shared manifest
 holds its slots, its data directory and what is inside it, and their parents; a c line names the configuration directory that holds the
-manifest, or a parent of it. A manifest is written whole: a temporary file in the same directory, flushed to disk, renamed over the old one,
-the directory flushed. An install writes the complete manifest of a part (its old entries and every new one) before it changes anything,
-then acts, then writes the manifest of what it made; an interrupted run leaves a manifest that lists more than is there, which the next run
-reads as its old entries. A link already pointing at its target is left as it is. An uninstall removes the paths, then the manifest.
+manifest, or a parent of it. A manifest is written whole (a flushed temporary file renamed over the old one). An install writes the complete manifest of a part
+(its old entries and every new one) before it changes anything, then acts, then writes the manifest of what it made; an interrupted run
+leaves a manifest that lists more than is there, which the next run reads as its old entries. A link already pointing at its target is
+left as it is. An uninstall removes the paths, then the manifest.
 
 Verbs (install.sh runs them as python3 -I lib/install_record.py VERB; status 1 is a refusal, its reason on stderr):
   state --conf CONF [--data DIR] [--project-key N]
-        the records, one per line: runtime NAME FILE, shared FILE, project NAME FILE (of project N), record TOOL_ROOT SOURCE (install.json)
-  apply --conf CONF [--force] < PLAN
-        install the parts PLAN describes. Every manifest it reads and every path it will write is checked before anything changes.
+        the records, a line each: runtime NAME FILE, shared FILE, project NAME FILE (of project N), record TOOL_ROOT SOURCE
+  apply --conf CONF [--force] [--dry-run --from DIR --tool DIR [--state DIR]] < PLAN
+        install the parts of PLAN, all checked first; with --dry-run only list the paths
+  programs --definitions DIR
+        RUNTIME PROGRAM yes|no: the shipped local runtimes with a user skills directory, and whether PATH has their program
   uninstall --conf CONF [--drop-record] FILE...
         remove what each manifest lists, then the manifest; with --drop-record install.json too; then install.d and the lock once no
         manifest is left, and the c directories once they are empty
-  excludes FILE
-        the lines (/PATH, relative to the project) a project install added to the repository's exclude file
-  record --conf CONF --tool-root DIR --version V --source link|copy
-        write install.json
-apply and uninstall first remove the temporary manifests an interrupted run left in install.d (never read). A record of an older install
-(install.manifest, project-N.manifest in CONF) is not read and not removed.
-PLAN: one item per line, fields separated by tabs. "M FILE KEY=VALUE..." starts a part, recorded in FILE, with the header fields given;
-"D DIR" a directory the part needs (the parents it makes are recorded as P); "L PATH TARGET" a link; "C PATH SRC [NAME...]" a copy of SRC,
-or of the NAMEs inside SRC, at PATH; "c DIR" the configuration directory, or a parent, that this run made. The parts are applied in order.
+  excludes FILE   the lines (/PATH) a project install added to the repository's exclude file
+  record --conf CONF --tool-root DIR --version V --source link|copy   write install.json
+apply and uninstall first remove the temporary manifests an interrupted run left in install.d. An older install's record (install.manifest,
+project-N.manifest in CONF) is neither read nor removed.
+PLAN: one item per line, fields separated by tabs; parts are applied in order. "M FILE KEY=VALUE..." starts a part recorded in FILE; "D DIR"
+a directory it needs (parents made are recorded as P); "L PATH TARGET" a link; "C PATH SRC [NAME...]" a copy of SRC, or of the NAMEs in it,
+at PATH; "c DIR" the configuration directory, or a parent, that this run made.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout as RL  # noqa: E402  keep_metadata: what a replacement keeps of the file it replaces
@@ -552,9 +552,12 @@ def records_dir(conf):
     return d
 
 
-def apply(conf, text, force):
+def apply(conf, text, force, say=None):
+    """Install the parts of the plan text. With say, every check is made and nothing is written: say gets "would write PATH" and "would
+    remove PATH" lines."""
     records = records_dir(conf)
-    tidy(conf)
+    if not say:
+        tidy(conf)
     parts = parse_plan(text, records)
     for part in parts:
         part.old = read(part.path) if os.path.lexists(part.path) else None
@@ -562,6 +565,8 @@ def apply(conf, text, force):
     # every line of every part, before anything changes
     for part in parts:
         made = [("P", d, None) for x in part.dirs for d in to_make(x)]
+        if say and part.header.get("project"):     # a run makes the project directory before this: it and its parents are not recorded
+            made = [x for x in made if under(x[1], part.header["project"])]
         old = part.old.lines if part.old else []
         part.carried = [("P", p, None) for k, p, _ in old if k == "P" and os.path.isdir(p) and any(at_or_above(p, x) for x in part.dirs)]
         entries = [("L", p, t) for p, t in part.links]
@@ -579,6 +584,9 @@ def apply(conf, text, force):
         if part.header.get("kind") == "project":
             old = [p for k, p, _ in (part.old.lines if part.old else []) if k in "LCfd"]
             refuse_tracked(part.header.get("project"), list(part.state) + old)
+    if say:
+        would(conf, records, parts, say)
+        return
     if not os.path.isdir(records):
         os.mkdir(records, 0o700)
     os.chmod(records, 0o700)
@@ -612,6 +620,88 @@ def apply(conf, text, force):
             else:
                 run(["cp", "-r", "--", src, p])
         write(part.path, part.header, part.final)
+
+
+def would(conf, records, parts, say):
+    """What apply() writes and removes for these checked parts."""
+    write_paths, gone = [], []
+    for part in parts:
+        write_paths += [d for k, d, _ in part.final if k == "c" and not os.path.isdir(d)]
+    write_paths += [p for p in (os.path.join(conf, "install.lock"), records) if not os.path.lexists(p)]
+    for part in parts:
+        write_paths.append(part.path)
+        new = {p for _, p, _ in part.final}
+        keep = {p for p, s in part.state.items() if s == "keep"}
+        write_paths += [p for k, p, _ in part.final if (k in "LCfd" and p not in keep) or (k == "P" and not os.path.isdir(p))]
+        for k, p, _ in (part.old.lines if part.old else []):
+            if k in "LCfd" and p not in new and os.path.lexists(p):
+                gone.append(p)
+                pyc = os.path.join(p, "__pycache__")          # remove() takes a copied directory's bytecode with it
+                if k in "Cd" and os.path.isdir(pyc) and not os.path.islink(pyc):
+                    gone += list(tree(pyc))
+    for p in unique(gone):
+        say("would remove " + p)
+    for p in unique(write_paths):
+        say("would write " + p)
+
+
+def compiled(source, pyc):
+    """compileall's own test that pyc is that of source."""
+    want = struct.pack("<4sLL", importlib.util.MAGIC_NUMBER, 0, int(os.stat(source).st_mtime) & 0xFFFFFFFF)
+    try:
+        with open(pyc, "rb") as f:
+            return f.read(12) == want
+    except OSError:
+        return False
+
+
+def would_compile(src, dest):
+    """The bytecode files python -m compileall writes under dest/lib for the sources of src/lib that have none or an older one."""
+    out = []
+    for dp, dns, fns in os.walk(os.path.join(src, "lib")):
+        dns.sort()
+        there = os.path.join(dest, os.path.relpath(dp, src))
+        for n in sorted(fns):
+            if n.endswith(".py"):
+                pyc = importlib.util.cache_from_source(os.path.join(there, n))
+                if src != dest or not compiled(os.path.join(dp, n), pyc):     # a copy run replaces the sources and their bytecode
+                    out += [os.path.dirname(pyc), pyc]
+    return out
+
+
+def would_seed(ship, conf, state):
+    """What `qargi packs seed --install` writes: the baseline packs the library lacks, and the files qargi makes on its first run."""
+    with open(os.path.join(ship, "baseline.json"), encoding="utf-8") as f:
+        packs = json.load(f)["packs"]
+    lib, subs = os.path.join(conf, "packs"), {"skill": "skills", "medium": "media", "generator": "generators"}
+    first = [conf, state] + [os.path.join(conf, n) for n in ("agents.json", "instances.json")] + [os.path.join(state, "sessions.json")]
+    first += [lib] + [os.path.join(lib, n) for n in ("skills", "tools", "links.json", ".lock", ".txn")]
+    added = []
+    for e in packs:
+        name, sub = e["name"], subs[e["kind"]]
+        if os.path.exists(os.path.join(lib, "tools", name + ".json")) or any(os.path.exists(os.path.join(lib, s, name)) for s in subs.values()):
+            continue
+        src, dest = os.path.join(ship, sub, name), os.path.join(lib, sub, name)
+        added += [os.path.join(lib, sub), dest] + [p for _, p, _ in contents(src, dest)] + [os.path.join(dest, ".pack.json")]
+    out = [p for p in first if not os.path.exists(p)] + [p for p in added if not os.path.isdir(p)]
+    if added:
+        out += [os.path.join(state, "audit.log")] + [p for p in [os.path.join(state, "audit.log.lock")] if not os.path.exists(p)]
+    return out
+
+
+def programs(definitions):
+    """(runtime, program, found on PATH) of each shipped local runtime that has a user skills directory and names its lead's program."""
+    out = []
+    for n in sorted(os.listdir(definitions)):
+        if not n.endswith(".json"):
+            continue
+        with open(os.path.join(definitions, n), encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("kind") != "provider" or d.get("surface") != "local" or not ((d.get("resources") or {}).get("skills") or {}).get("user_dir"):
+            continue
+        for p in (d.get("lead_session") or {}).get("programs") or []:
+            out.append((n[:-5], p, shutil.which(p) is not None))
+    return out
 
 
 def run(argv):
@@ -728,6 +818,12 @@ def main(argv):
     a = sub.add_parser("apply")
     a.add_argument("--conf", required=True)
     a.add_argument("--force", action="store_true")
+    a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--from", dest="here", help="with --dry-run: the checkout installed from")
+    a.add_argument("--tool", help="with --dry-run: the tool the install runs from")
+    a.add_argument("--state", help="with --dry-run of a user install: the state directory qargi uses")
+    g = sub.add_parser("programs")
+    g.add_argument("--definitions", required=True)
     u = sub.add_parser("uninstall")
     u.add_argument("--conf", required=True)
     u.add_argument("--drop-record", action="store_true")
@@ -745,8 +841,19 @@ def main(argv):
         if o.verb == "state":
             for row in state(conf, o.data, o.project_key):
                 print(row)
+        elif o.verb == "apply" and o.dry_run:
+            listed = []
+            apply(conf, sys.stdin.read(), o.force, listed.append)
+            more = would_compile(o.here, o.tool)
+            if o.state:                                # a user install: a project one records no tool and seeds no packs
+                more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
+            for x in unique(listed + ["would write " + p for p in more]):
+                print(x)
         elif o.verb == "apply":
             apply(conf, sys.stdin.read(), o.force)
+        elif o.verb == "programs":
+            for name, program, found in programs(o.definitions):
+                print("%s\t%s\t%s" % (name, program, "yes" if found else "no"))
         elif o.verb == "uninstall":
             uninstall(conf, o.files, o.drop_record, print)
         elif o.verb == "excludes":

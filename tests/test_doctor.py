@@ -2054,6 +2054,12 @@ class Install(Base):
         self.assertEqual(c["status"], "warn", c)
         self.assertIn("no user runtime is recorded in install.d", c["detail"])
 
+    def test_the_command_installed_alone_is_ok(self):
+        self.install()
+        c = self.check()
+        self.assertEqual(c["status"], "ok", c)
+        self.assertIn("no user runtime recorded (the command alone", c["detail"])
+
     def test_a_project_install_alone_is_ok(self):
         proj = os.path.join(self.t, "proj")
         self.install("claude-code", project=proj)

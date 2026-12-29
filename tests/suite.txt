@@ -197,6 +197,7 @@ full | par | 2800 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/
 full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/*
 full | par | 550 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py
 full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py
+full | par | 300 | 60 | bash tests/test_install_shows.sh | install.sh lib/install_record.py Makefile tests/hermetic.py lib/providers/*.json
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
 full | par | 1350 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
@@ -414,6 +415,7 @@ fast | par | 300 | 7 | python3 tests/test_ci_carry.py | .github/*
 fast | par | 300 | 14 | python3 tests/test_ci_proof.py | .github/*
 full | par | 800 | 113 | bash tests/test_finish_proof.sh | lib/feature.sh lib/gitflow.sh .github/proof.py .github/proof-commands.txt
 fast | par | 300 | 1 | python3 tests/test_docs_links.py | README.md CONTRIBUTING.md docs/*
+fast | par | 300 | 1 | python3 tests/test_security_policy.py | SECURITY.md CONTRIBUTING.md tests/test_docs_links.py
 fast | par | 300 | 1 | python3 tests/test_legacy_lint.py | lib/* tests/legacy-allowlist.txt
 fast | par | 300 | 2 | python3 tests/test_tree_clean.py | *
 fast | par | 300 | 7 | python3 tests/test_comment_lint.py | lib/* bin/* install.sh .github/* tests/*
