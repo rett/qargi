@@ -1816,19 +1816,20 @@ def _tree_prev(data):
 
 def first_root(history, load=None):
     """Spec 11.4 item 8: the first root of a record ref -> its sha256, or None when there is none. history: for each commit of the
-    ref's first-parent history, oldest first, {path: token} of its record files; load(token) -> bytes, or None for a blob
-    that cannot exist: then there is no first root (default: the token is the bytes). The first commit that adds any record decides: the one root it adds, or no first root when it adds none or several."""
+    ref's first-parent history, oldest first, {path: token} of its record files, the token None for a blob that cannot exist;
+    load(token) -> bytes (default: the token is the bytes). The first commit that adds any record decides:
+    the one root it adds, or no first root when it adds none, several or a None."""
     load = load or (lambda t: t)
     prev = set()
     for files in history:
         cur = set(files.items())
         added = cur - prev
         if added:
+            if any(token is None for _, token in added):
+                return None
             roots = []
             for _, token in added:
                 data = load(token)
-                if data is None:
-                    return None
                 if _tree_prev(data) is None:
                     roots.append(sha256(data))
             return roots[0] if len(roots) == 1 else None
@@ -2067,8 +2068,8 @@ class GitRepo:
         parents = [ln[7:] for ln in head if ln.startswith('parent ')]
         return self.object_format(), tree, parents
 
-    def _ls_tree(self, rev, *paths):
-        args = ['ls-tree', '-r', '-z', '--full-tree', rev] + (['--'] + list(paths) if paths else [])
+    def _ls_tree(self, rev, *paths, recursive=True):
+        args = ['ls-tree'] + (['-r'] if recursive else []) + ['-z', '--full-tree', rev] + (['--'] + list(paths) if paths else [])
         rc, out, err = self.run(*args)
         if rc != 0:
             raise UsageError('cannot list the tree of %s: %s' % (rev, err.decode(errors='replace').strip()))
@@ -2079,6 +2080,22 @@ class GitRepo:
                 mode, typ, oid = meta.decode().split(' ')
                 items.append((mode, typ, oid, path.decode('utf-8', 'surrogateescape')))
         return items
+
+    def _record_tree(self, rev):
+        """_ls_tree of the whole tree of a commit of a record ref. git lists nothing at all when a directory has the all-zero id; here
+        such a directory is an entry of type tree."""
+        try:
+            return self._ls_tree(rev)
+        except UsageError:
+            items, todo = [], [(rev, '')]
+            while todo:
+                oid, at = todo.pop()
+                for mode, typ, o, path in self._ls_tree(oid, recursive=False):
+                    if typ == 'tree' and o.strip('0'):
+                        todo.append((o, at + path + '/'))
+                    else:
+                        items.append((mode, typ, o, at + path))
+            return items
 
     def _blobs(self, oids):
         """{oid: bytes} through one `git cat-file --batch`."""
@@ -2116,7 +2133,7 @@ class GitRepo:
     def tree_files(self, rev):
         """{path: bytes, or None for an entry that is not a regular blob or has the all-zero id, which names no object} of REV's whole tree."""
         items = [(path, oid if typ == 'blob' and mode in ('100644', '100755') and oid.strip('0') else None)
-                 for mode, typ, oid, path in self._ls_tree(rev)]
+                 for mode, typ, oid, path in self._record_tree(rev)]
         blobs = self._blobs(oid for _, oid in items if oid)
         return {path: blobs[oid] if oid else None for path, oid in items}
 
@@ -2131,15 +2148,14 @@ class GitRepo:
         commits = out.decode().split()
         if commits and self.subject(commits[0])[2]:
             raise UsageError('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
-        history = []
-        for c in commits:
-            history.append({path: oid for mode, typ, oid, path in self._ls_tree(c)
-                            if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME_RE.fullmatch(path.rsplit('/', 1)[1])})
+        trees = [self._record_tree(c) for c in commits]
+        if any(typ == 'tree' for items in trees for _, typ, _, _ in items):   # what such a commit added cannot be known
+            return None
+        history = [{path: oid if oid.strip('0') else None for mode, typ, oid, path in items
+                    if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME_RE.fullmatch(path.rsplit('/', 1)[1])} for items in trees]
         cache = {}
 
         def load(oid):
-            if not oid.strip('0'):
-                return None
             if oid not in cache:
                 cache.update(self._blobs([oid]))
             return cache[oid]

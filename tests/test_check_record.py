@@ -1696,11 +1696,13 @@ class CiAcceptance(unittest.TestCase):
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=['no ordinary file: ', rec])
 
     def raw_tree(self, files):
-        """The tree of {path: blob oid}, written as it is: the index refuses the all-zero id."""
+        """The tree of {path: blob oid}, written as it is: the index refuses the all-zero id. A path that ends in / names a tree."""
         here, below = {}, {}
         for path, oid in files.items():
             head, _, rest = path.partition('/')
-            if rest:
+            if path.endswith('/') and not rest:
+                here[head] = (b'40000', oid)
+            elif rest:
                 below.setdefault(head, {})[rest] = oid
             else:
                 here[head] = (b'100644', oid)
@@ -1722,6 +1724,27 @@ class CiAcceptance(unittest.TestCase):
             git(self.w.repo, 'update-ref', ref, tip)
             with self.subTest(verdict=verdict, n=len(trees)):
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict=verdict)
+
+    def test_a_directory_with_the_all_zero_id_rejects(self):
+        """git lists nothing of a tree with one. In any commit of the history it leaves the first root unknown."""
+        key, _ = self.w.run('pass')
+        good = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in self.files(A, key).items()}
+        ref, zero, gone = 'refs/check-record/1/%s' % self.tree, '0' * 40, 'e' * 40
+        at = next(p for p in good if p.endswith('0001.pass.json'))
+        for name, trees in (('a stray one', [dict(good, **{'x/': zero})]), ('one below others', [dict(good, **{'x/y/z/': zero})]),
+                            ('at the place of a record', [dict({p: o for p, o in good.items() if p != at}, **{at + '/': zero})]),
+                            ('first in the history', [dict(good, **{'x/': zero}), good]), ('later in the history', [good, dict(good, **{'x/': zero}), good])):
+            tip = None
+            for files in trees:
+                tip = git(self.w.repo, 'commit-tree', self.raw_tree(files), '-m', 'raw', *(['-p', tip] if tip else []))
+            git(self.w.repo, 'update-ref', ref, tip)
+            with self.subTest(name):
+                self.w.ci_both(self.w.s1, key.digest, accepted=False)
+        # The zero id decides whatever order the entries are read in; blobs of this commit that are not in the repository are never read.
+        first = dict(good, **{p.replace('/none/', '/%s/' % env): oid for p in good for env, oid in (('aaa', gone), ('mmm', zero), ('zzz', gone))})
+        tip = git(self.w.repo, 'commit-tree', self.raw_tree(first), '-m', 'raw')
+        git(self.w.repo, 'update-ref', ref, git(self.w.repo, 'commit-tree', self.raw_tree(good), '-m', 'raw', '-p', tip))
+        self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='invalid')
 
     def test_a_field_of_the_wrong_type_rejects(self):
         """A decision and no traceback, whatever field of a record it is, beside whole records of both principals."""

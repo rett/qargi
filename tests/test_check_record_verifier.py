@@ -843,14 +843,14 @@ class CI(unittest.TestCase):
 
     def test_a_field_of_the_wrong_type_crashes_nothing(self):
         """Each part of the ci mode that reads the records, on a record with one value of another kind, beside whole records."""
-        class Stored:   # the mirror's files as ls_tree and blob show them; everything else is the repository's
+        class Stored:   # the mirror's files as record_tree and blob show them; everything else is the repository's
             def __init__(self, git, files):
                 self.git, self.files = git, files
 
             def __getattr__(self, name):
                 return getattr(self.git, name)
 
-            def ls_tree(self, rev, *paths, **kw):
+            def record_tree(self, rev):
                 return [('100644', 'blob', sha(d), p) for p, d in self.files.items()]
 
             def blob(self, oid):

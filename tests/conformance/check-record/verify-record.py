@@ -279,6 +279,21 @@ class Git:
             items.append((mode, typ, oid, path.decode('utf-8', errors='surrogateescape')))
         return items
 
+    def record_tree(self, rev):
+        """ls_tree of a commit of a record ref; a directory with the all-zero id, at which git lists nothing, is an entry of type tree."""
+        try:
+            return self.ls_tree(rev)
+        except Usage:
+            items, todo = [], [(rev, '')]
+            while todo:
+                oid, at = todo.pop()
+                for mode, typ, o, path in self.ls_tree(oid, recursive=False):
+                    if typ == 'tree' and o.strip('0'):
+                        todo.append((o, at + path + '/'))
+                    else:
+                        items.append((mode, typ, o, at + path))
+            return items
+
     def blob(self, oid):
         if oid not in self.blobs:
             rc, out, err = self.run('cat-file', 'blob', oid)
@@ -1075,7 +1090,7 @@ class Mirror:
 
     def __init__(self, git, commit):
         self.keys, self.records, self.stray = {}, {}, []
-        for mode, typ, oid, path in git.ls_tree(commit):
+        for mode, typ, oid, path in git.record_tree(commit):
             parts = path.split('/')
             if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755') or not oid.strip('0')
                     or not (parts[0] == 'root' or OID.match(parts[0])) or not HEX64.match(parts[1])
@@ -1133,9 +1148,9 @@ def misplaced(mirror, tree):
     return out
 
 
-def record_set(git, commit):
-    """{(path, blob oid)} of the record files of a record ref commit."""
-    return {(path, oid) for mode, typ, oid, path in git.ls_tree(commit)
+def record_set(items):
+    """{(path, blob oid)} of the record files among the entries of a record ref commit."""
+    return {(path, oid) for mode, typ, oid, path in items
             if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME.match(path.rsplit('/', 1)[1])}
 
 
@@ -1150,9 +1165,11 @@ def _tree_prev(data):
 
 def first_root(git, ref):
     """Spec 11.4 item 8: the sha256 of the first root of the record ref's first-parent history, or None when there is none."""
+    history = [git.record_tree(commit) for commit in git.first_parent_history(ref)]
+    if any(typ == 'tree' for items in history for _, typ, _, _ in items):   # what such a commit added cannot be known
+        return None
     prev = set()
-    for commit in git.first_parent_history(ref):
-        cur = record_set(git, commit)
+    for cur in map(record_set, history):
         added = cur - prev
         if added:
             if any(not oid.strip('0') for _, oid in added):   # the all-zero id names no object
