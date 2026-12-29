@@ -819,7 +819,7 @@ die() { echo "qargi: $*" >&2; exit 1; }
 fail() { echo "qargi: $*" >&2; exit 1; }
 url_signed_in() { # URL
   local rc=0
-  printf '%s' "$1" | python3 -I "$QARGI_TOOL/lib/attach.py" holds-sign-in || rc=$?
+  printf '%s' "$1" | python3 -I "$(dirname "$0")/attach.py" holds-sign-in || rc=$?
   case $rc in 0) return 0;; 3) return 1;; *) fail "whether the address of the repository holds a sign-in could not be told; nothing was done";; esac
 }
 # no_commit_why GIT OID -> for a caller that could not get the commit OID leads to (GIT is its function that runs git in the repository): `points at no commit`
