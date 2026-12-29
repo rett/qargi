@@ -154,6 +154,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A step of `qargi gate` can no longer empty the log of its run. The log file itself was the output of a step, so `: > /proc/self/fd/1`, and `> /dev/stdout` without any such aim, erased what the step and the steps before it had written, and the signed hash covered only the rest. The output goes through a pipe that the gate copies to the log. The verdict never depended on the log. A step whose output cannot be written to the log fails (`error`).
 - The conformance suite checks that `run` and `merge` refuse a tree with a submodule entry below any directory with exit 2 and leave no record, ref or clone behind (fixture X12). `qargi gate` already did.
 - A push request sees a submodule that a `.gitmodules` hides. With `ignore = all` for its path in the checkout, a commit that adds or moves a submodule was in none of the listings that `qargi push-request` checks, so it passed the rule that refuses submodules, the rule for drafts and the paths of `push_request.owner_first`. Each refuses it now.
+- The plan of a merge and the draft gate see a submodule that a `.gitmodules` hides with `ignore = all`: `feature merge`, `feature finish`, `release finish` and `upstream sync` did not list it in the plan that is approved, and one under `.qargi-drafts/` was not refused. The notes on overlapping files, `upstream review`, `release start`, `release site` and `upgrade` list it too.
 
 ## [0.3.24] - 2026-12-23
 
