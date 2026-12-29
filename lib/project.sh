@@ -368,7 +368,15 @@ def need(cond, msg):
 need(c.get("schema") == 1, "schema must be 1")
 need(re.fullmatch(r"[a-z][a-z0-9]{0,23}", c.get("project", "") or ""), "project: one lower-case token (letters, digits)")
 repo = c.get("repo", {})
-need(isinstance(repo.get("url"), str) and repo["url"] and "OWNER/REPO" not in repo["url"], "repo.url is required (replace the placeholder)")
+url = repo.get("url")
+need(isinstance(url, str) and "OWNER/REPO" not in url, "repo.url is required (replace the placeholder; an empty string says that the repository has no URL)")
+if url == "":
+    # without a URL the project is this machine's alone. Only a provider that surely serves no cloud surface counts as none: one that cannot be resolved may
+    try: _cl = provider.resolve_project(c, "cloud")[0]
+    except provider.NoProvider: _cl = None
+    except provider.ProviderError: _cl = "one that cannot be resolved"
+    need(_cl is None, "repo.url is required while the project has a cloud runtime (%s): a cloud agent clones the repository from it" % _cl)
+    need(isinstance(repo.get("path"), str) and repo["path"], "repo.path is required while repo.url is empty: nothing else says which repository it is")
 ll = repo.get("long_lived", [])
 need(isinstance(ll, list) and ll and all(isinstance(x, str) and x for x in ll), "repo.long_lived: the branches no agent may ever touch (e.g. master, develop)")
 # methodology: the name of a methodology (qargi methodology list) that passes qargi methodology check; absent means gitflow
@@ -1706,7 +1714,7 @@ PY
       jq -r --argjson det "$det" '
         [["repo.url", .repo.url, $det.answers.repo.url], ["repo.long_lived", (.repo.long_lived | join(",")), ($det.answers.repo.long_lived | join(","))],
          ["repo.path", .repo.path, $det.answers.repo.path], ["test_command", .test_command, $det.answers.test_command], ["methodology", .methodology, $det.answers.methodology]]
-        | map(select(.[2] != null and .[1] != .[2])) | if length == 0 then "  no difference" else .[] | "  \(.[0]): stored \(.[1] // "(missing)" | tojson), detected \(.[2] | tojson)" end' "$sf"
+        | map(select(.[2] != null and .[2] != "" and .[1] != .[2])) | if length == 0 then "  no difference" else .[] | "  \(.[0]): stored \(.[1] // "(missing)" | tojson), detected \(.[2] | tojson)" end' "$sf"
       miss=$(jq -r --argjson det "$det" '. as $s | [$det.answers | paths(type != "object") | select(.[-1] | type == "string") | select(. as $p | $s | getpath($p) == null) | join(".")] | .[]' "$sf")
       if [ -n "$miss" ]; then echo "  answers the current schema wants and the stored file lacks (--force adds them with defaults):"; sed 's/^/    - /' <<<"$miss"; fi
     fi

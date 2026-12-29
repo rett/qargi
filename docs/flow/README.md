@@ -101,7 +101,9 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
 - `qargi project new NAME [--dir DIR] [--param test_command='make test'] [--url URL]` starts a new
   project on the methodology's branches with its generic files.
 - `qargi project attach [DIR]` reads an existing repository, shows the answers it would store and the
-  gaps against the methodology, and changes nothing in the repository.
+  gaps against the methodology, and changes nothing in the repository. A repository without an `origin` remote is stored with an empty
+  `repo.url`: a project of this machine only. It cannot name a cloud runtime, and the verbs that need the URL (`provision`, `start`,
+  `send`, `credential`, `lead grant`, `release publish`) refuse it (`project-no-url`) until `qargi project set PROJECT repo.url URL`.
 - `qargi project adopt PROJECT` closes the safe gaps of an attached repository: it creates the missing long-lived
   branches locally and writes the missing methodology files as one commit on `agent/adopt-<methodology>` for you to review.
   It never overwrites a file or pushes; changelog format, tag format and CI content stay yours. What the project

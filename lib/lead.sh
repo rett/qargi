@@ -231,7 +231,7 @@ status() {
 }
 
 grant() {
-  member_refuse; need_tty; ant_ok
+  member_refuse; need_tty; need_repo_url "$PROJECT" "lead grant"; ant_ok
   jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "$PROJECT defines no teams, so there is no lead to grant"
   lead_state
   [ -n "$INST" ] || die "the lead is not provisioned yet: qargi provision plan $LEAD, then apply it"

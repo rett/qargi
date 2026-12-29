@@ -20,6 +20,7 @@ case $verb in
     PROJECT=${1:-}; shift || true; ALLOW=''
     [ "${1:-}" = --allow-write-token ] && ALLOW=1
     valid_project "$PROJECT" || usage_die "usage: cred.sh check PROJECT [--allow-write-token]"
+    need_repo_url "$PROJECT" "credential check"
     f=$(cred_file "$PROJECT"); [ -n "$f" ] || die "the project has no repo.credential_file: nothing to check (public repositories need none)"
     url=$(jq -r .repo.url "$DA_CONF/projects/$PROJECT.json")
     case $url in https://*) ;; *) die "a credential file is for https repository URLs";; esac
@@ -75,6 +76,7 @@ case $verb in
     export PLAN_ARG ASKED
     PCFG=$DA_CONF/projects/$PROJECT.json; [ -f "$PCFG" ] || die "no stored answers for $PROJECT"
     jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "project $PROJECT defines no teams, so it has no lead to grant"
+    need_repo_url "$PROJECT" "credential setup"
     url=$(jq -r .repo.url "$PCFG"); slug=${url#https://github.com/}; slug=${slug%.git}
     printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || die "the repository URL is not a github.com/OWNER/REPO URL: $url"
     tmp=$(mktemp -d); chmod 700 "$tmp"; trap 'rm -rf "$tmp"' EXIT

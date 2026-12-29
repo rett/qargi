@@ -1144,6 +1144,12 @@ except OSError as e:
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# need_repo_url PROJECT VERB: for a verb that hands the repository to a cloud agent or asks its host about it, before it calls either. A name with no stored
+# answers passes: the verb says that itself.
+need_repo_url() {
+  if jq -e '.repo.url == ""' "$DA_CONF/projects/$1.json" >/dev/null 2>&1; then refuse project-no-url verb="$2" project="$1"; fi
+}
+
 # A cloud call that fails on an expired login should say so.
 ant_ok() {
   ant auth status >/dev/null 2>&1 || die "ant is not logged in (run: ant auth login${QARGI_CLOUD_PROJECT:+, or: qargi cloud login $QARGI_CLOUD_PROJECT})"

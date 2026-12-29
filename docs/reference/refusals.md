@@ -256,6 +256,7 @@ compares them with that page.
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
 | [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
+| [`project-no-url`](#project-no-url) | project-rule | 1 | live | A verb that needs the repository's address on a host runs only on a project that has one |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
@@ -2371,6 +2372,15 @@ compares them with that page.
 - Message: `the weakening of the attribution rule has no plan token and owner's words that cover it`
 - Next, for a lead: show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter
 - Printed at 2 sites; the catalogue lists them.
+
+### project-no-url
+
+- Rule: A verb that needs the repository's address on a host runs only on a project that has one.
+- Why: a cloud agent clones the repository from its URL and a release is published at it; a project whose repo.url is empty is on this machine only.
+- Exit 1, live.
+- Fields: `verb` (verb), `project` (label).
+- Message: `{verb} needs the URL of the repository, and {project} has none stored (repo.url is empty)`
+- Next, for a lead: give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)
 
 ## Class release
 
