@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Two pages for newcomers, [The first task, step by step](docs/start/first-task.md) and [Your own repository](docs/start/own-repository.md). The commands that attach a repository and add members moved from the README to the second page.
 - The page [Check a record without qargi](docs/start/check-a-record.md) walks through the example records with `ssh-keygen` and the reference verifier, says what each check proves and what neither does, and how a record relates to SLSA provenance and in-toto attestations.
 - `examples/check-record/` holds a small repository made with git alone (`make-repo.sh`), a signed pass and a signed fail record of it, and the public key that checks them. `ssh-keygen` and the reference verifier check the records on a machine without qargi.
 - `qargi setup [DIR]` sets qargi up for a repository of yours with one plan and one approval. It prints what it found (name, branches, test command, agent program, remote) with the option that changes each, and every command the approval stands for: `qargi project attach`, and `qargi agent add` for a worker and a reviewer when the runtime keeps member files. It gives no approval itself. The token covers the commit read, the answers, the agent program and the commands. What it cannot decide is named with the option to add, and there is no token until then. After a step that failed it says what is stored, and running it again plans what is left. Refused in a member run.

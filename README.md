@@ -24,20 +24,8 @@ For a Codex lead, install skills in `~/.codex/skills` ([setup](docs/members-and-
 ./install.sh --user --runtime codex
 ```
 
-Attach an existing repository (or use `qargi project new myproject`). Each prints a plan and a token to apply with `--plan TOKEN --approved "<your words>"`; `--provider-local` names the members' runtime. Add a worker and a read-only reviewer:
-
-```sh
-qargi project attach ~/src/myproject --name myproject \
-  --provider-local claude-code
-qargi agent add worker --project myproject
-qargi agent add reviewer --project myproject
-```
-
-For Codex, attach with `--provider-local codex`. It keeps no member files, so `agent add` refuses it; each task is a run: `qargi local prepare --task-file F --done C ...`, then `qargi local run RUN`.
-
-```sh
-qargi project attach ~/src/other --name other --provider-local codex
-```
+To set up a repository of your own, see [Your own repository](docs/start/own-repository.md); the commands one by one are under
+[The same by hand](docs/start/own-repository.md#the-same-by-hand).
 
 The lead drives the feature loop from an agent session in the repository:
 

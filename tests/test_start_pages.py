@@ -5,10 +5,16 @@ Run: python3 tests/test_start_pages.py"""
 import hermetic  # first: scrubs the caller's environment
 import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+import commands as C
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORD_PAGE = "docs/start/check-a-record.md"
+FIRST_PAGE, OWN_PAGE = "docs/start/first-task.md", "docs/start/own-repository.md"
 # a new outside link is added here only after somebody read the page it names
 LINKS = {
+    FIRST_PAGE: set(),
+    OWN_PAGE: set(),
     RECORD_PAGE: {
         "https://slsa.dev/spec/",
         "https://slsa.dev/spec/v1.2/build-provenance",
@@ -47,6 +53,35 @@ def steps(text):
 def outside_links(text):
     prose = re.sub(r"(`+)(?:(?!\1).)+?\1", "", FENCE.sub("", text))
     return set(re.findall(r"https?://[^\s)>\]]+", prose))
+
+
+def commands_of(text):
+    """The words of every qargi command in the code blocks of sh and the code spans of TEXT."""
+    code = [b for lang, b in blocks(text) if lang == "sh"]
+    code += [m.group(2) for m in re.finditer(r"(`+)((?:(?!\1).)+?)\1", FENCE.sub("", text), re.S)]
+    out = []
+    for chunk in code:
+        for m in re.finditer(r"(?<![\w./~-])qargi[ \n]+([^|&;)\n#`]+)", chunk):
+            words = re.sub(r"\"[^\"]*\"|'[^']*'", "VALUE", m.group(1)).split()
+            if words:
+                out.append(words)
+    return out
+
+
+def unknown(words):
+    """What lib/commands.py does not know of one command, or None."""
+    entry = C.COMMANDS.get(words[0])
+    if entry is None:
+        return "no command " + words[0]
+    flags = {o["flag"] for o in entry.get("opts", [])}
+    if isinstance(entry.get("verbs"), dict) and len(words) > 1:
+        if words[1] not in entry["verbs"]:
+            return "no verb %s of %s" % (words[1], words[0])
+        flags |= {o["flag"] for o in entry["verbs"][words[1]]["opts"]}
+    if entry.get("global_opts", True):
+        flags |= {o["flag"] for o in C.GLOBAL_OPTS}
+    bad = [w for w in words[1:] if w.startswith("--") and w.split("=")[0] not in flags]
+    return "no option %s of %s" % (bad[0], " ".join(words[:2])) if bad else None
 
 
 def without_ids(text):
@@ -103,6 +138,27 @@ class Pages(unittest.TestCase):
         for page, want in LINKS.items():
             with self.subTest(page):
                 self.assertEqual(outside_links(read(page)), want)
+
+
+    def test_every_qargi_command_is_known(self):
+        for page in (FIRST_PAGE, OWN_PAGE):
+            found = commands_of(read(page))
+            self.assertTrue(found, page)
+            for words in found:
+                with self.subTest(page=page, command=" ".join(words)):
+                    self.assertIsNone(unknown(words))
+
+    def test_the_checker_of_commands(self):
+        self.assertEqual(commands_of('`qargi a --x "y z"` and\n```sh\nR=$(qargi b c | sed)\n```\n'), [["b", "c"], ["a", "--x", "VALUE"]])
+        self.assertIsNone(unknown(["setup", "--agent", "codex"]))
+        for words in (["nothing"], ["local", "walk"], ["local", "run", "--fast"], ["setup", "--fast"]):
+            self.assertIsNotNone(unknown(words), words)
+
+
+class FirstTask(unittest.TestCase):
+    def test_the_output_of_qargi_try_is_the_golden_one(self):
+        golden = read("tests/golden/try.txt")
+        self.assertIn(golden, [b for lang, b in blocks(read(FIRST_PAGE)) if lang == "text"])
 
 
 class CheckARecord(unittest.TestCase):

@@ -35,8 +35,10 @@ request.
 
 ## Start here
 
+- [The first task, step by step](start/first-task.md): no account needed; see a false report caught.
 - [Check a record without qargi](start/check-a-record.md): what a signed record of checks says, and how to check one with git,
   OpenSSH and one script.
+- [Your own repository](start/own-repository.md): `qargi setup`, the approval and the first real task.
 
 ## Topics
 
