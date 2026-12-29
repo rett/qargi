@@ -2128,7 +2128,8 @@ class Checkout(unittest.TestCase):
         self.assertEqual(len(installs), 3)
         for l in installs:
             self.assertIn("bubblewrap", l)
-            self.assertRegex(l, r"\bgitleaks\b")
+            # Debian's and Ubuntu's gitleaks is too old: the bootstrap then prints the lines that fetch one (lib/gitleaks.py)
+            self.assertRegex(l, r"\bcurl ca-certificates\b" if "apt-get" in l else r"\bgitleaks\b")
             self.assertIn("util-linux", l)
             self.assertIn("coreutils", l)
 

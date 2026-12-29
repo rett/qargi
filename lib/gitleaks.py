@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
-"""The gitleaks qargi's secret scan runs: the release its rules are from, the oldest release the scan works with, the one check of
-both and the lines that fetch a release where a distribution's package is too old. The scan, install.sh, `make doctor`, `make
-bootstrap`, `qargi doctor` and `qargi try` all ask here. Nothing here downloads anything.
-  gitleaks.py check      one line about the gitleaks on PATH; exit 0 usable, 1 missing, 2 too old
-  gitleaks.py lines      the lines a person runs to get GITLEAKS_VERSION into ~/.local/bin
-  gitleaks.py bootstrap  nothing when usable; else why and the lines, exit 1"""
+"""The one check of gitleaks for the secret scan, the installer, make and the doctor, and the lines that fetch the pinned release.
+Nothing here downloads. usage: gitleaks.py check | lines | bootstrap (check exits 0 usable, 1 missing, 2 too old)."""
 import os, platform, re, shutil, subprocess, sys
 
-GITLEAKS_VERSION = "8.30.1"         # the release whose default rules lib/secret-scan/gitleaks.toml pins, CI installs and `lines` fetches
-# the first release whose `dir` reads the files of .git and archive names as 8.30.1 does: 8.26 passes over them with no error, which
-# the scan's check of a tree does not know of. Older ones also lack `git` and `dir` (before 8.19) or ignore [[rules.allowlists]] (before 8.21)
+GITLEAKS_VERSION = "8.30.1"
+# 8.26 passes over files of .git and some archive names with no error; before 8.21 [[rules.allowlists]] is ignored
 GITLEAKS_MIN = (8, 27, 0)
-SHA256 = {                          # of gitleaks_VERSION_linux_ARCH.tar.gz, from the release's checksums file; x64 is also in the CI tools action
+SHA256 = {
     "x64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
     "arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
 }
 ARCHES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 RELEASES = "https://github.com/gitleaks/gitleaks/releases"
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)+")
-# how each package manager says which version of a package is installed: (program, arguments before the package name). rpm's format is one word,
-# --queryformat=FORMAT, an argument of rpm that tests/test_help.py's scan of the flags a script parses does not read as an option of qargi
+# --queryformat=FORMAT as one word: tests/test_help.py would read a separate flag as an option of qargi
 PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--queryformat=%{VERSION}\n"]))
 MINIMUM = "%d.%d.%d" % GITLEAKS_MIN
 
@@ -33,15 +27,14 @@ def _run(argv):
 
 
 def reported_version(path):
-    """The number `gitleaks version` prints, or None: some builds print `version is set by build process`."""
+    """None for a build that prints `version is set by build process`."""
     rc, out, err = _run([path, "version"])
     m = NUMBER.search(out + " " + err) if rc == 0 else None
     return m.group(0) if m else None
 
 
 def shown_version(path):
-    """The version to show: what the program says, else what a package manager says of the package gitleaks, else None. A package's
-    number decides nothing: the program on PATH need not be the package's."""
+    """For display only: the program on PATH need not be the package's."""
     found = reported_version(path)
     if found:
         return found
@@ -55,7 +48,6 @@ def shown_version(path):
 
 
 def problem(path):
-    """None when the gitleaks at path can run the scan, else why not. One that tells no version is asked for what GITLEAKS_MIN added."""
     found = reported_version(path)
     if found:
         number = tuple(int(x) for x in (found + ".0.0").split(".")[:3])
@@ -68,7 +60,6 @@ def problem(path):
 
 
 def lines(machine=None):
-    """The lines a person runs, with no root; a note instead where the release has no build for the machine."""
     arch = ARCHES.get(machine or platform.machine())
     if not arch:
         return ["# no build for this machine is pinned: take gitleaks %s or newer from %s" % (MINIMUM, RELEASES)]

@@ -7,8 +7,7 @@
 #                                                 ~/.local/bin, man page and completions
 #   install.sh --project DIR [--runtime NAME] [--copy] [--force]   the skills in the project skills directory of DIR only
 #   install.sh --user|--project DIR --uninstall [--runtime NAME]
-#   --dry-run (not with --uninstall)              only list the paths the run would write or remove
-#   --verbose                                     also name every part installed, the shell notes and the tools found
+#   --dry-run (not with --uninstall): only list the paths. --verbose: name every part
 #   --runtime NAME                                the runtime whose session loads the lead skills; without it every runtime
 #                                                 installed there is refreshed. A first --user install takes each shipped local
 #                                                 runtime whose program is on PATH, else the command, man page and completions

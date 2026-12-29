@@ -40,11 +40,8 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
   git            git on PATH, at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff,
                  git log --diff-merges=remerge): `ok` with its version, `fail` when it is missing, older or its version cannot be read (exit 1,
                  never a warning and never `expected`), since with an older git every scan of commits fails.
-  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing or older than the oldest release
-                 the scan works with (lib/gitleaks.py; exit 1, never a warning and never `expected`): a scan that cannot run counts as a failed
-                 check, not a skip, and the fix lines say how to get one. Some builds print `version is set by build process` for `gitleaks version`;
-                 such a one is asked whether it knows `dir --max-archive-depth`, and the version shown is the package manager's (pacman, dpkg
-                 or rpm), else `present, version unknown`.
+  gitleaks       the secret scanner (qargi secret-scan): `ok` with its version, else the package's, else `present, version unknown`; `fail` when
+                 it is missing or too old for the scan (lib/gitleaks.py; exit 1, never a warning or `expected`), with the lines that get one.
   owner-sk       whether the key tool the owner's signatures are verified with (lib/owner_sig.py: the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never from PATH) verifies
                  a security-key signature: its OpenSSH version (read from the ssh next to it, ssh-keygen having no version option) and, for each of the two sk types
                  (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256), a fixed signature of tests/fixtures/owner-sig/vectors.json (copied into lib/owner_sig.py, since an installed copy of the tool has no
