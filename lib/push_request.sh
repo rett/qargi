@@ -132,6 +132,11 @@ case $verb in
     # a finished feature has no lease to ask for
     ! branch_exists "feature/$NAME_ARG" || marshal_gate "$NAME_ARG"
     ask "$verb"; plan=$OUT
+    f=$(intent_file "feature-$NAME_ARG")
+    if [ "$verb" = develop ] && [ -e "$f" ] && [ "$(jq -r .sent <<<"$plan")" = 0 ] && [ "${QARGI_FINISH_SENDS:-}" != "$(jq -r .new <<<"$plan")" ]; then
+      REFUSE_MORE="a finish of feature/$NAME_ARG waits with this merge, and the review and the owner's rules are asked again before a new request for it"
+      refuse push-request-no-finish
+    fi
     if [ "$(jq -r .again <<<"$plan")" = true ]; then
       [ -z "$OLD$REVIEW" ] && [ "${#MEMBERS[@]}" = 0 ] || echo "note: the kept request is sent as it was made; --old, --member and --review are not read" >&2
       [ "$(jq -r .at <<<"$plan")" = "$(jq -r .new <<<"$plan")" ] || echo "note: the branch that the program collects does not stand at this commit now: this only fetches the answer to a request that it has read" >&2

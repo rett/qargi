@@ -117,6 +117,14 @@ compares them with that page.
 | [`push-request-mailbox`](#push-request-mailbox) | feature | 1 | live | a push request is sent only when the answers can be read |
 | [`push-request-record`](#push-request-record) | feature | 1 | live | a kept push request is sent again byte for byte |
 | [`push-request-none`](#push-request-none) | feature | 1 | live | qargi push-request answer and looked are about a request that was made here |
+| [`finish-request-record`](#finish-request-record) | feature | 1 | live | a finish that waits for origin is gone on with from its record, or not at all |
+| [`finish-request-base`](#finish-request-base) | feature | 1 | live | a finish for a push request starts from the commit that origin's develop is known to have |
+| [`finish-request-setting`](#finish-request-setting) | feature | 1 | live | no other project setting contradicts push_request |
+| [`develop-next-busy`](#develop-next-busy) | feature | 1 | live | one merge into develop waits for origin at a time |
+| [`develop-next-unknown`](#develop-next-unknown) | feature | 1 | live | only feature finish moves the branch where a merge waits for origin |
+| [`develop-next-moved`](#develop-next-moved) | feature | 1 | live | develop here goes forward to the merge that origin took, and is never reset |
+| [`finish-request-waits`](#finish-request-waits) | feature | 1 | live | while a finish waits for origin, its record stays where it is, under a version that can read it |
+| [`develop-run-failed`](#develop-run-failed) | feature | 1 | live | while the run of a merge that origin holds has failed, only the feature that mends develop is finished |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -911,7 +919,7 @@ compares them with that page.
 - Rule: a push request is written only for commits that the program outside takes by the form.
 - Why: what is refused there comes back late and without the session's context, so everything that can be checked here is checked before anything is written; a check that fails or cannot be made refuses, and nothing waives it.
 - Exit 1, live.
-- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,head-differs,feature-not-passed,members,request-path,screen,review,size).
+- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,message,head-differs,feature-not-passed,members,request-path,screen,review,size).
 - Message: `{verb}: the commits do not fit a push request ({cause}); nothing was sent`
 - Next, for a lead: mend what the line above names, verify the feature again when its commits changed, and run {verb} again
 
@@ -921,16 +929,16 @@ compares them with that page.
 - Why: the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none.
 - Exit 1, live.
 - Fields: none.
-- Message: `nothing shows that feature finish made this merge; nothing was sent`
-- Next, for a lead: qargi feature finish does not make merges for a push request yet, so develop goes out from a seat that can write to origin. Do not make the merge or the journal line by hand
+- Message: `only feature finish sends this merge, and nothing shows that it did all of its checks for this request; nothing was sent`
+- Next, for a lead: run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand
 
 ### push-request-final
 
 - Rule: a commit whose answer cannot change is not requested again.
 - Why: a commit whose run failed stays failed under every branch name and with every new request, and a request that the program does not support stays unsupported.
 - Exit 1, live.
-- Fields: `branch` (ref), `word` (enum:run-failed,not-supported).
-- Message: `{branch}: this commit was answered {word}, which a further request does not change; nothing was sent`
+- Fields: `branch` (ref), `word` (enum:run-failed,not-supported,ended).
+- Message: `{branch}: no further request can change what became of this commit ({word}); nothing was sent`
 - Next, for a lead: do what the line under more says; a new commit is verified and requested
 
 ### push-request-suite
@@ -976,7 +984,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: none.
 - Message: `the mailbox of the answers cannot be read; nothing was sent`
-- Next, for a lead: see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it
+- Next, for a lead: see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it. While a finish waits, the answer push_request cannot be changed: put a directory that was moved back at its path, with its files. When it is gone for good, its answers are lost: make an empty one there, and before any other call a person looks at origin and ends the finish with qargi feature finish NAME --origin-has or --origin-lacks
 
 ### push-request-record
 
@@ -995,6 +1003,78 @@ compares them with that page.
 - Fields: none.
 - Message: `no push request here fits the call`
 - Next, for a lead: qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one
+
+### finish-request-record
+
+- Rule: a finish that waits for origin is gone on with from its record, or not at all.
+- Why: the record says which merge was sent to origin; one that is damaged or of another version must not be taken for none, or a second merge would be made.
+- Exit 1, live.
+- Fields: none.
+- Message: `the record of this finish cannot be used; nothing was changed`
+- Next, for a lead: use the version of qargi that wrote it. When the record is damaged, show the person the line above: they look at what origin's develop holds before anybody removes the file
+
+### finish-request-base
+
+- Rule: a finish for a push request starts from the commit that origin's develop is known to have.
+- Why: the push then holds the reviewed feature and its merge and nothing else; origin cannot be asked from here, so what an answer said or refs/remotes/origin/develop shows is what counts.
+- Exit 1, live.
+- Fields: `cause` (enum:unknown,differs).
+- Message: `develop here is not known to be where origin's develop is ({cause}); nothing was changed`
+- Next, for a lead: bring in what origin holds, so that refs/remotes/origin/develop stands there, and develop here to the same commit; then qargi feature sync NAME, verify and request it again
+
+### finish-request-setting
+
+- Rule: no other project setting contradicts push_request.
+- Why: with branches.push_develop false nobody meant develop to reach origin, and a request would send it there; the shared marshal writes to origin on nearly every action, which this seat cannot.
+- Exit 1, live.
+- Fields: `cause` (enum:push-develop,marshal).
+- Message: `a setting of the project contradicts push_request ({cause}); nothing was changed`
+- Next, for a lead: ask the owner which of the two holds. For push-develop: qargi project unset PROJECT push_request, or qargi project set PROJECT branches.push_develop true (feature finish still pushes nothing itself while push_request is set). For marshal: qargi marshal disable
+
+### develop-next-busy
+
+- Rule: one merge into develop waits for origin at a time.
+- Why: the second would need the first as its parent, and nobody knows yet whether origin takes that one.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `the finish of {branch} waits for origin; nothing was changed`
+- Next, for a lead: go on with the finish that waits (qargi feature finish with its name). After it has landed, sync this feature, verify and request it, then finish it
+
+### develop-next-unknown
+
+- Rule: only feature finish moves the branch where a merge waits for origin.
+- Why: a commit there that no finish explains is somebody's work, or a merge that passed no check: it is neither sent nor overwritten.
+- Exit 1, live.
+- Fields: `commit` (sha).
+- Message: `the branch of the waiting merge stands at {commit}, which no finish here explains; nothing was changed`
+- Next, for a lead: see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again
+
+### develop-next-moved
+
+- Rule: develop here goes forward to the merge that origin took, and is never reset.
+- Why: commits that develop here gained meanwhile would be lost, and origin does not have them.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `origin took the merge of {branch}, and develop here has other commits since; develop was not moved`
+- Next, for a lead: show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again
+
+### finish-request-waits
+
+- Rule: while a finish waits for origin, its record stays where it is, under a version that can read it.
+- Why: the record alone says which merge was sent; elsewhere, or under a version without this finish, the merge would land on origin and nobody here would know it.
+- Exit 1, live.
+- Fields: none.
+- Message: `a finish waits for origin; nothing was changed`
+- Next, for a lead: end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits
+
+### develop-run-failed
+
+- Rule: while the run of a merge that origin holds has failed, only the feature that mends develop is finished.
+- Why: another merge on top hides which change broke develop.
+- Exit 1, live.
+- Fields: `commit` (sha).
+- Message: `the run of develop failed at {commit}; nothing was changed`
+- Next, for a lead: mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report
 
 ## Class guard
 

@@ -594,7 +594,7 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
            "install.sh", "install_record.py", "history.py", "history_write.py", "signoff.py", "suite.sh", "suite_queue.py", "suite_serve.sh", "suite_remote.py", "review.sh", "transfer.py",
            "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py",
-           "medium.py", "generator.py", "push_request.sh", "push_request.py")
+           "medium.py", "generator.py", "push_request.sh", "push_request.py", "finish_request.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
 # capability.py is qargi capability, research.py and research_fetch.py are research, packs_origin.py, packs_txn.py and packs_run_draft.py
 # are the acquisition, the library transaction and the draft import behind skill|tool import|update|seal, checkout_exclude.py writes the
@@ -8679,6 +8679,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["backlog", "done"]
     if name == "ref.sh":
         words = ["ref"] + words
+    if name == "finish_request.py":
+        words = ["feature", "finish"]
     if name in ("push_request.sh", "push_request.py"):
         words = ["push-request"] + words
     if name == "release.sh":

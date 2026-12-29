@@ -145,7 +145,8 @@ of another project, of a role the member does not have or, for a read-only membe
 
 When several projects have a member of the same name, the directory the session was started in decides (`CLAUDE_PROJECT_DIR`): it must lie in the `repo.path` of
 exactly one of them, or in the directory qargi makes its worktrees in (`worktrees.root`); of two nested repositories the inner one counts. The runtime sets the variable for its hooks and a member's
-`cd` does not change it, while the `cwd` of a call follows the member. A session started in a worktree elsewhere is refused for such a name: start it in the repository, or give the
+`cd` does not change it, while the `cwd` of a call follows the member. The managed hook must therefore pass the variable on: without it, or with a value that is not an absolute path,
+every call of a member whose name several projects have is refused (`member-managed`), and members whose name only one project has work as before. A session started in a worktree elsewhere is refused for such a name: start it in the repository, or give the
 members names of their own. Under `--managed` a member may also not change what decides this: the files `agents.json`, `projects/` and `roles/` of the
 configuration directory, `qargi agent add` and `rename`, `qargi project attach` and `adopt`, and the answers `repo.path` and `worktrees`.
 

@@ -63,10 +63,10 @@ that takes more than 1.5 times its budget is reported; a budget is re-recorded f
 - `bash tests/run.sh --tier fast`: the fast tier, every area, about a minute.
 - `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression. A selection of no step (a pattern that
   matches none, a shard of 0 steps) fails: `FAILED: no step selected`, exit 1 (`--plan` only prints and is exempt).
-- `bash tests/run.sh --shard 2/5 --durations tests/durations.txt`: the second of five parts, balanced by recorded durations (CI).
+- `bash tests/run.sh --shard 2/6 --durations tests/durations.txt`: the second of six parts, balanced by recorded durations (CI).
 - `bash tests/run.sh --tier fast --changed-from origin/develop`: the fast tier plus steps covering files changed since develop (exit 2 when
   its `git diff` fails, instead of an empty selection).
-- `bash tests/run.sh --shard 2/5 --plan`: print the plan of the five parts and the steps of the second, run nothing.
+- `bash tests/run.sh --shard 2/6 --plan`: print the plan of the six parts and the steps of the second, run nothing.
 - `bash tests/run.sh --shuffle SEED --repeat 3`: random order and repeats, to find a test that fails now and then.
 - `bash tests/run.sh --keep-going`: run every phase, also after a failed one (a run by hand that wants every failure at once).
 
@@ -104,7 +104,7 @@ argument (`bash tests/test_x.sh PART`; without one it runs every part). Every na
 step names, or that two steps name, or selects a part `PARTS` does not declare, so a class or a part added to it needs its step.
 
 CI (`.github/workflows/test.yml`) runs the fast tier and the covered steps on a pull request into a branch other than master (the
-label `full-suite` on the pull request runs the whole suite), and the whole suite in five shards on a push to develop, on a pull
+label `full-suite` on the pull request runs the whole suite), and the whole suite in six shards on a push to develop, on a pull
 request into master and on a manual run; there is no scheduled run. Every job that runs tests takes its tools from
 `.github/actions/tools`, which also installs bubblewrap and allows unprivileged user namespaces, so the sandbox tests run in all of
 them. The time limit of a job is computed from the budgets, as the comment in the workflow shows, and `tests/test_ci.py` fails when
@@ -115,7 +115,7 @@ fast tier; a push whose tree a passed whole-suite run already tested carries tha
 into master, the release pull request, always runs the whole suite. The rules, and what each of them trusts, are in `docs/flow/git-flow.md`.
 
 `tests/durations.txt` has one line per step, `seconds command`, from a whole run; the CI shards are balanced by it, and
-`tests/test_ci.py` fails when the five parts plan more than 1.3 times apart. Regenerate it when steps were added or their time
+`tests/test_ci.py` fails when the six parts plan more than 1.3 times apart. Regenerate it when steps were added or their time
 changed much, from a whole run on a machine with eight CPUs, and commit it:
 
 ```sh
@@ -137,6 +137,8 @@ The runner compiles `lib/`, and the modules of python it uses, once per run into
 A test is safe to run next to other tests and next to another whole suite: it sources `tests/hermetic.sh` (a python test imports `hermetic`), which gives it a fresh HOME, TMPDIR, config and state, a fixed locale, time zone and umask, and git without the host's configuration, and it works only under `mktemp` directories, starts nothing it does not stop by pid (`spawn_bg`, `kill_bg`), waits for a condition with a deadline and not with a bare `sleep`, and binds port 0. A test that calls a verb which is the lead's does so from its own `mktemp` directory (`cd "$T"`), not from the checkout: a member runs these tests in its clone, and from there those verbs refuse. `tests/test_hermetic.sh` runs `tests/hermetic_lint.py` over the tests and fails on a file that breaks one of its rules; a justified case carries `hermetic: allow RULE (reason)` on its line. The rules are `source` (the file sources `hermetic.sh` or imports `hermetic`), `tmp` (no literal `/tmp`, `/dev/shm` or `/run` path), `pgrep` (no `pkill`, `killall` or `pgrep -f`), `sleep` (no fixed wait outside a loop; the body of a here-document and the inner lines of a quoted string of several lines are text, so a `do` there opens no loop, and a `do` with no `done` counts for a hundred lines at most), `rm` (no `rm -r` of a directory the test did not make), `port` (no fixed TCP port), `lock` (no lock or socket outside the test's directory), `clock` (no difference of two clock readings compared with a constant) and `absent` (a grep that asserts something is absent needs a distinctive pattern: six or more characters, `-w` or `-x`, an anchor, or a character a temporary path does not hold, because a random temporary path in the output can contain a short token). `python3 tests/hermetic_lint.py` prints the findings.
 
 `tests/test_legacy_lint.py` keeps code for earlier versions out of `lib/` (qargi keeps no backwards compatibility): it fails when a file there holds the phrase `older record`, `migrat` or `earlier version`, unless `tests/legacy-allowlist.txt` names the file and the phrase with a reason. That list only shrinks.
+
+`tests/test_owner_first.py` holds the list of the paths that only the owner changes at origin (`tests/owner-first.json`, in the form of `push_request.owner_first`) against what those files run. It fails when a workflow, the installer, an upgrade or a signature check names a program that is neither on the list nor under `known`, and when an entry names nothing any more. A person decides where a new program goes; when the list changes, the project's answer and the program that pushes take the same change.
 
 `tests/test_comment_lint.py` checks the part of the rule on comments (Changes) that a machine can check, in the shell and Python files of `lib/`, `bin/`, `tests/` and `.github/` and in `install.sh`. A file header has at most 800 characters, any other comment or docstring 480, and a file with more than 800 characters of comment is at most 10 percent comment. Words that tell history are refused: a finding or round by number, a date, a commit hash, "it used to". Directives, shebangs, a docstring that is printed as usage, docstrings a test reads and the text of here-documents are not counted. The files over a cap are in `tests/comment-budget.txt` with their numbers. Those only shrink: from its first version on `develop` on, no number is raised and no file is added; cut comments instead. A branch that cuts comments leaves the budget alone, so that branches do not conflict in it: a number above its file is a note, not a failure. The lead lowers the numbers after the merges with `python3 tests/comment_lint.py --lower` and commits the budget.
 

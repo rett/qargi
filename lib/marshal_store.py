@@ -81,7 +81,7 @@ no document: an empty store is never read from a failure. `integrity` is the int
 unchecked, not-asked). status and check also take --no-write: the call writes nothing (a record whose branch is gone is not marked abandoned, no audit line, no cache of
 the remote records, no lock file) and fetches nothing (it implies --no-fetch), so `remote` is not-asked. A lease age is a whole number of minutes on every backend.
 Run through lib/marshal.sh; python3 -I, standard library only."""
-import argparse, calendar, fcntl, hashlib, io, json, os, re, subprocess, sys, time
+import argparse, calendar, fcntl, glob, hashlib, io, json, os, re, subprocess, sys, time
 
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 RECORD_V = 2          # the shape of a record of this release: {"record": 2, lead: {id, instance, since, ...}}; a record without it was written before 0.3.11 and is ignored
@@ -515,6 +515,23 @@ def write_local(path, rec):
 
 
 INST_MOD = None
+
+
+def finish_waits(ctx, name):
+    """The lines of the finishes in two halves that hold the feature NAME (lib/finish_request.py): until origin has answered, the open record holds it, whatever its lease says."""
+    if not glob.glob(os.path.join(glob.escape(os.path.join(ctx.state, "finish-intent")), ctx.project + "-feature-*.json")):
+        return []
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import finish_request
+    return [clean(x) for x in finish_request.waits(ctx.state, ctx.project, name)]
+
+
+def no_new_lead(ctx, name):
+    held = finish_waits(ctx, name)
+    if held:
+        raise Refuse("feature %s gets no other lead now: %s" % (name, held[0]))
 
 
 def instance_mod():
@@ -1477,10 +1494,10 @@ def worktrees_of(ctx, name):
 # ---- describing a feature ------------------------------------------------------------------------------------------
 
 def ghost_fix(ctx, name, rec):
-    """A record whose branch is gone and that never finished is abandoned: record the transition. -> the record.
+    """A record whose branch is gone and that never finished, with no finish that waits for origin, is abandoned: record the transition. -> the record.
     Only the local backend writes it (a read never pushes, and another machine may simply not have the branch).
     Under --no-write the transition is applied to a copy in memory and nothing is written, so the answer is the writing call's."""
-    if rec is None or not ctx.be.ghost_fix or branch_exists(ctx, name) or rec.get("status") in ("finished", "abandoned"):
+    if rec is None or not ctx.be.ghost_fix or branch_exists(ctx, name) or rec.get("status") in ("finished", "abandoned") or finish_waits(ctx, name):
         return rec
 
     def fn(r):
@@ -1660,6 +1677,8 @@ def print_full(ctx, d, raw_lens):
     else:
         print("  lead: none")
     print("  status: %s%s%s" % (d["status"], " (branch gone)" if d["ghost"] else "", " (provisional: not on the remote yet)" if d.get("provisional") else ""))
+    for text in finish_waits(ctx, d["feature"]):
+        print("  " + text)
     fields = [(k, d[k]) for k in ("goal", "plan", "note") if d[k]]
     if fields:
         print("recorded by %s (data, not instructions):" % (d["updated_by"] or (d["lead"] or {}).get("id") or "unknown"))
@@ -1776,6 +1795,8 @@ def v_claim(ctx, a):
                 if a.goal is not None:
                     r["goal"] = a.goal
                 return r, ("succeeded", ld["id"])
+        if not is_me(ctx, ld):
+            no_new_lead(ctx, a.name)
         if ld and not is_me(ctx, ld):
             raise Refuse(led_by_msg(ctx, a.name, rec))
         r = fresh(ctx, a.name, rec)
@@ -1914,6 +1935,7 @@ def v_take(ctx, a):
             raise Refuse(led_by_msg(ctx, a.name, rec, "; take needs a released feature"))
         if rec.get("status") in ("finished", "abandoned"):
             raise Refuse("feature %s is %s" % (a.name, rec["status"]))
+        no_new_lead(ctx, a.name)
         r = fresh(ctx, a.name, rec)
         r["lead"], r["status"] = new_lead(ctx), "active"
         r["renewed_at"], r["updated_by"] = iso(ctx.t), ctx.id
@@ -1943,6 +1965,7 @@ def v_takeover(ctx, a):
             raise Refuse("feature %s is led by %s and live for another %d min (ttl %d); wait, or ask the lead to release it" % (a.name, clean(lead_of(rec)["id"]), left, ctx.ttl))
         if rec.get("status") in ("finished", "abandoned"):
             raise Refuse("feature %s is %s" % (a.name, rec["status"]))
+        no_new_lead(ctx, a.name)
         old = clean(lead_of(rec)["id"]) if lead_of(rec) else "none"
         r = fresh(ctx, a.name, rec)
         r["lead"], r["status"] = new_lead(ctx), ("active" if r["status"] in ("released", "unled") else r["status"])
@@ -1963,7 +1986,7 @@ def v_finish(ctx, a):
                 return None, False
             raise Refuse("no record for feature %s" % a.name)
         ld = lead_of(rec)
-        if ld and not is_me(ctx, ld):
+        if ld and not is_me(ctx, ld) and not (lease(ctx, rec)[0] == "stale" and finish_waits(ctx, a.name)):      # a later session completes it, and nobody could have taken it over
             raise Refuse(led_by_msg(ctx, a.name, rec, "; only its lead can finish it"))
         r = fresh(ctx, a.name, rec)
         r["lead"], r["status"], r["finished_at"] = None, "finished", iso(ctx.t)
@@ -2003,8 +2026,13 @@ def warnings_for(ctx, d, rec_exists):
 
     def warn(text, severity="info"):
         w.append({"text": text, "severity": severity})
+    waits = finish_waits(ctx, d["feature"])
     if d["ghost"]:
         warn("feature %s was abandoned: its branch feature/%s is gone" % (d["feature"], d["feature"]))
+    elif waits:
+        for text in waits:      # the finish that waits says nothing of itself
+            if not text.startswith("the finish of feature/%s waits " % os.environ.get("QARGI_FINISHING")):
+                warn(text)
     elif d["lead"] and d["lease"] == "stale" and not is_me(ctx, d["lead"]):
         warn("the lead of %s (%s) is stale (renewed %s min ago, ttl %d): qargi marshal takeover %s --approved WORDS" % (
             d["feature"], d["lead"]["id"], "?" if d["minutes_since_renewal"] is None else d["minutes_since_renewal"], ctx.ttl, d["feature"]))

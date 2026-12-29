@@ -557,6 +557,7 @@ def collect(a, argv_name):
     unattributed = [{"branch": line(b), "base": line(base)} for b, base in M.unattributed_agents(ctx)] if repo else []
     if ctx.be.refs and not argv_name and not feats:
         notes.append("no open feature in the local cache of the shared records; the remote was not asked")
+    notes += sorted({line(x, 300) for n in names for x in M.finish_waits(ctx, n)})
     norec = [f["name"] for f in feats if not f["record"]["has_record"]]
     if norec:           # one note for all of them, in the order of the entries: the names up to NOTE_NAMES bytes, then the count of the rest
         shown, used = [], 0

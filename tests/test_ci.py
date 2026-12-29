@@ -2,7 +2,7 @@
 """The CI workflow (.github/workflows/test.yml) and the durations file it shards by: the workflow parses, its triggers have no
 schedule, every action is pinned to a full commit SHA with a version comment and checks out without credentials, the concurrency
 keys are as intended, each job's timeout is not below what the manifest's budgets ask for (the arithmetic in the workflow's comment,
-recomputed here), and tests/durations.txt balances five shards (the slowest shard plans at most 1.3 times the fastest). The shellcheck
+recomputed here), and tests/durations.txt balances six shards (the slowest shard plans at most 1.3 times the fastest). The shellcheck
 steps of tests/suite.txt (rows whose command runs shellcheck, read as the runner reads them) lint exactly the shell files of the project, and the
 runner keeps a step's options and fails an operand that names no file.
 Run: python3 tests/test_ci.py"""
@@ -21,7 +21,7 @@ WF = os.path.join(ROOT, ".github", "workflows", "test.yml")
 ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
-SHARDS = 5
+SHARDS = 6
 PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
                  "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
@@ -49,7 +49,7 @@ def plan(*args, root=ROOT):
 
 
 def shard_totals(*extra):
-    """The planned seconds of each of the five shards, as the runner prints its plan."""
+    """The planned seconds of each of the six shards, as the runner prints its plan."""
     head, _ = plan("--shard", "1/%d" % SHARDS, *extra)
     return [int(x) for x in re.findall(r"=(\d+)s\(", head)]
 
@@ -257,12 +257,13 @@ class Workflow(unittest.TestCase):
     def test_release_decoder_requires_the_shards_and_result_in_one_attempt(self):
         import base64
         import importlib.util
+        import json
         spec = importlib.util.spec_from_file_location("release_pr", os.path.join(ROOT, "lib", "release_pr.py"))
         decoder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(decoder)
         path = os.path.relpath(WF, ROOT)
         source = dict(type="file", path=path, encoding="base64", content=base64.encodebytes(text(WF).encode()).decode())
-        names = [f"shard {i} of 5" for i in range(1, 6)] + ["result"]
+        names = [f"shard {i} of {SHARDS}" for i in range(1, SHARDS + 1)] + ["result"]
         repo, head = "github.com/acme/sample", "d" * 40
         jobs = [dict(name=n, id=i, run_id=9, run_attempt=1, head_sha=head, status="completed", conclusion="success",
                      html_url=f"https://{repo}/actions/runs/9/job/{i}")
@@ -281,6 +282,18 @@ class Workflow(unittest.TestCase):
         for i, name in enumerate(names):
             with self.subTest(missing=name), self.assertRaises(ValueError):
                 verify(jobs[:i] + jobs[i+1:])
+        # the names come from the workflow at the release commit: a run split into another number of shards proves nothing for it
+        for here, there in ((SHARDS, SHARDS - 1), (SHARDS - 1, SHARDS)):
+            def split(n):
+                run = [dict(jobs[0], name=f"shard {i} of {n}", id=i, html_url=f"https://{repo}/actions/runs/9/job/{i}") for i in range(1, n + 1)]
+                run.append(dict(jobs[-1], id=n + 1, html_url=f"https://{repo}/actions/runs/9/job/{n + 1}"))
+                return run, [dict(name=j["name"], link=j["html_url"], bucket="pass") for j in run]
+            declared = json.dumps([j["name"] for j in split(here)[0]])
+            contents = re.sub(r"(?m)^# qargi-release-checks: .*", "# qargi-release-checks: " + declared, text(WF))
+            flow = dict(source, content=base64.b64encode(contents.encode()).decode())
+            verify(split(here)[0], checks=split(here)[1], workflow=flow)
+            with self.subTest(tree=here, run=there), self.assertRaises(ValueError):
+                verify(split(there)[0], checks=split(there)[1], workflow=flow)
         with self.assertRaises(ValueError):
             verify(jobs + jobs[:1])
         with self.assertRaises(ValueError):
@@ -333,7 +346,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(run), 1)
         self.assertRegex(run[0], r"tests/run\.sh --tier fast --changed-from ")
 
-    def test_the_suite_job_runs_five_shards_with_the_durations(self):
+    def test_the_suite_job_runs_six_shards_with_the_durations(self):
         job = self.doc["jobs"]["suite"]
         self.assertEqual(job["strategy"]["matrix"]["shard"], list(range(1, SHARDS + 1)))
         self.assertIs(job["strategy"]["fail-fast"], False)
@@ -1186,12 +1199,12 @@ class Durations(unittest.TestCase):
         self.assertEqual(sorted(steps - rows), [], "steps of tests/suite.txt with no row in tests/durations.txt")
         self.assertEqual(sorted(rows - steps), [], "rows of tests/durations.txt with no step in tests/suite.txt")
 
-    def test_five_shards_by_the_durations_are_balanced_within_1_3(self):
+    def test_the_shards_by_the_durations_are_balanced_within_1_3(self):
         t = shard_totals("--durations", "tests/durations.txt")
         self.assertTrue(all(t), t)
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 
-    def test_five_shards_by_the_budgets_are_balanced_within_1_3(self):
+    def test_the_shards_by_the_budgets_are_balanced_within_1_3(self):
         t = shard_totals()
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 

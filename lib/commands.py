@@ -567,7 +567,7 @@ COMMANDS = {
                  "merged into develop with --no-ff and deleted. The merges are made in temporary worktrees and a branch moves only after every merge "
                  "succeeded, so your checkout is never touched and a conflict changes nothing. Merging into develop and pushing it need the plan token, "
                  "and the owner's words unless every condition of a finish without them holds."),
-        "scripts": ["feature.sh"],
+        "scripts": ["feature.sh", "finish_request.sh"],
         "verbs": {
             "start": verb("Cut feature/NAME from develop", [("NAME", "none")], [PROJECT_OPT, opt("--purpose", "what the feature is about; related work only goes into one feature", "TEXT"),
                                                   opt("--worktree", "also make the feature's worktree at <worktrees.root>/feature/NAME and print its path"), FLOW_UNREACHABLE_OPT],
@@ -640,6 +640,10 @@ COMMANDS = {
                            examples=["qargi feature verify login", "qargi feature verify login --on build-b", 'qargi feature verify login --waive-environment cpu --plan TOKEN --approved "go ahead"']),
             "finish": verb("Merge the feature into develop with --no-ff and delete it", [("NAME", "none")],
                            [PROJECT_OPT, opt("--keep", "keep the branch"), PLAN, APPROVED,
+                            opt("--fixes-develop", "with push_request: this feature is said to mend develop, whose run failed after the push"),
+                            opt("--give-up", "with push_request: give up the finish that waits, unless origin may hold its merge; goes alone"),
+                            opt("--origin-has", "with push_request: a person looked at origin after an unclear answer, and it holds the merge; plan first, then --approved with their words"),
+                            opt("--origin-lacks", "the same, and origin does not hold the merge and will not: it is dropped"),
                             opt("--without-review", "finish a head that has no sign-off: only when the owner said exactly that, and only with --approved; in the plan and in the apply, the plan token covers it. A head with a sign-off needs none"),
                             RESOLVED_OPT, EXPECT_TREE_OPT, FLOW_UNREACHABLE_OPT, DRY],
                            desc=("Needs a passing whole-suite run at the feature's head. A feature behind develop is refused (exit 1, nothing changed); when both sides "
@@ -654,7 +658,9 @@ COMMANDS = {
                                  "passed: right before it qargi secret-scan runs over what the push sends (from origin's tip of the branch, asked live, else of develop, else the "
                                  "whole history of the head; asked at every push address when origin pushes elsewhere than it fetches, that is when its push addresses differ from its fetch address "
                                  "(remote.origin.pushurl, url.X.pushInsteadOf or a second url), and the whole history when the tip cannot be found at every one of them), and anything but a pass (a finding, gitleaks missing, a scan error) refuses the push (exit 1, code push-secret-scan, "
-                                 "with the verdict line) after the verb's own work: the branch has moved here, nothing is pushed. With the answer branches.push_develop false (default true) finish does not push develop either; the first line of its plan says 'push: yes, to origin/develop' or 'push: no, develop stays local' with the reason (no origin, or the answer), and the next line 'merge into: develop'. A clean worktree of the feature under the "
+                                 "with the verdict line) after the verb's own work: the branch has moved here, nothing is pushed. With the answer branches.push_develop false (default true) finish does not push develop either; the first line of its plan says 'push: yes, to origin/develop' or 'push: no, develop stays local' with the reason (no origin, or the answer), and the next line 'merge into: develop'. "
+                                 "With the answer push_request, for a lead that cannot write to origin, it has two halves: the first makes the merge on the branch push_request.next (default push/develop-next), asks a program outside to push it (qargi push-request) and stops, with develop here unmoved; "
+                                 "the same command, without a new token, then reads the answer and completes the finish, drops the merge or says what it waits for (exit 3, or 4 when a person has to look at origin). docs/flow/push-requests.md, The finish in two halves. A clean worktree of the feature under the "
                                  "worktree root is detached and removed after the merge, when the branch is deleted. " + REMOTE_NOTE + " A merge that conflicts changes "
                                  "nothing: the merge is left in progress in a worktree under the state directory (exit 3), you or the lead resolve and commit it there, "
                                  "and the same command with --resolved applies exactly that merge. It is refused first (exit 1, nothing changed) while a run prepared against feature/NAME is open, and lists "
@@ -1239,7 +1245,7 @@ COMMANDS = {
                              opt("--old", "the commit that origin has now, in full, or none (default: what the answers and refs/remotes/origin say); the scan starts there only when these know it", "SHA"),
                              opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
                              opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
-                            desc=("Checked first, and refused when a check fails or cannot be made (nothing waives one): the branch only moves forward from what origin has, a new branch contains origin's develop, no branch carries a merge of develop that origin lacks, the paths of push_request.owner_first (default .github) are as origin's develop has them and no commit to send changes them, the whole suite "
+                            desc=("Checked first, and refused when a check fails or cannot be made (nothing waives one): the branch only moves forward from what origin has, a new branch contains origin's develop, no branch carries a merge of develop that origin lacks, the paths and patterns of push_request.owner_first (default /.github/) are as origin's develop has them and no commit to send changes them, the whole suite "
                                   "passed at the commit as feature finish needs it, the secret scan of the commits and of the text of --review passes, no commit has a refused attribution line or a draft of a pack, and no commit to send holds the folder of the requests, a link, a submodule, a file over the limit or the start of a credential. "
                                   "Called again for the same branch and commit it sends the kept request again, the same bytes with the same nonce, whatever the branch does now; after an answer that is final for the request "
                                   "(tip-moved, say) it checks everything anew and makes a new request, and after run-failed and not-supported it refuses (push-request-final). While another request has no answer it refuses (push-request-open), "
@@ -1252,8 +1258,8 @@ COMMANDS = {
                              opt("--review", "a text for a reviewer that goes with the request, at most 64 KiB", "FILE", "file"),
                              opt("--assume-unreachable-ok", "go on when the shared marshal cannot be asked (audited)"), PROJECT_OPT],
                             desc=("The merge stands on a branch of its own (push_request.next, default push/develop-next); develop here is not read and moves only after origin has the merge. It has two parents: what origin's develop "
-                                  "has, then the head of the feature, which contains it and has the same files. The ref journal has to show that qargi feature finish put it there: feature finish does not do that yet, so this verb refuses "
-                                  "every merge for now (push-request-no-finish). The head was requested as that feature before, and an answer says that its run passed. The checks of push-request feature hold here too, and so does what it "
+                                  "has, then the head of the feature, which contains it and has the same files. The ref journal has to show that qargi feature finish put it there, which makes the merge and calls this verb; any other merge is refused "
+                                  "(push-request-no-finish). By hand it is needed only to send a request again. The head was requested as that feature before, and an answer says that its run passed. The checks of push-request feature hold here too, and so does what it "
                                   "says of a second call."),
                             examples=["qargi push-request develop search"]),
             "answer": verb("Say what came back about a request, and what to do next", [("BRANCH", "none", True)],

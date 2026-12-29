@@ -33,9 +33,9 @@ def key(path, head_sha=None):
 
 
 def suite_jobs(tree, how="pull_request into master", **conclusions):
-    """The jobs of a run of the whole suite: the tree it tested and what started it (`push`, `pull_request into master`, ...), five
+    """The jobs of a run of the whole suite: the tree it tested and what started it (`push`, `pull_request into master`, ...), six
     shards and `result`, success unless a conclusion says otherwise (name with _ for a space; `tested` for the job that names the tree)."""
-    names = ["shard %d of 5" % i for i in range(1, 6)] + ["result"]
+    names = ["shard %d of 6" % i for i in range(1, 7)] + ["result"]
     jobs = [{"name": n, "conclusion": conclusions.get(n.replace(" ", "_"), "success")} for n in names]
     return jobs + [{"name": "tested tree %s %s" % (tree, how), "conclusion": conclusions.get("tested", "success")}]
 
@@ -131,7 +131,7 @@ class World:
         return commits
 
     # ---- the script
-    def carry(self, env=None, cwd=None, fixtures=True):
+    def carry(self, env=None, cwd=None, fixtures=True, script=SCRIPT):
         e = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", ""), "GITHUB_REPOSITORY": REPO, "GITHUB_SHA": self.head,
              "GITHUB_OUTPUT": self.out, "GITHUB_STEP_SUMMARY": self.summary, "GITHUB_SERVER_URL": "https://github.com"}
         if fixtures:
@@ -140,7 +140,7 @@ class World:
         for f in (self.out, self.summary):
             if os.path.exists(f):
                 os.remove(f)
-        p = subprocess.run(["python3", "-I", SCRIPT], cwd=cwd or self.repo, env=e, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["python3", "-I", script], cwd=cwd or self.repo, env=e, capture_output=True, text=True, timeout=60)
         outputs = {}
         if os.path.exists(self.out):
             with open(self.out) as f:
@@ -320,7 +320,7 @@ class Carry(unittest.TestCase):
         w.runs(w.h, w.release_run(14))
         w.jobs(14, [{"name": "fast tier and changed areas", "conclusion": "success"}, {"name": "result", "conclusion": "success"},
                     {"name": "tested tree " + w.tree + " pull_request into master", "conclusion": "success"}])
-        self.assertRefused(*w.carry(), "no job 'shard 1 of 5'")
+        self.assertRefused(*w.carry(), "no job 'shard 1 of 6'")
 
     def test_a_tree_job_that_did_not_succeed_or_was_skipped_is_refused(self):
         w = self.w
@@ -353,24 +353,43 @@ class Carry(unittest.TestCase):
     def test_a_run_with_a_failed_shard_is_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(23))
-        w.jobs(23, suite_jobs(w.tree, shard_3_of_5="failure"))
-        self.assertRefused(*w.carry(), "job 'shard 3 of 5' did not succeed")
+        w.jobs(23, suite_jobs(w.tree, shard_3_of_6="failure"))
+        self.assertRefused(*w.carry(), "job 'shard 3 of 6' did not succeed")
 
     def test_a_run_with_a_skipped_shard_or_result_is_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(24))
         w.jobs(24, suite_jobs(w.tree, result="skipped"))
         self.assertRefused(*w.carry(), "job 'result' did not succeed")
-        w.jobs(24, suite_jobs(w.tree, shard_1_of_5="skipped"))      # a run that was itself carried skipped its shards
-        self.assertRefused(*w.carry(), "job 'shard 1 of 5' did not succeed")
+        w.jobs(24, suite_jobs(w.tree, shard_1_of_6="skipped"))      # a run that was itself carried skipped its shards
+        self.assertRefused(*w.carry(), "job 'shard 1 of 6' did not succeed")
 
     def test_a_run_missing_the_result_job_or_a_shard_is_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(25))
         w.jobs(25, [j for j in suite_jobs(w.tree) if j["name"] != "result"])
         self.assertRefused(*w.carry(), "no job 'result'")
-        w.jobs(25, [j for j in suite_jobs(w.tree) if j["name"] != "shard 5 of 5"])
-        self.assertRefused(*w.carry(), "no job 'shard 5 of 5'")
+        w.jobs(25, [j for j in suite_jobs(w.tree) if j["name"] != "shard 6 of 6"])
+        self.assertRefused(*w.carry(), "no job 'shard 6 of 6'")
+
+    def test_a_run_split_into_another_number_of_shards_is_refused(self):
+        w = self.w
+        w.runs(w.h, w.release_run(26))
+        with open(SCRIPT) as f:
+            src = f.read()
+        self.assertEqual(src.count("\nSHARDS = 6\n"), 1)
+        five = os.path.join(w.dir, "carry_of_five.py")
+        with open(five, "w") as f:
+            f.write(src.replace("\nSHARDS = 6\n", "\nSHARDS = 5\n"))
+
+        def ran(n):
+            w.jobs(26, [{"name": "shard %d of %d" % (i, n), "conclusion": "success"} for i in range(1, n + 1)] + suite_jobs(w.tree)[-2:])
+        ran(5)
+        self.assertRefused(*w.carry(), "no job 'shard 1 of 6'")
+        self.assertEqual(w.carry(script=five)[1].get("carried"), "true")
+        ran(6)
+        self.assertRefused(*w.carry(script=five), "no job 'shard 1 of 5'")
+        self.assertEqual(w.carry()[1].get("carried"), "true")
 
     def test_a_run_older_than_the_limit_is_refused(self):
         w = self.w
@@ -567,7 +586,7 @@ class Http(unittest.TestCase):
         seen = self.seen
         answers = {
             "/repos/%s/actions/workflows/test.yml/runs" % REPO: {"workflow_runs": [w.release_run(81)]},
-            "/repos/%s/actions/runs/81/jobs" % REPO: {"total_count": 7, "jobs": suite_jobs(w.tree)},
+            "/repos/%s/actions/runs/81/jobs" % REPO: {"total_count": 8, "jobs": suite_jobs(w.tree)},
         }
         self.mode = {"code": 200}
 

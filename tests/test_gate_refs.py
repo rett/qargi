@@ -569,6 +569,60 @@ class Race(unittest.TestCase):
         self.assertEqual(w.tree_files(res.commit), dict(w.ledger_files(A), **w.ledger_files(B)))
         self.assertEqual([ln[2] for ln in w.hook_log()], [w.ref, w.ref])
 
+    def after_failed_fetch(self, w, act):
+        """Run ACT once, when A's first fetch has found no ref and before the module asks the remote whether it has one."""
+        real, done = G._git, []
+
+        def git_then(repo, args, data=None, timeout=G.TIMEOUT):
+            res = real(repo, args, data=data, timeout=timeout)
+            if args[0] == 'fetch' and repo == w.repo and res[0] != 0 and not done:
+                done.append(res[2])
+                act()
+            return res
+        patcher = mock.patch.object(G, '_git', side_effect=git_then)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return done
+
+    def test_ref_made_after_the_fetch(self):
+        """Another writer makes the ref after A's fetch found none: A fetches it and pushes on top of it, in its first round."""
+        w = World(self)
+        w.run(A, variant=1)
+        w.run(B, variant=2)
+        raced = []
+        done = self.after_failed_fetch(w, lambda: raced.append(w.push(B)[0]))
+        res, msgs = w.push(A)
+        self.assertEqual((len(done), raced[0].status), (1, 'pushed'))
+        self.assertEqual((res.status, res.attempts, msgs), ('pushed', 1, []), res)
+        self.assertEqual(w.parents(res.commit), [raced[0].commit])
+        self.assertEqual(w.tree_files(res.commit), dict(w.ledger_files(A), **w.ledger_files(B)))
+
+    def test_ref_made_after_the_first_fetch_of_a_run(self):
+        """The same window in the fetch a run starts with: it returns the other writer's records, and no error."""
+        w = World(self)
+        _, recs = w.run(B)
+        done = self.after_failed_fetch(w, lambda: w.push(B))
+        f = G.fetch(w.repo, w.rem, w.tree)
+        self.assertEqual(len(done), 1)
+        self.assertEqual((f.tip, sorted(f.records)), (w.remote_tip(), sorted(r[1] for r in recs)))
+
+    def test_ref_that_no_fetch_gets(self):
+        """A ref the remote lists and no fetch finds is an error after the second fetch; any other failed fetch is not repeated."""
+        for err, fetches in (("fatal: couldn't find remote ref X", 2), ('fatal: early EOF', 1)):
+            w = World(self)
+            w.run(B)
+            self.assertEqual(w.push(B)[0].status, 'pushed')
+            real, seen = G._git, []
+
+            def no_fetch(repo, args, data=None, timeout=G.TIMEOUT):
+                if args[0] != 'fetch':
+                    return real(repo, args, data=data, timeout=timeout)
+                seen.append(args)
+                return 128, b'', err
+            with mock.patch.object(G, '_git', side_effect=no_fetch), self.assertRaisesRegex(G.RefError, err):
+                G.fetch(w.repo, w.rem, w.tree)
+            self.assertEqual(len(seen), fetches, err)
+
     def lock(self, w):
         """The lock another push holds on the record ref of the remote, which it has not moved yet."""
         path = os.path.join(w.rem, w.ref + '.lock')

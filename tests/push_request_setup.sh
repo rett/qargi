@@ -24,7 +24,9 @@ answer() { # WORD BRANCH NEW [JSON]: the next answer of the program outside
 }
 NEXT=refs/heads/push/develop-next
 place() { git -C "$R" update-ref "$NEXT" "$1"; }                                          # COMMIT
-merge_of() { git -C "$R" commit-tree "$1^{tree}" -p "$2" -p "$1" -m "${3:-merge}"; }    # HEAD OLD [MESSAGE]
+merge_of() { # HEAD OLD [MESSAGE]: the merge of the feature that stands at HEAD
+  git -C "$R" commit-tree "$1^{tree}" -p "$2" -p "$1" -m "${3:-Merge branch '$(git -C "$R" for-each-ref --points-at "$1" --format='%(refname:short)' refs/heads/feature/ | head -n 1)' into develop}"
+}
 finished() { # COMMIT: the journal line that a finish will write for a merge on the ref; no verb writes it yet
   grep '"push-request:feature"' "$S/ref-journal.jsonl" | tail -1 | jq -c --arg r "$NEXT" --arg c "$1" '.verb = "feature:finish-next" | .ref = $r | .old = ("0" * 40) | .new = $c' >> "$S/ref-journal.jsonl"
 }

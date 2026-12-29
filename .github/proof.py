@@ -7,7 +7,7 @@ and writes to GITHUB_OUTPUT exactly three lines, each key once, in this order:
     proof_tree=HEX|none          proof_reason=CODE          proof=true|false
 On success the values are `proof_tree=<the tree of HEAD>`, `proof_reason=ok` and `proof=true`; on any refusal they are `proof_tree=none`, the
 code and `proof=false`. The flag comes last, and a write that fails stops there, so a decision cut short never holds `proof=true`; the workflow
-takes the proof side of `fast` only from the complete output. The workflow then runs only the fast tier for the push (job `smoke`) instead of the five shards.
+takes the proof side of `fast` only from the complete output. The workflow then runs only the fast tier for the push (job `smoke`) instead of the six shards.
 
 What the line is: a claim, not a proof. `qargi feature finish` writes it into the body of its merge of a feature into develop, from the
 verify record of the feature head: this tree, this suite command, a pass, the time. CI trusts whoever wrote the merge message, which is
