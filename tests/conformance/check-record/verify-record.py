@@ -1226,7 +1226,7 @@ def principal_audit(mirror):
 def cmd_ci(a, workdir):
     if not a.target:
         raise Usage("ci: --target is missing: give the head of the target branch before the push, or the base of the pull request. The trust "
-                    "set is read there; read from the commit's own parent, a push of two commits could bring its own signer")
+                    "set is read there; read from the commit's own parent, a push of two commits could bring its own signer, and so could one for which the caller computes COMMIT^")
     if not a.require_objects:
         raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4, rev 3 D4), or a '
                     'record could speak of a commit that nobody can look at')
