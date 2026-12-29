@@ -170,7 +170,7 @@ if _py:
         else:
             _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)
-os.environ.update(QARGI_HOOK_SETTINGS_ROOT=os.path.join(ROOT, "none"), HOME=os.path.join(ROOT, "home"), QARGI_CONF=os.path.join(ROOT, "conf"), QARGI_STATE=os.path.join(ROOT, "state"),
+os.environ.update(HOME=os.path.join(ROOT, "home"), QARGI_CONF=os.path.join(ROOT, "conf"), QARGI_STATE=os.path.join(ROOT, "state"),
                   XDG_CONFIG_HOME=os.path.join(ROOT, "home", ".config"), XDG_STATE_HOME=os.path.join(ROOT, "home", ".local", "state"),
                   PATH=os.pathsep.join((os.path.join(ROOT, "bin"), os.path.join(ROOT, "stop"), hide_tool(os.path.join(ROOT, "path"), os.environ.get("PATH", "")))))
 # the temporary files of the test and of what it runs go into ROOT: tempfile has cached the caller's directory by now

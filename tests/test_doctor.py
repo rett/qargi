@@ -1218,8 +1218,7 @@ class MemberSandbox(Base):
         if accept:
             models["accept_no_sandbox"] = {"local": accept}
         self.project(models=models, repo={"path": etc + "/repo"})
-        with (mock.patch.dict(os.environ, QARGI_HOOK_SETTINGS_ROOT=""),
-              mock.patch.object(P, "definition", side_effect=lambda n, *a, **k: copy.deepcopy(doc) if n == "claude-code" else real(n, *a, **k)),
+        with (mock.patch.object(P, "definition", side_effect=lambda n, *a, **k: copy.deepcopy(doc) if n == "claude-code" else real(n, *a, **k)),
               mock.patch.object(D, "hook_settings", self.SOURCES)):
             return self.checks(**probes)
 

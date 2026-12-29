@@ -708,7 +708,7 @@ def hook_settings(spec, project):
             problems.append("the layout of %s is not documented" % clean(path, 160))
         values.extend(found)
 
-    repos, etc = None, os.environ.get("QARGI_HOOK_SETTINGS_ROOT")      # for the tests: the row names the places below it
+    repos = None
     for name, sources in spec["sources"].items():
         keys = [entry for entry in spec["keys"] if entry["in"] == name]
         for source in sources:
@@ -729,8 +729,6 @@ def hook_settings(spec, project):
                         name + (" and %d of its worktrees" % len(trees[name]) if trees[name] else "") for name in sorted(repos))))
                 continue
             path = os.path.expanduser(source.get("path") or source["dir"])
-            if etc and not (source.get("path") or source["dir"]).startswith("~"):
-                path = os.path.join(etc, path.lstrip("/"))
             moved = os.environ.get(source.get("home_env") or "")
             if moved:
                 path = os.path.join(moved, os.path.basename(path))

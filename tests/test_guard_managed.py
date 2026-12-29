@@ -258,7 +258,7 @@ class Managed(TG.HookCase):
                     continue
                 r = self.call("Bash", {"command": c % where}, cwd=self.clone)
                 self.assertEqual(r.returncode, 2, (c % where, r))
-        for c in ("cp -r " + src + "/other/. %s/" % w.conf, "tar xf a.tar -C " + src, "unzip a.zip -d " + src, "patch -p1 < p", "tar tf %s/a.tar" % w.conf, "tar cf a.tar -C %s x" % w.t, "tar xf a.tar",
+        for c in ("cp -r " + src + "/other/. %s/" % w.conf, "tar xf a.tar -C " + src, "unzip a.zip -d " + src, "patch -p1 < p", "tar tf %s/a.tar" % w.conf, "tar cf a.tar -C " + src + " other", "tar xf a.tar",
                   "cp -r new/. " + src):
             self.assertEqual(self.call("Bash", {"command": c}, cwd=self.clone), Verdict(0, "", ""), c)
 

@@ -13,6 +13,7 @@ export QARGI_RUN_TMP=$T/tmp QARGI_PROJECT=demo
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 copy_tool . "$T/tool"
+no_managed_settings "$T/tool"
 fake_command_runtime . "$T/tool" fakecmd 'del(.dispatch.hidden_paths)'
 mkdir -p "$HOME/.fakecmd-members"
 printf '{}\n' > "$HOME/.fakecmd-members/auth.json"
