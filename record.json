@@ -4,19 +4,14 @@
  "goal": "record-checks and guard-followups, one whole-suite run",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-29T15:36:22Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-29T18:54:50Z",
- "finished_at": null,
+ "finished_at": "2026-12-29T18:56:08Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 7,
- "updated_at": "2026-12-29T18:54:50Z",
+ "rev": 8,
+ "updated_at": "2026-12-29T18:56:08Z",
  "feature": "records-and-guard",
  "project": "qargi"
 }
