@@ -3989,13 +3989,14 @@ TOPICS = {
         + _APPROVALS.topic(_APPROVALS.load())),
     "guard": ("What a member's guard refuses", [
         "These best-effort checks apply where the adapter installs qargi __guard (qargi provider show RUNTIME). Members run as your OS user; local verify compares snapshots.",
-        "It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "
+        "It refuses skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; "
         "discover install; import; packs apply, seed, link, unlink, member-skills, render and load; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, repo.long_lived, roles, lead.push, branches.push_features, branches.push_develop, branches.develop_deploys), init, new, remove, link and unlink; "
         "provider new, import, seal, remove, enable, disable, attest, accept, check and adapter-run (the rest "
         "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; prefs; ref record; memory init, "
-        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
+        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify, close, reassign and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
+        "A member reaches only its run (member-run-owner).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "
@@ -4008,7 +4009,7 @@ TOPICS = {
         "and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), "
         "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word (only recognized literal git commit options before it). "
         "Piped shell programs and here-strings are read; curl | sh, bash < f and unreadable constructs (case, coproc, functions, backslash-newline) are refused. A cd it cannot read refuses relative writes.",
-        "Wrapper options (sudo, env, timeout...) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word as its value. "
+        "Wrapper options (sudo, env, timeout...) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word. "
         "bash's one-dash long options and source -p DIR NAME are read. A value the shell builds ($(, ${ or a backtick; not a plain $NAME) makes a shell's or python's options unreadable: any lead-only script the command names is refused.",
         "The read-only class (review) may write only OUT and TMP. It runs build, vet and test commands as given; assigning PATH, GIT_* or any other name that picks a program or options is refused, not the command; never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes).",
         "Setting QARGI_NESTED (skips a plan token), or changing QARGI_LEAD or QARGI_INSTANCE, is refused.",

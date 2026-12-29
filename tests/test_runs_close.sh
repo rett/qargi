@@ -332,7 +332,15 @@ out=$($DA local clean "$R" 2>&1); rc=$?
 R2=$(mkrun ro-run feature/cl review); echo "# report" > "$R2/out/report.md"
 out=$($DA local close "$R2" --applied-by-am 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "read-only run" <<<"$out" && ok "close refuses a read-only run" || no "close read-only: rc=$rc $out"
-$DA local clean "$R2" --discard >/dev/null 2>&1
+# clean stops while it cannot forget the agent of the run, and the next one finishes
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_owner; run_owner.claim("a3", sys.argv[2])' "$ROOT/lib" "$R2" || no "(setup) claim"
+chmod g+w "$OWNERS"
+out=$($DA local clean "$R2" --discard 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "is no directory that only its owner writes" <<<"$out" && grep -q "could not commit cleanup in the registry" <<<"$out" && grep -rqF '"a3"' "$OWNERS" \
+  && ok "clean stops when it cannot forget the agent" || no "clean with an unusable record: rc=$rc $out"
+chmod g-w "$OWNERS"
+out=$($DA local clean "$R2" --discard 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -rqF '"a3"' "$OWNERS" && ok "the next clean forgets it" || no "the clean after it: rc=$rc $out"
 
 # --- 3b. a read-only run (a report, no patches) closes with a plain clean
 $F start ro >/dev/null 2>&1

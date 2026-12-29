@@ -36,8 +36,8 @@ redirection, a command that creates, changes or removes files, or a git command 
 reflog expire and delete, hash-object -w, unpack-objects and git lfs included).
 
 Skills: only a person, through qargi's own skills, changes a skill, so the guard refuses a member
-  - the lead's runs and agents: qargi local run|prepare|verify|close|clean (`local clean --discard` removes another run with no token), agent remove, project new and remove,
-    review apply|save|widen (also through lib/review.sh, and a review verb held in a variable), team run and task;
+  - the lead's runs and agents: qargi local run|prepare|verify|close|reassign|clean (`local clean --discard` removes another run with no token), agent remove, project new and remove,
+    review apply|save|widen (also through lib/review.sh, and a review verb in a variable), team run and task;
   - the verbs that change one: qargi skill|tool new|import|seal|remove|unlink|link|enable|disable|update|set-origin (update with --set-origin too), qargi skill accept|unaccept
     (they record which skills the owner accepts, in <packs>/accepted.json), qargi discover
     install, qargi packs apply|seed|link|unlink|member-skills|render|load (render writes a render directory, load the verified copies of the packs in
@@ -3045,7 +3045,7 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
     "member-run-owner": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN",
     "member-run-owner-record": "report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN",
-    "member-agent-id": "report it in your task output; the administrator corrects the managed hook or the runtime's definition, and a member is started as an agent of a session, not as the session itself",
+    "member-agent-id": "report it in your task output; the administrator corrects the managed hook or the runtime's definition, a client too old to name the agent in the hook's input is updated, and a member is started as an agent of a session, not as the session itself",
     "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project",
     "member-managed-shared": "report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)",
     "member-managed-record": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)",
