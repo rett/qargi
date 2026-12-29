@@ -123,6 +123,9 @@ answer run-passed develop "$ME"; half ff; ok "  after that every feature goes ag
 git -C "$R" update-ref -d refs/heads/push/develop-next; git -C "$R" reflog expire --expire=now --all; git -C "$R" gc -q --prune=now
 git -C "$R" cat-file -e "$ME" 2>/dev/null && no "(setup) the merge is still there"
 finish ff; [ "$rc" = 3 ] && [ "$(tip "$NX")" = "$ME" ] && ok "the same merge is made again from the record" || no "rebuilt: rc=$rc $(out)"
+outside tip-moved; git -C "$R" update-ref -d refs/heads/push/develop-next; git -C "$R" reflog expire --expire=now --all; git -C "$R" gc -q --prune=now
+finish ff --dry-run; [ "$rc" = 1 ] && saw 'makes the same commit again from the record' && ! saw 'could not be read' && ! git -C "$R" cat-file -e "$ME" 2>/dev/null && ok "  a dry run before a new request says that the real call does it" || no "rebuilt, dry run: rc=$rc $(out)"
+finish ff; [ "$rc" = 0 ] && [ "$(tip "$NX")" = "$ME" ] && [ "$(req new)" = "$ME" ] && ok "  which it does, and sends" || no "rebuilt, a new request: rc=$rc $(out)"
 f=$I/app-feature-ff.json; cp "$f" "$T/rec"; jq '.schema = 4' "$T/rec" > "$f"; finish ff; [ "$rc" = 1 ] && [ "$(code)" = finish-request-record ] && [ "$(jq .schema "$f")" = 4 ] && ok "a record of a later version is refused, not taken for none" || no "schema 4: rc=$rc $(out)"
 cp "$T/rec" "$f"; outside; finish ff; [ "$rc" = 0 ] && landed ff "$ME" || no "ff: rc=$rc $(out)"
 

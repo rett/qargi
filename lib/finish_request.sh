@@ -166,7 +166,10 @@ fr_waits() {
 fr_gate() {
   local rows open tok asked fixes=false
   [ "$FR_MENDS" = '[]' ] || fixes=true
-  open_run_gate "$NAME_ARG"; join_finish_gate "$h"; finish_tree_gate "$MERGED" "$h"
+  open_run_gate "$NAME_ARG"; join_finish_gate "$h"
+  [ -z "$DRY_RUN" ] || g rev-parse -q --verify "$MERGED^{commit}" >/dev/null 2>&1 \
+    || fail "the merge ${MERGED:0:12} is not in this workspace, so a dry run cannot check it: qargi feature finish $NAME_ARG makes the same commit again from the record, checks it and goes on"
+  finish_tree_gate "$MERGED" "$h"
   fr_ask plan --arg head "$h" --arg develop "$d0" --argjson fixes "$fixes" --arg merge "$MERGED"; FR_KNOWN=$(fr_get .known)
   auto_conditions "$h" "$d0"
   rows=$(auto_rows failing) slabel=''
