@@ -3,11 +3,10 @@
 step under a sandboxed profile and under `none`, and the checks a run makes before its first step. Standard library, bwrap and python3.
 
 Profiles (spec 6.4, with rev 3 D1). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
-fields schema ("check-record-sandbox/1"), id, network, unshare, binds and env, and the optional field expose: a list of at most 16 absolute paths
-under /run, /var/run, /tmp or $XDG_RUNTIME_DIR, sorted bytewise, that the step sees read-only through the tmpfs over those roots. expose is
-left out of the canonical form when it is empty (profile_bytes), so a profile that exposes nothing keeps its bytes and its sha256 (none,
-default, the spec's build); a file holding an empty expose is not canonical. The sha256 is the sha256 of the canonical bytes, so it covers
-expose. The network of every profile but `none` is loopback: a profile asking for the host network is refused.
+fields schema ("check-record-sandbox/1"), id, network, unshare, binds and env, and the optional fields expose (at most 16 paths that the
+step sees read-only through the tmpfs over their roots) and terminal ("private": the step can make pseudo-terminals, on a
+devpts of its own). Both are left out of the canonical form when unused (profile_bytes), so a profile without them keeps its bytes, its sha256
+and its meaning. The sha256 is the sha256 of the canonical bytes, so it covers both. The network of every profile but `none` is loopback.
   parse_profile(data, file_id)   bytes -> profile (a dict), or Refused for every refusal rule of spec 6.4 that the bytes alone decide: not the
                                  canonical form of its own parse, other fields or types, pid not unshared, net and network that disagree, the
                                  host network under a sandbox, a bad bind or expose path, nested or equal binds and expose paths, an expose path
@@ -16,12 +15,13 @@ expose. The network of every profile but `none` is loopback: a profile asking fo
   profile_bytes(obj)             the canonical bytes of a profile object (expose left out when empty).
   expose_paths(profile)          the profile's expose list, empty when it has none.
   load_profile(id, profiles_dir) the selected profile: `none` is the built-in (a file none.json is refused), ID.json in the profiles directory
-                                 when there is one, else the built-in `default`; anything else is refused. Returns (profile, bytes, sha256).
+                                 when there is one, else the built-in `default` or `terminal`; anything else is refused. Returns (profile, bytes, sha256).
   check_bind_paths(...)          the refusals that need the run: a bind or expose path that is $HOME or an ancestor of it, or that is, contains
                                  or lies inside a protected path, and an expose path not under /run, /var/run, /tmp or $XDG_RUNTIME_DIR (each
                                  compared as written and with symlinks resolved; an expose path may lie inside $XDG_RUNTIME_DIR).
   check_binds_exist(profile)     every bind's host path exists and is a directory, every expose path exists (spec 6.1 step 3).
-  NONE_BYTES, DEFAULT_BYTES      the built-in profiles; their sha256 values are the spec's.
+  NONE_BYTES, DEFAULT_BYTES      the built-in profiles of the spec; their sha256 values are the spec's.
+  TERMINAL_BYTES                 the built-in profile `terminal`: default with pseudo-terminals.
 
 Checks of a run (spec 6.1 step 3), each raising Refused (the verb exits 2 and writes nothing):
   check_available(profile, ...)  under a profile other than `none`: bwrap is there and a sandbox of the profile's shape can be set up (a real
@@ -57,8 +57,8 @@ deadline, or the helper was killed) is error. bwrap returns when the helper ends
 kernel kills whatever is left in the namespace, so after an error a process of the step can be there for a moment longer, or for as long as it
 cannot be killed. bwrap runs with --die-with-parent, so the sandbox dies with the gate (the signal follows the death of the
 thread that started bwrap: start it from the gate's main thread), and with --new-session, so a step has no controlling terminal to push input
-into. The minimal /dev has no tty and no pts: without devpts bwrap needs no intermediate namespace where the caller is root, and the one user
-namespace maps the caller's uid to itself. Nested user namespaces are disabled (--disable-userns, bwrap 0.8 or newer), so a step cannot gain
+into. The minimal /dev has no tty and no pts. A profile with a private terminal gets bwrap's own /dev with a new devpts, for
+which bwrap maps the caller through id 0 in an outer user namespace. Nested user namespaces are disabled (--disable-userns, bwrap 0.8 or newer), so a step cannot gain
 capabilities in a namespace of its own and mount there. No bwrap version is ever compared: the probes decide.
 
 The profile `none` runs the step with setsid (a new session whose id is the leader's pid, held by the kernel while any process of the session
@@ -87,7 +87,7 @@ import marshal_sign as MS  # noqa: E402
 
 SCHEMA = "check-record-sandbox/1"
 FIELDS = ("binds", "env", "id", "network", "schema", "unshare")
-OPTIONAL_FIELDS = ("expose",)         # left out of the canonical form when empty, so a profile without it keeps its sha256
+OPTIONAL_FIELDS = ("expose", "terminal")   # absent from the canonical form when unused, so a profile without them keeps its sha256
 NAMESPACES = ("cgroup", "ipc", "net", "pid", "uts")
 NETWORKS = ("host", "loopback")
 MODES = ("overlay", "ro")
@@ -105,6 +105,8 @@ GATE_VARS = ("GATE_BASE", "GATE_COMMIT", "GATE_ENV", "GATE_FROM", "GATE_PINS", "
 NONE_BYTES = b'{"binds":[],"env":{"pass":[],"set":[]},"id":"none","network":"host","schema":"check-record-sandbox/1","unshare":[]}'
 DEFAULT_BYTES = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"default","network":"loopback","schema":"check-record-sandbox/1",'
                  b'"unshare":["ipc","net","pid"]}')
+TERMINAL_BYTES = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"terminal","network":"loopback","schema":"check-record-sandbox/1",'
+                  b'"terminal":"private","unshare":["ipc","net","pid"]}')
 
 SYSTEM_PATH = "/usr/bin:/bin"        # where bwrap and the helper's python3 are looked for; the caller's PATH never counts
 PROBE_SECS = 30                      # a probe that does not answer in this time failed
@@ -246,6 +248,10 @@ def parse_profile(data, file_id=None):
         for b in expose[i + 1:] + paths:
             if a == b or inside(a, b) or inside(b, a):
                 raise Refused("two paths of expose and binds are equal or nested: %s, %s" % (a, b))
+    if "terminal" in obj and obj["terminal"] != "private":
+        raise Refused("the profile's terminal is not private (a profile without pseudo-terminals leaves the field out)")
+    if pid == "none" and "terminal" in obj:
+        raise Refused("the profile none has no terminal of its own: it hides nothing")
     env = obj["env"]
     if not isinstance(env, dict) or tuple(sorted(env)) != ("pass", "set"):
         raise Refused("the profile's env is not exactly {pass, set}")
@@ -295,7 +301,7 @@ def expose_paths(profile):
 
 def load_profile(profile_id, profiles_dir):
     """The selected profile: -> (profile, bytes, sha256). `none` is always the built-in; ID.json in profiles_dir otherwise; the built-in `default`
-    when there is no default.json. Never another profile in place of the one selected. Raises Refused."""
+    or `terminal` when there is no file of that name. Never another profile in place of the one selected. Raises Refused."""
     if not isinstance(profile_id, str) or not ID_RE.match(profile_id):
         raise Refused("the sandbox id does not match [A-Za-z0-9._-]{1,64}")
     path = os.path.join(profiles_dir, profile_id + ".json") if profiles_dir else None
@@ -315,8 +321,9 @@ def load_profile(profile_id, profiles_dir):
         except OSError as e:
             raise Refused("the profile %s cannot be read: %s" % (path, e.strerror or e.__class__.__name__))
         return parse_profile(data, profile_id), data, sha256(data)
-    if profile_id == "default":
-        return parse_profile(DEFAULT_BYTES), DEFAULT_BYTES, sha256(DEFAULT_BYTES)
+    builtin = {"default": DEFAULT_BYTES, "terminal": TERMINAL_BYTES}.get(profile_id)
+    if builtin:
+        return parse_profile(builtin), builtin, sha256(builtin)
     raise Refused("no sandbox profile %s (no file %s.json in the profiles directory)" % (profile_id, profile_id))
 
 
@@ -556,7 +563,8 @@ def _bind_dests(p):
     return [p] if r == p else [p, r]
 
 
-_MODES = {"userns": ("disabled", "nested-allowed"), "net": ("private", "host"), "stdin": ("null", "inherit")}
+_MODES = {"userns": ("disabled", "nested-allowed"), "net": ("private", "host"), "stdin": ("null", "inherit"),
+          "terminal": ("none", "private")}
 
 
 def _overrides(exp):
@@ -591,12 +599,17 @@ def bwrap_prefix(bwrap, profile, cwd="/", *, expect=None):
 
 
 def view_base(view, profile):
-    """Items 1 to 3: / read-only, a new /proc and a minimal /dev, the hidden areas, and over them the profile's expose paths read-only."""
-    argv = ["--ro-bind", "/", "/", "--proc", "/proc", "--tmpfs", "/dev"]
-    for n in DEV_NODES:
-        argv += ["--dev-bind", "/dev/" + n, "/dev/" + n]
-    argv += ["--symlink", "/proc/self/fd", "/dev/fd", "--symlink", "/proc/self/fd/0", "/dev/stdin", "--symlink", "/proc/self/fd/1", "/dev/stdout",
-             "--symlink", "/proc/self/fd/2", "/dev/stderr", "--dir", "/dev/shm", "--remount-ro", "/dev"]
+    """Items 1 to 3: / read-only, a new /proc and a minimal /dev (bwrap's own when the profile has a private terminal), the hidden areas,
+    and over them the profile's expose paths read-only."""
+    argv = ["--ro-bind", "/", "/", "--proc", "/proc"]
+    if "terminal" in profile:
+        argv += ["--dev", "/dev", "--remount-ro", "/dev"]
+    else:
+        argv += ["--tmpfs", "/dev"]
+        for n in DEV_NODES:
+            argv += ["--dev-bind", "/dev/" + n, "/dev/" + n]
+        argv += ["--symlink", "/proc/self/fd", "/dev/fd", "--symlink", "/proc/self/fd/0", "/dev/stdin", "--symlink", "/proc/self/fd/1",
+                 "/dev/stdout", "--symlink", "/proc/self/fd/2", "/dev/stderr", "--dir", "/dev/shm", "--remount-ro", "/dev"]
     for p in _tmpfs_targets(view):
         argv += ["--tmpfs", p]
     for e in expose_paths(profile):
@@ -612,9 +625,11 @@ def _tmpfs_targets(view):
 
 
 def _writable_mounts(view, profile, step=True):
-    """The only mount points of the view that may be read-write: /proc, the device nodes, the tmpfs of item 3, and for a step the clone's
-    working tree, the private HOME and TMPDIR and the overlay binds."""
+    """The only mount points of the view that may be read-write: /proc, the device nodes, the private devpts, the tmpfs of item 3, and for a step
+    the clone's working tree, the private HOME and TMPDIR and the overlay binds."""
     w = ["/proc"] + ["/dev/" + n for n in DEV_NODES] + _tmpfs_targets(view)
+    if "terminal" in profile:
+        w += ["/dev/pts", "/dev/tty"]
     if step:
         w += _bind_dests(view.clone) + [os.path.realpath(view.clone)]
         for d in (view.private_home, view.private_tmp):
@@ -977,6 +992,27 @@ _OPTIONAL_HELPER = (_HELPER_START + _CHECK_OPTIONAL_NAMESPACES
                     + _HELPER_END.substitute(wait=GONE_SECS, stdin='None if exp.get("stdin", "null") == "inherit" else subprocess.DEVNULL'))
 
 
+# With a devpts of its own bwrap maps the caller through id 0 in an intermediate namespace, and /proc/self/uid_map shows only the last hop. The
+# owner of the report pipe, which the caller made, crosses both hops.
+ID_CHECK = 'if rows != [[str(want), str(want), "1"]]:'
+TWO_HOP_ID_CHECK = '''owner = os.fstat(REPORT)
+    if ((owner.st_uid, owner.st_gid) != (exp["uid"], exp["gid"]) or
+            rows not in ([[str(want), str(want), "1"]], [[str(want), "0", "1"]])):'''
+
+_CHECK_TERMINAL = r'''top = [m for m in mounts if m[0] == "/dev/pts"]
+if not top or top[-1][2] != "devpts" or top[-1][3] == exp["host_dev"].get("/dev/pts") or os.listdir("/dev/pts") != ["ptmx"]:
+    refuse("/dev/pts is not a new and empty devpts")
+'''
+
+
+def _with_terminal(source):
+    for old, new in ((ID_CHECK, TWO_HOP_ID_CHECK), ("try:\n    os.chdir(spec", _CHECK_TERMINAL + "try:\n    os.chdir(spec")):
+        if source.count(old) != 1:
+            raise ValueError("the helper has no single place for %r" % old)
+        source = source.replace(old, new)
+    return source
+
+
 def find_bwrap():
     """bwrap: QARGI_BWRAP when set (a test or an unusual host; a path that is not there is no bwrap), else the first in /usr/bin:/bin."""
     over = os.environ.get("QARGI_BWRAP")
@@ -991,7 +1027,10 @@ def find_python():
 
 def helper_command(python, *, expect=None):
     """The helper as bwrap runs it; the report and spec descriptors follow."""
-    return [python, "-I", "-S", "-c", _OPTIONAL_HELPER if _overrides(expect or {}) else HELPER]
+    modes = _overrides(expect or {})
+    terminal = modes.pop("terminal", None)
+    source = _OPTIONAL_HELPER if modes else HELPER
+    return [python, "-I", "-S", "-c", _with_terminal(source) if terminal else source]
 
 
 def _ns_of_gate(profile):
@@ -1081,9 +1120,10 @@ def expect(profile, view, step=True, *, userns="disabled", net="private", stdin=
     where a path or a held file leads to them (submounts of / included). A private network must have only lo, up. host_dev holds the device of each hidden
     area and of /proc on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and
     the recursive bind of / brings them in), and only a new one hides what lies under it."""
-    modes = _overrides({"userns": userns, "net": net, "stdin": stdin})
+    modes = _overrides({"userns": userns, "net": net, "stdin": stdin, "terminal": profile.get("terminal", "none")})
     tmpfs = _tmpfs_targets(view)
-    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(["/proc"] + tmpfs),
+    own = ["/proc"] + tmpfs + (["/dev/pts"] if "terminal" in profile else [])
+    return {"uid": os.getuid(), "gid": os.getgid(), "ns": _ns_of_gate(profile), "tmpfs": tmpfs, "host_dev": _host_devs(own),
             "expose": sorted({os.path.realpath(e) for e in expose_paths(profile)}), "writable": _writable_mounts(view, profile, step),
             **modes}
 
@@ -1269,8 +1309,9 @@ def probe_namespaces(profile=None, home=None, xdg_runtime_dir=None, bwrap=None, 
         return False, "bwrap is not installed (the package bubblewrap)"
     view = View("/", "/", "/", "/", home=home if home is not None else os.environ.get("HOME"),
                 xdg_runtime_dir=xdg_runtime_dir if xdg_runtime_dir is not None else os.environ.get("XDG_RUNTIME_DIR"))
-    cmd = helper_command(python or find_python())
-    spec = {"argv": None, "env": {}, "cwd": "/", "expect": expect(profile, view, step=False)}
+    exp = expect(profile, view, step=False)
+    cmd = helper_command(python or find_python(), expect=exp)
+    spec = {"argv": None, "env": {}, "cwd": "/", "expect": exp}
     try:
         lines, rc, err, oserr = launch(lambda w, m: bwrap_prefix(bwrap, profile) + view_base(view, profile) + ["--"] + cmd + [str(w), str(m)],
                                        spec, subprocess.DEVNULL, subprocess.PIPE, timeout=PROBE_SECS)

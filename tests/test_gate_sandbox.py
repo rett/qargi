@@ -7,7 +7,7 @@ import os
 # hermetic removes QARGI_*, this test-only switch included.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest, uuid
+import ctypes, fcntl, io, json, pty, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest, uuid
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +16,7 @@ import gate_sandbox as G  # noqa: E402
 
 NONE_SHA = "e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe"
 DEFAULT_SHA = "aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac"
+TERMINAL_SHA = "013d356fac1db3d3f8d953afef435a206e338ca42f618763715f63b99e93b843"
 BUILD = (b'{"binds":[{"mode":"ro","path":"/opt/toolchain"},{"mode":"overlay","path":"/var/cache/build"}],"env":{"pass":["TZ"],'
          b'"set":[{"name":"LANG","value":"C.UTF-8"}]},"id":"build","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}')
 BUILD_SHA = "24a3a036f40cea409ca9b8ce1ddba58e15a205555a601772fb181381109fe036"
@@ -129,6 +130,19 @@ class Builtins(unittest.TestCase):
         b = G.parse_profile(BUILD, "build")
         self.assertEqual(G.MS.canonical_json(b), BUILD)
         self.assertEqual(G.overlay_binds(b), ["/var/cache/build"])
+
+    def test_the_terminal_field_makes_another_profile(self):
+        self.assertEqual(G.sha256(G.TERMINAL_BYTES), TERMINAL_SHA)
+        self.assertEqual(G.profile_bytes(G.parse_profile(G.TERMINAL_BYTES)), G.TERMINAL_BYTES)
+        plain = json.loads(G.TERMINAL_BYTES)
+        del plain["terminal"]
+        self.assertEqual(plain, dict(json.loads(G.DEFAULT_BYTES), id="terminal"))
+        for bad, why in (({"terminal": "host"}, "terminal is not private"), ({"terminal": ""}, "terminal is not private"),
+                         ({"terminal": True}, "terminal is not private"), ({"terminal": "private", "tty": "x"}, "fields")):
+            with self.assertRaisesRegex(G.Refused, why):
+                G.parse_profile(G.MS.canonical_json(dict(json.loads(G.DEFAULT_BYTES), **bad)))
+        with self.assertRaisesRegex(G.Refused, "none has no terminal"):
+            G.parse_profile(G.MS.canonical_json(dict(json.loads(G.NONE_BYTES), terminal="private")))
 
     def test_the_harness_profile_fix(self):
         data = prof(passed=FIX_NAMES, pid="fix")
@@ -276,6 +290,12 @@ class Load(unittest.TestCase):
         self.put("none.json", G.NONE_BYTES)                                                       # T16
         with self.assertRaises(G.Refused):
             G.load_profile("none", self.d)
+
+    def test_terminal_built_in_or_replaced(self):
+        self.assertEqual(G.load_profile("terminal", self.d)[1], G.TERMINAL_BYTES)
+        data = prof(pid="terminal")
+        self.put("terminal.json", data)
+        self.assertEqual(G.load_profile("terminal", self.d)[1], data)
 
     def test_default_built_in_or_replaced(self):
         self.assertEqual(G.load_profile("default", self.d)[2], DEFAULT_SHA)
@@ -727,6 +747,14 @@ class ViewArgv(unittest.TestCase):
         i = pos("--overlay-src", os.path.join(self.d, "cache"))
         self.assertEqual(a[i + 2], "--overlay")
         self.assertTrue(a[i + 3].startswith(priv) and a[i + 4].startswith(priv) and a[i + 5] == os.path.join(self.d, "cache"), a[i:i + 6])
+
+    def test_only_a_private_terminal_changes_dev(self):
+        plain, own = self.argv(prof()), self.argv(G.TERMINAL_BYTES)
+        i = own.index("--dev")
+        self.assertEqual(own[i:i + 4], ["--dev", "/dev", "--remount-ro", "/dev"])
+        self.assertNotIn("--dev-bind", own)
+        j, k = plain.index("/dev") - 1, plain.index("--remount-ro") + 2
+        self.assertEqual(plain[:j] + plain[k:], own[:i] + own[i + 4:])
 
     def test_every_step_gets_a_network_namespace(self):                                            # rev 3 D1
         """Even a profile object that never went through parse_profile (host network, net not unshared) gets a new network namespace."""
@@ -1689,6 +1717,92 @@ class Live(StepBase):
                       "ls /proc/$PPID/fd >/dev/null 2>&1 && echo HELPER-FDS-VISIBLE; exit 9")
         self.assertEqual((r["reason"], r["exit"]), ("exit", 9), r)
         self.assertNotIn("HELPER-FDS-VISIBLE", self.logtext)
+
+    def test_a_step_makes_terminals_and_reaches_none_of_the_callers(self):
+        """The gate runs in a session whose controlling terminal is a pseudo-terminal of the test. The step tries every way to it."""
+        look = os.path.join(self.pins, "look.py")
+        with open(look, "w") as f:
+            f.write("""import errno, fcntl, os, pty, sys, termios
+def fails(call, *want):
+    try:
+        call()
+    except OSError as e:
+        assert e.errno in want, e
+    else:
+        raise SystemExit('not refused')
+fails(lambda: os.open('/dev/tty', os.O_RDWR), errno.ENXIO)
+assert os.listdir('/dev/pts') == ['ptmx'], os.listdir('/dev/pts')
+assert not os.path.exists('/dev/console')
+fails(lambda: os.mknod(os.environ['TMPDIR'] + '/tty', 0o20600, os.makedev(5, 0)), errno.EPERM)
+for fd in range(3):
+    assert not os.isatty(fd)
+    fails(lambda: fcntl.ioctl(fd, termios.TIOCSTI, b'X'), errno.ENOTTY, errno.EINVAL, errno.EBADF)
+for name in ('/dev/x', '/dev/pts/x'):
+    fails(lambda: os.open(name, os.O_WRONLY | os.O_CREAT), errno.EROFS, errno.EACCES, errno.EPERM)
+pid, master = pty.fork()
+if pid == 0:
+    os.write(1, os.ttyname(0).encode())
+    with open('/dev/tty', 'w') as t:
+        t.write(' STEP-MARK')
+    os._exit(0)
+got = b''
+while True:
+    try:
+        got += os.read(master, 100)
+    except OSError:
+        break
+assert os.waitpid(pid, 0)[1] == 0
+assert got == b'/dev/pts/0 STEP-MARK', got
+for n in range(5):
+    m, s = pty.openpty()
+    os.write(s, b'STEP-MARK')
+print('terminal ok')
+""")
+        run = ("import json, os, sys\nsys.path.insert(0, %r)\nimport gate_sandbox as G\np = G.parse_profile(G.TERMINAL_BYTES)\n"
+               "v = G.View(%r, %r, %r, %r, protected=[%r])\nfd = os.open(%r, os.O_WRONLY | os.O_CREAT, 0o600)\nopen('/dev/tty', 'w').write('GATE-MARK')\n"
+               "r = G.run_step(p, v, ['python3', '-I', %r], {'PATH': %r, 'HOME': %r, 'TMPDIR': %r}, fd)\nopen(%r, 'w').write(json.dumps(r))\n"
+               % (os.path.join(ROOT, "lib"), self.clone, os.path.join(self.priv, "home"), os.path.join(self.priv, "tmp"), self.pins, self.priv,
+                  self.log, look, SYS_PATH, os.path.join(self.priv, "home"), os.path.join(self.priv, "tmp"), os.path.join(self.d, "result")))
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        name = os.ttyname(slave)
+        gate = subprocess.Popen([sys.executable, "-I", "-c", "import os, sys; os.setsid(); fd = os.open(%r, os.O_RDWR); exec(sys.argv[1])" % name, run],
+                                stdin=slave, stdout=slave, stderr=slave)
+        self.assertEqual(gate.wait(60), 0)
+        with open(self.log) as f:
+            log = f.read()
+        with open(os.path.join(self.d, "result")) as f:
+            self.assertEqual(json.load(f), {"reason": None, "exit": 0, "left": False, "detail": ""}, log)
+        self.assertEqual(log, "terminal ok\n")
+        shown = b""
+        while select.select([master], [], [], 0)[0]:
+            shown += os.read(master, 4096)
+        self.assertEqual(shown, b"GATE-MARK")
+        self.assertEqual(select.select([slave], [], [], 0)[0], [])
+
+    def test_a_terminal_that_is_not_the_steps_own_is_refused(self):
+        p, real, marker = G.parse_profile(G.TERMINAL_BYTES), G.view_base, os.path.join(self.priv, "home", "ran")
+        self.assertEqual(G.probe_namespaces(p), (True, ""))
+        for args, said in ((["--dev-bind", "/dev/pts", "/dev/pts"], "/dev/pts is not a new and empty devpts"),
+                           (["--dev-bind", "/dev", "/dev"], "/dev/shm is not hidden")):   # hermetic: allow tmp (the message; nothing is written there)
+            with self.subTest(args), mock.patch.object(G, "view_base", lambda v, p, args=args: real(v, p) + args):
+                r = self.step('touch "%s"' % marker, profile=p)
+                self.assertEqual(r["reason"], "no-containment", r)
+                self.assertIn(said, r["detail"])
+                self.assertFalse(os.path.exists(marker))
+
+    def test_the_default_profile_has_no_terminal(self):
+        r = self.step("test ! -e /dev/ptmx && test ! -e /dev/pts && test ! -e /dev/tty")
+        self.assertEqual(r["reason"], None, self.logtext)
+
+    def test_a_private_terminal_gives_no_other_right(self):
+        p = G.parse_profile(G.TERMINAL_BYTES)
+        r = self.step('grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status && '
+                      'for c in CapInh CapPrm CapEff CapBnd CapAmb; do grep -q "^$c:[[:space:]]*0*$" /proc/self/status || exit 1; done; '
+                      'test "$(id -u):$(id -g)" = %d:%d && grep -q deny /proc/self/setgroups && ! unshare -Ur true && test ! -e "%s"'
+                      % (os.getuid(), os.getgid(), self.secret), profile=p)
+        self.assertEqual(r["reason"], None, self.logtext)
 
     def test_the_sandbox_dies_with_the_gate(self):                                                # Z16
         script = os.path.join(self.d, "gate.py")
