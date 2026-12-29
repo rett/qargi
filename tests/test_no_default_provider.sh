@@ -150,7 +150,8 @@ out=$("$DA" provision plan --project np --role build --model fake-m-1 2>&1); rc=
 # --- local prepare: a read-only role needs the project's provider for its barrier
 prep() { # repo slug role: the output without the warning of a scratch on a tmpfs (this suite may run on one; test_local.sh checks the warning), the exit status of prepare
   local o rc
-  o=$("$DA" local prepare --repo "$1" --base main --slug "$2" --scratch "$T/scr" --role "$3" 2>&1); rc=$?
+  done_arg "$3"
+  o=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$1" --base main --slug "$2" --scratch "$T/scr" --role "$3" 2>&1); rc=$?
   grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$o"
   return $rc
 }

@@ -299,7 +299,7 @@ class RunOptions(unittest.TestCase):
         edited = copy.deepcopy(OPTION)
         edited["phrase"] = "hosted images run anywhere"
         self.option_runtime(edited)
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "chg", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "chg", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("the definition of the runtime cmdone changed the option img since the owner approved it", out)
         self.assertIn("approve it again", out)
         self.prepare("--profile", "plain")                                            # a profile that selects none is not held up
@@ -308,17 +308,17 @@ class RunOptions(unittest.TestCase):
         # an option enabled with no recorded digest is not an approved declaration
         self.answers["models"]["run_options"] = {"local": {"cmdone": ["img"]}}
         self.save_answers()
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nod", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nod", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("has no recorded approval of its declaration", out)
 
     def test_a_profile_may_only_select_what_the_project_enabled_and_the_definition_declares(self):
         self.option_runtime()
         self.profiles(imgs={"options": ["img"]})
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "ne", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "ne", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("the profile imgs selects the option img, which project demo has not enabled for the runtime cmdone", out)
         self.option_runtime(option=None)
         self.enable()
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nd", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nd", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("the definition of the runtime cmdone declares no option img", out)
 
 

@@ -310,7 +310,7 @@ mkdir "$QARGI_RUN_TMP" "$run_root/scr" || exit 1
 scratch=$(readlink -f -- "$run_root/scr") || exit 1
 mkrun() {
   local prepared run
-  prepared=$("$DA" local prepare --repo "$R" --base "$2" --slug "$1" --scratch "$scratch") || {
+  prepared=$("$DA" local prepare --done true --repo "$R" --base "$2" --slug "$1" --scratch "$scratch") || {
     no "(setup) orun $1 ($2): local prepare failed" >&2; return 1
   }
   # Read exactly one RUN from the assignments before the blank line.

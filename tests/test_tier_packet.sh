@@ -34,7 +34,7 @@ cloud /CANON.md "$MARKER"; cloud /README.md $'README-CLOUD\n'; cloud /roles/buil
 slug=0
 prep() { # prepare output in $T/out, stderr in $T/err, status in $rc
   slug=$((slug + 1))
-  "$SRC/bin/qargi" local prepare --repo "$R" --base main --slug "p$slug" --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+  "$SRC/bin/qargi" local prepare --done true --repo "$R" --base main --slug "p$slug" --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 }
 
 prep; mem=$(sed '1,/^TASK-BLOCK MEMORY$/d' "$T/out")
@@ -76,22 +76,22 @@ printf '%s\n' "$mem" | grep -qF 'Do not write any tier' && ok "the rule survives
 
 # a project without tiers answers: nothing (an unregistered repository)
 git init -q -b main "$T/other"; G -C "$T/other" commit -q --allow-empty -m one
-"$SRC/bin/qargi" local prepare --repo "$T/other" --base main --slug none --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+"$SRC/bin/qargi" local prepare --done true --repo "$T/other" --base main --slug none --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && grep -q '^TASK-BLOCK PATHS$' "$T/out" && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "no project: no memory block, prepare unchanged" || no "no project: rc $rc $(cat "$T/out")"
 
 # a registered project whose tiers are all missing: nothing is printed
 mkdir -p "$T/notier"; git init -q -b main "$T/notier"; G -C "$T/notier" commit -q --allow-empty -m one
 jq -n --arg r "$T/notier" '{project:"beta", repo:{path:$r}, memory:{}}' > "$T/c/projects/beta.json"
-"$SRC/bin/qargi" local prepare --repo "$T/notier" --base main --slug notier --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+"$SRC/bin/qargi" local prepare --done true --repo "$T/notier" --base main --slug notier --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "every tier missing: the packet prints nothing" || no "all missing: rc $rc $(cat "$T/out")"
 
 # a packet that fails or hangs never changes prepare's exit status
 mkdir -p "$T/root"; tar --exclude=.git --exclude=tests -cf - . | tar -xf - -C "$T/root"
 printf 'import sys\nsys.exit(1)\n' > "$T/root/lib/tiercontext.py"
-"$T/root/bin/qargi" local prepare --repo "$R" --base main --slug failing --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+"$T/root/bin/qargi" local prepare --done true --repo "$R" --base main --slug failing --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && grep -q '^BASE_SHA=' "$T/out" && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "a failing packet prints nothing and prepare still exits 0" || no "failing packet: rc $rc $(cat "$T/out" "$T/err")"
 printf 'import time\ntime.sleep(60)\n' > "$T/root/lib/tiercontext.py"
 s=$SECONDS
-timeout 300 "$T/root/bin/qargi" local prepare --repo "$R" --base main --slug hanging --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+timeout 300 "$T/root/bin/qargi" local prepare --done true --repo "$R" --base main --slug hanging --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "a hanging packet is cut off (timeout 8) and prepare exits 0 ($((SECONDS - s)) s)" || no "hanging packet: rc $rc, $((SECONDS - s)) s"
 exit $fail

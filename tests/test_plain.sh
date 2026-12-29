@@ -224,7 +224,8 @@ $DA backlog add first-note "write the first note" --project notes >/dev/null 2>&
 git -C "$R" checkout -q -- BACKLOG.md
 prep() { # SLUG [prepare options...] -> RUN
   local s=$1; shift
-  $DA local prepare --repo "$R" --base main --slug "$s" --scratch "$T/scr" "$@" 2>/dev/null | sed -n 's/^RUN=//p'
+  done_arg "$@"
+  $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$R" --base main --slug "$s" --scratch "$T/scr" "$@" 2>/dev/null | sed -n 's/^RUN=//p'
 }
 member() { # RUN FILE CONTENT SUBJECT -> the member's commit in the clone of RUN and its OUT: patches, series, manifest
   local r=$1 base
@@ -241,7 +242,7 @@ member() { # RUN FILE CONTENT SUBJECT -> the member's commit in the clone of RUN
 }
 printf 'Write the first note as artifacts/a.md.\n' > "$T/task.txt"
 RUN=$(prep first --task-file "$T/task.txt" --done 'test -s artifacts/a.md' --scope artifacts/)
-[ -n "$RUN" ] && grep -q '^BASE: main$' "$RUN/task.md" && grep -q '^SCOPE: artifacts/$' "$RUN/task.md" && grep -q '^DONE: test -s artifacts/a.md$' "$RUN/task.md" && ok "local prepare --base main cuts the run from main, with the DONE check and the SCOPE of the document" || no "prepare: $RUN"
+[ -n "$RUN" ] && grep -q '^BASE: main$' "$RUN/task.md" && grep -q '^SCOPE: artifacts/$' "$RUN/task.md" && grep -q '^DONE: test -s artifacts/a.md$' "$RUN/task.md" && ok "local prepare --done true --base main cuts the run from main, with the DONE check and the SCOPE of the document" || no "prepare: $RUN"
 member "$RUN" artifacts/a.md "# First note" "Notes: write the first note"
 out=$($DA local verify "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "local verify passes: the refs of the repository are as prepare saw them" || no "verify: rc=$rc $out"

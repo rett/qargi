@@ -26,7 +26,7 @@ make_repo "$A" || no "(setup) the repository"
 hand() { git -C "$A" commit-tree -p "$1" -m "$2" "$1^{tree}"; }
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/example/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$F"
 mkrun() { # SLUG [SCRATCH] -> a run of the lead's own session, verified, with nothing left to merge
-  local r; r=$($DA local prepare --repo "$A" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null | sed -n 's/^RUN=//p')
+  local r; r=$($DA local prepare --done true --repo "$A" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null | sed -n 's/^RUN=//p')
   echo '{}' > "$r/out/manifest.json"; echo r > "$r/out/report.md"
   $DA local verify "$r" >/dev/null 2>&1 || no "(setup) the run $1 does not verify" >&2
   echo "$r"
@@ -52,11 +52,11 @@ out=$(env "GIT_DIR=$T/old.git" "$DA" local clean --stale 0 --yes --scratch "$T/s
 [ $rc = 1 ] && [ "$(there "$R")" = kept ] && ok "clean --stale --yes with GIT_DIR set keeps it" || no "stale under GIT_DIR: rc=$rc run $(there "$R"): $out"
 # prepare too: the base, the refs and the clone are of the repository --repo names
 git -C "$T/old.git" update-ref refs/tool/only-old develop
-R3=$(env "GIT_DIR=$T/old.git" "$DA" local prepare --repo "$A" --base develop --slug envprep --scratch "$T/scr2" 2>"$T/e" | sed -n 's/^RUN=//p')
+R3=$(env "GIT_DIR=$T/old.git" "$DA" local prepare --done true --repo "$A" --base develop --slug envprep --scratch "$T/scr2" 2>"$T/e" | sed -n 's/^RUN=//p')
 git -C "$A" for-each-ref --format='local %(refname) %(objectname)' | LC_ALL=C sort > "$T/want"
 [ -n "$R3" ] && grep '^local' "$R3/refs.before" | cmp -s - "$T/want" && ok "prepare with GIT_DIR set records the refs of the repository it is given" || no "prepare under GIT_DIR: $(cat "$T/e") $(diff "$T/want" "$R3/refs.before")"
 OLDC=$(git -C "$A" rev-parse develop); NEWC=$(hand "$OLDC" newer); git -C "$A" update-ref refs/heads/develop "$NEWC"
-R4=$(env "GIT_DIR=$T/old.git" "$DA" local prepare --repo "$A" --base develop --slug envbase --scratch "$T/scr2" 2>"$T/e" | sed -n 's/^RUN=//p')
+R4=$(env "GIT_DIR=$T/old.git" "$DA" local prepare --done true --repo "$A" --base develop --slug envbase --scratch "$T/scr2" 2>"$T/e" | sed -n 's/^RUN=//p')
 [ -n "$R4" ] && [ "$(jq -r .prepared.base_sha "$T/s/attempts/${R4##*/}/state.json")" = "$NEWC" ] && ok "and its base commit" || no "base under GIT_DIR: $(cat "$T/e")"
 git -C "$A" update-ref refs/heads/develop "$OLDC"
 R2=$(mkrun envok "$T/scr2")
@@ -78,7 +78,7 @@ bans() { # the answers of the project, with an id, and no runs.owned_refs
 }
 bans; rm -rf "$T/s"; mkdir -p "$T/s"
 tooled() { # SLUG [SCRATCH] [open] -> a run whose member local run started and saw end, verified, and closed as taken in by hand (left open with a third word)
-  local r out; r=$($DA local prepare --repo "$B" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null | sed -n 's/^RUN=//p')
+  local r out; r=$($DA local prepare --done true --repo "$B" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null | sed -n 's/^RUN=//p')
   printf 'TASK: change the thing\nDONE: it is changed\n' > "$r/task.md"
   out=$($DA local run "$r" 2>&1) || no "(setup) local run of $1: $out" >&2
   [ -f "$r/out/manifest.json" ] || echo '{}' > "$r/out/manifest.json"
@@ -103,7 +103,7 @@ refused() { # RUN TEXT WHAT: a plain clean refuses, keeps the run and says TEXT
 NOTE='qargi: note: the answer runs.owned_refs of today was not used: '
 KEEP='the refs of the repository changed or could not be compared: keep'
 before
-R=$(tooled first); RV=$(tooled opened "$T/scr3" open); RS=$($DA local prepare --repo "$B" --base develop --slug never --scratch "$T/scr3" 2>/dev/null | sed -n 's/^RUN=//p')
+R=$(tooled first); RV=$(tooled opened "$T/scr3" open); RS=$($DA local prepare --done true --repo "$B" --base develop --slug never --scratch "$T/scr3" 2>/dev/null | sed -n 's/^RUN=//p')
 echo '{}' > "$RS/out/manifest.json"; echo r > "$RS/out/report.md"; $DA local verify "$RS" >/dev/null 2>&1 || no "(setup) verify of the run never started"
 $DA local close "$RS" --applied-by-am >/dev/null 2>&1 || no "(setup) close of the run never started"
 RL=$(tooled legacy "$T/scr3")

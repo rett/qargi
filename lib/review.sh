@@ -43,6 +43,22 @@ scrub_declared() {
   SCRUB_EXTRA=$(jq -c '(.review? // {}) | objects | .reject_trailers // [] | if type == "array" then . else ["?"] end' <<<"$a" 2>/dev/null) || SCRUB_EXTRA='["?"]'
   [ -n "$SCRUB_CMD" ] || [ "$SCRUB_TRAILERS" = reject ]
 }
+# task_block_gate RUN DIR -> refuses (task-block-changed) when the task block in DIR (the run directory, or its saved copy) is not the one local prepare
+# wrote: its last line against the DONE of the run's registry line, its SCOPE against the scope there. A run whose line has no DONE is not compared.
+task_block_gate() {
+  local row why
+  row=$(reg_json "$1" '{done, scope, task_block}') || return 1
+  [ -n "$row" ] || return 0
+  why=$(printf '%s\n' "$row" | python3 -I "$(dirname "$0")/task_check.py" block "$2/task.md") || fail "could not compare the task block of $1 with the lead's registry"
+  [ -z "$why" ] || refuse task-block-changed run="$(refusal_text "$1")" part="$why"
+}
+# done_note RUN -> one line when the DONE of the run loses the failure of a command before a `;`
+done_note() {
+  local d
+  d=$(reg_get "$1" "done"); [ -n "$d" ] || return 0
+  ! python3 -I "$(dirname "$0")/done_words.py" --joined "$d" \
+    || echo "NOTE the DONE of the run joins commands with ';': only the last one's exit status counts, so a failure before it is not seen"
+}
 # patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (LC_ALL=C sort -z, the order
 # review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find, sort
 # or tr fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
@@ -278,7 +294,7 @@ if [ "$verb" = check ]; then
   HFACTS=''
   if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then HFACTS=$(mktemp "$DA_STATE/.review-facts.XXXXXX" 2>/dev/null) || HFACTS=''; fi
   # the paths `qargi review widen` added to the SCOPE of a run of the lead's registry, from its registry line only (always set: an inherited value never counts)
-  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN") || exit 1; fi
+  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN") || exit 1; task_block_gate "$CLASS_RUN" "$SRUN"; done_note "$CLASS_RUN"; fi
   rc=0; QARGI_REVIEW_FACTS=$HFACTS QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$(dirname "$0")/review_check.py" "$@" || rc=$?
   if [ -n "$HFACTS" ]; then
     if [ -s "$HFACTS" ]; then
@@ -826,6 +842,7 @@ case $verb in
     [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi feature merge, then qargi local clean $RUN"
     reg_load; reg_val rcl "$RUN" closed; [ -z "$rcl" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN") || fail "nothing was applied"   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
+    task_block_gate "$RUN" "$SRC"
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
     manifest_done "$SRC/out" before-verify   # asked again below of the copy verify saves, whose answer decides
     # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process

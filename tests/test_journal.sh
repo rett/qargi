@@ -32,7 +32,7 @@ jn() { if [ -f "$J" ]; then wc -l < "$J"; else echo 0; fi; }
 # jhas REF-SUFFIX OLD NEW: the journal holds a line for that ref (a branch name ending as given) going from OLD to NEW (a line that is not JSON is
 # skipped, as the readers of qargi skip it: a test puts one in the journal)
 jhas() { [ -f "$J" ] && jq -Rc --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n)' "$J" | grep -q .; }
-mkrun() { $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
+mkrun() { $DA local prepare --done true --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
 verify() { $DA local verify "$1" 2>&1; }
 # a hand-made commit on top of a branch (nothing moves)
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }

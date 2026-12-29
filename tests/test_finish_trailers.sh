@@ -498,7 +498,7 @@ run $F finish --without-review tq --resolved --plan "$TOK" --approved go
 # 12h. a run whose work was applied, merged and cleaned; a key added after it; an amend of its commit, a new verify and the finish
 mkdir -p "$T/shm" "$T/scr"; export QARGI_RUN_TMP=$T/shm
 fans '.review = {trailer_policy: "reject"} | .models = {provider: {local: "claude-code", cloud: "claude-platform"}}'; start rn
-RUN=$($DA local prepare --repo "$R" --base feature/rn --slug rn-task --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')
+RUN=$($DA local prepare --done true --repo "$R" --base feature/rn --slug rn-task --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')
 ( cd "$RUN/clone" || exit 1; B=$(git rev-parse HEAD); echo r > run.txt; git add -A; git commit -q -m "add run.txt" -m "The file the task asks for." -m "Signed-off-by: Example Author <author@example.com>"
   mkdir -p "$RUN/out/patches"; git format-patch -q -o "$RUN/out/patches" "$B..HEAD"; echo "# series" > "$RUN/out/series.md"
   jq -n --arg s "$(git rev-parse HEAD)" '{status:"DONE", commits:[{sha:$s, subject:"add run.txt"}], gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}],

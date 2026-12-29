@@ -357,6 +357,8 @@ compares them with that page.
 | [`apply-lead-only`](#apply-lead-only) | state | 1 | live | Only the lead applies the patches of a run |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
+| [`prepare-no-done`](#prepare-no-done) | state | 1 | live | a run of a role that writes has a DONE from the start |
+| [`task-block-changed`](#task-block-changed) | state | 1 | live | the task block of a run stays as prepare wrote it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`suite-check-refused`](#suite-check-refused) | suite-queue | 1 | live | qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets |
 | [`suite-host-busy`](#suite-host-busy) | suite-queue | 1 | live | With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named |
@@ -3302,6 +3304,24 @@ compares them with that page.
 - Fields: `path` (path).
 - Message: `the directory at the run's TMP {path} is not the one prepare made for it before it cloned the repository: the run is not recorded, prepare removed what it made, and the directory there is left as it is`
 - Next, for a lead: find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again
+
+### prepare-no-done
+
+- Rule: a run of a role that writes has a DONE from the start.
+- Why: qargi runs the DONE on the task branch before the task can be merged, and takes it from what prepare recorded; a run without one could never be merged.
+- Exit 1, live.
+- Fields: `role` (label).
+- Message: `role {role} writes, and --done names no check; no run was made`
+- Next, for a lead: give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit
+
+### task-block-changed
+
+- Rule: the task block of a run stays as prepare wrote it.
+- Why: the block says which check and which paths the lead set; a block that says something else would have the returned work compared with a member's own terms.
+- Exit 1, live.
+- Fields: `run` (path), `part` (enum:missing,done,scope).
+- Message: `the task block task.md of {run} is not the one that prepare wrote ({part}); nothing was taken in`
+- Next, for a lead: do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry
 
 ## Class suite-queue
 

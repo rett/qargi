@@ -4,7 +4,7 @@
 # using the documented exclusions and accepted-difference rules.
 #
 #   local.sh prepare (--repo DIR | --repo-url URL [--credential-file FILE]) --base BRANCH --slug SLUG --scratch DIR [--role R] [--profile NAME]
-#                                        [--task-file F --done CMD [--scope PATH]...]   (writes RUN/task.md, the task block, for every runtime: taskblock_write)
+#                                        [--done CMD] [--task-file F --done CMD [--scope PATH]...]   (writes RUN/task.md, the task block: taskblock_write)
 #                                        [--medium NAME]   (with --task-file: a task of a medium pack, an added attribute: lib/medium_task.py check, the MEDIUM section of the task block, the
 #                                        registry fields medium and medium_content; verify then runs qargi medium check on the spec the member returned)
 #                                        (the submodules the role declares in roles.R.tools are checked out in the clone from the lead's
@@ -2048,7 +2048,7 @@ render_warning() {
 TB_SCOPE_RE='^[[:space:]]*([-*][[:space:]]+)?SCOPE:'
 # The command words of a DONE line, one per line, come from lib/done_words.py (the scanner and its limits are described there; qargi flow plan check reads a DONE with it too).
 taskblock_check() {
-  local f=$1 done=$2 role=$3 repo=$4 base=$5 s rd p ok w0 tw first; shift 5
+  local f=$1 done=$2 role=$3 repo=$4 base=$5 s rd; shift 5
   [ ! -L "$f" ] || usage_die "--task-file $f is a link: give the file itself"
   [ -f "$f" ] || usage_die "--task-file $f: no such file"
   # the one read of the task file: TASK_TEXT is the text the block carries (prepare passes it to taskblock_write), and every check of the file below
@@ -2065,6 +2065,17 @@ sys.exit(3 if len(d) > 1048576 else 4 if b"\0" in d else sys.stdout.buffer.write
   TASK_TEXT=${TASK_TEXT%x}
   grep -q '[^[:space:]]' <<<"$TASK_TEXT" || usage_die "--task-file $f is empty: the task block needs the task"
   ! grep -Eq "$TB_SCOPE_RE" <<<"$TASK_TEXT" || usage_die "--task-file $f has a line that starts SCOPE:, which review check would read as the limit: give the paths with --scope"
+  done_check "$done" "$repo" "$base" "$@"
+  for s in "$@"; do
+    case $s in ''|/*|*[[:space:],]*|..|../*|*/..|*/../*) usage_die "--scope '$s': a path inside the repository, relative, with no space, comma or .. in it";; esac
+  done
+  rd=$(role_dir "$role") || die "no role named $role (qargi role list)"
+  ! grep -Eq "$TB_SCOPE_RE" "$rd/ROLE.md" || die "the text of role $role has a line that starts SCOPE:, which review check would read as the limit"
+}
+
+# done_check DONE REPO BASE SCOPE...: the DONE line is a command line whose command words are real (above).
+done_check() {
+  local done=$1 repo=$2 base=$3 s p ok w0 tw first; shift 3
   [ -n "$done" ] || usage_die "--task-file needs --done COMMAND: the check that says the task is done, as a command (make test, bash tests/x.sh)"
   case $done in *$'\n'*) usage_die "--done is one command line, not several lines: put them in a script and give its path";; esac
   bash -n -c "$done" >/dev/null 2>&1 || usage_die "--done '$done' is not a command line: bash cannot parse it (it reads as prose)"
@@ -2096,11 +2107,8 @@ sys.exit(3 if len(d) > 1048576 else 4 if b"\0" in d else sys.stdout.buffer.write
     esac
     first=''
   done <<<"$tw"
-  for s in "$@"; do
-    case $s in ''|/*|*[[:space:],]*|..|../*|*/..|*/../*) usage_die "--scope '$s': a path inside the repository, relative, with no space, comma or .. in it";; esac
-  done
-  rd=$(role_dir "$role") || die "no role named $role (qargi role list)"
-  ! grep -Eq "$TB_SCOPE_RE" "$rd/ROLE.md" || die "the text of role $role has a line that starts SCOPE:, which review check would read as the limit"
+  ! python3 -I "$(dirname "$0")/done_words.py" --joined "$done" \
+    || echo "qargi: note: the --done line joins commands with ';': only the last one's exit status counts. Join them with && or start with set -e;" >&2
 }
 
 # taskblock_contract_check CLASS: refuses, before the run is made or registered, a contract text the task block would carry (CT_CORE, CT_CLASS of the class and
@@ -2246,7 +2254,13 @@ case $verb in
     if [ -n "$TASKF" ]; then
       taskblock_check "$TASKF" "$DONE" "$ROLE" "${REPO:-}" "$BASE" ${SCOPES[@]+"${SCOPES[@]}"}
     else
-      { [ -z "$DONE" ] && [ ${#SCOPES[@]} = 0 ]; } || usage_die "--done and --scope go with --task-file: they are written to the task block it makes"
+      [ ${#SCOPES[@]} = 0 ] || usage_die "--scope goes with --task-file: it is written to the task block it makes"
+      if [ "$CLASS" = write ]; then
+        [ -n "$DONE" ] || refuse prepare-no-done role="$ROLE"
+        done_check "$DONE" "${REPO:-}" "$BASE"
+      else
+        [ -z "$DONE" ] || usage_die "--done of a read-only role goes with --task-file: it is written to the task block it makes"
+      fi
     fi
     # a task of a medium (lib/medium_task.py): the medium is approved in the lead's library, this role produces it and its mode is built, or nothing is made
     if [ -n "$MEDIUM" ]; then
@@ -2574,8 +2588,9 @@ WRAP
       die "cannot initialize prepared authority"
     fi
     REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
-      --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" --arg ef "$EFFORT" \
+      --arg "done" "$DONE" --argjson block "$([ -n "$TASKF" ] && echo true || echo false)" --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" --arg ef "$EFFORT" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
+       + (if $done == "" then {} else {done:$done, scope:$ARGS.positional, task_block:$block} end)
        + {repo_profile: ($rprof | {file} + (if .sha256 == null then {} else {sha256} end) + (if .why == null then {} else {why} end))}
        + (if ($ef | test("^[a-z]{1,16}$")) then {effort:$ef} else {} end)
        + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
@@ -2585,7 +2600,7 @@ WRAP
        + (if $selected == "" then {} else {runtime:$selected} end)
        + (if $mc == "" then {} else {model_confirmed:($mc == "true")} end)
        + (if $md == "" or $md == "-" then {} else {model:$md} end)
-       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)') || fail "could not build the registration for $RUN"
+       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)' --args ${SCOPES[@]+"${SCOPES[@]#./}"}) || fail "could not build the registration for $RUN"
     ( umask 077
       lock_open9 "$DA_STATE/local-runs.jsonl.lock" && prepare_registry_wait -x && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
         printf '%s\n' "$REGROW" >> "$DA_STATE/local-runs.jsonl"

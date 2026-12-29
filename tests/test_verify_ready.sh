@@ -106,7 +106,7 @@ git -C "$R" remote set-url origin "$O"
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$P" > "$P.new" && mv "$P.new" "$P"
 export QARGI_RUN_TMP=$T/shm; mkdir -p "$QARGI_RUN_TMP" "$T/scr"
 feat rc c1
-prepared=$("$DA" local prepare --repo "$R" --base feature/rc --slug rc-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+prepared=$("$DA" local prepare --done true --repo "$R" --base feature/rc --slug rc-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
 rm -f "$T/ran"; s0=$(snap)
 run $F verify rc
 { [ -n "$orun" ] && [ "$rc" = 1 ] && contract | grep -q 'checks=feature-runs-open"' && saw '^  feature-runs-open: 1 run\(s\) of the feature are open; clear it: take in or drop each run as its line says:$' \

@@ -126,7 +126,7 @@ run $F finish --without-review jn
 # --- 5. an open run of a member refuses finish, and verify before its run
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$P" > "$P.new" && mv "$P.new" "$P"
 export QARGI_RUN_TMP=$T/shm; mkdir -p "$QARGI_RUN_TMP" "$T/scr"
-prepared=$("$DA" local prepare --repo "$R" --base feature/fa --slug fa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+prepared=$("$DA" local prepare --done true --repo "$R" --base feature/fa --slug fa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
 run $F finish --without-review jn
 { [ -n "$orun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' \
     && saw '^  more: feature fa, a member of the join jn, has 1 open run\(s\); finish the join when they are taken in or dropped:$' && saw "^  $orun \(.* fa-task\): " && ! saw '^plan token:'; } \
@@ -206,7 +206,7 @@ run $F merge nj feature/nk
     && saw '^  more: feature/nj holds a member that is a join itself \(feature/nk \(of feature/na\)\): ' && [ "$(tip feature/nj)" = "$nj0" ]; } \
   && ok "merge refuses a member that is a join itself (join-other-feature), though the count is two, and the join does not move" || no "join of a join at merge: rc=$rc $(out)"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/nj; git -C "$w" merge -q --no-ff -m "Merge branch 'feature/nk' into feature/nj" feature/nk; git -C "$R" worktree remove --force "$w"
-prepared=$("$DA" local prepare --repo "$R" --base feature/na --slug na-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); nrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+prepared=$("$DA" local prepare --done true --repo "$R" --base feature/na --slug na-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); nrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
 run $F finish --without-review nj
 { [ -n "$nrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature finish"' && ! saw '^plan token:'; } \
   && ok "finish refuses a join of a join, whose inner feature has a run open" || no "join of a join at finish: rc=$rc run=$nrun $(out)"
@@ -263,7 +263,7 @@ run $F merge qj feature/qa --resolved
   && ok "a resolution committed by hand with its own subject gets the subject of feature merge, its tree, parents and message kept" || no "resolved own subject: rc=$rc $(out) $(git -C "$R" log -1 --format=%B feature/qj)"
 run $F status qj
 saw "^  member: feature/qa at ${hqa:0:7}, inside the join$" && ok "status names that member" || no "status resolved: $(out)"
-prepared=$("$DA" local prepare --repo "$R" --base feature/qa --slug qa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); qrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+prepared=$("$DA" local prepare --done true --repo "$R" --base feature/qa --slug qa-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); qrun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
 run $F finish --without-review qj
 { [ -n "$qrun" ] && [ "$rc" = 1 ] && contract | grep -q '"code":"feature-runs-open","exit":1,"verb":"feature finish"' && saw '^  more: feature qa, a member of the join qj, has 1 open run' && ! saw '^plan token:'; } \
   && ok "and finish refuses while a run of that member is open" || no "resolved member run at finish: rc=$rc run=$qrun $(out)"

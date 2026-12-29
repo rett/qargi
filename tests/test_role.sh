@@ -100,10 +100,10 @@ guard() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s"},"cwd":"%s
 guard "$RUN/clone/x.txt"; [ $? = 2 ] && ok "under a read-only role of yours the clone is refused" || no "clone write allowed"
 guard "$RUN/out/report.md"; [ $? = 0 ] && ok "and the report is allowed" || no "report refused"
 guard "$RUN/class"; [ $? = 2 ] && ok "a member cannot change the run's class" || no "class file writable"
-out=$($DA local prepare --repo "$T/repo" --base main --slug a2 --scratch "$T/scr" --role probe 2>&1); RUN=$(sed -n 's/^RUN=//p' <<<"$out")
+out=$($DA local prepare --done true --repo "$T/repo" --base main --slug a2 --scratch "$T/scr" --role probe 2>&1); RUN=$(sed -n 's/^RUN=//p' <<<"$out")
 guard "$RUN/clone/x.txt"; [ $? = 0 ] && ok "under a write role the clone is writable" || no "write role refused"
-$DA local prepare --repo "$T/repo" --base main --slug a3 --scratch "$T/scr" --role nosuch >/dev/null 2>&1 && no "an unknown role was accepted" || ok "an unknown role is refused"
-$DA local prepare --repo "$T/repo" --base main --slug a4 --scratch "$T/scr" --role lead >/dev/null 2>&1 && no "lead was accepted as a local role" || ok "lead is refused as a local role"
+$DA local prepare --done true --repo "$T/repo" --base main --slug a3 --scratch "$T/scr" --role nosuch >/dev/null 2>&1 && no "an unknown role was accepted" || ok "an unknown role is refused"
+$DA local prepare --done true --repo "$T/repo" --base main --slug a4 --scratch "$T/scr" --role lead >/dev/null 2>&1 && no "lead was accepted as a local role" || ok "lead is refused as a local role"
 
 # a cloud agent of your role gets its text; a read-only role has no edit tool by default
 . lib/lib.sh

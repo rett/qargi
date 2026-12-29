@@ -32,7 +32,7 @@ jn() { if [ -f "$J" ]; then wc -l < "$J"; else echo 0; fi; }
 jhas() { [ -f "$J" ] && jq -Rc --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n)' "$J" | grep -q .; }
 # gitstep REF-SUFFIX OLD NEW: the journal holds a step OLD -> NEW of that local branch that a deleting verb wrote for a commit made with git
 gitstep() { jq -Re --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n and ((.why // "") | test("with git")) and (has("remote") | not))' "$J" >/dev/null 2>&1; }
-mkrun() { $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
+mkrun() { $DA local prepare --done true --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
 fresh() {
   local r out; r=$(mkrun "$1")
   out=$(QARGI_VERIFY_REFS_ONLY=1 $DA local verify "$r" 2>&1) || no "(setup) $1 does not pass the untouched refs check: $out"

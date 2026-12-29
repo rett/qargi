@@ -1481,6 +1481,28 @@
       "message": "the directory at the run's TMP {path} is not the one prepare made for it before it cloned the repository: the run is not recorded, prepare removed what it made, and the directory there is left as it is",
       "next": {"lead": "find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again", "host": "find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again"}
     },
+    "prepare-no-done": {
+      "rule": "a run of a role that writes has a DONE from the start",
+      "why": "qargi runs the DONE on the task branch before the task can be merged, and takes it from what prepare recorded; a run without one could never be merged",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"role": "label"},
+      "message": "role {role} writes, and --done names no check; no run was made",
+      "next": {"lead": "give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit",
+               "host": "give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit"}
+    },
+    "task-block-changed": {
+      "rule": "the task block of a run stays as prepare wrote it",
+      "why": "the block says which check and which paths the lead set; a block that says something else would have the returned work compared with a member's own terms",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "part": "enum:missing,done,scope"},
+      "message": "the task block task.md of {run} is not the one that prepare wrote ({part}); nothing was taken in",
+      "next": {"lead": "do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry",
+               "host": "do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry"}
+    },
     "runtime-hidden-path": {
       "rule": "A member sees its clone, contract and OUT",
       "why": "a run whose member would not see what it works with starts and fails in a way that looks like the member's fault: the sandbox of some runtimes hides a place (a /dev of its own hides /dev/shm) that a scratch directory or a run's temporary directory may be in",

@@ -36,7 +36,7 @@ record_applied() { # RUN BRANCH TIP
     '{schema:1,run:$run,branch:$branch,tip:$tip,status:"done"}' > "$T/s/apply/${1##*/}.json"
 }
 if part clean; then
-eval "$("$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug demo --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"
+eval "$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug demo --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"
 [ "$($GIT -C "$CLONE" branch --show-current)" = agent/demo ] && ok "clone is on agent/demo" || no "branch"
 echo x > "$CLONE/f"; $GIT -C "$CLONE" add f && $GIT -C "$CLONE" commit -q -m work && ok "commit through the wrapper"
 [ "$($GIT -C "$CLONE" log -1 --format=%an)" = qargi ] && ok "author is qargi" || no "author"
@@ -52,8 +52,8 @@ out=$("$ROOT/bin/qargi" local verify "$RUN" 2>&1); rc=$?
 [ "$(cat "$RUN/ability")" = build ] && ok "the run records its ability (build by default)" || no "ability file"
 R2=$("$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug rev --scratch "$T" --role review | sed -n '1,/^$/s/^RUN=//p')
 [ "$(cat "$R2/ability")" = review ] && ok "--role review is recorded for the guard" || no "review ability"
-"$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug bad --scratch "$T" --role deploy >/dev/null 2>&1 && no "an unknown ability was accepted" || ok "an unknown ability is refused"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug old --scratch "$T" --ability review 2>&1); rc=$?
+"$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug bad --scratch "$T" --role deploy >/dev/null 2>&1 && no "an unknown ability was accepted" || ok "an unknown ability is refused"
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug old --scratch "$T" --ability review 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "unknown option --ability" <<<"$out" && ok "--ability is gone: an unknown option" || no "--ability still accepted: $out"
 git -C "$CLONE" push -q "$T/remote.git" agent/demo 2>/dev/null   # a bypass with plain git
 "$ROOT/bin/qargi" local verify "$RUN" >/dev/null 2>&1 && no "verify missed a push to the remote" || ok "verify catches a push to the remote"
@@ -67,14 +67,14 @@ git -C "$T/r" -c protocol.file.allow=always submodule add -q "$T/sub" vendor/acm
 git -C "$T/sub" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m two; SUBSHA=$(git -C "$T/sub" rev-parse HEAD)
 git -C "$T/r/vendor/acme-test" fetch -q origin && git -C "$T/r/vendor/acme-test" checkout -q "$SUBSHA" && git -C "$T/r" add vendor/acme-test && git -C "$T/r" -c user.name=t -c user.email=t@example.net commit -qm bump
 cp "$T/c/projects/rproj.json" "$T/rproj.bak"; jq '.roles.build.tools=[{kind:"submodule",name:"acme-test",path:"vendor/acme-test"}]' "$T/rproj.bak" > "$T/c/projects/rproj.json"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug sub1 --scratch "$T" 2>"$T/sub1.err"); S1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug sub1 --scratch "$T" 2>"$T/sub1.err"); S1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -q '^SUBMODULES=vendor/acme-test$' <<<"$out" && ok "prepare prints SUBMODULES=path for a declared submodule it checked out" || no "SUBMODULES line: $out"
 [ "$(git -C "$S1/clone/vendor/acme-test" rev-parse HEAD 2>/dev/null)" = "$SUBSHA" ] && ok "the clone has the submodule at the commit HEAD records (fetched by nobody: the lead's copy)" || no "submodule checkout: $(cat "$T/sub1.err")"
 [ "$(git -C "$S1/clone/vendor/acme-test" remote get-url --push origin)" = DISABLED ] && ok "the submodule's push URL is disabled" || no "submodule push url"
 case $(git -C "$S1/clone/vendor/acme-test" remote get-url origin) in "$S1"/sub/*) ok "its origin is the run's own copy, not the lead's repository";; *) no "submodule origin: $(git -C "$S1/clone/vendor/acme-test" remote get-url origin)";; esac
 git clone -q "$T/r" "$T/rs2"   # a lead's checkout that never initialised the submodule: no objects of it on this host
 jq --arg p "$T/rs2" '.project="rs2proj" | .repo.path=$p | .repo.url="https://github.com/example/rs2proj"' "$T/c/projects/rproj.json" > "$T/c/projects/rs2proj.json"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/rs2" --base main --slug sub2 --scratch "$T" 2>"$T/sub2.err"); S2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/rs2" --base main --slug sub2 --scratch "$T" 2>"$T/sub2.err"); S2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 [ -n "$S2" ] && ! grep -q '^SUBMODULES=' <<<"$out" && grep -q 'qargi: note: submodule vendor/acme-test is not initialised in' "$T/sub2.err" && grep -q 'nothing is fetched' "$T/sub2.err" \
   && ok "a submodule whose objects are not on this host is a note, nothing is fetched and the run is still made" || no "unavailable submodule: $out $(cat "$T/sub2.err")"
 [ ! -e "$S2/clone/vendor/acme-test/.git" ] && ok "and the clone's submodule is left alone" || no "submodule fetched"
@@ -91,7 +91,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   'fi' \
   "exec $REALGIT \"\$@\"" > "$SWB/git"; chmod 755 "$SWB/git"
 swprep() { # SWAP_TMP QARGI_RUN_TMP SLUG -> prepare through the seam; sets out, rc
-  out=$(SWAP_TMP=$1 QARGI_RUN_TMP=$2 PATH="$SWB:$PATH" "$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug "$3" --scratch "$T/swp" 2>&1); rc=$?
+  out=$(SWAP_TMP=$1 QARGI_RUN_TMP=$2 PATH="$SWB:$PATH" "$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug "$3" --scratch "$T/swp" 2>&1); rc=$?
 }
 nreg=$(wc -l < "$T/s/local-runs.jsonl"); nlc=$(find "$T/s/attempts" -mindepth 1 -maxdepth 1 -name 'qargi.*' | wc -l)
 for mode in dir token; do
@@ -122,7 +122,7 @@ fi
 # clean: collected output can be removed after its safety checks, without granting verification
 git init -q -b main "$T/r2" && git -C "$T/r2" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 if part clean; then
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug c1 --scratch "$T"); C1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c1 --scratch "$T"); C1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 [ -d "$TM" ] && [ "$(cat "$C1/tmpdir")" = "$TM" ] && ok "prepare makes a private temporary directory and prints it as TMP" || no "TMP: $out"
 case $TM in "$T"/qargi-run.*) ok "it is under QARGI_RUN_TMP (tmpfs by default)";; "$C1"/tmp) ok "it is inside the run when there is no tmpfs";; *) no "TMP place $TM";; esac
 touch "$TM/sandbox-file"; mkdir -p "$TM/a/b"
@@ -132,7 +132,7 @@ echo '{}' > "$C1/out/manifest.json"
 git -C "$T/r2" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m moved
 "$ROOT/bin/qargi" local clean "$C1" >/dev/null 2>&1 && no "clean removed a run whose refs changed" || ok "clean refuses when the repository's refs changed (evidence)"
 [ -d "$C1" ] && ok "the evidence stays" || no "evidence removed"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug c2 --scratch "$T"); C2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM2=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c2 --scratch "$T"); C2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM2=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 echo '{}' > "$C2/out/p--manifest.json"; touch "$TM2/leftover"
 "$ROOT/bin/qargi" local clean "$C2" >/dev/null 2>&1 && [ ! -e "$C2" ] && [ ! -e "$TM2" ] && ok "clean removes the run and its temporary directory" || no "clean: $C2 $TM2"
 [ -d "$TM" ] && ok "another run's temporary directory is untouched" || no "touched another run's tmp"
@@ -144,12 +144,12 @@ if part clean; then
   && ok "clean marks the run cleaned without granting verification, still one line per run" || no "registry after clean: $(regline "$C2")"
 [ "$(stat -c %a "$T/s/local-runs.jsonl")" = 600 ] && ok "the registry keeps mode 600 after the mark" || no "registry mode $(stat -c %a "$T/s/local-runs.jsonl")"
 [ -z "$(regline "$C1" | jq -r '.cleaned // ""')" ] && ok "a run clean refused is not marked cleaned" || no "refused clean marked: $(regline "$C1")"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug c3 --scratch "$T"); C3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c3 --scratch "$T"); C3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 "$ROOT/bin/qargi" local clean "$C3" --discard >/dev/null 2>&1 && [ ! -e "$C3" ] && ok "--discard cleans a run that produced no manifest" || no "discard"
 [ -n "$(regline "$C3" | jq -r '.cleaned // ""')" ] && ok "--discard marks the line cleaned too" || no "registry after discard: $(regline "$C3")"
 "$ROOT/bin/qargi" local clean "$T" >/dev/null 2>&1 && no "clean accepted a directory that is not a run" || ok "clean refuses a directory that prepare did not make"
 # clean never drops finished work that is not merged: a run whose clone holds commits needs them applied and merged first
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug c4 --scratch "$T"); C4=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); G4=$(sed -n '1,/^$/s/^GIT=//p' <<<"$out"); CL4=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c4 --scratch "$T"); C4=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); G4=$(sed -n '1,/^$/s/^GIT=//p' <<<"$out"); CL4=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$out")
 echo y > "$CL4/g"; $G4 -C "$CL4" add g && $G4 -C "$CL4" commit -q -m work; echo '{}' > "$C4/out/manifest.json"; echo r > "$C4/out/report.md"
 "$ROOT/bin/qargi" local verify "$C4" >/dev/null 2>&1
 "$ROOT/bin/qargi" local clean "$C4" >/dev/null 2>&1 && no "clean removed a run with commits that were never applied" || ok "clean refuses a run whose commits were never applied"
@@ -159,12 +159,12 @@ git -C "$T/r2" update-ref refs/heads/agent/c4 "$AT"; printf 'agent/c4 %s now\n' 
 "$ROOT/bin/qargi" local clean "$C4" >/dev/null 2>&1 && no "clean removed an applied but unmerged run" || ok "clean refuses a run applied to agent/c4 but not merged into another branch"
 git -C "$T/r2" update-ref refs/heads/feature/x "$AT"
 "$ROOT/bin/qargi" local clean "$C4" >/dev/null 2>&1 && [ ! -e "$C4" ] && ok "clean removes it once the applied tip is on another branch" || no "clean after merge"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug c5 --scratch "$T"); C5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); G5=$(sed -n '1,/^$/s/^GIT=//p' <<<"$out"); CL5=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c5 --scratch "$T"); C5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); G5=$(sed -n '1,/^$/s/^GIT=//p' <<<"$out"); CL5=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$out")
 echo z > "$CL5/h"; $G5 -C "$CL5" add h && $G5 -C "$CL5" commit -q -m work; echo '{}' > "$C5/out/manifest.json"; echo r > "$C5/out/report.md"; "$ROOT/bin/qargi" local verify "$C5" >/dev/null 2>&1
 err=$("$ROOT/bin/qargi" local clean "$C5" --discard 2>&1) && [ ! -e "$C5" ] && grep -q 'dropped 1 unmerged commit' <<<"$err" && ok "--discard drops it on purpose and says how many commits" || no "discard: $err"
 # clean removes OUT, but a file the member left beside the standard set (patches/, manifest.json, series.md, log.txt, run.bundle, report.md, transcript, transcript.err) is
 # copied to the state first (STATE/runs-kept/RUN-ID/, at its path in OUT), one line each says where it went, and nothing else changes
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k1 --scratch "$T"); K1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); KID=${K1##*/}
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k1 --scratch "$T"); K1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); KID=${K1##*/}
 mkdir -p "$K1/out/patches" "$K1/out/notes"
 for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.err; do echo "std $f" > "$K1/out/$f"; done
 echo 'diff one' > "$K1/out/proposed-one.diff"; echo 'note' > "$K1/out/notes/why.txt"; ln -s /nonexistent "$K1/out/side-link"
@@ -179,24 +179,24 @@ KD=$T/s/runs-kept/$KID
   && ok "the standard set, the patches and a link are not copied" || no "std files copied: $(find "$KD")"
 [ "$(stat -c %a "$T/s/runs-kept")" = 700 ] && [ "$(stat -c %a "$KD")" = 700 ] && ok "the copies are private (mode 700 directories)" || no "runs-kept modes: $(stat -c '%n %a' "$T/s/runs-kept" "$KD")"
 # An unverified collection is held even when the clone has no commits.
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug khold --scratch "$T"); KH=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug khold --scratch "$T"); KH=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 mkdir -p "$KH/out/patches"; echo only > "$KH/out/patches/0001-x.patch"; echo '{}' > "$KH/out/manifest.json"
 out=$("$ROOT/bin/qargi" local clean "$KH" 2>&1); rc=$?
 { [ "$rc" != 0 ] && grep -q 'patches were never applied' <<<"$out" && [ "$(cat "$KH/out/patches/0001-x.patch")" = only ] && [ -d "$KH/clone" ]; } \
   && ok "unverified patches keep the run intact" || no "unverified collection: $out"
 "$ROOT/bin/qargi" local clean "$KH" --discard >/dev/null 2>&1 && [ ! -e "$T/s/runs-kept/${KH##*/}/patches" ] || no "discard copies patches"
 # a run with nothing beside the standard set: no line, no copy; --discard copies too
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k2 --scratch "$T"); K2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k2 --scratch "$T"); K2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 echo '{}' > "$K2/out/manifest.json"; echo r > "$K2/out/report.md"
 out=$("$ROOT/bin/qargi" local clean "$K2" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K2" ] && ! grep -q '^kept ' <<<"$out" && [ ! -e "$T/s/runs-kept/${K2##*/}" ]; } && ok "a run with only the standard set copies nothing and prints no kept line" || no "clean without side files (rc=$rc): $out"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k3 --scratch "$T"); K3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k3 --scratch "$T"); K3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 echo 'late' > "$K3/out/proposed-late.diff"
 out=$("$ROOT/bin/qargi" local clean "$K3" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K3" ] && [ "$(cat "$T/s/runs-kept/${K3##*/}/proposed-late.diff")" = late ] && grep -q '^kept proposed-late.diff: copied to ' <<<"$out"; } \
   && ok "clean --discard keeps the side files too" || no "discard side files (rc=$rc): $out"
 # a copy that cannot be made stops the clean before anything is removed
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k4 --scratch "$T"); K4=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K4T=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k4 --scratch "$T"); K4=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K4T=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 echo 'precious' > "$K4/out/proposed-x.diff"; echo '{}' > "$K4/out/manifest.json"
 mv "$T/s/runs-kept" "$T/s/runs-kept.real"; ln -s "$T/s/runs-kept.real" "$T/s/runs-kept"
 out=$("$ROOT/bin/qargi" local clean "$K4" 2>&1); rc=$?
@@ -205,7 +205,7 @@ out=$("$ROOT/bin/qargi" local clean "$K4" 2>&1); rc=$?
 rm -f "$T/s/runs-kept"; mv "$T/s/runs-kept.real" "$T/s/runs-kept"
 "$ROOT/bin/qargi" local clean "$K4" >/dev/null 2>&1; [ ! -e "$K4" ] && [ "$(cat "$T/s/runs-kept/${K4##*/}/proposed-x.diff")" = precious ] && ok "and the clean after the fix keeps the file and removes the run" || no "clean after the link was fixed: $(ls "$K4" 2>&1)"
 # the last line of the kept lines says to delete the directory when done; a file named transcript-notes.md is the member's and is kept (transcript and transcript.err are not)
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k9 --scratch "$T"); K9=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K9D=$T/s/runs-kept/${K9##*/}
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k9 --scratch "$T"); K9=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K9D=$T/s/runs-kept/${K9##*/}
 echo t > "$K9/out/transcript"; echo t > "$K9/out/transcript.err"; echo old > "$K9/out/report.md.previous"; echo 'my notes' > "$K9/out/transcript-notes.md"
 out=$("$ROOT/bin/qargi" local clean "$K9" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(cat "$K9D/transcript-notes.md")" = 'my notes' ] && [ ! -e "$K9D/transcript" ] && [ ! -e "$K9D/transcript.err" ] && [ ! -e "$K9D/report.md.previous" ] && [ "$(grep -c '^kept ' <<<"$out")" = 1 ] \
@@ -213,7 +213,7 @@ out=$("$ROOT/bin/qargi" local clean "$K9" --discard 2>&1); rc=$?
   && grep -qxF "delete $K9D when you no longer need these files (qargi never removes it)" <<<"$out"; } \
   && ok "transcript and transcript.err are the standard names (not kept), transcript-notes.md is kept, and a last line names the directory to delete" || no "transcript names (rc=$rc): $out $(find "$K9D" 2>&1)"
 # a file over 64 MiB cannot be kept: a plain clean refuses, naming it and its size, and removes nothing (and copies nothing); --discard warns and drops it, keeping the rest
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k7 --scratch "$T"); K7=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K7D=$T/s/runs-kept/${K7##*/}
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k7 --scratch "$T"); K7=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K7D=$T/s/runs-kept/${K7##*/}
 echo small > "$K7/out/a-small.txt"; truncate -s 65M "$K7/out/b-huge.bin"; echo '{}' > "$K7/out/manifest.json"; truncate -s 65M "$K7/out/c"$'\t'"tab.bin"
 out=$("$ROOT/bin/qargi" local clean "$K7" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$K7" ] && [ -f "$K7/out/b-huge.bin" ] && [ ! -e "$K7D" ] \
@@ -230,7 +230,7 @@ out=$("$ROOT/bin/qargi" local clean "$K7" --discard 2>&1); rc=$?
   && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
   && ok "clean --discard: a file over 64 MiB is a warning and goes with the run, the small file is kept" || no "over the limit, discard (rc=$rc): $out"
 # a copy that fails midway (ulimit -f stops the write after 1 MiB, with SIGXFSZ ignored so cp gets an error): no partial file, no kept line, the run stays and the fix is named
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k5 --scratch "$T"); K5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K5D=$T/s/runs-kept/${K5##*/}
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k5 --scratch "$T"); K5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K5D=$T/s/runs-kept/${K5##*/}
 echo small > "$K5/out/a-small.txt"; echo '{}' > "$K5/out/manifest.json"; head -c 3145728 /dev/zero > "$K5/out/b-big.bin"
 out=$( ( ulimit -f 1024; trap '' XFSZ; "$ROOT/bin/qargi" local clean "$K5" ) 2>&1 ); rc=$?
 { [ "$rc" != 0 ] && [ -f "$K5/out/b-big.bin" ] && [ -d "$K5" ] && [ ! -e "$K5D/b-big.bin" ] && ! grep -q '^kept ' <<<"$out" \
@@ -241,21 +241,21 @@ out=$("$ROOT/bin/qargi" local clean "$K5" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K5" ] && grep -qxF "kept a-small.txt: already in $K5D/a-small.txt" <<<"$out" && [ "$(cat "$K5D/a-small.txt")" = small ]; } \
   && ok "and once the file is out of OUT, clean finishes (the small file, copied by the clean that failed, is kept already)" || no "clean after the file was removed (rc=$rc): $out"
 # the same under --discard: a warning, the discard goes on, the partial file is gone, the file that was copied is kept
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k6 --scratch "$T"); K6=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K6D=$T/s/runs-kept/${K6##*/}
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k6 --scratch "$T"); K6=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K6D=$T/s/runs-kept/${K6##*/}
 echo small > "$K6/out/a-small.txt"; head -c 3145728 /dev/zero > "$K6/out/b-big.bin"
 out=$( ( ulimit -f 1024; trap '' XFSZ; "$ROOT/bin/qargi" local clean "$K6" --discard ) 2>&1 ); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K6" ] && [ ! -e "$K6D/b-big.bin" ] && [ -f "$K6D/a-small.txt" ] && grep -q "^qargi: warning: could not keep b-big.bin in .*; $K6 is dropped on purpose" <<<"$out" \
   && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
   && ok "clean --discard: a failed copy is a warning, the discard goes on, no partial file is left" || no "discard failed copy (rc=$rc): $out $(find "$K6D" -type f 2>&1)"
 # the refusal names the path that is a link: runs-kept/RUN-ID as well as runs-kept
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug k8 --scratch "$T"); K8=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K8D=$T/s/runs-kept/${K8##*/}
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug k8 --scratch "$T"); K8=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K8D=$T/s/runs-kept/${K8##*/}
 echo x > "$K8/out/proposed-y.diff"; echo '{}' > "$K8/out/manifest.json"; mkdir -p "$T/kept-elsewhere"; ln -s "$T/kept-elsewhere" "$K8D"
 out=$("$ROOT/bin/qargi" local clean "$K8" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$K8" ] && grep -qF "$K8D is a link, so nothing can be kept in it: nothing was removed" <<<"$out" && ! grep -q "$T/s/runs-kept is a link" <<<"$out" && [ -z "$(ls -A "$T/kept-elsewhere")" ]; } \
   && ok "a runs-kept/RUN-ID that is a link is named as the link, nothing is written through it and nothing is removed" || no "runs-kept/ID link (rc=$rc): $out"
 rm -f "$K8D"; "$ROOT/bin/qargi" local clean "$K8" --discard >/dev/null 2>&1
 # the inventory of OUT must be whole: a directory that cannot be read stops a plain clean with nothing removed and nothing copied, and --discard names it, keeps what it could read and goes on
-kr() { "$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T" | sed -n '1,/^$/s/^RUN=//p'; }
+kr() { "$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug "$1" --scratch "$T" | sed -n '1,/^$/s/^RUN=//p'; }
 K10=$(kr k10); K10D=$T/s/runs-kept/${K10##*/}
 echo keepme > "$K10/out/proposed-a.diff"; echo '{}' > "$K10/out/manifest.json"; mkdir "$K10/out/locked"; chmod 000 "$K10/out/locked"
 out=$("$ROOT/bin/qargi" local clean "$K10" 2>&1); rc=$?
@@ -344,7 +344,7 @@ for bad in "--yes" "--scratch $T/ls"; do
 done
 # a run whose review apply is under way is not cleaned: the apply holds a pid lock (STATE/apply/RUN-ID.json.run: the pid and its start time), and clean refuses, --discard
 # or not, while that process lives; a lock whose process is gone, or whose pid another process now has, does not block
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug lk --scratch "$T"); CLK=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); echo '{}' > "$CLK/out/manifest.json"
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug lk --scratch "$T"); CLK=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); echo '{}' > "$CLK/out/manifest.json"
 LKD=$T/s/apply/$(basename "$CLK").json.run; mkdir -p "$LKD"
 sleep 300 & LKP=$!
 LKS=$(cat "/proc/$LKP/stat"); read -ra LKA <<<"${LKS##*) }"; printf '%s %s\n' "$LKP" "${LKA[19]}" > "$LKD/pid"
@@ -354,7 +354,7 @@ out=$("$ROOT/bin/qargi" local clean "$CLK" 2>&1); rcl=$?; out2=$("$ROOT/bin/qarg
 printf '%s 1\n' "$LKP" > "$LKD/pid"
 out=$("$ROOT/bin/qargi" local clean "$CLK" 2>&1); rcl=$?
 { [ $rcl = 0 ] && [ ! -e "$CLK" ] && [ ! -e "$LKD" ]; } && ok "a lock whose pid has another start time (the pid was reused) does not block clean, and clean removes the lock" || no "reused pid (rc=$rcl): $out"
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug lk2 --scratch "$T"); CLK=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); echo '{}' > "$CLK/out/manifest.json"
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug lk2 --scratch "$T"); CLK=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); echo '{}' > "$CLK/out/manifest.json"
 LKD=$T/s/apply/$(basename "$CLK").json.run; mkdir -p "$LKD"; kill "$LKP"; wait "$LKP" 2>/dev/null; printf '%s %s\n' "$LKP" "${LKA[19]}" > "$LKD/pid"
 out=$("$ROOT/bin/qargi" local clean "$CLK" 2>&1); rcl=$?
 { [ $rcl = 0 ] && [ ! -e "$CLK" ] && [ ! -e "$LKD" ]; } && ok "a stale lock (its process is dead) does not block clean, and clean removes it" || no "stale apply lock (rc=$rcl): $out"
@@ -364,7 +364,7 @@ LC="git -c user.name=t -c user.email=t@example.net"
 if part refs; then
 git init -q -b main "$T/r3" && $LC -C "$T/r3" commit -q --allow-empty -m one && git -C "$T/r3" branch develop && git -C "$T/r3" checkout -q develop
 fi
-mk() { "$ROOT/bin/qargi" local prepare --repo "$T/r3" --base develop --slug "$1" --scratch "$T"; }
+mk() { "$ROOT/bin/qargi" local prepare --done true --repo "$T/r3" --base develop --slug "$1" --scratch "$T"; }
 runof() { sed -n '1,/^$/s/^RUN=//p'; }
 rc() { "$ROOT/bin/qargi" local verify "$1" >/dev/null 2>&1; echo $?; }
 if part refs; then
@@ -383,7 +383,7 @@ top=$(sed '/^$/,$d' <<<"$out")
   && ok "the eval-able block names CONTRACT too, and no longer prints the retired ABILITY alias" || no "eval block: $top"
 [ "$(ls "$CTD")" = "$(printf 'core.md\nmanifest.example.json\nwrite.md')" ] && ok "a repository that is in no project gets no runtime addendum (no runtime is assumed)" || no "contract dir without a project: $(ls "$CTD")"
 # a repository of a stored project: the contract directory also holds the addenda of the project's local runtime
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug adn --scratch "$T"); PA=$(runof <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug adn --scratch "$T"); PA=$(runof <<<"$out")
 CTA=$(sed -n 's/^CONTRACT=//p' <<<"$out" | tail -1)   # the paths block's (the first block names it too)
 [ "$CTA" = "$PA/contract" ] && [ -s "$CTA/runtime-addenda.md" ] && [ "$(python3 -I "$ROOT/lib/provider.py" addenda claude-code local)" = "$(cat "$CTA/runtime-addenda.md")" ] && grep -q "run_in_background" "$CTA/runtime-addenda.md" \
   && ok "the contract directory of a Claude Code project holds the claude-code addenda (runtime-addenda.md)" || no "addenda: $(ls "$CTA") in $out"
@@ -519,7 +519,7 @@ err=$("$ROOT/bin/qargi" local clean "$C1" --discard 2>&1 >/dev/null); rcd=$?
 fi
 if part refs; then
 # a recorded temporary directory outside /dev/shm and QARGI_RUN_TMP is not removed
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug c6 --scratch "$T"); C6=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM6=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c6 --scratch "$T"); C6=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM6=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 settmp() { # RUN PATH: change the registry claim (private prepare ownership must still agree)
   jq -c --arg r "$1" --arg t "$2" 'if .run == $r then .tmpdir = $t else . end' "$T/s/local-runs.jsonl" > "$T/s/lr.new" && mv "$T/s/lr.new" "$T/s/local-runs.jsonl"
 }
@@ -535,7 +535,7 @@ VIC=$T/victim; mkdir -p "$VIC/sub"; echo keep > "$VIC/sub/precious"
 fi
 mkc() { # SLUG RUN_VAR [TMP_VAR] — stop before a failed prepare can turn a write into an absolute path.
   local result run tmp parent
-  result=$("$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T") || { no "prepare $1"; exit 1; }
+  result=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug "$1" --scratch "$T") || { no "prepare $1"; exit 1; }
   run=$(runof <<<"$result")
   tmp=$(sed -n '1,/^$/s/^TMP=//p' <<<"$result")
   parent=$(readlink -f -- "$T") || exit 1
@@ -684,7 +684,7 @@ if part list; then
 mkdir -p "$T/ls" "$T/ls2"
 lrun() { # slug scratch -> the run directory, with one commit in its clone, a manifest and a passing verify
   local o r g c
-  o=$("$ROOT/bin/qargi" local prepare --repo "$T/r6" --base main --slug "$1" --scratch "$2") || return 1
+  o=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r6" --base main --slug "$1" --scratch "$2") || return 1
   r=$(sed -n '1,/^$/s/^RUN=//p' <<<"$o"); g=$(sed -n '1,/^$/s/^GIT=//p' <<<"$o"); c=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$o")
   echo "$1" > "$c/f-$1"; "$g" -C "$c" add "f-$1"; "$g" -C "$c" commit -q -m "work $1"; echo '{}' > "$r/out/manifest.json"; echo r > "$r/out/report.md"
   "$ROOT/bin/qargi" local verify "$r" >/dev/null 2>&1; echo "$r"
@@ -851,16 +851,16 @@ out=$("$ROOT/bin/qargi" local clean --stale 7 --scratch "$T/ls5" 2>&1); { ! grep
 out=$("$ROOT/bin/qargi" local list --scratch "$T/ls5" 2>&1); [ "$(awk '$2=="sk"{print $3}' <<<"$out")" = '?' ] && ok "and list shows its age as ?" || no "list age: $out"
 # a relative --repo and --scratch are recorded as real paths, and a QARGI_RUN_TMP written with a trailing slash still cleans; a URL with a user in it is refused
 ROOTD=$ROOT; mkdir -p "$T/relscr"
-out=$(cd "$T" && "$ROOTD/bin/qargi" local prepare --repo ./r2 --base main --slug rel1 --scratch ./relscr 2>&1); RR=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$(cd "$T" && "$ROOTD/bin/qargi" local prepare --done true --repo ./r2 --base main --slug rel1 --scratch ./relscr 2>&1); RR=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 { [ "$RR" = "$T/relscr/$(basename "$RR")" ] && [ "$(jq -r 'select(.slug=="rel1") | .run' "$T/s/local-runs.jsonl")" = "$RR" ] && [ "$(jq -r 'select(.slug=="rel1") | .repo' "$T/s/local-runs.jsonl")" = "$T/r2" ] && [ "$(cat "$RR/repo.path")" = "$T/r2" ]; } \
   && ok "a relative --repo and --scratch are recorded as real paths (the run directory, the registry and RUN/repo.path)" || no "relative prepare: $out; $(grep rel1 "$T/s/local-runs.jsonl")"
 echo '{}' > "$RR/out/manifest.json"; out=$(cd "$T/relscr" && "$ROOTD/bin/qargi" local clean "$(basename "$RR")" 2>&1); [ ! -e "$RR" ] && ok "and a run prepared with relative paths is cleaned from another directory" || no "relative clean: $out"
-out=$(QARGI_RUN_TMP="$T/" "$ROOT/bin/qargi" local prepare --repo "$T/r2" --base main --slug slash1 --scratch "$T"); SR=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); STM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+out=$(QARGI_RUN_TMP="$T/" "$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug slash1 --scratch "$T"); SR=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); STM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 echo '{}' > "$SR/out/manifest.json"; QARGI_RUN_TMP="$T/" "$ROOT/bin/qargi" local clean "$SR" >/dev/null 2>&1
 { [ "$STM" = "$T/$(basename "$STM")" ] && [ ! -e "$SR" ] && [ ! -e "$STM" ]; } && ok "a QARGI_RUN_TMP with a trailing slash: the temporary directory is removed with the run" || no "trailing slash QARGI_RUN_TMP: TMP=$STM run=$(ls -d "$SR" 2>&1)"
 nreg=$(wc -l < "$T/s/local-runs.jsonl")
 for u in https://user@example.invalid/x.git https://user:pw@example.invalid/x.git https://x-access-token@example.invalid/x; do
-  out=$("$ROOT/bin/qargi" local prepare --repo-url "$u" --base main --slug ui --scratch "$T" 2>&1); rcu=$?
+  out=$("$ROOT/bin/qargi" local prepare --done true --repo-url "$u" --base main --slug ui --scratch "$T" 2>&1); rcu=$?
   { [ $rcu != 0 ] && grep -q "must not carry a user name" <<<"$out" && ! grep -q "pw@\|user@" <<<"$out" && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ]; } && ok "--repo-url $u is refused, without echoing it and with no run made" || no "userinfo URL $u (rc=$rcu): $out"
 done
 # a Claude Code render of the project (packs apply --target claude-code): prepare warns about drift, never fails, never changes the block
@@ -870,7 +870,7 @@ jq -n --arg p "$T/r4" '{schema:1,project:"alpha",repo:{url:"https://github.com/e
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},
   models:{provider:"claude-code"},memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/alpha.json"
 mk4() { # stderr in $T/err, without the tmpfs warning (checked on its own below): $T may be on a tmpfs
-  local rc=0; "$ROOT/bin/qargi" local prepare --repo "$T/r4" --base main --slug "$1" --scratch "$T" 2>"$T/err.all" || rc=$?
+  local rc=0; "$ROOT/bin/qargi" local prepare --done true --repo "$T/r4" --base main --slug "$1" --scratch "$T" 2>"$T/err.all" || rc=$?
   grep -v 'is on a tmpfs: a reboot loses the run' "$T/err.all" > "$T/err"; return $rc; }
 tokof() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
 out=$(mk4 w0); [ ! -s "$T/err" ] && ok "no render: prepare prints no warning" || no "no render: $(cat "$T/err")"
@@ -938,10 +938,10 @@ done
 [ -z "$miss" ] && ok "every key prepare prints is named in the help text and in the qargi-task skill" || no "keys not documented:$miss"
 [ "$(jq -r 'select(.slug=="pf1") | .profile' "$T/s/local-runs.jsonl")" = advisor ] && ok "the run line carries the profile" || no "jsonl profile"
 n1=$(find "$T" -maxdepth 1 -name 'qargi.*' | wc -l)
-out=$($Q local prepare --repo "$T/r" --base main --slug pf2 --scratch "$T" --role build --profile auditor 2>&1); rcp=$?
+out=$($Q local prepare --done true --repo "$T/r" --base main --slug pf2 --scratch "$T" --role build --profile auditor 2>&1); rcp=$?
 [ "$rcp" != 0 ] && grep -q 'read-only' <<<"$out" && [ "$(find "$T" -maxdepth 1 -name 'qargi.*' | wc -l)" = "$n1" ] && ! grep -qw pf2 "$T/s/local-runs.jsonl" \
   && ok "a profile of the wrong class dies with the resolver's reason and leaves no run directory" || no "class conflict: $rcp $out"
-out=$($Q local prepare --repo "$T/r" --base main --slug pf3 --scratch "$T" --role build 2>&1); P3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+out=$($Q local prepare --done true --repo "$T/r" --base main --slug pf3 --scratch "$T" --role build 2>&1); P3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -qx 'PROFILE=build' <<<"$out" && ! grep -q '^MODEL=' <<<"$out" && [ ! -e "$P3/profile" ] && [ "$(jq -r 'select(.slug=="pf3") | .profile' "$T/s/local-runs.jsonl")" = build ] \
   && ok "without --profile: PROFILE=<role> and nothing else changes" || no "no profile: $out"
 # a pinned ID with no alias is dropped in session (the member's definition runs): prepare says so on standard error, once; a tier, a profile with no model and a model with an alias do not
@@ -967,19 +967,19 @@ git init -q -b main "$T/r7" && $LC -C "$T/r7" commit -q --allow-empty -m one
 # hermetic: allow tmp (the warning is for a tmpfs, and /dev/shm is the one: the test makes its own directory in it and removes it)
 if [ "$(stat -f -c %T /dev/shm 2>/dev/null)" = tmpfs ]; then
   SHMS=$(mktemp -d -p /dev/shm qargi-test-scratch.XXXXXX)   # hermetic: allow tmp (see above)
-  out=$("$ROOT/bin/qargi" local prepare --repo "$T/r7" --base main --slug tf1 --scratch "$SHMS" 2>&1 >/dev/null); rcw=$?
+  out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r7" --base main --slug tf1 --scratch "$SHMS" 2>&1 >/dev/null); rcw=$?
   { [ $rcw = 0 ] && grep -q "warning: --scratch $SHMS is on a tmpfs: a reboot loses the run" <<<"$out" && grep -q "directory on disk" <<<"$out"; } \
     && ok "prepare warns that a --scratch on a tmpfs is lost on a reboot, and suggests a disk directory" || no "tmpfs warning (rc=$rcw): $out"
   for d in "$SHMS"/qargi.??????; do "$ROOT/bin/qargi" local clean "$d" --discard >/dev/null 2>&1; done; rm -rf "$SHMS"
 else ok "(no tmpfs at the shared memory directory: the tmpfs warning is not checked here)"; fi
-out=$("$ROOT/bin/qargi" local prepare --repo "$T/r7" --base main --slug tf2 --scratch "$T" 2>&1 >/dev/null)
+out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r7" --base main --slug tf2 --scratch "$T" 2>&1 >/dev/null)
 if [ "$(stat -f -c %T "$T")" = tmpfs ]; then grep -q "is on a tmpfs" <<<"$out" && ok "(the test directory is a tmpfs: warned too)" || no "tmpfs \$T not warned: $out"
 else ! grep -q "is on a tmpfs" <<<"$out" && ok "a --scratch on disk is not warned about" || no "disk scratch warned: $out"; fi
 # a passing verify saves OUT, the bundle and the snapshots in the state; the copy outlives the run directory
 mkdir -p "$T/rb"
 rbrun() { # slug -> a run under $T/rb with one commit, a manifest, a bundle beside OUT, and a passing verify (its output in $T/vout)
   local o r g c
-  o=$("$ROOT/bin/qargi" local prepare --repo "$T/r7" --base main --slug "$1" --scratch "$T/rb" 2>/dev/null) || return 1
+  o=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r7" --base main --slug "$1" --scratch "$T/rb" 2>/dev/null) || return 1
   r=$(sed -n '1,/^$/s/^RUN=//p' <<<"$o"); g=$(sed -n '1,/^$/s/^GIT=//p' <<<"$o"); c=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$o")
   echo "$1" > "$c/f-$1"; "$g" -C "$c" add "f-$1"; "$g" -C "$c" commit -q -m "work $1"; echo '{"status":"DONE"}' > "$r/out/manifest.json"; echo r > "$r/out/report.md"
   "$g" -C "$c" bundle create -q "$r/run.bundle" main..HEAD 2>/dev/null
@@ -1407,11 +1407,11 @@ DEFAULT0=$(default_runs); ADJ0=$(owned_snapshot "$ADJ/qargi-run.KEEPER")
 mkorph() { # NAME DAYS_OLD -> $OS/qargi-run.NAME, with a file in it, both that old
   mkdir -p "$OS/qargi-run.$1" && echo x > "$OS/qargi-run.$1/f" && touch -d "$2 days ago" "$OS/qargi-run.$1/f" "$OS/qargi-run.$1"
 }
-OL=$(QARGI_RUN_TMP=$OS "$ROOT/bin/qargi" local prepare --repo "$T/r6" --base main --slug orlive --scratch "$T/os-scr" | sed -n '1,/^$/s/^RUN=//p')
+OL=$(QARGI_RUN_TMP=$OS "$ROOT/bin/qargi" local prepare --done true --repo "$T/r6" --base main --slug orlive --scratch "$T/os-scr" | sed -n '1,/^$/s/^RUN=//p')
 OLT=$(cat "$OL/tmpdir")
 case $OLT in "$OS"/qargi-run.??????) ;; *) no "prepare ignored the private parent: $OLT"; exit 1;; esac
 touch -d "10 days ago" "$OLT"                                             # a live run's directory, old
-OG=$(QARGI_RUN_TMP=$OS "$ROOT/bin/qargi" local prepare --repo "$T/r6" --base main --slug orgone --scratch "$T/os-scr" | sed -n '1,/^$/s/^RUN=//p')
+OG=$(QARGI_RUN_TMP=$OS "$ROOT/bin/qargi" local prepare --done true --repo "$T/r6" --base main --slug orgone --scratch "$T/os-scr" | sed -n '1,/^$/s/^RUN=//p')
 OGT=$(cat "$OG/tmpdir")
 case $OGT in "$OS"/qargi-run.??????) ;; *) no "prepare ignored the private parent: $OGT"; exit 1;; esac
 rm -rf "$OG"; touch -d "10 days ago" "$OGT"                                # its run directory is gone, the registry still names the temporary one
@@ -1499,7 +1499,7 @@ git -C "$T/rc" branch feature/alpha; git -C "$T/rc" branch feature/beta
 jq --arg p "$T/rc" '.project="cproj" | .repo.path=$p | .repo.url="https://github.com/example/cproj"' "$T/c/projects/rproj.json" > "$T/c/projects/cproj.json"
 LA1=lead-x:coord:alpha:1 LA2=lead-x:coord:alpha:2 LB1=lead-x:coord:beta:1 LC1=lead-x:coord:gamma:1
 cprep() { # LABEL BASE SLUG -> the run directory (the label may be empty: a session with none)
-  QARGI_ACTOR=$1 "$ROOT/bin/qargi" local prepare --repo "$T/rc" --base "$2" --slug "$3" --scratch "$T" | sed -n '1,/^$/s/^RUN=//p'
+  QARGI_ACTOR=$1 "$ROOT/bin/qargi" local prepare --done true --repo "$T/rc" --base "$2" --slug "$3" --scratch "$T" | sed -n '1,/^$/s/^RUN=//p'
 }
 rline() { jq -c --arg r "$1" 'select(.run == $r)' "$T/s/local-runs.jsonl"; }
 A1=$(cprep "$LA1" feature/alpha coa1); A2=$(cprep "$LA2" feature/alpha coa2); B1=$(cprep "$LB1" feature/beta cob1); N1=$(cprep '' feature/alpha con1); M1=$(cprep '' main com1)
@@ -1509,7 +1509,7 @@ A1=$(cprep "$LA1" feature/alpha coa1); A2=$(cprep "$LA2" feature/alpha coa2); B1
   && ok "a run prepared with no label (empty QARGI_ACTOR) has neither field" || no "unlabeled registry lines: $(rline "$N1") $(rline "$M1")"
 n0=$(wc -l < "$T/s/local-runs.jsonl"); d0=$(find "$T" -maxdepth 1 -name 'qargi.*' | wc -l)
 for bad in main develop feature/beta feature/alpha2; do
-  out=$(QARGI_ACTOR=$LA1 "$ROOT/bin/qargi" local prepare --repo "$T/rc" --base "$bad" --slug nope --scratch "$T" 2>&1); rcp=$?
+  out=$(QARGI_ACTOR=$LA1 "$ROOT/bin/qargi" local prepare --done true --repo "$T/rc" --base "$bad" --slug nope --scratch "$T" 2>&1); rcp=$?
   [ $rcp = 2 ] && grep -qF "refused under the coordinator label $LA1: a coordinator does not prepare a run on $bad" <<<"$out" && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$n0" ] && [ "$(find "$T" -maxdepth 1 -name 'qargi.*' | wc -l)" = "$d0" ] \
     && ok "prepare under a label refuses the base $bad, and makes no run" || no "prepare on $bad under a label (rc=$rcp): $out"
 done

@@ -103,11 +103,11 @@ out=$($DA release finish 0.9.0 2>&1) && no "release finish planned a merge of de
 ! grep -q "plan token" <<<"$out" && [ "$(git -C "$R" rev-parse master)" = "$m0" ] && [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && [ "$(git -C "$R" tag | wc -l)" = "$tags0" ] && ok "no token was offered; master, develop and the tags did not move" || no "release finish changed something: $out"
 
 # --- tasks may be based on the detached branch
-out=$($DA local prepare --repo "$R" --base docs-site --slug page --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$R" --base docs-site --slug page --scratch "$T" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "^BASE_SHA=$(git -C "$R" rev-parse docs-site)" <<<"$out" && ok "local prepare accepts the detached branch as the base" || no "prepare rc=$rc: $out"
 
 # --- a run based on the detached branch: review apply puts agent/SLUG at the branch's head, and feature merge takes it into the branch
-out=$($DA local prepare --repo "$R" --base docs-site --slug guide --scratch "$T" 2>&1); r=$(sed -n 's/^RUN=//p' <<<"$out"); c=$r/clone
+out=$($DA local prepare --done true --repo "$R" --base docs-site --slug guide --scratch "$T" 2>&1); r=$(sed -n 's/^RUN=//p' <<<"$out"); c=$r/clone
 b=$(git -C "$c" rev-parse HEAD); ds=$(git -C "$R" rev-parse docs-site)
 ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
   echo "how to build the site" > guide.md; git add -A; git commit -q -m "docs: add the guide page" -m "The guide says how the site is built, because the home page only links to it."
