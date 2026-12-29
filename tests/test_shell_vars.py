@@ -3,7 +3,7 @@
 Run: python3 tests/test_shell_vars.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp (the command lines are text that nothing runs)
-import os, sys, time, unittest
+import os, sys, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 import guard
@@ -39,8 +39,8 @@ SEEN = [
 ]
 
 
-def unseen(command):
-    return shell_vars.unseen(command, KNOWN.__contains__, lambda words: guard.skip_wrappers(words)[0], guard.command_program)
+def unseen(command, tick=lambda: None):
+    return shell_vars.unseen(command, KNOWN.__contains__, lambda words: guard.skip_wrappers(words)[0], guard.command_program, tick)
 
 
 class ShellVars(unittest.TestCase):
@@ -60,9 +60,9 @@ class ShellVars(unittest.TestCase):
 
     def test_a_long_line_ends(self):
         for c in ("a;" * 30000, "x$K " * 20000, "K=1;" * 10000 + "cat $K", "$((" * 5000, "((" * 20000, "{ " * 20000):
-            start = time.monotonic()
-            unseen(c)
-            self.assertLess(time.monotonic() - start, 10, c[:20])
+            ticks = []
+            unseen(c, lambda: ticks.append(1))
+            self.assertLessEqual(len(ticks), 2 * len(c), c[:20])
 
 
 if __name__ == "__main__":
