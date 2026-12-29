@@ -164,7 +164,7 @@ o_release() { rm -f "$FX/o-hold"; }
 # with its history. Sets CI_RC, CI_OUT (a file), CI_LINE (the `ci accepted|rejected ...` line), CI_WORD (accepted or rejected) and
 # CI_VERDICT (the key's mirror verdict). A verifier that cannot decide (exit 2) fails the fixture.
 o_ci() {
-  local c=$1 t=$2 d=$3 e=${4:-none} ci=$FX/ci.git fmt x i=0 re
+  local c=$1 t=$2 d=$3 e=${4:-none} ci=$FX/ci.git fmt x i=0
   shift 3; [ "$#" = 0 ] || shift
   rm -rf "$ci"
   fmt=$(cr_git -C "$REPO" rev-parse --show-object-format) || fail "cannot read the object format"
@@ -174,8 +174,13 @@ o_ci() {
     cr_git -C "$REPO" -c core.hooksPath=/dev/null push -q "$ci" "$x:refs/ci/$i" || fail "cannot give $x to the CI repository"
   done
   cr_git -C "$ci" fetch -q "$REM" '+refs/check-record/1/*:refs/check-record/1/*' || fail "CI cannot fetch the record refs of rem.git"
-  CI_OUT=$FX/ci.out.$i.$RANDOM
-  python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$c" --target "$t" --digest "$d" --env "$e" --require-objects >"$CI_OUT" 2>&1 </dev/null
+  o_decide "$c" "$t" "$d" "$e"
+}
+# o_decide COMMIT TARGET DIGEST ENV: the decision itself, in the CI repository that the last o_ci made. Sets what o_ci sets.
+o_decide() {
+  local re
+  CI_OUT=$FX/ci.out.$RANDOM$RANDOM
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$1" --target "$2" --digest "$3" --env "$4" --require-objects >"$CI_OUT" 2>&1 </dev/null
   CI_RC=$?
   [ "$CI_RC" != 2 ] || fail "the CI verifier could not decide (exit 2, a usage error): $(cr_tail "$CI_OUT")"
   CI_LINE=$(grep '^ci \(accepted\|rejected\) ' "$CI_OUT" | tail -n 1)
@@ -712,4 +717,43 @@ fx_O26() {
   for n in 0001.fail.json.sig 0001.fail.json; do o_ref_edit "$TREE_SK" move "$dir/$n" "$dir/$n.log"; done
   o_ci "$SK" "$BK" "$db"
   o_astray "$dir/0001.fail.json.log" 'its name is not that of a record or of a signature'
+}
+
+# ---- ERRATA.md E4 condition 3: the objects as stored ------------------------------------------------------------------------------------
+
+# O27 a replacement ref: S1 has a pass and CI accepts it. X, another child of B0 with other content, has none. With a replacement ref
+# in the CI repository that shows S1 in the place of X, CI still judges X itself, and rejects it: its tree has no record ref.
+fx_O27() {
+  local d x
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  x=$(mkc "$REPO" "$B0" 'not gated' 's1.txt=not gated\n') || fail "cannot make X"
+  o_ci "$S1" "$B0" "$d" none "$x"
+  o_expect_ci accepted pass
+  cr_git -C "$FX/ci.git" replace "$x" "$S1" || fail "cannot make the replacement ref"
+  o_decide "$x" "$B0" "$d" none
+  o_expect_ci rejected none
+}
+
+# O28 a graft file in the CI repository, even one that changes nothing: the ci mode and the key mode cannot decide (exit 2). An empty
+# graft file changes nothing.
+fx_O28() {
+  local d k gf
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS"); k=$(keydir "$TREE_S1" "$B0" "$d" none)
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  gf=$FX/ci.git/info/grafts
+  mkdir -p "${gf%/*}" && : > "$gf" || fail "cannot make the graft file"
+  o_decide "$S1" "$B0" "$d" none
+  o_expect_ci accepted pass
+  printf '%s %s\n' "$S1" "$B0" > "$gf"
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --require-objects >"$FX/o-graft.out" 2>&1 </dev/null
+  expect_eq "$?" 2 "the exit of the ci mode with a graft file"
+  python3 -I "$CR_VERIFY" key "$k" --repo "$FX/ci.git" >"$FX/o-graft.out" 2>&1 </dev/null
+  expect_eq "$?" 2 "the exit of the key mode with a graft file"
 }

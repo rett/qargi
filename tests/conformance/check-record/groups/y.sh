@@ -601,3 +601,22 @@ fx_Y29() {
     expect_eq "$RC" 2 "the exit of the ci mode with --env $id"
   done
 }
+
+# Y30 (E4 condition 3) the mode without --policy reads the objects as stored too: an unsigned bootstrap commit is rejected although a
+# replacement ref shows the owner-signed one in its place, and a graft file is a usage error.
+fx_Y30() {
+  local a b grafts
+  fx_unsandboxed
+  y_setup
+  a=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  b=$(y_commit "$R0" 'bootstrap the trust set, unsigned' - "${Y_TRUST[@]}")
+  cr_git -C "$REPO" replace "$b" "$a" || fail "cannot make the replacement ref"
+  y_bootstrap "$b"
+  y_expect rejected
+  y_bootstrap "$a"
+  y_expect accepted
+  grafts=$(cr_git -C "$REPO" rev-parse --path-format=absolute --git-path info/grafts) || fail "cannot find the graft file"
+  mkdir -p "${grafts%/*}" && printf '%s %s\n' "$a" "$R0" > "$grafts" || fail "cannot write the graft file"
+  y_usage 'a graft file' --repo "$REPO" --commit "$a" --owner-signers "$FX/owner.signers"
+  rm -f "$grafts"
+}

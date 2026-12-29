@@ -1075,6 +1075,42 @@ class CI(unittest.TestCase):
         self.assertIn('outside the layout', out)
 
 
+    def test_objects_as_stored(self):
+        """ERRATA.md E4: a replacement ref shows S1 for a commit with no records, and no mode follows it; a graft file is exit 2."""
+        self.w.run('pass')
+        self.push(self.la)
+        x = self.repo.commit(dict(self.repo.b0_files, **{'a.txt': b'not gated\n'}), [self.repo.b0], 'X')
+        git(self.repo.path, 'replace', x, self.repo.s1)
+        args = ['ci', '--repo', self.repo.path, '--digest', digest(World.CHECKS), '--target', self.repo.b0, '--require-objects', '--commit']
+        rc, out, err = self.w.verify(*args, x)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn('there is no record ref', out)
+        self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 0)
+        grafts = os.path.join(self.repo.path, '.git', 'info', 'grafts')
+        os.makedirs(os.path.dirname(grafts), exist_ok=True)
+        open(grafts, 'w').close()
+        self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 0)
+        with open(grafts, 'w') as f:
+            f.write('%s\n' % self.repo.s1)
+        rc, out, err = self.w.verify(*args, self.repo.s1)
+        self.assertEqual((rc, out), (2, ''), err)
+        self.assertIn('graft file', err)
+        self.assertEqual(self.w.key_mode()[0], 2)
+        os.unlink(grafts)
+        os.mkdir(grafts)
+        self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 2)
+
+    def test_the_trust_set_of_the_base_as_stored(self):
+        """The key mode: a base that lists k-good alone, shown by a replacement ref as one that lists k-other too."""
+        w = World(self)
+        lb = Ledger(os.path.join(w.tmp, 'L2'), w.keys, B)
+        w.run('pass', ledger=lb)
+        files = dict(w.repo.b0_files, **{'.check-record/' + k: v for k, v in trust_files(w.keys, (A, B)).items()})
+        git(w.repo.path, 'replace', w.repo.b0, w.repo.commit(files, [w.repo.r0], 'more signers'))
+        rc, out, err = w.verify('key', lb.keydir(w.key()), '--repo', w.repo.path)
+        self.assertEqual((rc, out.strip().splitlines()[-1]), (1, 'verdict invalid'), out + err)
+
+
 # ======================================================================================================== bootstrap
 
 class Bootstrap(unittest.TestCase):

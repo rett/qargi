@@ -21,6 +21,8 @@ unexpected name, then `verdict WORD`. Exit 0 when the directory holds no invalid
 (whatever the verdict), 1 otherwise; with --expect WORD, exit 0 only when the verdict is WORD. Exit 2: usage, or a trust set
 that is missing or invalid.
 
+Every mode reads --repo without replacement objects; a graft file that is not empty is exit 2.
+
 audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
 `broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
 
@@ -36,8 +38,8 @@ bootstrap (spec 10.4): decides whether commit C lands under the owner-signed boo
 its keys. Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
 
 bootstrap --policy qargi-owner (ERRATA.md E2; not part of the spec, which the mode without --policy reads unchanged): items 1 and 2
-as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are read with replacement
-objects off and hashed again (a grafts file, or bytes that are not the object C, is exit 2). The signature must be by one fixed
+as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are hashed again (bytes that
+are not the object C are exit 2). The signature must be by one fixed
 principal P (no loop over the principals the file lists), in namespace git, from a key of one of three types: sk-ssh-ed25519@openssh.com
 or sk-ecdsa-sha2-nistp256@openssh.com with the application A and the flags touch and PIN (flags & 0x05 == 0x05), or a software
 ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar
@@ -51,7 +53,7 @@ time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (
 bootstrap --policy qargi-owner --pins PINS (rev 3 D9): PINS lists commits the owner has pinned, one full commit id per line in the
 repository's object format (40 hex digits for sha1, 64 for sha256, lower case); blank lines are ignored. An abbreviated id, an id of the
 other object format, a pattern or any other text in PINS is exit 2, and so is --pins without --policy. Items 1 and 2 apply as above.
-Item 3 is met when C (the object read with replacement objects off, its id computed again from its bytes) is listed in PINS: the
+Item 3 is met when C (its id computed again from its bytes) is listed in PINS: the
 signature is then not checked, and acceptance is `bootstrap accepted pinned=C policy=qargi-owner pins=sha256:...` (the sha256 of
 PINS). A commit that is not listed is decided by its signature, as without --pins; a pin of another commit changes nothing for it.
 
@@ -207,21 +209,34 @@ def run(argv, data=None):
 
 
 class Git:
-    def __init__(self, repo, no_replace=False):
+    """Read-only access to a repository's objects as they are stored (ERRATA.md E4): replacement objects are off in every call, and
+    a repository whose graft file is not empty is a Usage error, since a graft changes the parents git reads whatever that option says."""
+
+    def __init__(self, repo):
         if not shutil.which('git'):
             raise Usage('git is not installed')
         self.repo = repo
         self.blobs = {}
-        self.no_replace = no_replace
         rc, out, err = self.run('rev-parse', '--git-dir')
         if rc != 0:
             raise Usage('%s is not a git repository: %s' % (repo, err.decode(errors='replace').strip()))
         rc, out, _ = self.run('rev-parse', '--show-object-format')
         self.format = out.decode().strip() if rc == 0 and out.strip() else 'sha1'
+        rc, out, err = self.run('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
+        grafts = os.fsdecode(out).rstrip('\n')
+        if rc != 0 or not grafts:
+            raise Usage('cannot find the graft file of %s: %s' % (repo, err.decode(errors='replace').strip()))
+        try:
+            st = os.lstat(grafts)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            raise Usage('cannot read the graft file %s: %s' % (grafts, e.strerror))
+        if not stat.S_ISREG(st.st_mode) or st.st_size:
+            raise Usage("%s has a graft file that is not empty (%s): the history it shows is not the objects' own" % (repo, grafts))
 
     def run(self, *args, data=None):
-        pre = ['--no-replace-objects'] if self.no_replace else []
-        return run(['git'] + pre + ['-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
+        return run(['git', '--no-replace-objects', '-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
 
     def commit(self, rev):
         """The commit oid REV names, or None."""
@@ -1771,15 +1786,7 @@ def owner_check(signers_data, principal, application, namespace, message, armore
 
 
 def ow_exact_commit(git, oid):
-    """The raw bytes of commit OID read with replacement objects off, after the object id is computed again from them; Usage when
-    a grafts file could change the history or the bytes are not the object OID names."""
-    rc, out, _ = git.run('rev-parse', '--git-path', 'info/grafts')
-    grafts = out.decode().strip()
-    if rc != 0:
-        raise Usage('cannot find the grafts file of %s' % git.repo)
-    grafts = grafts if os.path.isabs(grafts) else os.path.join(git.repo, grafts)
-    if os.path.exists(grafts) and os.path.getsize(grafts) > 0:
-        raise Usage('%s has a grafts file: the history it shows is not the objects\' own' % git.repo)
+    """The raw bytes of commit OID, after the object id is computed again from them; Usage when they are not the object OID names."""
     raw = git.raw_commit(oid)
     h = hashlib.new('sha256' if git.format == 'sha256' else 'sha1', b'commit %d\0' % len(raw) + raw).hexdigest()
     if h != oid:
@@ -1824,7 +1831,7 @@ def cmd_bootstrap(a, workdir):
             raise Usage('--application %r is not printable ASCII' % a.application)
     elif a.principal is not None or a.application is not None or a.pins is not None:
         raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
-    git = Git(a.repo, no_replace=policy)
+    git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
         raise Usage('%s is not a commit' % a.commit)
@@ -1866,7 +1873,7 @@ def cmd_bootstrap(a, workdir):
     except TrustError as e:
         return reject('item 2: %s' % e)
     if c in pins:
-        # item 3 by the pin (rev 3 D9): c is the object whose bytes ow_exact_commit hashed again, read with replacement objects off
+        # item 3 by the pin (rev 3 D9): c is the object whose bytes ow_exact_commit hashed again, read as stored
         print('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
         return 0
     payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)

@@ -34,7 +34,7 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 
 **Conditions**, all binding:
 
-1. `verify-record.py bootstrap` without `--policy` reads the frozen text unchanged, and Y01 to Y07 keep their outcomes. `--principal` and `--application` without `--policy` are usage errors (exit 2).
+1. `verify-record.py bootstrap` without `--policy` reads the frozen text (narrowed by E4, conditions 1 and 3), and Y01 to Y07 keep their outcomes. `--principal` and `--application` without `--policy` are usage errors (exit 2).
 2. `bootstrap --policy qargi-owner --principal P --application A` applies items 1 and 2 unchanged and, for item 3, all of the following; a refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why`, with the refusal codes of qargi's `lib/owner_sig.py`:
    - the commit is named by its full object id; its bytes are read with replacement objects off and hashed again, and a repository with a grafts file is a usage error (the commit verified is the object C, whatever the repository's configuration);
    - one fixed principal P: a key listed only for another principal does not sign (`sig-principal`, `sig-key`); there is no loop over the principals the file lists;
@@ -52,7 +52,7 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 
 The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more.
 
-**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1) and 11.4, items 6 and 7 (condition 2).
+**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1), 11.4, items 6 and 7 (condition 2) and the sections 10.3, 10.4, 11.1 and 11.4 wherever a commit is read (condition 3).
 
 **Conditions**, all binding:
 
@@ -62,5 +62,6 @@ The number E3 is not used. This erratum closes faults a review found in the froz
    - a signature, by its name alone: `NNNN.RESULT.json.sig`.
 
    No valid signature is needed for this comparison. Without it a record that item 7 looks for can be moved to a place that item 6 does not read, for example another env, and its fail is hidden. Fixtures O24 to O26.
+3. **The objects as stored.** A verifier reads every commit, tree and blob with replacement objects off (`git --no-replace-objects`), in every mode, so that a ref below `refs/replace/` never puts another object in the place of the one it judges. A repository whose graft file (`info/grafts`) is not an empty regular file is a usage error (exit 2): a graft changes the parents git reads whatever that option says. Fixtures O27, O28 and Y30.
 
 **No new pass path.** Every condition adds a refusal, and none replaces or relaxes a rule of the frozen text. A run, a record, a commit or a call that was refused before is refused still.
