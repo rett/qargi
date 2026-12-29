@@ -331,6 +331,10 @@ class Pure(unittest.TestCase):
             v.parse_envs(b'no ne\n')
         with self.assertRaises(v.TrustError):
             v.parse_envs(b'none\r\n')
+        for dots in (b'.', b'..'):
+            with self.assertRaises(v.TrustError):
+                v.parse_envs(b'none\n' + dots + b'\n')
+        self.assertEqual(v.parse_envs(b'...\n.a\na..\n'), {'...', '.a', 'a..'})
         with self.assertRaises(v.TrustError):
             v.parse_profiles(b'none ' + b'0' * 64 + b'\n')
         with self.assertRaises(v.TrustError):

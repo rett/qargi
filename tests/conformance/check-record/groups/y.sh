@@ -7,14 +7,15 @@
 # since ssh-keygen refuses a private key that others can read), and the owner signers file is keys/owner.signers, copied out of the
 # repository (spec 10.4 item 3: CI holds it outside the repository). A bootstrap commit is signed as git signs a commit with an
 # ssh key (gpg.format ssh, namespace git), which is what the verifier's bootstrap mode checks.
-# The ci call passes --require-objects (rev 3 delta D4). Helper functions are named y_* and only used here.
+# Helper functions are named y_* and only used here.
 #
 # Y08 to Y28 are not in the frozen plan: they test the reference verifier's policy mode, `bootstrap --policy qargi-owner` (ERRATA.md
 # E2; Y25 to Y28 its pins, `--pins FILE`, rev 3 D9), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
 # the application ssh:qargi-owner, owner keys of three types (sk-ed25519 and sk-ecdsa with touch and PIN, flags 0x05; software
 # ssh-ed25519) and the strict grammar of the owner signers file. The sk signatures are made by skforge.py (test-only credentials derived
 # from public labels: no device, no private key in the repository); ssh-keygen authenticates them. The mode without --policy is the
-# spec's and stays as Y02 to Y07 test it; Y12, Y15, Y22 and Y23 show commits it accepts and the policy refuses.
+# spec's and stays as Y02 to Y07 test it; Y12, Y15, Y22 and Y23 show commits it accepts and the policy refuses. Y29 and later test
+# ERRATA.md E4 in both modes.
 
 # ---- helpers ------------------------------------------------------------------------------------------------------------------------
 
@@ -580,4 +581,23 @@ fx_Y28() {
   y_usage '--pins without --policy' --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers" --pins "$FX/pins"
   rm -f "$FX/pins" || fail "cannot remove the pins file"
   y_usage 'a pins file that does not exist' "$@"
+}
+
+# ---- ERRATA.md E4 --------------------------------------------------------------------------------------------------------------------
+
+# Y29 (E4 condition 1) an env id is no `.` or `..`: a bootstrap commit whose envs lists either is rejected (item 2, an invalid trust
+# file), and the ci mode takes neither as --env.
+fx_Y29() {
+  local c id
+  fx_unsandboxed
+  y_setup
+  for id in . ..; do
+    c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}" ".check-record/envs=none\n$id\n")
+    y_bootstrap "$c"
+    y_expect rejected
+    grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "the env id '$id' is not rejected by item 2: $(cr_tail "$Y_OUT")"
+    python3 -I "$CR_VERIFY" ci --repo "$REPO" --commit "$S1" --target "$B0" --digest "$SHA_NONE" --env "$id" --require-objects >"$FX/y-ci.out" 2>&1 </dev/null
+    RC=$?
+    expect_eq "$RC" 2 "the exit of the ci mode with --env $id"
+  done
 }

@@ -154,7 +154,7 @@ DEFAULT_SHA = 'aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac'
 HEX64_RE = re.compile(r'[0-9a-f]{64}')
 OID_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 RUN_ID_RE = re.compile(r'[0-9a-f]{32}')
-ENV_RE = re.compile(r'none|[A-Za-z0-9._-]{1,64}')
+ENV_RE = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}')   # not `.` or `..`: an env id is a directory name
 PROFILE_ID_RE = re.compile(r'[A-Za-z0-9._-]{1,64}')
 PIN_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,128}')
 STEP_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,64}')
@@ -520,15 +520,14 @@ Key = collections.namedtuple('Key', 'tree base digest env')
 
 
 def check_key(key):
-    """A Key whose parts are well formed; UsageError otherwise. The env ids `.` and `..` are refused too: they would name another
-    directory of the ledger."""
+    """A Key whose parts are well formed; UsageError otherwise."""
     try:
         tree, base, digest, env = key
     except (TypeError, ValueError):
         raise UsageError('a key is (tree, base, checks digest, env)')
     if not is_oid(tree) or not (base is None or is_oid(base, len(tree))) or not is_hex64(digest):
         raise UsageError('the key %r is not (oid, oid or none, hex64, env)' % (tuple(key),))
-    if not _match(ENV_RE, env) or env in ('.', '..'):
+    if not _match(ENV_RE, env):
         raise UsageError('%r is not an env id' % (env,))
     return Key(tree, base, digest, env)
 
@@ -1524,7 +1523,7 @@ class Ledger:
         for t in trees:
             for b in _layout_dirs(os.path.join(self.base, t), lambda n: n == 'root' or OID_RE.fullmatch(n) is not None):
                 for d in _layout_dirs(b.path, lambda n: HEX64_RE.fullmatch(n) is not None):
-                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None and n not in ('.', '..')):
+                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None):
                         out += [LedgerFile(t, b.name, d.name, e.name, name, os.path.join(e.path, name))
                                 for name in sorted(os.listdir(e.path)) if REC_NAME_RE.fullmatch(name)]
         return out
@@ -1682,7 +1681,7 @@ def _safe_relpath(rel):
     parts = rel.split('/')
     return (len(parts) == 5 and OID_RE.fullmatch(parts[0]) is not None and (parts[1] == 'root' or OID_RE.fullmatch(parts[1]))
             and HEX64_RE.fullmatch(parts[2]) is not None and ENV_RE.fullmatch(parts[3]) is not None
-            and parts[3] not in ('.', '..') and REC_NAME_RE.fullmatch(parts[4]) is not None)
+            and REC_NAME_RE.fullmatch(parts[4]) is not None)
 
 
 # ---- the ledger audit (spec 11.5) ----------------------------------------------------------------------------------------------------

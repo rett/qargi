@@ -47,3 +47,15 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 4. Fixtures Y08 to Y24 call no implementation: they score the verifier `CR_VERIFY` names (the reference one by default; a second implementation's own bootstrap verifier can be named there). Their sk signatures come from `skforge.py`, whose two test-only credentials are derived from public labels; ssh-keygen authenticates them. They are `fx_unsandboxed`.
 
 **No new pass path.** No fixture was removed or relaxed: a run that was `not conformant` stays so, and Y08 to Y24 can only add `not ok` lines. The mode without `--policy` is unchanged. The policy mode accepts a commit only when items 1 and 2 hold as before and its own signature (the object C's, which a replacement ref cannot substitute) verifies for one principal of the owner signers file in namespace `git`, which is item 3 as the frozen text words it; every rule above only refuses more.
+
+## E4: what is refused beyond the frozen text
+
+The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more.
+
+**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1).
+
+**Conditions**, all binding:
+
+1. **Env ids.** An env id is not `.` and not `..`: it names a directory of the ledger and of the mirror. A trust set that lists one is invalid, a record that names one is invalid, and a call that names one is a usage error. Fixture Y29.
+
+**No new pass path.** Every condition adds a refusal, and none replaces or relaxes a rule of the frozen text. A run, a record, a commit or a call that was refused before is refused still.
