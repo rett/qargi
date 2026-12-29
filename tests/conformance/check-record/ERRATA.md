@@ -52,7 +52,7 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 
 The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more.
 
-**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1), 11.4, items 2, 6 and 7 (conditions 2 and 4) and the sections 10.3, 10.4, 11.1 and 11.4 wherever a commit is read (condition 3), and 10.4 item 2 (condition 5).
+**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1), 11.4, items 2, 6 and 7 (conditions 2 and 4) and the sections 10.3, 10.4, 11.1 and 11.4 wherever a commit is read (condition 3), 10.4 item 2 (condition 5), and the log of a run, `log` in section 8 (condition 6).
 
 **Conditions**, all binding:
 
@@ -65,5 +65,6 @@ The number E3 is not used. This erratum closes faults a review found in the froz
 3. **The objects as stored.** A verifier reads every commit, tree and blob with replacement objects off (`git --no-replace-objects`), in every mode, so that a ref below `refs/replace/` never puts another object in the place of the one it judges. A repository whose graft file (`info/grafts`) is not an empty regular file is a usage error (exit 2): a graft changes the parents git reads whatever that option says. Fixtures O27, O28 and Y30.
 4. **CI names what it trusts.** The `ci` mode of the verifier requires `--target` (the head of the target branch before the push, or the base of the pull request) and `--require-objects` (rev 3 D4). A missing one is a usage error (exit 2) that names the option and prints no decision. There is no default target: read from the commit's own first parent, the trust set is chosen by whoever pushes, since a push of two commits can add a signer in the first and use it in the second. Fixture O29.
 5. **A bootstrap commit hides nothing.** The comparison of item 2 lists every changed entry of the two trees, submodules (mode 160000) included, whatever a `.gitmodules` or the configuration of the repository says about ignoring them. It holds with and without `--policy`, and for a pinned commit. Fixture Y31.
+6. **A step cannot take back its output.** What a step has written to its output and the implementation has taken in stays in the log: neither that step nor a later one can empty or change it. A step is therefore not given the log file as its output; a pipe that the implementation copies from is enough. Fixture S15.
 
 **No new pass path.** Every condition adds a refusal, and none replaces or relaxes a rule of the frozen text. A run, a record, a commit or a call that was refused before is refused still.

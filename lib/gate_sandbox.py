@@ -77,7 +77,7 @@ Switches:
 Command line: `gate_sandbox.py doctor` prints the `expected:` lines of `make doctor` for this host (namespaces that cannot be made, overlays that
 cannot be made), found by probe, and one for a bwrap on PATH that the gate does not use; nothing when both work or bwrap is missing (the tool
 loop says so). Exit 0."""
-import hashlib, json, os, pwd, re, shutil, signal, stat, subprocess, sys, tempfile, time  # noqa: E401
+import fcntl, hashlib, json, os, pwd, re, select, shutil, signal, stat, subprocess, sys, tempfile, termios, threading, time  # noqa: E401
 from string import Template
 from textwrap import indent
 
@@ -1194,12 +1194,67 @@ def run_none(argv, env, cwd, log_fd):
     return {"reason": reason, "exit": code, "left": left, "detail": ""}
 
 
+class StepOutput:
+    """What a step gets as its output: the write end of a pipe (.fd), which a thread copies to the log. With the log itself as its output a
+    step could open it again and empty it (`: > /proc/self/fd/1`; `> /dev/stdout` does so unmeant), the output of earlier steps included.
+    Leaving the block takes in what the pipe holds then and waits for no writer: a process that escaped `none` may hold the other end."""
+
+    def __init__(self, log_fd):
+        self.log_fd, self.error = log_fd, None
+
+    def __enter__(self):
+        self.r, self.fd = os.pipe()
+        self.over_r, self.over_w = os.pipe()
+        os.set_blocking(self.r, False)
+        self.thread = threading.Thread(target=self._copy, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.over_w)
+        self.thread.join()
+        for fd in (self.r, self.fd, self.over_r):
+            os.close(fd)
+
+    def _take(self, n):
+        """Up to n bytes from the pipe to the log. -> how many (0 when a step's process read them first)"""
+        try:
+            data = os.read(self.r, n)
+        except BlockingIOError:
+            return 0
+        left = data
+        while left and not self.error:   # after an error the pipe is still emptied, or the step would hang on a full one
+            try:
+                left = left[os.write(self.log_fd, left):]
+            except OSError as e:
+                self.error = e.strerror or str(e)
+        return len(data)
+
+    def _copy(self):
+        poll = select.poll()
+        poll.register(self.r, select.POLLIN)
+        poll.register(self.over_r, select.POLLIN)
+        while self.over_r not in dict(poll.poll()):
+            self._take(65536)
+        left = int.from_bytes(fcntl.ioctl(self.r, termios.FIONREAD, bytes(4)), sys.byteorder)
+        while left > 0:
+            n = self._take(left)
+            if not n:
+                break
+            left -= n
+
+
 def run_step(profile, view, argv, env, log_fd, bwrap=None, python=None):
     """One step under the profile (spec 6.3): -> {"reason": None | "no-containment" | "exit" | "left-processes" | "error", "exit": int or None,
     "left": bool, "detail": text}. Whatever the step's status, what it left behind is killed. The clean and snapshot checks are the caller's."""
-    if profile["id"] == "none":
-        return run_none(argv, env, view.clone, log_fd)
-    return run_sandboxed(profile, view, argv, env, log_fd, bwrap=bwrap, python=python)
+    with StepOutput(log_fd) as out:
+        if profile["id"] == "none":
+            res = run_none(argv, env, view.clone, out.fd)
+        else:
+            res = run_sandboxed(profile, view, argv, env, out.fd, bwrap=bwrap, python=python)
+    if out.error and res["reason"] is None:
+        res = dict(res, reason="error", detail="the step's output cannot be written to the log: %s" % out.error)
+    return res
 
 
 # ------------------------------------------------------------------------------------------------------------------------------- probes
