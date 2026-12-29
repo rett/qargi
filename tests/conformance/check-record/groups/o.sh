@@ -757,3 +757,24 @@ fx_O28() {
   python3 -I "$CR_VERIFY" key "$k" --repo "$FX/ci.git" >"$FX/o-graft.out" 2>&1 </dev/null
   expect_eq "$?" 2 "the exit of the key mode with a graft file"
 }
+
+# O29 (E4 condition 4) CI is told what it trusts: C1, a child of B0, adds k-other to the trust set, and C2 on it has a pass by k-other.
+# The ci mode without --target or without --require-objects is a usage error (exit 2) that prints no decision and names the option;
+# with the real head B0 as the target it rejects.
+fx_O29() {
+  local d opts
+  o_setup_k
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$SK" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$SK" "$B0" "$d" none "$BK"
+  o_expect_ci rejected
+  for opts in "--require-objects" "--target $B0" ""; do
+    # shellcheck disable=SC2086  # the words of opts are options and an oid
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$SK" --digest "$d" $opts >"$FX/o-usage.out" 2>&1 </dev/null
+    expect_eq "$?" 2 "the exit of the ci mode with only '$opts'"
+    ! grep -q '^ci ' "$FX/o-usage.out" || fail "the ci mode with only '$opts' printed a decision: $(cr_tail "$FX/o-usage.out")"
+    case $opts in --target*) opts=--require-objects ;; *) opts=--target ;; esac
+    grep -q -e "$opts is missing" "$FX/o-usage.out" || fail "the ci mode does not name the missing $opts: $(cr_tail "$FX/o-usage.out")"
+  done
+}

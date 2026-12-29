@@ -117,7 +117,7 @@ Git (read only)
   GitRepo(path)                              every call with -c core.hooksPath=/dev/null, no GIT_* variable of the caller (spec 6.2)
                                              and --no-replace-objects (the objects as stored: no replace ref is followed);
                                              .object_format() .commit(rev) .subject(commit) .trust(rev) .tree_files(rev)
-                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target=None, ref=None)
+                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target, ref=None)
                                              .graft_file() (a graft file that is not empty, which ci refuses)
                                              .gitlinks(rev) (the submodule entries of a tree, which the gate refuses)"""
 import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time  # noqa: E401
@@ -1906,7 +1906,7 @@ class CiResult:
 
 def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects):
     """Spec 11.4 items 1 to 8 for a commit of tree `tree` and parents `parents`: target is the trusted revision (the target head
-    before the push, or the base of the pull request; None for a root commit), trust the Trust read from it or the TrustError it gave,
+    before the push, or the base of the pull request), trust the Trust read from it or the TrustError it gave,
     mirror the Mirror of the record ref (None when there is none), first its first root (first_root), objects the subject lookup (the
     subjects must be present: rev 3 D4). -> CiResult."""
     if objects is None:
@@ -1915,7 +1915,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
     first_parent = parents[0] if parents else None
     base = first_parent or 'root'
     if target is None:
-        return CiResult('none', ['a root commit has no trusted revision, and CI uses no override (spec 10.3)'])
+        return CiResult('none', ['there is no trusted revision, and CI uses no override (spec 10.3)'])
     if not isinstance(trust, Trust):
         return CiResult('none', ['item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept'
                                  % (target, trust)])
@@ -2139,9 +2139,12 @@ class GitRepo:
             return cache[oid]
         return first_root(history, load)
 
-    def ci(self, commit, digest, env, target=None, ref=None):
+    def ci(self, commit, digest, env, target, ref=None):
         """CI acceptance (spec 11.4) of COMMIT against the record ref (default refs/check-record/1/<tree>) as this repository holds
-        it -> (CiResult, tree, base). The trust set is read from target, else the commit's first parent; never an override."""
+        it -> (CiResult, tree, base). The trust set is read from target, the head of the target branch before the push or the base of the
+        pull request, never from the commit's own parent: a push of two commits could then bring its own signer."""
+        if not target:
+            raise UsageError('CI needs the target: the trust set is read there, not from the parent of the commit it judges')
         g = self.graft_file()
         if g:
             raise UsageError('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so no '
@@ -2153,15 +2156,13 @@ class GitRepo:
             raise UsageError('a CI key needs a hex64 digest and an env id')
         _, tree, parents = self.subject(c)
         first_parent = parents[0] if parents else None
-        tgt = self.commit(target) if target else first_parent
-        if target and tgt is None:
+        tgt = self.commit(target)
+        if tgt is None:
             raise UsageError('the target %s is not a commit' % target)
-        trust = None
-        if tgt is not None:
-            try:
-                trust = self.trust(tgt)
-            except TrustError as e:
-                trust = e
+        try:
+            trust = self.trust(tgt)
+        except TrustError as e:
+            trust = e
         tip = self.commit(ref or 'refs/check-record/1/%s' % tree)
         mirror = self.mirror(tip) if tip else None
         first = self.first_root(tip) if tip else None

@@ -7,8 +7,8 @@ Usage:
   verify-record.py key   [KEYDIR] [--ledger L --tree T --base B|root --digest D --env E] (--trust DIR | --repo R [--trust-rev REV])
                          [--repo R] [--require-objects] [--checks FILE [--pin FILE]...] [--no-lock] [--expect WORD]
   verify-record.py audit LEDGER
-  verify-record.py ci    --repo R --commit C [--target T] [--ref REF] (--digest D | --checks FILE [--pin FILE]...) [--env E]
-                         [--require-objects]
+  verify-record.py ci    --repo R --commit C --target T --require-objects [--ref REF] (--digest D | --checks FILE [--pin FILE]...)
+                         [--env E]
   verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A [--pins PINS]]
 
 key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
@@ -26,12 +26,12 @@ Every mode reads --repo without replacement objects; a graft file that is not em
 audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
 `broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
 
-ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from the trusted revision: --target, or
-else C's first parent (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
+ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of
+the target branch before the push or the base of the pull request (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
 with its first-parent history, which item 8 (late roots) needs. Prints `reject: why` lines, then `ci accepted|rejected
 verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
-A CI MUST check the subject commits of the records as present (rev 3, D4): with --require-objects a record whose subject commit is not
-in --repo is invalid; without it such a record is not checked, as in key mode. A CI that runs without the flag is not conformant.
+--target and --require-objects are required (ERRATA.md E4). Without the first the commit's own parent would choose the trust set. With the
+second a record whose subject commit is not in --repo is invalid; the key mode has it as an option.
 
 bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
 (an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
@@ -1181,13 +1181,13 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, git, late, require_objects=False):
+def mirror_key_verdict(mirror, tree, mkey, trust, git, late):
     """Spec 11.4: the mirror verdict of one key path, and {principal: KeyResult}."""
     base, digest, env = mkey
     key = (tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(mkey, {}).items()):
-        ctx = Ctx(trust, key, git=git, require_objects=require_objects, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, git=git, require_objects=True, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = [r.verdict for r in results.values()]
     for w in ('fail', 'invalid', 'pass'):
@@ -1218,6 +1218,12 @@ def principal_audit(mirror):
 
 
 def cmd_ci(a, workdir):
+    if not a.target:
+        raise Usage("ci: --target is missing: give the head of the target branch before the push, or the base of the pull request. The trust "
+                    "set is read there; read from the commit's own parent, a push of two commits could bring its own signer")
+    if not a.require_objects:
+        raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4, rev 3 D4), or a '
+                    'record could speak of a commit that nobody can look at')
     git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
@@ -1249,12 +1255,9 @@ def cmd_ci(a, workdir):
         return 1 if reasons else 0
 
     # item 1: the trust set of the trusted revision
-    target = git.commit(a.target) if a.target else first
-    if a.target and target is None:
-        raise Usage('--target %s is not a commit' % a.target)
+    target = git.commit(a.target)
     if target is None:
-        reasons.append('a root commit has no trusted revision, and CI uses no override (spec 10.3)')
-        return done('none')
+        raise Usage('--target %s is not a commit' % a.target)
     try:
         trust = Trust.from_rev(git, target, workdir)
     except TrustError as e:
@@ -1281,7 +1284,7 @@ def cmd_ci(a, workdir):
         reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
     late = late_check(mirror, first_root(git, tip))
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, a.require_objects)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
@@ -1302,7 +1305,7 @@ def cmd_ci(a, workdir):
     # item 6: the any-digest refusal on the mirror
     for (b, d, e) in sorted(mirror.keys):
         if b == base and e == a.env and d != digest:
-            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late, a.require_objects)
+            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late)
             if w in ('fail', 'invalid'):
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
     # item 7: tree chain presence

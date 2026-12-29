@@ -275,11 +275,10 @@ class World:
         return tip
 
     def ci_both(self, commit, digest, env='none', accepted=True, verdict=None, target=None, says=()):
-        res, tree, base = self.git.ci(commit, digest, env, target=target)
-        args = ['ci', '--repo', self.repo, '--commit', commit, '--digest', digest, '--env', env]
-        if target:
-            args += ['--target', target]
-        rc, out, err = verifier(*args)
+        target = target or self.git.subject(commit)[2][0]
+        res, tree, base = self.git.ci(commit, digest, env, target)
+        rc, out, err = verifier('ci', '--repo', self.repo, '--commit', commit, '--digest', digest, '--env', env, '--target', target,
+                                '--require-objects')
         last = out.strip().splitlines()[-1] if out.strip() else ''
         self.tc.assertEqual(res.accepted, accepted, '\n'.join(res.reasons + res.notes))
         self.tc.assertEqual(rc, 0 if accepted else 1, out + err)
@@ -928,7 +927,7 @@ class StoredObjects(unittest.TestCase):
         write(gf, ('%s %s\n' % (w.s1, w.b1)).encode())
         self.assertEqual(w.git.graft_file(), gf)
         with self.assertRaises(C.UsageError) as c:
-            w.git.ci(w.s1, w.private.digest, 'none')
+            w.git.ci(w.s1, w.private.digest, 'none', w.b0)
         self.assertIn('graft file', str(c.exception))
         os.unlink(gf)
         os.makedirs(gf)
@@ -1494,7 +1493,11 @@ class CiAcceptance(unittest.TestCase):
         c = self.w.commit(dict(self.w.b0_files, **{'z': b'z\n'}), [self.w.r0], 'on R0')
         self.w.ci_both(c, key.digest, accepted=False, verdict='none')                # item 1: no trust set at R0 (Y01)
         root = self.w.commit(self.w.b0_files, [], 'root')
-        self.w.ci_both(root, key.digest, accepted=False, verdict='none')             # a root commit has no trusted revision
+        self.w.ci_both(root, key.digest, accepted=False, verdict='none', target=self.w.b0,
+                       says=["item 2: the commit's first parent None is not the target"])
+        for none in (None, ''):
+            with self.assertRaisesRegex(C.UsageError, 'needs the target'):
+                self.w.git.ci(self.w.s1, key.digest, 'none', none)
         with self.assertRaises(C.UsageError):
             C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None)   # rev 3 D4
 

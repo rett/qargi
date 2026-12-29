@@ -52,7 +52,7 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 
 The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more.
 
-**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1), 11.4, items 6 and 7 (condition 2) and the sections 10.3, 10.4, 11.1 and 11.4 wherever a commit is read (condition 3).
+**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1), 11.4, items 2, 6 and 7 (conditions 2 and 4) and the sections 10.3, 10.4, 11.1 and 11.4 wherever a commit is read (condition 3).
 
 **Conditions**, all binding:
 
@@ -63,5 +63,6 @@ The number E3 is not used. This erratum closes faults a review found in the froz
 
    No valid signature is needed for this comparison. Without it a record that item 7 looks for can be moved to a place that item 6 does not read, for example another env, and its fail is hidden. Fixtures O24 to O26.
 3. **The objects as stored.** A verifier reads every commit, tree and blob with replacement objects off (`git --no-replace-objects`), in every mode, so that a ref below `refs/replace/` never puts another object in the place of the one it judges. A repository whose graft file (`info/grafts`) is not an empty regular file is a usage error (exit 2): a graft changes the parents git reads whatever that option says. Fixtures O27, O28 and Y30.
+4. **CI names what it trusts.** The `ci` mode of the verifier requires `--target` (the head of the target branch before the push, or the base of the pull request) and `--require-objects` (rev 3 D4). A missing one is a usage error (exit 2) that names the option and prints no decision. There is no default target: read from the commit's own first parent, the trust set is chosen by whoever pushes, since a push of two commits can add a signer in the first and use it in the second. Fixture O29.
 
 **No new pass path.** Every condition adds a refusal, and none replaces or relaxes a rule of the frozen text. A run, a record, a commit or a call that was refused before is refused still.
