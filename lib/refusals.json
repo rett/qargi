@@ -3880,11 +3880,11 @@
       "class": "project-rule",
       "exit": 1,
       "status": "live",
-      "fields": {"verb": "verb", "from": "enum:origin,option,answers,value,stored"},
+      "fields": {"verb": "verb", "from": "enum:origin,option,answers,value,stored,archive"},
       "message": "{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored",
       "next": {
-        "lead": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git",
-        "host": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git"
+        "lead": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git",
+        "host": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git"
       }
     },
     "project-no-url": {

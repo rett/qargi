@@ -151,11 +151,6 @@ try:
 except OSError as e:
     sys.exit("qargi: could not write %s (%s): it is as it was" % (f, e.strerror or e))' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$1" < "$2"
 }
-url_signed_in() { # URL
-  local rc=0
-  printf '%s' "$1" | python3 -I "$(dirname "$0")/attach.py" holds-sign-in || rc=$?
-  case $rc in 0) return 0;; 3) return 1;; *) fail "whether the address of the repository holds a sign-in could not be told; nothing was done";; esac
-}
 # answers_id FILE: the id the answers hold as JSON text (a quoted string), nothing when they hold none (no key, or null)
 answers_id() { jq -r 'if type == "object" and .id != null then (.id | tojson) else empty end' "$1"; }
 new_id() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }

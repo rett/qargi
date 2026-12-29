@@ -817,6 +817,11 @@ die() { echo "qargi: $*" >&2; exit 1; }
 # fail MESSAGE...: a failure that is not a rule (a tool that did not run, a file that cannot be written): the output and the exit status of die. tests/refusal-sites.txt
 # counts the die calls that are not yet either this or a refusal, and the count may only go down.
 fail() { echo "qargi: $*" >&2; exit 1; }
+url_signed_in() { # URL
+  local rc=0
+  printf '%s' "$1" | python3 -I "$QARGI_TOOL/lib/attach.py" holds-sign-in || rc=$?
+  case $rc in 0) return 0;; 3) return 1;; *) fail "whether the address of the repository holds a sign-in could not be told; nothing was done";; esac
+}
 # no_commit_why GIT OID -> for a caller that could not get the commit OID leads to (GIT is its function that runs git in the repository): `points at no commit`
 # only when git reads every object on the way and the last one, a tree or a blob; else `cannot be read: REASON`, git's own reason in printable ASCII. An object that is
 # corrupt or missing is thus never said to be of another kind, or a tag that is not there
