@@ -1252,8 +1252,9 @@ def run_step(profile, view, argv, env, log_fd, bwrap=None, python=None):
             res = run_none(argv, env, view.clone, out.fd)
         else:
             res = run_sandboxed(profile, view, argv, env, out.fd, bwrap=bwrap, python=python)
-    if out.error and res["reason"] is None:
-        res = dict(res, reason="error", detail="the step's output cannot be written to the log: %s" % out.error)
+    if out.error:
+        lost = "the step's output cannot be written to the log: %s" % out.error
+        res = dict(res, reason=res["reason"] or "error", detail="; ".join(filter(None, (res["detail"], lost))))
     return res
 
 

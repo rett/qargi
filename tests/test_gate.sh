@@ -380,4 +380,14 @@ gok=1; for c in "qargi gate run --repo . --checks c" "qargi gate merge --repo . 
 done
 [ "$gok" = 1 ] && ok "the guard refuses gate run, merge, gc-subjects and key (member-lead-verb), by name and through xargs"
 
+# --- a note of the gate that the log does not take (a full disk) goes to standard error, whatever characters it holds
+if [ -c /dev/full ]; then
+  python3 -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+import gate
+g = gate.Gate.__new__(gate.Gate)
+g.log_fd = os.open("/dev/full", os.O_WRONLY)
+g._note("step a: output lost \udcff")' "$ROOT/lib" 2>"$T/e" && grep -qx 'qargi gate: step a: output lost ?' "$T/e" && ok "a note that the log does not take is said on standard error" || no "note: $(cat "$T/e")"
+fi
+
 exit "$fail"

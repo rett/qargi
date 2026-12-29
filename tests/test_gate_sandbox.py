@@ -1258,7 +1258,9 @@ class NoneRunner(StepBase):
         r = G.run_step(none, view, ["sh", "-c", "seq 1 200000; exit 0"], env, fd)
         self.assertEqual((r["reason"], r["exit"]), ("error", 0), r)
         self.assertIn("cannot be written to the log", r["detail"])
-        self.assertEqual(G.run_step(none, view, ["sh", "-c", "echo x; exit 5"], env, fd)["reason"], "exit")
+        r = G.run_step(none, view, ["sh", "-c", "echo x; exit 5"], env, fd)
+        self.assertEqual((r["reason"], r["exit"]), ("exit", 5))
+        self.assertIn("cannot be written to the log", r["detail"])
 
     def test_a_setsid_less_background_and_a_new_process_group_are_left_processes_and_killed(self):
         none = G.parse_profile(G.NONE_BYTES)
