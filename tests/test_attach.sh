@@ -70,6 +70,29 @@ out=$($DA project attach "$N" --name plain --url https://github.com/acme/plain 2
 $DA project attach "$N" --name plain --url https://github.com/acme/plain --plan "$tok" --approved go >/dev/null 2>&1 && ok "--url supplies the missing remote" || no "url"
 $DA project attach "$T" >/dev/null 2>&1 && no "a directory that is not a repository was attached" || ok "a directory that is not a repository is refused"
 
+# an address that holds a sign-in: refused as origin and as --url, and the secret is in no output and in no file of qargi
+K=$T/signed; git init -q -b main "$K"; $G -C "$K" commit -q --allow-empty -m x; git -C "$K" remote add origin x
+clean() { ! grep -q s3cr3t <<<"$out" && ! grep -rqs s3cr3t "$T/c" "$T/s" "$HOME"; }
+refused() { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q "^plan token" <<<"$out" && clean; }
+for u in https://me:s3cr3t@example.net/acme/x.git https://s3cr3t@example.net/acme/x HTTPS://me:s3cr3t@example.net https://me:s3cr3t/a@example.net/x 'https://example.net/x?private_token=s3cr3t' ssh://me:s3cr3t@example.net/x; do
+  git -C "$K" remote set-url origin "$u"; w=${u//s3cr3t/SECRET}
+  out=$($DA project attach "$K" 2>&1); rc=$?; refused && ok "origin $w is refused, and not shown" || no "origin $w: rc=$rc $out"
+  out=$($DA project attach "$K" --name signed --plan 0123456789ab --approved go 2>&1); rc=$?; refused && [ ! -e "$T/c/projects/signed.json" ] && ok "with words too, and nothing is stored" || no "origin $w, approved: rc=$rc $out"
+  git -C "$K" remote set-url origin https://example.net/acme/x
+  out=$($DA project attach "$K" --name signed --url "$u" 2>&1); rc=$?; refused && ok "--url $w is refused, and not shown" || no "--url $w: rc=$rc $out"
+done
+for u in git@example.net:acme/x.git ssh://git@example.net/acme/x https://example.net:8443/@scope/x /srv/x@y.git; do
+  git -C "$K" remote set-url origin "$u"; out=$($DA project attach "$K" --name signed 2>&1); grep -q "^plan token" <<<"$out" && ok "$u holds none" || no "$u: $out"
+done
+git -C "$K" remote set-url origin https://me:s3cr3t@example.net/acme/x
+A=(project attach "$K" --name signed --url https://example.net/acme/x)
+out=$($DA "${A[@]}" 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out"); out+=$($DA "${A[@]}" --plan "$tok" --approved go 2>&1); rc=$?
+{ [ $rc = 0 ] && clean && [ "$(jq -r .repo.url "$T/c/projects/signed.json")" = https://example.net/acme/x ]; } && ok "a plain --url beside such an origin is stored, and the origin is not shown" || no "plain --url: rc=$rc $out"
+jq '.repo.url = "https://me:s3cr3t@example.net/acme/x"' "$T/c/projects/signed.json" > "$T/g.json" && cp "$T/g.json" "$T/c/projects/signed.json"
+out=$($DA "${A[@]}" 2>&1); rc=$?; { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q s3cr3t <<<"$out"; } && ok "one in the stored answers is not shown either" || no "stored: rc=$rc $out"
+out=$($DA project set signed repo.url https://example.net/acme/x 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^was: (an address with a sign-in, not shown)" <<<"$out" && clean; } && ok "and project set takes it out without printing or logging it" || no "set: rc=$rc $out; $(grep -rl s3cr3t "$T/c" "$T/s")"
+
 # detection reads the integration branch, not the checked-out working tree
 S=$T/feat; git init -q -b master "$S"; mkdir -p "$S/.github/workflows"
 printf 'test:\n\t@true\n' > "$S/Makefile"; echo 0.1.0 > "$S/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$S/CHANGELOG.md"

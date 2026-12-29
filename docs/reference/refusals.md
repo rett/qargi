@@ -256,6 +256,7 @@ compares them with that page.
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
 | [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
+| [`repo-url-sign-in`](#repo-url-sign-in) | project-rule | 1 | live | The stored address of a repository holds no sign-in |
 | [`project-no-url`](#project-no-url) | project-rule | 1 | live | A verb that needs the repository's address on a host runs only on a project that has one |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
@@ -2372,6 +2373,15 @@ compares them with that page.
 - Message: `the weakening of the attribution rule has no plan token and owner's words that cover it`
 - Next, for a lead: show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter
 - Printed at 2 sites; the catalogue lists them.
+
+### repo-url-sign-in
+
+- Rule: The stored address of a repository holds no sign-in.
+- Why: the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password.
+- Exit 1, live.
+- Fields: `verb` (verb), `from` (enum:origin,option,stored).
+- Message: `{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored`
+- Next, for a lead: run it again with the plain address: --url https://HOST/OWNER/REPO. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. A sign-in belongs in a credential helper of git
 
 ### project-no-url
 
