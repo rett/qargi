@@ -12,6 +12,7 @@ import re
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -57,6 +58,14 @@ class Place:
 
     def open(self, make=False):
         """A descriptor of the directory, or None when it is not there: what is in it is named through that, so a link put in the way later is not followed."""
+        up = os.path.dirname(self.top)
+        while True:
+            with contextlib.suppress(FileNotFoundError):
+                if os.stat(up).st_mode & (stat.S_IWOTH | stat.S_ISVTX) == stat.S_IWOTH:
+                    raise Stop("every user may rename what is in %s, a directory above %s: nothing was made or removed. Set XDG_CACHE_HOME to a place of your own" % (up, self.top))
+            if up == os.path.dirname(up):
+                break
+            up = os.path.dirname(up)
         if make:
             os.makedirs(os.path.dirname(self.top), exist_ok=True)
             with contextlib.suppress(FileExistsError):
@@ -186,7 +195,8 @@ class Try:
             ident = secrets.token_hex(16)
             self.write("id", ident)
             write_index(top, made + [{"name": str(n), "id": ident, "inode": os.stat(self.dir).st_ino}])
-            self.busy = open(self.path(BUSY), "w")          # held until this process ends: --clean leaves a directory in use alone
+            self.write(BUSY, "")
+            self.busy = open(self.path(BUSY))          # held until this process and every command it started have ended (run): --clean leaves a directory in use alone
             fcntl.flock(self.busy, fcntl.LOCK_EX)
         for d in ("home", "user", "repo/.check-record", "runs", "records", "log", "tmp", "key"):
             os.makedirs(self.path(d), 0o700)
@@ -213,7 +223,7 @@ class Try:
             f.write("%02d  %s\n" % (self.steps, line))
         argv = [QARGI if argv[0] == "qargi" else argv[0]] + argv[1:]
         try:
-            p = subprocess.run(argv, cwd=self.dir, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            p = subprocess.run(argv, cwd=self.dir, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=(self.busy.fileno(),))
             out, rc = p.stdout.decode("utf-8", "replace"), p.returncode
         except OSError as e:
             out, rc = "%s\n" % e, 127
@@ -238,7 +248,7 @@ class Try:
         return m.group(1) if m.groups() else m.group(0)
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", self.path("repo"), *args], env=self.env, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", self.path("repo"), *args], env=self.env, check=True, pass_fds=(self.busy.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def approve(self, name, line, **values):
         """The plan of a verb and then the verb with its token. The words are qargi's own: only for the project in the directory made here."""
@@ -429,7 +439,7 @@ def clean(place):
                 try:
                     fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    print("qargi try: %s is in use by a qargi try that still runs: left alone" % where, file=sys.stderr)
+                    print("qargi try: %s is in use by a qargi try or a command of it that still runs: left alone" % where, file=sys.stderr)
                     left.append(m)
                     continue
                 shutil.rmtree(m["name"], dir_fd=top)
