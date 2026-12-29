@@ -741,7 +741,7 @@ done_check_run() {
   python3 -I "$QARGI_TOOL/lib/task_check.py" run --repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "${3:-$([ -n "$1" ] || done_base "$t")}" --project "$PROJ" --sandbox "$sb" "--done=$DCMD" </dev/null 7>&- || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   echo "next:"
-  echo "  qargi feature merge NAME $2    (NAME: the feature this task belongs to)"
+  if [ -n "$(plain_branch)" ]; then echo "  qargi review merge $2"; else echo "  qargi feature merge NAME $2    (NAME: the feature this task belongs to)"; fi
   [ -z "$1" ] || echo "  qargi local clean $1$([ -d "$1" ] || echo "   (its directory is gone: once the work is merged, clean drops its record and the saved copy)")"
 }
 # apply_record -> the steps after the branch is built: the journal line, the audit line, the scrub record, the `applied` file of the run (and of its saved copy), the
@@ -878,7 +878,7 @@ except (A.Refuse, OSError, ValueError, KeyError, TypeError) as e:
       || refuse apply-evidence-conflict branch="$(refusal_text "$mb")" record="$(refusal_text "$amark")"
   fi
   case $st in
-    done) die "this run was applied already ($mb at $(jq -r '.tip' "$amark" | cut -c1-12)): qargi feature merge, then qargi local clean $RUN";;
+    done) die "this run was applied already ($mb at $(jq -r '.tip' "$amark" | cut -c1-12)): qargi $([ -n "$(plain_branch)" ] && echo review || echo feature) merge, then qargi local clean $RUN";;
     built)
       BRANCH=$mb; tip=$(jq -r '.tip' "$amark"); sha=$(jq -r '.base' "$amark"); AUTH_LINE=$(jq -r '.auth_line' "$amark"); npatch=$(jq -r '.npatch' "$amark")
       cur=$(sha_of "$BRANCH")
@@ -936,7 +936,7 @@ case $verb in
     pid_lock "$amark.run" "apply of $RUN"
     if [ -e "$amark" ] || [ -L "$amark" ]; then apply_resume; fi   # a record of an earlier apply of this run: refuse, finish it or clear what it left
     [ ! -L "$SRC/applied" ] && { [ ! -e "$SRC/applied" ] || [ -f "$SRC/applied" ]; } || die "$SRC/applied is a link or not a plain file: a member put it there (look at the run; nothing was applied)"
-    [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi feature merge, then qargi local clean $RUN"
+    [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi $([ -n "$(plain_branch)" ] && echo review || echo feature) merge, then qargi local clean $RUN"
     reg_load; reg_val rcl "$RUN" closed; [ -z "$rcl" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN") || fail "nothing was applied"   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     task_block_gate "$RUN" "$SRC"
@@ -1063,5 +1063,5 @@ case $verb in
     [ -n "$at" ] || at=$(jq -c 'select(.status == "done")' "$(apply_rec_file "$RUN")" 2>/dev/null) || at=''
     [ -n "$at" ] || at=$(jq -nc --arg s "$(reg_get "$RUN" slug)" '{branch: "agent/\($s)", base: "", tip: ""}')
     done_check_run "$RUN" "$(jq -r .branch <<<"$at")" "$(jq -r .base <<<"$at")" "$(jq -r .tip <<<"$at")"; exit $?;;
-  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review done RUN [--done COMMAND --why TEXT] | qargi review done --branch agent/SLUG --done COMMAND | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
+  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review done RUN [--done COMMAND --why TEXT] | qargi review done --branch agent/SLUG --done COMMAND | qargi review merge agent/SLUG | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
 esac

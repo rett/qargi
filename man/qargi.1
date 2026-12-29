@@ -67,7 +67,7 @@ Removing work not kept elsewhere, because it is gone: local clean.
 .PP
 By hand with git: any push (the lead.push grant covers only its branch pattern) and a merge into a long\-lived branch, because others build on what is pushed, and no verb checked it.
 .PP
-Asked by the verb in this version, though not on that list: canon apply, canon promote, canon seed\-role, feature finish, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, upgrade.
+Asked by the verb in this version, though not on that list: canon apply, canon promote, canon seed\-role, feature finish, memory copy, memory init, memory merge, memory move, memory split, project adopt, project attach, project link, project new, project remove, project unlink, review merge, upgrade.
 .PP
 On the list, but not asked by the verb yet, so the lead asks before it runs one: binding a project to a cloud account (cloud set, cloud unset); gate merge into a long\-lived branch (gate merge); storing a whole answers file (project init) (project init); changing budget_cents (project set, project unset); sending a render (render launch, render retransmit); linking, switching or removing a skill or tool (skill disable, skill enable, skill link, skill remove, skill unlink, tool disable, tool enable, tool link, tool remove, tool unlink).
 .PP
@@ -5614,10 +5614,52 @@ apply the copy local verify saved of a passed run whose directory is gone (ID: q
 .RE
 .RS
 .TP
-.BI "done " "[RUN]"
+.BI "done " "RUN"
 Run the task check: the \-\-done command of a run, in a sandbox, on the tip of its task branch.
 .br
-review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task\-check.md says how a check is made to run there. The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run.
+review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task\-check.md says how a check is made to run there. The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. Every branch agent/SLUG needs a pass to be merged. For one that no run stands behind, \-\-branch and \-\-done name its check; \-\-done alone names the check of a run that was prepared before the task check existed. With \-\-why it replaces the check of a run: the old command, the new one and the reason are kept in the registry and the record, and the plans of feature merge and feature finish show them. After a check failed, another command does not stand in for it on the same content (task\-check\-kept): commit a fix first. Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run.
+.RS
+.TP
+.BI "\-\-branch " "BRANCH"
+instead of RUN: the task branch agent/SLUG that no run stands behind (cloud work, or made by hand).
+.RE
+.RS
+.TP
+.BI "\-\-done " "COMMAND"
+the check, one command line: for such a branch, for a run that has none, or in place of the one the run has.
+.RE
+.RS
+.TP
+.BI "\-\-why " "TEXT"
+with a check that is replaced: the reason, one line of at most 500 characters.
+.RE
+.RS
+.TP
+.BI "\-\-project " "PROJECT"
+with \-\-branch: the project (default: the one of the current directory).
+.RE
+.RE
+.RS
+.TP
+.BI "merge " "BRANCH"
+Merge a checked task branch into the one long\-lived branch of a plain project, on this machine only.
+.br
+For a project whose methodology has no features (docs/flow/plain.md); in a git\-flow project feature merge does it. BRANCH is a task branch agent/SLUG that contains the tip of the long\-lived branch: no whole\-suite run follows, so what is merged has to be what the task check ran on (review\-merge\-behind otherwise). Its run must have a passing verify and its content a passing task check. Without \-\-plan it prints the commits, their files and the plan token; with the token and the owner's words it makes a \-\-no\-ff merge and records it in the ref journal. Nothing is pushed and no file of yours is touched: a clean qargi worktree of the branch follows, and a branch that is checked out elsewhere is refused with the commands that free it.
+.RS
+.TP
+.BI "\-\-plan " "TOKEN"
+the plan token printed by the same command without \-\-approved.
+.RE
+.RS
+.TP
+.BI "\-\-approved " "WORDS"
+your go\-ahead for exactly that plan, in your words.
+.RE
+.RS
+.TP
+.BI "\-\-project " "PROJECT"
+the project (default: the one of the current directory).
+.RE
 .RE
 .RS
 .TP

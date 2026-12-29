@@ -643,6 +643,16 @@
       "message": "review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run",
       "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content", "host": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content"}
     },
+    "review-merge-behind": {
+      "rule": "A task is merged into the one branch of a plain project only while that branch stands where the checked work begins",
+      "why": "no whole-suite run follows the merge in such a project, so the tree that is merged has to be the tree the task check passed on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "into": "ref"},
+      "message": "review merge: {into} has moved on since {branch} was cut from it; nothing was merged",
+      "next": {"lead": "merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}", "host": "merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}"}
+    },
     "merge-tree-unexpected": {
       "rule": "A merge given --expect-tree moves a ref only when the merge has that tree",
       "why": "a pass counts only for the exact tree it ran on, and --expect-tree names the tree the gates passed; a merge of another tree would put on the branch a tree no gate passed",
@@ -901,7 +911,7 @@
       "status": "live",
       "fields": {"verb": "verb", "methodology": "label"},
       "message": "{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)",
-      "next": {"lead": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape", "host": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape"}
+      "next": {"lead": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape", "host": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape"}
     },
     "project-id-change": {
       "rule": "The id of a project is made once by qargi and no verb changes it",

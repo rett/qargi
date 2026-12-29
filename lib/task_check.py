@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """The task check: the DONE of a task on the tip of its branch, in the step sandbox (docs/flow/task-check.md). For lib/review.sh and lib/feature.sh.
-  run, status  the check, or its stored verdict: exit 0 pass, 1 fail, 3 none (nothing is recorded). Without --run the lead names --done
-  gate   what HEAD brings into TARGET: lines of missing|failed|note, run or branch, branch, text, tab separated. Exit 1 when one is no note
-  owner  the run of a task branch and its DONE, tab separated, or nothing
-  bars   the fail that keeps --done from standing in for another check: exit 1 with its command and log
-  block  what of the task block FILE is not as the registry line on standard input has it: missing, done, scope or nothing
-Every verb exits 3 when it cannot tell."""
+  run, status  the check, or its stored verdict: exit 0 pass, 1 fail. Without --run the lead names --done
+  gate   what HEAD brings into TARGET: missing|failed|note, run or branch, branch, text, tab separated. Exit 1 when one is no note
+  owner  the run of a task branch and its DONE
+  bars   the fail that keeps --done from standing in for another check (exit 1)
+  unchecked  the runs of --project whose work TARGET holds without a pass, as gate prints them
+  block  what of the task block FILE differs from the registry line on standard input
+Exit 3: it cannot tell."""
 import argparse
 import datetime
 import errno
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -500,6 +502,46 @@ def verb_gate(a):
     return 1 if any(row[0] != "note" for row in found) else 0
 
 
+def unchecked(repo, target, project, box, only=None):
+    """[(kind, run, branch, why)]: the applied runs of PROJECT whose work TARGET holds without a pass, for a project whose merges qargi cannot stop. A pass on
+    the applied tip counts, and one on a commit after it that TARGET holds."""
+    def holds(old, new):
+        return GA.git(repo.path, "merge-base", "--is-ancestor", old, new)[0] == 0
+    found = []
+    for run, row in rows().items():
+        if (only and run != only) or row.get("class") == "read-only" or row.get("project") != project or not same_repo(row, repo, project):
+            continue
+        a = applied_of(run, row)
+        if not a or not holds(a["tip"], target):
+            continue
+        done = done_of(row)
+        if done is None:
+            found.append(("missing", run, a["branch"], "its DONE is not in the registry; qargi review done %s --done 'COMMAND'" % run))
+            continue
+        tree, olds = repo.subject(a["tip"])[1], earlier(row)
+        recs = [r for r in (stored(tree, done, box.sha),) if r]
+        for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(PA.state(), "task-checks")), "*", sha(done) + "." + box.sha + ".json"))):
+            other = os.path.basename(os.path.dirname(path))
+            r = read_record(path, other) if other != tree else None
+            if r and HEX.match(r["commit"]) and holds(a["tip"], r["commit"]) and holds(r["commit"], target):
+                recs.append(r)
+        if any(r["result"] == "pass" and not (olds and barred(r["tree"], box, olds)) for r in recs):
+            continue
+        if recs:
+            found.append(("failed", run, a["branch"], "%s, log %s" % (recs[0]["done"], recs[0]["log"]["path"])))
+        else:
+            found.append(("missing", run, a["branch"], "no check of %s%s; qargi review done %s" % (a["tip"][:12], elsewhere(tree, done, box), run)))
+    return found
+
+
+def verb_unchecked(a):
+    repo = GA.Repo(a.repo)
+    found = unchecked(repo, repo.commit(a.target), a.project, Box(a.sandbox), os.path.realpath(a.run) if a.run else None)
+    for row in found:
+        out("\t".join(shown(x).replace("\t", " ") for x in row))
+    return 1 if found else 0
+
+
 def verb_owner(a):
     table = rows()
     run = own_run(a.branch, table, {r: applied_of(r, row) for r, row in table.items()}, GA.Repo(a.repo), a.project)
@@ -540,14 +582,16 @@ def verb_block(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="task_check.py", allow_abbrev=False)
     sub = p.add_subparsers(dest="verb", required=True)
-    for verb, wants in (("run", "repo branch commit"), ("status", "repo commit"), ("gate", "repo branch target head"), ("owner", "repo branch"), ("bars", "repo commit done")):
+    for verb, wants in (("run", "repo branch commit"), ("status", "repo commit"), ("gate", "repo branch target head"), ("owner", "repo branch"), ("bars", "repo commit done"),
+                        ("unchecked", "repo target project")):
         s = sub.add_parser(verb)
         for o in ("repo", "branch", "target", "head", "run", "commit", "done", "project", "sandbox", "base"):
             s.add_argument("--" + o, required=o in wants.split(), default="")
     sub.add_parser("block").add_argument("file")
     a = p.parse_args(argv)
     try:
-        return {"run": verb_run, "status": verb_status, "gate": verb_gate, "block": verb_block, "owner": verb_owner, "bars": verb_bars}[a.verb](a)
+        return {"run": verb_run, "status": verb_status, "gate": verb_gate, "block": verb_block, "owner": verb_owner, "bars": verb_bars,
+                "unchecked": verb_unchecked}[a.verb](a)
     except (NoVerdict, GA.Usage, GA.CR.UsageError) as e:
         print("qargi: %s" % ("task check: no verdict: %s; nothing was recorded" % shown(str(e)) if a.verb == "run" else shown(str(e))), file=sys.stderr)
         return 3

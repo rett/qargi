@@ -2047,6 +2047,11 @@ project_load() {
   RDIR=$DA_STATE/releases; [ "${QARGI_DRY:-}" = 1 ] || mkdir -p "$RDIR"   # a dry run makes no directory
 }
 
+# plain_branch -> the one long-lived branch of the project when its methodology has the plain flow, else nothing
+plain_branch() {
+  [ "$METH" != gitflow ] && [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$QARGI_TOOL/lib" "$METH" 2>/dev/null)" = plain ] || return 0
+  jq -r '(.repo.long_lived // [])[0] // ""' "$af"
+}
 # marshal_flow FUNC ARGS...: runs the shell API function FUNC (marshal_check or marshal_start) for a flow verb. Unless the lead gave --assume-unreachable-ok
 # (ASSUME_UNREACHABLE, set by the verb's option parsing) it adds --need-remote: a shared marshal whose remote cannot be asked is then an exit 3 and nothing
 # is changed. With the flag the verb goes on, and what marshal_store.py wrote into the override file becomes an audit line marshal:unreachable-ok. A project

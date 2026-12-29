@@ -939,6 +939,25 @@ legacy_clean_product() {
   check_apply_merge "$auth"
 }
 
+# plain_main_of RUN -> the one long-lived branch of the plain project RUN was made for, else nothing
+plain_main_of() { local RUN_ANS; RUN_ANS=$(reg_json "$1" '.answers // empty') && plain_main_of_answers; }
+# plain_check_gate REPO TIP BRANCH: in a plain project nothing asks for the task check after a merge made by hand with git, so the run is kept until it has a
+# verdict; a fail is one, and qargi report goes on listing the run
+plain_check_gate() {
+  local main out rc=0 pj af sb
+  main=$(plain_main_of "$RUN") || fail "whether $RUN is of a plain project could not be read: nothing was removed"
+  [ -n "$main" ] || return 0
+  pj=$(run_project "$RUN"); af=$DA_CONF/projects/$pj.json
+  sb=$(jq -r '(.task_check? // {}) | objects | .sandbox // ""' "$af" 2>/dev/null) || fail "could not read task_check.sandbox of ${pj:-the project of $RUN}: nothing was removed"
+  out=$(python3 -I "$(dirname "$0")/task_check.py" unchecked --repo "$1" --target "$main" --project "$pj" --run "$RUN" --sandbox "$sb" </dev/null) || rc=$?
+  case $rc:$out in
+    0:*|1:failed*) return 0;;
+    1:missing*) ;;
+    *) fail "the task check of $RUN could not be read: nothing was removed";;
+  esac
+  echo "qargi: merged into $main without a task check: $RUN ($3): ${out##*$'\t'}" >&2
+  refuse task-check-missing verb="local clean" branch="$(refusal_text "$3")" count=1 runs="$(printf '%s' "${RUN##*/}" | tr ',' '_')"
+}
 check_apply_merge() {
   local auth=$1 branch tip rp current advice hint run=$RUN answers=''
   [ "$auth" != null ] || return 0
@@ -950,10 +969,11 @@ check_apply_merge() {
     reg_val rp "$RUN" repo
   fi
   [ -n "$rp" ] || refuse clean-merge-repo run="$(refusal_text "$RUN")"
-  merged_tip "$rp" "$tip" "" "$run" "$answers" && return 0
+  if merged_tip "$rp" "$tip" "" "$run" "$answers"; then [ "${2:-}" = resume ] || plain_check_gate "$rp" "$tip" "$branch"; return 0; fi
   advice="merge of applied tip $tip is unconfirmed. Preserve it and inspect that commit"
   if [ -z "${QARGI_SNAP_CACHE:-}" ] && current=$(git -C "$rp" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null) && [ "$current" = "$tip" ]; then
-    printf -v advice 'qargi feature merge NAME %q, then clean' "$branch"
+    if [ -n "$(plain_main_of "$RUN")" ]; then printf -v advice 'qargi review merge %q, then clean' "$branch"
+    else printf -v advice 'qargi feature merge NAME %q, then clean' "$branch"; fi
   fi
   hint=$(rewrite_hint "$rp" "$branch" "$tip")
   echo "qargi: $RUN's work (${tip:0:12}) is not merged into any branch yet: $advice${hint:+$'\n'$hint}" >&2

@@ -2767,6 +2767,13 @@ COMMANDS = {
                                "Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
                          examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done --branch agent/fix-names --done 'make test'",
                                    "qargi review done ./run --done 'make unit' --why 'the first command named a suite that is gone'"]),
+            "merge": verb("Merge a checked task branch into the one long-lived branch of a plain project, on this machine only", [("BRANCH", "branch")],
+                          [PLAN, APPROVED, opt("--project", "the project (default: the one of the current directory)", "PROJECT", "project")],
+                          desc=("For a project whose methodology has no features (docs/flow/plain.md); in a git-flow project feature merge does it. BRANCH is a task branch agent/SLUG that contains the tip of the "
+                                "long-lived branch: no whole-suite run follows, so what is merged has to be what the task check ran on (review-merge-behind otherwise). Its run must have a passing verify and its content "
+                                "a passing task check. Without --plan it prints the commits, their files and the plan token; with the token and the owner's words it makes a --no-ff merge and records it in the ref journal. "
+                                "Nothing is pushed and no file of yours is touched: a clean qargi worktree of the branch follows, and a branch that is checked out elsewhere is refused with the commands that free it."),
+                          examples=["qargi review merge agent/first-note", "qargi review merge agent/first-note --plan TOKEN --approved \"...\""]),
             "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
                           [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space or comma, and no . or .. component (repeat for several)", "PATH"),
                            opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],

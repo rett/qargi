@@ -90,6 +90,7 @@ compares them with that page.
 | [`task-check-missing`](#task-check-missing) | feature | 1 | live | The work of a task is merged only after its task check passed on it |
 | [`task-check-failed`](#task-check-failed) | feature | 1 | live | The work of a task whose check failed is not merged |
 | [`task-check-kept`](#task-check-kept) | feature | 1 | live | A task check that failed is not replaced by another one for the same content |
+| [`review-merge-behind`](#review-merge-behind) | feature | 1 | live | A task is merged into the one branch of a plain project only while that branch stands where the checked work begins |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
@@ -769,6 +770,15 @@ compares them with that page.
 - Fields: `branch` (ref), `commit` (sha).
 - Message: `review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run`
 - Next, for a lead: read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content
+
+### review-merge-behind
+
+- Rule: A task is merged into the one branch of a plain project only while that branch stands where the checked work begins.
+- Why: no whole-suite run follows the merge in such a project, so the tree that is merged has to be the tree the task check passed on.
+- Exit 1, live.
+- Fields: `branch` (ref), `into` (ref).
+- Message: `review merge: {into} has moved on since {branch} was cut from it; nothing was merged`
+- Next, for a lead: merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}
 
 ### merge-tree-unexpected
 
@@ -1539,7 +1549,7 @@ compares them with that page.
 - Exit 2, live.
 - Fields: `verb` (verb), `methodology` (label).
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
-- Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
+- Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
 
 ## Class owner-context
 

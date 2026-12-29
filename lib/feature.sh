@@ -89,8 +89,14 @@ while [ $# -gt 0 ]; do
 done
 export PLAN_ARG   # need_plan reads it
 if [ "$verb" = list ] || [ "$verb" = park ]; then NAME_ARG=-; fi
+if [ "$verb" = review-merge ]; then   # qargi review merge BRANCH: the merge of a plain project, which has no feature
+  # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
+  QARGI_VERB="review merge"
+  [ -n "$NAME_ARG" ] && [ -z "$EXTRA$EXPECT_TREE$RESOLVED$KEEP" ] || usage_die "usage: qargi review merge agent/SLUG [--project P] [--plan TOKEN --approved \"the owner's words\"]"
+  EXTRA=$NAME_ARG NAME_ARG=-
+fi
 [ -n "$NAME_ARG" ] || usage_die "usage: qargi feature start|list|park|sync|merge|status|review|verify|finish NAME [BRANCH] [--project P]"
-{ [ "$verb" = list ] || [ "$verb" = park ]; } || printf '%s' "$NAME_ARG" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#NAME_ARG}" -le 40 ] || die "'$NAME_ARG' is not a feature name: kebab-case, lower-case letters, digits and single '-' (at most 40)"
+[ "$NAME_ARG" = - ] || printf '%s' "$NAME_ARG" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#NAME_ARG}" -le 40 ] || die "'$NAME_ARG' is not a feature name: kebab-case, lower-case letters, digits and single '-' (at most 40)"
 case $NAME_ARG in master|develop) die "'$NAME_ARG' is a long-lived branch";; esac
 case $verb in status|verify) actor_check feature "feature $verb" "$NAME_ARG" || exit $?;; esac   # a coordinator label: the feature this verb acts on is its own, checked where the name is resolved
 export RESOLVED
@@ -131,14 +137,14 @@ feat_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary
 }
 trap feat_exit EXIT
 # shellcheck disable=SC2154  # PROJ and TESTCMD come from project_load
-project_load "feature $verb"
+if [ "$verb" = review-merge ]; then project_load; else project_load "feature $verb"; fi
 # the declared gates (the answer gates; lib/gates.py) replace test_command in the verbs that read or make the whole-suite record: the feature tier
 case $verb in status|review|verify|finish) gates_load feature;; esac
 # verify.environment (lib/suite_env.py): the declaration, and the id that `verified` selects the suite record by; status only reports a finding
 case $verb in status) suite_env_load report;; verify|finish) suite_env_load refuse;; esac
 # NAME is a feature, or (feature merge only) a detached long-lived branch of the answers (repo.detached): the target of a merge, no feature
 DET=''
-if [ "$verb" != list ] && [ "$verb" != park ]; then
+if [ "$NAME_ARG" != - ]; then
   if is_detached "$NAME_ARG"; then
     [ "$verb" = merge ] || die "$NAME_ARG is a detached long-lived branch (repo.detached): it has no feature flow. Cut tasks from it (--base $NAME_ARG) and merge them with qargi feature merge $NAME_ARG BRANCH"
     DET=1
@@ -177,6 +183,41 @@ merge_detached() {
   merge_forget "detached-${d//\//_}-merge-${EXTRA//\//_}"
   audit_log "feature:merge" "$PROJ $d $EXTRA $h..$MERGED"
   echo "merged $EXTRA into the detached branch $d ($(g rev-parse --short "$d"))"
+}
+# merge_plain: review merge BRANCH -> the merge of merge_detached into the one long-lived branch of a plain project. No suite runs after it, so what is merged is the tree that was
+# checked: the branch still stands where the task was cut, or the task holds what came since. Everything of the project lands there: it takes the owner's words.
+merge_plain() {
+  local d h t w tok
+  lead_apply "review merge"
+  d=$(plain_branch) || fail "the long-lived branch of $PROJ could not be read"
+  [ -n "$d" ] || fail "review merge is the merge of a project without features, and $PROJ follows $METH: qargi feature merge NAME $EXTRA"
+  case $EXTRA in agent/*) ;; *) usage_die "review merge takes a task branch agent/SLUG, not $EXTRA";; esac
+  h=$(sha_of "$d"); [ -n "$h" ] || fail "no branch $d in $REPO"
+  t=$(sha_of "$EXTRA"); [ -n "$t" ] || fail "no local branch $EXTRA: apply the run first (qargi review apply RUN)"
+  ! g merge-base --is-ancestor "$t" "$h" || fail "$EXTRA is already in $d"
+  GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$h" "$t" || refuse review-merge-behind branch="$EXTRA" into="$d"
+  draft_gate "$t" "$h" "review merge" "$EXTRA"
+  run_verified_gate "$EXTRA" "review merge"
+  task_check_gate "review merge" "$h" "$t" "$EXTRA"
+  tok=$({ printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t"; [ -z "$TC_NOTES" ] || task_check_digest; } \
+        | plan_token --basis "project:name branch:ref head:sha task:ref task-head:sha${TC_NOTES:+ task-checks:sha}" --verb "review merge" --target "$PROJ:$d")
+  echo "merge $EXTRA into $d with --no-ff (local only: nothing is pushed)"
+  task_check_notes
+  show_incoming "$d" "$EXTRA"
+  if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi review merge $EXTRA --plan $tok --approved \"...\")"; return 0; fi
+  need_plan "$tok"
+  [ -n "$APPROVED" ] || fail "a merge into $d takes the owner's words: --approved \"...\"; nothing was changed"
+  w=$(held "$d")
+  if [ -n "$w" ] && [ -z "$(wt_of "$d")" ]; then fail "$d is checked out in $w, and qargi moves a branch without touching your files: git -C $w checkout --detach, run this again, then git -C $w checkout $d"; fi
+  need_free_wt "$d"
+  merge_step "$h" "$t" "plain-${d//\//_}-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $d" "refs/heads/$EXTRA"
+  merge_draft_gate "$h" "$MERGED" "review merge" "$EXTRA" "plain-${d//\//_}-merge-${EXTRA//\//_}"
+  g update-ref "refs/heads/$d" "$MERGED" "$h" || fail "could not move $d (it changed meanwhile)"
+  wt_follow "$d" "$MERGED"
+  journal_ref "$REPO" "refs/heads/$d" "$h" "$MERGED" review:merge
+  merge_forget "plain-${d//\//_}-merge-${EXTRA//\//_}"
+  audit_log "review:merge" "$PROJ $d $EXTRA $h..$MERGED"
+  echo "merged $EXTRA into $d ($(g rev-parse --short "$d")); next: qargi local clean RUN"
 }
 
 # run_verified_gate BRANCH VERB -> refuses (feature-merge-unverified, exit 1: the count and the names of the runs, and a `more:` line with the command that verifies each) when a run
@@ -1327,6 +1368,7 @@ stale_why() {
 }
 
 case $verb in
+  review-merge) merge_plain;;
   park)
     # the main checkout rests on the parking branch (answers repo.parking_branch, default scratch), so qargi can move develop under it
     branch_exists develop || die "no develop branch to park on"

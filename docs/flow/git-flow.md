@@ -15,6 +15,7 @@ refusal changes nothing.
      The patches go in with `git am --keep-cr`, so a line that ends in CRLF keeps its CR and every file is the member's, byte for byte.
    - The apply ends with [the task check](task-check.md): qargi's own run of the task's DONE on the tip of `agent/<slug>`, in a sandbox.
      `feature merge` and `feature finish` refuse work without a pass; `qargi review done RUN` runs the check again after a fix.
+     For an `agent/<slug>` without a run (cloud work, or made by hand) name its check: `qargi review done --branch agent/SLUG --done COMMAND`.
    - A project can declare a take-in scrub. `qargi review check` runs it after the series check passes, and `qargi review apply`
      runs it again before it applies anything, unless a passing check recorded the same series. The record, in your state directory,
      holds a hash of the patches and of the declared scrub. When it matches, apply prints

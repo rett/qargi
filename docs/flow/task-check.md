@@ -1,7 +1,7 @@
 # The task check
 
 A task has a check that says it is done: the command given to `qargi local prepare` with `--done`. The member runs it while it works, and what it reports
-is a claim. The task check is qargi's own run of that command, on the commit that would be merged.
+is a claim. The task check is qargi's own run of that command, on the commit that would be merged. No branch `agent/SLUG` is merged without it.
 
 ## What is run
 
@@ -15,6 +15,25 @@ is a claim. The task check is qargi's own run of that command, on the commit tha
 A verdict belongs to the tree of the commit, the command and the sandbox profile. A second run of the same three prints the stored verdict and starts
 nothing, so **a fail is final**: a commit with other content gets a new run, and a commit with another message only does not. A run
 that was stopped, or a sandbox that could not start, gives no verdict, and nothing is stored.
+
+## Which command a branch has
+
+| The branch `agent/SLUG` | Its check |
+|---|---|
+| comes from a run | the run's DONE, in the registry; `qargi review apply` ends with it, `qargi review done RUN` runs it alone |
+| comes from a run prepared before the task check existed | you name it: `qargi review done RUN --done 'COMMAND'` |
+| is cloud work, or was made by hand | you name it: `qargi review done --branch agent/SLUG --done 'COMMAND'` |
+
+`qargi feature merge` refuses all three without a pass, and `feature finish` and `feature verify` refuse the work of a run that got in without one.
+
+You may replace the check of a run, with a reason: `qargi review done RUN --done 'COMMAND' --why TEXT`. The registry and the record keep the old command, the
+new one and the reason, and the plans of `feature merge` and `feature finish` say `check replaced by the lead: OLD -> NEW (REASON)`. After a check failed, no
+other command stands in for it on the same content (`task-check-kept`): commit a fix, which is new content, and check that. Every exit status but 0 is
+such a failure, also one that the sandbox caused: when the check needs a tool or a cache, show it with a profile, as below. These are the lead's acts; a
+member is refused.
+
+In a project without features (the [plain](plain.md#work-on-a-document) methodology) `qargi review merge` asks for the pass. A merge by hand is caught
+afterwards: `qargi local clean` refuses a run without a verdict, and `qargi report` lists the runs whose work is in the long-lived branch without a pass.
 
 ## The sandbox
 

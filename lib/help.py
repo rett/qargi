@@ -1302,7 +1302,7 @@ def preamble(argv):
     r = resolve(argv)
     if r is None:
         return None
-    local_only = r[:2] in (["review", "apply"], ["review", "done"])
+    local_only = r[:2] in (["review", "apply"], ["review", "done"], ["review", "merge"])
     binding = cloud_binding(r) if r and r[0] not in ("cloud", "help", "version") and not local_only else ("", "", "")
     return list(binding) + r
 

@@ -185,7 +185,7 @@ refused() { # DESCRIPTION VERB-AS-SAID ARGS... -> the refusal of a flow verb
   out=$($DA "$@" --project notes 2>&1); rc=$?
   [ "$rc" = 2 ] && head -n 1 <<<"$out" | grep -Eq "^qargi-refusal/1 \{\"code\":\"methodology-no-flow\",\"exit\":2,\"verb\":\"$v\",\"project\":\"notes\"" \
     && grep -q "^qargi: refused \[methodology-no-flow\] $v is refused: the project follows the plain methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)$" <<<"$out" \
-    && grep -q "qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog" <<<"$out" \
+    && grep -q "qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog" <<<"$out" \
     && ok "$d: exit 2, methodology-no-flow, naming the methodology and the verbs that apply" || no "$d: rc=$rc $out"
 }
 refused "feature start" "feature start" feature start ideas
@@ -249,7 +249,7 @@ out=$($DA local verify "$RUN" 2>&1); rc=$?
 out=$($DA review check "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "0 fail" <<<"$out" && ! grep -q "outside SCOPE" <<<"$out" && ok "review check passes a series that adds artifacts/a.md inside its SCOPE" || no "review check: rc=$rc $out"
 main0=$(git -C "$R" rev-parse main)
-out=$($DA review apply "$RUN" 2>&1); rc=$?
+out=$($DA review apply "$RUN" 2>&1); rc=$?; applied=$out
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-list --count "main..agent/first")" = 1 ] && [ "$(git -C "$R" rev-parse agent/first~1)" = "$main0" ] && [ "$(git -C "$R" rev-parse main)" = "$main0" ] \
   && git -C "$R" cat-file -e agent/first:artifacts/a.md && ok "review apply makes agent/first at main with the commit; main did not move" || no "apply: rc=$rc $out"
 git -C "$R" worktree add -q "$T/wt" agent/first && ( cd "$T/wt" && bash -c 'test -s artifacts/a.md' ) && ok "the DONE check, run by the lead on the applied branch, passes" || no "DONE on the applied branch"
@@ -265,10 +265,55 @@ if [ -n "$RV" ]; then
 else
   no "a review run could not be prepared on the applied branch"
 fi
-# the reviewed branch is merged into main by the lead; the run is then cleaned
-git -C "$R" merge -q --no-ff -m "Merge branch 'agent/first'" agent/first && out=$($DA local clean "$RUN" 2>&1); rc=$?
+# the reviewed branch is merged into main with review merge; the run is then cleaned
+main_is() { [ "$(git -C "$R" rev-parse main)" = "$1" ]; }
+grep -q "qargi review merge agent/first" <<<"$applied" && ! grep -q "feature merge" <<<"$applied" && ok "review apply names review merge as the next command" || no "next command: $applied"
+out=$($DA review merge agent/first 2>&1); rc=$?; tok=$(tokof "$out")
+[ "$rc" = 0 ] && [ -n "$tok" ] && grep -q "Notes: write the first note" <<<"$out" && main_is "$main0" && ok "review merge prints the commits and a plan token, and changes nothing" || no "merge plan: rc=$rc $out"
+out=$($DA review merge agent/first --plan "$tok" 2>&1); rc=$?
+[ "$rc" != 0 ] && grep -q "takes the owner's words" <<<"$out" && main_is "$main0" && ok "the token alone is not enough: main is the branch others build on" || no "merge without words: rc=$rc $out"
+out=$($DA review merge agent/first --plan "$tok" --approved go 2>&1); rc=$?
+[ "$rc" != 0 ] && grep -q "checkout --detach" <<<"$out" && main_is "$main0" && ok "while main is checked out it refuses and says how to free it" || no "merge into a checked-out main: rc=$rc $out"
+git -C "$R" checkout -q --detach
+out=$($DA review merge agent/first --plan "$tok" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse main^1 main^2 | paste -sd ' ')" = "$main0 $(git -C "$R" rev-parse agent/first)" ] && [ "$(git -C "$R" rev-parse 'main^{tree}')" = "$(git -C "$R" rev-parse 'agent/first^{tree}')" ] \
+  && ok "with the owner's words it is a --no-ff merge whose tree is the tree that was checked" || no "merge: rc=$rc $out"
+git -C "$R" checkout -q main
+out=$($DA local clean "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -d "$RUN" ] && ok "after the merge into main, local clean removes the run" || no "clean: rc=$rc $out"
 [ -n "$RV" ] && $DA local clean "$RV" --discard >/dev/null 2>&1
+out=$($DA review merge agent/first 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "is already in main" <<<"$out" && ok "a branch that is in main is not merged again" || no "merged twice: rc=$rc $out"
+out=$($DA review merge agent/x --project gfp 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "qargi feature merge NAME agent/x" <<<"$out" && ok "a git-flow project is sent to feature merge" || no "review merge on gitflow: rc=$rc $out"
+out=$($DA review merge main 2>&1); rc=$?
+[ "$rc" = 2 ] && ok "a branch that is no agent/SLUG is refused" || no "review merge main: rc=$rc $out"
+
+# a failed check, and a main that moved on, keep a branch out; a merge by hand is asked for its verdict when the run is cleaned
+RUNF=$(prep failing --task-file "$T/task.txt" --done 'test -s artifacts/other.md' --scope artifacts/)
+member "$RUNF" artifacts/f.md "# A note" "Notes: write a note under another name"
+$DA review apply "$RUNF" >/dev/null 2>&1; rc=$?
+main1=$(git -C "$R" rev-parse main)
+out=$($DA review merge agent/failing 2>&1)
+[ "$rc" = 1 ] && grep -q "\[task-check-failed\]" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "a branch whose check failed gets no plan" || no "failed check: apply rc=$rc, $out"
+RUNH=$(prep hand --task-file "$T/task.txt" --done 'test -s artifacts/h.md' --scope artifacts/)
+member "$RUNH" artifacts/h.md "# By hand" "Notes: write the note that is merged by hand"
+QARGI_BWRAP=/bin/false $DA review apply "$RUNH" >/dev/null 2>&1
+out=$($DA review merge agent/hand 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "\[task-check-missing\]" <<<"$out" && ok "a branch without a verdict is refused" || no "missing check: rc=$rc $out"
+git -C "$R" merge -q --no-ff -m "Merge branch 'agent/hand'" agent/hand
+out=$($DA local clean "$RUNH" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ -d "$RUNH" ] && grep -q "\[task-check-missing\]" <<<"$out" && grep -q "qargi review done" <<<"$out" && ok "after a merge by hand local clean keeps the run until there is a verdict" || no "clean without a verdict: rc=$rc $out"
+out=$($DA report 2>&1)
+grep -q "$(basename "$RUNH")" <<<"$(sed -n '/without a passing task check/,/^$/p' <<<"$out")" && ok "and report lists it" || no "report: $out"
+out=$($DA review merge agent/failing 2>&1)
+grep -q "\[review-merge-behind\]" <<<"$out" && ok "a branch cut from an earlier main is refused before its check is looked at" || no "behind: $out"
+$DA review "done" "$RUNH" >/dev/null 2>&1; out=$($DA local clean "$RUNH" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -d "$RUNH" ] && ok "with the verdict the run is cleaned" || no "clean with a verdict: rc=$rc $out"
+out=$($DA report 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q "without a passing task check" <<<"$out" && ok "and report no longer lists it" || no "report after: $out"
+$DA local clean "$RUNF" --discard >/dev/null 2>&1
+[ "$main1" != "$(git -C "$R" rev-parse main)" ] || no "(setup) the merge by hand moved main"
 
 # a run that writes outside its SCOPE fails review check, and review apply makes nothing of it
 RUN2=$(prep wide --task-file "$T/task.txt" --done 'test -s artifacts/b.md' --scope artifacts/)
