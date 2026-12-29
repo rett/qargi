@@ -435,7 +435,7 @@ def check_generation(rs, git, verb):
     rc, _, _ = git(["merge-base", "--is-ancestor", base, tip])
     if rc != 0:
         unverified(verb, rid, "stale-generation")
-    rc, log, err = git(["log", "-p", "--reverse", "--binary", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature",
+    rc, log, err = git(["log", "-p", "--reverse", "--binary", "-M", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature",
                         "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", "%s..%s" % (base, tip)])
     if rc != 0 or os.path.getsize(log) > LOG_MAX:
         T.fail("%s: git could not show the commits of the apply of %s (%s); nothing was read" % (verb, rid, T.esc(err.strip()[:200])))
