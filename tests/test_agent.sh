@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
+T=$(mktemp -d); fail=0; DA=$T/tool/bin/qargi
+copy_tool "$PWD" "$T/tool"; no_managed_settings "$T/tool"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
