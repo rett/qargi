@@ -2,7 +2,7 @@
 
 The fixtures of `check-record/1` (the exact-commit gate): one fixture per rule of the spec, run against any implementation of the verbs `run`, `check`, `merge` and `gc-subjects` (spec section 13). qargi's own implementation is `qargi gate`; a second implementation runs the same suite. This directory is not `tests/conformance.sh` and `lib/conformance/`, which are the conformance checks of the provider adapters.
 
-The frozen inputs are `spec.md` and `fixtures-plan.md` of the check-record spec: revision 2 plus the revision 3 changes D1 to D8. D9, the pins of bootstrap commits, is a rule of qargi's own. The plan is the list of fixtures: it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O29, S15, X12 and Y29 to Y31 for E4, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
+The frozen inputs are `spec.md` and `fixtures-plan.md` of the check-record spec: revision 2 plus the revision 3 changes D1 to D8. D9, the pins of bootstrap commits, is a rule of qargi's own. The plan is the list of fixtures: it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O31, S15, X12 and Y29 to Y31 for E4, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
 
 ## Files
 

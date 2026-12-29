@@ -1124,8 +1124,10 @@ def misplaced(mirror, tree):
                 m = REC_NAME.match(name)
                 if m:
                     why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
+                elif not SIG_NAME.match(name):
+                    why = 'its name is not that of a record or of a signature'
                 else:
-                    why = None if SIG_NAME.match(name) else 'its name is not that of a record or of a signature'
+                    why = None if name[:-len('.sig')] in entries else 'the record it signs is not beside it'
                 if why:
                     out.append(('/'.join((base, digest, env, principal, name)), why))
     return out
@@ -1277,7 +1279,7 @@ def cmd_ci(a, workdir):
         return done('none')
     mirror = Mirror(git, tip)
     if mirror.stray:   # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
-        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
+        reasons.append('the mirror holds paths outside the layout of spec 9.3, or that are no ordinary file: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
     astray = misplaced(mirror, tree)
     reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
     if len(astray) > 5:

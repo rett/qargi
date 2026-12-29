@@ -1654,6 +1654,62 @@ class CiAcceptance(unittest.TestCase):
                 self.w.push(self.tree, dict(good, **files, **{at + name: data}))
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=[says])
 
+    def test_a_signature_without_its_record_is_seen(self):
+        """O30: also under a place the verdicts do not read."""
+        key, _ = self.w.run('pass')
+        fail, _ = self.w.run('fail', private=self.w.checks(b'a false\n'), env='abc123def456')
+        good, away = self.files(A, key), self.files(A, fail)
+        sig = next(p for p in away if p.endswith('0001.fail.json.sig'))
+        self.w.push(self.tree, dict(good, **{sig: away[sig]}))
+        self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=[sig, 'the record it signs is not beside it'])
+
+    def test_an_entry_that_is_no_ordinary_file_is_seen(self):
+        key, _ = self.w.run('pass')
+        fail, _ = self.w.run('fail', private=self.w.checks(b'a false\n'), env='abc123def456')
+        good, away = self.files(A, key), self.files(A, fail)
+        rec = next(p for p in away if p.endswith('0001.fail.json'))
+        for mode in ('120000', '160000'):
+            with self.subTest(mode):
+                self.w.push(self.tree, dict(good, **dict(away, **{rec: (mode, away[rec])})))
+                self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=['no ordinary file: ', rec])
+
+    def test_what_a_removed_fail_leaves(self):
+        """The stated limit: a fail is missed only while a record that is left names it, directly or through others."""
+        pp, pf, pq, pr, pg = (self.w.checks(b'a echo %s\n' % n) for n in (b'p', b'f', b'q', b'r', b'g'))
+        kp, outp = self.w.run('pass', private=pp)
+        kf, outf = self.w.run('fail', private=pf)
+        kq, _ = self.w.run('pass', private=pq, principal=B, known=[d for _, d, _ in outp])
+        kr, _ = self.w.run('pass', private=pr, principal=B)                                   # later than the fail, on the other branch
+        kg, outg = self.w.run('pass', private=pg)
+        self.assertEqual(json.loads(outg[0][1])['tree_prev'], outf[1][2])
+        p, f, q, r, g = self.files(A, kp), self.files(A, kf), self.files(B, kq), self.files(B, kr), self.files(A, kg)
+        self.w.push(self.tree, p, dict(p, **f, **q, **r, **g))
+        self.w.ci_both(self.w.s1, kq.digest, accepted=False, verdict='pass', says=['item 6'])
+        self.w.push(self.tree, dict(p, **q, **r, **g))
+        self.w.ci_both(self.w.s1, kq.digest, accepted=False, verdict='pass', says=['item 7'])
+        self.w.push(self.tree, dict(p, **q, **r))
+        self.w.ci_both(self.w.s1, kq.digest, accepted=True, verdict='pass')
+
+    def test_a_cut_history_of_the_record_ref(self):
+        """O31: item 8 needs the whole history; a shallow subject alone changes nothing."""
+        key, _ = self.w.run('pass')
+        self.w.push(self.tree, self.files(A, key), self.files(A, key))
+        for r, c in (('s1', self.w.s1), ('b0', self.w.b0)):
+            git(self.w.repo, 'update-ref', 'refs/heads/' + r, c)
+        ref, ci = 'refs/check-record/1/%s' % self.tree, os.path.join(self.w.tmp, 'ci.git')
+        git(self.w.tmp, 'init', '-q', '--bare', ci)
+        git(ci, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+refs/heads/*:refs/heads/*')
+        args = ('ci', '--repo', ci, '--commit', self.w.s1, '--target', self.w.b0, '--digest', key.digest, '--require-objects')
+        git(ci, 'fetch', '-q', 'file://' + self.w.repo, '+%s:%s' % (ref, ref))
+        self.assertTrue(C.GitRepo(ci).ci(self.w.s1, key.digest, 'none', self.w.b0)[0].accepted)
+        self.assertEqual(verifier(*args)[0], 0)
+        git(ci, 'update-ref', '-d', ref)
+        git(ci, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+%s:%s' % (ref, ref))
+        with self.assertRaisesRegex(C.UsageError, 'shallow fetch'):
+            C.GitRepo(ci).ci(self.w.s1, key.digest, 'none', self.w.b0)
+        rc, out, err = verifier(*args)
+        self.assertEqual((rc, out), (2, ''), err)
+
     def test_mirror_unit(self):
         m = C.Mirror({'root/%s/none/%s/0000.pending.json' % ('a' * 64, A): b'{}', 'root/x/none/%s/y' % A: b'',
                       'a/b': b'', 'root/%s/none/%s/link' % ('a' * 64, A): None})
