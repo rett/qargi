@@ -257,30 +257,50 @@
           "type": ["object", "null"],
           "properties": {
             "kind": {"enum": ["hook", "sandbox-args", "adapter", "none"]},
-            "managed_settings": {
+            "hook_settings": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["key", "sources"],
+              "required": ["keys", "sources"],
               "properties": {
-                "key": {"type": "string", "pattern": "^/", "description": "JSON pointer to the setting that, when true, lets only the hooks of managed settings run"},
-                "sources": {
+                "keys": {
                   "type": "array",
                   "minItems": 1,
                   "items": {
                     "type": "object",
                     "additionalProperties": false,
+                    "required": ["key", "in"],
                     "properties": {
-                      "os": {"type": "string", "description": "the platform it is for (linux, darwin); absent: every one"},
-                      "path": {"type": "string", "description": "a JSON settings file (absolute, or ~/...)"},
-                      "dir": {"type": "string", "description": "a directory of such files (*.json, no hidden one)"},
-                      "unseen": {"type": "string", "description": "a source that is no file, so doctor names it as not looked at"},
-                      "home_env": {"type": "string", "description": "the variable that moves the directory of path"},
-                      "layout": {"enum": ["undocumented"], "description": "the file is there but its layout is not documented: a true at key counts, anything else says nothing"}
+                      "key": {"type": "string", "pattern": "^/", "description": "JSON pointer to a setting that, when true, keeps the hook in a member's own file from running"},
+                      "in": {"type": "string", "description": "the name in sources of the places where it counts"},
+                      "item": {"type": "string", "description": "the setting may also be a list, and is on when the list holds this; any other value counts as true"},
+                      "managed_too": {"type": "boolean", "description": "it stops the hooks of managed settings as well"}
                     }
                   }
-                }
+                },
+                "sources": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "os": {"type": "string", "description": "the platform it is for (linux, darwin); absent: every one"},
+                        "path": {"type": "string", "description": "a JSON settings file (absolute, or ~/...)"},
+                        "dir": {"type": "string", "description": "a directory of such files (*.json, no hidden one)"},
+                        "project": {"type": "string", "description": "such a file, relative to the repository of the project (repo.path)"},
+                        "unseen": {"type": "string", "description": "a source that is no file, so doctor names it as not looked at"},
+                        "home_env": {"type": "string", "description": "the variable that moves the directory of path"},
+                        "layout": {"enum": ["undocumented"], "description": "the file is there but its layout is not documented: a setting that is on counts, anything else says nothing"}
+                      }
+                    }
+                  }
+                },
+                "env": {"type": "array", "items": {"type": "string"}, "description": "variables that change which hooks run or which settings are read: with one of them set doctor says unknown"},
+                "not_seen": {"type": "string", "description": "what can keep the hook from running and doctor cannot see, named in the row that says ok"}
               },
-              "description": "where the administrator's managed settings can keep a member's own hook from running, read by the managed-hooks check of qargi doctor"
+              "description": "where a setting can keep a member's own hook from running, read by the managed-hooks check of qargi doctor"
             }
           },
           "description": "how a read-only member is held (built later); absent or kind none: nothing holds it. In hook, member_pointer is the JSON pointer to the name of the member that makes a call and project_dir_env the variable with the directory the session was started in: qargi __guard --managed finds the member by them"

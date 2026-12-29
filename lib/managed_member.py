@@ -13,7 +13,9 @@ ROLE = re.compile(r"[a-z][a-z0-9-]*\Z")
 
 
 class Unresolved(Exception):
-    pass
+    def __init__(self, text, code="member-managed-record"):
+        super().__init__(text)
+        self.code = code
 
 
 def shown(value):
@@ -47,53 +49,56 @@ def places(project):
     doc = read_json(os.path.join(paths.conf(), "projects", project + ".json"), "the answers of project %s" % project)
     repo, trees = doc.get("repo"), doc.get("worktrees")
     root = trees.get("root") if isinstance(trees, dict) else None
-    out = []
-    for p in (repo.get("path") if isinstance(repo, dict) else None, root or os.path.join(paths.state(), "worktrees", project)):
-        p = os.environ.get("HOME", "") + p[1:] if isinstance(p, str) and p.startswith("~") else p
-        if isinstance(p, str) and os.path.isabs(p):
-            out.append(os.path.realpath(p))
-    return out
+    named = (repo.get("path") if isinstance(repo, dict) else None, root or os.path.join(paths.state(), "worktrees", project))
+    return [os.path.realpath(p) for p in (os.path.expanduser(p) for p in named if isinstance(p, str)) if os.path.isabs(p)]
 
 
-def project_of(name, candidates, hook):
+def projects():
+    try:
+        return {f[:-5] for f in os.listdir(os.path.join(paths.conf(), "projects")) if f.endswith(".json") and not f.startswith(".")}
+    except OSError as e:
+        raise Unresolved("the answers of the projects cannot be read (%s)" % e.strerror)
+
+
+def session_project(hook):
     # Never the cwd of the call or of this process, which follow the member's cd, nor a run, which the call names.
-    listed = ", ".join(sorted(candidates))
     var = hook.get("project_dir_env")
     if not var:
-        raise Unresolved("more than one project has a member %s (%s), and the runtime's definition names no variable for the directory of the session "
-                         "(barrier.hook.project_dir_env)" % (shown(name), listed))
+        raise Unresolved("the runtime's definition names no variable for the directory of the session (barrier.hook.project_dir_env)", "member-managed-hook")
     here = os.environ.get(var) or ""
     if not os.path.isabs(here):
-        raise Unresolved("more than one project has a member %s (%s), and %s, which names the directory the session was started in, is not set to an absolute "
-                         "path in the environment of the hook" % (shown(name), listed, var))
+        raise Unresolved("%s, which names the directory the session was started in, is not set to an absolute path in the environment of the hook" % var,
+                         "member-managed-hook")
     here = os.path.realpath(here)
     found = {}
-    for p in candidates:
+    for p in projects():
         for place in places(p):
             if here == place or here.startswith(place.rstrip("/") + "/"):
                 found.setdefault(len(place), set()).add(p)
-    nearest = found[max(found)] if found else ()
-    if len(nearest) != 1:
-        raise Unresolved("more than one project has a member %s (%s), and the directory the session was started in (%s) belongs to %s of them"
-                         % (shown(name), listed, shown(here), "more than one" if nearest else "none"))
-    return next(iter(nearest))
+    return here, sorted(found[max(found)]) if found else []
 
 
 def resolve(hook, data, runtime, pointer):
     if not hook.get("member_pointer"):
-        raise Unresolved("the definition of the runtime %s does not say where its hook names the member (barrier.hook.member_pointer)" % runtime)
+        raise Unresolved("the definition of the runtime %s does not say where its hook names the member (barrier.hook.member_pointer)" % runtime, "member-managed-hook")
     try:
         name = pointer(data, hook["member_pointer"])
     except TypeError:
         name = None
     if not isinstance(name, str) or not name:
-        raise Unresolved("the hook's input names no member (%s is missing, empty or no text)" % hook["member_pointer"])
+        raise Unresolved("the hook's input names no member (%s is missing, empty or no text)" % hook["member_pointer"], "member-managed-hook")
     found = registered(name)
     if not found:
-        raise Unresolved("no project has a member %s, so nothing says what it may do" % shown(name))
+        raise Unresolved("no project has a member %s, so nothing says what it may do" % shown(name), "member-managed")
     if not all(PROJECT.match(p) for p in found):
         raise Unresolved("the registry of members gives %s a project with no valid name" % shown(name))
-    project = next(iter(found)) if len(found) == 1 else project_of(name, found, hook)
+    # For a name of one project too: its own project may have renamed or removed the member that calls.
+    here, near = session_project(hook)
+    if len(near) != 1 or near[0] not in found:
+        raise Unresolved("the directory the session was started in (%s) belongs to %s, and the member %s is one of %s"
+                         % (shown(here), "no registered project" if not near else "project " + near[0] if len(near) == 1 else "more than one project (%s)" % ", ".join(near),
+                            shown(name), ", ".join(sorted(found))), "member-managed")
+    project = near[0]
     record = found[project]
     roles = record.get("roles") if isinstance(record, dict) else None
     if not (isinstance(roles, list) and roles and all(isinstance(r, str) and ROLE.match(r) for r in roles)):
@@ -115,12 +120,18 @@ def renders_on(provider, runtime, name, project):
 
 
 def class_of(roles):
-    # As member_class of lib/agent.sh, but a role that cannot be read refuses.
+    # As member_class of lib/agent.sh, but a role that cannot be read refuses: role_class reads its class as write then.
     import role
     classes = set()
     for r in roles:
         try:
-            classes.add(role.role_class(r))
+            d = role.role_dir(r)
         except Exception:
+            d = None
+        if d is None:
             raise Unresolved("the role %s cannot be read, so the class of the member is not known" % r)
+        cls = read_json(os.path.join(d, "role.json"), "the role %s" % r).get("class", "write")
+        if not isinstance(cls, str):
+            raise Unresolved("the role %s has no valid class" % r)
+        classes.add(cls)
     return "read-only" if classes == {"read-only"} else ""

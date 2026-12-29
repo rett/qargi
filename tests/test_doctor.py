@@ -1139,11 +1139,11 @@ class Sandbox(Base):
 
 class MemberSandbox(Base):
     ACCEPT = {"by": "owner", "at": "2026-12-15T12:00:00Z", "reason": "test exception"}
-    SOURCES = staticmethod(D.managed_sources)
+    SOURCES = staticmethod(D.hook_settings)
 
     def setUp(self):
         super().setUp()
-        self.enterContext(mock.patch.object(D, "managed_sources", return_value=(["/none"], [], [])))   # never this host's own settings
+        self.enterContext(mock.patch.object(D, "hook_settings", return_value=(["/none"], [], [])))   # never this host's own settings
 
     def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, outer=None, leaks=(True, "")):
         results = [per_call, nested] if process is None else [per_call, process, nested]
@@ -1197,8 +1197,8 @@ class MemberSandbox(Base):
         self.assertIn("claude-code", rows["member-sandbox"]["detail"])
         self.assertEqual(self.isolation, [("claude-code", "none"), ("codex", "strong")])
 
-    def managed(self, files, key="/allowManagedHooksOnly", runtimes=("claude-code",), sources=None, accept=None, **probes):
-        """The rows with the managed settings of the definition below a scratch directory: files {name below it: text}."""
+    def managed(self, files, runtimes=("claude-code",), sources=None, accept=None, repo=True, **probes):
+        """The rows with the settings places of the definition below a scratch directory: files {name below it: text}. repo/ there is the project's repository."""
         import provider as P
         etc = os.path.join(self.t, "etc")
         shutil.rmtree(etc, ignore_errors=True)
@@ -1207,16 +1207,19 @@ class MemberSandbox(Base):
             with open(os.path.join(etc, name), "w") as f:
                 f.write(text)
         doc = P.definition("claude-code", "local")
-        doc["barrier"]["managed_settings"] = {"key": key, "sources": sources or [
+        doc["barrier"]["hook_settings"]["sources"] = {"managed": sources or [
             {"os": sys.platform, "path": etc + "/m.json"}, {"os": sys.platform, "dir": etc + "/m.d"}, {"os": "other", "path": etc + "/other.json"},
-            {"path": "~/none/remote.json", "home_env": "SCRATCH_HOME", "layout": "undocumented"}]}
+            {"path": "~/none/remote.json", "home_env": "SCRATCH_HOME", "layout": "undocumented"}],
+            "own": [{"path": etc + "/user.json"}, *(s for s in doc["barrier"]["hook_settings"]["sources"]["own"] if "project" in s)]}
+        if repo:
+            os.makedirs(etc + "/repo", exist_ok=True)
         real = P.definition
         models = {"provider": {"local": runtimes[0]}, "extra_runtimes": {"local": list(runtimes[1:])}}
         if accept:
             models["accept_no_sandbox"] = {"local": accept}
-        self.project(models=models)
+        self.project(models=models, repo={"path": etc + "/repo"})
         with (mock.patch.object(P, "definition", side_effect=lambda n, *a, **k: copy.deepcopy(doc) if n == "claude-code" else real(n, *a, **k)),
-              mock.patch.object(D, "managed_sources", self.SOURCES)):
+              mock.patch.object(D, "hook_settings", self.SOURCES)):
             return self.checks(**probes)
 
     def test_managed_hooks_only_warns_and_no_row_says_strong(self):
@@ -1247,15 +1250,58 @@ class MemberSandbox(Base):
         os.makedirs(self.t + "/gone", exist_ok=True)
         if not os.path.lexists(self.t + "/gone/l.json"):
             os.symlink(self.t + "/nothing", self.t + "/gone/l.json")
-        for sources, words in (([{"path": self.t + "/gone/l.json"}], "cannot be read"), ([{"os": "other", "path": "/x"}], "names no place for this platform"),
-                               ([{"unseen": "a device profile"}], "a device profile is not looked at"), ([{"os": sys.platform}], "cannot be used")):
+        for sources, words in (([{"path": self.t + "/gone/l.json"}], "cannot be read"), ([{"unseen": "a device profile"}], "a device profile is not looked at"),
+                               ([{"os": sys.platform}], "cannot be used")):
             row = self.managed({}, sources=sources)["managed-hooks"]
             self.assertEqual(row["status"], "unknown", row)
             self.assertIn(words, row["detail"])
         doc = P.definition("claude-code", "local")
-        del doc["barrier"]["managed_settings"]
+        del doc["barrier"]["hook_settings"]
         with mock.patch.object(P, "definition", return_value=doc):
             self.assertEqual(D.managed_hooks("claude-code")["status"], "unknown")
+
+    def test_the_other_settings_that_keep_a_members_hook_from_running_warn(self):
+        for files, words in (({"user.json": '{"disableAllHooks": true}'}, "disableAllHooks in %s/etc/user.json lets only managed hooks run" % self.t),
+                             ({"repo/.claude/settings.json": '{"disableAllHooks": true}'}, "repo/.claude/settings.json"),
+                             ({"repo/.claude/settings.local.json": '{"disableAllHooks": true}'}, "repo/.claude/settings.local.json"),
+                             ({"user.json": '{"disableAllHooks": true}', "repo/.claude/settings.json": '{"disableAllHooks": false}'}, "repo/.claude/settings.json says false; which one wins"),
+                             ({"m.json": '{"strictPluginOnlyCustomization": true}'}, "strictPluginOnlyCustomization in "),
+                             ({"m.json": '{"strictPluginOnlyCustomization": ["skills", "hooks"]}'}, "strictPluginOnlyCustomization in "),
+                             ({"m.json": '{"strictPluginOnlyCustomization": "yes"}'}, "strictPluginOnlyCustomization in ")):
+            rows = self.managed(files)
+            self.assertEqual((rows["managed-hooks"]["status"], self.isolation), ("warn", [("claude-code", "unknown")]), files)
+            self.assertIn(words, rows["managed-hooks"]["detail"])
+            self.assertIn("qargi __guard --managed", "\n".join(rows["managed-hooks"]["fix"]))
+            self.assertNotIn("strong", rows["member-sandbox"]["detail"])
+        row = self.managed({"m.json": '{"disableAllHooks": true}'})["managed-hooks"]
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("stops every hook, those of managed settings too", row["detail"])
+        self.assertNotIn("__guard", "\n".join(row["fix"]))
+
+    def test_settings_of_the_wrong_kind_or_place_and_a_moved_policy(self):
+        for files in ({"m.json": '{"strictPluginOnlyCustomization": ["skills"]}'}, {"user.json": '{"allowManagedHooksOnly": true, "strictPluginOnlyCustomization": true}'}):
+            row = self.managed(files)["managed-hooks"]
+            self.assertEqual(row["status"], "ok", row)
+            self.assertIn(".claude/settings.local.json in the repository of app", row["detail"])
+            self.assertIn("Not seen from here: a start with --settings", row["detail"])
+        for files in ({"user.json": "{nope"}, {"user.json": '{"disableAllHooks": "true"}'}, {"repo/.claude/settings.json": "[]"}):
+            self.assertEqual(self.managed(files)["managed-hooks"]["status"], "unknown", files)
+        row = self.managed({}, repo=False)["managed-hooks"]
+        self.assertEqual(row["status"], "unknown")
+        self.assertIn("the repository of project app (repo.path) cannot be looked at", row["detail"])
+        for name in ("CLAUDE_CODE_MANAGED_SETTINGS_PATH", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE"):
+            with mock.patch.dict(os.environ, {name: "/x"}):
+                rows = self.managed({})
+            self.assertEqual((rows["managed-hooks"]["status"], self.isolation), ("unknown", [("claude-code", "unknown")]))
+            self.assertIn(name + " is set", rows["managed-hooks"]["detail"])
+
+    def test_without_a_project_the_repositories_of_all_are_looked_at(self):
+        self.managed({"repo/.claude/settings.json": '{"disableAllHooks": true}'})
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "other.json"), "w") as f:
+            json.dump({"repo": {"path": self.t + "/none"}}, f)
+        problems = []
+        self.assertEqual(D.project_repos(None, problems), {"app": self.t + "/etc/repo"})
+        self.assertEqual(problems, ["the repository of project other (repo.path) cannot be looked at"])
 
     def test_a_settings_file_of_undocumented_layout_counts_only_when_it_says_true(self):
         for text, status in (("{}", "unknown"), ('{"allowManagedHooksOnly": false}', "unknown"), ('{"allowManagedHooksOnly": true}', "warn")):

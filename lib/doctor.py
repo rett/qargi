@@ -671,57 +671,101 @@ def make_member_doctor():
     print("%s: member-sandbox: %s" % ("ok" if ok else "expected", detail))
 
 
-def managed_sources(spec):
-    """([places looked at], [(place, value of the key)], [what could not be read]) of barrier.managed_settings on this platform."""
+def hook_settings(spec, project):
+    """([places looked at], [(place, key of the spec, whether it is on)], [what could not be read]) of barrier.hook_settings here."""
     import guard
 
     looked, values, problems = [], [], []
 
-    def read(path, undocumented=False):
+    def switched(entry, doc):
+        """Whether the setting is on, or None when the document does not have it."""
+        value = guard.pointer(doc, entry["key"])
+        if value is None or isinstance(value, bool):
+            return value
+        if "item" not in entry:
+            raise ValueError("%s is not true or false" % entry["key"].strip("/"))
+        return entry["item"] in value if isinstance(value, list) else True
+
+    def read(path, keys, undocumented=False):
         try:
             with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), encoding="utf-8") as f:
                 if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                     raise ValueError("no regular file")
                 doc = json.load(f)
-            value = guard.pointer(doc, spec["key"]) if isinstance(doc, dict) else doc
-            if not isinstance(doc, dict) or not (value is None or isinstance(value, bool)):
+            if not isinstance(doc, dict):
                 raise ValueError("not in the expected form")
+            found = [(path, entry, switched(entry, doc)) for entry in keys]
         except (OSError, ValueError, TypeError, RecursionError) as e:
             if isinstance(e, FileNotFoundError) and not os.path.islink(path):
                 return
             problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
             return
-        if undocumented and value is not True:
+        if undocumented and not any(on for _, _, on in found):
             problems.append("the layout of %s is not documented" % clean(path, 160))
-        values.append((path, value))
+        values.extend(found)
 
-    for source in spec["sources"]:
-        if source.get("os") not in (None, sys.platform):
-            continue
-        if "unseen" in source:
-            problems.append("%s is not looked at" % clean(source["unseen"], 160))
-            continue
-        path = os.path.expanduser(source.get("path") or source["dir"])
-        moved = os.environ.get(source.get("home_env") or "")
-        if moved:
-            path = os.path.join(moved, os.path.basename(path))
-        looked.append(path)
-        if "path" in source:
-            read(path, source.get("layout") == "undocumented")
-            continue
-        try:
-            entries = sorted(e for e in os.listdir(path) if e.endswith(".json") and not e.startswith("."))
-        except FileNotFoundError:
-            continue
-        except OSError as e:
-            problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
-            continue
-        for entry in entries:
-            read(os.path.join(path, entry))
+    repos = None
+    for name, sources in spec["sources"].items():
+        keys = [entry for entry in spec["keys"] if entry["in"] == name]
+        for source in sources:
+            if source.get("os") not in (None, sys.platform):
+                continue
+            if "unseen" in source:
+                problems.append("%s is not looked at" % clean(source["unseen"], 160))
+                continue
+            if "project" in source:
+                if repos is None:
+                    repos = project_repos(project, problems)
+                for repo in repos.values():
+                    read(os.path.join(repo, source["project"]), keys)
+                if repos:
+                    looked.append("%s in the repository of %s" % (source["project"], ", ".join(sorted(repos))))
+                continue
+            path = os.path.expanduser(source.get("path") or source["dir"])
+            moved = os.environ.get(source.get("home_env") or "")
+            if moved:
+                path = os.path.join(moved, os.path.basename(path))
+            looked.append(clean(path, 160))
+            if "path" in source:
+                read(path, keys, source.get("layout") == "undocumented")
+                continue
+            try:
+                entries = sorted(e for e in os.listdir(path) if e.endswith(".json") and not e.startswith("."))
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
+                continue
+            for entry in entries:
+                read(os.path.join(path, entry), keys)
+    problems.extend("%s is set" % clean(n) for n in spec.get("env", ()) if os.environ.get(n))
     return looked, values, problems
 
 
-def managed_hooks(runtime):
+def project_repos(project, problems):
+    """{project: its repository} of the project, or of every project; one that cannot be looked at goes to problems."""
+    import paths
+    import provider as P
+    try:
+        names = [project] if project else sorted(f[:-5] for f in os.listdir(os.path.join(paths.conf(), "projects")) if f.endswith(".json") and not f.startswith("."))
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        problems.append("the answers of the projects cannot be read (%s)" % read_error(e))
+        return {}
+    out = {}
+    for name in names:
+        repo = (P.project_answers(name) or {}).get("repo")
+        path = repo.get("path") if isinstance(repo, dict) else None
+        path = os.path.expanduser(path) if isinstance(path, str) else ""
+        if os.path.isabs(path) and os.path.isdir(path):
+            out[name] = path
+        else:
+            problems.append("the repository of project %s (repo.path) cannot be looked at" % clean(name))
+    return out
+
+
+def managed_hooks(runtime, project=None):
     """The managed-hooks row of a local runtime, or None where no member is held by a hook of its own file."""
     import guard
     import provider as P
@@ -732,31 +776,40 @@ def managed_hooks(runtime):
     barrier = doc.get("barrier") or {}
     if barrier.get("kind") != "hook" or (doc.get("dispatch") or {}).get("mode") != "in-session":
         return None
-    name, who, spec = "managed-hooks", clean(runtime), barrier.get("managed_settings")
+    name, who, spec = "managed-hooks", clean(runtime), barrier.get("hook_settings")
     if not spec:
-        return check(name, "unknown", "%s: its definition does not say where managed settings keep a member's own hook from running (barrier.managed_settings)" % who)
+        return check(name, "unknown", "%s: its definition does not say which settings keep a member's own hook from running (barrier.hook_settings)" % who)
     try:
-        looked, values, problems = managed_sources(spec)
+        looked, values, problems = hook_settings(spec, project)
     except (KeyError, TypeError, AttributeError):
-        return check(name, "unknown", "%s: barrier.managed_settings of its definition cannot be used" % who)
-    key = clean(spec["key"].strip("/"), 80)
-    on = [clean(path, 160) for path, value in values if value is True]
+        return check(name, "unknown", "%s: barrier.hook_settings of its definition cannot be used" % who)
+
+    def named(entry):
+        return clean(entry["key"].strip("/"), 80)
+    on = [(path, entry) for path, entry, value in values if value]
     if on:
+        where = ", ".join("%s in %s" % (named(entry), clean(path, 160)) for path, entry in on)
         hook = barrier.get("hook") or {}
         env = hook.get("project_dir_env")
-        return check(name, "warn", "%s: %s in %s lets only managed hooks run, so the hook in a member's own file does not run and qargi holds no member with it"
-                     % (who, key, ", ".join(on)),
+        out = "take %s" % ", ".join(sorted({named(entry) for _, entry in on})) + " out of these settings"
+        until = "  until then dispatch no member on this runtime here"
+        if any(entry.get("managed_too") for _, entry in on):
+            return check(name, "warn", "%s: %s stops every hook, those of managed settings too, so nothing holds a member" % (who, where), ["fix (nothing is run for you): " + out, until])
+        off = sorted({clean(path, 160) for path, entry, value in values if value is False and any(entry["key"] == e["key"] for _, e in on)})
+        return check(name, "warn", "%s: %s lets only managed hooks run, so the hook in a member's own file does not run and qargi holds no member with it%s"
+                     % (who, where, " (%s says false; which one wins is not worked out here)" % ", ".join(off) if off else ""),
                      ["fix, either (nothing is run for you):",
                       "  a managed hook that passes every call whose input has %s to `qargi __guard --managed%s`, the input unchanged%s, and gives back its exit "
                       "status and output; qargi cannot see whether one does, so this row stays" % (
                           clean((hook.get("member_pointer") or "the member's name").strip("/")), "" if runtime == guard.DEFAULT_RUNTIME else " --provider " + who,
                           " and %s kept in the environment" % clean(env) if env else ""),
-                      "  or take %s out of the managed settings" % key,
-                      "  until then dispatch no member on this runtime here"])
+                      "  or " + out, until])
     if problems or not looked:
-        return check(name, "unknown", "%s: not known whether managed settings keep a member's own hook from running: %s"
+        return check(name, "unknown", "%s: not known whether a setting keeps a member's own hook from running: %s"
                      % (who, "; ".join(problems) or "the definition names no place for this platform"))
-    return check(name, "ok", "%s: %s is not on in the managed settings looked at (%s)" % (who, key, ", ".join(clean(p, 160) for p in looked)))
+    return check(name, "ok", "%s: %s not on in the settings looked at (%s)%s" % (
+        who, ", ".join(dict.fromkeys(named(entry) for entry in spec["keys"])), "; ".join(looked),
+        ". Not seen from here: " + clean(spec["not_seen"], 200) if spec.get("not_seen") else ""))
 
 
 def member_requirement(isolation, per_call):
@@ -903,7 +956,7 @@ def check_member_sandbox(project):
             resolution_error = e
 
     per_call = member_probe()
-    managed = {r: row for r in (runtimes if project else P.names()) if (row := managed_hooks(r))}
+    managed = {r: row for r in (runtimes if project else P.names()) if (row := managed_hooks(r, project))}
     nested, isolation = member_isolation(project, runtimes, per_call, managed)
     if resolution_error:
         member = check("member-sandbox", "fail", "cannot resolve local runtimes: " + clean(resolution_error))

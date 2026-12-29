@@ -3041,7 +3041,10 @@ GUARD_NEXT = {                                       # the families of refusal l
     "member-box-envelope": "write the command between the BOX: line of your CARD and a last line QARGI_BOX",
     "member-box-run": "name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP",
     "member-box-path": "name a path in the clone, OUT or TMP of your run, or read it with a shell command in the envelope",
-    "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project (qargi doctor checks the host)",
+    "member-managed": "report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project",
+    "member-managed-record": "report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)",
+    "member-managed-hook": "report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)",
+    "member-managed-variable": "write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool",
     "member-hook-stale": "report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)",
 }
 
@@ -9996,6 +9999,24 @@ def managed_refusal(run, row):
     return with_code("member-box-run", "qargi guard: the lead's registry says that the run %s this call is made in is %s." % (run, why))
 
 
+# What bash sets itself, whatever its environment holds.
+SHELL_OWN = {"PWD", "OLDPWD", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "PPID", "UID", "EUID", "GROUPS", "IFS", "BASHPID", "BASH_VERSION", "EPOCHSECONDS", "EPOCHREALTIME", "PIPESTATUS"}
+NAME_IN_TEXT = re.compile(r"(\$\{?[#!]?)?\b([A-Za-z_]\w*)")
+
+
+def unseen_variable(command):
+    """A managed hook may run the guard without the environment the member's shell has. A command outside the envelope that expands a variable missing here, before the
+    text mentions the name otherwise, is refused: with the value the guard might have refused the path."""
+    seen = set()
+    for m in NAME_IN_TEXT.finditer(command):
+        name = m.group(2)
+        if m.group(1) and name not in seen and name not in SHELL_OWN and name not in os.environ:
+            return with_code("member-managed-variable", "qargi guard: the command expands the variable %s, whose value the managed hook does not see, so the guard cannot tell what "
+                             "the command names; refusing the call." % name[:80])
+        seen.add(name)
+    return None
+
+
 def screen(call):
     """judge() with the member sandbox in front: the refusal a call earns, or None."""
     if call.kind not in KINDS:
@@ -10026,7 +10047,7 @@ def screen(call):
                 return with_code("member-box-run", "qargi guard: the current run is closed or cleaned.")
             why, body = file_refusal(call, need), None
             tick()
-        return why or judge(body or call)
+        return why or judge(body or call) or (unseen_variable(call.command) if MANAGED[0] and call.kind == "shell" and body is None else None)
     except TooSlow:
         return with_code("member-box-run", "qargi guard: checking the registry of local runs took longer than %d seconds." % BUDGET)
     except SandboxUnread as e:
@@ -10168,7 +10189,7 @@ def decide(hook):
         try:
             who = managed_member.resolve(hook, data, _RUNTIME[0], pointer)
         except managed_member.Unresolved as e:
-            return refuse(hook, with_code("member-managed", "qargi guard: %s; refusing the call." % e))
+            return refuse(hook, with_code(e.code, "qargi guard: %s; refusing the call." % e))
         MEMBER["project"], MEMBER["roles"], CLASS = who.project, who.roles, who.cls
     try:
         call = parse_call(hook, data)
@@ -10204,7 +10225,7 @@ def main():
     MANAGED[0] = any(a.startswith("--managed") for a in sys.argv[1:])
     if MANAGED[0]:
         if sorted(sys.argv[1:]) != sorted(["--managed"] + ([] if name is None else ["--provider", name])):
-            return refuse(hook, with_code("member-managed", "qargi guard: --managed takes no option but --provider NAME (the member's project, roles and class come "
+            return refuse(hook, with_code("member-managed-hook", "qargi guard: --managed takes no option but --provider NAME (the member's project, roles and class come "
                                                             "from the registry of members); refusing every call until the hook command is fixed."))
         CLASS, MEMBER["project"], MEMBER["roles"] = "", "", ()
         return decided(hook)

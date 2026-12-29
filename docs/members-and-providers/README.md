@@ -128,29 +128,53 @@ the member's clone stay writable, since they are the work product.
 
 ## Where only managed hooks run
 
-An administrator can let only the hooks of managed settings run (for Claude Code `"allowManagedHooksOnly": true`). The hook in a member's own
+Some settings let only the hooks of managed settings run. For Claude Code these are `allowManagedHooksOnly` and `strictPluginOnlyCustomization`
+(`true`, or a list with `hooks`) in the managed settings, and `disableAllHooks` in the user's, the project's or the local settings. The hook in a member's own
 file then does not run, and nothing in the session says so: the member can run a bare shell command, outside the sandbox. `qargi doctor` shows
-this as a warning in its row `managed-hooks`.
+this as a warning in its row `managed-hooks`. `disableAllHooks` in the managed settings stops the managed hooks as well, so nothing holds a member there.
+The row counts a setting that is on in any of the places. It cannot see a start with `--settings`, `--safe-mode` or `--bare`, nor a folder that is not trusted, where a project member's hook does not run either.
 
 On such a host a managed hook has to pass the members' calls on. Match every tool, and for each call whose input has `agent_type`:
 
-1. run `qargi __guard --managed`, for another runtime than Claude Code with `--provider NAME`; no other option is taken;
-2. give it the hook's input unchanged on standard input, and keep `CLAUDE_PROJECT_DIR` in its environment;
-3. return its exit status and its output, and treat any failure to run it as a refusal. The hook needs `onFailure: "block"` and a timeout of at least 10 seconds.
+1. run `qargi __guard --managed` by the absolute path of the installed qargi, for another runtime than Claude Code with `--provider NAME`; no other option is taken;
+2. give it the hook's input unchanged on standard input, and an environment the hook makes itself (below);
+3. return its exit status and its output, and treat every status but 0, and any failure to run it, as a refusal. The hook needs `onFailure: "block"` and a timeout of at least 10 seconds.
 
-The call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook. A
-call is refused with the code [`member-managed`](../reference/refusals.md#member-managed) when it names no member, when the registry cannot be read, or when no project has a member
-of that name. That holds for the runtime's own agent types too (`Explore`, `general-purpose`): nothing would confine them, so a session on such a host cannot use them. A session started as an agent (`claude --agent NAME`) carries the field as well and is judged as that member. A call made in a run
-of another project, of a role the member does not have or, for a read-only member, of the write class is refused as `member-box-run`.
+A settings file can put variables into the environment of the hook, so the hook starts from an empty one. The guard reads these for its decision:
 
-When several projects have a member of the same name, the directory the session was started in decides (`CLAUDE_PROJECT_DIR`): it must lie in the `repo.path` of
-exactly one of them, or in the directory qargi makes its worktrees in (`worktrees.root`); of two nested repositories the inner one counts. The runtime sets the variable for its hooks and a member's
-`cd` does not change it, while the `cwd` of a call follows the member. The managed hook must therefore pass the variable on: without it, or with a value that is not an absolute path,
-every call of a member whose name several projects have is refused (`member-managed`), and members whose name only one project has work as before. A session started in a worktree elsewhere is refused for such a name: start it in the repository, or give the
-members names of their own. Under `--managed` a member may also not change what decides this: the files `agents.json`, `projects/` and `roles/` of the
+| Variable | What the guard takes from it | What the hook does |
+|---|---|---|
+| `CLAUDE_PROJECT_DIR` | the directory the session was started in, which decides the project | passes on what the client gave it |
+| `HOME`, and `QARGI_HOME`, `QARGI_CONF`, `QARGI_STATE` where set | where the registry, the answers and the runs are | sets them itself; refuses when the client's differ |
+| `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` | files of the lead that a member may not write | sets them itself; refuses when the client's differ |
+| `PATH` | the `python3` that runs the guard | sets it itself |
+| `BASH_ENV`, `CLAUDE_ENV_FILE` | a file the shell reads before each command, which a member may not write | refuses when one is set, or passes it on |
+| `CDPATH` | that a `cd` can lead elsewhere than its text says | refuses when it is set, or passes it on |
+| `QARGI_MEMBER_RUN` | the one run the call may be made in | refuses when it is set, or passes it on |
+| `CHECK_RECORD_KEY`, `GATE_LEDGER`, `QARGI_AUTH` | places of the lead's keys and records outside the default ones, which no member may see | refuses when one is set, or passes it on |
+
+A variable of the member's shell that the guard does not see could name a key or a record of the lead. Under `--managed` a command outside the envelope that expands such a variable is
+therefore refused (`member-managed-variable`), unless the command mentions the name before, as an assignment does.
+
+Otherwise the call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook:
+
+- The name must be a registered member. The runtime's own agent types (`Explore`, `general-purpose`) are none, and nothing would confine them, so a session on such a host cannot use them. A session started as an agent (`claude --agent NAME`) carries the field as well and is judged as that member.
+- The directory in `CLAUDE_PROJECT_DIR` must lie in the project of that member: in its `repo.path`, or in the directory qargi makes its worktrees in (`worktrees.root`). Of all registered projects
+  the one that lies nearest around the directory counts, so of two nested repositories the inner one. This holds for a name that only one project has too: a session of another project may still run a member of that name after it was renamed or removed there.
+  The runtime sets the variable for its hooks and a member's `cd` does not change it, while the `cwd` of a call follows the member. A session started anywhere else, for example in a worktree made by hand, is refused: start it in the repository.
+- The records that decide this must be readable: the registry, the answers of every project and the roles of the member.
+- A call made in a run of another project, of a role the member does not have or, for a read-only member, of the write class is refused as `member-box-run`.
+
+A refusal has the code [`member-managed`](../reference/refusals.md#member-managed) for the name and the directory, `member-managed-record` for a record and `member-managed-hook` for what the managed hook did not hand over.
+Under `--managed` a member may also not change what decides: the files `agents.json`, `projects/` and `roles/` of the
 configuration directory, `qargi agent add` and `rename`, `qargi project attach` and `adopt`, and the answers `repo.path` and `worktrees`.
 
-The definition of a runtime says all of this as data: `barrier.hook.member_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.managed_settings` for doctor.
+Known limits:
+
+- A role or a member that the lead changes from read-only to write in the registry gets the write class in sessions that already run, whose own hook command still says `--class read-only`.
+- A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. A verb the text does not show (a name built by the command, a list handed to `xargs`, a script of qargi run by its path, an archive unpacked over a directory) can pass, as it can with the member's own hook.
+
+The definition of a runtime says all of this as data: `barrier.hook.member_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.hook_settings` for doctor.
 
 ## What the guard is
 
