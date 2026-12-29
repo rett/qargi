@@ -22,7 +22,7 @@ PROOF = {
                                                    ("tests/test_project.sh", "project link: apply refuses without the plan token")],
     "A finding of the secret scan": [("tests/test_secret_scan.py", "test_the_repositorys_gitleaks_files_and_inline_allows_allow_nothing"),
                                      ("tests/test_secret_scan.py", "test_what_only_a_merge_commit_adds_is_scanned")],
-    "The installer writing outside the paths it records": [("tests/test_install_shows.sh", "lists exactly the paths"),
+    "The installer writing outside the paths `--dry-run` lists": [("tests/test_install_shows.sh", "lists exactly the paths"),
                                                           ("tests/test_install.sh", "files the install did not write are kept")],
 }
 

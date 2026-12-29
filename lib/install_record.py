@@ -30,7 +30,7 @@ left as it is. An uninstall removes the paths, then the manifest.
 Verbs (install.sh runs them as python3 -I lib/install_record.py VERB; status 1 is a refusal, its reason on stderr):
   state --conf CONF [--data DIR] [--project-key N]
         the records, a line each: runtime NAME FILE, shared FILE, project NAME FILE (of project N), record TOOL_ROOT SOURCE
-  apply --conf CONF [--force] [--dry-run --from DIR --tool DIR --state DIR] < PLAN
+  apply --conf CONF [--force] [--dry-run --from DIR --tool DIR [--state DIR]] < PLAN
         install the parts of PLAN, all checked first; with --dry-run only list the paths
   programs --definitions DIR
         RUNTIME PROGRAM yes|no: the shipped local runtimes with a user skills directory, and whether PATH has their program
@@ -45,7 +45,7 @@ PLAN: one item per line, fields separated by tabs; parts are applied in order. "
 a directory it needs (parents made are recorded as P); "L PATH TARGET" a link; "C PATH SRC [NAME...]" a copy of SRC, or of the NAMEs in it,
 at PATH; "c DIR" the configuration directory, or a parent, that this run made.
 """
-import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
+import importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout as RL  # noqa: E402  keep_metadata: what a replacement keeps of the file it replaces
@@ -565,6 +565,8 @@ def apply(conf, text, force, say=None):
     # every line of every part, before anything changes
     for part in parts:
         made = [("P", d, None) for x in part.dirs for d in to_make(x)]
+        if say and part.header.get("project"):     # a run makes the project directory before this: it and its parents are not recorded
+            made = [x for x in made if under(x[1], part.header["project"])]
         old = part.old.lines if part.old else []
         part.carried = [("P", p, None) for k, p, _ in old if k == "P" and os.path.isdir(p) and any(at_or_above(p, x) for x in part.dirs)]
         entries = [("L", p, t) for p, t in part.links]
@@ -643,6 +645,16 @@ def would(conf, records, parts, say):
         say("would write " + p)
 
 
+def compiled(source, pyc):
+    """compileall's own test that pyc is that of source."""
+    want = struct.pack("<4sLL", importlib.util.MAGIC_NUMBER, 0, int(os.stat(source).st_mtime) & 0xFFFFFFFF)
+    try:
+        with open(pyc, "rb") as f:
+            return f.read(12) == want
+    except OSError:
+        return False
+
+
 def would_compile(src, dest):
     """The bytecode files python -m compileall writes under dest/lib for the sources of src/lib that have none or an older one."""
     out = []
@@ -652,7 +664,7 @@ def would_compile(src, dest):
         for n in sorted(fns):
             if n.endswith(".py"):
                 pyc = importlib.util.cache_from_source(os.path.join(there, n))
-                if not os.path.exists(pyc) or os.path.getmtime(pyc) < os.path.getmtime(os.path.join(dp, n)):
+                if src != dest or not compiled(os.path.join(dp, n), pyc):     # a copy run replaces the sources and their bytecode
                     out += [os.path.dirname(pyc), pyc]
     return out
 
@@ -809,7 +821,7 @@ def main(argv):
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--from", dest="here", help="with --dry-run: the checkout installed from")
     a.add_argument("--tool", help="with --dry-run: the tool the install runs from")
-    a.add_argument("--state", help="with --dry-run: the state directory qargi uses")
+    a.add_argument("--state", help="with --dry-run of a user install: the state directory qargi uses")
     g = sub.add_parser("programs")
     g.add_argument("--definitions", required=True)
     u = sub.add_parser("uninstall")
@@ -832,8 +844,9 @@ def main(argv):
         elif o.verb == "apply" and o.dry_run:
             listed = []
             apply(conf, sys.stdin.read(), o.force, listed.append)
-            more = would_compile(o.here, o.tool) + [os.path.join(conf, "install.json")]
-            more += would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
+            more = would_compile(o.here, o.tool)
+            if o.state:                                # a user install: a project one records no tool and seeds no packs
+                more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
             for x in unique(listed + ["would write " + p for p in more]):
                 print(x)
         elif o.verb == "apply":

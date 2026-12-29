@@ -40,7 +40,7 @@ upgrade.
 - A failed check that can be turned into a pass, skipped or overridden.
 - A change that needs a plan and an approval and can be made without them.
 - A finding of the secret scan that a commit can hide from it.
-- The installer writing outside the paths it records, or the uninstall removing something it did not write.
+- The installer writing outside the paths `--dry-run` lists, or the uninstall removing something it did not write.
 
 ## Known limits, which are not reports
 
