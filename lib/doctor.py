@@ -40,9 +40,11 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
   git            git on PATH, at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff,
                  git log --diff-merges=remerge): `ok` with its version, `fail` when it is missing, older or its version cannot be read (exit 1,
                  never a warning and never `expected`), since with an older git every scan of commits fails.
-  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing (exit 1, never a warning and never
-                 `expected`): a scan that cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
-                 `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
+  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing or older than the oldest release
+                 the scan works with (lib/gitleaks.py; exit 1, never a warning and never `expected`): a scan that cannot run counts as a failed
+                 check, not a skip, and the fix lines say how to get one. Some builds print `version is set by build process` for `gitleaks version`;
+                 such a one is asked whether it knows `dir --max-archive-depth`, and the version shown is the package manager's (pacman, dpkg
+                 or rpm), else `present, version unknown`.
   owner-sk       whether the key tool the owner's signatures are verified with (lib/owner_sig.py: the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never from PATH) verifies
                  a security-key signature: its OpenSSH version (read from the ssh next to it, ssh-keygen having no version option) and, for each of the two sk types
                  (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256), a fixed signature of tests/fixtures/owner-sig/vectors.json (copied into lib/owner_sig.py, since an installed copy of the tool has no
@@ -537,25 +539,6 @@ def check_tools():
 # ---------------------------------------------------------------------------------------------------------------- gitleaks
 
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)+")
-# how each package manager says which version of a package is installed: (program, arguments before the package name). rpm's format is one word,
-# --queryformat=FORMAT, an argument of rpm that tests/test_help.py's scan of the flags a script parses does not read as an option of qargi doctor
-PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--queryformat=%{VERSION}\n"]))
-
-
-def gitleaks_version(path):
-    """The version number of the gitleaks at path: from `gitleaks version`, else from the package manager that has the package (some builds
-    print `version is set by build process`), else None."""
-    rc, out, err = run([path, "version"])
-    m = NUMBER.search(out + " " + err) if rc == 0 else None
-    if m:
-        return m.group(0)
-    for prog, args in PACKAGE_QUERIES:
-        if shutil.which(prog):
-            rc, out, _ = run([prog] + args + ["gitleaks"])
-            m = NUMBER.search(out) if rc == 0 else None
-            if m:
-                return m.group(0)
-    return None
 
 
 def check_git():
@@ -582,14 +565,18 @@ def check_git():
 
 
 def check_gitleaks():
-    """gitleaks on PATH: the secret scan needs it, and a scan that cannot run is a failed check. A missing one fails (the doctor exits 1), never a
-    warning and never `expected`."""
+    """gitleaks on PATH and new enough for the secret scan (lib/gitleaks.py): a scan that cannot run is a failed check, so a missing or too old
+    one fails (the doctor exits 1), never a warning and never `expected`."""
+    import gitleaks as GL
     name = "gitleaks"
     path = shutil.which("gitleaks")
-    if not path:
-        return check(name, "fail", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
-                     "never a pass or a skip", ["fix: install the package gitleaks (make bootstrap installs it), or put the directory that has it on PATH"])
-    return check(name, "ok", "%s (%s)" % (clean(gitleaks_version(path) or "present, version unknown", 40), clean(path, 160)))
+    why = GL.problem(path) if path else "gitleaks is not on PATH"
+    if not why:
+        return check(name, "ok", "%s (%s)" % (clean(GL.shown_version(path) or "present, version unknown", 40), clean(path, 160)))
+    return check(name, "fail", "%s: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, never a "
+                 "pass or a skip" % clean(why, 300),
+                 ["fix: make bootstrap installs it where the package is %s or newer; elsewhere these lines fetch a release, with no root:" % GL.MINIMUM]
+                 + ["fix:   " + line for line in GL.lines()])
 
 
 # ---------------------------------------------------------------------------------------------------------------- owner-sk

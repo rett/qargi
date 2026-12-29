@@ -1679,7 +1679,7 @@ COMMANDS = {
     "doctor": {
         "summary": "Check this host for what makes qargi fail quietly: logind, the guard, /dev/shm, the tools, the install records, the window table",
         "desc": ("Read-only, and a member may run it (not with --stored). It prints one line per check, `ok|warn|fail|unknown  name: detail`, and after a warning or a failure the indented lines that say what you can do; "
-                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing, or git missing or older than 2.36), and the exit status is then 1 "
+                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing or too old, or git missing or older than 2.36), and the exit status is then 1 "
                  "whatever the options; otherwise it does not fail on a finding: the exit status is 0, or 1 with --strict when any check warns (2 for a usage error "
                  "or a project that is not stored). A check that cannot be made (no logind, a tool that is missing, no project) says unknown, never warn. The project is the one "
                  "named, else the one in effect; without one the checks that need it say unknown. The checks: "
@@ -1715,8 +1715,8 @@ COMMANDS = {
                  "It is shown only: a run with another version goes on. "
                  "git: git is on PATH and at least 2.36, the first git with git log --diff-merges=remerge, which the secret scan reads a merge commit "
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
-                 "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
-                 "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
+                 "gitleaks: the secret scanner of qargi secret-scan is on PATH and 8.27.0 or newer, ok with its version (the package manager's when the build prints none, else 'present, "
+                 "version unknown', after a probe for what 8.27.0 added); a missing or too old one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
                  "owner-sk: whether the ssh-keygen that verifies the owner's signatures (the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never one from PATH) verifies a security-key signature: ok with its OpenSSH version "
                  "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
                  "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
@@ -2853,7 +2853,7 @@ COMMANDS = {
                  "The last line of standard output is the verdict: 'secret-scan pass N commits, K allowed' ('tree' in place of N commits for --tree), "
                  "'secret-scan fail N commits, K allowed, U not allowed: RULE FILE COMMIT LINE; ...', or 'secret-scan fail: REASON' when the scan did not run "
                  "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
-                 "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
+                 "from PATH or older than 8.27.0 (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
                  "a git older than 2.36 or a git log that fails, a graft file, a path of a tree that cannot be read or that gitleaks dir passes over unread, an allowlist that cannot be read "
                  "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),

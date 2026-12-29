@@ -12,8 +12,9 @@
 # bwrap (bubblewrap) sets up the gate and member sandboxes (lib/gate_sandbox.py and lib/member_sandbox.py). Both need unprivileged user namespaces.
 # What it can do on this host is found by probe, never by its version: the doctor adds an `expected:` line when the sandbox cannot be set up
 # (unprivileged user namespaces restricted, by AppArmor for example) and when it cannot overlay; the gate then refuses those profiles.
-# gitleaks scans the repository for secrets (qargi secret-scan): a missing scanner is a failure, never a skip, so the doctor prints `missing` for it and the suite and the finish verbs fail without it.
-# Some builds print `version is set by build process` for `gitleaks version`: the doctor then reads the version of the package, or says `present, version unknown`.
+# gitleaks scans the repository for secrets (qargi secret-scan): a missing or too old scanner is a failure, never a skip, so the doctor prints `missing` or `fail:` for it
+# and the suite and the finish verbs fail without it. lib/gitleaks.py holds the oldest release that works. Debian's and Ubuntu's package is older, so their line leaves
+# it out: the bootstrap then prints the lines that fetch the release into ~/.local/bin, runs none of them and ends non-zero.
 TOOLS := bash git jq shellcheck python3 ssh-keygen flock setsid timeout bwrap gitleaks
 # PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks on a developer's machine and fail in CI (CI=true or GITHUB_ACTIONS=true), where the tools action installs it.
 # It comes from the system packages, not from pip: python-yaml (Arch), python3-yaml (Debian, Ubuntu), python3-pyyaml (Fedora). The doctor imports it.
@@ -33,7 +34,7 @@ OS_IDS := $(shell . /etc/os-release 2>/dev/null && echo "$$ID $$ID_LIKE")
 ifneq (,$(filter arch,$(OS_IDS)))
 INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python python-yaml openssh util-linux coreutils bubblewrap gitleaks
 else ifneq (,$(filter debian ubuntu,$(OS_IDS)))
-INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils bubblewrap gitleaks
+INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils bubblewrap curl ca-certificates
 else ifneq (,$(filter fedora rhel,$(OS_IDS)))
 INSTALL := sudo dnf install -y bash git jq ShellCheck python3 python3-pyyaml openssh-clients util-linux coreutils bubblewrap gitleaks
 endif
@@ -41,6 +42,7 @@ endif
 bootstrap:
 ifdef INSTALL
 	$(INSTALL)
+	@python3 -I -B lib/gitleaks.py bootstrap
 else
 	@echo "bootstrap: this distribution is not known here. Install $(TOOLS) (python3 >= $(PYTHON_MIN), git >= $(GIT_MIN); bwrap is the package bubblewrap) and PyYAML (the python3 yaml module) with its package manager."; exit 1
 endif
@@ -48,13 +50,11 @@ endif
 doctor:
 	@rc=0; \
 	for t in $(TOOLS); do \
-	  if command -v $$t >/dev/null 2>&1; then \
-	    case $$t in ssh-keygen) v=$$(ssh -V 2>&1);; gitleaks) v=$$(gitleaks version 2>&1);; *) v=$$($$t --version 2>&1);; esac; \
+	  if [ $$t = gitleaks ] && command -v $$t >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then \
+	    if v=$$(python3 -I -B lib/gitleaks.py check); then echo "ok: $$v"; else echo "fail: $$v"; rc=1; fi; \
+	  elif command -v $$t >/dev/null 2>&1; then \
+	    case $$t in ssh-keygen) v=$$(ssh -V 2>&1);; *) v=$$($$t --version 2>&1);; esac; \
 	    n=$$(echo "$$v" | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1); \
-	    if [ -z "$$n" ] && [ "$$t" = gitleaks ]; then \
-	      n=$$( (pacman -Q gitleaks || dpkg-query -W -f='$${Version}\n' gitleaks || rpm -q --qf '%{VERSION}\n' gitleaks) 2>/dev/null | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1); \
-	      [ -n "$$n" ] || n="present, version unknown"; \
-	    fi; \
 	    if [ "$$t" = git ] && [ "$$(printf '%s\n' $(GIT_MIN) "$${n:-0}" | sort -V | head -n 1)" != $(GIT_MIN) ]; then \
 	      echo "fail: git $${n:-of an unknown version} is older than $(GIT_MIN): the secret scan reads a merge commit as its remerge diff (git log --diff-merges=remerge)"; rc=1; \
 	    else echo "ok: $$t $$n"; fi; \

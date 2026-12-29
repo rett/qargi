@@ -8,7 +8,7 @@ Your project can have that check: a merge made through it needs a pass, and no o
 
 ## Try it first, without any account
 
-Linux only. You need git and python3 3.11 or newer; the installer names anything else that is missing.
+Linux only. You need git and python3 3.11 or newer. A fresh machine may need a second round: the installer says what to run.
 
 ```sh
 git clone https://github.com/rett/qargi && ./qargi/install.sh --user
@@ -19,8 +19,7 @@ In `qargi try` a prepared stand-in for an agent returns two patches and reports 
 check stops it and lets the good one through, and you get a signed record to
 [check without qargi](docs/start/check-a-record.md).
 
-`./qargi/install.sh --user --dry-run` first lists every path the installer would write, below your home directory and
-in the clone. It never calls `sudo` itself.
+`./qargi/install.sh --user --dry-run` first lists every path the installer would write. It never calls `sudo` itself.
 
 ## Use it on your own repository
 

@@ -22,12 +22,17 @@ git clone https://github.com/rett/qargi && ./qargi/install.sh --user
 The installer writes below your home directory and in the clone, and never calls `sudo` itself. To see first what it
 would write, run `./qargi/install.sh --user --dry-run`. Keep the `qargi` directory: the command runs from it.
 
-The installer ends by checking your machine. A tool marked `missing` is one that qargi needs and did not find. For Arch,
-Debian, Ubuntu and Fedora it prints one line that installs the missing packages. You run that line yourself. The next step
-needs `gitleaks`, which looks for secrets in what an agent returns, and `bwrap`, which closes the agent off from most of
-your machine. [Install and upgrade](../install-and-upgrade/README.md) has the details.
+The installer ends with what to type next. A fresh machine may need a second round:
 
-If your shell does not find `qargi`, add `~/.local/bin` to your `PATH`.
+1. A tool marked `missing` is one that qargi needs and did not find. For Arch, Debian, Ubuntu and Fedora the installer prints
+   one line that installs the missing packages. You run that line yourself.
+2. Debian and Ubuntu ship a `gitleaks` that is too old, so there the installer also prints two lines that download a release,
+   check its checksum and put it into `~/.local/bin`, without root. You run them yourself.
+3. Run `./qargi/install.sh --user` again. It names what is still missing.
+4. If it says that your `PATH` lacks `~/.local/bin`, type the `export` line it shows.
+
+The next step needs `gitleaks`, which looks for secrets in what an agent returns, and `bwrap`, which closes the agent off
+from most of your machine. [Install and upgrade](../install-and-upgrade/README.md) has the details.
 
 ## 2. Run the first task
 
