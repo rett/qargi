@@ -658,7 +658,8 @@ class Barrier(Tree):
               mock.patch("member_sandbox.probe", return_value=(True, ""))):
             for cls in ("write", "read-only"):
                 self.assertEqual(P.sandbox_level("alpha", "copy", True, cls=cls, **kw), "strong")
-                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+                with mock.patch("doctor.managed_hooks", return_value=None):
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
         # The renderer sees composed resources. The guard reads its naming
         # rule from the runtime itself, even when the matcher would fit.
         ext["adds"]["resources"] = {"mcp": d["resources"].pop("mcp")}
@@ -734,7 +735,8 @@ class Barrier(Tree):
             self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root, cls=cls), "strong")
             with (mock.patch.object(P, "PROVIDERS", self.root),
                   mock.patch("member_sandbox.probe", return_value=(True, "")) as probe):
-                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+                with mock.patch("doctor.managed_hooks", return_value=None):
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
                 probe.assert_called_once_with("per_call")
             command = "qargi __guard --provider copy --project alpha --roles build"
             instance = {**member, "name": "worker", "class": cls, "model": "fixture", "barrier": {"guard_command": command}}
