@@ -344,3 +344,4 @@
 1 python3 tests/test_lead_hooks.py
 38 bash tests/test_stand_in.sh
 65 bash tests/test_try.sh
+60 bash tests/test_setup.sh

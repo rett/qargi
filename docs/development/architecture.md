@@ -58,6 +58,7 @@ on `refs/qargi/r2/done/NAME`, of the project's remote (`lib/marshal_refs.py`). B
   preamble (`lib/help.py`: dev-run banner, the project implied by the current directory) and then `exec`s the script of the command.
 - `lib/commands.py` is the one description of the commands, verbs and options. Help, the manual page and completion are generated from it.
 - `lib/campaign.py` routes native campaign reports; its member-safe `check --spec` imports no store or configuration. State commands are lead-only. `lib/campaign_doc.py` owns the pure closed schema, normalization and parent-relative transitions; `lib/campaign_store.py` owns private local storage, CAS publication, durability outcomes and bounded ancestry proofs. See [Campaign records v1](../reference/campaign-records.md) for the normative contract.
+- `lib/setup_project.py` (`qargi setup`) runs `project attach`, `project set` and `agent add` under one plan and one token; it stores nothing itself.
 - `lib/*.sh` are the verbs. Each takes its arguments, calls `lib/lib.sh` helpers (state paths, `audit_log`, `need_plan`, locks) and git.
 - `lib/*.py` are the engines that need real parsing or data structures: the guard, the marshal, packs, the provider and
   render machinery, the take-in check, help, the site generator.

@@ -361,7 +361,7 @@ what you saw
 
 next
   check that record without qargi     qargi try --verify-lines   prints the three commands
-  use qargi on your own repository    cd your-repository && qargi project attach
+  use qargi on your own repository    cd your-repository && qargi setup
   remove everything this made         qargi try --clean""" % (count, where))
     return 0
 

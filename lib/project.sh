@@ -64,9 +64,9 @@
 #                       [--provider NAME | --provider-local NAME --provider-cloud NAME]
 #                                         create a project directory with a git repository and the methodology's generic files;
 #                                         --provider is one name for both surfaces, the other two name a runtime for each
-#   project.sh attach [DIR] [--name N] [--methodology M] [--url U] [--plan T --approved W] [--force]
+#   project.sh attach [DIR] [--name N] [--methodology M] [--url U] [--test CMD] [--plan T --approved W] [--force]
 #                       [--provider NAME | --provider-local NAME --provider-cloud NAME]
-#                                         read an existing repository, show the answers and the gaps, store on approval
+#                                         read a repository, show the answers and the gaps, then store
 #   project.sh adopt NAME [--methodology M] [--show] [--plan T --approved W]
 #                                         close the safe gaps of an attached repository: create the missing long-lived branches
 #                                         (locally, from the default branch) and write the methodology's missing files as one commit
@@ -1643,9 +1643,9 @@ PY
     [ "$flow" = plain ] || echo "      a first release: qargi release start $(jq -r '.[] | select(.dest == "VERSION") | .content' <<<"$files" | tr -d '\n') (not built yet)";;
   attach)
     # an existing repository: read it, show what qargi would store and what the methodology has that it lacks; store only after approval
-    dir=. name='' meth=gitflow url='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
+    dir=. name='' meth=gitflow url='' testc='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
-      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --force) force=1; shift;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
+      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; -*) usage_die "unknown option $1";; *) dir=$1; shift;; esac
     done
@@ -1660,6 +1660,7 @@ PY
     # a stored project is read with its answers: the commands it declares (env.*) and its changelog headings are what the gaps are measured against
     [ -z "$stored" ] || det=$(python3 -I "$(dirname "$0")/attach.py" detect "$dir" --name "$n" --methodology "$meth" "${PROVARGS[@]}" --answers "$sf") || exit 1
     [ -z "$url" ] || det=$(jq --arg u "$url" '.answers.repo.url = $u | .questions |= map(select(startswith("repo.url") | not))' <<<"$det")
+    [ -z "$testc" ] || det=$(jq --arg t "$testc" '.answers.test_command = $t | .found.test_command = $t | .questions |= map(select(startswith("test_command:") | not))' <<<"$det")
     ans=$(jq -c .answers <<<"$det")
     if [ -n "$stored" ] && [ -n "$force" ]; then
       # replace only what was detected; keep every answer that cannot be detected (roles, cloud, memory, budget, ...)

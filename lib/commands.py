@@ -262,7 +262,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Start here", ["try"]),
+    ("Start here", ["try", "setup"]),
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "push-request", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
@@ -292,6 +292,28 @@ COMMANDS = {
                  opt("--verify-lines", "print the three commands that check the signed record of the newest first task with ssh-keygen and a program that shares no code with qargi"),
                  opt("--clean", "remove every directory qargi try made and recorded, and nothing else: one that was replaced, one whose qargi try still runs and what it did not make are left alone, and named")],
         "examples": ["qargi try", "qargi try --commands", "qargi try --verify-lines", "qargi try --clean"],
+    },
+    "setup": {
+        "summary": "Set qargi up for your own repository: one plan, one approval",
+        "desc": ("Run it in the repository, or give its directory. It reads the repository and the programs on PATH, prints what it found with the option that changes each line, and changes nothing. "
+                 "The plan names every command that the one approval stands for: qargi project attach (the answers, stored outside the repository) and, for a runtime that keeps member files, "
+                 "qargi agent add worker and reviewer, whose files in the checkout are hidden from git through .git/info/exclude; for a project stored before without a runtime for its members, qargi project set. "
+                 "It gives no approval itself: --plan with the printed token and --approved with your words run those commands, and the words are recorded with each that takes them. "
+                 "The token covers the commit read, the answers, the agent program (its path and content) and the commands: when one of them changes the token is refused (plan-stale). "
+                 "It asks no question at the terminal. What it cannot decide (two agent programs, a name that another project has, a repository without a commit) is listed under needed with the option to add, "
+                 "there is no token, and the exit status is 1. A missing test command or a missing agent program does not hold the plan back. "
+                 "The flow is gitflow when there is a develop branch, else plain. Only a program whose definition gives a version command is asked for its version. "
+                 "When a command fails after an earlier one stored something, it says what is stored and what is left, and exits 1; run it again and the plan holds only what is left. "
+                 "It changes no answer that is stored: with everything there it says so and prints the first task. Refused in a member run (member-lead-verb, exit 2)."),
+        "scripts": ["setup_project.py"],
+        "usage": [("[DIR]", "dir", True)],
+        "global_opts": False,
+        "opts": [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
+                 opt("--url", "the repository URL, when origin is missing or not the one to store", "URL"),
+                 opt("--flow", "plain (tasks start from the main branch) or gitflow", "plain|gitflow"),
+                 opt("--test", "the command that runs the whole test suite, when none or a wrong one was recognised", "COMMAND"),
+                 opt("--agent", "the runtime of the members, one that qargi ships and whose program is on PATH", "NAME"), PLAN, APPROVED],
+        "examples": ["qargi setup", "qargi setup --agent codex --test 'make check'", "qargi setup --plan TOKEN --approved \"store it\""],
     },
     "project": {
         "summary": "Store the answers about a project, once, outside the repository",
@@ -336,6 +358,7 @@ COMMANDS = {
                            [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
                             opt("--methodology", "the methodology to compare with (default gitflow)", "NAME", "methodology"),
                             opt("--url", "the repository URL, when it has no origin remote. Without one the project is of this machine only: no cloud runtime can be set, and the cloud verbs and release publish refuse it (project-no-url)", "URL"),
+                            opt("--test", "the command that runs the whole test suite (test_command), instead of the one recognised", "COMMAND"),
                             opt("--provider", "the provider the project's agents run on (models.provider, with its models); not stored when omitted (qargi provider list)", "NAME"),
                          opt("--provider-local", "the runtime of the local surface (models.provider.local); use it with --provider-cloud instead of --provider", "NAME"),
                          opt("--provider-cloud", "the runtime of the cloud surface (models.provider.cloud)", "NAME"),
@@ -4178,7 +4201,7 @@ FILES = [
 
 WORKFLOW = [
     ("See it work", ["qargi try                                 # no account, no network"]),
-    ("Your repository", ["qargi project attach                      # in it; then with --plan and --approved"]),
+    ("Your repository", ["qargi setup                               # in it; then with --plan and --approved"]),
     ("One task, local", ["RUN=$(qargi local prepare --repo . --base main --slug rename-verb --role build --task-file task.md --done \"make test\" | sed -n 's/^RUN=//p')",
                          "qargi local run $RUN && qargi local verify $RUN", "qargi review check $RUN/out && qargi review apply $RUN"]),
     ("A team", ["qargi team brief acme code-docs --task \"rename the verb\" --done \"make test\" --base develop",

@@ -1534,6 +1534,15 @@ nourl "provision apply" provision apply norem-build --asked "use norem-build" --
 nourl send send norem-build "do it" --label one --asked "use norem-build"
 nourl start start norem-build --asked "use norem-build"
 nourl "credential check" credential check norem
+echo y > "$T/tty.in"; : > "$T/tty.out"
+QARGI_TTY_IN=$T/tty.in QARGI_TTY_OUT=$T/tty.out nourl "lead grant" lead grant norem
+[ ! -s "$T/tty.out" ] && ok "and lead grant put no question first" || no "lead grant asked: $(cat "$T/tty.out")"
+# instances init learns the project from the deployment's name, so it reads that one record first: the stub answers it, and records every call
+mkdir -p "$T/depant"; printf '#!/bin/sh\necho "$*" >> %q\ncase $* in "auth status") ;; *"deployments retrieve"*) echo %q;; *) exit 1;; esac\n' "$T/dep.log" '{"id": "depl_x", "name": "norem-build", "archived_at": null}' > "$T/depant/ant"; chmod 755 "$T/depant/ant"
+cp "$T/c/instances.json" "$T/inst.before"
+out=$(cd "$T" && PATH=$T/depant:$PATH $DA instances init --location cloud --deployment depl_x --asked "use norem-build" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "[project-no-url]" <<<"$out" && grep -qF "instances init needs the URL" <<<"$out" && [ "$(grep -vc 'auth status\|deployments retrieve' "$T/dep.log")" = 0 ] && cmp -s "$T/inst.before" "$T/c/instances.json"; } \
+  && ok "instances init is refused after the read of the deployment: nothing registered, nothing else called" || no "instances init: rc=$rc $out; $(cat "$T/dep.log")"
 out=$($DA project set norem models.provider.cloud claude-platform 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "repo.url is required while the project has a cloud runtime (claude-platform)" <<<"$out" && ! jq -e .models.provider.cloud "$T/c/projects/norem.json" >/dev/null; } \
   && ok "a cloud runtime cannot be set while the project has no URL" || no "cloud without url: rc=$rc $out"

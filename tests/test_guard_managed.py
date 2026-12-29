@@ -236,7 +236,7 @@ class Managed(TG.HookCase):
             self.assertEqual(r.returncode, 2, (p, r))
         for c in ["echo x > " + paths[0], "rm -r " + paths[2]] + ["qargi " + v for v in (
                 "agent add forge --project beta --roles build", "agent rename a b", "project set beta repo.path /x", "project set beta worktrees.root /x",
-                "project attach beta", "project adopt")]:
+                "project attach beta", "project adopt", "setup", "setup --agent codex")]:
             self.assertEqual(self.call("Bash", {"command": c}).returncode, 2, c)
         for c in ("qargi agent list", "qargi project show beta", "cat " + paths[0]):
             self.assertEqual(self.call("Bash", {"command": c}), Verdict(0, "", ""), c)

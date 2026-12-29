@@ -66,8 +66,8 @@ H=$T/home2; mkdir -p "$H"
 PATH=$NONE; out=$(inst --user 2>&1); rc=$?; PATH=$ALL
 R=$H/.qargi/config/install.d
 { [ "$rc" = 0 ] && [ -L "$H/.local/bin/qargi" ] && [ "$(ls "$R")" = shared.manifest ] && [ ! -e "$H/.claude" ] && [ ! -e "$H/.codex" ] \
-  && grep -q "no agent program found on PATH (looked for claude, codex)" <<<"$out" && grep -q "install.sh --user --runtime NAME" <<<"$out"; } \
-  && ok "with no agent program: the command, man page and completions, and no skills directory" || no "command only (rc=$rc): $out $(ls -A "$H" "$R" 2>&1)"
+  && grep -q "no agent program found on PATH (looked for claude, codex)" <<<"$out" && grep -q "install.sh --user --runtime NAME" <<<"$out" && grep -q "^next: qargi try " <<<"$out"; } \
+  && ok "with no agent program: the command, man page and completions, no skills directory, and qargi try as the next step" || no "command only (rc=$rc): $out $(ls -A "$H" "$R" 2>&1)"
 out=$(inst --user 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(ls "$R")" = shared.manifest ] && [ ! -e "$H/.claude" ]; } && ok "a later bare run, the programs on PATH now, adds no runtime" || no "rerun added a runtime (rc=$rc): $(ls "$R")"
 out=$(inst --user --uninstall 2>&1); rc=$?
