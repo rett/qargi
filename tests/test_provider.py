@@ -477,7 +477,12 @@ class Barrier(Tree):
               mock.patch("member_sandbox.probe", return_value=(True, ""))):
             self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "write"),
                              "weak (accepted by %(by)s at %(at)s)" % self.ACC)
-            self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "read-only"), "strong")
+            for row, want in ((None, "strong"), ({"status": "ok", "detail": "x"}, "strong"), ({"status": "warn", "detail": "K in\n/x"}, "unknown (qargi doctor, managed-hooks: K in /x)"),
+                              ({"status": "unknown", "detail": "y"}, "unknown (qargi doctor, managed-hooks: y)")):
+                with mock.patch("doctor.managed_hooks", return_value=row) as looked:
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "claude-code", "read-only"), want)
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "codex", "write"), "strong")
+                looked.assert_called_once_with("claude-code", "alpha")
             self.assertEqual(rolecard.dispatch_sandbox("alpha", "codex", "write"), "strong")
         for answer in (None, "yes", {"local": {}}, {"local": {"codex": self.ACC}}, {"local": {"claude-code": {"by": "me"}}},
                        {"local": {"claude-code": dict(self.ACC, at="yesterday")}}, {"cloud": {"claude-code": self.ACC}},
@@ -501,7 +506,7 @@ class Barrier(Tree):
                                              ({}, "write", True, "strong\nattached\n"), ({}, "write", False, "")):
             with (self.subTest(answers=answers, cls=cls, probe_ok=probe_ok), mock.patch.object(P, "PROVIDERS", self.root),
                   mock.patch.dict(os.environ, QARGI_CONF=self.conf), mock.patch("member_sandbox.probe", return_value=(probe_ok, "")),
-                  contextlib.redirect_stdout(io.StringIO()) as out):
+                  mock.patch("doctor.managed_hooks", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out):
                 self.answers("alpha", answers)
                 self.assertEqual(rolecard.main(["sandbox", "alpha", "claude-code", cls, "attached"]), int(not want))
                 self.assertEqual(out.getvalue(), want)
@@ -653,7 +658,8 @@ class Barrier(Tree):
               mock.patch("member_sandbox.probe", return_value=(True, ""))):
             for cls in ("write", "read-only"):
                 self.assertEqual(P.sandbox_level("alpha", "copy", True, cls=cls, **kw), "strong")
-                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+                with mock.patch("doctor.managed_hooks", return_value=None):
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
         # The renderer sees composed resources. The guard reads its naming
         # rule from the runtime itself, even when the matcher would fit.
         ext["adds"]["resources"] = {"mcp": d["resources"].pop("mcp")}
@@ -729,7 +735,8 @@ class Barrier(Tree):
             self.assertEqual(P.sandbox_level("alpha", "copy", True, self.conf, self.root, cls=cls), "strong")
             with (mock.patch.object(P, "PROVIDERS", self.root),
                   mock.patch("member_sandbox.probe", return_value=(True, "")) as probe):
-                self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
+                with mock.patch("doctor.managed_hooks", return_value=None):
+                    self.assertEqual(rolecard.dispatch_sandbox("alpha", "copy", cls), "strong")
                 probe.assert_called_once_with("per_call")
             command = "qargi __guard --provider copy --project alpha --roles build"
             instance = {**member, "name": "worker", "class": cls, "model": "fixture", "barrier": {"guard_command": command}}

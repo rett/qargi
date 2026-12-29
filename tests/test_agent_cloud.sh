@@ -24,6 +24,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # verified, the effort override not. SHIP is a copy with neither verified.
 TOOL=$T/tool; mkdir -p "$TOOL"
 copy_tool "$SRC" "$TOOL"
+no_managed_settings "$TOOL"
 SHIPT=$T/ship; mkdir -p "$SHIPT"
 copy_tool "$SRC" "$SHIPT"
 # the checkout once had the cloud overrides unverified; the copy keeps that state so the refusal stays tested

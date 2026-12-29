@@ -620,6 +620,38 @@ class Config(unittest.TestCase):
                     got = P.touching({"repo": repo}, new, [old], P.owner_specs(entry))
                     self.assertEqual({os.fsdecode(n) for _, names in got for _, n in names}, {held[i] for i in want})
 
+    def test_a_submodule_that_gitmodules_hides_is_seen(self):
+        sub, draft = "locked/sub", ".qargi-drafts/x"
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.net") + args, check=True, capture_output=True, text=True).stdout.strip()
+
+            def commit(parent, *links):
+                git("read-tree", parent)
+                for path, oid in links:
+                    git("update-index", "--add", "--cacheinfo", "160000,%s,%s" % (oid, path))
+                return git("commit-tree", git("write-tree"), "-p", parent, "-m", "links")
+
+            def refused(says, check, *args):
+                with self.assertRaises(P.Refused) as c:
+                    check(ctx, *args)
+                self.assertRegex(c.exception.more, says)
+            git("init", "-q")
+            with open(os.path.join(repo, ".gitmodules"), "w") as f:
+                f.write("".join('[submodule "%s"]\n\tpath = %s\n\turl = ./x\n\tignore = all\n' % (p, p) for p in (sub, draft)))
+            git("add", "-A")
+            git("commit", "-q", "-m", "one")
+            old = git("rev-parse", "HEAD")
+            ctx = {"repo": repo, "form": P.contract(), "owner_first": ["locked/"], "name": "x"}
+            added, drafted = commit(old, (sub, old)), commit(old, (draft, old))
+            moved = commit(added, (sub, added))
+            self.assertEqual(git("diff-tree", "-r", "--name-only", old, added), "")                  # what git says without the option
+            for new, has in ((added, old), (moved, added)):
+                refused("the commit .* changes .*locked/sub", P.owner_first, has, new, [has])
+                refused("is a submodule", P.screen, new, [has])
+            refused("differ.* from origin's develop", P.owner_first, old, added, [added])            # no commit to send touches it, the tip has it
+            refused("holds the draft", P.drafts, drafted, [old])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

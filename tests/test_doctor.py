@@ -1143,7 +1143,7 @@ class MemberSandbox(Base):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(mock.patch.object(D, "hook_settings", return_value=(["/none"], [], [])))   # never this host's own settings
+        self.enterContext(mock.patch.object(D, "hook_settings", return_value=(["/none"], [], [], [])))   # never this host's own settings
 
     def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, outer=None, leaks=(True, "")):
         results = [per_call, nested] if process is None else [per_call, process, nested]
@@ -1286,6 +1286,7 @@ class MemberSandbox(Base):
             self.assertIn("Not seen from here: a start with --settings", row["detail"])
         for files in ({"user.json": "{nope"}, {"user.json": '{"disableAllHooks": "true"}'}, {"repo/.claude/settings.json": "[]"}):
             self.assertEqual(self.managed(files)["managed-hooks"]["status"], "unknown", files)
+        self.assertIn("disableAllHooks is neither true nor false", self.managed({"user.json": '{"disableAllHooks": "true"}'})["managed-hooks"]["detail"])
         row = self.managed({}, repo=False)["managed-hooks"]
         self.assertEqual(row["status"], "unknown")
         self.assertIn("the repository of project app (repo.path) cannot be looked at", row["detail"])
@@ -1299,9 +1300,89 @@ class MemberSandbox(Base):
         self.managed({"repo/.claude/settings.json": '{"disableAllHooks": true}'})
         with open(os.path.join(os.environ["QARGI_CONF"], "projects", "other.json"), "w") as f:
             json.dump({"repo": {"path": self.t + "/none"}}, f)
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "odd.json"), "w") as f:
+            json.dump({"repo": {"path": self.t + "/etc/repo/.claude/settings.json"}}, f)
+        problems, absent = [], []
+        self.assertEqual(D.project_repos(None, problems, absent), {"app": self.t + "/etc/repo"})
+        self.assertEqual((problems, absent), (["the repository of project odd (repo.path) cannot be looked at"], ["other"]))
+        problems, absent = [], []
+        self.assertEqual(D.project_repos("other", problems, absent), {})
+        self.assertEqual((problems, absent), (["the repository of project other (repo.path) cannot be looked at"], []))
+        with mock.patch.object(D, "hook_settings", return_value=(["/x"], [], [], ["other"])):
+            row = D.managed_hooks("claude-code")
+        self.assertEqual(row["status"], "ok")
+        self.assertIn("no repository is there for other", row["detail"])
+
+    def test_the_settings_of_the_worktrees_count(self):
+        repo, tree = self.t + "/etc/repo", self.t + "/tree"
+        self.managed({"repo/x": ""})
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        for args in (("init", "-q"), ("commit", "-q", "--allow-empty", "-m", "x"), ("worktree", "add", "-q", tree)):
+            subprocess.run(["git", "-C", repo, *args], check=True, env=env)
         problems = []
-        self.assertEqual(D.project_repos(None, problems), {"app": self.t + "/etc/repo"})
-        self.assertEqual(problems, ["the repository of project other (repo.path) cannot be looked at"])
+        self.assertEqual([os.path.realpath(t) for t in D.worktrees("app", repo, problems)], [os.path.realpath(tree)])
+        os.makedirs(tree + "/.claude")
+        with open(tree + "/.claude/settings.local.json", "w") as f:
+            f.write('{"disableAllHooks": true}')
+        spec = {"keys": [{"key": "/disableAllHooks", "in": "own"}], "sources": {"own": [{"project": ".claude/settings.local.json"}]}}
+        self.project(models={"provider": {"local": "claude-code"}}, repo={"path": repo})
+        looked, values, problems, _ = self.SOURCES(spec, "app")
+        self.assertEqual(([(os.path.realpath(p), on) for p, _, on in values], problems), ([(os.path.realpath(tree) + "/.claude/settings.local.json", True)], []))
+        self.assertIn("app and its worktrees (directories: 1)", looked[0])
+        shutil.rmtree(repo + "/.git")
+        with open(repo + "/.git", "w") as f:
+            f.write("gitdir: /nowhere\n")
+        self.assertEqual(D.worktrees("app", repo, problems), [])
+        self.assertEqual(problems, ["the worktrees of project app cannot be listed"])
+
+    def test_the_worktrees_are_found_from_any_kind_of_repository(self):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        repo, tree, bare, other = (os.path.realpath(self.t) + n for n in ("/r", "/tree", "/b.git", "/shut/other"))
+
+        def git(where, *args):
+            subprocess.run(["git", "-C", where, *args], check=True, env=env, capture_output=True)
+
+        def found(path):
+            problems = []
+            return D.worktrees("app", path, problems), problems
+
+        os.makedirs(repo + "/sub")
+        os.makedirs(repo + "x")
+        self.assertEqual(found(repo + "x"), ([], []))
+        git(repo, "init", "-q")
+        open(repo + "/sub/x", "w").close()
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "x")
+        git(repo, "worktree", "add", "-q", tree)
+        self.assertEqual(found(repo + "/sub"), ([repo, tree, tree + "/sub"], []))
+        self.assertEqual(found(tree), ([repo], []))
+        git(repo, "clone", "-q", "--bare", repo, bare)
+        git(bare, "worktree", "add", "-q", "-b", "o", other)
+        self.assertEqual(found(bare), ([other], []))
+        with mock.patch.dict(os.environ, GIT_DIR=bare, GIT_WORK_TREE=other):
+            self.assertEqual(found(repo), ([tree], []))
+        away, linked, cored, there = (os.path.realpath(self.t) + n for n in ("/away", "/linked", "/cored", "/there"))
+        git(self.t, "clone", "-q", "--separate-git-dir", away + ".git", repo, away)
+        git(away, "worktree", "add", "-q", "-b", "l", linked)
+        self.assertEqual(found(away), ([linked], []))
+        self.assertEqual(found(away + "/sub"), ([away, linked, linked + "/sub"], []))
+        trees, problems = found(linked)                                  # nothing in the repository names away
+        self.assertEqual((trees, len(problems)), ([away + ".git"], 1))
+        self.assertIn("the main work tree of project app cannot be found", problems[0])
+        git(self.t, "clone", "-q", repo, cored)
+        os.makedirs(there)
+        git(cored, "config", "core.worktree", there)
+        self.assertEqual(found(cored), ([there], []))
+        os.rename(tree, tree + "2")                                      # git still names the old place
+        trees, problems = found(repo)
+        self.assertEqual((trees, len(problems)), ([], 1))
+        self.assertIn("cannot be looked at (git worktree prune", problems[0])
+        if os.geteuid():
+            os.chmod(os.path.dirname(other), 0)
+            self.addCleanup(os.chmod, os.path.dirname(other), 0o700)
+            self.assertEqual((found(bare)[0], len(found(bare)[1])), ([], 1))
+            self.assertFalse(D.not_there(other))
+        self.assertTrue(D.not_there(self.t + "/none/x"))
 
     def test_a_settings_file_of_undocumented_layout_counts_only_when_it_says_true(self):
         for text, status in (("{}", "unknown"), ('{"allowManagedHooksOnly": false}', "unknown"), ('{"allowManagedHooksOnly": true}', "warn")):

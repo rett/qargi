@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import shlex
@@ -2432,6 +2433,35 @@ class Cleanup(Integration):
                 self.assertIn('ownership mismatch', out)
                 self.assertEqual(kept, snapshot())
                 self.assertTrue(self.run.exists())
+
+    def test_clean_keeps_a_hidden_submodule_that_the_patches_lack(self):
+        """git leaves a submodule out of a patch when .gitmodules says `ignore = all`, unless the command says otherwise."""
+        for option, kept in (((), True), (("--ignore-submodules=none",), False)):
+            with self.subTest(option=option):
+                self.prepare()
+                self.collect()
+                clone, patches = self.run / "clone", self.run / "out/patches"
+                (clone / ".gitmodules").write_text('[submodule "s"]\n\tpath = s\n\turl = https://example.invalid/s\n\tignore = all\n')
+                (clone / "s").mkdir()
+                self.git("add", ".gitmodules", repo=clone)
+                self.git("update-index", "--add", "--cacheinfo", "160000," + self.sha + ",s", repo=clone)
+                self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid",
+                         "commit", "-q", "--amend", "--no-edit", repo=clone)
+                for old in patches.iterdir():
+                    old.unlink()
+                self.git("format-patch", "--binary", *option, "-o", str(patches), self.sha + "..HEAD", repo=clone)
+                mail, = patches.iterdir()
+                self.assertEqual("160000" in mail.read_text(), not kept)
+                sha = self.git("rev-parse", "HEAD", repo=clone)
+                manifest = self.run / "out/manifest.json"
+                manifest.write_text(re.sub("[0-9a-f]{40}", sha, manifest.read_text()))
+                self.verify()
+                self.cmd("local", "close", self.run, "--applied-by-am")
+                if kept:
+                    self.assertIn("outside the collected history", self.cmd("local", "clean", self.run, ok=False))
+                    self.assertEqual(self.git("rev-parse", "HEAD:s", repo=clone), self.sha)
+                self.cmd("local", "clean", self.run, *["--discard"] * kept)
+                self.assertFalse(self.run.exists())
 
     def test_prepared_submodule_cleanup(self):
         dep = self.root / 'dep'

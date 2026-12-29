@@ -493,11 +493,14 @@ def full(ctx, sha, what):
     return sha
 
 
+SUBMODULES_TOO = "--ignore-submodules=none"   # .gitmodules can hide one
+
+
 def changed_by(ctx, c, *paths):
     """What the commit C changes against every parent, as {(mode, blob, path)}, the blob all zeros for a path taken out; the rest of a merge came with a parent."""
     parents, sets = commit_of(ctx, c)[1], []
     for p in parents or [None]:
-        f = git(ctx, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", *([p, c] if p else ["--root", "--no-commit-id", c]), "--", *paths).split(b"\0")
+        f = git(ctx, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", SUBMODULES_TOO, *([p, c] if p else ["--root", "--no-commit-id", c]), "--", *paths).split(b"\0")
         sets.append({(m.split()[1].decode(), m.split()[3].decode(), n) for m, n in zip(f[::2], f[1::2])})
     return set.intersection(*sets)
 
@@ -561,7 +564,7 @@ def owner_first(ctx, dev, new, without):
         return
     for c, names in touching(ctx, new, without, paths):
         raise shape("owner-first", "the commit %s changes %s: the owner sends a change there first" % (c, ", ".join(ascii(os.fsdecode(n)) for _, n in names[:5])))
-    names = git(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", dev, new, "--", *paths).split(b"\0")[:-1]
+    names = git(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", SUBMODULES_TOO, dev, new, "--", *paths).split(b"\0")[:-1]
     if names:
         raise shape("owner-first", "%s differ(s) from origin's develop (%s): the owner sends a change there first; when origin is ahead, qargi feature sync brings it in" % (", ".join(ascii(os.fsdecode(n)) for n in names[:5]), dev))
 

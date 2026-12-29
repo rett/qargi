@@ -7,7 +7,7 @@ import os
 # hermetic removes QARGI_*, this test-only switch included.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import ctypes, fcntl, io, json, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest, uuid
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1231,6 +1231,38 @@ class NoneRunner(StepBase):
             self.assertIn(n, names)
         self.assertEqual(self.step('test "$(pwd -P)" = "%s" && test "$(cat tracked.txt)" = tracked && read x || test -z "$x"' % self.clone, none)["reason"], None)
 
+    def test_the_output_is_kept_whatever_the_step_does_with_it(self):
+        none = G.parse_profile(G.NONE_BYTES)
+        for profile in [none] + ([G.parse_profile(G.DEFAULT_BYTES)] if G.probe_namespaces()[0] else []):
+            with self.subTest(profile["id"]):
+                with open(self.log, "w") as f:
+                    f.write("an earlier step\n")
+                r = self.step("echo one; : > /proc/self/fd/1; truncate -s 0 /proc/self/fd/1 2>/dev/null || true; echo two > /dev/stdout; echo three >&2", profile)
+                self.assertEqual((r["reason"], self.logtext), (None, "an earlier step\none\ntwo\nthree\n"))
+                self.assertEqual(self.step("seq 1 200000", profile)["reason"], None)                  # more than a pipe holds
+                self.assertEqual(self.logtext, "".join("%d\n" % n for n in range(1, 200001)))
+
+    def test_a_writer_that_escaped_the_session_holds_nothing_up(self):
+        word = "endless-" + uuid.uuid4().hex   # wait_gone reads the command lines of the whole machine
+        r = self.step("setsid sh -c 'while echo %s; do :; done' & sleep 0.3" % word, G.parse_profile(G.NONE_BYTES))
+        self.assertIn(r["reason"], (None, "left-processes"))
+        self.assertTrue(wait_gone(word))   # its pipe has no reader any more; a gate that waited for it would never come here
+
+    def test_a_log_that_takes_no_more_fails_the_step(self):
+        if not os.path.exists("/dev/full"):
+            self.skipTest("no /dev/full here")
+        none = G.parse_profile(G.NONE_BYTES)
+        view = self.view(none)
+        fd = os.open("/dev/full", os.O_WRONLY)
+        self.addCleanup(os.close, fd)
+        env = G.step_env(none, {"PATH": SYS_PATH}, view.private_home, view.private_tmp, gate_vars(pins=self.pins))
+        r = G.run_step(none, view, ["sh", "-c", "seq 1 200000; exit 0"], env, fd)
+        self.assertEqual((r["reason"], r["exit"]), ("error", 0), r)
+        self.assertIn("cannot be written to the log", r["detail"])
+        r = G.run_step(none, view, ["sh", "-c", "echo x; exit 5"], env, fd)
+        self.assertEqual((r["reason"], r["exit"]), ("exit", 5))
+        self.assertIn("cannot be written to the log", r["detail"])
+
     def test_a_setsid_less_background_and_a_new_process_group_are_left_processes_and_killed(self):
         none = G.parse_profile(G.NONE_BYTES)
         r = self.step("sleep 4101.5 </dev/null >/dev/null 2>&1 &", none)
@@ -1381,7 +1413,9 @@ class Live(StepBase):
         self.assertFalse(alive("sleep 4205.5"))
 
     def test_a_traced_main_process_that_a_signal_stops_is_a_failure_with_that_signal(self):
-        r = self.step("exec python3 -c 'import ctypes, os; ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
+        # A step inherits what the caller of the suite does with the signal, and a blocked one stops nothing.
+        r = self.step("exec python3 -c 'import ctypes, os, signal; signal.signal(10, signal.SIG_DFL); signal.pthread_sigmask(signal.SIG_UNBLOCK, {10}); "
+                      "ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
         self.assertEqual(r["exit"], 138)
         self.assertNotEqual(r["reason"], "error")
 

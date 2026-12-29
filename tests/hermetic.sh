@@ -179,6 +179,13 @@ release_lock() {
 # top-level directory of the repository is added here once (tests/test_tool_copy.sh fails until it is, or is named there as not needed);
 # tests/hermetic.py reads this line.
 TOOL_DIRS="agents bin lib roles skills provision contract canon methodologies packs catalog VERSION"
+# no_managed_settings TOOL: the definition of claude-code in this copy of the tool looks for the administrator's settings in a directory that is not there, so
+# that those of the host decide no answer of `agent for`, `local prepare` or doctor.
+no_managed_settings() {
+  local f=$1/lib/providers/claude-code.json
+  jq --arg none "$HERMETIC/none" '.barrier.hook_settings.sources.managed |= map(if (.path // .dir // "") | startswith("/") then with_entries(if .key == "path" or .key == "dir" then .value = $none + .value else . end) else . end)' \
+    "$f" > "$f.new" && mv "$f.new" "$f"
+}
 # copy_tool SRC DEST [NAME...]: copies the entries of TOOL_DIRS that exist in SRC (or only the NAMEs given) into DEST, made if missing, and lets the copy
 # use the bytecode cache of the suite run (link_bytecode).
 copy_tool() {

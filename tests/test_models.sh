@@ -4,7 +4,8 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TABLE=$PWD/lib/model-defaults.json
+T=$(mktemp -d); fail=0; DA=$T/tool/bin/qargi; TABLE=$PWD/lib/model-defaults.json
+copy_tool "$PWD" "$T/tool"; no_managed_settings "$T/tool"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh

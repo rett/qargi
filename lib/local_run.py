@@ -2955,7 +2955,7 @@ def collected_source(gd, saved, base, applied):
             return None
         previous = commit
     with tempfile.TemporaryDirectory(dir=gd) as tmp:
-        inspection_git(gd, gd, ["format-patch", "-q", "--binary", "--numbered-files", "-o", tmp, span])
+        inspection_git(gd, gd, ["format-patch", "-q", "--binary", "--ignore-submodules=none", "--numbered-files", "-o", tmp, span])
         for n, expected in enumerate(series, 1):
             if file_sha256(os.path.join(tmp, str(n))) != expected:
                 return None

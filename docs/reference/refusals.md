@@ -139,6 +139,7 @@ compares them with that page.
 | [`member-run-owner-record`](#member-run-owner-record) | guard | 2 | live | The record of the agents and their runs is readable and writable |
 | [`member-agent-id`](#member-agent-id) | guard | 2 | live | The hook's input names the agent that makes the call |
 | [`member-managed`](#member-managed) | guard | 2 | live | Under a managed hook every call is tied to one registered member, or refused |
+| [`member-managed-shared`](#member-managed-shared) | guard | 2 | live | Under a managed hook the directory of the session belongs to one project |
 | [`member-managed-record`](#member-managed-record) | guard | 2 | live | Under a managed hook the records that say what a member may do are readable and valid |
 | [`member-managed-hook`](#member-managed-hook) | guard | 2 | live | A managed hook hands over what the guard finds the member by |
 | [`member-managed-variable`](#member-managed-variable) | guard | 2 | live | Under a managed hook a command outside the envelope expands no variable the hook does not see |
@@ -1222,7 +1223,17 @@ compares them with that page.
 - Fields: none.
 - Message: `a managed hook's call cannot be tied to one registered member`
 - Next, for a lead: report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project
-- Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-shared
+
+- Rule: Under a managed hook the directory of the session belongs to one project.
+- Why: two projects registered on one repository both claim a session started there, and the member of one of them could be judged by the rules of the other.
+- Exit 2, live.
+- Fields: none.
+- Message: `the session's directory belongs to more than one project`
+- Next, for a lead: report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
 
 ### member-managed-record
 
@@ -1251,8 +1262,8 @@ compares them with that page.
 - Exit 2, live.
 - Fields: none.
 - Message: `the command expands a variable the managed hook does not see`
-- Next, for a lead: write the value out, or set the variable in the same command before its first use; text that only holds a $NAME goes to a file with your file tool
-- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+- Next, for a lead: write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); put a test or a print of it in a call of its own; text that only holds a $NAME goes to a file with your file tool
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state
 

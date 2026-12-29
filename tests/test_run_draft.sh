@@ -43,7 +43,7 @@ draft() {
   b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     git add -A && git commit -q -m "Draft the pack" -m "The draft the task asked for, under .qargi-drafts/." \
-    && mkdir -p "$r/out/patches" && git format-patch -q --binary -o "$r/out/patches" "$b..HEAD" \
+    && mkdir -p "$r/out/patches" && git format-patch -q --binary --ignore-submodules=none -o "$r/out/patches" "$b..HEAD" \
     && git log --reverse --format='%H%x09%s' "$b..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
          | {status:"DONE", done:{command:"true", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"draft", why:"one", commits:($c|map(.sha))}]}' > "$r/out/manifest.json" \
     && echo "# series" > "$r/out/series.md" )
@@ -216,6 +216,16 @@ draft "$R5" && apply "$R5" || no "setup: the run with no SCOPE was not applied"
 out=$(IMP skill "$R5" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'records no SCOPE' <<<"$out" && [ "$(plans)" = 0 ] \
   && ok "a run whose task block records no SCOPE has no draft inside one (outside-scope)" || no "no scope: rc=$rc $out"
+
+# --- a submodule in the series and in the applied commit, which the .gitmodules of the lead's checkout hides (ignore = all): the two are compared with it
+R6=$(prep hidden '.qargi-drafts/skills/demo/**' .gitmodules vendor/lib) || exit 1
+mkdir -p "$R6/clone/.qargi-drafts/skills/demo" "$R6/clone/vendor/lib"; printf '%b' "$SKILL_MD" > "$R6/clone/.qargi-drafts/skills/demo/SKILL.md"
+printf '[submodule "lib"]\n\tpath = vendor/lib\n\turl = https://example.invalid/lib\n\tignore = all\n' > "$R6/clone/.gitmodules"
+git -C "$R6/clone" update-index --add --cacheinfo "160000,$(git -C "$A" rev-parse develop),vendor/lib"
+draft "$R6" && apply "$R6" || no "setup: the run with the hidden submodule was not applied"
+grep -q '^new file mode 160000' "$R6"/out/patches/*.patch || no "setup: the series does not hold the submodule"
+cp "$R6/clone/.gitmodules" "$A/.gitmodules"; out=$(IMP skill "$R6" .qargi-drafts/skills/demo 2>&1); rc=$?; rm "$A/.gitmodules"
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "a run whose series holds a submodule that .gitmodules hides is of the generation its apply built" || no "hidden submodule: rc=$rc $out"
 
 # --- a verified series whose bytes differ from the applied one only in whitespace (the same stable patch ids) is another generation: the
 # saved copy stands for the generation a later attempt of the run verifies (the lifecycle refuses a changed OUT of the same attempt)

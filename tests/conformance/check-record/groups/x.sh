@@ -146,3 +146,27 @@ fx_X11() { # gc-subjects usage: --repo is required, and there is no --force
   gate gc-subjects --force
   x_usage "gc-subjects --force"
 }
+
+fx_X12() { # ERRATA.md E4 condition 7: a tree with a gitlink (mode 160000), below the top directory, is refused by run and by merge
+  local idx=$W/gitlink.idx tree s refs left MGR
+  mkfixrepo
+  mkchecks 'a true\n'
+  GIT_INDEX_FILE=$idx cr_git -C "$REPO" read-tree "$S1" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" update-index --add --cacheinfo "160000,$B0,deep/er/sub" &&
+    tree=$(GIT_INDEX_FILE=$idx cr_git -C "$REPO" write-tree) &&
+    s=$(cr_git -C "$REPO" commit-tree "$tree" -p "$S1" -m 'a submodule') || fail "cannot build the subject with a gitlink"
+  cr_git -C "$REPO" update-ref refs/heads/dev "$S1" && cr_git -C "$REPO" update-ref refs/heads/feat "$s" || fail "cannot set the branches"
+  refs=$(cr_git -C "$REPO" for-each-ref)
+  snap_ledger
+  gate run --commit "$s" --checks "$CHECKS"
+  x_usage "run on a tree with a gitlink"
+  x_nochange "run on a tree with a gitlink"
+  MGR=(bash "$CR_DIR/mergers/conforming.sh" --repo "$REPO" --into refs/heads/dev --from refs/heads/feat --marker "$W/marker" --log "$W/merger.log" --expect-tree '{expect-tree}')
+  gate merge --into dev --from feat --checks "$CHECKS" -- "${MGR[@]}"
+  x_usage "merge of a tree with a gitlink"
+  x_nochange "merge of a tree with a gitlink"
+  expect_no_file "$W/marker" "the merger ran (its marker)"
+  expect_eq "$(cr_git -C "$REPO" for-each-ref)" "$refs" "the refs of the repository"
+  left=$(find "$PR" -mindepth 1 2>/dev/null) || :
+  expect_eq "$left" "" "what is left below the private root"
+}

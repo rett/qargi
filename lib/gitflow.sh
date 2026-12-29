@@ -1468,7 +1468,7 @@ merge_forget() { local k; for k in "$@"; do rm -f "$DA_STATE/conflicts/$PROJ-$k.
 draft_paths() {
   local raw f
   DRAFT_N=0 DRAFT_FILES=''
-  raw=$(set -o pipefail; g diff --name-only --no-renames --diff-filter=d -z "$@" -- | tr '\n\000' '?\n') || return 1
+  raw=$(set -o pipefail; g diff --ignore-submodules=none --name-only --no-renames --diff-filter=d -z "$@" -- | tr '\n\000' '?\n') || return 1
   while IFS= read -r f; do
     case $f in .qargi-drafts|.qargi-drafts/*) ;; *) continue;; esac
     DRAFT_N=$((DRAFT_N + 1))
@@ -1974,7 +1974,7 @@ move_ref() {
 # no_merge_base A B -> 0 when the branches A and B share no history (git merge-base finds nothing, exit 1: for example a master that is
 # one parentless snapshot commit); a missing ref is not that (it fails the other way)
 no_merge_base() { local rc=0; g merge-base "$1" "$2" >/dev/null 2>&1 || rc=$?; [ "$rc" = 1 ]; }
-# what a merge would bring in, for the plan the person approves: BASE BRANCH. With no merge base the files are the difference of the two
+# what a merge would bring in, for the plan the person approves: BASE BRANCH. A submodule that .gitmodules sets to `ignore = all` is listed too. With no merge base the files are the difference of the two
 # trees (git diff BASE...BRANCH has nothing to compare with and stops with "no merge base")
 show_incoming() {
   local base=$1 br=$2 n range="$1...$2"
@@ -1984,11 +1984,11 @@ show_incoming() {
   g log --format='    %h %s' "$base..$br" | head -30
   [ "$n" -le 30 ] || echo "    ... and $((n - 30)) more"
   # shellcheck disable=SC2086  # RANGE is one range or two refs
-  echo "  files changed: $(g diff --shortstat $range | sed 's/^ *//')"
+  echo "  files changed: $(g diff --ignore-submodules=none --shortstat $range | sed 's/^ *//')"
   # shellcheck disable=SC2086
-  g diff --name-only $range | head -30 | sed 's/^/    /'
+  g diff --ignore-submodules=none --name-only $range | head -30 | sed 's/^/    /'
   # shellcheck disable=SC2086
-  [ "$(g diff --name-only $range | wc -l)" -le 30 ] || echo "    ... (more files)"
+  [ "$(g diff --ignore-submodules=none --name-only $range | wc -l)" -le 30 ] || echo "    ... (more files)"
 }
 # backlog_path -> the file the answer backlog.file names, as a path (~/ expanded, a relative path taken from the repository), or nothing when it is unset
 backlog_path() {
