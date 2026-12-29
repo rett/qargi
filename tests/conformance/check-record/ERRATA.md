@@ -52,10 +52,15 @@ Part of qargi's owner hardware-keys work: CI verifies the commit that first esta
 
 The number E3 is not used. This erratum closes faults a review found in the frozen text and in the reference verifier. Each condition only refuses more.
 
-**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1).
+**Frozen text it narrows.** `spec.md` sections 3 and 10.3 (condition 1) and 11.4, items 6 and 7 (condition 2).
 
 **Conditions**, all binding:
 
 1. **Env ids.** An env id is not `.` and not `..`: it names a directory of the ledger and of the mirror. A trust set that lists one is invalid, a record that names one is invalid, and a call that names one is a usage error. Fixture Y29.
+2. **A record lies where it belongs.** CI rejects a commit when a file of the record ref of its tree does not belong at its place, under any base, checks digest, env and principal of the ref. A file belongs at its place when it is one of two:
+   - a record: its name is `NNNN.RESULT.json`, its bytes are at most 1 MiB and the canonical JSON of their own parse, its fields follow section 8, and its `key.tree`, `key.base` (null as `root`), `key.checks_digest`, `key.env`, `runner.signer`, `seq` and `result` are the tree of the ref, the four directories of its path and the two parts of its name;
+   - a signature, by its name alone: `NNNN.RESULT.json.sig`.
+
+   No valid signature is needed for this comparison. Without it a record that item 7 looks for can be moved to a place that item 6 does not read, for example another env, and its fail is hidden. Fixtures O24 to O26.
 
 **No new pass path.** Every condition adds a refusal, and none replaces or relaxes a rule of the frozen text. A run, a record, a commit or a call that was refused before is refused still.

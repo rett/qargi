@@ -274,7 +274,7 @@ class World:
             tip = c
         return tip
 
-    def ci_both(self, commit, digest, env='none', accepted=True, verdict=None, target=None):
+    def ci_both(self, commit, digest, env='none', accepted=True, verdict=None, target=None, says=()):
         res, tree, base = self.git.ci(commit, digest, env, target=target)
         args = ['ci', '--repo', self.repo, '--commit', commit, '--digest', digest, '--env', env]
         if target:
@@ -286,6 +286,9 @@ class World:
         if verdict is not None:
             self.tc.assertEqual(res.verdict, verdict, '\n'.join(res.reasons + res.notes))
             self.tc.assertIn('verdict=%s ' % verdict, last)
+        for text in says:
+            self.tc.assertIn(text, '\n'.join(res.reasons))
+            self.tc.assertIn(text, out)
         return res
 
 
@@ -1589,6 +1592,64 @@ class CiAcceptance(unittest.TestCase):
         self.w.push(self.tree, dict(self.files(A, key), **{'README': b'x\n'}))
         res = self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass')
         self.assertTrue(any('outside the layout' in r for r in res.reasons))
+
+    def test_a_moved_record_is_seen(self):
+        """O24, O25: a file of the mirror that says another place than its own rejects, whatever place that is, and with its .sig
+        beside it or not."""
+        pa, pb = self.w.checks(b'a false\n'), self.w.checks(b'b true\n')
+        ka, outa = self.w.run('fail', private=pa)
+        kb, _ = self.w.run('pass', private=pb, principal=B, known=[d for _, d, _ in outa])
+        a, b = self.files(A, ka), self.files(B, kb)
+        here = '%s/%s/none/%s/' % (ka.base, ka.digest, A)
+        for there, says in (('%s/%s/zzz/%s/' % (ka.base, ka.digest, A), 'it says the env none, not zzz'),
+                            ('root/%s/none/%s/' % (ka.digest, A), 'it says the base %s, not root' % ka.base),
+                            ('%s/%s/none/%s/' % (self.w.b1, ka.digest, A), 'it says the base %s, not %s' % (ka.base, self.w.b1)),
+                            ('%s/%s/zzz/%s/' % (ka.base, 'c' * 64, A), 'it says the checks digest %s, not %s, the env none' % (ka.digest, 'c' * 64)),
+                            ('%s/%s/zzz/nobody/' % (ka.base, ka.digest), 'it says the env none, not zzz, the signer %s, not nobody' % A)):
+            with self.subTest(there):
+                moved = {p.replace(here, there): d for p, d in a.items()}
+                self.w.push(self.tree, dict(moved, **b))
+                self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict='pass', says=[there, says])
+                self.w.push(self.tree, dict({p: d for p, d in moved.items() if not p.endswith('.sig')}, **b))
+                self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict='pass', says=[there, says])
+        copy = dict(a, **{here.replace('/none/', '/zzz/') + '0003.pass.json': a[here + '0001.fail.json']})
+        self.w.push(self.tree, dict(copy, **b))                                         # a second copy beside the record itself
+        self.w.ci_both(self.w.s1, kb.digest, accepted=False, says=['the env none, not zzz, the seq 1, not 3, the result fail, not pass'])
+
+    def test_records_of_another_tree(self):
+        """The records of tree(B1), whole and signed, in the ref of tree(S1)."""
+        other, out = self.w.run('fail', commit=self.w.b1)
+        key, _ = self.w.run('pass', known=[d for _, d, _ in out])
+        files = {p.replace('/none/', '/abc123def456/'): d for p, d in self.files(A, other).items()}
+        self.w.push(self.tree, self.files(A, key), dict(self.files(A, key), **files))
+        self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass',
+                       says=['it says the tree %s, not %s, the env none, not abc123def456' % (other.tree, self.tree)])
+
+    def test_a_file_that_is_no_record_is_seen(self):
+        """O26: under a place the verdicts do not read, a record cut short, changed or renamed rejects; so does any other name."""
+        key, _ = self.w.run('pass')
+        good = self.files(A, key)
+        fail, _ = self.w.run('fail', private=self.w.checks(b'a false\n'), env='abc123def456')
+        away = self.files(A, fail)
+        self.w.push(self.tree, dict(good, **away))
+        self.w.ci_both(self.w.s1, key.digest, accepted=True, verdict='pass')          # a fail of another env, whole and in its place
+        at = '%s/%s/abc123def456/%s/' % (fail.base, fail.digest, A)
+        rec = away[at + '0001.fail.json']
+        for name, data, says in (('0001.fail.json', rec[:-9], 'it is not canonical JSON'),
+                                 ('0001.fail.json', b'', 'it is not canonical JSON'),
+                                 ('0001.fail.json', b'[' * 200000, 'it is not canonical JSON'),
+                                 ('0001.fail.json', rec + b'\n', 'it is not the canonical JSON of its own parse'),
+                                 ('0001.fail.json', b'[]', 'does not belong at its place'),
+                                 ('0001.fail.json', rec.replace(b'"tree_prev":"', b'"tree_prev":"x'), 'tree_prev is neither null nor a hex64'),
+                                 ('0001.fail.json', b' ' * (C.MAX_RECORD + 1), 'it is larger than'),
+                                 ('0001.fail.json.log', rec, 'its name is not that of a record or of a signature'),
+                                 ('.0001.fail.json', rec, 'its name is not that of a record or of a signature'),
+                                 ('lock', b'', 'its name is not that of a record or of a signature'),
+                                 ('x\nci accepted verdict=pass', b'', 'x\\nci accepted verdict=pass')):
+            with self.subTest(name=name, says=says):
+                files = {p: d for p, d in away.items() if '0001.' not in p}
+                self.w.push(self.tree, dict(good, **files, **{at + name: data}))
+                self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=[says])
 
     def test_mirror_unit(self):
         m = C.Mirror({'root/%s/none/%s/0000.pending.json' % ('a' * 64, A): b'{}', 'root/x/none/%s/y' % A: b'',

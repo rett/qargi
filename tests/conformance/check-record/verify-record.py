@@ -142,7 +142,10 @@ def strict_load(data):
         text = data.decode('ascii')
     except UnicodeDecodeError:
         raise ValueError('a byte outside ASCII')
-    return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
+    try:
+        return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
+    except RecursionError:
+        raise ValueError('nested too deep')
 
 
 def sha256(data):
@@ -747,10 +750,10 @@ def standalone(entries, rec, ctx):
     rec.data, rec.sha = data, sha256(data)
     try:
         obj = strict_load(data)
-    except ValueError as ex:
+        if canonical(obj) != data:
+            return ['not the canonical JSON of its own parse']
+    except (ValueError, RecursionError) as ex:
         return ['not JSON of check-record/1 (%s)' % ex]
-    if canonical(obj) != data:
-        return ['not the canonical JSON of its own parse']
     rec.obj = obj
     p = record_problems(obj, rec.sha)
     if p:
@@ -1074,6 +1077,45 @@ class Mirror:
                 self.records[sha256(data)] = data
 
 
+PLACE = ('the tree', 'the base', 'the checks digest', 'the env', 'the signer', 'the seq', 'the result')
+
+
+def _misplaced_record(data, place):
+    """Why the bytes DATA are no record of PLACE (the values of PLACE's names, the base as `root` or an oid), or None."""
+    if len(data) > MAX_RECORD:
+        return 'it is larger than %d bytes' % MAX_RECORD
+    try:
+        obj = strict_load(data)
+        if canonical(obj) != data:
+            return 'it is not the canonical JSON of its own parse'
+    except (ValueError, RecursionError) as e:
+        return 'it is not canonical JSON (%s)' % e
+    problems = record_problems(obj, sha256(data))
+    if problems:
+        return '; '.join(problems)
+    key = obj['key']
+    says = (key['tree'], key['base'] or 'root', key['checks_digest'], key['env'], obj['runner']['signer'], obj['seq'], obj['result'])
+    wrong = ['%s %s, not %s' % (what, a, b) for what, a, b in zip(PLACE, says, place) if a != b]
+    return 'it says ' + ', '.join(wrong) if wrong else None
+
+
+def misplaced(mirror, tree):
+    """[(path, why)] of the files of the mirror of TREE that do not belong where they lie (ERRATA.md E4). No signature is looked at:
+    tree_prev fixes the bytes of a record, so one that was moved out of sight still says where it belongs."""
+    out = []
+    for (base, digest, env), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()):
+            for name in sorted(entries):
+                m = REC_NAME.match(name)
+                if m:
+                    why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
+                else:
+                    why = None if SIG_NAME.match(name) else 'its name is not that of a record or of a signature'
+                if why:
+                    out.append(('/'.join((base, digest, env, principal, name)), why))
+    return out
+
+
 def record_set(git, commit):
     """{(path, blob oid)} of the record files of a record ref commit."""
     return {(path, oid) for mode, typ, oid, path in git.ls_tree(commit)
@@ -1216,8 +1258,12 @@ def cmd_ci(a, workdir):
         reasons.append('item 4: there is no record ref %s' % ref)
         return done('none')
     mirror = Mirror(git, tip)
-    if mirror.stray:
-        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(mirror.stray[:5]))
+    if mirror.stray:   # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
+        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
+    astray = misplaced(mirror, tree)
+    reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
+    if len(astray) > 5:
+        reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
     late = late_check(mirror, first_root(git, tip))
     word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, a.require_objects)
