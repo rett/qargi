@@ -61,6 +61,21 @@ out=$($F merge docs-site agent/drdev 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/drdev adds .qargi-drafts/skills/x.md under .qargi-drafts/' <<<"$out" && ! grep -q 'no merge base' <<<"$out" \
   && [ "$(git -C "$R" rev-parse docs-site)" = "$dsd" ] && ok "a branch with no history in common with the detached branch that carries a draft is refused draft-not-mergeable" || no "unrelated draft: rc=$rc $out"
 out=$($F merge docs-site develop 2>&1) && no "develop went into the detached branch" || ok "develop cannot be merged into it (only agent/* branches)"
+# a submodule that the .gitmodules of the checkout sets to `ignore = all`: git diff leaves it out, the plan and the draft gate do not
+link() { # name path: agent/NAME cut from docs-site with one commit that adds a submodule entry at PATH
+  local GIT_INDEX_FILE=$T/link.idx t c; export GIT_INDEX_FILE; rm -f "$GIT_INDEX_FILE"
+  git -C "$R" read-tree docs-site && git -C "$R" update-index --add --cacheinfo "160000,$(git -C "$R" rev-parse docs-site),$2" && t=$(git -C "$R" write-tree) \
+    && c=$(git -C "$R" commit-tree "$t" -p docs-site -m "task $1") && git -C "$R" branch "agent/$1" "$c"
+}
+printf '[submodule "%s"]\n\tpath = %s\n\turl = ./x\n\tignore = all\n' vendor/sub vendor/sub .qargi-drafts/sub .qargi-drafts/sub > "$R/.gitmodules"
+link sub1 vendor/sub; link sub2 .qargi-drafts/sub
+[ -z "$(git -C "$R" diff --name-only docs-site...agent/sub1)" ] && ok "(setup) git diff does not name the submodule" || no "setup: the submodule is not hidden"
+out=$($F merge docs-site agent/sub1 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "files changed: 1 file changed" <<<"$out" && grep -qx "    vendor/sub" <<<"$out" && ok "the plan of a merge names a submodule that .gitmodules hides" || no "hidden submodule in the plan: rc=$rc $out"
+out=$($F merge docs-site agent/sub2 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/sub2 adds .qargi-drafts/sub under .qargi-drafts/' <<<"$out" && [ "$(git -C "$R" rev-parse docs-site)" = "$dsd" ] \
+  && ok "and the draft gate refuses one under .qargi-drafts/" || no "hidden draft: rc=$rc $out"
+rm -f "$R/.gitmodules"; git -C "$R" branch -q -D agent/sub1 agent/sub2
 $F start theme >/dev/null 2>&1; task dd docs-site more.md
 out=$($F merge theme docs-site 2>&1) && no "the detached branch went into a feature" || { grep -q "detached branch" <<<"$out" && ok "the detached branch cannot be merged into a feature" || no "message: $out"; }
 out=$($F merge theme agent/dd 2>&1) && no "a task cut from the detached branch went into a feature" || { grep -q "would bring in history of docs-site" <<<"$out" && ok "nor a task cut from it, by history" || no "message: $out"; }

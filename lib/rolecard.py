@@ -238,13 +238,21 @@ def sandbox_state(project, runtime, cls):
     # A read-only run has no exception, so its level is that of the sandbox alone.
     attached = provider.sandbox_level(project, runtime, ok, cls="read-only") == "strong"
     if level == "strong":
-        return level, attached
+        why = hook_doubt(runtime, project) if dispatch.get("mode") == "in-session" else None
+        return "unknown (%s)" % why if why else level, attached
     if level == "weak":
         accepted = provider.sandbox_acceptance(project, runtime)
         if accepted:
             who = provider.vis(" ".join(accepted["by"].split()))
             return "weak (accepted by %s at %s)" % (who, accepted["at"]), attached
     return None, attached
+
+
+def hook_doubt(runtime, project):
+    """Why the hook that holds an in-session member to its sandbox may not run here (the managed-hooks row of qargi doctor), or None."""
+    import doctor
+    row = doctor.managed_hooks(runtime, project or None)
+    return None if row is None or row["status"] == "ok" else "qargi doctor, managed-hooks: " + " ".join(row["detail"].split())
 
 
 def dispatch_sandbox(project, runtime, cls):

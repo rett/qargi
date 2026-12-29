@@ -1016,7 +1016,7 @@ class RefusalCodes(HookCase):
         guard = {k: v for k, v in codes.items() if v["class"] == "guard"}
         self.assertEqual(sorted(guard), sorted(self.J.m.GUARD_NEXT))
         self.assertEqual(sorted(guard), sorted(["ro-write-outside", "ro-second-tree", "ro-env-restricted", "member-push", "member-lead-verb", "member-run-record",
-                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale", "member-managed", "member-managed-record",
+                                                "member-box-envelope", "member-box-run", "member-box-path", "member-hook-stale", "member-managed", "member-managed-shared", "member-managed-record",
                                                 "member-managed-hook", "member-managed-variable"]))
         for code, e in guard.items():
             self.assertEqual((e["exit"], e["status"], e["fields"]), (2, "live", {}), code)

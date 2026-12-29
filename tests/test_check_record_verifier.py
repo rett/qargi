@@ -331,6 +331,10 @@ class Pure(unittest.TestCase):
             v.parse_envs(b'no ne\n')
         with self.assertRaises(v.TrustError):
             v.parse_envs(b'none\r\n')
+        for dots in (b'.', b'..'):
+            with self.assertRaises(v.TrustError):
+                v.parse_envs(b'none\n' + dots + b'\n')
+        self.assertEqual(v.parse_envs(b'...\n.a\na..\n'), {'...', '.a', 'a..'})
         with self.assertRaises(v.TrustError):
             v.parse_profiles(b'none ' + b'0' * 64 + b'\n')
         with self.assertRaises(v.TrustError):
@@ -830,50 +834,114 @@ class CI(unittest.TestCase):
                 led.know(self.tree, max(tips)[1])
 
     def ci(self, dig=None, env='none', *extra):
-        rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', self.repo.s1,
-                                     '--digest', dig or digest(World.CHECKS), '--env', env, *extra)
+        rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', self.repo.s1, '--target', self.repo.b0,
+                                     '--require-objects', '--digest', dig or digest(World.CHECKS), '--env', env, *extra)
         last = out.strip().splitlines()[-1] if out.strip() else ''
         self.assertTrue(last.startswith('ci '), out + err)
         word = last.split()[2].split('=')[1]
         return rc, last.split()[1], word, out + err
 
+    def test_a_field_of_the_wrong_type_crashes_nothing(self):
+        """Each part of the ci mode that reads the records, on a record with one value of another kind, beside whole records."""
+        class Stored:   # the mirror's files as record_tree and blob show them; everything else is the repository's
+            def __init__(self, git, files):
+                self.git, self.files = git, files
+
+            def __getattr__(self, name):
+                return getattr(self.git, name)
+
+            def record_tree(self, rev):
+                return [('100644', 'blob', sha(d), p) for p, d in self.files.items()]
+
+            def blob(self, oid):
+                return next(d for d in self.files.values() if sha(d) == oid)
+
+        self.w.run('pass')
+        self.push(self.la)
+        self.fetch(self.lb)
+        self.w.run('pass', key=self.key(b'b true\n'), ledger=self.lb, checks_bytes=b'b true\n')
+        self.push(self.lb)
+        v = load_verifier()
+        real = v.Git(self.repo.path)
+        trust = v.Trust.from_rev(real, self.repo.b0, self.w.tmp)
+        good = next(p for p in self.files if p.endswith('/%s/0001.pass.json' % A))
+        rec, mkey = json.loads(self.files[good]), tuple(good.split('/')[:3])
+
+        def paths(x, at=()):
+            for k, y in x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, list) else ():
+                yield at + (k,)
+                yield from paths(y, at + (k,))
+        for path in paths(rec):
+            for value in (-7, 'x', True, [], {}, [[]]):
+                bad = json.loads(json.dumps(rec))
+                at = bad
+                for k in path[:-1]:
+                    at = at[k]
+                if at[path[-1]] == value:
+                    continue
+                at[path[-1]] = value
+                g = Stored(real, dict(self.files, **{good: canonical(bad)}))
+                m = v.Mirror(g, None)
+                late = v.late_check(m, None)
+                for s in m.records:
+                    late(s)
+                self.assertNotEqual(v.mirror_key_verdict(m, self.tree, mkey, trust, g, late)[0], 'pass', (path, value))
+                v.misplaced(m, self.tree)
+                self.assertFalse([w for w in v.principal_audit(m) if not w.startswith((A, B))], (path, value))
+
     def key(self, checks=None, env='none'):
         return self.w.key(dig=digest(checks or World.CHECKS), env=env)
 
     def test_accepted(self):
-        """O08; also with the checks file instead of the digest, and an explicit target."""
+        """O08; also with the checks file instead of the digest."""
         self.w.run('pass')
         self.push(self.la)
         rc, res, word, out = self.ci()
         self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
         rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', self.repo.s1, '--checks', self.w.checks_file,
-                                     '--target', self.repo.b0)
+                                     '--target', self.repo.b0, '--require-objects')
         self.assertEqual(rc, 0, out + err)
 
     def test_require_objects(self):
-        """D4: a record whose subject commit is not in the repository is invalid with --require-objects, and unchecked without it."""
+        """D4: a record whose subject commit is not in the repository is invalid."""
         ghost = 'f' * len(self.repo.s1)
         parents = self.w.parents
         self.w.parents = lambda c: [self.repo.b0] if c == ghost else parents(c)
         self.w.run('pass', commit=ghost, key=self.key())
         self.push(self.la)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
-        rc, res, word, out = self.ci(None, 'none', '--require-objects')
         self.assertEqual((rc, res, word), (1, 'rejected', 'invalid'), out)
         self.assertIn('is not in the repository', out)
 
-    def test_require_objects_present(self):
-        """D4: with the subject commit present, the flag changes nothing."""
-        self.w.run('pass')
-        self.push(self.la)
-        rc, res, word, out = self.ci(None, 'none', '--require-objects')
-        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
+    def test_target_and_require_objects_are_required(self):
+        """ERRATA.md E4: C2 is gated by a key that its own parent C1 brings. CI judges it against the real head B0, and a call that leaves
+        the target or the flag out decides nothing."""
+        w = self.w = World(self)                # B0 lists k-good only
+        self.repo, self.lb = w.repo, Ledger(os.path.join(w.tmp, 'L2'), w.keys, B)
+        files = dict(w.repo.b0_files, **{'.check-record/' + k: v for k, v in trust_files(w.keys, (A, B)).items()})
+        c1 = w.repo.commit(files, [w.repo.b0], 'C1')
+        c2 = w.repo.commit(dict(files, **{'a.txt': b'a\n'}), [c1], 'C2')
+        self.tree = w.repo.tree_of(c2)
+        w.run('pass', commit=c2, key=w.key(c2), ledger=self.lb)
+        self.push(self.lb)
+        args = ['ci', '--repo', w.repo.path, '--commit', c2, '--digest', digest(World.CHECKS)]
+        for extra, says in (([], '--target is missing'), (['--require-objects'], '--target is missing'),
+                            (['--target', '', '--require-objects'], '--target is missing'),
+                            (['--target', w.repo.b0], '--require-objects is missing')):
+            with self.subTest(extra=extra):
+                rc, out, err = w.verify(*args, *extra)
+                self.assertEqual((rc, out), (2, ''), err)
+                self.assertIn(says, err)
+        rc, out, err = w.verify(*args, '--target', w.repo.b0, '--require-objects')
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn('item 2', out)
+        self.assertIn('item 4', out)
 
     def test_item1_no_trust_set(self):
         """Y01: a commit on R0, whose trusted revision holds no trust set."""
         c = self.repo.commit({'tracked.txt': b'tracked\n', 'a.txt': b'a\n'}, [self.repo.r0], 'C on R0')
-        rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', c, '--digest', digest(World.CHECKS))
+        rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', c, '--digest', digest(World.CHECKS),
+                                     '--target', self.repo.r0, '--require-objects')
         self.assertEqual(rc, 1, out + err)
         self.assertIn('item 1', out)
 
@@ -881,7 +949,7 @@ class CI(unittest.TestCase):
         self.w.run('pass')
         self.push(self.la)
         rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', self.repo.s1, '--digest', digest(World.CHECKS),
-                                     '--target', self.repo.s1)
+                                     '--target', self.repo.s1, '--require-objects')
         self.assertEqual(rc, 1, out + err)
         self.assertIn('item 2', out)
 
@@ -1071,6 +1139,42 @@ class CI(unittest.TestCase):
         self.assertIn('outside the layout', out)
 
 
+    def test_objects_as_stored(self):
+        """ERRATA.md E4: a replacement ref shows S1 for a commit with no records, and no mode follows it; a graft file is exit 2."""
+        self.w.run('pass')
+        self.push(self.la)
+        x = self.repo.commit(dict(self.repo.b0_files, **{'a.txt': b'not gated\n'}), [self.repo.b0], 'X')
+        git(self.repo.path, 'replace', x, self.repo.s1)
+        args = ['ci', '--repo', self.repo.path, '--digest', digest(World.CHECKS), '--target', self.repo.b0, '--require-objects', '--commit']
+        rc, out, err = self.w.verify(*args, x)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn('there is no record ref', out)
+        self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 0)
+        grafts = os.path.join(self.repo.path, '.git', 'info', 'grafts')
+        os.makedirs(os.path.dirname(grafts), exist_ok=True)
+        open(grafts, 'w').close()
+        self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 0)
+        with open(grafts, 'w') as f:
+            f.write('%s\n' % self.repo.s1)
+        rc, out, err = self.w.verify(*args, self.repo.s1)
+        self.assertEqual((rc, out), (2, ''), err)
+        self.assertIn('graft file', err)
+        self.assertEqual(self.w.key_mode()[0], 2)
+        os.unlink(grafts)
+        os.mkdir(grafts)
+        self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 2)
+
+    def test_the_trust_set_of_the_base_as_stored(self):
+        """The key mode: a base that lists k-good alone, shown by a replacement ref as one that lists k-other too."""
+        w = World(self)
+        lb = Ledger(os.path.join(w.tmp, 'L2'), w.keys, B)
+        w.run('pass', ledger=lb)
+        files = dict(w.repo.b0_files, **{'.check-record/' + k: v for k, v in trust_files(w.keys, (A, B)).items()})
+        git(w.repo.path, 'replace', w.repo.b0, w.repo.commit(files, [w.repo.r0], 'more signers'))
+        rc, out, err = w.verify('key', lb.keydir(w.key()), '--repo', w.repo.path)
+        self.assertEqual((rc, out.strip().splitlines()[-1]), (1, 'verdict invalid'), out + err)
+
+
 # ======================================================================================================== bootstrap
 
 class Bootstrap(unittest.TestCase):
@@ -1149,6 +1253,30 @@ class Bootstrap(unittest.TestCase):
         rc, out = self.boot(self.signed(files, [self.repo.r0]))
         self.assertEqual(rc, 1, out)
         self.assertIn('item 2', out)
+
+    def test_a_hidden_submodule(self):
+        """Y31: neither the .gitmodules of the work tree nor the configuration hides an added gitlink from item 2."""
+        r = self.repo
+        gm = {'tracked.txt': b'tracked\n', '.gitmodules': b'[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'}
+        r1 = r.commit(gm, [r.r0], 'R1')
+        plain = self.signed(dict(self.trust_added(), **gm), [r1])
+        idx = os.path.join(self.w.tmp, 'index.link')
+        git(r.path, 'read-tree', plain, GIT_INDEX_FILE=idx)
+        git(r.path, 'update-index', '--add', '--cacheinfo', '160000,%s,sub' % r.s1, GIT_INDEX_FILE=idx)
+        tree, make = git(r.path, 'write-tree', GIT_INDEX_FILE=idx), r.tree
+        r.tree = lambda files: tree
+        linked = self.signed({}, [r1])
+        r.tree = make
+        for name, hide in (('nothing hides it', lambda: None),
+                           ('.gitmodules', lambda: git(r.path, 'checkout', '-q', '--detach', r1)),
+                           ('diff.ignoreSubmodules', lambda: git(r.path, 'config', 'diff.ignoreSubmodules', 'all'))):
+            hide()
+            with self.subTest(name):
+                self.assertEqual(self.boot(plain)[0], 0)
+                rc, out = self.boot(linked)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("item 2: the commit does not differ", out)
+                self.assertIn("A 'sub'", out)
 
     def test_trust_set_present(self):
         """Y06: on B0, the change goes through the gate."""
